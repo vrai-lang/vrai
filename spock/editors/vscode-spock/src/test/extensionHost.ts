@@ -1,6 +1,6 @@
 // Run in an isolated VS Code Extension Host with the real language server and checker.
 import { strict as assert } from 'node:assert';
-import { promises, writeFileSync } from 'node:fs';
+import { mkdirSync, promises, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
@@ -98,6 +98,7 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
     assert(await imported.save());
     await waitFor('saving the import did not recheck its entry', () => checks(lib).length === 1);
     assert.equal(checks(main).length, 0);
+    if (standalone) await checkPublishedImports(root, source, checks);
     writeFileSync(join(root, 'verified'), 'ok\n');
   } finally {
     other.dispose();
@@ -136,4 +137,40 @@ async function repairDuringCleanup(lib: vscode.Uri, repaired: string, standalone
     promises.rm = remove;
     watcher?.dispose();
   }
+}
+
+// Keep both imports closed. The first entry needs an actual disk notification.
+// The second must reject stale navigation even if no notification has arrived.
+async function checkPublishedImports(root: string, source: string, checks: (uri: vscode.Uri) => vscode.Diagnostic[]): Promise<void> {
+  const repaired = source.replace('> 0', '>= 0');
+  const closed = vscode.Uri.file(join(root, 'closed.spock'));
+  const jump = vscode.Uri.file(join(root, 'jump.spock'));
+  const backing = join(root, 'backing', 'jump.spock');
+  mkdirSync(join(root, 'backing'));
+  writeFileSync(closed.fsPath, source);
+  writeFileSync(backing, source);
+  symlinkSync(backing, jump.fsPath);
+
+  const checkEntry = async (name: string, lib: vscode.Uri) => {
+    const file = vscode.Uri.file(join(root, name + '_entry.spock'));
+    writeFileSync(file.fsPath, `use ${name};
+model m { init = ${name}::State::init; next = ${name}::State::stay; invariants = [${name}::State::ok]; deadlock = false; }
+`);
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file), { preview: false });
+    await vscode.commands.executeCommand('spock.checkModel');
+    assert.equal(checks(lib).length, 1, 'the original finding must be published');
+    assert(!vscode.workspace.textDocuments.some(doc => doc.uri.fsPath === lib.fsPath));
+    return file;
+  };
+
+  await checkEntry('closed', closed);
+  const entry = await checkEntry('jump', jump);
+  writeFileSync(closed.fsPath, repaired);
+  // Change the underlying bytes without writing to the watched directory entry.
+  writeFileSync(backing, repaired);
+  await vscode.commands.executeCommand('spock.counterexampleNext');
+  const navigation = { active: vscode.window.activeTextEditor?.document.uri.fsPath, findings: checks(jump).length };
+  await waitFor(`closed import retained its marker after repair, navigation was ${JSON.stringify(navigation)}`,
+    () => checks(closed).length === 0);
+  assert.deepEqual(navigation, { active: entry.fsPath, findings: 0 }, 'must refuse a changed navigation target');
 }
