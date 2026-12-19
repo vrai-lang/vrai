@@ -15,7 +15,7 @@ use spock_report::evidence::{
     RequestInventory, RunIdentity, ToolIdentity,
     proof_only::{Candidate, Conclusion, Domain, Policy, Process, Report, Schema, Scope, assess},
 };
-use std::{process::ExitCode, time::Instant};
+use std::{process::ExitCode, sync::Arc, time::Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
@@ -174,8 +174,11 @@ fn execute(
 ) -> Result<Answer, Failure> {
     let invocation = nonce()?;
     out["invocation"] = json!(invocation);
-    let selection =
-        Selection::of(&args.suite.paths, args.suite.model.as_deref(), args.suite.root.as_deref())?;
+    let selection = Arc::new(Selection::of(
+        &args.suite.paths,
+        args.suite.model.as_deref(),
+        args.suite.root.as_deref(),
+    )?);
     let local = Local::load(&selection)?;
     let model = selection.model_key()?;
     let expected = inventory(&model, &local.program, &local.names)?;
@@ -277,7 +280,16 @@ fn execute(
             .collect::<Result<Vec<_>, Failure>>()
     };
     let check_inputs = |deadline| {
-        let again = Local::load(&selection)?;
+        let selected = Arc::clone(&selection);
+        let files: Vec<_> = local.files.keys().map(|p| selected.root.join(p)).collect();
+        let again = deadline::read(deadline, move || {
+            if files.iter().any(|file| !file.is_file()) {
+                return malformed(
+                    "source changed during certification: missing or nonregular file",
+                );
+            }
+            Local::load(&selected)
+        })?;
         if again.graph != local.graph
             || serde_json::to_value(&again.program).map_err(decode_error)? != program
             || Bundle::load(&selection, &again, deadline)? != *bundle
@@ -439,24 +451,33 @@ fn execute(
 pub(crate) fn run(args: &CheckArgs, requested: Strategy) -> ExitCode {
     let start = Instant::now();
     let mut out = json!({"requested_strategy":requested,"policy":Policy::ProofOnly,"attempts":[]});
-    let (code, verdict) = match execute(args, requested, &mut out, start) {
-        Ok(answer) => {
-            let code = answer.report.exit_code();
-            out["evidence"] = json!(answer.report);
-            out["artifact"] = json!(answer.artifact);
-            (
-                code,
-                match code {
-                    0 => "certified",
-                    1 => "certified_violation",
-                    _ => "incomplete",
-                },
-            )
+    let response = execute(args, requested, &mut out, start).and_then(|answer| {
+        let code = answer.report.exit_code();
+        out["evidence"] = json!(answer.report);
+        out["artifact"] = json!(answer.artifact);
+        out["exit"] = json!(code);
+        out["verdict"] = json!(match code {
+            0 => "certified",
+            1 => "certified_violation",
+            _ => "incomplete",
+        });
+        out["wall_ms"] = json!(start.elapsed().as_millis());
+        let response = out.to_string();
+        // A staged receipt must never escape after the shared deadline,
+        // even if the last recheck or serialization consumed the reserve.
+        if out["attempts"].get(1).is_some() {
+            deadline::check(start + deadline::WINDOW)?;
         }
+        Ok((code, response))
+    });
+    let (code, rendered) = match response {
+        Ok(ready) => ready,
         Err(e) => {
             let error = json!(format!("{:?}: {}", e.error, e.detail));
             if let Some(fields) = out.as_object_mut() {
                 fields.remove("verification");
+                fields.remove("evidence");
+                fields.remove("artifact");
             }
             if let Some(row) = out["attempts"].as_array_mut().and_then(|rows| rows.last_mut()) {
                 row["status"] = json!("evidence_failure");
@@ -465,14 +486,18 @@ pub(crate) fn run(args: &CheckArgs, requested: Strategy) -> ExitCode {
                     row["wall_ms"] =
                         json!(start.elapsed().as_millis().saturating_sub(u128::from(ms)));
                 }
+                let failed = row.clone();
+                for field in ["strategy", "selection_reason", "limits"] {
+                    out[field] = failed[field].clone();
+                }
             }
             out["error"] = error;
-            (EXIT_EVIDENCE, "evidence_failure")
+            out["exit"] = json!(EXIT_EVIDENCE);
+            out["verdict"] = json!("evidence_failure");
+            out["wall_ms"] = json!(start.elapsed().as_millis());
+            (EXIT_EVIDENCE, out.to_string())
         }
     };
-    out["exit"] = json!(code);
-    out["verdict"] = json!(verdict);
-    out["wall_ms"] = json!(start.elapsed().as_millis());
-    println!("{out}");
+    println!("{rendered}");
     ExitCode::from(u8::try_from(code).unwrap_or(150))
 }

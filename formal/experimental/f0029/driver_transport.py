@@ -5,6 +5,7 @@ tests. No result here is evidence for any Spock model.
 """
 
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -82,6 +83,10 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         outcome = 1
         message = b"InductionSafety.lean:12:1: error: unsolved goals\nx : Int\nh : x = 3\n"
     elif leaf == "DriverResult":
+        if mode == "cap-fifo" and sys.argv[1] == "verify":
+            replaced = Path("../fifo-fixture.spock")
+            replaced.unlink()
+            os.mkfifo(replaced)
         if mode == "cap-error" and sys.argv[1] == "verify":
             outcome = 1
         claim.write_text(json.dumps(dict(scope, inductive=[])))
@@ -172,6 +177,54 @@ def retry_accounting(result: dict, finite_receipt: str) -> None:
                 f"credited altered {field}")
 
 
+def retry_failures(root: Path, source: Path) -> None:
+    from driver import require
+    from driver_report import report_for
+
+    problems = []
+    for case in ("cap-error", "cap-fifo"):
+        (root / "proof-only" / "case").write_text(case)
+        fixture = source
+        if case == "cap-fifo":
+            fixture = source.with_name("fifo-fixture.spock")
+            shutil.copyfile(source, fixture)
+        try:
+            proc = subprocess.run([root / "spock", "check", fixture, "--model", "one_proc",
+                                   "--experimental-certify"], capture_output=True, timeout=12)
+        except subprocess.TimeoutExpired:
+            require(case == "cap-fifo" and fixture.is_fifo(), "timeout before FIFO substitution")
+            problems.append("revalidation blocked on FIFO")
+            continue
+        require(proc.returncode == 150, f"{case}: wrong failure exit")
+        row = report_for(proc.stdout, proc.returncode, fixture.name, "one_proc", "auto")
+        if case == "cap-fifo":
+            require(fixture.is_fifo() and "changed during certification" in row["error"],
+                    "wrong FIFO failure")
+        if (row["strategy"], row["selection_reason"], row["limits"]["states"]) != (
+                "inductive", "successor cap", None):
+            problems.append(f"{case}: reported {row['strategy']} on failed induction")
+        require(len(row["attempts"]) == 2 and row["attempts"][-1]["status"] == "evidence_failure",
+                "missing second failure")
+        for mutation in ("order", "strategy", "missing", "reason", "history"):
+            bad = json.loads(proc.stdout)
+            if mutation == "order":
+                bad["attempts"].reverse()
+            elif mutation == "strategy":
+                bad["strategy"] = "finite"
+            elif mutation == "missing":
+                del bad["attempts"][0]
+            elif mutation == "reason":
+                bad["selection_reason"] = "fixed instance"
+            else:
+                bad["attempts"][0]["diagnostic"] = "other stop"
+            try:
+                report_for(json.dumps(bad).encode(), 150, fixture.name, "one_proc", "auto")
+            except ValueError:
+                continue
+            problems.append(f"{case}: accepted altered {mutation}")
+    require(not problems, str(problems))
+
+
 def retry_cases(root: Path, source: Path, filtered: Path, finite_receipt: str) -> None:
     from driver_cases import check, expect
 
@@ -202,10 +255,10 @@ def retry_cases(root: Path, source: Path, filtered: Path, finite_receipt: str) -
     opened = check(cli, source, "one_proc", 15)
     expect(opened["strategy"], "inductive")
     expect(opened["evidence"]["conclusion"]["obligation"], "InductionSafety: x : Int h : x = 3")
-    for bad in ("cap-error", "cap-bad", "cap-source"):
+    for bad in ("cap-bad", "cap-source"):
         mode.write_text(bad)
         failed = check(cli, source, "one_proc", 150)
-        expect(len(failed["attempts"]), 2 if bad == "cap-error" else 1)
+        expect(len(failed["attempts"]), 1)
         expect(failed["attempts"][-1]["status"], "evidence_failure")
         if bad == "cap-source":
             expect("changed during certification" in failed["error"], True)
@@ -229,6 +282,7 @@ def cases(installed: Path, root: Path) -> None:
     shutil.copy(SPECS / "lost_update.spock", source)
     mode = bundle / "case"
 
+    retry_failures(root, source)
     mode.write_text("normal")
     result = check(cli, source, "one_proc", 0)
     expect(result["evidence"]["method"], "finite_closure")

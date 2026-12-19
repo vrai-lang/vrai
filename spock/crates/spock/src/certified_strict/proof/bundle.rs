@@ -50,6 +50,9 @@ pub(super) fn io_error(e: std::io::Error) -> Failure {
 }
 
 fn digest(file: &Path) -> Result<Digest, Failure> {
+    if !file.is_file() {
+        return malformed(format!("missing or nonregular tool: {}", file.display()));
+    }
     sha256(
         &std::fs::read(file)
             .or_else(|e| fail(EvidenceError::Missing, format!("{}: {e}", file.display())))?,
@@ -96,16 +99,21 @@ impl Bundle {
         local: &Local,
         end: Option<Instant>,
     ) -> Result<Self, Failure> {
-        let directory = tool_directory()?.join("proof-only");
-        let exporter = directory.join("surface_ast_dump");
-        let exporter_pin = digest(&exporter)?;
-        let driver = digest(&directory.join("driver.py"))?;
-        let python = digest(&directory.join("python"))?;
+        let (directory, exporter, exporter_pin, driver, python, spock) =
+            deadline::read(end, || {
+                let directory = tool_directory()?.join("proof-only");
+                let exporter = directory.join("surface_ast_dump");
+                let exporter_pin = digest(&exporter)?;
+                let driver = digest(&directory.join("driver.py"))?;
+                let python = digest(&directory.join("python"))?;
+                let spock = digest(&std::env::current_exe().map_err(io_error)?)?;
+                Ok((directory, exporter, exporter_pin, driver, python, spock))
+            })?;
         let pins: Digest = serde_json::from_slice(&invoke(&directory, "pins", &[], end)?.stdout)
             .map_err(decode_error)?;
         let checker = sha256(&serde_json::to_vec(&(driver, python, pins)).map_err(decode_error)?)?;
         let tools = ToolIdentity {
-            spock: text(digest(&std::env::current_exe().map_err(io_error)?)?.as_str())?,
+            spock: text(spock.as_str())?,
             exporter: text(exporter_pin.as_str())?,
             checker: Some(text(checker.as_str())?),
         };

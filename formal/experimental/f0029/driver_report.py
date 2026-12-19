@@ -7,23 +7,37 @@ from driver import digest, distinct, require
 
 
 def validate_attempts(result: dict) -> None:
+    failed = result["exit"] == 150
     if "attempts" not in result and "retry_budget" not in result:
+        require(result.get("selection_reason") != "successor cap", "missing retry history")
         return  # Frozen single-strategy captures.
-    report = result["evidence"]
-    conclusion = report["conclusion"]
+    report = result.get("evidence")
+    conclusion = None if failed else report["conclusion"]
     rows = result["attempts"]
     require(isinstance(rows, list) and len(rows) <= 2, "invalid attempt count")
     if not rows:
-        require(conclusion["status"] == "unsupported" and result["retry_budget"] is None,
+        require(result.get("selection_reason") != "successor cap" and
+                (failed or (conclusion["status"] == "unsupported" and result["retry_budget"] is None)),
                 "missing strategy attempt")
         return
     elapsed = 0
-    for row in rows:
-        require(all(type(row[k]) is int and row[k] >= 0 for k in ("started_ms", "proposal_ms", "wall_ms", "peak_bytes"))
+    for index, row in enumerate(rows):
+        require((row["status"] == "evidence_failure") == (failed and index == len(rows) - 1),
+                "only the final attempt can fail")
+        require(all(type(row[k]) is int and row[k] >= 0 for k in ("started_ms", "wall_ms"))
                 and row["started_ms"] >= elapsed
-                and 0 < row["peak_bytes"] <= 16384 * 2**20 and row["proposal_ms"] <= row["wall_ms"]
                 and re.fullmatch("[0-9a-f]{64}", row["settings"]), "invalid attempt metrics or settings")
         elapsed = row["started_ms"] + row["wall_ms"]
+        if failed and index == len(rows) - 1:
+            # A verifier or recheck can fail before all phase metrics exist.
+            require(row["status"] == "evidence_failure" and row["diagnostic"] == result["error"]
+                    and all(row[k] == result[k] for k in ("strategy", "selection_reason", "limits"))
+                    and result["requested_strategy"] in ("auto", row["strategy"]),
+                    "wrong failed attempt")
+            continue
+        require(type(row["peak_bytes"]) is int and 0 < row["peak_bytes"] <= 16384 * 2**20
+                and type(row["proposal_ms"]) is int and 0 <= row["proposal_ms"] <= row["wall_ms"],
+                "invalid attempt measurements")
         diagnostic = row["diagnostic"]
         if row["status"] in ("unsupported", "inconclusive"):
             require(isinstance(diagnostic, str) and diagnostic.strip(), "missing attempt diagnostic")
@@ -37,34 +51,39 @@ def validate_attempts(result: dict) -> None:
                     and cap == dict(stage=cap["stage"], admitted=limit, limit=limit),
                     "inconsistent finite cap")
     require(elapsed <= result["wall_ms"]
-            and max(r["peak_bytes"] for r in rows) == result["peak_bytes"], "wrong attempt totals")
+            and (failed or max(r["peak_bytes"] for r in rows) == result["peak_bytes"]), "wrong attempt totals")
     winner = rows[0]
     if len(rows) == 2:
         first, second = rows
         budget = result["retry_budget"]
         require(budget == dict(window_ms=120000, reserve_ms=60000)
-                and result["requested_strategy"] == "auto" and report["domain"] == "instance"
-                and "retry_skipped" not in result and result["wall_ms"] <= budget["window_ms"]
-                and second["started_ms"] + second["proposal_ms"] <= budget["window_ms"] - budget["reserve_ms"]
+                and result["requested_strategy"] == "auto" and "retry_skipped" not in result
                 and first["strategy"] == "finite" and first["selection_reason"] == "fixed instance"
                 and first["status"] == "inconclusive"
                 and first["cap"] == dict(stage="successor", admitted=1024, limit=1024)
                 and first["limits"] == dict(states=1024, threads=1, memory_mib=16384)
                 and second["strategy"] == "inductive" and second["selection_reason"] == "successor cap"
-                and second["limits"] == dict(first["limits"], states=None)
-                and second["status"] in ("safe", "inconclusive", "unsupported")
-                and all(r["subject"] != "constraints" for r in report["mandatory"])
-                and all(r["subject"]["resolution"] == "resolved" for r in report["claims"]),
+                and second["limits"] == dict(first["limits"], states=None),
                 "invalid automatic induction retry")
         settings = dict(attempt=2, selected="inductive", limits=second["limits"],
                         retry=dict(budget=budget, first=first))
         packet = json.dumps(settings, sort_keys=True, ensure_ascii=False, allow_nan=False,
                             separators=(",", ":")).encode()
         require(digest(packet) == second["settings"], "unbound retry history")
+        if failed:
+            return
+        require(report["domain"] == "instance" and result["wall_ms"] <= budget["window_ms"]
+                and second["started_ms"] + second["proposal_ms"] <= budget["window_ms"] - budget["reserve_ms"]
+                and second["status"] in ("safe", "inconclusive", "unsupported")
+                and all(r["subject"] != "constraints" for r in report["mandatory"])
+                and all(r["subject"]["resolution"] == "resolved" for r in report["claims"]),
+                "invalid automatic induction result")
         if second["status"] != "unsupported":
             winner = second
     else:
         require(rows[0]["selection_reason"] != "successor cap", "missing finite attempt")
+        if failed:
+            return
         require(("retry_skipped" in result) == (rows[0]["cap"] is not None), "missing or extra skip")
     require(all(winner[k] == result[k] for k in ("selection_reason", "strategy", "limits"))
             and winner["settings"] == report["identity"]["settings"]
@@ -87,6 +106,7 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
         require(result.get("evidence") is None and result.get("artifact") is None and result.get("error")
                 and result.get("verification") is None,
                 "invalid evidence failure")
+        validate_attempts(result)
         return result
 
     report = result["evidence"]

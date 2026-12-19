@@ -540,7 +540,12 @@ The first strategy keeps its existing guards even if it alone takes
 longer than the retry window. There is no extra budget at the cap.
 The [deadline](../../spock/crates/spock/src/certified_strict/proof/deadline.rs)
 covers blocking I/O, process exit and child processes in a private Unix
-process group. Disable automatic retry without process groups.
+process group. Revalidation refuses a missing or nonregular source.
+Both source reload and tool hashing use read-only workers bounded by
+the same deadline. A timeout ends the one-shot CLI without waiting
+for a blocked read. Child processes remain under separate supervision.
+Check the deadline again after serializing the retry result and before
+printing it. Disable automatic retry without process groups.
 A cooperative proposal stop leaves an open obligation. A killed process,
 failed verifier or stale packet remains an evidence failure (150),
 even after a clean first attempt.
@@ -561,7 +566,10 @@ The peak is the maximum of proposal process high-water measurements
 (supervisor and waited children) and guarded verifier phase peaks.
 It excludes CLI startup and export and is not a sum of concurrent RSS.
 A failed tool may lack metrics. Retain the failed attempt and error
-without an artifact or verification receipt.
+without an artifact or verification receipt. Exit 150 identifies the
+last attempt, including its strategy, reason and effective limits.
+The report reader checks the ordered history and its binding even
+when the second verifier fails.
 
 If only the optional method cannot handle the input, retain the finite
 cap as the open result (`strategy=finite`) and expose the method refusal

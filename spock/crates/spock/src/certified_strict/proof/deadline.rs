@@ -20,6 +20,39 @@ pub(super) fn check(end: Instant) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Metadata checks alone cannot bound a read: a previously regular path
+/// can be replaced between stat and open. Only run read-only Rust work
+/// here, never subprocesses. On timeout this one-shot CLI returns 150
+/// without joining a blocked reader. Process exit releases its resources.
+pub(super) fn read<T: Send + 'static>(
+    end: Option<Instant>,
+    job: impl FnOnce() -> Result<T, Failure> + Send + 'static,
+) -> Result<T, Failure> {
+    use crate::certified_strict::proof::bundle::io_error;
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+
+    let Some(end) = end else { return job() };
+    check(end)?;
+    let (tx, rx) = sync_channel(1);
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let _ = tx.send(job());
+        })
+        .map_err(io_error)?;
+    let result = rx.recv_timeout(end.saturating_duration_since(Instant::now()));
+    check(end)?;
+    match result {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Timeout) => {
+            fail(EvidenceError::TimedOut, "automatic induction deadline")
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            fail(EvidenceError::ToolFailure { exit: None }, "recheck reader stopped")
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn output(cmd: &mut Command, input: &[u8], end: Instant) -> Result<Output, Failure> {
     use crate::certified_strict::malformed;
@@ -119,6 +152,19 @@ mod tests {
     fn expired_before_spawn() {
         let result = output(&mut Command::new("nonexistent"), &[], Instant::now());
         assert!(matches!(result, Err(Failure { error: EvidenceError::TimedOut, .. })));
+    }
+
+    #[test]
+    fn blocked_recheck_cannot_hold_the_invocation_open() {
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let start = Instant::now();
+        let result = read(Some(start + Duration::from_millis(150)), move || {
+            let _ = blocked.recv_timeout(Duration::from_secs(10));
+            Ok(())
+        });
+        drop(release);
+        assert!(matches!(result, Err(Failure { error: EvidenceError::TimedOut, .. })));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
