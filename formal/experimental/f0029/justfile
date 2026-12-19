@@ -1233,8 +1233,8 @@ experimental-family-passes runner modules dump out:
     for source, model in ((SPECS / "tcommit.spock", MODEL), (prepared, MODEL), (PUBLISH, "workers")):
         case = root / source.stem
         case.mkdir()
-        # Match the installed CLI's entry root for the production publish proof.
-        env = dict(os.environ, VRAI_CAPTURE="1") if source == PUBLISH else None
+        # Match the installed CLI's entry root for both production proofs.
+        env = dict(os.environ, VRAI_CAPTURE="1") if source != prepared else None
         graph = subprocess.check_output([dump, source.name], cwd=source.parent, env=env)
         (case / "surface.json").write_bytes(graph)
         (case / "selection").write_text(model)
@@ -1277,7 +1277,7 @@ experimental-family-passes runner modules dump out:
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
         FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
-        FamilyHelper FamilyAllBinders FamilyFrontRun FamilySafetyTransfer; do
+        FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1291,8 +1291,9 @@ experimental-family-passes runner modules dump out:
         if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
-                FamilyCommitGuards FamilyCommitStep)
-            cp FamilyCommitGoal.lean "$dir/FamilyInstance.lean"
+                FamilyCommitGuards FamilyCommitStep FamilyCommitGoal FamilyCommitObservations)
+            cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
+            cp Parametric{Base,Step}.lean "$dir/"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish ]]; then
@@ -1305,11 +1306,12 @@ experimental-family-passes runner modules dump out:
         fi
         if [[ $name = tcommit || $name = publish ]]; then
             current+=(FamilyInstance FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-                FamilyFullTr FamilyAcceptedFull FamilyFrontend)
+                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
+                ParametricBase ParametricStep FamilyElabSafe)
         fi
+        if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe); fi
         if [[ $name = publish ]]; then
-            current+=(FamilyOutcomeTransfer ParametricBase ParametricStep FamilyElabSafe
-                FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
+            current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
