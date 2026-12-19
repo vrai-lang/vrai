@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from driver import digest
 from driver_cases import check, contains, expect
 from finite_cases import SPECS
 
@@ -81,9 +82,15 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
     expect((subject["carrier"], subject["stem"], subject["anchor"]), ("RM", "r", 3))
     expect(subject["deadlock"], True)
     expect(subject["invariants"], [["State", name] for name in GOALS])
-    expect(len(answer["evidence"]["claims"]), len(GOALS))
-    print(answer["verification"])
+    evidence = answer["evidence"]
+    expect(evidence["domain"], {"positive_atoms": {"carrier": "RM"}})
+    expect([claim["status"] for claim in evidence["claims"]], ["established"] * len(GOALS))
+    expect({item["subject"]: item["status"] for item in evidence["mandatory"]},
+           dict(initialization="established", type_checks="established", deadlock="established"))
+    print(evidence["receipt"], answer["verification"])
     failed = check(cli, premature, MODEL, 15, "--family", "RM")
+    expect(failed["evidence"]["domain"], evidence["domain"])
+    expect(failed["evidence"]["conclusion"]["status"], "inconclusive")
     obligation = failed["evidence"]["conclusion"]["obligation"]
     contains(obligation, "RecordStep")
     print(obligation)
@@ -99,10 +106,11 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
 if __name__ == "__main__":
     with TemporaryDirectory() as root:
         pair = fixtures(Path(root))
+        cli = Path(sys.argv[2]).resolve()
+        print(cli.name, digest(cli.read_bytes()))
         if sys.argv[1] == "export":
-            exported(Path(sys.argv[2]).resolve(), pair)
+            exported(cli, pair)
         elif sys.argv[1] == "observe":
-            cli = Path(sys.argv[2]).resolve()
             for path, model, error in [
                 (pair[0], MODEL, None),
                 (pair[1], MODEL, "invariant State::all_prepared is violated"),
@@ -117,6 +125,6 @@ if __name__ == "__main__":
                     contains(output, error)
                 expect(run.returncode, 1 if error else 0)
         elif sys.argv[1] == "test":
-            installed(Path(sys.argv[2]).resolve(), pair)
+            installed(cli, pair)
         else:
             raise SystemExit("expected export, observe or test")

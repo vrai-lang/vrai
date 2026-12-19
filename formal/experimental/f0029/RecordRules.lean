@@ -57,25 +57,25 @@ theorem asserted (reads : Reads c encode inv) (t : Table m f) (good : inv f x) :
     assertion c (rep n encode) (state encode m x) :=
   ⟨⟨m,f,x,rfl,t⟩,(reads m f x t).mpr good⟩
 
-def initialize (n : Nat) (a tail : Val) : Outcomes :=
+def initialRecord (n : Nat) (a tail : Val) : Outcomes :=
   retR (pairR (match rows (fun _ => .ok a) (canonSet (atoms n)) with
     | some kvs => .ok (.map (sortEntries kvs))
     | none => .err) (.ok tail))
 
-theorem initialize_eq (n : Nat) (a tail : Val) :
-    initialize n a tail = ([.pair (.map (initialMap n a)) tail],false) := by
+theorem initialRecord_eq (n : Nat) (a tail : Val) :
+    initialRecord n a tail = ([.pair (.map (initialMap n a)) tail],false) := by
   have aux (xs : List Val) : rows (fun _ => .ok a) xs = some (xs.map fun k => (k,a)) := by
     induction xs <;> simp_all [rows]
-  unfold initialize
+  unfold initialRecord
   rw [aux]
   rfl
 
 theorem start (reads : Reads c encode inv) {a : Val}
     (ready : c.load = .ready) (free : c.source.assumptions = [])
-    (init : c.source.initial = initialize n a (encode x)) (good : inv (fun _ => a) x) :
+    (init : c.source.initial = initialRecord n a (encode x)) (good : inv (fun _ => a) x) :
     Initialization c (rep n encode) := by
   have h := asserted reads (initialTable n a) good
-  rw [initialize_eq] at init
+  rw [initialRecord_eq] at init
   constructor
   · have ok := h.2
     unfold state at ok
