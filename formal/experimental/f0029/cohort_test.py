@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -41,8 +42,9 @@ else:
             and sum(summary["mandatory"].values()) == 140, "incorrect rejection totals")
     again = rescore(out, root / "rescored")
     require(results == again, "rescore changed captured results")
-    (out / "01.stdout").write_bytes((out / "01.stdout").read_bytes() + b" ")
-    changed = rescore(out, root / "changed")
+    damaged = shutil.copytree(out, root / "damaged-baseline")
+    (damaged / "01.stdout").write_bytes((out / "01.stdout").read_bytes() + b" ")
+    changed = rescore(damaged, root / "changed")
     require(changed[0]["status"] == "invalid_report" and changed[1:] == results[1:],
             "changed capture credited or intact siblings lost")
 

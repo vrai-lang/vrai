@@ -1263,6 +1263,16 @@ experimental-g2-run installation corpus out:
 experimental-g2-rescore capture out:
     python3 -B -OO cohort.py {{quote(capture)}} rescore {{quote(out)}}
 
+# Fixed induction only on the exact state-cap stops from a completed automatic run.
+experimental-g2-induction installation capture out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction.py {{quote(installation)}} {{quote(capture)}} {{quote(out)}}
+
+experimental-g2-induction-rescore installation capture retained out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction.py {{quote(installation)}} {{quote(capture)}} {{quote(out)}} --rescore {{quote(retained)}}
+
+experimental-g2-induction-test installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction_test.py {{quote(installation)}}
+
 # Compare all frozen selections of one entry against production, outside certification.
 experimental-g2-differential installation entry:
     #!/usr/bin/env bash
