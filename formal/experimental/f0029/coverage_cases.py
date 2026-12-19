@@ -4,6 +4,38 @@ from pathlib import Path
 from typing import Literal
 
 
+def helper_choice(root: Path, limit: int, *, forward: bool = False) -> Path:
+    path = root / ("forward.spock" if forward else f"bins-{limit}.spock")
+    add = """    action add(self, bin: Bin) -> Rack {
+        require self.fill[bin] < LIMIT;
+        Rack { fill: self.fill.update(bin, self.fill[bin] + 1) }
+    }
+"""
+    route = """    action route(self, target: Bin) -> Rack {
+        any { self.clear(target), self, self.add(target) }
+    }
+"""
+    path.write_text("""type Bin;
+struct Rack { fill: Map<Bin, 0..=1> }
+impl Rack {
+    action init() -> Rack { Rack { fill: { i -> 0 for i: Bin } } }
+    action clear(self, bin: Bin) -> Rack {
+        Rack { fill: self.fill.update(bin, 0) }
+    }
+HELPERS    action next(self) -> Rack { any k: Bin { self.route(k) } }
+    fn stocked(self) -> Bool { all b: Bin { self.fill[b] >= 0 } }
+}
+model bins {
+    type Bin = {left, right};
+    init = Rack::init;
+    next = Rack::next;
+    invariants = [Rack::stocked];
+    deadlock = false;
+}
+""".replace("HELPERS", route + add if forward else add + route).replace("LIMIT", str(limit)))
+    return path
+
+
 def family(root: Path, collision: Literal["method", "function", "parameter"] | None = None) -> Path:
     path = root / (f"conflict-{collision}.spock" if collision else "ports.spock")
     # The anchor has two labels. A collision first appears at size three.

@@ -258,7 +258,9 @@ and [#556](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7875777262)
 open G4 engineering for all three tracks. Use one production migration
 architecture. Extend selection and checker agreement to finite and
 fixed induction with installed examples, then share preservation results.
-Round 5 uses a fresh independent author. The production checker remains
+[Round 5](research/f0029-g3.md#round-5-helper-choice) matched 9/10 finite,
+7/7 fixed induction and 5/5 every-N. The helper-choice repair has zero
+blind credit. Round 6 needs a fresh author and freeze. The production checker remains
 authoritative. No cutover or legacy deletion is authorized. Graduation
 still requires all ten finite outcomes and corruption controls, full
 compatibility, SI-05 and human review.

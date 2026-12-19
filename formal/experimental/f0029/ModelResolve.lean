@@ -792,20 +792,36 @@ def bindings (l : Layout) (locals : List String) (body : List String → Option 
 def chooseBranch (test : Term) (a b : Step) :=
   Step.either (.require test a) (.require (.negate test) b)
 
+/-- Evaluate actuals in the caller before introducing any callee formal.
+Synthetic names belong to a reserved namespace unreachable by locals. -/
+def invoke (l : Layout) (hs : List Helper) (locals : List String)
+    (key : String) (args : List Arg) : Option Step := do
+  let h ← hs.find? (·.key == key)
+  guard (args.length == h.params.length)
+  let values ← (h.params.zip args).mapM fun
+    | ((x,t),.mk none a) => do return (x,t,← expression l true locals (some t) a)
+    | _ => none
+  let bind := values.foldr (fun (x,t,_) b => Step.call key x t (.name ("#arg." ++ x)) b) h.body
+  return values.foldr (fun (x,t,e) b => Step.call key ("#arg." ++ x) t e b) bind
+
+-- Initialization has no receiver. Every branch of an action sees the same
+-- earlier helpers, with actuals resolved in that branch's local scope.
 mutual
-def construct (l : Layout) (receiver : Bool) (xs : List String) : Expr → Option Step
+def construct (l : Layout) (receiver : Option (List Helper)) (xs : List String) : Expr → Option Step
   | .mk (.any (b :: bs) (.block (.mk [] e _))) _ =>
     bindings l xs (fun locals => construct l receiver locals e) (b :: bs)
   | .mk (.any [] (.arms es)) _ => do
     pack Step.either (← constructArms l receiver xs es)
   | .mk (.block (.mk [] e _)) _ => construct l receiver xs e
   | .mk (.if_ c (.mk [] yes _) (some no)) _ => do
-    return chooseBranch (← expression l receiver xs (some .bool) c)
+    return chooseBranch (← expression l receiver.isSome xs (some .bool) c)
       (← construct l receiver xs yes) (← construct l receiver xs no)
-  | .mk .selfValue _ => do guard receiver; return .give (.name "self")
-  | e => record l receiver xs e
+  | .mk .selfValue _ => do guard receiver.isSome; return .give (.name "self")
+  | .mk (.method (.mk .selfValue _) key args) _ => do
+    invoke l (← receiver) xs key.text args
+  | e => record l receiver.isSome xs e
 
-def constructArms (l : Layout) (receiver : Bool) (xs : List String) :
+def constructArms (l : Layout) (receiver : Option (List Helper)) (xs : List String) :
     List Expr → Option (List Step)
   | [] => some []
   | e :: es => do return (← construct l receiver xs e) :: (← constructArms l receiver xs es)
@@ -826,18 +842,6 @@ def global (l : Layout) (f : FnItem) : Option Function := do
   let t ← column l f.ret
   let .mk [] e _ := f.body | none
   return ⟨f.name.text,ps,t,← expression (l.inCallable f.params) false (ps.map Prod.fst) (some t) e⟩
-
-/-- Evaluate actuals in the caller before introducing any callee formal.
-Synthetic names belong to a reserved namespace unreachable by locals. -/
-def invoke (l : Layout) (hs : List Helper) (locals : List String)
-    (key : String) (args : List Arg) : Option Step := do
-  let h ← hs.find? (·.key == key)
-  guard (args.length == h.params.length)
-  let values ← (h.params.zip args).mapM fun
-    | ((x,t),.mk none a) => do return (x,t,← expression l true locals (some t) a)
-    | _ => none
-  let bind := values.foldr (fun (x,t,_) b => Step.call key x t (.name ("#arg." ++ x)) b) h.body
-  return values.foldr (fun (x,t,e) b => Step.call key ("#arg." ++ x) t e b) bind
 
 def simpleResult (l : Layout) (xs : List String) (e : Expr) : Option Term := do
   let .give v ← record l true xs e | none
@@ -872,10 +876,6 @@ def requiredPattern (l : Layout) (xs : List String) (p : Pattern) (rhs tail : Ex
     Term.casesOnSum v "#none" no "#option" inner
   return .require (choose (.flag true) (.flag false)) (.give (choose bound (.name "self")))
 
-def actionResult (l : Layout) (hs : List Helper) (xs : List String) : Expr → Option Step
-  | .mk (.method (.mk .selfValue _) key args) _ => invoke l hs xs key.text args
-  | e => construct l true xs e
-
 /-- Nest the source guards in order. A disabled guard skips all later
 tests, while a fault before a false test still faults the action. -/
 def guarded (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
@@ -886,7 +886,7 @@ where
   afterGuard (tail : Expr) : List Stmt → Option Step
   | .require test _ :: rest => do
     return .require (← expression l true xs none test) (← afterGuard tail rest)
-  | [] => actionResult l hs xs tail
+  | [] => construct l (some hs) xs tail
   | [.requireLet p e _] => requiredPattern l xs p e tail
   | [.let_ (.mk (.path ⟨[x],_⟩) _) none e _] => do
     guard (variableName l x.text && !xs.contains x.text)
@@ -896,9 +896,10 @@ where
   | _ => none
 
 def choices (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
-  | .mk [] (.mk (.any [] (.arms [.mk (.block a) _,.mk (.block b) _])) _) _ => do
+  | .mk [] (.mk (.any [] (.arms [.mk (.block a@(.mk (_ :: _) _ _)) _,
+                                  .mk (.block b) _])) _) _ => do
     return .either (← guarded l hs xs a) (← guarded l hs xs b)
-  | .mk [] e _ => construct l true xs e
+  | .mk [] e _ => construct l (some hs) xs e
   | b => guarded l hs xs b
 
 def helper (l : Layout) (hs : List Helper) (f : FnItem) : Option Helper := do
@@ -947,7 +948,7 @@ def declarations (l : Layout) (state : Shape) (generated : Option Term)
   let n ← fs.find? (·.name.text == h.next.member.text)
   guard ([i,n].all fun f => f.kind == .action && f.params.isEmpty && bare f.ret == some l.owner)
   let .mk [] e _ := i.body | none
-  let init ← construct l false [] e
+  let init ← construct l none [] e
   let .mk [] next _ := n.body | none
   let rest := fs.filter fun f => f.name.text != i.name.text && f.name.text != n.name.text
   let predicates ← (rest.filter (·.kind == .fn)).mapM (predicate l)
