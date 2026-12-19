@@ -35,6 +35,8 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
   Why it matters. A changed trust boundary or stale generated module can change the guarantee.
 - [ ] Separate theorem evidence, trusted assumptions, differential results, and observed binary behavior. Check which full proof, axiom audit, and differential jobs ran.\
   Why it matters. Each type of evidence supports a different claim.
+- [ ] For a PR that graduates a verification capability, check linked evidence of driver reachability, automatic selection, generality on an independently written model, measured benefit and sound failure ([Graduate proof capabilities through the driver](../../AGENTS.md#graduate-proof-capabilities-through-the-driver)).\
+  Why it matters. Proof machinery that only an expert can invoke, or that only works on the model it was built for, adds no user-visible guarantee.
 
 ## Rust engine
 
