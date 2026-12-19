@@ -169,6 +169,17 @@ def family_path(surface: dict, model: str, plan: dict) -> dict:
 
 
 def induction_cases(cli: Path, out: Path) -> None:
+    balanced = check(cli, coverage_cases.arithmetic(out, "safe"), "budget", 0)
+    expect(balanced["evidence"]["method"], "induction")
+    quota = Path(__file__).resolve().parent / "fixtures" / "quota.spock"
+    expect(check(cli, quota, "quota", 0)["evidence"]["method"], "induction")
+    for mode in ("negative", "overflow", "guard"):
+        partial = check(cli, coverage_cases.arithmetic(out, mode), "budget", 15)
+        expect(partial["evidence"]["conclusion"]["status"], "inconclusive")
+        contains(partial["evidence"]["conclusion"]["obligation"], "InductionSafety")
+    product = check(cli, coverage_cases.arithmetic(out, "product"), "budget", 15)
+    expect(product["evidence"]["conclusion"]["status"], "unsupported")
+    contains(product["attempts"][0]["diagnostic"], "one closed factor")
     ports = check(cli, coverage_cases.family(out), "bus", 0, "--family", "Port")
     expect(ports["evidence"]["method"], "parametric_induction")
     for kind in ("method", "function", "parameter"):

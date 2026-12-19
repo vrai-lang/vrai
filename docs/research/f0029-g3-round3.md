@@ -112,3 +112,81 @@ proof templates or edits to general proof bodies.
   Rust reached two states in both safe cases and reported integer
   overflow at the second guard of the control. Raw controls also reject
   a wrong owner, absent receiver, duplicate field and unknown field.
+
+## Checked arithmetic in fixed induction
+
+The fixed strategy consumes [checked integer expressions](../../formal/experimental/f0029/InductionNumeric.lean)
+in guards, updates and predicates. The generator supplies a tree of
+reads, sums, differences, products with a closed factor and conversions
+to `Nat`. The kernel checks its evaluation against the independent
+source equations. A separate validity condition requires each operation
+to fit signed 64 bits and each narrowing to yield a nonnegative integer.
+Natural scalar and table columns also carry the lower bound in the row
+domain. The proof checks both success and truth of an evaluated guard.
+An earlier false guard skips the rest. A fault cannot become a successful
+false test under negation. Linear arithmetic uses Lean core `omega`.
+There is no SMT, state search or per-model Lean.
+
+The installed consumer is `experimental-driver-test` with automatic
+selection from a supplied strengthening. A mixed natural balance and
+signed counter exercise a conserved sum and a short-circuited guard.
+Ordinary Rust explores four states. Three changes separately expose a
+negative storage conversion, overflow in an intermediate sum whose
+mathematical result would fit, and overflow on the right of a disjunction.
+Each leaves `InductionSafety` open. Multiplying two state reads is
+unsupported. None of these outcomes supplies a counterexample receipt.
+The generator also refuses a fallible test as the selector of a
+value-level conditional and a checked result in an unhandled value
+position. This scope does not include general nonlinear arithmetic.
+
+Twelve general lemmas cover integer evaluation, successful comparisons,
+Boolean outcomes and guarded steps. Two shared proof tactics for the
+domain and invariant received edits. The equations for individual inputs
+are generated. No changes to the safety, preservation or verdict statements.
+An early broad simplification removed a final conjunction needed by
+the store's set proof. Keeping arithmetic simplification inside the
+relevant proof branch restored the 39-return store proof.
+
+The [quota fixture](../../formal/experimental/f0029/fixtures/quota.spock)
+checks the same proof generator on a natural table, a quantified sum
+bound in both the guard and invariant, and a decrement at a chosen
+key. Before the change the probe rejected `Quota::bounded`. The new
+templates proved safety in 5.37 s with peak RSS 1,094,811,648 bytes.
+Ordinary Rust explored 16 states. No additional proof edits were needed.
+
+### Arithmetic regression results
+
+All nine earlier arithmetic refusals and the two exposed in round 3
+reached obligations on their original exports. Five closed, three
+stopped in safety and three in preservation. The table uses the
+conjunction of the requested invariants and supplied strengthening.
+The example rows illustrate failed induction obligations. Their
+reachability is unknown. Let `M = 2^63 − 1`.
+
+| Round and input | Kernel result or first open obligation | Wall s | Peak MiB |
+|---|---|---:|---:|
+| 1 c02 thermostat | Preservation, heat at temperature 5 with ceiling 6 | 4.13 | 1011.5 |
+| 1 c03 courier | Preservation, acknowledge with zero sent and acknowledged, inflight true | 4.30 | 1030.8 |
+| 1 c04 freight | Proved, including the weighted sum | 6.53 | 1140.9 |
+| 1 c06 buffer | Safety, dequeue with `put = got = M` and `held = 1` overflows | 4.14 | 1053.3 |
+| 2 d01 tally | Proved | 6.43 | 1103.2 |
+| 2 d02 conserved | Proved | 5.62 | 1095.2 |
+| 2 d03 double | Proved | 5.60 | 1048.9 |
+| 2 d05 gap | Safety, lift with `hi = 4`, `lo = 4 − M` and `gap = M` overflows | 4.41 | 1078.2 |
+| 2 d06 pair cap | Preservation, increment `a` at `a = 2, b = 4` | 4.66 | 1046.7 |
+| 3 c24322750eb tank plant | Safety, drain at the minimum signed level with drained false | 3.84 | 1032.6 |
+| 3 c387ec14fa3 narrowing window | Proved | 5.32 | 1054.8 |
+
+Three key predictions differ. Round 1 c06 expected preservation and
+round 2 d05 expected a proof. Step safety fails first in both. Round 2
+d02 expected an open safety obligation. The suggested row with
+`tank = 7, reserve = −1` violates the requested `tank ≤ 6`, which
+the induction hypothesis includes. The original blind scores stand.
+
+The 68 guarded Lean invocations took 54.99 s in aggregate with maximum
+RSS 1,196,359,680 bytes under the 16 GiB limit. Times run from the
+probe through the first open obligation or the final theorem. They
+exclude export, installed CLI transport, receipt rechecking and
+diagnostics. The five final axiom reports list only `propext`,
+`Classical.choice` and `Quot.sound`. Use `experimental-g3-regress`
+for installed reruns. These disclosed inputs receive no blind credit.

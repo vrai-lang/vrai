@@ -8,6 +8,22 @@ set_option Elab.async false
 -- The shared normalization set covers different connectives on each input.
 set_option linter.unusedSimpArgs false
 
+-- The arithmetic generator retains the checked evaluation in the
+-- source equations. Expose a comparison only with all success conditions.
+macro "numeric_facts" : tactic => `(tactic| (
+  try simp only [IntExpr.equal_ok, IntExpr.less_ok, IntExpr.value, IntExpr.valid,
+    not_ok, and_true, and_false_ok, both_true, both_false_ok,
+    or_true_ok, or_false_ok, imp_true_ok, imp_false_ok,
+    Bool.not_true, Bool.not_false, Bool.not_eq_true', Bool.not_eq_false',
+    Bool.false_eq_true, ite_true, ite_false, EvalRes.ok.injEq, Val.bool.injEq,
+    decide_eq_true_eq, decide_eq_false_iff_not, true_and, _root_.and_true] at *))
+
+macro "prove_numeric" : tactic => `(tactic| (
+  simp only [dom, inv, int_mem_range, Val.int.injEq, decide_eq_true_eq, Bool.and_eq_true] at *
+  numeric_facts
+  all_goals try simp only [fits] at *
+  all_goals first | omega | (try simp_all; all_goals try omega)))
+
 theorem splitOr {a b : Prop} (h : ¬ a → b) : a ∨ b := by
   by_cases ha : a
   · exact .inl ha

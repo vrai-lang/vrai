@@ -14,9 +14,10 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
   -- the anchor cannot discharge or mask a family prerequisite.
   if family.isEmpty then
     let row ← Columns.stateColumns c
-    let _ ← Columns.claims c row
-    let _ ← Columns.actions true c
-    let _ ← Columns.actions false c
+    Columns.checkColumns (← Columns.claims c row)
+    for safety in [true, false] do
+      let (code,_) ← Columns.actions safety c
+      Columns.checkColumns code
   else
     unless v.auxiliary.isEmpty do throw "additional family strengthening"
     let .ok h := Frame.select g name | throw "family header"

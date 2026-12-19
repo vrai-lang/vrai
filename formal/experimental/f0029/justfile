@@ -929,7 +929,7 @@ experimental-induction-modules runner modules: (experimental-finite runner modul
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
     }
     (cd ../../Pipeline && build Pipeline/SymEval)
-    for module in MapWitness AllResults SourceBool Induction InductionRules InductionColumns \
+    for module in MapWitness AllResults SourceBool Induction InductionRules InductionNumeric InductionColumns \
         InductionClaims InductionSteps InductionProgress; do
         build "$module"
     done

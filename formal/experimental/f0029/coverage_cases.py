@@ -182,6 +182,38 @@ model meter {
     return path
 
 
+def arithmetic(root: Path, mode: Literal["safe", "negative", "overflow", "guard", "product"]) -> Path:
+    path = root / f"arithmetic-{mode}.spock"
+    # The algebraic result is used + 1 in both versions. The intermediate
+    # sum must still fit, and the conversion to Nat must still succeed.
+    used = ("(self.used + 9223372036854775807) - 9223372036854775806"
+            if mode == "overflow" else "self.used + 1")
+    if mode == "product":
+        used = "self.left * self.used"
+    path.write_text("""struct Budget { left: Nat, used: Int }
+impl Budget {
+    action init() -> Budget { Budget { left: 3, used: 0 } }
+    action spend(self) -> Budget {
+        require self.used >= FLOOR || self.used + 9223372036854775807 > self.used;
+        require self.used + 1 <= LIMIT;
+        Budget { left: self.left - 1, used: USED }
+    }
+    action next(self) -> Budget { self.spend() }
+    fn balanced(self) -> Bool { self.left + self.used == 3 }
+    fn nonnegative(self) -> Bool { self.used >= 0 }
+}
+model budget {
+    init = Budget::init;
+    next = Budget::next;
+    invariants = [Budget::balanced];
+    inductive = [Budget::nonnegative];
+    deadlock = false;
+}
+""".replace("LIMIT", "4" if mode == "negative" else "3").replace("USED", used)
+       .replace("FLOOR", "2" if mode == "guard" else "0"))
+    return path
+
+
 def starts(root: Path) -> Path:
     path = root / "starts.spock"
     path.write_text("""type Lane;

@@ -13,8 +13,10 @@ partial def bounds : Cell → List String
   | .table vs => vs.flatMap fun (_,v) => match v with
     | .tag x ts => [prop x "∈" (list ts)]
     | .number x => [app "fits" x]
+    | .natural x => [app "fits" x, prop "0" "≤" x]
     | _ => []
   | .number x => [app "fits" x]
+  | .natural x => [app "fits" x, prop "0" "≤" x]
   | .set v n => ["(∀ i ∈ " ++ v ++ ", i ∈ (" ++ carrier n ++ " : List Val))"]
   | _ => []
 
@@ -35,8 +37,8 @@ partial def unpack : Cell → Val → Build (List String)
     return (← (xs.zip kvs).mapM fun ((k,a),(j,v)) => do
       unless k.val == j do throw "inconsistent initial table key"
       unpack a v).flatten
-  | .number _, .int i => return ["(" ++ toString i ++ ")"]
-  | .number _, _ => throw "expected integer initial field"
+  | .number _, .int i | .natural _, .int i => return ["(" ++ toString i ++ ")"]
+  | .number _, _ | .natural _, _ => throw "expected integer initial field"
   | .flag _, .bool b => return [toString b]
   | .flag _, _ => throw "expected Boolean initial field"
   | .set .., .set xs | .symbolicSet _, .set xs => return [list (← xs.mapM literal)]
@@ -129,10 +131,16 @@ def claims (c : Checked g name) (row : Cell) : Build Code := do
        "  apply cols.initialization startRows initialized (by kernel_rfl)\n" ++
        "  change ∀ x ∈ startRows, dom x\n  simp [dom, fits, startRows]"]
 
+-- Applicability and elaboration must both reject an unbound partial
+-- result, e.g. a checked integer embedded in a literal set.
+def checkColumns (code : Code) : Build Unit := do
+  if code.any (·.contains "missingColumn") then
+    throw "incomplete symbolic row: a checked result needs a supported comparison, guard or return"
+
 open Lean Elab Command in
 def elaborate (code : Code) : CommandElabM Unit := do
+  Lean.ofExcept (checkColumns code)
   for line in code do
-    if line.contains "missingColumn" then throwError "incomplete symbolic row"
     let stx ← ofExcept (Parser.runParserCategory (← getEnv) `command line)
     elabCommand stx
 

@@ -261,6 +261,15 @@ Require independent review and a measured remaining migration estimate.
 All M5 obligations remain, including the full SI-05 theorem and human
 review of changes to signed claims.
 
+**G3 fixed arithmetic.** The experimental driver checks symbolic sums,
+differences, products with a closed factor, comparisons and narrowing
+into stored naturals. Each intermediate operation must succeed where
+evaluated. A comparison that faults satisfies neither Boolean outcome.
+See the [disclosed arithmetic checks](research/f0029-g3-round3.md#checked-arithmetic-in-fixed-induction)
+for the kernel results, open obligations and controls. The same fixed
+strategy serves a supplied `inductive` list, explicit induction and
+the bounded successor-cap retry. Selection and budgets are unchanged.
+
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,
 marked **reachability unknown**. The report keeps the goal, exit 15 and

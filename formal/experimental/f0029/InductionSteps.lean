@@ -4,8 +4,8 @@ namespace F0029.Induction.Columns
 open Machine TypedTLA
 
 partial def resultTerm : Cell → String
-  | .checked r | .predicate r _ => r
-  | .arithmetic z => app "Raw.literal" z
+  | .checked r | .predicate r _ | .fallibleTest r => r
+  | .arithmetic e => app "IntExpr.eval" e
   | .write m k v _ =>
     "(updR " ++ resultTerm m ++ " " ++ app "EvalRes.ok" k.raw ++ " " ++ resultTerm v ++ ")"
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
@@ -31,15 +31,13 @@ partial def discharge : Cell → Cell → StateM Code Cell
       "    intros\n    apply typed_draw drawnMem\n    · assumption\n" ++
       "    all_goals simp [fits]"])
     return .number z
-  | _, .arithmetic z => do
+  | _, .arithmetic e => do
     -- Only bind the mathematical result after proving that the source
     -- operation succeeds for every enabled input, including its endpoints.
     let eq := "within" ++ toString (← get).length
-    modify (· ++ ["have " ++ eq ++ " : fits " ++ z ++ " := by\n" ++
-      "    simp only [fits, dom, inv, int_mem_range, Val.int.injEq, " ++
-      "decide_eq_true_eq, Bool.and_eq_true] at *\n    first | omega | simp_all <;> try omega",
-      "rw [literal_ok " ++ eq ++ "]"])
-    return .number z
+    modify (· ++ ["have " ++ eq ++ " : IntExpr.valid " ++ e ++ " := by prove_numeric",
+      "rw [IntExpr.succeeds " ++ eq ++ "]"])
+    return .number (app "IntExpr.value" e)
   | _, .checked r => do
     let i := toString (← get).length
     let name := "result" ++ i
@@ -109,9 +107,13 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
     -- The full advance_eq still checks the disabled branch against Step.run.
     if let .ok (.bool false) := fixed n ρ a then
       return ⟨"([],false)",["exact AllResults.empty"],[],0⟩
-    let (r,_) ← (← symbolic n ρ a).test
+    let guardCell ← symbolic n ρ a
+    let (r,_) ← guardCell.test
     let sub ← transition safety n row ρ path b picks inSubset
-    return {sub with raw := app "reqR" r sub.raw, proof := ["apply AllResults.guard","intro guardOK"] ++ sub.proof}
+    let prove := match guardCell with
+      | .fallibleTest _ => ["apply checkedGuard", "· prove_numeric", "intro guardOK"]
+      | _ => ["apply AllResults.guard", "intro guardOK"]
+    return {sub with raw := app "reqR" r sub.raw, proof := prove ++ sub.proof}
   | .call _ x _ a b | .letVal x a b =>
     transition safety n row ((x,← symbolic n ρ a)::ρ) path b picks inSubset
   | .either a b =>
