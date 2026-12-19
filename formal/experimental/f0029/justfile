@@ -1324,3 +1324,29 @@ experimental-g2-differential installation entry:
         found=1
     done < ../../../docs/research/f0029-g2-cohort.tsv
     [[ "$found" = 1 ]]
+
+# #574. Single-crate guarded builds, followed by the standard private installation.
+experimental-record-tools delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    target="$HOME/Library/Caches/vrai-fleet-cargo-target/debug"
+    build() {
+        python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked --features experimental-certified-run "$@"
+    }
+    build -p spock_types --example surface_ast_dump
+    cp "$target/examples/surface_ast_dump" "$out/"
+    build -p spock-cli --bin spock
+    cp "$target/spock" "$out/"
+
+experimental-record-export dump:
+    python3 -B record_family_cases.py export {{quote(dump)}}
+
+experimental-record-test out:
+    {{quote(out)}}/proof-only/python -B -OO record_family_cases.py test {{quote(out)}}/spock
+
+experimental-record-observe cli:
+    python3 -B record_family_cases.py observe {{quote(cli)}}
