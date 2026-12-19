@@ -225,6 +225,13 @@ restrictive freshness proof. Keep the G2 non-atom carriers (seven
 explicit refusals) and sequence-valued state (six) on the list.
 Require installed driver evidence of benefit and fresh blind inputs.
 
+**G3 round 2 did not pass.** The [diagnosis and revised order](research/f0029-g3-round2.md)
+cover all 21 unsupported selections under the same freeze. G4 is on
+hold. Address action conditionals and explicit initial choices alongside
+record returns and actor dispatch, then stored naturals, atom-free
+fixed headers and family freshness. Measure both disclosed sets as
+regressions. Blind validation requires a fresh author and a new freeze.
+
 **Induction diagnostics (planned).** When available, report a
 counterexample to induction alongside the open obligation. Show a state
 satisfying the invariants and supplied strengthening, then the enabled

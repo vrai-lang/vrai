@@ -698,10 +698,17 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
       project name (.name base) l.fields
   return .give (← pack Term.join values)
 
+/-- `Self` names the enclosing implementation's owner. A receiver
+allows field reads but only a spread permits omitted fields. The
+assignment reader also checks membership and uniqueness. -/
+def completeRecord (l : Layout) (id : Ident) (count : Nat) : Bool :=
+  (id.text == l.owner || id.text == "Self") && count == l.fields.length
+
 def record (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option Step
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     match base, receiver with
-    | none, false => guard (id.text == l.owner)
+    | none, _ => if l.outer.isNone then guard (completeRecord l id fields.length)
+                  else guard (!receiver && id.text == l.owner)
     | some (.mk .selfValue _), true => guard (id.text == "Self")
     | _, _ => none
     match l.outer with
@@ -722,6 +729,9 @@ def introduce (l : Layout) (locals : List String) (b : Binder) :
   | .mk (.mk (.path ⟨[x],_⟩) _) (.in_ (.mk (.range lo@(.mk (.int a) _) hi@(.mk (.int z) _) true) _)) _ =>
     guard (variableName l x.text && !locals.contains x.text && decide (a ≤ z))
     return (x.text,Step.over x.text (.range (.piece (.inline lo)) (.piece (.inline hi))))
+  | .mk (.mk (.path ⟨[x],_⟩) _) (.in_ e@(.mk (.set (_ :: _)) _)) _ =>
+    guard (variableName l x.text && !locals.contains x.text)
+    return (x.text,Step.over x.text (← expression l false locals none e))
   | _ =>
     let (x,d) ← binder l b
     guard (!locals.contains x)
@@ -734,10 +744,27 @@ def bindings (l : Layout) (locals : List String) (body : List String → Option 
     let (x,wrap) ← introduce l locals b
     return wrap (← bindings l (x :: locals) body bs)
 
+def chooseBranch (test : Term) (a b : Step) :=
+  Step.either (.require test a) (.require (.negate test) b)
+
+mutual
 def construct (l : Layout) (receiver : Bool) (xs : List String) : Expr → Option Step
   | .mk (.any (b :: bs) (.block (.mk [] e _))) _ =>
-    bindings l xs (fun locals => record l receiver locals e) (b :: bs)
+    bindings l xs (fun locals => construct l receiver locals e) (b :: bs)
+  | .mk (.any [] (.arms es)) _ => do
+    pack Step.either (← constructArms l receiver xs es)
+  | .mk (.block (.mk [] e _)) _ => construct l receiver xs e
+  | .mk (.if_ c (.mk [] yes _) (some no)) _ => do
+    return chooseBranch (← expression l receiver xs (some .bool) c)
+      (← construct l receiver xs yes) (← construct l receiver xs no)
+  | .mk .selfValue _ => do guard receiver; return .give (.name "self")
   | e => record l receiver xs e
+
+def constructArms (l : Layout) (receiver : Bool) (xs : List String) :
+    List Expr → Option (List Step)
+  | [] => some []
+  | e :: es => do return (← construct l receiver xs e) :: (← constructArms l receiver xs es)
+end
 
 def parameters (l : Layout) (ps : List Param) : Option (List (String × Shape)) := do
   let pairs ← ps.mapM fun
@@ -834,14 +861,18 @@ def predicate (l : Layout) (f : FnItem) : Option (String × Term) := do
 
 mutual
 def dispatch (l : Layout) (hs : List Helper) (xs : List String) : Expr → Option Step
-  | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _) (.in_ d) _] (.block (.mk [] body _))) _ => do
-    guard (variableName l x.text && !xs.contains x.text)
-    return .over x.text (← expression l true xs none d) (← dispatch l hs (x.text :: xs) body)
-  | .mk (.any (b :: bs) (.block (.mk [] body _))) _ => do
-    let ds ← (b :: bs).mapM (binder l)
+  | .mk (.any (b :: bs) body) _ => do
+    let ds ← match b :: bs with
+      | [.mk (.mk (.path ⟨[x],_⟩) _) (.in_ d) _] => do
+        guard (variableName l x.text)
+        pure [(x.text,← expression l true xs none d)]
+      | binders => binders.mapM (binder l)
     let keys := ds.map Prod.fst
     guard (distinct (keys ++ xs))
-    let v ← dispatch l hs (keys ++ xs) body
+    let v ← match body with
+      | .block (.mk [] e _) => dispatch l hs (keys ++ xs) e
+      | .arms es => do pack Step.either (← dispatchArms l hs (keys ++ xs) es)
+      | _ => none
     return ds.foldr (fun (x,d) a => Step.over x d a) v
   | .mk (.any [] (.arms arms)) _ => do
     pack Step.either (← dispatchArms l hs xs arms)

@@ -7,7 +7,7 @@ def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Opti
   | .mk .selfValue _ => do guard receiver; return .name "self"
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     let root ← match base with
-      | none => do guard (id.text == l.owner && fields.length == l.fields.length); some "self"
+      | none => do guard (completeRecord l id fields.length); some "self"
       | some (.mk .selfValue _) => do guard (receiver && id.text == "Self"); some "self"
       | some (.mk (.path ⟨[x],_⟩) _) => do
         guard (receiver && id.text == "Self" && l.stateLocals.contains x.text)
@@ -126,9 +126,6 @@ def statements (receiver : Bool) (tail : Continue) :
     return .letVal "#pair" (← actionValue l receiver xs e)
       (.letVal x.text (.left (.name "#pair")) (.letVal y.text (.right (.name "#pair")) next))
   | _,_,_ => none
-
-def chooseBranch (test : Term) (a b : Step) :=
-  Step.either (.require test a) (.require (.negate test) b)
 
 /-- Evaluate the scrutinee once. The payload projection is behind the
 Some guard. Projecting from None would fault, even for an inhabited type. -/

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+import coverage_cases
 from driver import require
 from driver_report import report_for
 from finite_cases import SPECS, variants
@@ -83,6 +84,14 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
+    starts = check(cli, coverage_cases.starts(out), "bounded", 0)
+    expect(len(starts["artifact"]["evidence"]["closure"]["states"]), 4)
+    panel = coverage_cases.choices(out)
+    complete = check(cli, panel, "panel", 0)
+    expect(len(complete["artifact"]["evidence"]["closure"]["states"]), 8)
+    noisy = check(cli, panel, "noisy", 1)
+    expect(noisy["evidence"]["claims"][0]["status"], "refuted")
+    expect(len(noisy["artifact"]["evidence"]["failure"]["trace"]), 2)
     source = SPECS / "lost_update.spock"
     safe = check(cli, source, "one_proc", 0)
     expect(safe["evidence"]["method"], "finite_closure")
