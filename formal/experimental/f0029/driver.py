@@ -110,6 +110,10 @@ def prepare(work: Path, q: dict) -> None:
 class OpenObligation(Exception):
     """Only proposal may classify an unfinished proof as inconclusive."""
 
+    def __init__(self, leaf: str, detail: str):
+        super().__init__(f"{leaf}: {detail}".strip())
+        self.leaf = leaf
+
 
 def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False,
              record: bool = False) -> dict:
@@ -138,7 +142,7 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
             if len(detail) > 800:
                 detail = detail[:380] + " ... " + detail[-400:]
             phase = f"{leaf} ({template})" if record else leaf
-            raise OpenObligation(f"{phase}: {detail}".strip())
+            raise OpenObligation(phase, detail)
     if proc.returncode:
         raise ValueError(f"{leaf} exit {proc.returncode}: "
                          + (proc.stdout + proc.stderr)[-1600:].decode(errors="replace"))
@@ -269,6 +273,37 @@ def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
     return induction_claim(q, summary), metrics
 
 
+def explain_open(work: Path, q: dict, error: OpenObligation) -> str:
+    """Only an opted-in fixed induction attempt can spend time on diagnostics.
+
+    The finite-cap retry has a hard proposal deadline. Even a successful
+    diagnostic could turn that result into a timeout, so leave it alone.
+    """
+    goal = str(error)
+    if "retry" in q or error.leaf not in ("InductionSafety", "InductionAdvance"):
+        return goal
+    try:
+        run_leaf(work, "DriverCTI")
+        path = work / "cti.json"
+        if not path.exists() or path.stat().st_size > 16384:
+            return goal
+        row = decode(path.read_bytes())
+        subject = row["subject"]
+        induction_claim(q, subject)
+        goals = subject["invariants"]
+        refs = goals + subject["inductive"]
+        i = row["occurrence"]
+        require(type(i) is int and 0 <= i < len(refs), "unknown predicate")
+        require(row["action"] and row["pre"] != row["post"], "incomplete transition")
+        detail = dict(pre=row["pre"], action=row["action"], post=row["post"],
+                      fails="::".join(refs[i]), role="invariants" if i < len(goals) else "inductive",
+                      occurrence=i if i < len(goals) else i - len(goals))
+        return goal + " | counterexample to induction (reachability unknown) " + encode(detail).decode()
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        # A missing, stopped or malformed diagnostic cannot affect certification.
+        return goal
+
+
 def propose(work: Path, q: dict, witness: str | None) -> dict:
     if strategy(q) == "replay":
         artifact = decode(witness)
@@ -289,11 +324,7 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
                         artifact=None, cap=result.get("cap"))
         require(result["outcome"] == "candidate", "no proposal")
         if inductive:
-            try:
-                artifact, _ = induction(work, q, proposing=True)
-            except OpenObligation as error:
-                return dict(conclusion=dict(status="inconclusive", obligation=str(error)),
-                            artifact=None)
+            artifact, _ = induction(work, q, proposing=True)
             return dict(conclusion=safe(q), artifact=artifact)
         artifact = decode((work / "candidate.json").read_bytes())
     return dict(conclusion=finite(q, artifact), artifact=artifact)
@@ -317,6 +348,12 @@ def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
     return finite(q, artifact, summary), metrics
 
 
+def proposal_peak_bytes() -> int:
+    rss = max(resource.getrusage(which).ru_maxrss
+              for which in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
+    return rss * (1 if sys.platform == "darwin" else 1024)
+
+
 def main(phase: str) -> None:
     if phase == "pins":
         print(json.dumps(pins()))
@@ -329,10 +366,17 @@ def main(phase: str) -> None:
         work = Path(directory)
         prepare(work, q)
         if phase == "propose":
-            result = propose(work, q, data["witness"])
-            rss = max(resource.getrusage(which).ru_maxrss
-                      for which in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
-            result["peak_bytes"] = rss * (1 if sys.platform == "darwin" else 1024)
+            try:
+                result = propose(work, q, data["witness"])
+            except OpenObligation as error:
+                # Freeze the proof attempt's high-water mark before waiting on
+                # the separately guarded diagnostic. Child RSS is cumulative.
+                peak = proposal_peak_bytes()
+                goal = explain_open(work, q, error)
+                result = dict(conclusion=dict(status="inconclusive", obligation=goal),
+                              artifact=None, peak_bytes=peak)
+            else:
+                result["peak_bytes"] = proposal_peak_bytes()
         else:
             require(phase == "verify" and set(data) == {"request", "artifact"}, "verifier packet")
             conclusion, metrics = verify(work, q, data["artifact"])

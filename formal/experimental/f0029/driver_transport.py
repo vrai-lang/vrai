@@ -7,11 +7,13 @@ tests. No result here is evidence for any Spock model.
 import json
 import os
 from pathlib import Path
+import resource
 import runpy
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -79,9 +81,16 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         if mode == "cap-refused":
             result = dict(outcome="unsupported", reason="test domain")
         proposal.write_text(json.dumps(result))
-    elif leaf == "InductionSafety" and mode in ("open", "cap-open"):
+    elif leaf == "InductionSafety" and mode in (
+            "open", "cap-open", "cti", "cti-stop", "cti-memory", "proposal-memory"):
         outcome = 1
         message = b"InductionSafety.lean:12:1: error: unsolved goals\nx : Int\nh : x = 3\n"
+    elif leaf == "DriverCTI" and mode in ("cti", "cti-stop", "cti-memory", "cap-open"):
+        # Even a complete file from a failed diagnostic process must be ignored.
+        (cwd / "cti.json").write_text(json.dumps(dict(
+            subject=dict(scope, inductive=[]), occurrence=0, pre={"x": 0},
+            action=["State::next"], post={"x": 2})))
+        outcome = int(mode in ("cti-stop", "cti-memory"))
     elif leaf == "DriverResult":
         if mode == "cap-fifo" and sys.argv[1] == "verify":
             replaced = Path("../fifo-fixture.spock")
@@ -92,6 +101,8 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         claim.write_text(json.dumps(dict(scope, inductive=[])))
     status = dict(exit=outcome, stop_reason="wall time" if mode == "timeout" else None,
                   mode="direct", peak_bytes=1234, wall=1.5)
+    if leaf == "DriverCTI" and mode == "cti-memory":
+        status.update(stop_reason="memory", peak_bytes=(16384 << 20) + 4096)
     return subprocess.CompletedProcess(args, outcome, message, json.dumps(status).encode())
 
 
@@ -101,6 +112,25 @@ def supervisor() -> None:
         sys.stdin.close()
         print(json.dumps(dict(conclusion=dict(status="unsupported", reason="early", affected=[]),
                               artifact=None)))
+        return
+    # Darwin includes the waited guard's descendants in the child high-water mark.
+    mode = Path("case").read_text()
+    if mode in ("cti-memory", "proposal-memory"):
+        peak = 1234
+
+        def measured_guard(args: list, **kwargs) -> subprocess.CompletedProcess:
+            nonlocal peak
+            result = guard(args, **kwargs)
+            if Path(args[-1]).stem == ("DriverCTI" if mode == "cti-memory" else "InductionSafety"):
+                peak = (16384 << 20) + 4096
+            return result
+
+        def usage(which: int) -> SimpleNamespace:
+            value = peak if which == resource.RUSAGE_CHILDREN else 1024
+            return SimpleNamespace(ru_maxrss=value if sys.platform == "darwin" else value // 1024)
+
+        with patch.object(subprocess, "run", measured_guard), patch.object(resource, "getrusage", usage):
+            runpy.run_path("worker.py", run_name="__main__")
         return
     with patch.object(subprocess, "run", guard):
         runpy.run_path("worker.py", run_name="__main__")
@@ -300,6 +330,19 @@ def cases(installed: Path, root: Path) -> None:
     mode.write_text("open")
     pending = check(cli, source, "one_proc", 15, strategy="inductive")
     expect(pending["evidence"]["conclusion"]["obligation"], "InductionSafety: x : Int h : x = 3")
+    for case in ("cti", "cti-stop", "cti-memory"):
+        mode.write_text(case)
+        answer = check(cli, source, "one_proc", 15, strategy="inductive")
+        goal = answer["evidence"]["conclusion"]["obligation"]
+        original = pending["evidence"]["conclusion"]["obligation"]
+        if case == "cti":
+            contains(goal, original + " | counterexample to induction (reachability unknown)")
+            contains(goal, "State::no_lost_update")
+        else:
+            expect(goal, original)
+    mode.write_text("proposal-memory")
+    rejected = check(cli, source, "one_proc", 150, strategy="inductive")
+    contains(rejected["error"], "invalid proposal RSS")
     mode.write_text("short")
     witness = root / "large.json"
     witness.write_text(json.dumps("a" * (2 * 1024 * 1024)))
