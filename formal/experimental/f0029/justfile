@@ -1276,7 +1276,8 @@ experimental-family-passes runner modules dump out:
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
-        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyFrontRun FamilySafetyTransfer; do
+        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
+        FamilyHelper FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1288,7 +1289,9 @@ experimental-family-passes runner modules dump out:
         # The selected next starts with one binder on publish and tcommit.
         # Prepared has two coordinator arms before its nested choice.
         if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
-        if [[ $name = tcommit ]]; then current+=(FamilyCommitInit); fi
+        if [[ $name = tcommit ]]; then
+            current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers)
+        fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish ]]; then
             current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated
