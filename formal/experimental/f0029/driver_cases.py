@@ -84,6 +84,12 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
+    safe = check(cli, coverage_cases.naturals(out, 1, 0), "credits", 0)
+    expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)
+    bad_write = check(cli, coverage_cases.naturals(out, 2, 0), "credits", 1)
+    expect(bad_write["evidence"]["conclusion"]["failure"], "stepFault")
+    bad_arg = check(cli, coverage_cases.naturals(out, 1, 1), "credits", 1)
+    expect(bad_arg["evidence"]["conclusion"]["failure"], {"predicateFault": {"slot": 0}})
     starts = check(cli, coverage_cases.starts(out), "bounded", 0)
     expect(len(starts["artifact"]["evidence"]["closure"]["states"]), 4)
     panel = coverage_cases.choices(out)

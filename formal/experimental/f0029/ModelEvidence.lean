@@ -15,6 +15,7 @@ before lowering, and the full lexical context at this occurrence. -/
 inductive ValueIn : Signatures → Context → Term → Shape → Type where
   | piece : Piece Γ s t → ValueIn Φ Γ (.piece s) t
   | widen : ValueIn Φ Γ a .nat → ValueIn Φ Γ (.widen a) .int
+  | narrow : ValueIn Φ Γ a .int → ValueIn Φ Γ (.narrow a) .nat
   | inl (u : Shape) : ValueIn Φ Γ a t → ValueIn Φ Γ (.inl u a) (.sum t u)
   | inr (t : Shape) : ValueIn Φ Γ a u → ValueIn Φ Γ (.inr t a) (.sum t u)
   | negate : ValueIn Φ Γ a .bool → ValueIn Φ Γ (.negate a) .bool
@@ -104,6 +105,7 @@ def inferIn (Φ : Signatures) (Γ : Context) : (e : Term) → Result Φ Γ e
     let ⟨_,v⟩ ← elaboratePiece Γ s
     return ⟨_,.piece v⟩
   | .widen a => do return ⟨_, .widen (← expect .nat (inferIn Φ Γ a))⟩
+  | .narrow a => do return ⟨_, .narrow (← expect .int (inferIn Φ Γ a))⟩
   | .inl t a => do
     let ⟨_, v⟩ ← inferIn Φ Γ a
     return ⟨_, .inl t v⟩

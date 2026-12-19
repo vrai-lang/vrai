@@ -126,3 +126,19 @@ generated predicate. Round 1 fixed wiring also passed all induction
 phases. Round 2 d04 stopped at step safety. The first round's pool
 family still failed the label exclusion proof. These are component
 checks pending installed reruns. The sealed scores above remain fixed.
+
+The stored-natural extension adds a typed narrowing step, an independent
+source result and two proof branches in `ValueIn.typed` and
+`ValueIn.preserves`. Existing completeness automation covered the new
+constructor. Shared scalar actuals still use the raw checker. A nested
+arithmetic actual is checked before calling the generic function, even
+if the function ignores it. Signed comparisons widen reads.
+
+The same component checks closed round 1 c05 (81 states), constrained
+c07 (36) and round 2 c04 (71). They replayed step faults on both c08s,
+the second invariant in round 2 c05 and a predicate fault in slot 2
+in c09. Ordinary Rust checking agreed on all seven, including the three
+closure counts. The largest sampled verifier peak was 1,621,458,944
+bytes on c05 in round 1. Three new driver controls check two-state
+closure, negative map storage and eager evaluation of an ignored actual.
+They were all refused before the change.

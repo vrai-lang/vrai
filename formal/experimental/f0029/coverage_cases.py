@@ -3,6 +3,39 @@
 from pathlib import Path
 
 
+def naturals(root: Path, debit: int, probe: int) -> Path:
+    path = root / f"credits{debit}{probe}.spock"
+    path.write_text("""type Slot;
+struct Choice<T> { value: T }
+impl<T> Choice<T> {
+    fn pick(test: Bool, a: T, b: T) -> T { if test { a } else { b } }
+}
+struct Credits { total: Nat, credit: Map<Slot, Nat> }
+impl Credits {
+    action init() -> Credits {
+        Credits { total: 1, credit: { s -> 1 for s: Slot } }
+    }
+    action take(self, s: Slot) -> Credits {
+        if self.credit[s] > 0 {
+            Credits { total: self.total - 1,
+                      credit: self.credit.update(s, self.credit[s] - DEBIT) }
+        } else { self }
+    }
+    action next(self) -> Credits { any s: Slot { self.take(s) } }
+    fn valid(self) -> Bool {
+        Choice::<Nat>::pick(false, self.total - PROBE, self.total) >= 0
+    }
+}
+model credits {
+    type Slot = {s1};
+    init = Credits::init;
+    next = Credits::next;
+    invariants = [Credits::valid];
+}
+""".replace("DEBIT", str(debit)).replace("PROBE", str(probe)))
+    return path
+
+
 def choices(root: Path) -> Path:
     path = root / "choices.spock"
     path.write_text("""type Port;

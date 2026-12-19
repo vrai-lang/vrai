@@ -94,6 +94,7 @@ An atom binder ranges over the selected declaration's labels in order. -/
 inductive Term where
   | piece (site : Site)
   | widen (x : Term)
+  | narrow (x : Term)
   | inl (other : Shape) (x : Term)
   | inr (other : Shape) (x : Term)
   | negate (x : Term)
@@ -219,6 +220,7 @@ def window (xs : List Val) (lo hi : Int) : EvalRes :=
 def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
   | .piece p => p.eval ρ
   | .widen e => e.evalIn n δ ρ
+  | .narrow e => match e.evalIn n δ ρ with | .ok v => Raw.nonnegative v | .err => .err
   | .inl _ a => match a.evalIn n δ ρ with | .ok v => .ok (.inl v) | .err => .err
   | .inr _ a => match a.evalIn n δ ρ with | .ok v => .ok (.inr v) | .err => .err
   | .negate a => match a.evalIn n δ ρ with | .ok (.bool b) => .ok (.bool (!b)) | _ => .err

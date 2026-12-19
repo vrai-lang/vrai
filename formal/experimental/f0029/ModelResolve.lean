@@ -127,11 +127,19 @@ def column (l : Layout) : TypeExpr → Option Shape
     return .map (← column l k) (← column l v)
   | t => scalar l t
 
+/-- Nat is a storage destination. Keep the distinction on map values
+as well as individual fields, without admitting arbitrary Nat keys. -/
+def storedColumn (l : Layout) (t : TypeExpr) : Option Shape := do
+  if bare t == some "Nat" then return .nat
+  if let .mk (.path ⟨[m],_⟩ [k,v]) _ := t then
+    if m.text == "Map" && bare v == some "Nat" then return .map (← column l k) .nat
+  column l t
+
 def fieldShape (l : Layout) : TypeExpr → Option Shape
   | .mk (.range (.mk (.int lo) _) (.mk (.int hi) _) true) _ => do
     guard (lo ≤ hi)
     return .int
-  | t => column l t
+  | t => storedColumn l t
 
 def pack (pair : α → α → α) : List α → Option α
   | [] => none
@@ -245,7 +253,7 @@ def bindInstance (l : Layout) (t : Target) (args : List Term) (want : Option Sha
       let k ← Raw.Provider.scalar ty
       return (x.text, Term.ascribe (ofScalar k) a)
   let body := Term.piece (.instanceBody t)
-  let body := if want == some .int && t.context.dst == .nat then Term.widen body else body
+  let body := if want != some .nat && t.context.dst == .nat then Term.widen body else body
   let useArgs := stages.foldr (fun (x,_) b => Term.bind x (.name ("#arg." ++ x)) b) body
   return stages.foldr (fun (x,a) b => Term.bind ("#arg." ++ x) a b) useArgs
 
@@ -378,15 +386,17 @@ def localBindings (visit : Reader) (l : Layout) (receiver : Bool) (locals : List
     ctx := {ctx with hints := hs ++ ctx.hints}
   return (ctx,names,bound.reverse)
 
+def scalarArgument (l : Layout) (dst : Raw.Scalar) (e : Expr) : Option Term :=
+  match h : Raw.Provider.scope l.scalarParams with
+  | some env => some (.piece (.argument ⟨e,dst,l.scalarParams,env,Raw.Provider.scope_iff.mp h⟩))
+  | none => none
+
 def actuals (expression : Reader) (l : Layout) (receiver : Bool) (xs : List String) :
     List Arg → List Param → Option (List Term)
   | [], [] => some []
   | .mk none e :: rest, .mk _ ty _ :: ps => do
     let dst ← Raw.Provider.scalar ty
-    let a ← if shared l l.scalarNames e then do
-        match h : Raw.Provider.scope l.scalarParams with
-        | some env => some (Term.piece (.argument ⟨e,dst,l.scalarParams,env,Raw.Provider.scope_iff.mp h⟩))
-        | none => none
+    let a ← if shared l l.scalarNames e then scalarArgument l dst e
       else expression l receiver xs (some (ofScalar dst)) e
     return a :: (← actuals expression l receiver xs rest ps)
   | _, _ => none
@@ -453,11 +463,22 @@ def injectArgs (read : Reader) (l : Layout) (receiver : Bool) (locals : List Str
     | _ => none
   return c.inject (.ascribe c.arg (← pack Term.join fields))
 
+/-- Arithmetic and comparisons consume integers. The other operand
+being a Nat does not impose a nonnegative destination on this one. -/
+def operandHint (l : Layout) (e : Expr) : Option Shape :=
+  match hint l e with | some .nat => some .int | t => t
+
+def readStored (t : Option Shape) (a : Term) : Term :=
+  if t == some .nat then .widen a else a
+
 def visit : Nat → Reader
   | 0 => fun _ _ _ _ _ => none
   | fuel + 1 => fun l receiver locals want input =>
     let expression := visit fuel
-    match input with
+    if want == some .nat then do
+      if shared l l.scalarNames input then return ← scalarArgument l .nat input
+      return .narrow (← expression l receiver locals (some .int) input)
+    else match input with
     | .mk (.seq []) sp => do
       let some (.seq t) := want | none
       if t == .int then return .piece (.emptyInts sp)
@@ -500,25 +521,27 @@ def visit : Nat → Reader
       l.tests.lookup m.text
     | .mk (.field (.mk (.field (.mk .selfValue _) parent) _) f) _ => do
       guard receiver
-      if l.outer.map Prod.fst == some parent.text then return ← project f.text (.name "self") l.fields
+      if l.outer.map Prod.fst == some parent.text then
+        return readStored (l.columns.lookup f.text) (← project f.text (.name "self") l.fields)
       guard l.outer.isNone
       recordField l (← l.columns.lookup parent.text)
         (← project parent.text (.name "self") l.fields) f.text
     | .mk (.field (.mk (.path ⟨[x],_⟩) _) f) _ => do
       guard (locals.contains x.text)
-      if l.stateLocals.contains x.text then return ← project f.text (.name x.text) l.fields
+      if l.stateLocals.contains x.text then
+        return readStored (l.columns.lookup f.text) (← project f.text (.name x.text) l.fields)
       recordField l (← l.hints.lookup x.text) (.name x.text) f.text
     | .mk (.field (.mk .selfValue _) f) _ => do
       guard (receiver && l.outer.isNone)
-      project f.text (.name "self") l.fields
+      return readStored (l.columns.lookup f.text) (← project f.text (.name "self") l.fields)
     | .mk (.field e f) _ => do
       recordField l (← hint l e) (← expression l receiver locals none e) f.text
     | .mk (.binary .lt x y) _ => do
       return .lt (← expression l receiver locals (some .int) x)
         (← expression l receiver locals (some .int) y)
     | .mk (.binary op x y) _ => do
-      let a ← expression l receiver locals (hint l y) x
-      let b ← expression l receiver locals (hint l x) y
+      let a ← expression l receiver locals (operandHint l y) x
+      let b ← expression l receiver locals (operandHint l x) y
       match op with
       | .concat => return .append a b
       | .add => return .add a b
@@ -547,7 +570,7 @@ def visit : Nat → Reader
     | .mk (.index t k) _ => do
       let v ← expression l receiver locals none t
       if let some (.seq _) := hint l t then return .atIndex v (← expression l receiver locals (some .int) k)
-      return .index v (← expression l receiver locals none k)
+      return readStored (element (hint l t)) (.index v (← expression l receiver locals none k))
     | .mk (.method t m [.mk none e]) _ => do
       guard (m.text == "push")
       let v ← expression l receiver locals none t

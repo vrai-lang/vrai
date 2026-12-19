@@ -28,6 +28,7 @@ theorem Signatures.core_bind (Φ : Signatures) (key : String) (a r : Shape) :
 def ValueIn.emit (n : Nat) : ValueIn Φ Γ e t → Expr
   | .piece p => p.emit
   | .widen a => a.emit n
+  | .narrow a => Mark.narrow.emit (a.emit n)
   | .inl _ a => .inl (a.emit n)
   | .inr _ a => .inr (a.emit n)
   | .negate a => .not (a.emit n)
@@ -100,6 +101,10 @@ theorem ValueIn.typed (v : ValueIn Φ Γ e t) : HasTypeM Φ.core Γ.core (v.emit
   induction v with
   | piece p => exact p.typed
   | widen _ h => exact h
+  | @narrow Φ Γ _ _ h =>
+    have read : HasTypeM Φ.core (Γ.core.extend "n" .int) (.var "n") .int :=
+      .var (by simp [TyEnv.extend])
+    exact .letIn h (.ite (.le .intLit read) read (.choose .setEmpty .boolLit))
   | inl _ _ h => exact .inl h
   | inr _ _ h => exact .inr h
   | negate _ h => exact .not h
@@ -277,6 +282,15 @@ theorem ValueIn.preserves (v : ValueIn Φ Γ e t) (δ : FnEnv) :
     evalM machineCfg δ ρ (v.emit n) = e.evalIn n δ ρ := by
   induction v generalizing ρ δ with
   | piece p => exact p.preserves
+  | @narrow _ _ a _ ih =>
+    rw [emit, Mark.emit, evalM, ih, Term.evalIn]
+    cases a.evalIn n δ ρ with
+    | err => rfl
+    | ok v =>
+      cases v <;> try rfl
+      rename_i z
+      by_cases h : 0 ≤ z <;>
+        simp [evalM, ValEnv.extend, Raw.nonnegative, h, IntMode.chk, inI64b] <;> rfl
   | @singleton _ _ a _ v ih =>
     simp only [emit, evalM, ih, Term.evalIn]
     cases a.evalIn n δ ρ <;> rfl

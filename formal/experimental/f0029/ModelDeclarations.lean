@@ -153,7 +153,7 @@ def environment (h : Frame.Input) (items : List Item) (s : StructItem)
     | .impl _ | .fn _ | .model _ | .spec _ => pure ()
     | _ => throw .declarations
   let cols ← s.fields.mapM fun f => do
-    let t ← need (.column f.name.text) (column l f.ty)
+    let t ← need (.column f.name.text) (storedColumn l f.ty)
     return (f.name.text,t)
   return {l with columns := cols}
 
