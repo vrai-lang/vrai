@@ -14,6 +14,8 @@ from driver import decode, digest, encode, require
 # Coordinator seals published on #556 before answer disclosure, in track
 # order. Never learn the expected digest from the supplied archive.
 ORIGINAL = "49696a8c2cdfe876adaa2a3f9a4f4d041af0e50c40d974b626c9477db35035dc"
+ROUND_THREE = "ec6b26923a5c7c06e4a897ca83a1f2b66619926c504be9e4742ff8fb04fbde70"
+ARCHIVES = {"1": ("capture2", ORIGINAL), "2": ("capture", ORIGINAL), "3": ("cap", ROUND_THREE)}
 SEALED = {
     "1": {
         "finite": "d8d88096c8c878890138021e34aa0fd32d1009776b05369990eec83db505c218",
@@ -24,6 +26,11 @@ SEALED = {
         "finite": "b1b18f38b5b4efa7b994eb678f8efd60795274b964a9ba2688cd7933ce60cda4",
         "inductive": "13761507eac9bf4e8d49722c0b31c84d10d39ff8f0f885d9a51d8685f8e3db31",
         "parametric": "0568d2a84fcfdaaa6a3116fec63d9cb3538cd7296c7bd12b55691afdd829c278",
+    },
+    "3": {
+        "finite": "abd7f37e5383a7cd33e425d508a73b18bc50ed3c3ff9d80714d7f1dfd4c0bb01",
+        "inductive": "9c8b77729781659d85c0923d68610afbfae94ed3f2d1208e2d6ebf45c8b39fec",
+        "parametric": "7adac04a81e93e02f5731c4bf114583f9c59a34c87774e5d4b6744e0a8f74aaa",
     },
 }
 
@@ -36,7 +43,7 @@ class Disclosed:
     files: list[dict[str, bytes]]
 
 
-def restore(root: Path, answers: Path, track: str, seal: str) -> Disclosed:
+def restore(root: Path, answers: Path, track: str, seal: str, published: str) -> Disclosed:
     # Old stdout and packets never enter the new measurement.
     raw = (root / "capture.json").read_bytes()
     require(digest(raw) == seal, f"{track}: wrong historical capture")
@@ -44,7 +51,7 @@ def restore(root: Path, answers: Path, track: str, seal: str) -> Disclosed:
     manifest = (root / "inputs.json").read_bytes()
     suite = public(manifest, index["inputs_sha256"])
     require(suite["track"] == track and suite["freeze_sha256"] == index["freeze_sha256"]
-            == digest((root / "freeze.json").read_bytes()) == ORIGINAL, "wrong track or freeze")
+            == digest((root / "freeze.json").read_bytes()) == published, "wrong track or freeze")
     files = [sources(root / "cases" / c["id"] / "source", c) for c in suite["cases"]]
     key = answers.read_bytes()
     disclose(suite, key)
@@ -52,9 +59,9 @@ def restore(root: Path, answers: Path, track: str, seal: str) -> Disclosed:
 
 
 def historical(archive: Path, number: str) -> dict[str, Disclosed]:
-    prefix = "capture2" if number == "1" else "capture"
+    prefix, published = ARCHIVES[number]
     return {track: restore(archive / f"{prefix}-{track}", archive / f"score-{track}" / "answers.json",
-                           track, seal) for track, seal in SEALED[number].items()}
+                           track, seal, published) for track, seal in SEALED[number].items()}
 
 
 def rerun(installation: Path, lock: bytes, original: Disclosed, out: Path) -> dict:
