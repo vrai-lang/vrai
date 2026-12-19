@@ -4312,7 +4312,9 @@ targets the installed experimental driver with the corpus two-phase
 commit protocol, ordinary safety predicates and deadlock checking.
 The stock kernel checked all four predicates and progress for every
 positive manager count. Removing the all-prepared guard left the vote
-and message obligation open. Installed driver acceptance is pending.
+and message obligation open. Installed acceptance at `b48f18388` covered
+the four-request `prepared.spock`. The merged label freshness controls
+await a new installed run.
 
 ### Historical findings and review
 

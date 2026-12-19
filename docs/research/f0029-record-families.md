@@ -1,21 +1,25 @@
 # F0029 experimental record families (#574)
 
-**Kernel checked at eda643821.** The stock Lean kernel checked
-`everySize` for every positive manager count, including all four
-requested predicates and deadlock freedom. The premature-commit control
-left preservation open. The checks used the driver templates directly
-with the cached exporter. Installed selection, the second proof pass
-and receipt issuance still need a host run.
+**Installed acceptance passed at b48f18388.** The experimental driver
+certified `prepared.spock` for every positive manager count, including
+all four requested predicates and deadlock freedom. The premature-commit
+control left preservation open. The merged freshness fix and two new
+collision controls await a fresh installed run.
 
 ## Input and claim
 
+The two-phase commit certificate covers the generated `prepared.spock`
+with four proved predicates, `consistent`, `all_prepared`, `decision`
+and `votes`. It does not directly certify the original one-request
+`tcommit.spock` or the unmodified `two_phase.spock`.
 The [test harness](../../formal/experimental/f0029/record_family_cases.py)
-reads [two_phase.spock](../../spock/specs/two_phase.spock). The state,
-initialization, seven actions, choice tree, original consistency predicate,
-three labels and default deadlock setting are unchanged. The harness adds
-three ordinary predicates and lists them alongside consistency. All four
-are requested safety properties. No assumption, new proof hint syntax,
-model-specific Lean or invariant inference is used.
+reads [two_phase.spock](../../spock/specs/two_phase.spock) and adds the
+last three predicates as ordinary requests. The state, initialization,
+seven actions, choice tree, original consistency predicate, three labels
+and default deadlock setting are unchanged. No assumption, new proof hint
+syntax, model-specific Lean or invariant inference is used. The original
+[tcommit.spock](../../spock/specs/tcommit.spock) has its own separate
+single-map certificate for consistency alone.
 
 * Consistency forbids an Aborted and a Committed manager in the same state.
 * If Commit has been sent, every manager is recorded by the coordinator
@@ -90,8 +94,11 @@ requires a stock-kernel receipt over positive RM sizes, the original
 anchor and singleton, and an inconclusive step with no receipt for
 premature commit. The separate [publish fixture](../../formal/experimental/f0029/fixtures/publish.spock)
 has one set, no coordinator and two worker labels. It exercises the same
-templates and has a deadlocking control. The final case rechecks the
-original single-map family.
+templates and has a deadlocking control. Two variants declare `w3` as
+a free function name or its parameter. Both parse at the two-worker
+anchor, but the third generated label conflicts. Each must report
+`unsupported` with the family label diagnostic and no receipt.
+The final case rechecks the original single-map family.
 
 With cached debug tools, `experimental-record-export` parsed and lowered
 four inputs. `experimental-record-observe` ran ordinary Rust checking.
@@ -116,8 +123,8 @@ three mandatory checks.
 | `experimental-record-tools` with delivery-v2 and fresh scratch | Exit 1 at `vrai-fleet-cargo.lock` before Cargo started |
 | `experimental-record-check` with delivery-v2 and fresh scratch | Exit 1 at `.lean-slot-0` before the first shared module. Zero installed cases executed |
 
-Calling `lane_lean.py` directly resolved the Lean lock failure. Using
-stock Lean 4.37.0, one thread and a 16384 MiB limit, all 152 shared
+At `eda643821`, calling `lane_lean.py` directly resolved the Lean lock
+failure. Using stock Lean 4.37.0, one thread and a 16384 MiB limit, all 152 shared
 modules from `experimental-induction-modules` and
 `experimental-driver-modules` compiled. The per-request checks used
 fresh directories separate from those modules. All five family probes
@@ -135,13 +142,31 @@ Both failed step phases exited 1 with unsolved goals and no guard stop.
 The audits rejected the incomplete proofs and neither produced a step
 module or claim. For all three successful families, `everySize` and
 `certified` reported only `propext`, `Classical.choice` and `Quot.sound`.
-The replay theorem reported the same axioms. These checks produced no
-installed receipts. With the shared modules available, the remaining
-host recipes are `experimental-record-tools`, `experimental-driver-install`
-and `experimental-record-test`.
+The replay theorem reported the same axioms. These direct checks produced
+no installed receipts.
 
 The observed debug binaries had the following SHA-256 digests. Their
 build provenance was not independently verified.
 
 * Exporter `4c38dc2b145dd47798baea013ba1830a8a91b23e62761aa37baa45e720b0dbdc`
 * CLI `d5fd8cf46ebae4cbcbd920397ec0683f713962af1f4a3809db256063280b7e8e`
+
+### Installed acceptance and freshness review
+
+The host ran `experimental-record-tools` and `experimental-driver-install`.
+The initial test rejected a noncanonical temporary path before proof
+selection. After the path fix at `b48f18388`, `experimental-record-test`
+exited 0. The driver certified `prepared.spock`, `publish.spock` and
+`tcommit.spock`. It reported incomplete results for `premature.spock`
+and `stalled.spock`. The receipt for `prepared.spock` was
+`c299ce1fa692294a2326d725cb100e690e7ad56b675988998c94eb22b507611b`.
+
+Review found that the original declaration inventory omitted free
+functions and their parameters. Both new `w3` inputs returned `candidate`
+with the old probe. Merge `18408eb4c` incorporates `1cdd28aab` from F0029.
+The same `freshLabel` theorem now ranges over the expanded inventory.
+With the rebuilt generators, both direct probes returned `unsupported`
+because a generated family label conflicts with a declaration.
+The host exporter parsed and lowered all six record inputs. Direct
+checks again proved all three safe families and left the premature
+commit and stalled worker obligations open.

@@ -65,9 +65,27 @@ def stalled_case(folder: Path) -> Path:
     return stalled
 
 
+def label_collisions(folder: Path) -> list[Path]:
+    # The anchor only declares w1 and w2. The first conflict is at size three.
+    source = PUBLISH.read_text()
+    boundary = "impl State {"
+    expect(source.count(boundary), 1)
+    cases = []
+    for kind, declaration in (
+        ("function", "fn w3(v: Bool) -> Bool { v }"),
+        ("parameter", "fn copy(w3: Bool) -> Bool { w3 }"),
+    ):
+        path = folder / f"publish-{kind}.spock"
+        path.write_text(source.replace(boundary, f"{declaration}\n\n{boundary}"))
+        cases.append(path)
+    return cases
+
+
 def exported(dump: Path, paths: tuple[Path, Path]) -> None:
-    stalled = stalled_case(paths[0].parent)
-    for source, model in [(paths[0], MODEL), (paths[1], MODEL), (PUBLISH, "workers"), (stalled, "workers")]:
+    folder = paths[0].parent
+    workers = [PUBLISH, stalled_case(folder), *label_collisions(folder)]
+    for source in [*paths, *workers]:
+        model = MODEL if source in paths else "workers"
         graph = json.loads(subprocess.check_output([dump, source.name], cwd=source.parent))
         expect(graph.get("error"), None)
         expect(graph["lowered"], {model: None})
@@ -100,6 +118,10 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
     expect(publish["artifact"]["subject"]["anchor"], 2)
     blocked = check(cli, stalled_case(safe.parent), "workers", 15, "--family", "Worker")
     contains(blocked["evidence"]["conclusion"]["obligation"], "RecordStep")
+    for source in label_collisions(safe.parent):
+        collision = check(cli, source, "workers", 15, "--family", "Worker")
+        expect(collision["evidence"]["conclusion"]["status"], "unsupported")
+        contains(collision["attempts"][0]["diagnostic"], "family label conflicts")
     prior = check(cli, SPECS / "tcommit.spock", MODEL, 0, "--family", "RM")
     expect(prior["evidence"]["method"], "parametric_induction")
 
