@@ -16,7 +16,7 @@ interface Tracked {
   document: vscode.TextDocument;
   collection: vscode.DiagnosticCollection;
   sources: ReadonlyMap<string, Buffer>;
-  pending: { controller: AbortController; changes: Set<string> } | undefined;
+  pending: { controller: AbortController; recheck: Set<string> } | undefined;
 }
 
 function enabled(): boolean {
@@ -136,8 +136,8 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     }
     invalidate(entry);
     const controller = new AbortController();
-    const changes = new Set<string>();
-    entry.pending = { controller, changes };
+    const recheck = new Set<string>();
+    entry.pending = { controller, recheck };
     const version = document.version;
     const configuration = vscode.workspace.getConfiguration();
     const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? process.cwd();
@@ -160,10 +160,12 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     if (controller.signal.aborted || tracked.get(key)?.pending?.controller !== controller) return;
     if (result.kind === 'done') {
       entry.sources = result.sources;
-      // Imports may have changed after graph verification, even during cleanup.
-      // Remove before reading so another event at the await queues a fresh check.
-      for (const file of changes) {
-        changes.delete(file);
+      // The workspace watcher misses standalone files and excluded imports.
+      // After cleanup compare the entire graph with the verified snapshot.
+      for (const file of result.sources.keys()) recheck.add(file);
+      for (const file of recheck) {
+        // A watcher event during the read must be able to queue this file again.
+        recheck.delete(file);
         const checked = result.sources.get(file);
         if (!checked) continue;
         const bytes = await readFile(file).catch(() => undefined);
@@ -226,7 +228,7 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     const snapshots = new Map<Tracked, Buffer>();
     for (const entry of tracked.values()) {
       if (entry.pending) {
-        entry.pending.changes.add(uri.fsPath);
+        entry.pending.recheck.add(uri.fsPath);
       } else {
         const checked = entry.sources.get(uri.fsPath);
         if (checked) snapshots.set(entry, checked);

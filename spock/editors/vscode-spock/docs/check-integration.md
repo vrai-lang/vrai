@@ -34,10 +34,11 @@ temporary directory. It removes the directory after the run. See the
 4. Publish results together. Each checked entry owns its diagnostics collection,
    separate from other entries and the language server. Editing an entry or
    import clears dependent diagnostics and trace navigation. Saving reruns
-   affected checks. The extension records filesystem events throughout the
-   run, including cleanup. Before displaying results, it rechecks changed files
-   in the new graph against the verified bytes, even for closed imports.
-   A superseded run cannot reinstall older findings.
+   affected checks. After cleanup, the extension compares every source file
+   with its verified bytes before publishing diagnostics or enabling navigation.
+   This includes closed imports, even without an open workspace folder.
+   Watcher events during this comparison queue another read of the affected
+   file. A superseded run cannot reinstall older findings.
 
 ## Reading results
 
@@ -54,9 +55,10 @@ the verified declaration. The trace supplies no source location for actions.
 ## Acceptance
 
 The repository recipe `just diagnostics-vscode` runs the Node tests and launches
-an isolated Extension Host with the installed dependencies. Set `SPOCK` to the
+isolated Extension Hosts with and without a workspace folder. Set `SPOCK` to the
 absolute path of a diagnostics-enabled executable and `CODE` to the VS Code
 executable if needed. The host checks an imported invariant beside a local
-namesake, follows the trace, repairs the import and breaks it again. The
+namesake, rejects stale markers and navigation after a repair during cleanup,
+follows a current trace, repairs the import and breaks it again. The
 language server and an independent diagnostic on the import retain their
 own findings. The manual `tree-sitter` workflow builds the publisher and runs this test under Xvfb.
