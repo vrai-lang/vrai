@@ -1556,3 +1556,31 @@ experimental-instance-types installation family current pinned out:
             *-18|*-19|*-25|*-26) check_case InstanceInput; check_case InstanceTables ;;
         esac
     done
+
+# Check the actual constant declarations and use bindings after type allocation.
+experimental-instance-constants installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-types {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceConstants.olean" InstanceConstants.lean
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceConstantCase
+        case "$dir" in
+            *-09) check_case InstanceConstantScope; check_case InstanceConstantOrder ;;
+            *-03|*-36|*-37|*-38|*-39) check_case InstanceConstantOrder ;;
+        esac
+    done

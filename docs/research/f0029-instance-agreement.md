@@ -244,18 +244,74 @@ dependencies. The 54 new case checks reported only `propext`,
 declarations with no prior proof edits and no model-specific Lean.
 Use `experimental-instance-types` with the same five arguments as
 `experimental-instance-readers` and a new output path. It rebuilds
-the reader gate and the every-N dependencies. The combined host run
-is pending.
+the reader gate and the every-N dependencies. The host gate passed
+at `173035cc6` with only the standard axioms.
 
 Attempts to apply the older single-carrier table proof directly to
 AsynchInterface and Channel stopped at the declaration plan. The
 existing field reader does not cover their interval types. Consensus
 stopped at the older frame selection because `assumptions = [value_nonempty]`
 precedes its invariant list. These are limits of those
-proofs, with no evidence of a production refusal. Across G2 the next
-common pass is constant declaration, including value-unit lookup and
-dependency order. Imported alias targets still require type checking
-in their interpretation units.
+proofs, with no evidence of a production refusal.
+
+## Constant declarations and use bindings
+
+The same 42 selections on each snapshot pass the ordinary production
+`declareConsts false` and `checkGivens`. Nine selections have no constants.
+The other 33 have 104 declarations per snapshot when counted by
+selection. Of those, 82 take values from a model, 21 have inline values
+and one takes a value from a parent unit through `use`.
+
+[InstanceConstants](../../formal/experimental/f0029/InstanceConstants.lean)
+reads declarations from the selected units and model bindings from the
+evidence header. It constructs the expected production table, including
+each source item, value expression, declaration and value units, and
+model-origin flag. A lookup theorem covers every key, including misses.
+[The common template](../../formal/experimental/f0029/InstanceConstantCase.lean)
+checks the actual production state after declaration against that table
+and proves that checking the givens leaves it unchanged. The unique
+qualified key list in production order equals the constant keys in the
+evidence program, for ordinary and constrained selections alike.
+
+At each position every constant named by the production dependency
+scan occurs earlier in the list. This uses `Check.namesIn` and the
+prefix of the **value** unit, exactly as in the ordinary checker. It
+does not assert that the syntactic scan finds every semantic dependency,
+or that the ordinary schedule always works for forward references.
+The result is checked separately for each export. The theorem reduces
+`checkModelInfo` to the remaining production passes starting with
+`defineTypes`. Type checking constant values, evaluation agreement and
+type checking imported aliases in their interpretation units remain open.
+
+Two controls keep the source fixed.
+
+* [Scope](../../formal/experimental/f0029/InstanceConstantScope.lean)
+  keeps the entire key order but moves each supplied value into its
+  declaration unit. Both EWD840 exports reject this table. The imported
+  `sync_termination_detection::N` is declared in unit 1 and refers to
+  `N` in unit 0. The child's inline `NODES` stays in unit 1.
+* [Order](../../formal/experimental/f0029/InstanceConstantOrder.lean)
+  preserves the whole table and reverses only the schedule. Both EWD840
+  exports, Bosco and four StaleShrink selections reject the resulting
+  state. Each reversal also breaks a named dependency. For example,
+  StaleShrink's `HORIZON` uses `SPAN`.
+
+The direct guarded run reused cached shared imports and the driver
+modules at `80c9b5d78`. Re-exporting all 84 retained attempts reproduced
+the exact 45 distinct inputs. Their constant proofs took 96.34 summed
+wall seconds, excluding prerequisites and controls. B-tree was the
+largest at 7.90 s and 3,222,470,656 bytes peak RSS. All 45 proofs
+reported only `propext`, `Classical.choice` and `Quot.sound`. All nine
+scope and order controls passed their axiom audits. The prior four
+inventory mutations were rejected, and the type, alias and callable
+table checks passed again. The combined host gate remains pending.
+
+Use `experimental-instance-constants` with the same five arguments as
+`experimental-instance-types` and a fresh output directory. It rebuilds
+the earlier gates first. The new proofs share one case template, with
+seven new theorem declarations and zero edits to existing proof bodies.
+The previous continuation now names the suffix after `checkGivens`.
+No production code, certificates or installed selection policy changed.
 
 ## Boundary of the full checker proofs
 

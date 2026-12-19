@@ -292,11 +292,15 @@ G2 snapshot, including imports and the final FIFO constraint. The
 [production type declaration pass](research/f0029-instance-agreement.md#production-type-declarations)
 also succeeds on 42/42. It preserves the selected model and ties the
 evidence checker's state owner and atom domains to production type IDs.
+The [constant and use checks](research/f0029-instance-agreement.md#constant-declarations-and-use-bindings)
+also cover 42/42 per snapshot, including the qualified declaration
+order and the unit in which a supplied expression is interpreted.
+This leaves the types and evaluated values of constants open.
 The proof reaches callable tables for 4/42, including both
 `lost_update` selections. Full production checker acceptance paired
 with a certificate remains at 2/42 G2 selections. The installed receipt
 still covers the experimental semantics. The next shared work concerns
-constant declarations, body checking, translation and execution
+field and alias definitions, body checking, translation and execution
 agreement, and user strengthening.
 
 **G3 fixed models.** The experimental finite and fixed readers share

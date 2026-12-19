@@ -11,11 +11,8 @@ def Witness.owner {g name} : Witness g name → String
 
 namespace Names
 
-/-- The precise remainder of the production checker, starting at the
-constant declarations. It can still reject an input. -/
-def rest : Check.M ModelInfo := do
-  declareConsts false
-  checkGivens
+/-- The remaining passes can still reject an input. -/
+def afterBindings : Check.M ModelInfo := do
   defineTypes
   declareCallables
   declareDerived
@@ -26,6 +23,11 @@ def rest : Check.M ModelInfo := do
   if let some d ← firstError (← drainPending) then throw d
   markRecursion
   return info
+
+def rest : Check.M ModelInfo := do
+  declareConsts false
+  checkGivens
+  afterBindings
 
 def finish (s : St) : Except Diag (ModelInfo × St) := do
   let (info,st) ← rest.run s
