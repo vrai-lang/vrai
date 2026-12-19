@@ -245,6 +245,12 @@ three counts. Report failures and exact checks even if the pilot misses
 its target. Keep the F0028 gates and human review for production.
 
 **Blind protocol for [#556](https://github.com/vrai-lang/vrai/issues/556).**
+Use the [G3 author instructions and runbook](research/f0029-g3.md) to
+bind the installation and scoring code, commit the public inputs and
+private answer key separately, then seal all attempts before disclosure.
+Count the finite ten separately from the fresh fixed-induction and
+positive-size family suites. A historical rehearsal earns no blind credit.
+
 This is a separate round after M4c. Before authoring, record the frontend
 and driver commits, accepted source grammar, command, toolchain, evidence
 format and fixed resource limits. Freeze both commits for the round.

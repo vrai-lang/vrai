@@ -1277,6 +1277,31 @@ experimental-g2-induction-rescore installation capture retained out:
 experimental-g2-induction-test installation:
     {{quote(installation)}}/proof-only/python -B -OO cohort_induction_test.py {{quote(installation)}}
 
+# G3. Freeze before authoring. Capture never receives the sealed answers.
+experimental-g3-freeze installation revision out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py freeze {{quote(installation)}} {{quote(revision)}} {{quote(out)}}
+
+experimental-g3-capture installation bundle inputs_sha256 out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py capture {{quote(installation)}} {{quote(bundle)}} {{quote(inputs_sha256)}} {{quote(out)}}
+
+experimental-g3-score installation capture capture_sha256 answers out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py score {{quote(installation)}} {{quote(capture)}} {{quote(capture_sha256)}} {{quote(answers)}} {{quote(out)}}
+
+# Independent reviewer, on the same host, after capture. Includes stock kernel checks.
+experimental-g3-review installation capture capture_sha256 out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py review {{quote(installation)}} {{quote(capture)}} {{quote(capture_sha256)}} {{quote(out)}}
+
+# Controls only. These do not use a blind submission.
+experimental-g3-test:
+    python3 -B -OO blind_test.py
+
+experimental-g3-rehearse installation historical:
+    {{quote(installation)}}/proof-only/python -B -OO blind_test.py rehearse {{quote(installation)}} {{quote(historical)}}
+
+# Optional installed smoke test with existing G2 selections, including both rejection checks.
+experimental-g3-smoke installation revision historical out:
+    {{quote(installation)}}/proof-only/python -B -OO blind_test.py smoke {{quote(installation)}} {{quote(revision)}} {{quote(historical)}} {{quote(out)}}
+
 # Compare all frozen selections of one entry against production, outside certification.
 experimental-g2-differential installation entry:
     #!/usr/bin/env bash
