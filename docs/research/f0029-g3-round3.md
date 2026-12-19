@@ -190,3 +190,56 @@ exclude export, installed CLI transport, receipt rechecking and
 diagnostics. The five final axiom reports list only `propext`,
 `Classical.choice` and `Quot.sound`. Use `experimental-g3-regress`
 for installed reruns. These disclosed inputs receive no blind credit.
+
+## Fixed models with helpers and table updates
+
+At `9dcb1f1f3` the host driver, record and CTI suites passed. Both G2
+snapshots retained all 42 per-case outcomes, including 20 automated
+verdicts. The disclosed reruns matched 19/22, 18/21 and 19/24. Three
+remaining frontend refusals came from round 3. The table below records
+direct checks on the unchanged inputs after extending the readers.
+
+| Selection | Stock kernel result | Wall s | Peak RSS MiB |
+| --- | --- | ---: | ---: |
+| `steam_loop` | Closure over 70 states in two chunks, both invariants and deadlock freedom | 2.77 | 1135.8 |
+| `countdown_gauge` | Three-state replay of a step fault. An unused actual argument still converts −1 to `Nat` | 1.21 | 649.4 |
+| `coin_purses` | Fixed induction proves `all_nonnegative` with the supplied `all_capped` and generated bounds | 6.36 | 1094.0 |
+
+Times sum guarded Lean invocations from generation or probe through the
+final theorem. Peak is the largest process RSS under the 16 GiB guard.
+All three axiom reports list only `propext`, `Classical.choice` and
+`Quot.sound`. Ordinary Rust exploration separately found 70 states,
+the same three-state fault trace and 11 states respectively. The fixed
+proof never enumerates reachable states. These checks omit installed
+transport, receipt verification and scoring.
+
+The atom-free reader now consumes the same optional generic helper
+pair as the atom reader. It retains the original graph, implementation
+position after leading types, owner and specialization. It still requires
+one scalar family in the supported position. The new finite controls
+specialize a helper at both `Nat` and `Int` following a variant declaration.
+One closes over two states. Changing only a discarded argument yields
+a one-state step-fault replay.
+
+In `coin_purses`, anonymous type binders occur in construction, choice
+and quantification. They admit closed signed literal endpoints. Five
+reader controls cover inclusive and exclusive ranges, invalid endpoints
+and an exclusive endpoint with no representable predecessor. The
+reader conservatively refuses the last case. Resolving the binders
+alone exposed a second refusal, `update on non-map`, when the second
+write followed a fallible first write.
+
+The fixed generator checks keys against the original table domain.
+It preserves every pending update in the step equation, proves each
+operation succeeds in order and only then forms the row for preservation.
+Equal arithmetic expressions at different writes need distinct rewrites.
+Three new induction controls use keys 2 and 3 with an exclusive choice
+bound. A transfer and a repeated same-key write prove. A checked
+addition that overflows before a constant overwrites it leaves
+`InductionSafety` open. Rust witnesses overflow from the initial row.
+The open proof alone supplies no violation receipt.
+
+The five new `experimental-driver-test` cases use automatic selection.
+The batch changes generated proof steps without editing an existing
+theorem body or introducing model-specific Lean. Installed regression
+scores and blind validation remain separate from these direct checks.

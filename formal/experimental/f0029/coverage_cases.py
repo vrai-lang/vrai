@@ -63,6 +63,63 @@ model pool {
     return path
 
 
+def scalar_helper(root: Path, fault: bool) -> Path:
+    path = root / ("bad_actual.spock" if fault else "choose.spock")
+    path.write_text("""type Mode = | Fresh | Used
+struct Pair<T> { item: T }
+impl<U> Pair<U> {
+    fn first(a: U, b: U) -> U { a }
+}
+struct Token { mode: Mode, stamp: Nat, delta: Int }
+impl Token {
+    action start() -> Token { Token { mode: Fresh, stamp: 1, delta: 0 } }
+    action mark(self) -> Token {
+        require self.mode == Fresh;
+        Token { mode: Used, stamp: Pair::<Nat>::first(0, self.stamp - OFFSET),
+                delta: Pair::<Int>::first(0 - self.stamp, 2) }
+    }
+    action next(self) -> Token { self.mark() }
+    fn consistent(self) -> Bool { self.stamp == self.delta + 1 }
+}
+model token {
+    init = Token::start;
+    next = Token::next;
+    invariants = [Token::consistent];
+    deadlock = false;
+}
+""".replace("OFFSET", "2" if fault else "1"))
+    return path
+
+
+def range_writes(root: Path, mode: Literal["exchange", "overwrite", "repeat"]) -> Path:
+    path = root / f"{mode}.spock"
+    writes = {
+        "exchange": "self.v.update(i, self.v[i] - 1).update(5 - i, self.v[5 - i] + 1)",
+        "overwrite": "self.v.update(i, self.v[i] + 9223372036854775807).update(i, 0)",
+        "repeat": "self.v.update(i, self.v[i] + 0).update(i, self.v[i] + 0)",
+    }[mode]
+    path.write_text("""struct Slots { v: Map<2..=3, Int> }
+impl Slots {
+    action init() -> Slots { Slots { v: { j -> 1 for j: 2..=3 } } }
+    action exchange(self, i: 2..=3) -> Slots {
+        require self.v[i] > 0;
+        Slots { v: WRITES }
+    }
+    action next(self) -> Slots { any i: 2..4 { self.exchange(i) } }
+    fn total(self) -> Bool { self.v[2] + self.v[3] == 2 }
+    fn positive(self) -> Bool { all i: 2..=3 { self.v[i] >= 0 } }
+}
+model slots {
+    init = Slots::init;
+    next = Slots::next;
+    invariants = [Slots::total];
+    inductive = [Slots::positive];
+    deadlock = false;
+}
+""".replace("WRITES", writes))
+    return path
+
+
 def ordered(root: Path) -> Path:
     path = root / "ordered.spock"
     path.write_text("""type Port;

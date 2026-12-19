@@ -187,7 +187,7 @@ def runBlock (l : Layout) (hs : List Helper) (recv : Bool) (state : String) (f :
 A non-Boolean property outside these requests cannot substitute for an
 invariant. Calls require a previously resolved declaration. -/
 def resolveInline (items : List Item) (h : Frame.Input)
-    (imported : Option (String × Layout) := none) : Except Stop Program := do
+    (imported : Option (String × Layout) := none) (family : Option Family := none) : Except Stop Program := do
   let [s] := items.filterMap (fun
     | .struct s => if s.name.text == h.init.owner.text then some s else none
     | _ => none) | throw .declarations
@@ -200,7 +200,7 @@ def resolveInline (items : List Item) (h : Frame.Input)
     distinct (globals.map (·.name.text)) && h.init.owner.text == s.name.text &&
     h.next.owner.text == s.name.text && h.init.member.text != h.next.member.text do
     throw .declarations
-  let mut l ← environment h items s imported
+  let mut l ← environment h items s imported (family := family)
   let state ← need .declarations (pack Shape.pair (l.columns.map Prod.snd))
   let generated ← need .bounds (stateBounds l s.fields)
   -- Declarations may refer forward. A successful pass removes at least one
@@ -250,6 +250,10 @@ def resolveSingle (g : Graph) (name : String) (h : Frame.Input) : Except Stop Pr
   if !h.domains.isEmpty && h.given.isEmpty && h.assumptions.entries.isEmpty then
     let orig ← need .frame (Frame.select g name).toOption
     need .declarations (resolve g orig)
+  else if h.domains.isEmpty && h.given.isEmpty && h.assumptions.entries.isEmpty then
+    let types := f.ast.items.takeWhile fun | .type _ => true | _ => false
+    let (family,rest) ← need .declarations (genericPrefix g types.length (f.ast.items.drop types.length))
+    resolveInline (types ++ rest) h (family := family)
   else resolveInline f.ast.items h
 
 end F0029.Machine

@@ -6,7 +6,7 @@ open Machine TypedTLA
 partial def resultTerm : Cell → String
   | .checked r | .predicate r _ | .fallibleTest r => r
   | .arithmetic e => app "IntExpr.eval" e
-  | .write m k v _ =>
+  | .write m k v =>
     "(updR " ++ resultTerm m ++ " " ++ app "EvalRes.ok" k.raw ++ " " ++ resultTerm v ++ ")"
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
@@ -19,7 +19,12 @@ partial def resultTerm : Cell → String
 /-- Bind each fallible expression only in the proof of its enabled return.
 The step equation still contains the original, possibly failing evaluation. -/
 partial def discharge : Cell → Cell → StateM Code Cell
-  | schema, .write _ _ _ post => discharge schema post
+  | schema@(.table xs), .write m k v => do
+    -- Prove success from the innermost update out, before replacing
+    -- the old value. The same key may be written more than once.
+    let .table prior ← discharge schema m | return .value "missingColumn"
+    let value ← discharge ((xs.lookup k).getD v) v
+    return .table (prior.map fun (j,old) => (j, if j == k then value else old))
   | .pair l r, .pair a b => return .pair (← discharge l a) (← discharge r b)
   | .table xs, .table vs => return .table (← vs.mapM fun (k,v) => do
       pure (k, ← discharge ((xs.lookup k).getD v) v))
@@ -34,9 +39,10 @@ partial def discharge : Cell → Cell → StateM Code Cell
   | _, .arithmetic e => do
     -- Only bind the mathematical result after proving that the source
     -- operation succeeds for every enabled input, including its endpoints.
+    -- Equal expressions can occur at several distinct writes.
     let eq := "within" ++ toString (← get).length
     modify (· ++ ["have " ++ eq ++ " : IntExpr.valid " ++ e ++ " := by prove_numeric",
-      "rw [IntExpr.succeeds " ++ eq ++ "]"])
+      "rw (occs := .pos [1]) [IntExpr.succeeds " ++ eq ++ "]"])
     return .number (app "IntExpr.value" e)
   | _, .checked r => do
     let i := toString (← get).length
@@ -47,7 +53,7 @@ partial def discharge : Cell → Cell → StateM Code Cell
       "    | (apply subTotal; · simp only [inv] at p; solve_by_elim -constructor only [p, And.left, And.right]\n" ++
       "       decide +kernel)\n" ++
       "    | simp_all [inv, addLiteral, Raw.literal]",
-      "rw [" ++ eq ++ "]"])
+      "rw (occs := .pos [1]) [" ++ eq ++ "]"])
     return .value name
   | _, v => return v
 

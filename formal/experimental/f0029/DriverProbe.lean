@@ -6,9 +6,37 @@ import RecordGenerator
 namespace F0029.Driver
 open Machine Induction Lean
 
+/-- Explain an already failed startsOK. The probe never supplies a proof
+or a violation. Row, list occurrence and physical slot are zero based. -/
+private def startFailure {g : _root_.Surface.Graph} {name : String}
+    (c : Checked g name) (requested : Nat) : String := Id.run do
+  let s := c.source
+  match c.load with
+  | .constantFault key => return s!"constant {key} faulted"
+  | .fault i => return s!"assumption[{i}] faulted"
+  | .rejected i => return s!"assumption[{i}] is false"
+  | .ready => pure ()
+  let (rows, fault) := s.initial
+  if fault then return "initial action faulted"
+  if rows.isEmpty then return "initial action returned no states"
+  for row in rows, i in [:rows.length] do
+    let tests := s.observations row
+    for test in tests, slot in [:tests.length] do
+      if Pipeline.isTrue test then continue
+      let detail := match test with
+        | .ok (.bool false) => "is false"
+        | _ => "faulted"
+      let place := s!"start[{i}] slot {slot}"
+      if slot < s.index 0 then return s!"{place} generated predicate {detail}"
+      let k := slot - s.index 0
+      let some ref := s.frame.header.invs[k]? | return s!"{place} predicate {detail}"
+      let list := if k < requested then s!"invariants[{k}]" else s!"inductive[{k - requested}]"
+      return s!"{place} {list} {ref.owner.text}::{ref.member.text} {detail}"
+  return "initialization check failed"
+
 def supported (g : _root_.Surface.Graph) (name family : String) : Except String Json := do
   let some v := views g name | throw "selected model or inductive list"
-  let some _ := produce v.requested name | throw "requested model frame, declarations or typing"
+  let some target := produce v.requested name | throw "requested model frame, declarations or typing"
   let some c := produce v.strengthened name | throw "strengthening resolution or typing"
   -- Applicability belongs to the selected strategy. A failed start on
   -- the anchor cannot discharge or mask a family prerequisite.
@@ -33,7 +61,8 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
     let _ ← generate false
     let _ ← generate true
   if !startsOK c then
-    return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str "initialization: load, starts or predicate")]
+    let reason := startFailure c target.source.frame.header.invs.length
+    return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str ("initialization: " ++ reason))]
   return Json.mkObj [("outcome",.str "candidate")]
 
 def probe : IO Unit := do

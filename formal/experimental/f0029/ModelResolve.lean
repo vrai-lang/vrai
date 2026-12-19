@@ -164,9 +164,26 @@ def nonemptySet (head : Term) : List Term → Term
   | [] => .singleton head
   | x :: xs => .insert head (nonemptySet x xs)
 
+/-- Anonymous type bounds are closed. Do not resolve a local of the
+same name as a declaration endpoint. Only signed literals enter here. -/
+def literalBound (e : Expr) : Option Int := do
+  let z ← match e with
+    | .mk (.int n) _ => some n
+    | .mk (.unary .neg (.mk (.int n) _)) _ => some (-n)
+    | _ => none
+  let .ok (.int v) := Raw.literal z | none
+  return v
+
 def binder (l : Layout) : Binder → Option (String × Term)
   | .mk (.mk (.path ⟨[x],_⟩) _) (.type t) _ => do
     guard (variableName l x.text)
+    if let .mk (.range lo hi incl) _ := t then
+      let _ ← literalBound lo
+      let z ← literalBound hi
+      -- Check the written upper bound before computing its predecessor.
+      let upper := Term.piece (.inline hi)
+      if !incl then guard (z > -9223372036854775808)
+      return (x.text,.range (.piece (.inline lo)) (if incl then upper else .sub upper (.int 1)))
     let a ← bare t
     if let some d := l.ranges.lookup a then return (x.text,d)
     if a == "Bool" then return (x.text,nonemptySet (.flag false) [.flag true])
@@ -1027,15 +1044,11 @@ def extraDomains : List Frame.Domain → List Item → Option (List Item)
     extraDomains ds items
   | _,_ => none
 
-def resolve (g : Graph) (h : Frame.Header) : Option Program := do
-  let [file] := g.files | none
-  let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
-  let items ← extraDomains h.more items
-  let moreDomains := h.more.map fun d => (d.name.text,d.labels.length)
-  guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
-  let ⟨types,tags,items⟩ ← variants a.text moreDomains items
-  guard (distinct (["self","Some","None"] ++ tags.map Prod.fst))
-  let (family,items) ← match items with
+/-- Keep the original graph and implementation position when consuming
+the optional helper pair. Specialization checks that exact declaration. -/
+def genericPrefix (g : Graph) (offset : Nat) (items : List Item) :
+    Option (Option Family × List Item) :=
+  match items with
     | .struct ⟨id,[binder],[field],[],_⟩ :: .impl d :: tail => do
       let [method] := d.items | none
       let [x] := d.typeParams | none
@@ -1044,9 +1057,19 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
         d.tyArgs.map bare == [some x.text] && d.bounds.isEmpty && d.traitPath.isNone &&
         d.traitArgs.isEmpty && method.kind == .fn && method.selfParam.isNone &&
         method.typeParams.isEmpty && bare method.ret == some x.text && (Raw.Provider.scalar method.ret).isNone)
-      let f : Family := ⟨g,id.text,method.name.text,h.more.length + types.length + 2⟩
+      let f : Family := ⟨g,id.text,method.name.text,offset + 1⟩
       some (some f,tail)
     | rest => some (none,rest)
+
+def resolve (g : Graph) (h : Frame.Header) : Option Program := do
+  let [file] := g.files | none
+  let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
+  let items ← extraDomains h.more items
+  let moreDomains := h.more.map fun d => (d.name.text,d.labels.length)
+  guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
+  let ⟨types,tags,items⟩ ← variants a.text moreDomains items
+  guard (distinct (["self","Some","None"] ++ tags.map Prod.fst))
+  let (family,items) ← genericPrefix g (h.more.length + types.length + 1) items
   let .struct ⟨s,[],fields,[],_⟩ :: rest := items | none
   let (outer,stateName,rest) ← match rest with
     | .struct ⟨r,[],[f],[],_⟩ :: tail => do

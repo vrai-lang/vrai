@@ -143,7 +143,7 @@ Use the following order for the remaining work.
 | G1 · [Unified certification driver](https://github.com/vrai-lang/vrai/issues/569) | Build on [strict certification and typed evidence reports](https://github.com/vrai-lang/vrai/issues/566). One opt-in interface chooses or accepts replay, finite certification, induction or parametric induction. Return a certified result, a certified counterexample, a specific unsupported reason or an inconclusive result naming the open obligation. Preserve ordinary Rust performance. |
 | G2 · [M4c](https://github.com/vrai-lang/vrai/issues/548) | Expand to 42 with the unified driver first. Classify every failure and count manual fallbacks separately. |
 | G3 · [M4.5](https://github.com/vrai-lang/vrai/issues/556) | Pass the blind ten-model finite challenge below. Also test generalization on fresh inductive and parametric inputs with user invariants, including failing obligations. Report these separately from the ten. |
-| G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Start with every-N safety only. Finite certification and fixed induction remain in G3 pending a later blind pass for each. Close the replacement and compatibility gates below, including [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
+| G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Share production reader, checker and preservation proofs across finite, fixed and every-N safety. Before replacement, close the blind and compatibility gates below, including all ten finite outcomes and corruption controls, [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
 | G5 · Per-capability graduation | Keep each capability experimental until its own supported scope, breaking control, clean full-corpus CI and applicable review gates are satisfied. Record what graduates and what remains opt-in. |
 
 The [G0 cost comparison](research/f0029-migration-inventory.md#cost-and-decision)
@@ -238,7 +238,7 @@ verdict contradicted the sealed key. Handle owner-named spreads and
 consecutive guards before symbolic arithmetic. Keep the disclosed
 cases as regressions, separate from future blind validation.
 
-**G4 scope decision, 2026-12-19 21:20 UTC.** Under delegated authority,
+**G4 initial scope, 2026-12-19 21:20 UTC.** Under delegated authority,
 the decision recorded on [#543](https://github.com/vrai-lang/vrai/issues/543#issuecomment-7874918732),
 [#549](https://github.com/vrai-lang/vrai/issues/549#issuecomment-7874918947)
 and [#551](https://github.com/vrai-lang/vrai/issues/551#issuecomment-7874919147)
@@ -246,8 +246,22 @@ opens G4 for **every-N safety only**. The fresh author obtained three
 universal proofs and three predicted open steps. The independently
 reviewed [two-phase commit family](https://github.com/vrai-lang/vrai/issues/574)
 also exercised a second structure through the installed driver.
-Finite and fixed induction stay in G3 until a later blind round clears
-each. The production checker remains authoritative.
+At this point finite and fixed induction remained in G3.
+
+**G4 expanded scope, 2026-12-19 22:22 UTC.** The [round 4 diagnosis](research/f0029-g3-round4.md)
+records 7/10 finite, 4/6 fixed and 4/4 every-N matches. No certified
+verdict contradicted the key. The fixed matches include one safety proof
+and three open obligations. The decisions on
+[#543](https://github.com/vrai-lang/vrai/issues/543#issuecomment-7875776807),
+[#549](https://github.com/vrai-lang/vrai/issues/549#issuecomment-7875777041)
+and [#556](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7875777262)
+open G4 engineering for all three tracks. Use one production migration
+architecture. Extend selection and checker agreement to finite and
+fixed induction with installed examples, then share preservation results.
+Round 5 uses a fresh independent author. The production checker remains
+authoritative. No cutover or legacy deletion is authorized. Graduation
+still requires all ten finite outcomes and corruption controls, full
+compatibility, SI-05 and human review.
 
 The `every-n-2pc` lane owns the first agreement theorem, including
 `ParametricInput.lean` and `Surface/Tr/Model.lean`. For every admissible
@@ -260,6 +274,13 @@ reordered occurrences, label collisions and wrong family selection.
 Require independent review and a measured remaining migration estimate.
 All M5 obligations remain, including the full SI-05 theorem and human
 review of changes to signed claims.
+
+**G3 fixed models.** The experimental finite and fixed readers share
+scalar helper specialization even when the model has no atom domain.
+Anonymous range binders accept signed literal endpoints. Fixed induction
+checks successive table updates in evaluation order, including writes
+whose values are overwritten. See the [kernel checks and fault controls](research/f0029-g3-round3.md#fixed-models-with-helpers-and-table-updates).
+These disclosed regressions give no blind credit.
 
 **G3 fixed arithmetic.** The experimental driver checks symbolic sums,
 differences, products with a closed factor, comparisons and narrowing

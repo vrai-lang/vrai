@@ -52,12 +52,19 @@ inductive Cell where
   | natural (z : String)
   | arithmetic (expr : String)
   | fallibleTest (result : String)
-  | write (table : Cell) (key : Key) (value post : Cell)
+  | write (table : Cell) (key : Key) (value : Cell)
   | predicate (r p : String)
   | range (keys : List Key)
   | choice (p : String) (a b : Cell)
   | card (xs : String)
   | checked (result : String)
+
+-- Writes can replace values but cannot change the domain of a row.
+-- This lookup is for admissibility only. Keep every pending write.
+def Cell.baseTable : Cell → Build (List (Key × Cell))
+  | .table vs => return vs
+  | .write m .. => m.baseTable
+  | _ => throw "update on non-map"
 
 partial def Cell.raw : Cell → String
   | .pair l r => app "Val.pair" l.raw r.raw
@@ -286,18 +293,17 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     let some v := vs.lookup key | return .checked "EvalRes.err"
     return v
   | .update a k u => do
-    let .table vs ← symbolic n ρ a | throw "update on non-map"
+    let table ← symbolic n ρ a
+    let vs ← table.baseTable
     let key ← keyOf n ρ k
     let i := vs.findIdx (·.1 == key)
     if i >= vs.length then throw "update outside domain"
     let v ← symbolic n ρ u
-    let post := Cell.table (vs.set i (key,v))
-    -- A source update evaluates the value before changing the map. Keep
-    -- this evaluation order when the new value can fail.
-    match v with
-    | .arithmetic _ | .checked _ | .fallibleTest _ | .predicate .. | .choice .. =>
-      return .write (.table vs) key v post
-    | _ => return post
+    -- Even a total replacement can overwrite a pending, faulting value.
+    match table, v with
+    | .write .., _ | _, .arithmetic _ | _, .checked _ | _, .fallibleTest _
+    | _, .predicate .. | _, .choice .. => return .write table key v
+    | _, _ => return .table (vs.set i (key,v))
   | .select c a b => do
     if let .ok (.bool takeLeft) := fixed n ρ c then
       return ← symbolic n ρ (if takeLeft then a else b)

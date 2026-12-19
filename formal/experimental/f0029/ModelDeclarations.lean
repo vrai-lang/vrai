@@ -110,14 +110,16 @@ def recordLayout (l : Layout) (r : StructItem) : Option Layout := do
     payloadChecks := bounds ++ l.payloadChecks}
 
 def environment (h : Frame.Input) (items : List Item) (s : StructItem)
-    (imported : Option (String × Layout) := none) (prefixName : String := "") : Except Stop Layout := do
+    (imported : Option (String × Layout) := none) (prefixName : String := "")
+    (family : Option Family := none) : Except Stop Layout := do
   let atoms := items.filterMap fun
     | .type ⟨k,[],.atoms,_⟩ => some k.text
     | _ => none
   let types := items.filterMap fun | .type t => some t.name.text | _ => none
   let records := items.filterMap fun | .struct r => some r.name.text | _ => none
   let cs := items.filterMap fun | .const c => some c.name.text | _ => none
-  unless distinct (["Int","Bool","Nat","Set","Seq","Map","Option","Self"] ++ records ++ types) &&
+  unless distinct (["Int","Bool","Nat","Set","Seq","Map","Option","Self"] ++ records ++ types ++
+    (family.map Family.owner).toList) &&
     distinct (s.fields.map (·.name.text)) && !s.fields.isEmpty &&
     atoms == h.domains.map (·.name.text) && h.domains.all (fun d => !d.labels.isEmpty) &&
     distinct cs && distinct (h.given.map (·.id.text)) &&
@@ -128,7 +130,7 @@ def environment (h : Frame.Input) (items : List Item) (s : StructItem)
   let mut l : Layout := {
     atom := atoms.headD "", variants := [],owner := s.name.text,outer := none,
     more := h.domains.tail.map (fun d => (d.name.text,d.labels.length)),labels := labels,
-    tags := [],fields := s.fields.map (·.name.text)}
+    tags := [],fields := s.fields.map (·.name.text),family := family}
   for item in items do
     match item with
     | .type v =>

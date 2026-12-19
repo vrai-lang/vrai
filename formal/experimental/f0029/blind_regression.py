@@ -15,7 +15,9 @@ from driver import decode, digest, encode, require
 # order. Never learn the expected digest from the supplied archive.
 ORIGINAL = "49696a8c2cdfe876adaa2a3f9a4f4d041af0e50c40d974b626c9477db35035dc"
 ROUND_THREE = "ec6b26923a5c7c06e4a897ca83a1f2b66619926c504be9e4742ff8fb04fbde70"
-ARCHIVES = {"1": ("capture2", ORIGINAL), "2": ("capture", ORIGINAL), "3": ("cap", ROUND_THREE)}
+ROUND_FOUR = "9568b9c3df7a3dc91fb8a5b9cad8cd60934bcb081e27c7c5a489d1419da2dc97"
+ARCHIVES = {"1": ("capture2", ORIGINAL), "2": ("capture", ORIGINAL),
+            "3": ("cap", ROUND_THREE), "4": ("cap", ROUND_FOUR)}
 SEALED = {
     "1": {
         "finite": "d8d88096c8c878890138021e34aa0fd32d1009776b05369990eec83db505c218",
@@ -31,6 +33,11 @@ SEALED = {
         "finite": "abd7f37e5383a7cd33e425d508a73b18bc50ed3c3ff9d80714d7f1dfd4c0bb01",
         "inductive": "9c8b77729781659d85c0923d68610afbfae94ed3f2d1208e2d6ebf45c8b39fec",
         "parametric": "7adac04a81e93e02f5731c4bf114583f9c59a34c87774e5d4b6744e0a8f74aaa",
+    },
+    "4": {
+        "finite": "9474103bfcafaaa96492a7f5edaa2ad9dd591c9cb493488dea028a4aa04e3680",
+        "inductive": "856c91790996342ffd92fd8601db2f10a0bad44d9e9ffdc5b322b098a36995c6",
+        "parametric": "bca4a211946f8a5f41d7a7a00c7998c92f6e436dec9c5dc37cc9c5eb42882d37",
     },
 }
 

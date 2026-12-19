@@ -6,6 +6,21 @@ open Surface
 
 def graph? := Frame.Controls.exported.toOption
 
+-- Type binders and value ranges have different endpoint checks. In
+-- particular an invalid upper literal cannot be rescued by subtraction.
+def anonymousRange (lo hi : Int) (incl : Bool) : Option TypedTLA.EvalRes := do
+  let l : Layout := { atom := "", variants := [], owner := "Slots", outer := none,
+                      tags := [], fields := ["v"] }
+  let t := TypeExpr.mk (.range (.mk (.int lo) default) (.mk (.int hi) default) incl) default
+  let (_,d) ← binder l (.mk (.mk (.path ⟨[⟨"k",default⟩],default⟩) default) (.type t) default)
+  return d.eval 0 (fun _ => none)
+
+#guard anonymousRange (-1) 0 true == some (.ok (.set [.int (-1), .int 0]))
+#guard anonymousRange 2 4 false == some (.ok (.set [.int 2, .int 3]))
+#guard (anonymousRange 0 9223372036854775808 false).isNone
+#guard (anonymousRange 0 (-9223372036854775808) false).isNone
+#guard (anonymousRange (-9223372036854775809) 0 true).isNone
+
 def editItems (g : Graph) (edit : List Item → List Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨edit f.ast.items⟩ } }
 
