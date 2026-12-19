@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from blind import capture, check_installation, check_lock, disclose, freeze, public, retained, score
 from blind_evidence import Snapshot, damage, export, matches
+from blind_regression import rerun, restore
 from blind_review import review
 from cohort_sources import ROOT, git
 from driver import decode, digest, encode, require
@@ -36,6 +37,65 @@ def manifest() -> dict:
 
 
 class BlindTests(unittest.TestCase):
+    def test_disclosed_rerun_keeps_inputs_and_key_but_replaces_old_evidence(self):
+        with TemporaryDirectory() as tmp, patch("blind.installed_tools", return_value={}):
+            work = Path(tmp).resolve()
+            root = work / "archive"
+            root.mkdir()
+            installed = work / "proof-only"
+            installed.mkdir()
+            (installed / "driver.py").write_bytes(Path(__file__).with_name("driver.py").read_bytes())
+            cases = examples()[:2]
+            answers = [dict(id=c["id"], invariants=["State::inv"], verdict="safe") for c in cases]
+            answers[1].update(verdict="inconclusive", phase="InductionAdvance")
+            key = work / "key.json"
+            key.write_bytes(encode(answers))
+            old = b"disclosed freeze"
+            suite = dict(manifest(), track="inductive", cases=cases, freeze_sha256=digest(old),
+                         answers_sha256=digest(key.read_bytes()))
+            (root / "inputs.json").write_bytes(encode(suite))
+            (root / "freeze.json").write_bytes(old)
+            index = encode(dict(inputs_sha256=digest(encode(suite)), freeze_sha256=digest(old)))
+            (root / "capture.json").write_bytes(index)
+            for c in cases:
+                folder = root / "cases" / c["id"] / "source"
+                folder.mkdir(parents=True)
+                path = folder / c["entry"]
+                path.write_bytes((SPECS / c["entry"]).read_bytes())
+            with patch("blind_regression.ORIGINAL", digest(old)):
+                with self.assertRaisesRegex(ValueError, "wrong historical capture"):
+                    restore(root, key, "inductive", "0" * 64)
+                historical = restore(root, key, "inductive", digest(index))
+                key.write_bytes(encode(answers[::-1]))
+                with self.assertRaisesRegex(ValueError, "answer commitment"):
+                    restore(root, key, "inductive", digest(index))
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "source hash mismatch"):
+                    restore(root, key, "inductive", digest(index))
+
+            # The only process boundary here is a failed installed CLI.
+            def failed(args: list[str], source: Path, out: Path) -> dict:
+                self.assertEqual(args[-1], "--experimental-certify")
+                self.assertFalse((source / "answers.json").exists())
+                (out / "stdout").write_bytes(b"")
+                (out / "stderr").write_bytes(b"stopped")
+                return dict(command=args, exit=2, wall_ns=1, peak_bytes=0,
+                            stdout=digest(b""), stderr=digest(b"stopped"))
+
+            pin = work / "lock.json"
+            revision = git("rev-parse", "HEAD").decode().strip()
+            published = freeze(work, revision, pin)
+            output = work / "output"
+            with patch("blind.invoke", failed):
+                result = rerun(work, pin.read_bytes(), historical, output)
+            self.assertEqual(result["outcomes"], {"process_failure": 2})
+            self.assertEqual(result["matched"], 0)
+            self.assertEqual(result["original_capture_sha256"], digest(index))
+            self.assertEqual((output / "original-inputs.json").read_bytes(), encode(suite))
+            self.assertEqual((output / "score/answers.json").read_bytes(), encode(answers))
+            derived = decode((output / "capture/inputs.json").read_bytes())
+            self.assertEqual(derived, dict(suite, freeze_sha256=published))
+
     def test_missing_control_packets_are_reported_without_credit(self):
         case = examples()[0]
         failure = encode(dict(exit=150, verdict="evidence_failure", error="missing selection",
