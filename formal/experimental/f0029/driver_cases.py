@@ -1,5 +1,7 @@
 """End-to-end proof_only tests for a trusted experimental installation."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 import subprocess
@@ -205,6 +207,12 @@ def induction_cases(cli: Path, out: Path) -> None:
     expect(family["artifact"]["subject"]["anchor"], 3)
     refused = check(cli, commit, "three_rms", 15, "--family", "Proc")
     expect(refused["evidence"]["conclusion"]["status"], "unsupported")
+    abort_guard_cases(cli, out, commit)
+
+
+def abort_guard_cases(cli: Path, out: Path, commit: Path, expected_surface: dict | None = None) -> None:
+    """Replay the same proposed path against the edited and original protocols."""
+    out = out.resolve(strict=True)
     parametric_control(commit, out)
     mutant = check(cli, out / "mutant.spock", "three_rms", 15, "--family", "RM")
     contains(mutant["evidence"]["conclusion"]["obligation"], "ParametricStep")
@@ -212,6 +220,8 @@ def induction_cases(cli: Path, out: Path) -> None:
     path = out / "family.json"
     for source, expected in [(out / "mutant.spock", 1), (commit, 150)]:
         sample = check(cli, source, "three_rms", 1 if expected == 1 else 0, strategy="finite")
+        if source == commit and expected_surface is not None:
+            expect(sample["artifact"]["surface"], expected_surface)
         data = family_path(sample["artifact"]["surface"], "three_rms", plan)
         path.write_text(json.dumps(data))
         answer = check(cli, source, "three_rms", expected, "--family", "RM", "--witness", str(path))

@@ -133,6 +133,14 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
         contains(collision["attempts"][0]["diagnostic"], "family label conflicts")
     prior = check(cli, SPECS / "tcommit.spock", MODEL, 0, "--family", "RM")
     expect(prior["evidence"]["method"], "parametric_induction")
+    managers = prior["artifact"]["subject"]
+    expect((managers["carrier"], managers["stem"], managers["anchor"]), ("RM", "r", 3))
+    expect(managers["deadlock"], False)
+    expect(managers["invariants"], [["State", "consistent"]])
+    expect(managers["inductive"], [])
+    expect(managers["assumptions"], [])
+    expect(prior["evidence"]["domain"], {"positive_atoms": {"carrier": "RM"}})
+    print(prior["evidence"]["receipt"], prior["verification"])
 
 
 if __name__ == "__main__":

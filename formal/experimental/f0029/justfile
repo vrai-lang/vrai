@@ -1309,7 +1309,7 @@ experimental-family-passes runner modules dump out:
                 FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
                 ParametricBase ParametricStep FamilyElabSafe)
         fi
-        if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe); fi
+        if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe FamilyCommitControls); fi
         if [[ $name = publish ]]; then
             current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
@@ -1500,6 +1500,7 @@ experimental-publish-test out gate: (experimental-record-test out)
     tools={{quote(out)}}/proof-only
     dir={{quote(gate)}}/publish
     test -f "$dir/FamilyElabSafe.olean"
+    test -f "$dir/FamilyPublishSafe.olean"
     test -f "$dir/FamilySafetyControls.olean"
     test -f "$dir/FamilyRequestControls.olean"
     cmp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
@@ -1517,6 +1518,34 @@ experimental-publish-test out gate: (experimental-record-test out)
                                      env=dict(os.environ, VRAI_CAPTURE="1"))
     expect(json.loads(export), json.loads((case / "surface.json").read_bytes()))
     print("publish.workers matches the production proof input")
+    PY
+
+# Reuse the installed missing-guard witness and compare the unedited CLI
+# export from its finite artifact with the production every-N proof input.
+experimental-tcommit-test out gate: (experimental-publish-test out gate)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(out)}}/proof-only
+    dir={{quote(gate)}}/tcommit
+    test -f "$dir/FamilyCommitSafe.olean"
+    test -f "$dir/FamilyCommitControls.olean"
+    cmp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+    for leaf in ParametricInput ParametricBase ParametricStep; do
+        cmp "$tools/$leaf.lean" "$dir/$leaf.lean"
+    done
+    "$tools/python" -B -OO - {{quote(out)}}/spock "$dir" <<'PY'
+    import json, sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from driver_cases import abort_guard_cases, expect
+    from record_family_cases import MODEL, SPECS
+    case = Path(sys.argv[2])
+    expect((case / "selection").read_text(), MODEL)
+    graph = json.loads((case / "surface.json").read_bytes())
+    with TemporaryDirectory() as root:
+        abort_guard_cases(Path(sys.argv[1]).resolve(strict=True), Path(root),
+                          SPECS / "tcommit.spock", graph)
+    print("tcommit.three_rms matches the production proof input and rejects the mutant path")
     PY
 
 experimental-record-observe cli:
