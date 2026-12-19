@@ -1198,7 +1198,7 @@ experimental-driver-modules runner modules:
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator \
+    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator RecordRules RecordGenerator \
         ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
@@ -1221,8 +1221,8 @@ experimental-driver-install runner modules dump cli out:
     cp {{quote(dump)}} "$dir/surface_ast_dump"
     cp driver.py DriverGenerate.lean FiniteVerify.lean Filtered{Generate,Verify}.lean "$dir/"
     cp Driver{Select,Probe,Result,Universal,Replay}.lean Induction{Input,Base,Safety,Advance}.lean \
-        Parametric{Input,Base,Step}.lean "$dir/"
-    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator; do
+        Parametric{Input,Base,Step}.lean Record{Base,Step}.lean "$dir/"
+    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator RecordGenerator; do
         test -f "$modules/$leaf.olean"
     done
     cp -R "$modules" "$dir/modules"
@@ -1328,3 +1328,50 @@ experimental-g2-differential installation entry:
         found=1
     done < ../../../docs/research/f0029-g2-cohort.tsv
     [[ "$found" = 1 ]]
+
+# #574. Single-crate guarded builds, followed by the standard private installation.
+experimental-record-tools delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    target="$HOME/Library/Caches/vrai-fleet-cargo-target/debug"
+    build() {
+        python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked --features experimental-certified-run "$@"
+    }
+    build -p spock_types --example surface_ast_dump
+    cp "$target/examples/surface_ast_dump" "$out/"
+    build -p spock-cli --bin spock
+    cp "$target/spock" "$out/"
+
+experimental-record-export dump:
+    python3 -B record_family_cases.py export {{quote(dump)}}
+
+experimental-record-paths:
+    python3 -B -OO -m unittest test_record_family_paths
+
+experimental-record-test out: experimental-record-paths
+    {{quote(out)}}/proof-only/python -B -OO record_family_cases.py test {{quote(out)}}/spock
+
+experimental-record-observe cli:
+    python3 -B record_family_cases.py observe {{quote(cli)}}
+
+# Run from a clean checkout with an unused private scratch directory.
+experimental-record-check delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    mkdir "$out/modules"
+    runner="$delivery/lane_lean.py"
+    just experimental-induction-modules "$runner" "$out/modules"
+    just experimental-driver-modules "$runner" "$out/modules"
+    just experimental-record-tools "$delivery" "$out/tools"
+    just experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" "$out/tools/spock" "$out/driver"
+    just experimental-record-export "$out/tools/surface_ast_dump"
+    just experimental-record-observe "$out/tools/spock"
+    just experimental-record-test "$out/driver"

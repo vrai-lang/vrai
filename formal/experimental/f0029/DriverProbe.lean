@@ -1,6 +1,6 @@
 import DriverInput
 import InductionSteps
-import ParametricGenerator
+import RecordGenerator
 
 /- Shape diagnostics only. Neither a proposal nor a failed tactic proves safety. -/
 namespace F0029.Driver
@@ -20,16 +20,17 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
   else
     unless v.auxiliary.isEmpty do throw "additional family strengthening"
     let .ok h := Frame.select g name | throw "family header"
-    unless h.carrier.text == family && h.more.isEmpty && !h.deadlock do
-      throw "expected the sole atom carrier and deadlock disabled"
+    unless h.carrier.text == family && h.more.isEmpty do
+      throw "expected the sole atom carrier"
     let labels := h.labels.map (·.text)
     let stem := ((labels.headD "").dropEnd 1).toString
     unless labels == (List.range labels.length).map (fun i => stem ++ (i+1).repr) do
       throw "expected numbered labels starting at 1"
     unless Parametric.freshLabels g stem do
       throw "a generated family label conflicts with a declaration"
-    let _ ← Parametric.generate c false
-    let _ ← Parametric.generate c true
+    let generate := if h.deadlock then Parametric.Record.generate c else Parametric.generate c
+    let _ ← generate false
+    let _ ← generate true
   if !startsOK c then
     return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str "initialization: load, starts or predicate")]
   return Json.mkObj [("outcome",.str "candidate")]

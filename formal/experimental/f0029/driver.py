@@ -111,10 +111,14 @@ class OpenObligation(Exception):
     """Only proposal may classify an unfinished proof as inconclusive."""
 
 
-def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False) -> dict:
+def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False,
+             record: bool = False) -> dict:
     """Exit, guard and fresh outputs must agree. No stdout marker suffices."""
     name = leaf + ".lean"
     template = "DriverSelect.lean" if leaf == "InductionSelect" else name
+    # Keep the CLI's phase names. Both installed templates are pinned.
+    if record and leaf in ("ParametricBase", "ParametricStep"):
+        template = name.replace("Parametric", "Record")
     require(not (MODULES / (leaf + ".olean")).exists(), "prebuilt per-request proof")
     shutil.copyfile(HERE / template, work / name)
     args = [sys.executable, "-B", str(runner()), "--lean-path", f"{work}:{MODULES}",
@@ -133,7 +137,8 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
             detail = " ".join(goal.split())
             if len(detail) > 800:
                 detail = detail[:380] + " ... " + detail[-400:]
-            raise OpenObligation(f"{leaf}: {detail}".strip())
+            phase = f"{leaf} ({template})" if record else leaf
+            raise OpenObligation(f"{phase}: {detail}".strip())
     if proc.returncode:
         raise ValueError(f"{leaf} exit {proc.returncode}: "
                          + (proc.stdout + proc.stderr)[-1600:].decode(errors="replace"))
@@ -256,9 +261,10 @@ def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
               if strategy(q) == "parametric"
               else ["InductionInput", "InductionBase", "InductionSafety", "InductionAdvance",
                     "DriverResult"])
+    record = strategy(q) == "parametric" and "deadlock" in q["mandatory"]
     metrics = []
     for leaf in ["InductionSelect", *phases]:
-        metrics.append(run_leaf(work, leaf, module=leaf != phases[-1], proposing=proposing))
+        metrics.append(run_leaf(work, leaf, module=leaf != phases[-1], proposing=proposing, record=record))
     summary = decode((work / "claim.json").read_bytes())
     return induction_claim(q, summary), metrics
 

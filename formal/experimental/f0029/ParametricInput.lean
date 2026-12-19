@@ -98,11 +98,10 @@ structure Exact (c : Checked (graphAt n) request.2) : Prop where
   next : c.source.frame.header.next = checked.source.frame.header.next
   body : c.source.plan = checked.source.plan
   refs : c.source.frame.header.invs = checked.source.frame.header.invs
-  single : c.source.frame.header.invs.length = 1
   slot : c.source.index 0 = 0
-  checks : c.model.invs.length = 1
+  checks : c.model.invs.length = checked.source.frame.header.invs.length
   unconditional : c.source.frame.header.assumptions = .absent
-  terminal : c.source.frame.header.deadlock = false
+  policy : c.source.frame.header.deadlock = checked.source.frame.header.deadlock
 
 theorem exactAt (n : Nat) (pos : 0 < n) : Exact (instanceAtSize n pos) := by
   constructor <;> kernel_rfl
