@@ -245,7 +245,9 @@ def resolveInline (items : List Item) (h : Frame.Input)
 
 def resolveSingle (g : Graph) (name : String) (h : Frame.Input) : Except Stop Program := do
   let [f] := g.files | throw .units
-  if h.given.isEmpty && h.assumptions.entries.isEmpty then
+  -- The atom reader requires a real primary domain. Fixed scalar and
+  -- integer-table models use the declaration environment without one.
+  if !h.domains.isEmpty && h.given.isEmpty && h.assumptions.entries.isEmpty then
     let orig ← need .frame (Frame.select g name).toOption
     need .declarations (resolve g orig)
   else resolveInline f.ast.items h

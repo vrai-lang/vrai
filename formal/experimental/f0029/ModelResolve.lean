@@ -486,8 +486,10 @@ def visit : Nat → Reader
     | e@(.mk (.seq [x]) _) => do
       if shared l locals e then return .piece (.inline e)
       return .seqOne (← expression l receiver locals (element want) x)
-    | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
-    | e@(.mk (.seq _) _) => do
+    | .mk (.seq (a :: b :: rest)) _ => do
+      let xs ← (a :: b :: rest).mapM (expression l receiver locals (element want))
+      pack Term.append (xs.map Term.seqOne)
+    | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _) => do
       guard (shared l locals e)
       return .piece (.inline e)
     | e@(.mk (.block (.mk stmts v _)) _) => do

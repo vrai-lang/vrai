@@ -142,3 +142,13 @@ closure counts. The largest sampled verifier peak was 1,621,458,944
 bytes on c05 in round 1. Three new driver controls check two-state
 closure, negative map storage and eager evaluation of an ignored actual.
 They were all refused before the change.
+
+Routing atom-free fixed models to the existing declaration environment
+let round 1 pipeline pass all induction phases with its integer keys.
+Multi-element literals use ordered singleton concatenation. The reader
+model replayed a predicate fault in slot 2 after three states, as in
+ordinary execution. Both changes reused the existing proofs unchanged.
+New controls cover an atom-free integer table and all three positions
+in a sequence. Of twelve disclosed fixed inductions, two now prove,
+d04 leaves step safety open and nine still stop on arithmetic expressions
+in the symbolic reader. These refusals carry no violation claim.

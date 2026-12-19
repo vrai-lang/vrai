@@ -3,6 +3,52 @@
 from pathlib import Path
 
 
+def fixed(root: Path) -> Path:
+    path = root / "fixed.spock"
+    path.write_text("""struct Pool { level: Map<0..=1, Int> }
+impl Pool {
+    action init() -> Pool { Pool { level: { i -> 0 for i in 0..=1 } } }
+    action bump(self) -> Pool {
+        require self.level[0] < 2;
+        Self { level: self.level.update(0, self.level[0] + 1) }
+    }
+    action next(self) -> Pool { self.bump() }
+    fn capped(self) -> Bool { self.level[0] <= 2 }
+    fn positive(self) -> Bool { self.level[0] >= 0 }
+}
+model pool {
+    init = Pool::init;
+    next = Pool::next;
+    invariants = [Pool::capped];
+    inductive = [Pool::positive];
+    deadlock = false;
+}
+""")
+    return path
+
+
+def ordered(root: Path) -> Path:
+    path = root / "ordered.spock"
+    path.write_text("""type Port;
+struct Wire { bytes: Seq<Int> }
+impl Wire {
+    action init() -> Wire { Wire { bytes: [7, 1, 4] } }
+    action keep(self) -> Wire { self }
+    action next(self) -> Wire { self.keep() }
+    fn in_order(self) -> Bool {
+        self.bytes[0] == 7 && self.bytes[1] == 1 && self.bytes[2] == 4
+    }
+}
+model wire {
+    type Port = {p1};
+    init = Wire::init;
+    next = Wire::next;
+    invariants = [Wire::in_order];
+}
+""")
+    return path
+
+
 def naturals(root: Path, debit: int, probe: int) -> Path:
     path = root / f"credits{debit}{probe}.spock"
     path.write_text("""type Slot;

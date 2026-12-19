@@ -84,6 +84,7 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
+    check(cli, coverage_cases.ordered(out), "wire", 0)
     safe = check(cli, coverage_cases.naturals(out, 1, 0), "credits", 0)
     expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)
     bad_write = check(cli, coverage_cases.naturals(out, 2, 0), "credits", 1)
@@ -162,6 +163,8 @@ def family_path(surface: dict, model: str, plan: dict) -> dict:
 
 
 def induction_cases(cli: Path, out: Path) -> None:
+    pool = check(cli, coverage_cases.fixed(out), "pool", 0)
+    expect(pool["evidence"]["method"], "induction")
     lost = SPECS / "lost_update.spock"
     store = SPECS / "key_value_store.spock"
     commit = SPECS / "tcommit.spock"
