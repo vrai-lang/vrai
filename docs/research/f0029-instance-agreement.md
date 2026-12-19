@@ -112,11 +112,86 @@ the packets and verifies their receipts where present, builds the shared
 production modules with `experimental-family-passes` and rechecks the
 finite artifacts and fixed proof subjects alongside production acceptance.
 The recipe stages either derivation as `InstanceDerivation`. Both lanes
-and the installation remain unchanged. The expanded host run is pending.
+and the installation remain unchanged. Review-soundness marked the
+expanded gate ready at `34b7b5ebc`. Host acceptance is pending.
 
-## Boundary
+## Selection across both G2 snapshots
 
-All examples use one file, direct selectors and one nonempty atom domain.
+For each G2 input, does production select the model whose properties
+the experimental driver was asked to certify? The answer through
+selection is yes for all 42 on both snapshots. There are two separate
+proof boundaries.
+
+| Checked fact | Current | Pinned |
+| --- | ---: | ---: |
+| Successful experimental evidence production on the original graph, production selection and agreement on the request inventory | 42/42 | 42/42 |
+| Invariant occurrences in order | 70 | 70 |
+| Assumption occurrences in order | 41 | 41 |
+| Selections with imports / with a constraint / with deadlock enabled | 4 / 1 / 31 | 4 / 1 / 31 |
+
+[InstanceSelection](../../formal/experimental/f0029/InstanceSelection.lean)
+reuses `Family.resolve` and the every-N checker continuation. It takes
+the actual `Check.mkUnits` result, including imported units. It proves
+that `Check.checkModelInfo g name true false` equals that continuation
+on the selected model, just before `declareTypes`. The continuation
+can still fail. The proof requires successful `Machine.produce` or
+`produceConstrained`. For FIFO it retains the final constraint in the
+production model, even though the experimental checker also uses a
+base graph internally.
+
+[InstanceReaders](../../formal/experimental/f0029/InstanceReaders.lean)
+proves that expansion succeeds with the exact entries and zero spec
+expansions, so the production fallback on failed expansion cannot
+explain a match. For **any** checker state with this resolved model
+(including the actual starting state), the production readers return
+the same init and next paths, ordered assumption, invariant and
+constraint expressions, and deadlock policy. The theorem includes
+expression spans. Applying it to the final state still requires proof
+that a successful checker run retained that model. Production method
+resolution and full checker acceptance paired with finite or fixed
+proofs remain established on the two G2 selections above.
+
+[InstanceReadCase](../../formal/experimental/f0029/InstanceReadCase.lean)
+checks the exported input against a separately quoted inventory.
+[The adapter](../../formal/experimental/f0029/instance_readers.py)
+checks the G2 report, source graph digest with resolution edges,
+exporter identity, ordered requests and mandatory checks. It reconstructs
+assumption names from the source, since the CLI reports a mandatory
+assumptions check. For a verdict it also compares the artifact surface.
+Every cap stop gets the same selection test. This is a check on retained
+inputs and requests. It confers no new verdict or receipt.
+
+Use `experimental-instance-readers` with absolute paths to the
+installation, the same clean every-N dependency, the current and pinned
+G2 captures, and a fresh output directory. The gate uses the installed
+exporter and cached verifier dependencies. The original capture checker
+and the research build may differ. The input index records both source
+revisions and the report and surface digests. A proof is reused only for
+byte-identical canonical exports, selector strings and inventories.
+
+The direct guarded run used source `34b7b5ebc` and pin `8fa28feb6`,
+retained G2 reports from the `9dcb1f1f3` installation and the matching
+exporter from the `941a9c1c7` installation. Only consensus, dining
+philosophers and EWD840 needed separate pinned proofs. All 45 positive
+leaves passed in 105.00 summed wall seconds, with peak per-process RSS
+3,303,358,464 bytes. Shared builds and export time are excluded. Each
+axiom audit reported only `propext`, `Classical.choice` and `Quot.sound`.
+Deleting the last invariant or assumption, dropping the constraint
+check and flipping deadlock each failed in the kernel at
+`inventory_eq`. Pairing each of the three changed pinned sources with
+its current report failed the source graph check. Ten new theorem
+declarations, zero prior proof edits, zero model-specific Lean. The
+combined host recipe remains to run.
+
+On `lost_update` / `one_proc`, `kernel_rfl` alone could not establish
+that `(Check.declareTypes.run initial).toOption.isSome = true`.
+This failed reduction gives no evidence of a checker refusal. The
+next step is to reuse the declaration-pass proofs on the selected
+states.
+
+## Boundary of the full checker proofs
+
+All five full checker examples use one file, direct selectors and one nonempty atom domain.
 The original three exercise integer fields, literal record returns,
 an actor dispatch and field comparisons. The G2 pair adds maps, variants,
 sets, guards, quantifiers, helper calls and payloads via the every-N

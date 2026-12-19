@@ -283,9 +283,14 @@ induction on that exact graph. This is a separate research check on a
 small fragment. Host acceptance passed for the initial three selections
 at `b280f0ff6`. The [G2 extension](research/f0029-instance-agreement.md#two-g2-selections-at-the-original-size)
 reuses every-N checker acceptance at the original size for two corpus
-closures and one fixed proof. The installed receipt still covers the experimental
-semantics. The next shared work concerns translation and execution
-agreement, larger body forms and user strengthening.
+closures and one fixed proof. Review-soundness marked that extension
+ready at `34b7b5ebc`. The [corpus reader check](research/f0029-instance-agreement.md#selection-across-both-g2-snapshots)
+extends production selection and request agreement to 42/42 on each
+G2 snapshot, including imports and the final FIFO constraint. Full
+production checker acceptance paired with a certificate remains at
+2/42 G2 selections. The installed receipt still covers the experimental
+semantics. The next shared work concerns declaration and body checking,
+translation and execution agreement, and user strengthening.
 
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.

@@ -1475,3 +1475,49 @@ experimental-instance-agreement installation family out:
         grep -F '(kernel) application type mismatch' rejected.log
         grep -F 'request.fst = subject.fst' rejected.log
     )
+
+# Check the production selection prefix for both retained G2 snapshots.
+# The two report directories are read-only. No new driver verdicts.
+experimental-instance-readers installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_readers.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/modules"
+    cp -R "$tools/modules" "$modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    build_reader() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (cd "$family/formal/experimental/f0029" && build_reader FamilyResolution && build_reader FamilyReaders)
+    build_reader InstanceReaders
+    build_reader InstanceSelection
+    check_input() {
+        cp InstanceReadCase.lean "$1/"
+        (cd "$1" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o InstanceReadCase.olean InstanceReadCase.lean)
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_input "$dir"
+    done
+    for field in invariants assumptions constraints deadlock; do
+        dir="$out/reject-$field"
+        if check_input "$dir" > "$dir/rejected.log" 2>&1; then
+            echo "accepted changed $field" >&2
+            exit 1
+        fi
+        grep -F "(kernel) let-declaration type mismatch 'inventory_eq'" "$dir/rejected.log"
+    done
