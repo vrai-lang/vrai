@@ -1199,7 +1199,7 @@ experimental-driver-modules runner modules:
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator \
-        ModelConstraintInput ModelConstraints FilteredVerdict; do
+        ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1219,10 +1219,10 @@ experimental-driver-install runner modules dump cli out:
     dir="$out/proof-only"
     mkdir "$dir"
     cp {{quote(dump)}} "$dir/surface_ast_dump"
-    cp driver.py Finite{Generate,Verify}.lean Filtered{Generate,Verify}.lean "$dir/"
+    cp driver.py DriverGenerate.lean FiniteVerify.lean Filtered{Generate,Verify}.lean "$dir/"
     cp Driver{Select,Probe,Result,Universal,Replay}.lean Induction{Input,Base,Safety,Advance}.lean \
         Parametric{Input,Base,Step}.lean "$dir/"
-    for leaf in DriverInput FiniteSearch FilteredVerdict InductionProgress ParametricGenerator; do
+    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator; do
         test -f "$modules/$leaf.olean"
     done
     cp -R "$modules" "$dir/modules"
@@ -1262,6 +1262,10 @@ experimental-g2-run installation corpus out:
 # Read the completed capture without invoking the CLI or changing the originals.
 experimental-g2-rescore capture out:
     python3 -B -OO cohort.py {{quote(capture)}} rescore {{quote(out)}}
+
+# Paired automatic-policy acceptance on the same G2 snapshot. No proof execution.
+experimental-g2-compare baseline automatic:
+    python3 -B -OO cohort_compare.py {{quote(baseline)}} {{quote(automatic)}}
 
 # Fixed induction only on the exact state-cap stops from a completed automatic run.
 experimental-g2-induction installation capture out:

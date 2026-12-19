@@ -1,7 +1,8 @@
 //! Experimental proof-only entry point. Never dispatches an engine or v1 collector.
 mod bundle;
+mod deadline;
 
-use crate::certified_strict::proof::bundle::Bundle;
+use crate::certified_strict::proof::bundle::{Bundle, Stage};
 use crate::certified_strict::{
     Failure, Local, Selection, fail, inventory, malformed, nonce, sha256, text,
 };
@@ -10,7 +11,7 @@ use clap::{CommandFactory, ValueEnum, parser::ValueSource};
 use serde::Serialize;
 use serde_json::{Value, json};
 use spock_report::evidence::{
-    CertificationSetup, ClaimKind, EXIT_EVIDENCE, EvidenceError, ExecutionProfile, Name,
+    CertificationSetup, ClaimKind, EXIT_EVIDENCE, EvidenceError, ExecutionProfile, Mandatory, Name,
     RequestInventory, RunIdentity, ToolIdentity,
     proof_only::{Candidate, Conclusion, Domain, Policy, Process, Report, Schema, Scope, assess},
 };
@@ -114,7 +115,63 @@ fn decode_error(e: serde_json::Error) -> Failure {
     Failure { error: EvidenceError::Malformed(e.to_string()), detail: e.to_string() }
 }
 
-fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Answer, Failure> {
+fn verification_peak(
+    metrics: &Value,
+    strategy: Strategy,
+    filtered: bool,
+    domain: &Domain,
+) -> Result<u64, Failure> {
+    let expected: &[&str] = match strategy {
+        Strategy::Inductive => &[
+            "InductionSelect",
+            "InductionInput",
+            "InductionBase",
+            "InductionSafety",
+            "InductionAdvance",
+            "DriverResult",
+        ],
+        Strategy::Parametric => &[
+            "InductionSelect",
+            "ParametricInput",
+            "ParametricBase",
+            "ParametricStep",
+            "DriverUniversal",
+        ],
+        Strategy::Replay if !matches!(domain, Domain::Instance) => {
+            &["InductionSelect", "ParametricInput", "DriverReplay"]
+        }
+        _ if filtered => &["FilteredVerify"],
+        _ => &["FiniteVerify"],
+    };
+    let Some(phases) = metrics.as_array() else {
+        return malformed("missing verification phases");
+    };
+    if phases.len() != expected.len() {
+        return malformed("wrong verification phase count");
+    }
+    let mut peak = 0;
+    for (row, name) in phases.iter().zip(expected) {
+        let Some(bytes) = row["peak_bytes"].as_u64() else {
+            return malformed("missing verifier RSS");
+        };
+        if row["phase"] != *name
+            || bytes == 0
+            || bytes > 16384u64 << 20
+            || !row["wall"].as_f64().is_some_and(|v| v > 0.0 && v.is_finite())
+        {
+            return malformed("invalid verification phase");
+        }
+        peak = peak.max(bytes);
+    }
+    Ok(peak)
+}
+
+fn execute(
+    args: &CheckArgs,
+    requested: Strategy,
+    out: &mut Value,
+    start: Instant,
+) -> Result<Answer, Failure> {
     let invocation = nonce()?;
     out["invocation"] = json!(invocation);
     let selection =
@@ -147,7 +204,20 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
     let limits = json!({"states": (strategy == Strategy::Finite).then_some(args.max_distinct.unwrap_or(1024)),
         "memory_mib":16384, "threads":1});
     out["limits"] = limits.clone();
-    let bundle = if refused.is_none() { Some(Bundle::load(&selection, &local)?) } else { None };
+    let finite_window = requested == Strategy::Auto
+        && strategy == Strategy::Finite
+        && args.max_distinct.is_none()
+        && refused.is_none()
+        && cfg!(unix);
+    let budget = finite_window.then(|| {
+        json!({
+            "window_ms":deadline::WINDOW.as_millis(),"reserve_ms":deadline::RESERVE.as_millis()
+        })
+    });
+    out["retry_budget"] = json!(budget);
+    let end = start + deadline::WINDOW;
+    let bundle =
+        if refused.is_none() { Some(Bundle::load(&selection, &local, None)?) } else { None };
     let tools = match &bundle {
         Some(b) => b.tools.clone(),
         None => ToolIdentity { spock: text("not_run")?, exporter: text("not_run")?, checker: None },
@@ -157,7 +227,7 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
     let settings = json!({"policy":Policy::ProofOnly, "requested":requested, "selected":strategy,
         "domain": domain, "limits":limits, "witness":witness.as_ref().map(|w| sha256(w.as_bytes())).transpose()?,
         "program":program, "surface":surface, "requests": goals.requests(), "mandatory":goals.mandatory(),
-        "refusal":refused});
+        "refusal":refused, "attempt":1,"retry_budget":budget});
     let run = RunIdentity {
         model,
         graph: local.graph.clone(),
@@ -176,16 +246,16 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
         }),
         invocation: text(&invocation)?,
     };
-    let assess_result = |conclusion: Conclusion, process: Process<'_>| {
+    let assess_result = |identity: &RunIdentity, conclusion: Conclusion, process: Process<'_>| {
         let candidate = Candidate {
             schema: Schema::V2,
             policy: Policy::ProofOnly,
             scope: Scope::SurfaceAndCore,
             domain: domain.clone(),
-            identity: run.clone(),
+            identity: identity.clone(),
             conclusion,
         };
-        assess(&run, &goals, candidate, process)
+        assess(identity, &goals, candidate, process)
             .map_err(|error| Failure { detail: format!("{error:?}"), error })
     };
     let Some(bundle) = &bundle else {
@@ -193,7 +263,10 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
             reason: text(refused.as_deref().unwrap_or_default())?,
             affected: vec![],
         };
-        return Ok(Answer { report: assess_result(conclusion, Process::NotRun)?, artifact: None });
+        return Ok(Answer {
+            report: assess_result(&run, conclusion, Process::NotRun)?,
+            artifact: None,
+        });
     };
     let names = |ids: &[spock_ir::FnId]| {
         ids.iter()
@@ -203,44 +276,170 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
             })
             .collect::<Result<Vec<_>, Failure>>()
     };
-    let request = json!({"identity":run,"surface":surface,"domain":domain,"limits":limits,
-        "requests":goals.requests(),"mandatory":goals.mandatory(),
-        "assumptions":names(&local.program.model.assumptions)?,
-        "inductive":names(&local.program.model.inductive)?});
-    let proposal = bundle.propose(&request, witness.as_deref())?;
-    let (report, artifact) = match proposal.conclusion {
-        conclusion @ (Conclusion::Safe { .. }
-        | Conclusion::Violation { .. }
-        | Conclusion::RequiredViolation { .. }) => {
-            let packet =
-                serde_json::to_vec(&json!({"request":request,"artifact":proposal.artifact}))
-                    .map_err(decode_error)?;
-            let checked = bundle.verify(&packet)?;
-            out["verification"] = serde_json::from_slice(&checked.stderr).map_err(decode_error)?;
-            let process = Process::Finished {
-                sent: sha256(&packet)?,
-                exit: checked.status.code(),
-                stdout: &checked.stdout,
-            };
-            let report = assess_result(conclusion, process)?;
-            (report, Some(proposal.artifact))
+    let check_inputs = |deadline| {
+        let again = Local::load(&selection)?;
+        if again.graph != local.graph
+            || serde_json::to_value(&again.program).map_err(decode_error)? != program
+            || Bundle::load(&selection, &again, deadline)? != *bundle
+        {
+            return malformed("source, settings, export or tools changed during certification");
         }
-        conclusion => (assess_result(conclusion, Process::NotRun)?, None),
+        if let Some(end) = deadline {
+            deadline::check(end)?;
+        }
+        Ok(())
     };
-    let again = Local::load(&selection)?;
-    if again.graph != local.graph
-        || serde_json::to_value(&again.program).map_err(decode_error)? != program
-        || Bundle::load(&selection, &again)? != *bundle
-    {
-        return malformed("source, settings, export or tools changed during certification");
+    // No recursive dispatch. The second request can only be fixed induction
+    // over the exact subject of the first, with a fresh settings digest.
+    let mut attempt = |identity: &RunIdentity,
+                       selected: Strategy,
+                       why: &str,
+                       effective: &Value,
+                       retry: Option<(&Value, Instant)>| {
+        let began = Instant::now();
+        let Some(attempts) = out["attempts"].as_array_mut() else {
+            return malformed("missing attempt history");
+        };
+        attempts
+            .push(json!({"strategy":selected,"selection_reason":why,"settings":identity.settings,
+            "limits":effective,"started_ms":began.duration_since(start).as_millis()}));
+        let Some(summary) = attempts.last_mut() else {
+            return malformed("missing strategy attempt");
+        };
+        let mut request = json!({"identity":identity,"surface":surface,"domain":domain,"limits":effective,
+            "requests":goals.requests(),"mandatory":goals.mandatory(),
+            "assumptions":names(&local.program.model.assumptions)?,
+            "inductive":names(&local.program.model.inductive)?});
+        if let Some((history, _)) = retry {
+            request["retry"] = history.clone();
+        }
+        let policy_end = retry.map(|_| end);
+        let proposal =
+            bundle.propose(&request, witness.as_deref(), retry.map(|(_, until)| until))?;
+        summary["proposal_ms"] = json!(began.elapsed().as_millis());
+        if let Some((_, until)) = retry {
+            deadline::check(until)?;
+        }
+        if proposal.peak_bytes == 0 || proposal.peak_bytes > 16384u64 << 20 {
+            return malformed("invalid proposal RSS");
+        }
+        if let Some(cap) = proposal.cap {
+            if selected != Strategy::Finite
+                || !matches!(&proposal.conclusion, Conclusion::Inconclusive { .. })
+                || cap.limit != cap.admitted
+                || Some(cap.limit) != effective["states"].as_u64()
+            {
+                return malformed("inconsistent finite state cap");
+            }
+        }
+        let mut peak = proposal.peak_bytes;
+        let mut verification = None;
+        let (report, artifact) = match proposal.conclusion {
+            conclusion @ (Conclusion::Safe { .. }
+            | Conclusion::Violation { .. }
+            | Conclusion::RequiredViolation { .. }) => {
+                let packet =
+                    serde_json::to_vec(&json!({"request":request,"artifact":proposal.artifact}))
+                        .map_err(decode_error)?;
+                let checked = bundle.verify(&packet, policy_end)?;
+                let metrics: Value =
+                    serde_json::from_slice(&checked.stderr).map_err(decode_error)?;
+                peak = peak.max(verification_peak(
+                    &metrics,
+                    selected,
+                    goals.mandatory().contains(&Mandatory::Constraints),
+                    &domain,
+                )?);
+                let process = Process::Finished {
+                    sent: sha256(&packet)?,
+                    exit: checked.status.code(),
+                    stdout: &checked.stdout,
+                };
+                let report = assess_result(identity, conclusion, process)?;
+                verification = Some(metrics);
+                (report, Some(proposal.artifact))
+            }
+            conclusion => {
+                if !proposal.artifact.is_null() {
+                    return malformed("evidence on incomplete proposal");
+                }
+                (assess_result(identity, conclusion, Process::NotRun)?, None)
+            }
+        };
+        let diagnostic = json!(report.conclusion());
+        summary["status"] = diagnostic["status"].clone();
+        summary["cap"] = json!(proposal.cap);
+        summary["diagnostic"] =
+            json!(diagnostic.get("obligation").or_else(|| diagnostic.get("reason")));
+        summary["wall_ms"] = json!(began.elapsed().as_millis());
+        summary["peak_bytes"] = json!(peak);
+        let summary = summary.clone();
+        if let Some(metrics) = verification {
+            out["verification"] = metrics;
+        }
+        out["peak_bytes"] = json!(peak.max(out["peak_bytes"].as_u64().unwrap_or_default()));
+        Ok((Answer { report, artifact }, proposal.cap, summary))
+    };
+    let (first, cap, summary) = attempt(&run, strategy, reason, &limits, None)?;
+    let Some(stop) = cap else {
+        check_inputs(None)?;
+        return Ok(first);
+    };
+    let skip = if stop.stage == Stage::Initial {
+        Some("initial frontier")
+    } else if !finite_window {
+        Some("finite only")
+    } else if goals.mandatory().contains(&Mandatory::Constraints) {
+        Some("constraints")
+    } else if !matches!(first.report.conclusion(), Conclusion::Inconclusive { .. }) {
+        Some("unsupported prerequisite")
+    } else if deadline::proposal_deadline(start, Instant::now()).is_none() {
+        Some("verification reserve")
+    } else {
+        None
+    };
+    if let Some(why) = skip {
+        out["retry_skipped"] = json!(why);
+        check_inputs(None)?;
+        return Ok(first);
     }
-    Ok(Answer { report, artifact })
+    check_inputs(Some(end))?;
+    let Some(proposal_end) = deadline::proposal_deadline(start, Instant::now()) else {
+        out["retry_skipped"] = json!("verification reserve");
+        return Ok(first);
+    };
+    let second_limits = json!({"states":null,"memory_mib":16384,"threads":1});
+    let history = json!({"budget":budget,"first":summary});
+    let retry_settings = json!({"attempt":2,"selected":Strategy::Inductive,"limits":second_limits,
+                              "retry":history});
+    let mut next = run;
+    next.settings = sha256(&serde_json::to_vec(&retry_settings).map_err(decode_error)?)?;
+    let Some(certification) = next.certification.as_mut() else {
+        return malformed("missing certification");
+    };
+    certification.strategy = text("inductive")?;
+    let (second, _, _) = attempt(
+        &next,
+        Strategy::Inductive,
+        "successor cap",
+        &second_limits,
+        Some((&history, proposal_end)),
+    )?;
+    check_inputs(Some(end))?;
+    if matches!(second.report.conclusion(), Conclusion::Unsupported { .. }) {
+        // The method refused. The original finite obligation is still open.
+        return Ok(first);
+    }
+    out["strategy"] = json!(Strategy::Inductive);
+    out["selection_reason"] = json!("successor cap");
+    out["limits"] = second_limits;
+    Ok(second)
 }
 
 pub(crate) fn run(args: &CheckArgs, requested: Strategy) -> ExitCode {
     let start = Instant::now();
-    let mut out = json!({"requested_strategy":requested,"policy":Policy::ProofOnly});
-    let (code, verdict) = match execute(args, requested, &mut out) {
+    let mut out = json!({"requested_strategy":requested,"policy":Policy::ProofOnly,"attempts":[]});
+    let (code, verdict) = match execute(args, requested, &mut out, start) {
         Ok(answer) => {
             let code = answer.report.exit_code();
             out["evidence"] = json!(answer.report);
@@ -255,7 +454,19 @@ pub(crate) fn run(args: &CheckArgs, requested: Strategy) -> ExitCode {
             )
         }
         Err(e) => {
-            out["error"] = json!(format!("{:?}: {}", e.error, e.detail));
+            let error = json!(format!("{:?}: {}", e.error, e.detail));
+            if let Some(fields) = out.as_object_mut() {
+                fields.remove("verification");
+            }
+            if let Some(row) = out["attempts"].as_array_mut().and_then(|rows| rows.last_mut()) {
+                row["status"] = json!("evidence_failure");
+                row["diagnostic"] = error.clone();
+                if let Some(ms) = row["started_ms"].as_u64() {
+                    row["wall_ms"] =
+                        json!(start.elapsed().as_millis().saturating_sub(u128::from(ms)));
+                }
+            }
+            out["error"] = error;
             (EXIT_EVIDENCE, "evidence_failure")
         }
     };

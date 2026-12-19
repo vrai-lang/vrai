@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
-from cohort_packet import verify_report
+from cohort_packet import verify_induction, verify_report
 from cohort_sources import Case, LIST, census, git, manifest
 from driver import digest, encode, require
 from driver_report import report_for
@@ -40,8 +40,10 @@ def observe(case: Case, proc: subprocess.CompletedProcess) -> dict:
             failure["category"] = "resource_limit"
         return failure
     report = result["evidence"]
-    require(result["strategy"] == "finite" and report["domain"] == "instance"
-            and result["limits"] == dict(states=1024, threads=1, memory_mib=16384),
+    induction = result["strategy"] == "inductive"
+    require((result["strategy"] == "finite" or induction and len(result["attempts"]) == 2)
+            and report["domain"] == "instance"
+            and result["limits"] == dict(states=None if induction else 1024, threads=1, memory_mib=16384),
             "expected default fixed-instance limits and strategy")
     keys = [r["subject"]["key"] for r in report["claims"]]
     require([k["name"] for k in keys] == list(case.invariants)
@@ -59,10 +61,17 @@ def observe(case: Case, proc: subprocess.CompletedProcess) -> dict:
                 unresolved=[i for i, r in enumerate(report["claims"])
                             if r["subject"]["resolution"] != "resolved"],
                 checks={r["subject"]: r["status"] for r in report["mandatory"]})
+    for key in ("attempts", "retry_skipped", "retry_budget", "peak_bytes"):
+        if key in result:
+            data[key] = result[key]
     if proc.returncode == 15:
         reason = conclusion["reason" if status == "unsupported" else "obligation"]
         return dict(data, reason=reason, category=classify(status, reason))
     artifact = result["artifact"]
+    if induction:
+        require(proc.returncode == 0 and status == "safe", "induction cannot refute a goal")
+        return dict(data, receipt=report["receipt"], artifact_bytes=len(encode(artifact)),
+                    verifier_peak_bytes=verify_induction(result, artifact["surface"]))
     require(artifact["selection"] == case.model and artifact["surface"]["entry"] == Path(case.entry).name,
             "wrong artifact subject")
     evidence = artifact["evidence"]
@@ -125,7 +134,14 @@ def summarize(rows: list[dict]) -> dict:
     counts = Counter(r["status"] for r in rows)
     claims = Counter(s for r in rows for s in r.get("claims", []))
     automated = counts["safe"] + counts["violation"] + counts["required_violation"]
-    return dict(attempts=len(rows), automated=automated, manual=0, outcomes=counts,
+    extra = {}
+    if any("attempts" in r for r in rows):
+        retries = [r for r in rows if len(r.get("attempts", [])) == 2]
+        extra = dict(retries=Counter(r["attempts"][1]["status"] for r in retries),
+                     skipped=Counter(r["retry_skipped"] for r in rows if "retry_skipped" in r),
+                     retry_ms=sum(r["attempts"][1]["wall_ms"] for r in retries),
+                     max_attempt_bytes=max(r.get("peak_bytes", 0) for r in rows))
+    return dict(attempts=len(rows), automated=automated, manual=0, outcomes=counts, **extra,
                 categories=Counter(r["category"] for r in rows if "category" in r),
                 infrastructure=len(rows) - automated - counts["unsupported"] - counts["inconclusive"],
                 requests=claims, unreported=sum(r["expected"] for r in rows) - sum(claims.values()),

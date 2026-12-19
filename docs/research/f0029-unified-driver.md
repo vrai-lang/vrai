@@ -494,11 +494,13 @@ fail even on reachable states without refuting the requested property.
 Neither induction route enumerates reachable states. No route dispatches
 by model name, imports a fixture proof or calls recovery.
 
-## Proposed automatic retry after G2
+## Automatic retry after G2
 
-**Decision pending.** The table above describes the installed selector.
+**Experimental, pending independent review and installed comparison.**
+The table above describes initial selection.
 The [paired G2 experiment](f0029-g2.md#explicit-induction-after-a-finite-cap)
-tests the marginal value of induction after a cap. It does not measure
+found three extra receipts on successor stops and none on initial
+overflow. It did not measure
 induction on inputs already settled by finite search. Keep early
 counterexamples and cheap closures on their current path. Apply the
 [existing compatibility checks](../../spock/crates/spock/src/certified_strict/proof.rs)
@@ -506,7 +508,7 @@ to every route before launching it.
 
 ### Order and eligibility
 
-| Request, in priority order | Proposed action |
+| Request, in priority order | Action |
 |---|---|
 | Explicit strategy | Run only that strategy. |
 | Auto with a witness | Replay in the requested domain, checking family membership where applicable. |
@@ -515,36 +517,33 @@ to every route before launching it.
 | Remaining auto instance with explicit `--max-distinct`, even 1,024 | Respect the finite-only contract. Return the finite result at the requested limit. |
 | Remaining auto instance | Run finite once at 1,024 distinct states. Consider one fixed induction attempt using exactly the existing invariants and mandatory checks, including mandatory-only models. |
 
-Initially admit only a **successor cap**. Separate it from initial-frontier
-overflow in [plain](../../formal/experimental/f0029/FiniteSearch.lean)
-and [filtered](../../formal/experimental/f0029/FilteredGenerate.lean)
-proposals with a typed stop carrying stage, limit and admitted count.
-Never branch on diagnostic text. Skip the retry for constraints until
-induction proves the same admission and excluded-state obligations.
-Keep initial overflow separate because constructing induction columns can
-repeat expensive initialization. Reconsider it only if its own measured
-gain warrants the cost. No retry on a candidate, unresolved prerequisite,
-unsupported request, load or evaluation fault, other open obligation,
-or tool failure. A finite candidate goes directly to verification.
+Admit only a **successor cap**. The installed [search](../../formal/experimental/f0029/DriverSearch.lean)
+returns a typed stop carrying stage, limit and admitted count from
+both plain and filtered search. Rust validates the count against the
+effective cap and never branches on the diagnostic text. The frozen
+M4b proposer is unchanged. Skip constraints until induction covers
+the same admission and excluded-state obligations. Never retry on
+initial overflow, an unresolved prerequisite, an unsupported request,
+a load or evaluation fault, another open obligation or a tool failure.
+Send any finite candidate directly to verification.
 
 ### Budget and evidence
 
 Keep one Lean thread, the 16 GiB guard and all existing CPU, pressure
-and wall stops. Run serially and release the search before induction.
-Bind the schedule and limits up front. Charge every phase to one
-monotonic invocation clock. Never reset or extend a user deadline.
-For the first comparison, propose **at most 120 extra seconds** per
-eligible request. This is a trial value. The slowest successful
-[component pass](f0029-g2.md#guarded-component-checks-before-host-measurement)
-took 25.89 s, and the installed driver repeats the proof. At the cap,
-let B be the smaller of 120 s and the remaining overall wall allowance.
-Skip if B ≤ 60 s. Allow B − 60 s for probing and proposal, reserving
-at least 60 s for fresh verification and final checks. Measure both
-passes before fixing those values. The installed guard applies per
-process. A shared deadline must cover the full child process tree.
-A cooperative proposal stop leaves
-an open obligation. A killed process, failed verifier or stale packet
-remains an evidence failure (150), even after a clean first attempt.
+and wall stops. Release the search before induction. The optional retry
+has **one 120 s window from invocation start**. This includes loading,
+finite exploration and rechecking the input. If 60 s have elapsed
+before induction, keep the finite result with a skip reason. Require
+the probe and proposal to finish by second 60. Reserve the remaining
+60 s through second 120 for fresh verification and final rechecks.
+The first strategy keeps its existing guards even if it alone takes
+longer than the retry window. There is no extra budget at the cap.
+The [deadline](../../spock/crates/spock/src/certified_strict/proof/deadline.rs)
+covers blocking I/O, process exit and child processes in a private Unix
+process group. Disable automatic retry without process groups.
+A cooperative proposal stop leaves an open obligation. A killed process,
+failed verifier or stale packet remains an evidence failure (150),
+even after a clean first attempt.
 
 Keep one invocation and ordered `attempts`. Record strategy, reason,
 effective limits, elapsed time, peak RSS, outcome and diagnostic for
@@ -557,7 +556,12 @@ partial evidence. Keep `requested_strategy=auto`. Top-level `strategy`,
 supporting the final result. For example, a finite cap then a proof
 reports `strategy=inductive`, `method=induction` and only the induction
 receipt. A finite search finding a checked trace reports `strategy=finite`
-and `method=replay`. Include total wall time and maximum RSS separately.
+and `method=replay`. Report total wall time and peak bytes separately.
+The peak is the maximum of proposal process high-water measurements
+(supervisor and waited children) and guarded verifier phase peaks.
+It excludes CLI startup and export and is not a sum of concurrent RSS.
+A failed tool may lack metrics. Retain the failed attempt and error
+without an artifact or verification receipt.
 
 If only the optional method cannot handle the input, retain the finite
 cap as the open result (`strategy=finite`) and expose the method refusal
@@ -567,20 +571,21 @@ the history. Both exit 15 without a receipt. A missing **request**
 dependency still takes precedence as unsupported. No failed induction
 obligation constitutes a violation.
 
-### Decision and rollout
+### Installed acceptance
 
 For current and pinned separately, group by cap stage. Compare added
 receipts, refusals, open goals, total extra seconds per added verdict
 (including unsuccessful attempts), worst delay and peak RSS. Use actual
 installed times for both proof passes. Do not infer a phase split from
-total wall time. With no gain, retain today's order. Review the allowance
-and eligible groups before coding. Require a paired trial on finite
-successes and violations before considering any broader induction-first
-rule.
+total wall time. Keep the selector experimental. Broader induction-first
+selection would need a paired trial on successes and violations.
 
-Then test the installed policy against both frozen baselines. Preserve
+Test the installed policy against both frozen baselines. Preserve
 every certified result, replay diagnosis and request slot. Require a
-net gain within budget on both snapshots and zero model-specific Lean.
+gain from 17 to 20 automatic verdicts on each snapshot with no
+model-specific Lean. The expected schedule has 21 retries (three
+receipts, 18 method refusals), three initial skips and one constraint
+skip. Count the 22 remaining caps as inconclusive.
 Exercise both cap sites, a pinned low limit, unsupported induction,
 an open goal, insufficient reserve, changed inputs and swapped receipts.
 Update the report reader and scorer together. Keep the original captures

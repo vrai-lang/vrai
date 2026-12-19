@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import resource
 import shutil
 import subprocess
 import sys
@@ -72,6 +73,17 @@ def check_request(q: dict) -> None:
     require(selection(q) in q["surface"]["models"], "selection")
     limit = q["limits"]["states"]
     require(q["limits"]["memory_mib"] == 16384 and q["limits"]["threads"] == 1, "guard")
+    if "retry" in q:
+        retry = q["retry"]
+        first = retry["first"]
+        require(strategy(q) == "inductive" and q["domain"] == "instance" and not q["inductive"]
+                and "constraints" not in q["mandatory"]
+                and retry["budget"] == dict(window_ms=120000, reserve_ms=60000)
+                and first["strategy"] == "finite" and first["status"] == "inconclusive"
+                and first["selection_reason"] == "fixed instance"
+                and first["limits"] == dict(q["limits"], states=1024)
+                and first["cap"] == dict(stage="successor", limit=1024, admitted=1024)
+                and first["settings"] != run["settings"], "invalid automatic retry")
     if strategy(q) == "parametric" or (strategy(q) == "replay" and q["domain"] != "instance"):
         require(q["domain"]["positive_atoms"]["carrier"] and limit is None
                 and not q["inductive"], "wrong family")
@@ -232,7 +244,11 @@ def induction_claim(q: dict, summary: dict) -> dict:
     if strategy(q) == "parametric":
         require(summary["carrier"] == q["domain"]["positive_atoms"]["carrier"]
                 and summary["anchor"] > 0, "wrong family carrier or anchor")
-    return {"proof": strategy(q), "subject": summary}
+    artifact = {"proof": strategy(q), "subject": summary}
+    if "retry" in q:
+        # An automated result must remain independently rescorable from stdout.
+        artifact["surface"] = q["surface"]
+    return artifact
 
 
 def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
@@ -253,15 +269,18 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
     else:
         require(witness is None, "unexpected witness")
         inductive = strategy(q) in ("inductive", "parametric")
-        generator = "FilteredGenerate" if "constraints" in q["mandatory"] else "FiniteGenerate"
+        generator = "FilteredGenerate" if "constraints" in q["mandatory"] else "DriverGenerate"
         run_leaf(work, "DriverProbe" if inductive else generator)
         result = decode((work / "proposal.json").read_bytes())
+        if "cap" in result:
+            require(not inductive and result["outcome"] == "inconclusive",
+                    "unexpected search cap")
         if result["outcome"] == "unsupported":
             return dict(conclusion=dict(status="unsupported", reason=result["reason"], affected=[]),
                         artifact=None)
         if result["outcome"] == "inconclusive":
             return dict(conclusion=dict(status="inconclusive", obligation=result["reason"]),
-                        artifact=None)
+                        artifact=None, cap=result.get("cap"))
         require(result["outcome"] == "candidate", "no proposal")
         if inductive:
             try:
@@ -305,6 +324,9 @@ def main(phase: str) -> None:
         prepare(work, q)
         if phase == "propose":
             result = propose(work, q, data["witness"])
+            rss = max(resource.getrusage(which).ru_maxrss
+                      for which in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
+            result["peak_bytes"] = rss * (1 if sys.platform == "darwin" else 1024)
         else:
             require(phase == "verify" and set(data) == {"request", "artifact"}, "verifier packet")
             conclusion, metrics = verify(work, q, data["artifact"])

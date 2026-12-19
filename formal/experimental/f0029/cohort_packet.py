@@ -3,7 +3,7 @@
 import json
 import math
 
-from driver import check_request, digest, encode, finite, require
+from driver import check_request, digest, encode, finite, induction_claim, require, safe
 
 
 def assumptions(surface: dict, selection: str) -> list[str]:
@@ -63,3 +63,37 @@ def verify_report(result: dict) -> int:
                    dict(status="unchecked", why=dict(reason="stopped_at_failure")))
         require(row == dict(subject=subject, **outcome), "incorrect replay accounting")
     return peak
+
+
+PHASES = ["InductionSelect", "InductionInput", "InductionBase", "InductionSafety",
+          "InductionAdvance", "DriverResult"]
+
+
+def verify_induction(result: dict, surface: dict) -> int:
+    """Reconstruct the fixed proof packet, including any automatic retry history."""
+    report = result["evidence"]
+    identity, conclusion = report["identity"], report["conclusion"]
+    model = identity["model"]
+    phases = result["verification"]
+    require([p["phase"] for p in phases] == PHASES and all(
+        set(p) == {"phase", "wall", "peak_bytes"} and type(p["peak_bytes"]) is int
+        and 0 < p["peak_bytes"] <= 16384 * 2**20 and type(p["wall"]) in (float, int)
+        and math.isfinite(p["wall"]) and p["wall"] > 0 for p in phases), "bad induction phases")
+    requests = [r["subject"] for r in report["claims"]]
+    mandatory = [r["subject"] for r in report["mandatory"]]
+    require(all(r["resolution"] == "resolved" for r in requests)
+            and all(r["status"] == "established" for r in report["claims"] + report["mandatory"]),
+            "unresolved or unestablished obligation")
+    q = dict(identity=identity, surface=surface, domain="instance", limits=result["limits"],
+             requests=requests, mandatory=mandatory,
+             assumptions=assumptions(surface, model["binding"]["model"]), inductive=[])
+    if result["requested_strategy"] == "auto":
+        q["retry"] = dict(budget=result["retry_budget"], first=result["attempts"][0])
+    check_request(q)
+    artifact = result["artifact"]
+    require(encode(induction_claim(q, artifact["subject"])) == encode(artifact)
+            and encode(safe(q)) == encode(conclusion), "induction subject or conclusion mismatch")
+    packet = json.dumps(dict(request=q, artifact=artifact), sort_keys=True, ensure_ascii=False,
+                        allow_nan=False, separators=(",", ":")).encode()
+    require(digest(packet) == report["receipt"], "receipt does not bind induction packet")
+    return max(p["peak_bytes"] for p in phases)

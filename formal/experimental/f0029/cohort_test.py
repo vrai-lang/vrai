@@ -25,7 +25,7 @@ elif sys.argv[1] == "propose":
         result = dict(status="unsupported", reason="model frame or policy", affected=[])
     else:
         result = dict(status="inconclusive", obligation="more than 1024 states")
-    print(json.dumps(dict(conclusion=result, artifact=None)))
+    print(json.dumps(dict(conclusion=result, artifact=None, peak_bytes=1234)))
 else:
     sys.exit("a refusal cannot enter verification")
 ''')

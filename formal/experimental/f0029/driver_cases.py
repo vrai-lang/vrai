@@ -47,6 +47,7 @@ def filtered_fixture(out: Path, predicate: str) -> Path:
 def filtered_cases(cli: Path, out: Path) -> None:
     capped = check(cli, SPECS / "fifo.spock", "three_messages", 15)
     expect(capped["evidence"]["conclusion"]["status"], "inconclusive")
+    expect(capped["retry_skipped"], "constraints")
     safe = check(cli, filtered_fixture(out, "self.x == 0"), "one_proc", 0)
     expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)
     expect(safe["verification"][0]["phase"], "FilteredVerify")
@@ -88,6 +89,7 @@ def finite_cases(cli: Path, out: Path) -> None:
     expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 3)
     fail = check(cli, source, "two_procs", 1)
     expect(fail["evidence"]["claims"][0]["status"], "refuted")
+    expect(len(fail["attempts"]), 1)
     trace = fail["artifact"]["evidence"]["failure"]["trace"]
     expect(len(trace), 5)
     witness = out / "trace.json"
@@ -104,6 +106,7 @@ def finite_cases(cli: Path, out: Path) -> None:
     check(cli, source, "one_proc", 150, "--witness", str(witness))
     limited = check(cli, source, "one_proc", 15, "--max-distinct", "1")
     expect(limited["evidence"]["conclusion"]["status"], "inconclusive")
+    expect(limited["retry_skipped"], "finite only")
     filtered_cases(cli, out)
     variants(out)
     for name, model, why in [
@@ -155,6 +158,7 @@ def induction_cases(cli: Path, out: Path) -> None:
     aux.write_text(strengthened)
     answer = check(cli, aux, "one_proc", 0)
     expect(answer["strategy"], "inductive")
+    expect([a["selection_reason"] for a in answer["attempts"]], ["explicit strengthening"])
     expect(answer["artifact"]["subject"]["inductive"], [["State", "phases"]])
     expect(len(answer["evidence"]["claims"]), 1)
     aux.write_text(strengthened.replace("inductive = [State::phases]",
@@ -164,6 +168,9 @@ def induction_cases(cli: Path, out: Path) -> None:
     weak = check(cli, lost, "one_proc", 15, strategy="inductive")
     contains(weak["evidence"]["conclusion"]["obligation"], "InductionSafety")
     check(cli, store, "small", 0, strategy="inductive")
+    automatic = check(cli, store, "small", 0)
+    expect([r["status"] for r in automatic["attempts"]], ["inconclusive", "safe"])
+    expect(automatic["evidence"]["method"], "induction")
     control(store, out / "no_open.spock")
     opened = check(cli, out / "no_open.spock", "small", 15, strategy="inductive")
     contains(opened["evidence"]["conclusion"]["obligation"], "InductionAdvance")
@@ -210,6 +217,8 @@ def regressions(cli: Path, out: Path) -> None:
         result = check(cli, SPECS / source, model, 1)
         expect(result["evidence"]["conclusion"]["slot"], slot)
     cap = check(cli, SPECS / "kvstore.spock", "three_keys", 15)
+    expect([r["status"] for r in cap["attempts"]], ["inconclusive", "unsupported"])
+    expect(cap["strategy"], "finite")
     contains(cap["evidence"]["conclusion"]["obligation"], "1024")
 
     fixtures(SPECS / "lost_update.spock", out)

@@ -29,7 +29,21 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
     cause = dict(invariant=dict(owner="State", member="no_lost_update", occurrence=0, slot=0))
     outcome = 0
     message = b""
-    if leaf in ("FiniteGenerate", "FilteredGenerate"):
+    if leaf in ("FiniteGenerate", "DriverGenerate", "FilteredGenerate"):
+        if mode == "plain-stop":
+            proposal.write_text(json.dumps(dict(outcome="inconclusive", reason="more than 1024 states")))
+            return subprocess.CompletedProcess(args, 0, b"", json.dumps(dict(
+                exit=0, stop_reason=None, mode="direct", peak_bytes=1234, wall=1.5)).encode())
+        if mode.startswith("cap"):
+            limit = int((cwd / "limit").read_text())
+            if mode == "cap-source":
+                path = Path("../sample.spock")
+                path.write_text(path.read_text() + "\n")
+            proposal.write_text(json.dumps(dict(outcome="inconclusive", reason="test frontier",
+                cap=dict(stage="initial" if mode == "cap-start" else "successor",
+                         limit=limit, admitted=limit - int(mode == "cap-bad")))))
+            return subprocess.CompletedProcess(args, 0, b"", json.dumps(dict(
+                exit=0, stop_reason=None, mode="direct", peak_bytes=1234, wall=1.5)).encode())
         # Opaque stand-in for a tree. Only the test double treats this as evidence.
         proposal.write_text(json.dumps({"outcome": "candidate"}))
         evidence = (dict(failure=dict(reason=cause, trace=states)) if mode == "replay" else
@@ -60,11 +74,16 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
                        if mode == "replay" else dict(candidate="closure", entries=len(states)))
             claim.write_text(json.dumps(dict(scope, scope="finite safety", **summary)))
     elif leaf == "DriverProbe":
-        proposal.write_text(json.dumps({"outcome": "candidate"}))
-    elif leaf == "InductionSafety" and mode == "open":
+        result = dict(outcome="candidate")
+        if mode == "cap-refused":
+            result = dict(outcome="unsupported", reason="test domain")
+        proposal.write_text(json.dumps(result))
+    elif leaf == "InductionSafety" and mode in ("open", "cap-open"):
         outcome = 1
         message = b"InductionSafety.lean:12:1: error: unsolved goals\nx : Int\nh : x = 3\n"
     elif leaf == "DriverResult":
+        if mode == "cap-error" and sys.argv[1] == "verify":
+            outcome = 1
         claim.write_text(json.dumps(dict(scope, inductive=[])))
     status = dict(exit=outcome, stop_reason="wall time" if mode == "timeout" else None,
                   mode="direct", peak_bytes=1234, wall=1.5)
@@ -108,6 +127,90 @@ def corrupt_reports(result: dict, pending: dict, rejected: dict) -> None:
         raise RuntimeError(f"accepted corrupt reports: {accepted}")
 
 
+def retry_accounting(result: dict, finite_receipt: str) -> None:
+    from copy import deepcopy
+    from cohort import score, summarize
+    from cohort_sources import Case
+    from driver import require
+
+    sample = Case("sample.spock", "one_proc", "control", "atoms",
+                  ("State::no_lost_update",), ("initialization", "type_checks"))
+
+    def observe(row: dict) -> dict:
+        return score(sample, subprocess.CompletedProcess([], 0, json.dumps(row).encode(), b""), 1)
+
+    valid = observe(result)
+    require(valid["status"] == "safe" and summarize([valid])["automated"] == 1,
+            f"lost intact retry: {valid}")
+    for field in ("order", "history", "cap", "time", "method", "subject", "surface", "phase",
+                  "receipt", "strategy", "no_history"):
+        row = deepcopy(result)
+        if field == "order":
+            row["attempts"].reverse()
+        elif field == "history":
+            row["attempts"][0]["diagnostic"] = "different stop"
+        elif field == "cap":
+            row["attempts"][0]["cap"]["stage"] = "initial"
+        elif field == "time":
+            row["wall_ms"] = 120001
+        elif field == "method":
+            row["evidence"]["method"] = "finite_closure"
+        elif field == "subject":
+            row["artifact"]["subject"]["invariants"] = []
+        elif field == "surface":
+            row["artifact"]["surface"]["models"].reverse()
+        elif field == "phase":
+            del row["verification"][1]
+        elif field == "receipt":
+            row["evidence"]["receipt"] = finite_receipt
+        elif field == "strategy":
+            row["strategy"] = "finite"
+        else:
+            del row["attempts"], row["retry_budget"]
+        invalid = observe(row)
+        require(invalid["status"] == "invalid_report" and summarize([invalid])["automated"] == 0,
+                f"credited altered {field}")
+
+
+def retry_cases(root: Path, source: Path, filtered: Path, finite_receipt: str) -> None:
+    from driver_cases import check, expect
+
+    cli = root / "spock"
+    mode = root / "proof-only" / "case"
+    mode.write_text("cap")
+    result = check(cli, source, "one_proc", 0)
+    expect([r["strategy"] for r in result["attempts"]], ["finite", "inductive"])
+    expect(result["strategy"], "inductive")
+    expect(result["evidence"]["method"], "induction")
+    retry_accounting(result, finite_receipt)
+    for call in (check(cli, source, "one_proc", 15, strategy="finite"),
+                 check(cli, source, "one_proc", 15, "--max-distinct", "1024"),
+                 check(cli, source, "one_proc", 15, "--max-distinct", "1"),
+                 check(cli, filtered, "one_proc", 15)):
+        expect(len(call["attempts"]), 1)
+        expect(call["strategy"], "finite")
+    mode.write_text("cap-start")
+    expect(check(cli, source, "one_proc", 15)["retry_skipped"], "initial frontier")
+    mode.write_text("plain-stop")
+    expect(len(check(cli, source, "one_proc", 15)["attempts"]), 1)
+    mode.write_text("cap-refused")
+    refused = check(cli, source, "one_proc", 15)
+    expect(refused["strategy"], "finite")
+    expect(refused["attempts"][1]["status"], "unsupported")
+    expect(refused["evidence"]["conclusion"]["obligation"], "test frontier")
+    mode.write_text("cap-open")
+    opened = check(cli, source, "one_proc", 15)
+    expect(opened["strategy"], "inductive")
+    expect(opened["evidence"]["conclusion"]["obligation"], "InductionSafety: x : Int h : x = 3")
+    for bad in ("cap-error", "cap-bad", "cap-source"):
+        mode.write_text(bad)
+        failed = check(cli, source, "one_proc", 150)
+        expect(len(failed["attempts"]), 2 if bad == "cap-error" else 1)
+        expect(failed["attempts"][-1]["status"], "evidence_failure")
+        if bad == "cap-source":
+            expect("changed during certification" in failed["error"], True)
+
+
 def cases(installed: Path, root: Path) -> None:
     from driver_cases import SPECS, check, contains, expect, filtered_fixture
 
@@ -133,6 +236,7 @@ def cases(installed: Path, root: Path) -> None:
     filtered = filtered_fixture(root, "self.x == 0")
     constrained = check(cli, filtered, "one_proc", 0)
     expect(constrained["verification"][0]["phase"], "FilteredVerify")
+    retry_cases(root, source, filtered, result["evidence"]["receipt"])
     for change in ("filter-name", "filter-count", "filter-missing"):
         mode.write_text(change)
         check(cli, filtered, "one_proc", 150)

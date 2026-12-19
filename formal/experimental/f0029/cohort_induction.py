@@ -12,14 +12,10 @@ from tempfile import TemporaryDirectory
 import time
 
 from cohort import classify, rescore, summarize
-from cohort_packet import assumptions
+from cohort_packet import verify_induction
 from cohort_sources import PIN, git
-from driver import check_request, digest, encode, induction_claim, require, safe
+from driver import digest, encode, require
 from driver_report import report_for
-
-PHASES = ["InductionSelect", "InductionInput", "InductionBase", "InductionSafety",
-          "InductionAdvance", "DriverResult"]
-
 
 def capped(row: dict) -> bool:
     return (row["exit"] == 15 and row["status"] == "inconclusive" and row["strategy"] == "finite"
@@ -105,29 +101,9 @@ def assess(first: dict, surface: dict, stdout: bytes, exit_code: int) -> dict:
         require(isinstance(reason, str) and reason.strip(), "invalid diagnostic")
         return dict(common, status=status, reason=reason, category=classify(status, reason))
     require(exit_code == 0 and status == "safe", "fixed induction cannot report a violation")
-    phases = result["verification"]
-    require([p["phase"] for p in phases] == PHASES and all(
-        set(p) == {"phase", "wall", "peak_bytes"} and type(p["peak_bytes"]) is int
-        and 0 < p["peak_bytes"] <= 16384 * 2**20 and type(p["wall"]) in (float, int)
-        and math.isfinite(p["wall"]) and p["wall"] > 0 for p in phases), "bad induction phases")
-    requests = [r["subject"] for r in report["claims"]]
-    mandatory = [r["subject"] for r in report["mandatory"]]
-    require(all(r["resolution"] == "resolved" for r in requests)
-            and all(r["status"] == "established" for r in report["claims"] + report["mandatory"]),
-            "unresolved or unestablished obligation")
-    # Induction artifacts omit the AST. Re-export it at the baseline revision.
-    q = dict(identity=identity, surface=surface, domain="instance", limits=result["limits"],
-             requests=requests, mandatory=mandatory,
-             assumptions=assumptions(surface, model["binding"]["model"]), inductive=[])
-    check_request(q)
-    artifact = result["artifact"]
-    require(encode(induction_claim(q, artifact["subject"])) == encode(artifact)
-            and encode(safe(q)) == encode(conclusion), "induction subject or conclusion mismatch")
-    packet = json.dumps(dict(request=q, artifact=artifact), sort_keys=True, ensure_ascii=False,
-                        allow_nan=False, separators=(",", ":")).encode()
-    require(digest(packet) == report["receipt"], "receipt does not bind induction packet")
+    # Explicit induction artifacts omit the AST. Re-export it at the baseline revision.
     return dict(common, status="safe", receipt=report["receipt"],
-                verifier_peak_bytes=max(p["peak_bytes"] for p in phases))
+                verifier_peak_bytes=verify_induction(result, surface))
 
 
 def tally(info: dict, rows: list[dict]) -> dict:
