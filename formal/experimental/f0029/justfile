@@ -1221,6 +1221,7 @@ experimental-family-passes runner modules dump out:
     modules="$out/modules"
     cp -R "$base" "$modules"
     python3 -B - {{quote(dump)}} "$out" <<'PY'
+    import os
     from pathlib import Path
     import subprocess
     import sys
@@ -1232,7 +1233,9 @@ experimental-family-passes runner modules dump out:
     for source, model in ((SPECS / "tcommit.spock", MODEL), (prepared, MODEL), (PUBLISH, "workers")):
         case = root / source.stem
         case.mkdir()
-        graph = subprocess.check_output([dump, source.name], cwd=source.parent)
+        # Match the installed CLI's entry root for the production publish proof.
+        env = dict(os.environ, VRAI_CAPTURE="1") if source == PUBLISH else None
+        graph = subprocess.check_output([dump, source.name], cwd=source.parent, env=env)
         (case / "surface.json").write_bytes(graph)
         (case / "selection").write_text(model)
     PY
@@ -1255,7 +1258,13 @@ experimental-family-passes runner modules dump out:
         Pipeline/Surface/Tr/FragmentFront Pipeline/Surface/Tr/FragmentTypes \
         Pipeline/Surface/Tr/FragmentFields Pipeline/Surface/Tr/FragmentDefine \
         Pipeline/Surface/Tr/FragmentSignatures Pipeline/Surface/Tr/FragmentCallables \
-        Pipeline/Surface/Tr/FragmentSpecs Pipeline/Surface/Tr/FragmentBodies; do
+        Pipeline/Surface/Tr/FragmentSpecs Pipeline/Surface/Tr/FragmentBodies \
+        Pipeline/Surface/Encode Pipeline/Surface/Hoist Pipeline/Surface/Diff Pipeline/Surface/Tr/FxAlpha \
+        Pipeline/Surface/Tr/IRDiff Pipeline/Surface/Tr/Refine Pipeline/Surface/Tr/FxRefine \
+        Pipeline/Surface/Tr/Sym Pipeline/Surface/Tr/Reading Pipeline/IR/Live Pipeline/IR/Refine \
+        Pipeline/FindLasso Pipeline/FxCommit Pipeline/FxVerify Composed/EffectFrame Composed/EffectHidden \
+        Composed/Leslie/ObsFair Composed/LeslieBridge Composed/EffectSubstHidden \
+        Pipeline/FxLive Pipeline/Surface/Verify; do
         mkdir -p "$(dirname "$modules/$module.olean")"
         (cd "../../${module%%/*}" && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
             -o "$modules/$module.olean" "$module.lean")
@@ -1267,7 +1276,7 @@ experimental-family-passes runner modules dump out:
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
-        FamilyForallTr FamilyPredicateEntry FamilyRanges; do
+        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilyFrontRun; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1283,10 +1292,16 @@ experimental-family-passes runner modules dump out:
             current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated
                 FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
                 FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval
-                FamilyNoTypeCheck FamilyComponents FamilyPredicateCases)
+                FamilyNoTypeCheck FamilyComponents FamilyPredicateCases FamilySettings FamilyModelTr
+                FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend)
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
+        if [[ $name = publish ]]; then
+            cp RecordBase.lean "$dir/ParametricBase.lean"
+            cp RecordStep.lean "$dir/ParametricStep.lean"
+            current+=(ParametricBase ParametricStep)
+        fi
         for leaf in InductionSelect "${current[@]}"; do
             (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
