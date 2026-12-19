@@ -1264,7 +1264,8 @@ experimental-family-passes runner modules dump out:
         FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion FamilyFinish FamilyBodyEntry \
         FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes FamilySteps FamilyChoices FamilySegments \
         FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer \
-        FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr; do
+        FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
+        FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1274,6 +1275,9 @@ experimental-family-passes runner modules dump out:
         dir="$out/$name"
         current=("${templates[@]}")
         if [[ $name != prepared ]]; then current+=(FamilyArm); fi
+        if [[ $name = publish ]]; then
+            current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated)
+        fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
         for leaf in InductionSelect "${current[@]}"; do
