@@ -8,35 +8,12 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def startCx (s : Check.St) := initCx s (key header.init) initHeader.2.name.text
-
-def startField (i : Nat) : Option (Ident × SExpr) :=
-  match initHeader.2.body with
-  | .mk [] (.mk (.struct _ _ given none) _) _ => do
-    let (x,some e) ← given[i]? | none
-    return (x,e)
-  | _ => none
-
-def startMap := (startField 0).get (by kernel_rfl)
 def startSet := (startField 1).get (by kernel_rfl)
-def startBinder :=
-  (match startMap.2 with
-    | .mk (.mapOf _ _ [.mk (.mk (.path ⟨[x],_⟩) _) _ _]) _ => some x
-    | _ => none).get (by kernel_rfl)
-
-def startVar := initHeader.2.name.text ++ "." ++ startBinder.text
-
 def mapTm (n : Nat) : Tm .empty (fun _ => none) mapShape :=
   Tm.mapOf startVar (actorSet n) (Tm.inl .bool (Tm.boolLit false))
 
 def initialTm (n : Nat) := Tm.pair (mapTm n) (setLit .atom [])
 def initialAction (n : Nat) := Ta.ret ((initialTm n).cast pairLayout)
-
-theorem mapLayout (xs : List Ident) :
-    Front.lay (declared xs) Front.layDepth cMap = some mapShape := by
-  unfold declared
-  rw [Methods.frame]
-  kernel_rfl
 
 variable {s : Check.St} {n : Nat}
 

@@ -8,14 +8,6 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 350000
 set_option Elab.async false
 
-def rangeCx (s : Check.St) : Cx := {st := s,unit := 0,fn := "type_ok"}
-
-theorem tagLayout (xs : List Ident) :
-    Front.lay (declared xs) Front.layDepth cTag = some tagTy := by
-  unfold declared
-  rw [Methods.frame]
-  kernel_rfl
-
 theorem noRangeAt {s : Check.St} {xs : List Ident}
     (t : TranslationState s (declared xs)) (unit : s.typeUnits[stateId]? = some 0) :
     NoRange (rangeCx s) 0 400 (.def_ stateId) := by
