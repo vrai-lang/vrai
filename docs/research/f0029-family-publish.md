@@ -1,7 +1,8 @@
 # G4 M4 · production safety for publish.workers
 
-[FamilyElabSafe](../../formal/experimental/f0029/FamilyElabSafe.lean)
-proves the production verdict for the unchanged
+[FamilyPublishSafe](../../formal/experimental/f0029/FamilyPublishSafe.lean)
+specializes [FamilyElabSafe](../../formal/experimental/f0029/FamilyElabSafe.lean)
+to the unchanged
 [publish fixture](../../formal/experimental/f0029/fixtures/publish.spock).
 
 ```lean
@@ -36,7 +37,8 @@ binary and the installed supervisor are outside the kernel statement.
   compares the full list of evaluation results at every value. The universal
   quantifier uses the same worker domain and pointwise equal evaluations
   under the two binders, including false and error results.
-- [noTypeCheck](../../formal/experimental/f0029/FamilyNoTypeCheck.lean)
+- [noTypeCheck](../../formal/experimental/f0029/FamilyComponents.lean)
+  uses [noRangeAt](../../formal/experimental/f0029/FamilyNoTypeCheck.lean) and
   proves `Tr.typeOkOf` returns `.ok none` on the final state. The
   [range rules](../../formal/experimental/f0029/FamilyRanges.lean)
   follow production `tyOk` through the state struct, the map's key and
@@ -115,5 +117,6 @@ for certified publish and 5,595 ms for incomplete stalled publish.
 The installed CLI still issues an **experimental parametric induction
 receipt**. The additional production theorem is checked separately by
 the family gate. No signed claim, production checker or receipt format
-changes. Full production proofs for tcommit and prepared, [SI-05](https://github.com/vrai-lang/vrai/issues/551),
+changes. [M5](f0029-family-tcommit.md) shares the assembly with tcommit.
+The prepared family, [SI-05](https://github.com/vrai-lang/vrai/issues/551),
 F0028, the production differential and human review remain open.

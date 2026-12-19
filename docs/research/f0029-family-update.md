@@ -45,7 +45,7 @@ The [M4 production proof](f0029-family-publish.md) extends it through
    [FamilyArm](../../formal/experimental/f0029/FamilyArm.lean) template
    unchanged on publish and tcommit. `translateChoice` reduces the
    outer choice to a typed `oneOf` over the carrier and translation
-   of its tail. Tcommit's inner alternatives remain open. Prepared
+   of its tail. [M5](f0029-family-tcommit.md) covers tcommit's inner alternatives. Prepared
    starts with two coordinator alternatives before its worker choice.
 3. [FamilyTranslated](../../formal/experimental/f0029/FamilyTranslated.lean)
    proves `translated` by composing method lookup, inlining, parameter

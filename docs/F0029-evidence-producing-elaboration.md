@@ -245,10 +245,13 @@ translation of publish's complete `next` and equality of the ordered successors
 and fault flag on every input at every positive size. The
 [complete publish proof](research/f0029-family-publish.md) derives production
 `ElabSafe` through `Frontend.tr` for every positive size, including the raw
-two-worker export. The installed receipt remains experimental. The checker
-remains authoritative. Complete production agreement for tcommit and
-prepared, SI-05, F0028, the production differential and human review
-remain open.
+two-worker export. The [tcommit proof](research/f0029-family-tcommit.md)
+uses the same production assembly for every positive manager count,
+including the unchanged three-manager export. It retains the single
+`consistent` request and disabled deadlock checking. The installed receipt
+remains experimental. The checker remains authoritative. Complete production
+agreement for prepared, SI-05, F0028, the production differential and
+human review remain open.
 
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,
