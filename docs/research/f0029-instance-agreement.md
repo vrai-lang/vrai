@@ -186,8 +186,76 @@ combined host recipe remains to run.
 On `lost_update` / `one_proc`, `kernel_rfl` alone could not establish
 that `(Check.declareTypes.run initial).toOption.isSome = true`.
 This failed reduction gives no evidence of a checker refusal. The
-next step is to reuse the declaration-pass proofs on the selected
-states.
+following pass establishes success by a separate derivation.
+
+## Production type declarations
+
+The installed driver's finite and fixed requests now have a common
+check through `Surface.Check.declareTypes`. This first pass installs
+names, type IDs, unit origins and atom tables. Struct and variant
+entries are still placeholders. Field layout comes later, in
+`defineTypes`.
+
+[InstanceNames](../../formal/experimental/f0029/InstanceNames.lean)
+retains the actual production name map and proves that every lookup
+agrees with a list of qualified entries. That lets the kernel test
+freshness without reducing a hash operation. The lookup result includes
+an alias's target expression and its interpretation unit.
+[InstanceAllocate](../../formal/experimental/f0029/InstanceAllocate.lean)
+reuses the every-N atom loop and generalizes its single pending atom
+binding to a list consumed by name. One induction rule checks the
+production loops over units and over items. Unused atom settings,
+missing bindings, duplicate type names and generic type declarations
+cannot supply this witness.
+
+[InstanceDeclared](../../formal/experimental/f0029/InstanceDeclared.lean)
+proves that the first pass returns the constructed production state,
+with unchanged model and units. The remaining checker starts at
+`declareConsts false`. [The common case](../../formal/experimental/f0029/InstanceTypeCase.lean)
+connects the owner of the program selected by the evidence checker to a
+root struct ID and every selected atom domain to its root ID and exact
+ordered labels. The reader facts hold again in this actual output
+state. Each snapshot has 19 selections without atom settings, 14 with
+one, three with two and six with three.
+
+[InstanceAlias](../../formal/experimental/f0029/InstanceAlias.lean)
+tests a qualified alias with a same-spelled root name. In Voucher the
+target of the given `Voucher` resolves in the parent unit. In EWD840
+the imported file declares its own `Node` alias, so its target resolves
+in the child. The control holds the name and target expression fixed
+and proves lookup cannot return the other unit.
+
+[InstanceTables](../../formal/experimental/f0029/InstanceTables.lean)
+also joins the unchanged `InstanceInput` declaration proof on the two
+`lost_update` selections and the two `three_rms` selections. It checks
+the same starting state and state ID, proves table installation and
+request signatures, and reduces the remaining production run to
+checking bodies. These four examples count as declaration coverage.
+The new pair still needs body proofs to count for full acceptance.
+
+The guarded direct checks used the same 45 distinct exports and
+inventories as `23b400702`, with the shared every-N imports cached.
+All 45 first-pass proofs passed in 58.40 summed wall seconds with peak
+RSS 3,215,540,224 bytes. The five alias controls (two EWD840 exports
+and three Voucher selections) and four table joins took another
+5.98 seconds, plus 4.87 seconds to rebuild their four `InstanceInput`
+dependencies. The 54 new case checks reported only `propext`,
+`Classical.choice` and `Quot.sound`. This batch adds 18 theorem
+declarations with no prior proof edits and no model-specific Lean.
+Use `experimental-instance-types` with the same five arguments as
+`experimental-instance-readers` and a new output path. It rebuilds
+the reader gate and the every-N dependencies. The combined host run
+is pending.
+
+Attempts to apply the older single-carrier table proof directly to
+AsynchInterface and Channel stopped at the declaration plan. The
+existing field reader does not cover their interval types. Consensus
+stopped at the older frame selection because `assumptions = [value_nonempty]`
+precedes its invariant list. These are limits of those
+proofs, with no evidence of a production refusal. Across G2 the next
+common pass is constant declaration, including value-unit lookup and
+dependency order. Imported alias targets still require type checking
+in their interpretation units.
 
 ## Boundary of the full checker proofs
 

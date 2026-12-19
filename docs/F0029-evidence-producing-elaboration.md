@@ -286,11 +286,16 @@ reuses every-N checker acceptance at the original size for two corpus
 closures and one fixed proof. Review-soundness marked that extension
 ready at `34b7b5ebc`. The [corpus reader check](research/f0029-instance-agreement.md#selection-across-both-g2-snapshots)
 extends production selection and request agreement to 42/42 on each
-G2 snapshot, including imports and the final FIFO constraint. Full
-production checker acceptance paired with a certificate remains at
-2/42 G2 selections. The installed receipt still covers the experimental
-semantics. The next shared work concerns declaration and body checking,
-translation and execution agreement, and user strengthening.
+G2 snapshot, including imports and the final FIFO constraint. The
+[production type declaration pass](research/f0029-instance-agreement.md#production-type-declarations)
+also succeeds on 42/42. It preserves the selected model and ties the
+evidence checker's state owner and atom domains to production type IDs.
+The proof reaches callable tables for 4/42, including both
+`lost_update` selections. Full production checker acceptance paired
+with a certificate remains at 2/42 G2 selections. The installed receipt
+still covers the experimental semantics. The next shared work concerns
+constant declarations, body checking, translation and execution
+agreement, and user strengthening.
 
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.

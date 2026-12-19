@@ -1521,3 +1521,38 @@ experimental-instance-readers installation family current pinned out:
         fi
         grep -F "(kernel) let-declaration type mismatch 'inventory_eq'" "$dir/rejected.log"
     done
+
+# Rebuild the reader gate and extend each distinct proof through declareTypes.
+experimental-instance-types installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    just experimental-instance-readers {{quote(installation)}} "$family" {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    (cd "$family/formal/experimental/f0029" && just experimental-family-passes \
+        "$runner" "$out/modules" "$tools/surface_ast_dump" "$out/shared")
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    for leaf in InstanceNames InstanceAllocate InstanceDeclared InstanceBodies; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceTypeCase
+        case "$dir" in
+            *-09|*-40|*-41|*-42) check_case InstanceAlias ;;
+            *-18|*-19|*-25|*-26) check_case InstanceInput; check_case InstanceTables ;;
+        esac
+    done
