@@ -76,6 +76,10 @@ theorem start : Start state plan.names idx methods declared := by
 theorem targets : Targets plan.names idx methods header :=
   ⟨of_decide_eq_true (by kernel_rfl),by kernel_rfl,by kernel_rfl,by kernel_rfl⟩
 
+/-- The common input for the production reader proof. Preserve the exact
+source declarations, request header and pre-checker state. -/
+def Completed : Prop := ∃ t u v, Accepted methods header initial t u v
+
 run_cmd Induction.audit ``reader
 run_cmd Induction.audit ``checker
 run_cmd Induction.audit ``tables

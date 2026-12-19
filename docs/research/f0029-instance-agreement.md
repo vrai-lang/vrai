@@ -56,23 +56,71 @@ induction proof alone makes no violation claim. In two separate negative
 runs the finite verifier refused a candidate from the other selection
 and failed verification after changing occurrence 1 to 0.
 
+Host acceptance of `b280f0ff6` passed with exit 0 and the standard
+axioms. The recipe checked six installed CLI results on the three
+selections and rebuilt five joint proofs. Review-soundness marked that
+revision READY for those examples. This run used the every-N
+revision in the table above.
+
+## Two G2 selections at the original size
+
+[InstanceInput.Completed](../../formal/experimental/f0029/InstanceInput.lean)
+requires the production checker passes to accept the exact source
+methods, header and starting state. Both derivations feed the same
+reader, resolution, finite and fixed proofs. The original integer
+rules now discharge `Completed` in [InstanceSegments](../../formal/experimental/f0029/InstanceSegments.lean).
+Their first failure on tcommit was the initializer's map comprehension.
+[InstanceAnchor](../../formal/experimental/f0029/InstanceAnchor.lean)
+instead instantiates `FamilyChecked.checkerAcceptance` at the number of
+labels in the export. `ParametricInput.original` identifies the original
+graph. Kernel equalities check the selected file, model, request header
+and source method list before using that result. This step reuses
+every-N **checker acceptance**. The safety claims remain fixed-size.
+
+| Unchanged G2 selection | Joint finite result | Joint fixed result | Family proof seconds | Peak bytes |
+| --- | --- | --- | ---: | ---: |
+| 25 · tcommit, three_rms | 34-state closure | Proved | 13.20 | 1,354,514,432 |
+| 26 · two_phase, three_rms | 288-state closure | Open | 24.81 | 1,624,817,664 |
+
+The measurements cover the eight guarded leaves from `InductionSelect`
+through `FamilyChecked`, with shared imports cached. The additional
+instance input, anchor and reader proofs took 2.48 and 3.05 seconds.
+The largest single verification was the 288-state finite proof at
+2,344,206,336 bytes. Both direct finite artifacts matched the retained
+G2 current reports exactly, including the exported AST, selection and
+closure. Rebuilding against the new dependency also passed all five
+original joint proofs. No model-specific Lean or changed invariants
+were needed. Both G2 models select `three_rms` with three labels.
+Pairing tcommit's instance input with two_phase's family proof failed
+the kernel check of `request.fst = subject.fst` at the graph equality.
+
+The separate fixed attempt on unstrengthened `two_phase.spock`,
+`three_rms`, passes initialization. At `InductionSafety.lean:86`,
+`seek_progress` tries to construct a draw witness for a disjunction.
+Lean reports invalid tuple notation. This is a tactic error, with no
+fixed safety proof or violation. Reproduce with the experimental
+driver's explicit inductive strategy on that selection. The finite
+proof checks deadlock freedom. The stronger prepared variant is a
+different request and supplies no credit here.
+
 Use `experimental-instance-agreement` in `formal/experimental/f0029`
 with an absolute installation path, a clean detached every-N checkout
-at the revision above and a fresh absolute output directory. The recipe
-checks six installed CLI results, reconstructs the packets and verifies
-their receipts where present. It then builds the shared production
-modules with `experimental-family-passes` and rechecks the actual finite
-artifacts and fixed proof subjects alongside production acceptance.
-The separate dependency leaves both lanes and the installation unchanged.
-Installed end-to-end execution awaits the host. The sandbox denied the
-nested runner access to the shared Lean slot. The direct kernel results
-above carry no installed acceptance credit.
+at [989b0adf6](https://github.com/vrai-lang/vrai/commit/989b0adf69d7ceb04fc25ceaabcfd51fe81fded2)
+and a fresh absolute output directory. The expanded gate requests nine
+installed CLI results, including finite only for two_phase. It reconstructs
+the packets and verifies their receipts where present, builds the shared
+production modules with `experimental-family-passes` and rechecks the
+finite artifacts and fixed proof subjects alongside production acceptance.
+The recipe stages either derivation as `InstanceDerivation`. Both lanes
+and the installation remain unchanged. The expanded host run is pending.
 
 ## Boundary
 
-The examples use a single file, direct selectors, one nonempty atom
-domain, one integer field, literal record returns, an actor dispatch
-and field comparisons. There are no auxiliary invariant projections,
+All examples use one file, direct selectors and one nonempty atom domain.
+The original three exercise integer fields, literal record returns,
+an actor dispatch and field comparisons. The G2 pair adds maps, variants,
+sets, guards, quantifiers, helper calls and payloads via the every-N
+proofs. There are no auxiliary invariant projections,
 imports, generic specializations or constraint filters here. This is
 one-way production acceptance for the checked examples. It establishes
 neither checker equivalence on arbitrary input nor semantic equivalence

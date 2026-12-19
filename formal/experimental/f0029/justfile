@@ -1404,7 +1404,7 @@ experimental-instance-agreement installation family out:
     runner=$(cat "$tools/runner")
     [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
     [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
-    test "$(git -C "$family" rev-parse HEAD)" = 59405c49593d8d820f047655367b410ea31d5206
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
     test -z "$(git -C "$family" status --porcelain)"
     mkdir -m 700 "$out"
     "$tools/python" -B -OO instance_cases.py {{quote(installation)}} "$out"
@@ -1427,26 +1427,51 @@ experimental-instance-agreement installation family out:
         -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
     python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
         -o "$modules/InstanceBodies.olean" InstanceBodies.lean
-    for name in stable broken routine; do
+    for name in stable broken routine tcommit two_phase; do
         dir="$out/$name"
-        cp Instance{Input,Segments,Agreement,Finite,Fixed}.lean "$dir/"
+        cp Instance{Input,Agreement,Finite,Fixed}.lean "$dir/"
         cp "$tools"/{FiniteVerify,InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
         cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        # Both templates must prove Completed for these exact inputs. Rebuild
+        # the family derivation on the packet, even for an existing fixture.
+        templates=(InductionSelect)
+        case "$name" in
+            tcommit|two_phase)
+                cp InstanceAnchor.lean "$dir/InstanceDerivation.lean"
+                for leaf in ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked; do
+                    cp "$family/formal/experimental/f0029/$leaf.lean" "$dir/"
+                    templates+=("$leaf")
+                done ;;
+            *) cp InstanceSegments.lean "$dir/InstanceDerivation.lean" ;;
+        esac
         (
             cd "$dir"
             build_leaf() {
                 python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                     -DwarningAsError=true -o "$1.olean" "$1.lean"
             }
-            for leaf in InstanceInput InstanceSegments InstanceAgreement FiniteVerify InstanceFinite; do
+            for leaf in "${templates[@]}" InstanceInput InstanceDerivation InstanceAgreement FiniteVerify InstanceFinite; do
                 build_leaf "$leaf"
             done
             mv claim.json finite-claim.json
-            if [[ "$name" != broken ]]; then
-                for leaf in InductionSelect InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceFixed; do
+            if [[ "$name" != broken && "$name" != two_phase ]]; then
+                for leaf in InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceFixed; do
                     build_leaf "$leaf"
                 done
                 "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
             fi
         )
     done
+    # Both G2 selectors are three_rms at size three. Their exports differ.
+    mkdir "$out/swapped"
+    cp InstanceAnchor.lean "$out/tcommit/InstanceInput.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/two_phase:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true InstanceAnchor.lean > rejected.log 2>&1; then
+            echo "accepted another graph's family proof" >&2
+            exit 1
+        fi
+        grep -F '(kernel) application type mismatch' rejected.log
+        grep -F 'request.fst = subject.fst' rejected.log
+    )

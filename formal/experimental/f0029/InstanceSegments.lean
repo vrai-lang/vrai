@@ -129,4 +129,24 @@ elab "visitMethods" : tactic => do
 
 def allParts : Part methods := by visitMethods
 run_cmd Induction.audit ``allParts
+
+set_option maxHeartbeats 4000000 in
+theorem completed : Completed := by
+  have empty : declared.tyAt = {} ∧ declared.refs = {} := by
+    unfold declared
+    rw [Methods.frame,types.frame]
+    exact ⟨rfl,rfl⟩
+  have unique : allParts.sites.Nodup := of_decide_eq_true (by kernel_rfl)
+  obtain ⟨last,visits,edges⟩ := allParts.replay empty unique
+  have named : header.tail ≠ .plain := by
+    let flag : Frame.Tail → Bool := fun | .plain => false | _ => true
+    have yes : flag header.tail = true := by kernel_rfl
+    intro eq
+    rw [eq] at yes
+    contradiction
+  have proof := accept tables start targets (by kernel_rfl) (by kernel_rfl) named
+    visits _ edges methods.length (of_decide_eq_true (by kernel_rfl)) (by kernel_rfl)
+  exact ⟨_,_,_,proof⟩
+
+run_cmd Induction.audit ``completed
 end F0029.Instance.Run

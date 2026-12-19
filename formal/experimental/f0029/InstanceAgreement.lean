@@ -1,4 +1,4 @@
-import InstanceSegments
+import InstanceDerivation
 
 namespace F0029.Instance.Run
 open _root_.Surface Family.Decl
@@ -21,21 +21,7 @@ def Agrees : Prop :=
       (Pipeline.Surface.Tr.refFn (missing st p) p.expr).toOption = none
 
 theorem agreement : Agrees := by
-  have empty : declared.tyAt = {} ∧ declared.refs = {} := by
-    unfold declared
-    rw [Methods.frame,types.frame]
-    exact ⟨rfl,rfl⟩
-  have unique : allParts.sites.Nodup := of_decide_eq_true (by kernel_rfl)
-  obtain ⟨last,visits,edges⟩ := allParts.replay empty unique
-  have named : header.tail ≠ .plain := by
-    let flag : Frame.Tail → Bool := fun | .plain => false | _ => true
-    have yes : flag header.tail = true := by kernel_rfl
-    intro eq
-    rw [eq] at yes
-    contradiction
-  have proof := accept tables start targets (by kernel_rfl) (by kernel_rfl) named
-    visits _ edges methods.length (of_decide_eq_true (by kernel_rfl)) (by kernel_rfl)
-  let s := lowered idx (putLog declared last) header.init header.next header.invs
+  obtain ⟨_,_,s,proof⟩ := completed
   let st := {s with effects := []}
   refine ⟨reader.matches_iff,st,?_,?_,?_⟩
   · rw [checker,show frame.invs = header.invs by kernel_rfl,

@@ -280,7 +280,10 @@ specializes the same production declaration, resolution and body proofs
 to one selected graph. It pairs successful `Check.checkModelInfo` and
 production reader results with finite closure, failure replay or fixed
 induction on that exact graph. This is a separate research check on a
-small fragment. The installed receipt still covers the experimental
+small fragment. Host acceptance passed for the initial three selections
+at `b280f0ff6`. The [G2 extension](research/f0029-instance-agreement.md#two-g2-selections-at-the-original-size)
+reuses every-N checker acceptance at the original size for two corpus
+closures and one fixed proof. The installed receipt still covers the experimental
 semantics. The next shared work concerns translation and execution
 agreement, larger body forms and user strengthening.
 
