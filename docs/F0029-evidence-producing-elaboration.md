@@ -177,6 +177,14 @@ components verified two closures and one replay. Fourteen reached the cap.
 Use a fresh installed run for automated credit. Keep the bounded
 follow-up on fixed induction separate from automatic strategy selection.
 
+**G2 selection proposal.** The [proposed automatic retry](research/f0029-unified-driver.md#proposed-automatic-retry-after-g2)
+keeps induction first for a declared strengthening. For an ordinary
+fixed instance it would try induction once after a default finite
+successor cap, subject to the remaining budget. Decide the eligible
+stops and time allowance from [both installed measurements](research/f0029-g2.md#explicit-induction-after-a-finite-cap)
+before implementation. The combined result of two explicit runs earns
+no automatic-selection credit. Require a separate reviewed driver run.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |
