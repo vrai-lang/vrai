@@ -12,20 +12,19 @@ set_option Elab.async false
 theorem originalExport : request = raw ∧ subjects.auxiliary = [] :=
   ⟨by kernel_rfl,by kernel_rfl⟩
 
-theorem publishMeaning (n : Nat) (pos : 0 < n) :
-    (Tr.Frontend.tr (graphAt n)).meaning "workers" = .ok (publishFull n).meaning := by
-  rw [← originalRequest.2.2.1]
+theorem familyMeaning (n : Nat) (pos : 0 < n) :
+    (Tr.Frontend.tr (graphAt n)).meaning request.2 = .ok (familyFull n).meaning := by
   exact tr_meaning_of_accept (acceptedFull n pos)
 
 theorem originalMeaning :
-    (Tr.Frontend.tr raw.1).meaning raw.2 = .ok (publishFull 2).meaning := by
+    (Tr.Frontend.tr raw.1).meaning raw.2 = .ok (familyFull header.labels.length).meaning := by
   rw [← originalExport.1]
   exact tr_meaning_of_accept acceptedAnchor
 
 #print axioms originalExport
 run_cmd audit ``originalExport
-#print axioms publishMeaning
-run_cmd audit ``publishMeaning
+#print axioms familyMeaning
+run_cmd audit ``familyMeaning
 #print axioms originalMeaning
 run_cmd audit ``originalMeaning
 end F0029.Induction.Run

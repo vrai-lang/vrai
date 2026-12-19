@@ -11,8 +11,8 @@ set_option Elab.async false
 
 /-- Alter the returned model, keeping the production evaluation mode.
 Even a successful initial candidate cannot mask a fault in another arm. -/
-def emptyStart := {publishModel 2 with init := .any []}
-def faultyStart := {publishModel 2 with
+def emptyStart := {familyModel 2 with init := .any []}
+def faultyStart := {familyModel 2 with
   init := .any [(initialAction 2).a,.ret (.var "missing")]}
 
 theorem emptyUnsafe : ¬ Safe emptyStart := by
@@ -32,8 +32,8 @@ theorem initMember : start ∈ (evalActionM Surface.elabCfg (fun _ => none) (ini
   rw [initialOutcomes]
   exact .head _
 
-theorem redirectedUnsafe : ¬ Safe {publishModel 2 with next := redirected.a} := by
-  let m := {publishModel 2 with next := redirected.a}
+theorem redirectedUnsafe : ¬ Safe {familyModel 2 with next := redirected.a} := by
+  let m := {familyModel 2 with next := redirected.a}
   intro safe
   have edge : m.Next start wrong := by
     change wrong ∈ (successors redirected start).1
@@ -45,8 +45,8 @@ theorem redirectedUnsafe : ¬ Safe {publishModel 2 with next := redirected.a} :=
   rw [show observeTwo wrong = .ok (.bool false) by kernel_rfl] at holds
   contradiction
 
-theorem stalledUnsafe : ¬ Safe {publishModel 2 with next := stalled.a} := by
-  let m := {publishModel 2 with next := stalled.a}
+theorem stalledUnsafe : ¬ Safe {familyModel 2 with next := stalled.a} := by
+  let m := {familyModel 2 with next := stalled.a}
   intro safe
   have a : m.Next start first := by
     change first ∈ (successors stalled start).1

@@ -24,18 +24,11 @@ theorem noIgnored {s : Check.St} (r : Settings s) :
   rw [ignoredOf,h]
   kernel_rfl
 
-theorem recordedName {n s} (c : Components n s) :
-    refName s goalRef.expr = .ok "recorded" := by
+theorem goalName {n s} (c : Components n s) :
+    refName s goalRef.expr = .ok goalHeader.2.name.text := by
   rw [refName,c.reference]
   rfl
 
-theorem originalRequest :
-    header.invs.map key = ["State::recorded"] ∧ header.deadlock = true ∧
-    request.2 = "workers" ∧ route.state = "State" :=
-  ⟨by kernel_rfl,by kernel_rfl,by kernel_rfl,by kernel_rfl⟩
-
-#print axioms originalRequest
-run_cmd audit ``originalRequest
-#print axioms recordedName
-run_cmd audit ``recordedName
+#print axioms goalName
+run_cmd audit ``goalName
 end F0029.Induction.Run

@@ -1287,22 +1287,30 @@ experimental-family-passes runner modules dump out:
         current=("${templates[@]}")
         # The selected next starts with one binder on publish and tcommit.
         # Prepared has two coordinator arms before its nested choice.
-        if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm); fi
+        if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal); fi
+        cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish ]]; then
             current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated
                 FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
-                FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval
-                FamilyNoTypeCheck FamilyComponents FamilyPredicateCases FamilySettings FamilyModelTr
-                FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer)
-        fi
-        cp DriverSelect.lean "$dir/InductionSelect.lean"
-        for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
-        if [[ $name = publish ]]; then
+                FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
+            cp FamilyNoTypeCheck.lean "$dir/FamilyInstance.lean"
             cp RecordBase.lean "$dir/ParametricBase.lean"
             cp RecordStep.lean "$dir/ParametricStep.lean"
-            current+=(ParametricBase ParametricStep FamilyElabSafe FamilySafetyControls FamilyRequestControls)
-            cp Family{ElabSafe,SafetyControls,RequestControls}.lean "$dir/"
         fi
+        if [[ $name = publish ]]; then
+            current+=(FamilyInstance FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
+                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
+                ParametricBase ParametricStep FamilyElabSafe)
+        fi
+        if [[ $name = publish ]]; then
+            current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
+        fi
+        for leaf in "${current[@]}"; do
+            case $leaf in
+                FamilyInstance|ParametricBase|ParametricStep) ;;
+                *) cp "$leaf.lean" "$dir/" ;;
+            esac
+        done
         for leaf in InductionSelect "${current[@]}"; do
             (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")

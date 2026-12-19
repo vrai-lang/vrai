@@ -10,7 +10,7 @@ set_option Elab.async false
 /-- A safe verdict alone cannot detect deletion of the requested predicate
 or disabling the deadlock check. Compare the complete observation contract. -/
 theorem weakerStillSafe (n : Nat) (pos : 0 < n) :
-    Safe {publishModel n with invs := [], deadlock := false} := by
+    Safe {familyModel n with invs := [], deadlock := false} := by
   have h := (productionIff n pos).mpr (sourceSafe n pos)
   refine ⟨h.1,?_⟩
   intro v reachable
@@ -22,17 +22,17 @@ theorem weakerStillSafe (n : Nat) (pos : 0 < n) :
 
 theorem alteredRequests (n : Nat) (pos : 0 < n) :
     let src := (instanceAtSize n pos).source
-    (¬ Family.OutcomesAgree {publishModel n with invs := []} src) ∧
-    (¬ Family.OutcomesAgree {publishModel n with
+    (¬ Family.OutcomesAgree {familyModel n with invs := []} src) ∧
+    (¬ Family.OutcomesAgree {familyModel n with
       invs := [.boolLit true,(goalTm n).e]} src) ∧
-    (¬ Family.OutcomesAgree {publishModel n with deadlock := false} src) := by
+    (¬ Family.OutcomesAgree {familyModel n with deadlock := false} src) := by
   have exactList := observationsAgreement n pos (.bool false)
   refine ⟨fun bad => ?_,fun bad => ?_,fun bad => ?_⟩
   · have len := congrArg List.length ((bad.observations _).trans exactList.symm)
     exact Nat.zero_ne_one len
   · have len := congrArg List.length ((bad.observations _).trans exactList.symm)
     exact (by decide : 2 ≠ 1) len
-  · have eq := bad.policy.trans (publishAgreement n pos).policy.symm
+  · have eq := bad.policy.trans (familyAgreement n pos).policy.symm
     exact Bool.false_ne_true eq
 
 #print axioms weakerStillSafe

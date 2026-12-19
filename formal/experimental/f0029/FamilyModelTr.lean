@@ -7,23 +7,23 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 350000
 set_option Elab.async false
 
-def publishModel (n : Nat) : Pipeline.Model where
+def familyModel (n : Nat) : Pipeline.Model where
   init := (initialAction n).a
   next := (translatedAction n).a
   invs := [(goalTm n).e]
-  deadlock := true
+  deadlock := header.deadlock
   cfg := elabCfg
 
-def publishTyped (n : Nat) : TModel :=
-  ⟨publishModel n,stateShape,by
+def familyTyped (n : Nat) : TModel :=
+  ⟨familyModel n,stateShape,by
     refine ⟨(initialAction n).ok,(translatedAction n).ok,?_,?_,?_,?_,?_,?_,?_⟩
     · intro φ h
       obtain rfl := List.mem_singleton.mp h
       exact (goalTm n).ok
-    all_goals simp [publishModel]⟩
+    all_goals simp [familyModel]⟩
 
 theorem modelTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Settings s) :
-    trModel s = .ok (publishTyped n) := by
+    trModel s = .ok (familyTyped n) := by
   have inv := r.invs
   unfold Family.requests at inv
   have ranges : typeOkOf s (.def_ stateId) stateShape route.init.2.1 = .ok none := c.ranges

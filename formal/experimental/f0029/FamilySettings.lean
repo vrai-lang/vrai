@@ -20,7 +20,7 @@ theorem Components.readers {s n} (c : Components n s) (pos : 0 < n) :
 structure Settings (s : Check.St) : Prop where
   stateful : stateless s = false
   invs : Family.requests s = [goalRef.expr]
-  deadlock : deadlockOf s = .ok true
+  deadlock : deadlockOf s = .ok header.deadlock
   assumptions : setting s "assumptions" = none
   fairness : setting s "fairness" = none
   constraints : setting s "constraints" = none

@@ -16,21 +16,20 @@ theorem sourceSafe (n : Nat) (pos : 0 < n) : (instanceAtSize n pos).source.safe 
 
 /-- The production plain-model verdict for the whole positive family.
 The conclusion names the translator on the input graph. -/
-theorem publishElabSafe (n : Nat) (pos : 0 < n) :
-    ElabSafe (Tr.Frontend.tr (graphAt n)) "workers" := by
-  rw [← originalRequest.2.2.1]
+theorem familyElabSafe (n : Nat) (pos : 0 < n) :
+    ElabSafe (Tr.Frontend.tr (graphAt n)) request.2 := by
   exact Family.frontend_safe (Tr.tr_meaning_of_accept (acceptedFull n pos))
-    (publishAgreement n pos) (sourceSafe n pos)
+    (familyAgreement n pos) (sourceSafe n pos)
 
-/-- The original two-worker export, including the supplied selection. -/
+/-- The original export, including the supplied selection. -/
 theorem rawElabSafe : ElabSafe (Tr.Frontend.tr raw.1) raw.2 := by
-  rw [← originalExport.1,originalRequest.2.2.1]
-  have h := publishElabSafe header.labels.length (of_decide_eq_true (by kernel_rfl))
+  rw [← originalExport.1]
+  have h := familyElabSafe header.labels.length (of_decide_eq_true (by kernel_rfl))
   rw [original] at h
   exact h
 
-#print axioms publishElabSafe
-run_cmd audit ``publishElabSafe
+#print axioms familyElabSafe
+run_cmd audit ``familyElabSafe
 #print axioms rawElabSafe
 run_cmd audit ``rawElabSafe
 end F0029.Induction.Run

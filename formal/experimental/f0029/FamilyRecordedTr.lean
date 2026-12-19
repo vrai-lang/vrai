@@ -8,24 +8,6 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 350000
 set_option Elab.async false
 
-theorem onlyRequest : header.invs = [goalRef] := by kernel_rfl
-
-theorem findGoal {s : Check.St} {xs : List Ident}
-    (tables : TranslationState s (declared xs))
-    (book : entriesAt s = annotations xs) :
-    refFn s goalRef.expr = .ok (goalHeader.2,0,key goalRef) := by
-  have recd : s.resAt.get? (site goalRef) = some (.fn (key goalRef)) := by
-    change (entriesAt s).res (site goalRef) = _
-    rw [book]
-    kernel_rfl
-  have decl : signature schema.names stateId methods goalRef =
-      some (.fn [.def_ stateId] .bool) := by kernel_rfl
-  have defn : s.fnDefs.get? (key goalRef) = some (goalHeader.2,0) := by
-    rw [tables.definitions,((tablesAt xs).hit decl).2]
-    kernel_rfl
-  unfold site at recd
-  simp only [refFn,pathKey,refPath,Frame.Ref.expr,Bind.bind,Except.bind,pure,Except.pure,recd,defn]
-
 theorem atGoal {s : Check.St} {n : Nat}
     (r : Recorded (goalCx s) (declared (labels n)) (annotations (labels n))) :
     statePred s stateShape goalRef.expr = .ok (goalTm n) := by

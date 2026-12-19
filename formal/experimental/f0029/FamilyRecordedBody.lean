@@ -1,3 +1,4 @@
+import FamilyGoal
 import FamilyInitialTr
 import FamilyForallTr
 
@@ -8,16 +9,12 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def goalRef := header.invs.head (of_decide_eq_true (by kernel_rfl))
-def goalHeader := (source methods goalRef).get (by kernel_rfl)
-
 def quantParts :=
   (match goalHeader.2.body with
     | .mk [] (.mk (.quant .all [.mk (.mk (.path ⟨[x],_⟩) _) _ _] (.mk [] e _)) _) _ =>
       some (x,e)
     | _ => none).get (by kernel_rfl)
 
-def goalCx (s : Check.St) := nextCx s (key goalRef) goalHeader.2.name.text
 def innerCx (s : Check.St) :=
   ((goalCx s).quantVar quantParts.1.text).bind quantParts.1.text
 
