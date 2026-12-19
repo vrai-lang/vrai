@@ -21,7 +21,8 @@ The experimental driver's family path is the intended consumer.
 `experimental-family-passes` checks the proof against surface exports.
 The installed driver and signed claims are unchanged. The production
 checker remains authoritative. This covers the step entry point only.
-It does not establish `Tr.trModel` success or agreement of whole certificates.
+The [M4 production proof](f0029-family-publish.md) extends it through
+`Tr.trModel` and `Frontend.tr` to `ElabSafe` for publish.
 
 ## Where the proof composes
 

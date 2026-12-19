@@ -242,9 +242,13 @@ prepared and publish. They cover declarations, every body, model lowering,
 pending work and recursion analysis on the combined call graph.
 The [quantified update pilot](research/f0029-family-update.md) proves production
 translation of publish's complete `next` and equality of the ordered successors
-and fault flag on every input at every positive size. The checker remains
-authoritative. The remaining bodies, full model agreement, SI-05 and the
-other M5 gates remain open.
+and fault flag on every input at every positive size. The
+[complete publish proof](research/f0029-family-publish.md) derives production
+`ElabSafe` through `Frontend.tr` for every positive size, including the raw
+two-worker export. The installed receipt remains experimental. The checker
+remains authoritative. Complete production agreement for tcommit and
+prepared, SI-05, F0028, the production differential and human review
+remain open.
 
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,
