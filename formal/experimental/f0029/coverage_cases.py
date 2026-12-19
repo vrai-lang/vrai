@@ -1,13 +1,18 @@
 """Small Surface regressions for automatic certification after the first blind round."""
 
 from pathlib import Path
+from typing import Literal
 
 
-def family(root: Path, collision: bool = False) -> Path:
-    path = root / ("conflict.spock" if collision else "ports.spock")
+def family(root: Path, collision: Literal["method", "function", "parameter"] | None = None) -> Path:
+    path = root / (f"conflict-{collision}.spock" if collision else "ports.spock")
+    # The anchor has two labels. A collision first appears at size three.
+    function = "pin3" if collision == "function" else "copy3"
+    parameter = "pin3" if collision == "parameter" else "v"
     path.write_text("""type Port;
 type Signal = | Idle | Low | High | Lost
 struct Bus { signals: Map<Port, Signal> }
+fn FUNCTION(ARG: Bool) -> Bool { ARG }
 impl Bus {
     action init() -> Bus { Bus { signals: { p -> Idle for p: Port } } }
     action toggle(self, p: Port) -> Bus {
@@ -29,7 +34,8 @@ model bus {
     invariants = [Bus::healthy];
     deadlock = false;
 }
-""".replace("healthy", "pin3" if collision else "healthy"))
+""".replace("FUNCTION", function).replace("ARG", parameter)
+       .replace("healthy", "pin3" if collision == "method" else "healthy"))
     return path
 
 

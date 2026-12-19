@@ -1295,6 +1295,10 @@ experimental-g3-review installation capture capture_sha256 out:
 experimental-g3-test:
     python3 -B -OO blind_test.py
 
+# Disclosed rounds only. Fresh evidence on the sealed selections, no blind credit.
+experimental-g3-regress installation revision number archive out:
+    {{quote(installation)}}/proof-only/python -B -OO blind_regression.py {{quote(installation)}} {{quote(revision)}} {{quote(number)}} {{quote(archive)}} {{quote(out)}}
+
 experimental-g3-rehearse installation historical:
     {{quote(installation)}}/proof-only/python -B -OO blind_test.py rehearse {{quote(installation)}} {{quote(historical)}}
 
