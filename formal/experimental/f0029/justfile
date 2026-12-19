@@ -1263,11 +1263,12 @@ experimental-family-passes runner modules dump out:
     for leaf in FamilyFields FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
         FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion FamilyFinish FamilyBodyEntry \
         FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilySteps FamilyChoices FamilySegments \
-        FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer; do
+        FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer \
+        FamilyBehavior; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
-    templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked)
+    templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked FamilyRoute)
     for name in tcommit prepared publish; do
         dir="$out/$name"
         cp DriverSelect.lean "$dir/InductionSelect.lean"
