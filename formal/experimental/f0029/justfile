@@ -1276,7 +1276,7 @@ experimental-family-passes runner modules dump out:
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
-        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilyFrontRun; do
+        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1293,14 +1293,15 @@ experimental-family-passes runner modules dump out:
                 FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
                 FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval
                 FamilyNoTypeCheck FamilyComponents FamilyPredicateCases FamilySettings FamilyModelTr
-                FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend)
+                FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer)
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
         if [[ $name = publish ]]; then
             cp RecordBase.lean "$dir/ParametricBase.lean"
             cp RecordStep.lean "$dir/ParametricStep.lean"
-            current+=(ParametricBase ParametricStep)
+            current+=(ParametricBase ParametricStep FamilyElabSafe FamilySafetyControls FamilyRequestControls)
+            cp Family{ElabSafe,SafetyControls,RequestControls}.lean "$dir/"
         fi
         for leaf in InductionSelect "${current[@]}"; do
             (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
@@ -1475,6 +1476,32 @@ experimental-record-paths:
 
 experimental-record-test out: experimental-record-paths
     {{quote(out)}}/proof-only/python -B -OO record_family_cases.py test {{quote(out)}}/spock
+
+# Compare the installed export and proof templates to a completed family gate.
+experimental-publish-test out gate: (experimental-record-test out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(out)}}/proof-only
+    dir={{quote(gate)}}/publish
+    test -f "$dir/FamilyElabSafe.olean"
+    test -f "$dir/FamilySafetyControls.olean"
+    test -f "$dir/FamilyRequestControls.olean"
+    cmp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+    cmp "$tools/ParametricInput.lean" "$dir/ParametricInput.lean"
+    cmp "$tools/RecordBase.lean" "$dir/ParametricBase.lean"
+    cmp "$tools/RecordStep.lean" "$dir/ParametricStep.lean"
+    "$tools/python" -B -OO - "$tools/surface_ast_dump" "$dir" <<'PY'
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from record_family_cases import PUBLISH, expect
+    dump = Path(sys.argv[1]).resolve(strict=True)
+    case = Path(sys.argv[2])
+    expect((case / "selection").read_text(), "workers")
+    export = subprocess.check_output([dump, PUBLISH.name], cwd=PUBLISH.parent,
+                                     env=dict(os.environ, VRAI_CAPTURE="1"))
+    expect(json.loads(export), json.loads((case / "surface.json").read_bytes()))
+    print("publish.workers matches the production proof input")
+    PY
 
 experimental-record-observe cli:
     python3 -B record_family_cases.py observe {{quote(cli)}}

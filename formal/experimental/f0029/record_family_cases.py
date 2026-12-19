@@ -118,7 +118,13 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
     print(obligation)
     # Different record width, one tail set, no global choice, a different stem.
     publish = check(cli, PUBLISH, "workers", 0, "--family", "Worker")
-    expect(publish["artifact"]["subject"]["anchor"], 2)
+    workers = publish["artifact"]["subject"]
+    expect(publish["evidence"]["method"], "parametric_induction")
+    expect((workers["carrier"], workers["anchor"], workers["deadlock"]), ("Worker", 2, True))
+    expect(workers["invariants"], [["State", "recorded"]])
+    expect(workers["inductive"], [])
+    expect(workers["assumptions"], [])
+    print(publish["evidence"]["receipt"], publish["verification"])
     blocked = check(cli, stalled_case(safe.parent), "workers", 15, "--family", "Worker")
     contains(blocked["evidence"]["conclusion"]["obligation"], "RecordStep")
     for source in label_collisions(safe.parent):
