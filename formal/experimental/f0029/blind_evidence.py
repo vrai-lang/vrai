@@ -1,11 +1,13 @@
 """Post-capture observations. Only a separate verifier run can recheck a packet."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 from cohort_packet import PHASES, assumptions, verify_report
 from cohort_sources import selected
@@ -14,15 +16,35 @@ from driver import (VERSION, check_request, decode, digest, encode, induction_cl
 from driver_report import report_for
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    record: dict
+    files: dict[str, bytes]
+    stdout: bytes
+
+
+def materialize(directory: Path, case: dict, files: dict[str, bytes]) -> None:
+    require({name: digest(body) for name, body in files.items()} == case["files"],
+            "source snapshot differs from author manifest")
+    for name, body in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(body)
+
+
 def wire(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False,
                       separators=(",", ":")).encode()
 
 
-def export(installation: Path, source: Path, case: dict, graph: str) -> dict:
+def export(installation: Path, files: dict[str, bytes], case: dict, graph: str) -> dict:
     dump = installation / "proof-only" / "surface_ast_dump"
-    run = subprocess.run([dump, case["entry"]], cwd=source, env=dict(os.environ, VRAI_CAPTURE="1"),
-                         check=True, capture_output=True)
+    # The exporter takes paths. Supply only the bytes retained at validation.
+    with TemporaryDirectory(dir="/private/tmp") as tmp:
+        materialize(Path(tmp), case, files)
+        run = subprocess.run([dump, case["entry"]], cwd=tmp, env=dict(os.environ, VRAI_CAPTURE="1"),
+                             check=True, capture_output=True)
     surface = decode(run.stdout)
     paths = [f["path"] for f in surface["files"]]
     require(surface["entry"] == case["entry"] == paths[0] and case["model"] in surface["models"]
@@ -30,8 +52,8 @@ def export(installation: Path, source: Path, case: dict, graph: str) -> dict:
     edges = {line.removeprefix(b"#273 edges ") for line in run.stderr.splitlines()
              if line.startswith(b"#273 edges ")}
     require(len(edges) == 1, "ambiguous resolution edges")
-    files = {name: (source / name).read_bytes().decode() for name in paths}
-    require(digest(encode([case["entry"], files, decode(edges.pop())])) == graph, "source graph mismatch")
+    texts = {name: files[name].decode() for name in paths}
+    require(digest(encode([case["entry"], texts, decode(edges.pop())])) == graph, "source graph mismatch")
     return surface
 
 
@@ -81,9 +103,9 @@ def verify_proof(row: dict, q: dict) -> None:
             and encode(row["evidence"]["conclusion"]) == encode(safe(q)), "wrong induction claim")
 
 
-def observe(installation: Path, tools: dict, source: Path, case: dict, code: int,
-            stdout: bytes) -> tuple[dict, bytes | None]:
-    row = report_for(stdout, code, case["entry"], case["model"], "auto")
+def observe(installation: Path, tools: dict, case: dict, snapshot: Snapshot) -> tuple[dict, bytes | None]:
+    code = snapshot.record["exit"]
+    row = report_for(snapshot.stdout, code, case["entry"], case["model"], "auto")
     if code == 150:
         return dict(status="evidence_failure", reason=row["error"], strategy=row.get("strategy"),
                     attempts=row.get("attempts", [])), None
@@ -101,7 +123,7 @@ def observe(installation: Path, tools: dict, source: Path, case: dict, code: int
             return data, None
     require(identity["tools"] == tools and identity["certification"]["toolchain"] == VERSION,
             "installation does not match receipt")
-    surface = export(installation, source, case, identity["graph"])
+    surface = export(installation, snapshot.files, case, identity["graph"])
     q = request(row, surface, case)
     data["inductive"] = q["inductive"]
     if code == 15:

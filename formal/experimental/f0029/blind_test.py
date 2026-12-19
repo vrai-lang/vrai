@@ -9,9 +9,10 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from blind import capture, check_lock, disclose, freeze, public, retained, score
-from blind_evidence import damage, matches
+from blind import capture, check_installation, check_lock, disclose, freeze, public, retained, score
+from blind_evidence import damage, export, matches
 from blind_review import review
+from cohort_sources import ROOT, git
 from driver import decode, digest, encode, require
 from finite_cases import SPECS
 
@@ -35,18 +36,49 @@ def manifest() -> dict:
 
 
 class BlindTests(unittest.TestCase):
-    def test_freeze_binds_measurement_and_review_code(self):
-        with TemporaryDirectory() as tmp, patch("blind.installed_tools", return_value={}), \
-                patch("blind.git", return_value=b""):
+    def test_freeze_binds_revisions_documents_and_harness(self):
+        with TemporaryDirectory() as tmp, patch("blind.installed_tools", return_value={}):
             root = Path(tmp).resolve()
             directory = root / "proof-only"
             directory.mkdir()
-            (directory / "driver.py").touch()
+            (directory / "driver.py").write_bytes(Path(__file__).with_name("driver.py").read_bytes())
             pin = root / "freeze.json"
-            freeze(root, "0" * 40, pin)
-            lock = encode(dict(decode(pin.read_bytes()), harness="0" * 64))
-            with self.assertRaisesRegex(ValueError, "installation drift"):
-                check_lock(root, lock, dict(freeze_sha256=digest(lock)))
+            head = git("rev-parse", "HEAD").decode().strip()
+            published = freeze(root, head, pin)
+            lock = check_lock(root, pin.read_bytes(), dict(freeze_sha256=published), published)
+            self.assertEqual(lock["revision"], head)
+            self.assertEqual(lock["protocol_revision"], head)
+            docs = ("docs/F0029-evidence-producing-elaboration.md", "docs/research/f0029-g3.md",
+                    "docs/research/f0029-unified-driver.md")
+            self.assertEqual(lock["documents"], {p: digest((ROOT / p).read_bytes()) for p in docs})
+            for field in ("revision", "protocol_revision", "harness", *docs):
+                altered = deepcopy(lock)
+                if field in docs:
+                    altered["documents"][field] = "0" * 64
+                elif field == "harness":
+                    altered[field] = "0" * 64
+                else:
+                    del altered[field]
+                raw = encode(altered)
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check_lock(root, raw, dict(freeze_sha256=digest(raw)), digest(raw))
+
+    def test_coordinator_freeze_is_independent_of_submission(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            published = digest(b"coordinator")
+            (root / "freeze.json").write_bytes(b"replacement")
+            raw = encode(dict(manifest(), freeze_sha256=digest(b"replacement")))
+            (root / "inputs.json").write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "coordinator freeze mismatch"):
+                capture(root, root, digest(raw), published, root / "output")
+            self.assertFalse((root / "output").exists())
+
+    def test_export_checks_snapshot_bytes_against_author_manifest(self):
+        case = examples()[0]
+        files = {case["entry"]: (SPECS / "channel.spock").read_bytes()}
+        with self.assertRaisesRegex(ValueError, "author manifest"):
+            export(SPECS, files, case, "0" * 64)
 
     def test_exact_occurrence_and_obligation(self):
         goals = ["State::no_lost_update"] * 2
@@ -97,7 +129,7 @@ class BlindTests(unittest.TestCase):
             (directory / entry).write_bytes((SPECS / "lost_update.spock").read_bytes())
             with patch("blind.check_lock"), patch("blind.invoke") as process:
                 with self.assertRaisesRegex(ValueError, "source hash mismatch"):
-                    capture(root, root, digest(raw), root / "output")
+                    capture(root, root, digest(raw), suite["freeze_sha256"], root / "output")
                 process.assert_not_called()
                 self.assertFalse((root / "output").exists())
 
@@ -132,11 +164,47 @@ class BlindTests(unittest.TestCase):
                 public(raw, digest(raw))
 
 
+def substitution(installation: Path, archive: Path, key: Path, original: bytes) -> None:
+    """Seal two bad rows, then put good historical files back only after validation."""
+    index = decode((archive / "capture.json").read_bytes())
+    suite = decode((archive / "inputs.json").read_bytes())
+    # lost_update already has a truncated closure with a stale receipt.
+    stdout = archive / "cases/lost_update/stdout"
+    source = archive / "cases/simple/source/simple.spock"
+    good_source = source.read_bytes()
+    source.write_bytes((SPECS / "channel.spock").read_bytes())
+    next(c for c in suite["cases"] if c["id"] == "simple")["files"][source.name] = digest(source.read_bytes())
+    (archive / "inputs.json").write_bytes(encode(suite))
+    index["inputs_sha256"] = digest(encode(suite))
+    (archive / "capture.json").write_bytes(encode(index))
+    seal = digest(encode(index))
+    suite, lock, records = retained(installation, archive, seal)
+
+    def swap_after_validation(public_inputs: dict, answers: bytes) -> list[dict]:
+        stdout.write_bytes(original)
+        source.write_bytes(good_source)
+        return disclose(public_inputs, answers)
+
+    with patch("blind.disclose", swap_after_validation):
+        scored = score(installation, archive, seal, key, archive.parent / "swapped")
+    # Inspect which packets reach the verifier boundary, without running Lean.
+    output = archive.parent / "review-swapped"
+    with patch("blind_review.recheck") as verifier, patch("blind_review.reject"):
+        with unittest.TestCase().assertRaisesRegex(ValueError, "review failures:"):
+            review(installation, seal, output, suite, lock["tools"], records)
+    failed = {r["id"] for r in decode((output / "review.json").read_bytes())["failures"]}
+    rows = (archive.parent / "swapped/results.jsonl").read_bytes().splitlines()
+    invalid = {row["id"] for row in map(json.loads, rows) if row["status"] == "invalid_report"}
+    require(scored["matched"] == 8 and verifier.call_count == 8 and failed == invalid == {"lost_update", "simple"},
+            f"substitution credited: matched {scored['matched']}, sent {verifier.call_count}, rejected {failed}")
+
+
 def rehearse(installation: Path, previous: Path, root: Path, revision: str = "") -> None:
     """Use historical expectations. Feature labels are synthetic, no G3 credit."""
     inventory = decode((previous / "inventory.json").read_bytes())
     suite = manifest()
-    suite["freeze_sha256"] = freeze(installation, revision or inventory["revision"], root / "freeze.json")
+    published = freeze(installation, revision or inventory["revision"], root / "freeze.json")
+    suite["freeze_sha256"] = published
     ledger = [json.loads(line) for line in (previous / "results.jsonl").read_bytes().splitlines()]
     by_model = {(Path(row["entry"]).name, row["model"]): (i, row)
                 for i, row in enumerate(ledger, 1)}
@@ -173,10 +241,12 @@ def rehearse(installation: Path, previous: Path, root: Path, revision: str = "")
 
     archive = root / "archive"
     if revision:
-        seal = capture(installation, root, digest(raw), archive)
+        seal = capture(installation, root, digest(raw), published, archive)
     else:
         with patch("blind.invoke", replay):
-            seal = capture(installation, root, digest(raw), archive)
+            seal = capture(installation, root, digest(raw), published, archive)
+    require(decode((archive / "capture.json").read_bytes())["freeze_sha256"] == published,
+            "seal does not bind published freeze")
     with unittest.TestCase().assertRaisesRegex(ValueError, "changed capture index"):
         score(installation, archive, "0" * 64, key, root / "unsealed")
     key.write_bytes(encode(answers))
@@ -185,8 +255,8 @@ def rehearse(installation: Path, previous: Path, root: Path, revision: str = "")
     require(totals["cases"] == totals["matched"] == 10, "lost historical evidence")
     if revision:
         suite, lock, records = retained(installation, archive, seal)
-        review(installation, archive, seal, root / "review", suite, lock["tools"], records)
-        retained(installation, archive, seal)
+        review(installation, seal, root / "review", suite, lock["tools"], records)
+        check_installation(installation, lock)
         print("Installed smoke test only. No blind credit or independent review.")
         return
     for stem, kind in (("lost_update", "closure"), ("hanoi", "failure")):
@@ -199,7 +269,8 @@ def rehearse(installation: Path, previous: Path, root: Path, revision: str = "")
         score(installation, archive, seal, key, root / "bad-key")
     key.write_bytes(encode(answers))
     target = archive / "cases" / "lost_update" / "stdout"
-    row = json.loads(target.read_bytes())
+    original = target.read_bytes()
+    row = json.loads(original)
     row["artifact"]["evidence"]["closure"]["states"].pop()
     target.write_bytes(encode(row))
     with unittest.TestCase().assertRaisesRegex(ValueError, "changed stdout"):
@@ -211,6 +282,7 @@ def rehearse(installation: Path, previous: Path, root: Path, revision: str = "")
     wrong = score(installation, archive, digest(encode(index)), key, root / "bad-packet")
     require(wrong["cases"] == 10 and wrong["matched"] == 9 and wrong["outcomes"]["invalid_report"] == 1,
             "corrupted packet credited or sibling dropped")
+    substitution(installation, archive, key, original)
     print("Historical controls passed. No blind cases or new certifications.")
 
 

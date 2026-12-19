@@ -248,6 +248,10 @@ its target. Keep the F0028 gates and human review for production.
 Use the [G3 author instructions and runbook](research/f0029-g3.md) to
 bind the installation and scoring code, commit the public inputs and
 private answer key separately, then seal all attempts before disclosure.
+The coordinator publishes the freeze digest before commissioning the
+author and records the order of events outside the submission. Capture
+checks that independent digest and binds it into the seal. Scoring and
+review each use one verified snapshot of the sealed sources and outputs.
 Count the finite ten separately from the fresh fixed-induction and
 positive-size family suites. A historical rehearsal earns no blind credit.
 

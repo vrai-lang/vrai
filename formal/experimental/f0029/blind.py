@@ -11,8 +11,8 @@ import sys
 import time
 
 from cohort_induction import installed_tools
-from cohort_sources import git
-from blind_evidence import matches, observe
+from cohort_sources import ROOT, git
+from blind_evidence import Snapshot, matches, materialize, observe
 from driver import VERSION, decode, digest, encode, require
 
 
@@ -73,39 +73,52 @@ def save(path: Path, raw: bytes) -> str:
     return digest(raw)
 
 
-def harness_digest() -> str:
+def installation_lock(installation: Path, revision: str, protocol_revision: str) -> dict:
+    for kind, commit in (("driver", revision), ("protocol", protocol_revision)):
+        require(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit),
+                f"use a full {kind} revision")
+    stem = "formal/experimental/f0029/"
+    installed = installation / "proof-only"
+    for file in [installed / "driver.py", *installed.glob("*.lean")]:
+        require(file.read_bytes() == git("show", f"{revision}^{{commit}}:{stem}{file.name}"),
+                f"installed template differs from driver revision: {file.name}")
+
+    def committed(path: Path) -> str:
+        name = Path(os.path.abspath(path)).relative_to(ROOT).as_posix()
+        body = path.read_bytes()
+        require(body == git("show", f"{protocol_revision}^{{commit}}:{name}"),
+                f"file differs from protocol revision: {name}")
+        return digest(body)
+
+    documents = ("docs/F0029-evidence-producing-elaboration.md", "docs/research/f0029-g3.md",
+                 "docs/research/f0029-unified-driver.md")
     directory = Path(__file__).resolve().parent
     names = ("blind.py", "blind_evidence.py", "blind_review.py", "cohort.py", "cohort_sources.py",
              "cohort_induction.py", "cohort_packet.py", "driver.py", "driver_report.py",
              "justfile", "../../TypedTLA/lean-toolchain")
-    return digest(encode({name: digest((directory / name).read_bytes()) for name in names}))
+    harness = digest(encode({name: committed(directory / name) for name in names}))
+    return dict(protocol="G3/2", revision=revision, protocol_revision=protocol_revision,
+                documents={name: committed(ROOT / name) for name in documents},
+                toolchain=VERSION, harness=harness, tools=installed_tools(installation),
+                states=1024, memory_mib=16384, threads=1, retry_window_ms=120000,
+                verification_reserve_ms=60000, rejection=committed(directory / "FiniteReject.lean"))
 
 
 def freeze(installation: Path, revision: str, destination: Path) -> str:
-    require(re.fullmatch("[0-9a-f]{40}", revision), "use a full driver revision")
-    stem = "formal/experimental/f0029/"
-    directory = installation / "proof-only"
-    for file in [directory / "driver.py", *directory.glob("*.lean")]:
-        require(file.read_bytes() == git("show", f"{revision}:{stem}{file.name}"),
-                f"installed template differs from driver revision: {file.name}")
-    lock = dict(protocol="G3/1", revision=revision, toolchain=VERSION, harness=harness_digest(),
-                tools=installed_tools(installation), states=1024, memory_mib=16384,
-                threads=1, retry_window_ms=120000, verification_reserve_ms=60000,
-                rejection=digest(Path(__file__).with_name("FiniteReject.lean").read_bytes()))
-    return save(destination, encode(lock))
+    protocol_revision = git("rev-parse", "--verify", "HEAD").decode().strip()
+    return save(destination, encode(installation_lock(installation, revision, protocol_revision)))
 
 
-def check_lock(installation: Path, lock: bytes, suite: dict) -> dict:
-    require(digest(lock) == suite["freeze_sha256"], "changed installation commitment")
+def check_lock(installation: Path, lock: bytes, suite: dict, published: str) -> dict:
+    require(digest(lock) == suite["freeze_sha256"] == published, "coordinator freeze mismatch")
     expected = decode(lock)
-    require(expected["protocol"] == "G3/1" and expected["toolchain"] == VERSION
-            and expected["harness"] == harness_digest()
-            and expected["states"] == 1024 and expected["memory_mib"] == 16384 and expected["threads"] == 1
-            and expected["retry_window_ms"] == 120000 and expected["verification_reserve_ms"] == 60000
-            and expected["tools"] == installed_tools(installation)
-            and expected["rejection"] == digest(Path(__file__).with_name("FiniteReject.lean").read_bytes()),
-            "installation drift")
+    check_installation(installation, expected)
     return expected
+
+
+def check_installation(installation: Path, expected: dict) -> None:
+    actual = installation_lock(installation, expected.get("revision"), expected.get("protocol_revision"))
+    require(encode(expected) == encode(actual), "installation drift")
 
 
 def command(installation: Path, source: Path, case: dict) -> list[str]:
@@ -133,12 +146,12 @@ def invoke(args: list[str], source: Path, work: Path) -> dict:
                 stdout=digest(stdout.read_bytes()), stderr=digest(stderr.read_bytes()))
 
 
-def capture(installation: Path, bundle: Path, commitment: str, out: Path) -> str:
+def capture(installation: Path, bundle: Path, commitment: str, published: str, out: Path) -> str:
     # No answer path. Preflight the entire suite before a single model invocation.
     raw = (bundle / "inputs.json").read_bytes()
     suite = public(raw, commitment)
     lock = (bundle / "freeze.json").read_bytes()
-    check_lock(installation, lock, suite)
+    expected = check_lock(installation, lock, suite, published)
     snapshots = [sources(bundle / c["id"], c) for c in suite["cases"]]
     out.mkdir(mode=0o700)
     save(out / "inputs.json", raw)
@@ -148,16 +161,14 @@ def capture(installation: Path, bundle: Path, commitment: str, out: Path) -> str
         work = out / "cases" / case["id"]
         source = work / "source"
         source.mkdir(parents=True)
-        for rel, body in snapshot.items():
-            path = source / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            save(path, body)
+        materialize(source, case, snapshot)
         record = invoke(command(installation, source, case), source, work)
         require(sources(source, case) == snapshot, "source changed during run")
         print(case["id"], record["exit"], record["wall_ns"] / 1e9, record["peak_bytes"], flush=True)
         runs.append(dict(id=case["id"], **record))
-    check_lock(installation, lock, suite)
-    return save(out / "capture.json", encode(dict(inputs_sha256=commitment, runs=runs)))
+    check_installation(installation, expected)
+    index = dict(inputs_sha256=commitment, freeze_sha256=published, runs=runs)
+    return save(out / "capture.json", encode(index))
 
 
 def disclose(suite: dict, key: bytes) -> list[dict]:
@@ -206,27 +217,30 @@ def disclose(suite: dict, key: bytes) -> list[dict]:
     return rows
 
 
-def retained(installation: Path, root: Path, seal: str) -> tuple[dict, dict, list[dict]]:
+def retained(installation: Path, root: Path, seal: str) -> tuple[dict, dict, list[Snapshot]]:
     raw = (root / "capture.json").read_bytes()
     require(digest(raw) == seal, "changed capture index")
     index = decode(raw)
     suite = public((root / "inputs.json").read_bytes(), index["inputs_sha256"])
-    lock = check_lock(installation, (root / "freeze.json").read_bytes(), suite)
+    lock = check_lock(installation, (root / "freeze.json").read_bytes(), suite, index["freeze_sha256"])
     runs = index["runs"]
     require(len(runs) == len(suite["cases"]), "incomplete capture")
+    snapshots = []
     for case, run in zip(suite["cases"], runs, strict=True):
         work = root / "cases" / case["id"]
         source = work / "source"
-        sources(source, case)
+        files = sources(source, case)
         require(sorted(p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file())
                 == sorted(case["files"]), "unexpected file in source snapshot")
         require(case["id"] == run["id"] and run["command"] == command(installation, source, case)
                 and type(run["exit"]) is int and type(run["wall_ns"]) is int and run["wall_ns"] > 0
                 and type(run["peak_bytes"]) is int and run["peak_bytes"] >= 0,
                 "changed order, invocation or measurements")
-        for field in ("stdout", "stderr"):
-            require(run[field] == digest((work / field).read_bytes()), f"changed {field}")
-    return suite, lock, runs
+        stdout = (work / "stdout").read_bytes()
+        require(run["stdout"] == digest(stdout), "changed stdout")
+        require(run["stderr"] == digest((work / "stderr").read_bytes()), "changed stderr")
+        snapshots.append(Snapshot(run, files, stdout))
+    return suite, lock, snapshots
 
 
 def score(installation: Path, root: Path, seal: str, answers: Path, out: Path) -> dict:
@@ -238,11 +252,10 @@ def score(installation: Path, root: Path, seal: str, answers: Path, out: Path) -
     save(out / "answers.json", key)
     data = []
     seen = set()
-    for case, run, answer in zip(suite["cases"], runs, expected, strict=True):
-        work = root / "cases" / case["id"]
+    for case, snapshot, answer in zip(suite["cases"], runs, expected, strict=True):
+        run = snapshot.record
         try:
-            row, packet = observe(installation, lock["tools"], work / "source", case, run["exit"],
-                                  (work / "stdout").read_bytes())
+            row, packet = observe(installation, lock["tools"], case, snapshot)
             if "invocation" in row:
                 require(row["invocation"] not in seen, "reused invocation")
                 seen.add(row["invocation"])
@@ -257,7 +270,7 @@ def score(installation: Path, root: Path, seal: str, answers: Path, out: Path) -
             correct = False
         data.append(dict(run, **row, matches=correct))
         print(case["id"], row["status"], correct, row.get("reason", ""), flush=True)
-    check_lock(installation, (root / "freeze.json").read_bytes(), suite)
+    check_installation(installation, lock)
     totals = dict(capture_sha256=seal, track=suite["track"], author=suite["author"],
                   cases=len(data), matched=sum(r["matches"] for r in data),
                   outcomes=Counter(r["status"] for r in data),
@@ -273,19 +286,21 @@ def score(installation: Path, root: Path, seal: str, answers: Path, out: Path) -
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for action, fields in (("freeze", ["revision", "out"]), ("capture", ["bundle", "sha", "out"]),
+    for action, fields in (("freeze", ["revision", "out"]),
+                           ("capture", ["bundle", "inputs_sha256", "freeze_sha256", "out"]),
                            ("score", ["root", "seal", "answers", "out"]),
                            ("review", ["root", "seal", "out"])):
         child = commands.add_parser(action)
         child.add_argument("installation", type=lambda x: Path(x).resolve())
         for field in fields:
-            kind = str if field in ("revision", "seal", "sha") else lambda x: Path(x).resolve()
+            literal = field in ("revision", "seal", "inputs_sha256", "freeze_sha256")
+            kind = str if literal else lambda x: Path(x).resolve()
             child.add_argument(field, type=kind)
     a = parser.parse_args()
     if a.command == "freeze":
         print("freeze_sha256", freeze(a.installation, a.revision, a.out))
     elif a.command == "capture":
-        print("capture_sha256", capture(a.installation, a.bundle, a.sha, a.out))
+        print("capture_sha256", capture(a.installation, a.bundle, a.inputs_sha256, a.freeze_sha256, a.out))
     elif a.command == "score":
         totals = score(a.installation, a.root, a.seal, a.answers, a.out)
         print(json.dumps(totals))
@@ -293,8 +308,8 @@ def main() -> int:
     else:
         from blind_review import review
         suite, lock, runs = retained(a.installation, a.root, a.seal)
-        review(a.installation, a.root, a.seal, a.out, suite, lock["tools"], runs)
-        check_lock(a.installation, (a.root / "freeze.json").read_bytes(), suite)
+        review(a.installation, a.seal, a.out, suite, lock["tools"], runs)
+        check_installation(a.installation, lock)
     return 0
 
 

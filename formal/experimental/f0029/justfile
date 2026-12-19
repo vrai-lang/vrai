@@ -1281,8 +1281,8 @@ experimental-g2-induction-test installation:
 experimental-g3-freeze installation revision out:
     {{quote(installation)}}/proof-only/python -B -OO blind.py freeze {{quote(installation)}} {{quote(revision)}} {{quote(out)}}
 
-experimental-g3-capture installation bundle inputs_sha256 out:
-    {{quote(installation)}}/proof-only/python -B -OO blind.py capture {{quote(installation)}} {{quote(bundle)}} {{quote(inputs_sha256)}} {{quote(out)}}
+experimental-g3-capture installation bundle inputs_sha256 freeze_sha256 out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py capture {{quote(installation)}} {{quote(bundle)}} {{quote(inputs_sha256)}} {{quote(freeze_sha256)}} {{quote(out)}}
 
 experimental-g3-score installation capture capture_sha256 answers out:
     {{quote(installation)}}/proof-only/python -B -OO blind.py score {{quote(installation)}} {{quote(capture)}} {{quote(capture_sha256)}} {{quote(answers)}} {{quote(out)}}

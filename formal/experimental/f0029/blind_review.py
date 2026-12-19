@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from blind_evidence import damage, observe, wire
+from blind_evidence import Snapshot, damage, observe, wire
 from driver import decode, digest, encode, require
 
 
@@ -50,23 +50,21 @@ def reject(directory: Path, packet: bytes, work: Path) -> None:
             in log, "unexpected rejection proof assumptions")
 
 
-def review(installation: Path, root: Path, seal: str, out: Path,
-           suite: dict, tools: dict, runs: list[dict]) -> None:
+def review(installation: Path, seal: str, out: Path,
+           suite: dict, tools: dict, runs: list[Snapshot]) -> None:
     directory = installation / "proof-only"
     out.mkdir(mode=0o700)
     checks, failed, controls = [], [], {}
-    for case, run in zip(suite["cases"], runs, strict=True):
+    for case, snapshot in zip(suite["cases"], runs, strict=True):
         name = case["id"]
-        source = root / "cases" / name
-        stdout = (source / "stdout").read_bytes()
         work = out / name
         work.mkdir()
         try:
-            row, packet = observe(installation, tools, source / "source", case, run["exit"], stdout)
+            row, packet = observe(installation, tools, case, snapshot)
             if packet is None:
                 checks.append(dict(id=name, status=row["status"], reason=row["reason"]))
                 continue
-            report = json.loads(stdout)["evidence"]
+            report = json.loads(snapshot.stdout)["evidence"]
             recheck(directory, packet, report, work)
             checks.append(dict(id=name, status="rechecked", receipt=digest(packet)))
             status = row["status"]
