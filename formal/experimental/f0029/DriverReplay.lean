@@ -24,11 +24,13 @@ def witness : F0029.Finite.Candidate := familyTrace%
 
 theorem inputExact : request = raw := by kernel_rfl
 
+-- Keep the pilot replay domain separate from the record safety extension.
 theorem verified : member.source.size = width ∧ Exact member ∧
+    member.source.frame.header.invs.length = 1 ∧ member.source.frame.header.deadlock = false ∧
     (graphAt width).models.contains request.2 = true ∧
     F0029.Finite.Certified member witness ∧
     (match witness with | .failure .. => True | .closure _ => False) :=
-  ⟨instanceSize width positive, exactAt width positive, selectedAt width,
+  ⟨instanceSize width positive, exactAt width positive,by kernel_rfl,by kernel_rfl,selectedAt width,
     F0029.Finite.certify _ _ (by decide +kernel) (by decide +kernel), by trivial⟩
 
 #print axioms verified

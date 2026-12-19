@@ -14,8 +14,8 @@ from finite_cases import SPECS
 # These are ordinary safety requests. None of them is an assumption.
 PREDICATES = """
     fn all_prepared(self) -> Bool {
-        !(Commit in self.msgs) || all rm: RM {
-            rm in self.tm_prepared && PreparedMsg { rm } in self.msgs
+        all rm: RM {
+            !(Commit in self.msgs) || (rm in self.tm_prepared && PreparedMsg { rm } in self.msgs)
         }
     }
 
@@ -36,6 +36,7 @@ PREDICATES = """
 """
 GOALS = ["consistent", "all_prepared", "decision", "votes"]
 MODEL = "three_rms"
+PUBLISH = Path(__file__).resolve().parent / "fixtures/publish.spock"
 
 
 def fixtures(folder: Path) -> tuple[Path, Path]:
@@ -53,11 +54,21 @@ def fixtures(folder: Path) -> tuple[Path, Path]:
     return paths
 
 
+def stalled_case(folder: Path) -> Path:
+    stalled = folder / "stalled.spock"
+    source = PUBLISH.read_text()
+    guard = "require self.phase[w] == Waiting || w in self.published;"
+    expect(source.count(guard), 1)
+    stalled.write_text(source.replace(guard, "require self.phase[w] == Waiting;"))
+    return stalled
+
+
 def exported(dump: Path, paths: tuple[Path, Path]) -> None:
-    for source in paths:
+    stalled = stalled_case(paths[0].parent)
+    for source, model in [(paths[0], MODEL), (paths[1], MODEL), (PUBLISH, "workers"), (stalled, "workers")]:
         graph = json.loads(subprocess.check_output([dump, source.name], cwd=source.parent))
         expect(graph.get("error"), None)
-        expect(graph["lowered"], {MODEL: None})
+        expect(graph["lowered"], {model: None})
         print(source.name, "parsed and lowered")
 
 
@@ -76,6 +87,11 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
     obligation = failed["evidence"]["conclusion"]["obligation"]
     contains(obligation, "RecordStep")
     print(obligation)
+    # Different record width, one tail set, no global choice, a different stem.
+    publish = check(cli, PUBLISH, "workers", 0, "--family", "Worker")
+    expect(publish["artifact"]["subject"]["anchor"], 2)
+    blocked = check(cli, stalled_case(safe.parent), "workers", 15, "--family", "Worker")
+    contains(blocked["evidence"]["conclusion"]["obligation"], "RecordStep")
     prior = check(cli, SPECS / "tcommit.spock", MODEL, 0, "--family", "RM")
     expect(prior["evidence"]["method"], "parametric_induction")
 
@@ -87,14 +103,19 @@ if __name__ == "__main__":
             exported(Path(sys.argv[2]).resolve(), pair)
         elif sys.argv[1] == "observe":
             cli = Path(sys.argv[2]).resolve()
-            for path, code in zip(pair, (0, 1), strict=True):
-                run = subprocess.run([cli, "check", path.name, "--model", MODEL],
+            for path, model, error in [
+                (pair[0], MODEL, None),
+                (pair[1], MODEL, "invariant State::all_prepared is violated"),
+                (PUBLISH, "workers", None),
+                (stalled_case(Path(root)), "workers", "deadlock"),
+            ]:
+                run = subprocess.run([cli, "check", path.name, "--model", model],
                                      cwd=path.parent, capture_output=True, text=True)
                 output = run.stdout + run.stderr
                 print(output)
-                if code:
-                    contains(output, "invariant State::all_prepared is violated")
-                expect(run.returncode, code)
+                if error:
+                    contains(output, error)
+                expect(run.returncode, 1 if error else 0)
         elif sys.argv[1] == "test":
             installed(Path(sys.argv[2]).resolve(), pair)
         else:

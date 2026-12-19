@@ -148,7 +148,7 @@ def generate (c : Checked g name) (steps : Bool) : Build (Code × Nat) := do
     return (b.obligations ++ [
       "theorem step (n : Nat) (h : 0 < n) : Preservation (instanceAtSize n h) (represented n) ∧ " ++
       "Safety (instanceAtSize n h) (represented n) := by\n" ++
-      "  apply advance (reads n h) (exactAt n h).terminal\n  intro m f t prior\n" ++
+      "  apply advance (reads n h) (by kernel_rfl)\n  intro m f t prior\n" ++
       "  rw [next_eq]\n  apply actors\n  intro i0\n  " ++ String.intercalate "\n  " b.proof],count)
   return ([
     "def invariant {n : Nat} (f : Fin n → Val) : Prop := " ++ p.claim,
