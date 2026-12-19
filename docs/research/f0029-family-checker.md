@@ -175,6 +175,7 @@ This is a kernel gate for the experimental driver's exported inputs.
 The proof template requires an initializer first, the selected dispatcher,
 and predicates after it. Unsupported syntax can leave the derivation
 incomplete. The installed driver, checker and signed claims are unchanged.
-Production body translation, the
+The [next milestone](f0029-family-update.md) covers production translation
+of publish's `next`. The remaining bodies, the
 [specialization-independence obligation](https://github.com/vrai-lang/vrai/issues/551)
 and the other G4 production replacement gates remain open.

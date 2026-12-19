@@ -107,6 +107,9 @@ more passes are discharged by reduction.
 
 ## Remaining G4 estimate
 
+This was the M1 forecast. See [checker acceptance](f0029-family-checker.md)
+and the [revised estimate after the quantified update](f0029-family-update.md#remaining-g4-estimate).
+
 The three surface dumps have 7, 13 and 4 implementation bodies. Counting
 dictionary-valued `kind` tags recursively under each impl item's `body`
 gives 92, 221 and 42 nodes. The union has 13 tags, with 122 paths, 74
