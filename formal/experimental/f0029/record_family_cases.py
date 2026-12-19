@@ -107,6 +107,9 @@ def installed(cli: Path, paths: tuple[Path, Path]) -> None:
     expect({item["subject"]: item["status"] for item in evidence["mandatory"]},
            dict(initialization="established", type_checks="established", deadlock="established"))
     print(evidence["receipt"], answer["verification"])
+    wrong = check(cli, safe, MODEL, 15, "--family", "Worker")
+    expect(wrong["evidence"]["conclusion"]["status"], "unsupported")
+    contains(wrong["attempts"][0]["diagnostic"], "expected the sole atom carrier")
     failed = check(cli, premature, MODEL, 15, "--family", "RM")
     expect(failed["evidence"]["domain"], evidence["domain"])
     expect(failed["evidence"]["conclusion"]["status"], "inconclusive")

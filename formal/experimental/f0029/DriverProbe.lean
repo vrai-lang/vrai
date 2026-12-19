@@ -1,6 +1,7 @@
 import DriverInput
 import InductionSteps
 import RecordGenerator
+import FamilyReaders
 
 /- Shape diagnostics only. Neither a proposal nor a failed tactic proves safety. -/
 namespace F0029.Driver
@@ -28,6 +29,8 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
       throw "expected numbered labels starting at 1"
     unless Parametric.freshLabels g stem do
       throw "a generated family label conflicts with a declaration"
+    unless Family.matchesKeys g name (h.invs.map Frame.Ref.key) do
+      throw "production selection or invariant occurrences"
     let generate := if h.deadlock then Parametric.Record.generate c else Parametric.generate c
     let _ ← generate false
     let _ ← generate true

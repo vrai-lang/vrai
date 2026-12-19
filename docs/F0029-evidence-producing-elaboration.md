@@ -226,11 +226,18 @@ explicit refusals) and sequence-valued state (six) on the list.
 Require installed driver evidence of benefit and fresh blind inputs.
 
 **G3 round 2 did not pass.** The [diagnosis and revised order](research/f0029-g3-round2.md)
-cover all 21 unsupported selections under the same freeze. G4 is on
-hold. Address action conditionals and explicit initial choices alongside
+cover all 21 unsupported selections under the same freeze. Round 2 kept
+G4 on hold. Address action conditionals and explicit initial choices alongside
 record returns and actor dispatch, then stored naturals, atom-free
 fixed headers and family freshness. Measure both disclosed sets as
 regressions. Blind validation requires a fresh author and a new freeze.
+
+**After [round 3](https://github.com/vrai-lang/vrai/issues/556), G4 starts
+for every-N safety only.** Finite and fixed induction remain in G3.
+The [family agreement proof and cost estimate](research/f0029-family-agreement.md)
+cover production model selection and request extraction at every positive
+size, including the original graph. The checker remains authoritative.
+Production body translation, SI-05 and the other M5 gates remain open.
 
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,
@@ -4332,9 +4339,9 @@ targets the installed experimental driver with the corpus two-phase
 commit protocol, ordinary safety predicates and deadlock checking.
 The stock kernel checked all four predicates and progress for every
 positive manager count. Removing the all-prepared guard left the vote
-and message obligation open. Installed acceptance at `b48f18388` covered
-the four-request `prepared.spock`. The merged label freshness controls
-await a new installed run.
+and message obligation open. Installed acceptance and independent review
+at `9753c3c1a` covered the four-request `prepared.spock` and rejection of
+both fresh-label collisions.
 
 ### Historical findings and review
 
