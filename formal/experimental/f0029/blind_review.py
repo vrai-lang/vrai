@@ -76,17 +76,23 @@ def review(installation: Path, seal: str, out: Path,
         except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError,
                 OverflowError, subprocess.SubprocessError) as exc:
             failed.append(dict(id=name, error=str(exc)))
-    controls_run = []
+    controls_run, unavailable = [], []
     if suite["track"] == "finite":
         for status in ("safe", "violation"):
+            if status not in controls:
+                unavailable.append(status)
+                continue
             try:
                 _, name, packet = controls[status]
                 reject(directory, packet, out / name / "negative")
                 controls_run.append(dict(id=name, kind=status))
             except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
                 failed.append(dict(control=status, error=str(exc)))
-    summary = dict(capture_sha256=seal, checks=checks, rejected=controls_run, failures=failed)
+    summary = dict(capture_sha256=seal, checks=checks, rejected=controls_run,
+                   unavailable=unavailable, failures=failed)
     (out / "review.json").write_bytes(encode(summary))
     require(not failed, f"review failures: {failed}")
     print("Packets rechecked", sum(c["status"] == "rechecked" for c in checks),
           "of", len(runs), "corruption controls", len(controls_run))
+    if unavailable:
+        print("No eligible packet for", ", ".join(unavailable), "corruption controls. No credit.")

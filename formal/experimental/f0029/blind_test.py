@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from blind import capture, check_installation, check_lock, disclose, freeze, public, retained, score
-from blind_evidence import damage, export, matches
+from blind_evidence import Snapshot, damage, export, matches
 from blind_review import review
 from cohort_sources import ROOT, git
 from driver import decode, digest, encode, require
@@ -36,6 +36,24 @@ def manifest() -> dict:
 
 
 class BlindTests(unittest.TestCase):
+    def test_missing_control_packets_are_reported_without_credit(self):
+        case = examples()[0]
+        failure = encode(dict(exit=150, verdict="evidence_failure", error="missing selection",
+                              policy="proof_only", requested_strategy="auto", attempts=[]))
+        snapshot = Snapshot({"exit": 150}, {}, failure)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for track in ("finite", "inductive", "parametric"):
+                with self.subTest(track=track):
+                    out = root / track
+                    review(root, "a" * 64, out, dict(track=track, cases=[case]), {}, [snapshot])
+                    result = decode((out / "review.json").read_bytes())
+                    self.assertEqual(result["checks"], [dict(id=case["id"], status="evidence_failure",
+                                                            reason="missing selection")])
+                    self.assertEqual(result["failures"], [])
+                    self.assertEqual(result["rejected"], [])
+                    self.assertEqual(result["unavailable"], ["safe", "violation"] if track == "finite" else [])
+
     def test_freeze_binds_revisions_documents_and_harness(self):
         with TemporaryDirectory() as tmp, patch("blind.installed_tools", return_value={}):
             root = Path(tmp).resolve()
@@ -256,9 +274,28 @@ def rehearse(installation: Path, previous: Path, root: Path, revision: str = "")
     if revision:
         suite, lock, records = retained(installation, archive, seal)
         review(installation, seal, root / "review", suite, lock["tools"], records)
+        summary = decode((root / "review/review.json").read_bytes())
+        require(not summary["unavailable"] and [r["kind"] for r in summary["rejected"]] ==
+                ["safe", "violation"], "missing smoke corruption controls")
         check_installation(installation, lock)
         print("Installed smoke test only. No blind credit or independent review.")
         return
+    # A missing sibling must neither suppress the available control nor
+    # hide a failed rejection. Substitute only the external proof checks.
+    suite, lock, records = retained(installation, archive, seal)
+    for kind, other in (("safe", "violation"), ("violation", "safe")):
+        index = next(i for i, answer in enumerate(answers) if answer["verdict"] == kind)
+        case = suite["cases"][index]
+        partial = dict(suite, cases=[case])
+        out = root / ("only-" + kind)
+        with patch("blind_review.recheck"), patch("blind_review.reject"):
+            review(installation, seal, out, partial, lock["tools"], [records[index]])
+        result = decode((out / "review.json").read_bytes())
+        require(result["unavailable"] == [other] and
+                result["rejected"] == [dict(id=case["id"], kind=kind)], "wrong partial controls")
+        with patch("blind_review.recheck"), patch("blind_review.reject", side_effect=ValueError("accepted")):
+            with unittest.TestCase().assertRaisesRegex(ValueError, "review failures:"):
+                review(installation, seal, root / ("failed-" + kind), partial, lock["tools"], [records[index]])
     for stem, kind in (("lost_update", "closure"), ("hanoi", "failure")):
         packet = decode((valid / (stem + ".packet.json")).read_bytes())
         bad = damage(packet)
