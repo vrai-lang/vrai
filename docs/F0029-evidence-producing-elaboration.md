@@ -193,12 +193,20 @@ request slots. Three induction proofs established safety. The remaining
 The selector remains opt-in. Ordinary Rust execution and strict policy
 are unchanged.
 
-Run blind G3 from protocol checkout `d89fabaa8`. The
-[published G3/2 freeze](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7873329943)
-binds the version of this document at that revision. Leave the remaining coverage
-gaps in the denominator. After G3 prioritize non-atom carriers (seven
-explicit refusals) and sequence-valued state (six), reordering by blind
-results and measured benefit. Require driver-first evidence for each.
+**G3 round 1 did not pass.** The [published G3/2 freeze](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7873329943)
+binds this design at protocol checkout `d89fabaa8`. The [sealed results
+and per-case diagnosis](research/f0029-g3-round1.md) record 1/10 finite,
+0/6 fixed induction and 0/6 parametric matches. One generated-bound
+replay matched. Nineteen cases were unsupported and two selected absent
+models. Neither corruption control had an eligible packet. Keep every
+case in its original denominator.
+
+The [decision checkpoint](research/f0029-g3-round1.md#ranked-work-for-a-decision)
+identifies nine first refusals involving complete record returns or
+actor choices with multiple arms. All six families also need a less
+restrictive freshness proof. Keep the G2 non-atom carriers (seven
+explicit refusals) and sequence-valued state (six) on the list.
+Require installed driver evidence of benefit and fresh blind inputs.
 
 ### Technical gates and measurements
 
