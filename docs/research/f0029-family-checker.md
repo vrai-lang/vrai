@@ -1,9 +1,11 @@
-# G4 every-N checker agreement, declaration and model passes
+# G4 every-N production checker acceptance and resolution
 
 The experimental driver still relies on the production checker.
 This step extends [selection agreement](f0029-family-agreement.md)
-on the same three exported inputs. **Full checker acceptance remains open.**
-The proof does not assume that `Check.run false` succeeds.
+on the same three exported inputs. For each input and every positive
+carrier size, `checkerAcceptance` proves that `Check.run false` succeeds
+and that `Check.checkModelInfo` returns the selected model's ordered
+invariants and deadlock policy. Neither success is a hypothesis.
 
 ## What the kernel checks
 
@@ -51,7 +53,7 @@ compositional proof, the shared `FamilyDefine` module took 0.56 s and
 about 488 MB peak. The largest shared step, `FamilyRefs`, took 20.97 s
 and 1,411 MB peak. Building the 63 additional production dependencies
 took 62.58 s total. Single direct lane runs with cached inputs and imports
-gave the following final template costs. These exclude installation.
+gave the following declaration template costs. These exclude installation.
 
 | Input | Wall seconds | Peak MB |
 |---|---:|---:|
@@ -116,15 +118,63 @@ exceeded 120 CPU seconds on tcommit. A reduced heartbeat diagnostic
 isolated the comparisons before the action derivation. The revised proof
 transports the facts before specializing the state.
 
+## Completing the body pass
+
+[FamilyEvidence](../../formal/experimental/f0029/FamilyEvidence.lean)
+composes individual checker transitions. Each transition records its
+expression sites and outgoing calls. The proof threads the actual log
+through sibling expressions and keeps the declaration tables fixed.
+The right operand of a comparison goes through `exprInnerAt`. A shorthand
+payload field uses a local path read without a separate expression site.
+
+[FamilyInit](../../formal/experimental/f0029/FamilyInit.lean) checks
+initialization, including map comprehensions over the carrier, variant
+values and empty sets. [FamilyActions](../../formal/experimental/f0029/FamilyActions.lean)
+derives the other actions and predicates from their syntax. This covers
+guards, updates with a base record, one- and two-variable quantifiers,
+set operations, comparisons and calls to Boolean helpers.
+[FamilyInfer](../../formal/experimental/f0029/FamilyInfer.lean) proves
+that a list of registrations predicts the checker constructor lookup.
+This matters for the unannotated pair of tags in tcommit's abort guard.
+
+[FamilyChecked](../../formal/experimental/f0029/FamilyChecked.lean)
+joins the 21 additional body occurrences with the three existing
+dispatchers. `sourceOrder` checks exact coverage against each export.
+`distinctSites` checks recorded type sites across the whole program.
+`safeGraph` checks all headers against the calls produced by the
+derivations. Its bound of 16 worklist iterations suffices on these inputs
+and is below the production recursion limit. It does not bound carrier size.
+
+`checkerAcceptance` applies `acceptAt` to this evidence. The resulting
+`Accepted` witness includes preservation of the selected model and
+resolution of every requested reference at the final checker state.
+`finalIdentity` compares callable and definition lookups for every key
+and both `resAt` and `Tr.refFn` for each reference across positive sizes.
+`finalControls` repeats the corruption and deletion tests on those
+actual end states. The owner and label controls remain at declaration
+selection and label generation respectively.
+
+The eight new shared proof modules took 8.19 seconds total in direct
+lane runs with cached prerequisites. The table sums the additional
+per-input modules (`FamilySetup`, `FamilyInit`, `FamilyActions` and
+`FamilyChecked`). Peak MB is the highest single process peak.
+
+| Input | All bodies proved | Additional seconds | Peak MB |
+|---|---:|---:|---:|
+| publish | 4 of 4 | 4.17 | 1,130 |
+| tcommit | 7 of 7 | 6.70 | 1,348 |
+| prepared | 13 of 13 | 23.82 | 2,663 |
+
+The 12 new per-input axiom reports contained only the three axioms
+listed above. These measurements exclude the host install and record
+tests. The previous dispatcher figures describe the earlier checkpoint.
+
 ## Remaining boundary
 
-`assemble` supplies the `next` derivation at its actual source position.
-It still requires [segments](../../formal/experimental/f0029/FamilySegments.lean)
-for the 21 other body occurrences, distinct recorded expression sites
-and a successful bounded traversal of the combined call graph. In
-particular, initialization, record construction and updates, guards,
-predicate calls and quantified Boolean expressions remain. Full
-`Check.run false` acceptance on the three inputs remains open.
-Body translation, the
+This is a kernel gate for the experimental driver's exported inputs.
+The proof template requires an initializer first, the selected dispatcher,
+and predicates after it. Unsupported syntax can leave the derivation
+incomplete. The installed driver, checker and signed claims are unchanged.
+Production body translation, the
 [specialization-independence obligation](https://github.com/vrai-lang/vrai/issues/551)
 and the other G4 production replacement gates remain open.

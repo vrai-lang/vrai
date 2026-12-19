@@ -58,13 +58,13 @@ def branch {s caller env d id e}
   rw [same]
   exact run
 
-private def pushScope (st : St) : St :=
+def pushScope (st : St) : St :=
   {st with body := {st.body with scopes := [] :: st.body.scopes}}
 
-private def popScope (st : St) : St :=
+def popScope (st : St) : St :=
   {st with body := {st.body with scopes := st.body.scopes.tail}}
 
-private theorem scope_run {α : Type} (st : St) (act : Check.M α) :
+theorem scope_run {α : Type} (st : St) (act : Check.M α) :
     (Check.scope act).run st =
       (act.run (pushScope st)).map fun r => (r.1, popScope r.2) := by
   have catch_run {a : Check.M α} {k : Check.Diag → Check.M α} {t : St} :

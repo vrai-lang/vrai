@@ -44,21 +44,26 @@ theorem expect_same (st : St) (e : Expr) (t : Ty) :
       Bool.and_false, ite_self]
   all_goals split <;> first | rfl | split <;> first | rfl | split <;> rfl
 
+theorem save_inner {s env l u d e w t} (r : Root s)
+    (slotFree : u.types.get? (slot e.sp) = none)
+    (run : (exprBodyAt (d+1) e w).run (atEnv s env l) = .ok ({ty := t},atEnv s env u)) :
+    (exprInnerAt (d+2) e w).run (atEnv s env l) =
+    .ok ({ty := t},atEnv s env (saves s u e.sp t)) := by
+  rw [exprInnerAt]
+  dsimp only
+  rw [StateT.run_bind,run,ok_bind]
+  unfold slot at slotFree
+  simp only [StateT.run_bind, StateT.run_get, StateT.run_pure, StateT.run_set, pure_bind,
+    atEnv,putLog,r.cur,r.record,r.mono,r.synthetic,Bool.false_or,Bool.true_and,
+    Bool.not_false,Bool.false_eq_true,↓reduceIte,Check.unit,slotFree]
+  rfl
+
 theorem save_expr {s env l u d e w t} (r : Root s)
     (slotFree : u.types.get? (slot e.sp) = none)
     (want : w = none ∨ w = some t)
     (run : (exprBodyAt (d+1) e w).run (atEnv s env l) = .ok ({ty := t},atEnv s env u)) :
     Save s env l (saves s u e.sp t) (d+3) e w t := by
-  have inner : (exprInnerAt (d+2) e w).run (atEnv s env l) =
-      .ok ({ty := t},atEnv s env (saves s u e.sp t)) := by
-    rw [exprInnerAt]
-    dsimp only
-    rw [StateT.run_bind,run,ok_bind]
-    unfold slot at slotFree
-    simp only [StateT.run_bind, StateT.run_get, StateT.run_pure, StateT.run_set, pure_bind,
-      atEnv,putLog,r.cur,r.record,r.mono,r.synthetic,Bool.false_or,Bool.true_and,
-      Bool.not_false,Bool.false_eq_true,↓reduceIte,Check.unit,slotFree]
-    rfl
+  have inner := save_inner r slotFree run
   unfold Save
   rw [exprAt,StateT.run_bind,inner,ok_bind]
   rcases want with rfl | rfl
