@@ -45,6 +45,42 @@ and the read or replay that necessitated them have gone, with evidence
 that their observable guarantee survives. No change to a reviewed
 claim or sign-off is made by this decision.
 
+### Graduate proof capabilities through the driver
+
+Users supply models, properties and invariants. Vrai picks and runs a
+strategy to establish them within documented resource limits. This is
+a permanent architectural principle. Following the
+[driver-first rule](https://github.com/vrai-lang/vrai/pull/572), a
+verification capability (a proof strategy, not an individual lemma)
+stays experimental until its graduating PR links evidence of all five.
+
+1. **Reachability.** The installed certification driver can invoke it through a supported interface.
+2. **Automatic selection.** The driver selects it when appropriate, respecting user intent and budgets, without the user naming the proof technique. Explicit selection stays available.
+3. **Generality.** It works on an independently written model without model-specific Lean or changes to Vrai.
+4. **Measurable benefit.** It expands verified coverage, strengthens a guarantee or reduces verification cost, measured on the cohort.
+5. **Sound failure.** Unsupported inputs, exhausted budgets and unsuccessful proofs stay distinguishable from verified violations.
+
+Supporting lemmas and research may land first. Each research milestone
+names the driver consumer it is meant for and the evidence that would
+integrate it. These gates apply in addition to the existing G4 and G5
+requirements, including non-vacuity, full-corpus CI and human review.
+
+**Capability inventory at G2.** All entries remain experimental.
+“Auto” means reachable inside opt-in certification. The
+[installed selector](../spock/crates/spock/src/certified_strict/proof.rs)
+prioritizes a witness, then a family, then a strengthening, then the
+fixed instance. The application controls the requested domain.
+
+| Capability | Installed reachability | Driver consumer and next integration evidence |
+|---|---|---|
+| Finite closure and replay of a discovered violation, including supported constraints | Auto on ordinary fixed instances, also explicit finite | G2 finite strategy. Retain the exact packet, invariant occurrences, mandatory checks, closure or first failure and verifier metrics. Exercise G3 blind cases. |
+| Replay of a supplied trace | Auto with a witness, also explicit replay | Replay verifier. Validate the instance or family member, every edge, clean prefix and diagnosis. Reject corrupted traces. |
+| Fixed induction with a declared strengthening | Auto with a nonempty `inductive` declaration, also explicit | M6 induction strategy. Check the original goals under the proposed strengthening and exercise independent G3 inputs. |
+| Fixed induction using existing invariants alone | Explicit only | G2 induction measurement. Compare all finite-cap stops with the same requests, no new hints. Require separate review of any selection and budget change. |
+| Safety for every admissible positive size | Auto on a supported family request, also explicit parametric | #517 family strategy. Prove the domain and anchor and generalize to independent G3 inputs. A single instance never establishes a family. |
+| Chunked kernel checks for larger closures | Experimental research only | #553 finite verifier. Connect generated chunks to the same request and receipt, check cross-chunk coverage, measure cost under the guard and reject corrupted boundaries. |
+| Parametric liveness | Experimental research only | Future family verifier. Establish fairness and progress with failing controls before reporting any liveness claim. |
+
 ### Review and compatibility register
 
 The [manifest](review/items.toml) and [reading packet](review/headline-claims.md)
