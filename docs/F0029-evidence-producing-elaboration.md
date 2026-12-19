@@ -275,6 +275,15 @@ Require independent review and a measured remaining migration estimate.
 All M5 obligations remain, including the full SI-05 theorem and human
 review of changes to signed claims.
 
+**G4 shared checker checkpoint.** The [instance agreement experiment](research/f0029-instance-agreement.md)
+specializes the same production declaration, resolution and body proofs
+to one selected graph. It pairs successful `Check.checkModelInfo` and
+production reader results with finite closure, failure replay or fixed
+induction on that exact graph. This is a separate research check on a
+small fragment. The installed receipt still covers the experimental
+semantics. The next shared work concerns translation and execution
+agreement, larger body forms and user strengthening.
+
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.
 Anonymous range binders accept signed literal endpoints. Fixed induction

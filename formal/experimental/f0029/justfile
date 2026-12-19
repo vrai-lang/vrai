@@ -1392,3 +1392,61 @@ experimental-record-check delivery out:
     just experimental-record-export "$out/tools/surface_ast_dump"
     just experimental-record-observe "$out/tools/spock"
     just experimental-record-test "$out/driver"
+
+# G4 research gate. Keep the production proof dependencies separate from
+# the installed verifier. Use a clean detached every-n-2pc checkout.
+experimental-instance-agreement installation family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 59405c49593d8d820f047655367b410ea31d5206
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_cases.py {{quote(installation)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    base="$out/base"
+    cp -R "$tools/modules" "$base"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 \
+        -o "$base/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    (
+        cd "$family/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyControls; do
+            python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$base/$leaf.olean" "$leaf.lean"
+        done
+        just experimental-family-passes "$runner" "$base" "$tools/surface_ast_dump" "$out/shared"
+    )
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceBodies.olean" InstanceBodies.lean
+    for name in stable broken routine; do
+        dir="$out/$name"
+        cp Instance{Input,Segments,Agreement,Finite,Fixed}.lean "$dir/"
+        cp "$tools"/{FiniteVerify,InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        (
+            cd "$dir"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in InstanceInput InstanceSegments InstanceAgreement FiniteVerify InstanceFinite; do
+                build_leaf "$leaf"
+            done
+            mv claim.json finite-claim.json
+            if [[ "$name" != broken ]]; then
+                for leaf in InductionSelect InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceFixed; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
