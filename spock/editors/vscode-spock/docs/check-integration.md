@@ -34,11 +34,12 @@ temporary directory. It removes the directory after the run. See the
 4. Publish results together. Each checked entry owns its diagnostics collection,
    separate from other entries and the language server. Editing an entry or
    import clears dependent diagnostics and trace navigation. Saving reruns
-   affected checks. After cleanup, the extension compares every source file
-   with its verified bytes before publishing diagnostics or enabling navigation.
-   This includes closed imports, even without an open workspace folder.
-   Watcher events during this comparison queue another read of the affected
-   file. A superseded run cannot reinstall older findings.
+   affected checks. After cleanup, the extension watches each source path
+   and any symlink target, then compares every file with its verified bytes.
+   Watchers cover closed imports even without an open workspace folder.
+   A create, change or delete event cancels verification or clears the
+   published result. Replacing or clearing the result releases its watchers.
+   A superseded run cannot reinstall older findings.
 
 ## Reading results
 
@@ -50,7 +51,10 @@ clean engine result. This does not certify a model.
 
 **Show Counterexample States**, **Next** and **Previous** display recorded
 actions, arguments, values and changed fields. Only the failing state links to
-the verified declaration. The trace supplies no source location for actions.
+the verified declaration. Before following the link, the extension compares
+the target's SHA-256 with the verified snapshot and checks the reopened
+document text. A mismatch clears the result even if a filesystem notification
+has yet to arrive. The trace supplies no source location for actions.
 
 ## Acceptance
 
@@ -59,6 +63,7 @@ isolated Extension Hosts with and without a workspace folder. Set `SPOCK` to the
 absolute path of a diagnostics-enabled executable and `CODE` to the VS Code
 executable if needed. The host checks an imported invariant beside a local
 namesake, rejects stale markers and navigation after a repair during cleanup,
-follows a current trace, repairs the import and breaks it again. The
-language server and an independent diagnostic on the import retain their
+follows a current trace, repairs the import and breaks it again. The standalone
+test also repairs a closed import after publication and changes a linked
+target immediately before navigation. The language server and an independent diagnostic on the import retain their
 own findings. The manual `tree-sitter` workflow builds the publisher and runs this test under Xvfb.

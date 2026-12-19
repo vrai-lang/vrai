@@ -1,10 +1,12 @@
 // `Spock: Check model`: runs the checker on the saved file and shows each failure at its
 // declaration. Experimental (spock.experimental.check). The language server is not involved.
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import * as vscode from 'vscode';
 import { CHECK_MODEL_SETTING, CHECK_SETTING, matchesDocument, runCheck, type Finding, type ModelResult, type Range, type TraceStep } from './check';
 import { declarationAt, describeAction, renderStep, selectWalk, Session, type Shown, Walk } from './counterexample';
 import { resolveServer, SERVER_PATH_SETTING } from './server';
+import { sha256 } from './wire';
 
 export const CHECK_COMMAND = 'spock.checkModel';
 export const SHOW_COMMAND = 'spock.showCounterexample';
@@ -16,7 +18,8 @@ interface Tracked {
   document: vscode.TextDocument;
   collection: vscode.DiagnosticCollection;
   sources: ReadonlyMap<string, Buffer>;
-  pending: { controller: AbortController; recheck: Set<string> } | undefined;
+  active: AbortController | undefined;
+  watchers: vscode.FileSystemWatcher[];
 }
 
 function enabled(): boolean {
@@ -69,9 +72,43 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
   const tracked = new Map<string, Tracked>();
   const session = new Session();
 
+  // A checked entry owns its watchers, diagnostics and walk for the same lifetime.
+  const invalidate = (entry: Tracked): void => {
+    entry.active?.abort();
+    entry.active = undefined;
+    for (const watcher of entry.watchers) watcher.dispose();
+    entry.watchers.length = 0;
+    entry.collection.clear();
+    session.invalidate(entry.document.uri.toString());
+  };
+
+  const watchSources = async (entry: Tracked, controller: AbortController): Promise<void> => {
+    const changed = () => {
+      if (entry.active === controller) invalidate(entry);
+    };
+    // A symlink can be replaced, or its target edited without touching the link.
+    const paths = new Set(entry.sources.keys());
+    for (const file of entry.sources.keys()) {
+      paths.add(await realpath(file));
+      if (controller.signal.aborted) return;
+    }
+    for (const file of paths) {
+      // Non-recursive relative patterns also cover standalone and excluded files.
+      const name = basename(file).replace(/[?*{}[\]]/g, '[$&]');
+      const pattern = new vscode.RelativePattern(vscode.Uri.file(dirname(file)), name);
+      const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+      entry.watchers.push(watcher);
+      watcher.onDidChange(changed);
+      watcher.onDidCreate(changed);
+      watcher.onDidDelete(changed);
+    }
+  };
+
   /** Reveals a step if the document, the run and the walk are still the ones the user chose from. */
   const present = async (document: vscode.TextDocument, lease: Shown, walk: Walk, move: (walk: Walk) => TraceStep | undefined): Promise<void> => {
-    if (!session.valid(document.uri.toString(), lease, document.version)) {
+    const key = document.uri.toString();
+    const current = () => session.valid(key, lease, document.version);
+    if (!current()) {
       vscode.window.setStatusBarMessage('Spock: the counterexample is out of date, run Check model again', 5000);
       return;
     }
@@ -80,19 +117,35 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
       void vscode.window.showInformationMessage(`Spock: ${walk.model} has no recorded states.`);
       return;
     }
-    channel.appendLine(`${walk.model}: ${renderStep(step, walk.steps.length)}`);
-    channel.show(true);
-    vscode.window.setStatusBarMessage(`Spock ${walk.model}: state ${step.index}/${walk.steps.length - 1} ${describeAction(step)}`, 8000);
     const link = declarationAt(step);
     if (link !== undefined) {
-      const target = await vscode.workspace.openTextDocument(vscode.Uri.file(link.file));
-      if (!session.valid(document.uri.toString(), lease, document.version) || target.isDirty) return;
+      const entry = tracked.get(key);
+      if (!entry) return;
+      const checked = entry.sources.get(link.file);
+      // Watcher delivery can lag a command. Compare against the exact bytes
+      // verified by the receipt before opening the target or moving the cursor.
+      const bytes = await readFile(link.file).catch(() => undefined);
+      if (!current()) return;
+      if (!checked || !bytes || sha256(bytes) !== sha256(checked)) {
+        invalidate(entry);
+        vscode.window.setStatusBarMessage('Spock: the declaration changed, run Check model again', 5000);
+        return;
+      }
+      const target = await vscode.workspace.openTextDocument(vscode.Uri.file(link.file)).then(doc => doc, () => undefined);
+      if (!current()) return;
+      if (!target || target.isDirty || !matchesDocument(checked, target.getText())) {
+        invalidate(entry);
+        return;
+      }
       const editor = await vscode.window.showTextDocument(target, { preview: false });
-      if (!session.valid(document.uri.toString(), lease, document.version) || target.isDirty) return;
+      if (!current() || target.isDirty) return;
       const range = toRange(link.range);
       editor.selection = new vscode.Selection(range.start, range.end);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
+    channel.appendLine(`${walk.model}: ${renderStep(step, walk.steps.length)}`);
+    channel.show(true);
+    vscode.window.setStatusBarMessage(`Spock ${walk.model}: state ${step.index}/${walk.steps.length - 1} ${describeAction(step)}`, 8000);
   };
 
   const walkFor = async (document: vscode.TextDocument): Promise<{ lease: Shown; walk: Walk } | undefined> => {
@@ -114,15 +167,6 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     if (chosen !== undefined) await present(document, chosen.lease, chosen.walk, move);
   };
 
-  // Own a collection per checked entry. Shared imports can carry results from
-  // several entries, independently of one another and of the language server.
-  const invalidate = (entry: Tracked): void => {
-    entry.pending?.controller.abort();
-    entry.pending = undefined;
-    entry.collection.clear();
-    session.invalidate(entry.document.uri.toString());
-  };
-
   const affected = (uri: vscode.Uri): Tracked[] =>
     [...tracked.values()].filter(t => t.document.uri.toString() === uri.toString() || t.sources.has(uri.fsPath));
 
@@ -131,20 +175,19 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     if (document.uri.scheme !== 'file' || document.isDirty || document.isClosed) return;
     let entry = tracked.get(key);
     if (!entry) {
-      entry = { document, collection: vscode.languages.createDiagnosticCollection(), sources: new Map(), pending: undefined };
+      entry = { document, collection: vscode.languages.createDiagnosticCollection(), sources: new Map(), active: undefined, watchers: [] };
       tracked.set(key, entry);
     }
     invalidate(entry);
     const controller = new AbortController();
-    const recheck = new Set<string>();
-    entry.pending = { controller, recheck };
+    entry.active = controller;
     const version = document.version;
     const configuration = vscode.workspace.getConfiguration();
     const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? process.cwd();
     const server = await resolveServer(configuration.get<unknown>(SERVER_PATH_SETTING), process.env, folder);
     if (controller.signal.aborted) return;
     if (server.kind !== 'ready') {
-      entry.pending = undefined;
+      entry.active = undefined;
       void vscode.window.showErrorMessage(server.message);
       return;
     }
@@ -157,17 +200,21 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
       signal: controller.signal,
       isCurrent: () => !document.isDirty && document.version === version,
     });
-    if (controller.signal.aborted || tracked.get(key)?.pending?.controller !== controller) return;
+    if (controller.signal.aborted || tracked.get(key)?.active !== controller) return;
     if (result.kind === 'done') {
       entry.sources = result.sources;
-      // The workspace watcher misses standalone files and excluded imports.
-      // After cleanup compare the entire graph with the verified snapshot.
-      for (const file of result.sources.keys()) recheck.add(file);
-      for (const file of recheck) {
-        // A watcher event during the read must be able to queue this file again.
-        recheck.delete(file);
-        const checked = result.sources.get(file);
-        if (!checked) continue;
+      // Subscribe before rereading any source. An event during verification
+      // cancels this run, including for files already reread.
+      try {
+        await watchSources(entry, controller);
+        if (controller.signal.aborted) return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        invalidate(entry);
+        void vscode.window.showErrorMessage(`Spock: could not watch checked sources: ${String(error)}`);
+        return;
+      }
+      for (const [file, checked] of result.sources) {
         const bytes = await readFile(file).catch(() => undefined);
         if (controller.signal.aborted) return;
         if (!bytes?.equals(checked)) {
@@ -176,8 +223,9 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
           return;
         }
       }
+    } else {
+      entry.active = undefined;
     }
-    entry.pending = undefined;
     switch (result.kind) {
       case 'stale':
         channel.appendLine(`check: stale result discarded: ${result.reason}`);
@@ -195,6 +243,7 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
           const bytes = entry.sources.get(doc.uri.fsPath);
           return bytes && (doc.isDirty || !matchesDocument(bytes, doc.getText()));
         })) {
+          invalidate(entry);
           vscode.window.setStatusBarMessage('Spock: save changed sources before checking', 5000);
           return;
         }
@@ -221,31 +270,7 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     }
   };
 
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*.spock');
-  const changedOnDisk = async (uri: vscode.Uri): Promise<void> => {
-    // Record the event for every running check before awaiting any reads.
-    // Its new imports may not be in the previously published graph.
-    const snapshots = new Map<Tracked, Buffer>();
-    for (const entry of tracked.values()) {
-      if (entry.pending) {
-        entry.pending.recheck.add(uri.fsPath);
-      } else {
-        const checked = entry.sources.get(uri.fsPath);
-        if (checked) snapshots.set(entry, checked);
-      }
-    }
-    if (!snapshots.size) return;
-    // A late save notification must not invalidate a newer check of the same bytes.
-    const bytes = await readFile(uri.fsPath).catch(() => undefined);
-    for (const [entry, checked] of snapshots) {
-      if (!entry.pending && entry.sources.get(uri.fsPath) === checked && !bytes?.equals(checked)) invalidate(entry);
-    }
-  };
-
   context.subscriptions.push(
-    watcher.onDidChange(changedOnDisk),
-    watcher.onDidDelete(changedOnDisk),
-    watcher.onDidCreate(changedOnDisk),
     new vscode.Disposable(() => {
       for (const entry of tracked.values()) {
         invalidate(entry);
@@ -253,7 +278,6 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
       }
       tracked.clear();
     }),
-    watcher,
     vscode.commands.registerCommand(CHECK_COMMAND, async () => {
       const document = vscode.window.activeTextEditor?.document;
       if (!enabled()) {
