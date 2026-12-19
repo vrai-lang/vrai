@@ -4310,8 +4310,9 @@ safety pilot only.
 The [record family experiment](research/f0029-record-families.md)
 targets the installed experimental driver with the corpus two-phase
 commit protocol, ordinary safety predicates and deadlock checking.
-Its proof templates and seeded controls await guarded kernel verification.
-The 288-state observation at three managers gives no universal verdict.
+The stock kernel checked all four predicates and progress for every
+positive manager count. Removing the all-prepared guard left the vote
+and message obligation open. Installed driver acceptance is pending.
 
 ### Historical findings and review
 

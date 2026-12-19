@@ -1,10 +1,11 @@
 # F0029 experimental record families (#574)
 
-**Status at 51a0d29a6.** Candidate only. Neither the new Lean modules
-nor an installed family verdict have been checked. The first guarded
-build failed opening the lane lock before Lean started. The independent
-single-crate rebuild also failed opening the Cargo lock. No axiom audit,
-proposal, verification receipt or family counterexample was obtained.
+**Kernel checked at eda643821.** The stock Lean kernel checked
+`everySize` for every positive manager count, including all four
+requested predicates and deadlock freedom. The premature-commit control
+left preservation open. The checks used the driver templates directly
+with the cached exporter. Installed selection, the second proof pass
+and receipt issuance still need a host run.
 
 ## Input and claim
 
@@ -32,7 +33,7 @@ The mutant deletes the all-prepared conjunct from the coordinator's
 commit guard. A commit from the start state already breaks the second
 request. An open preservation goal alone says nothing about reachability.
 
-## Reuse and proposed theorems
+## Reuse and checked theorems
 
 The original positive family construction still substitutes only the
 selected atom labels, proves distinctness, freshness, cardinality and
@@ -40,7 +41,7 @@ plan equality, transports evidence, and recovers the anchor graph.
 The AST and trusted export boundary stay as in the M7 pilot. The
 [map](../../formal/experimental/f0029/ParametricMap.lean) and
 [reflection](../../formal/experimental/f0029/ParametricLogic.lean)
-modules are unchanged. In particular, the candidate uses the original
+modules are unchanged. In particular, the proof uses the original
 initial table, lookup, sorted write, universal quantification, Boolean
 reflection and actor choice lemmas. It reuses fixed induction's symbolic
 column expressions for products, sum constructors and set operations.
@@ -71,8 +72,8 @@ requires no extra facts about messages or decisions.
 The [generator](../../formal/experimental/f0029/RecordGenerator.lean)
 targets the experimental family route with deadlock checking enabled.
 It proposes the observation, start and successor equations for kernel
-comparison at symbolic N. The expected obligations include seven
-preservation theorems, one per guarded return. Every actor must be safe.
+comparison at symbolic N. The kernel checked seven preservation
+theorems, one per guarded return. Every actor must be safe.
 For progress the generator tries actor zero, available by positivity.
 An initial coordinator can abort, and after a decision that actor can
 receive the corresponding message. A protocol requiring a different
@@ -114,6 +115,30 @@ three mandatory checks.
 | `experimental-record-observe` with cached debug `spock` | Exit 0, underlying exits 0, 1, 0, 1 in fixture order |
 | `experimental-record-tools` with delivery-v2 and fresh scratch | Exit 1 at `vrai-fleet-cargo.lock` before Cargo started |
 | `experimental-record-check` with delivery-v2 and fresh scratch | Exit 1 at `.lean-slot-0` before the first shared module. Zero installed cases executed |
+
+Calling `lane_lean.py` directly resolved the Lean lock failure. Using
+stock Lean 4.37.0, one thread and a 16384 MiB limit, all 152 shared
+modules from `experimental-induction-modules` and
+`experimental-driver-modules` compiled. The per-request checks used
+fresh directories separate from those modules. All five family probes
+returned `candidate`. Each selection, input and base phase passed.
+
+| Input | Direct stock kernel result |
+| --- | --- |
+| Two-phase commit | Seven preservation obligations and progress closed. The singleton and original anchor audits passed. `DriverUniversal` reported RM, stem r, anchor 3, four ordered predicates, no assumptions, no auxiliary hints and deadlock checking enabled. |
+| Premature commit | The first return left the goal that every key is in the recorded vote set and its Prepared message is in the message set. |
+| Publish | One preservation obligation and progress closed. The universal phase reported Worker, stem w and anchor 2. |
+| Stalled publish | Preservation closed. Progress left the goal that the selected worker is Waiting. |
+| Original tcommit | Universal phase passed with anchor 3, consistency only and deadlock checking disabled. A separate `DriverReplay` check verified the original pilot mutant's five-state violation at size 2. |
+
+Both failed step phases exited 1 with unsolved goals and no guard stop.
+The audits rejected the incomplete proofs and neither produced a step
+module or claim. For all three successful families, `everySize` and
+`certified` reported only `propext`, `Classical.choice` and `Quot.sound`.
+The replay theorem reported the same axioms. These checks produced no
+installed receipts. With the shared modules available, the remaining
+host recipes are `experimental-record-tools`, `experimental-driver-install`
+and `experimental-record-test`.
 
 The observed debug binaries had the following SHA-256 digests. Their
 build provenance was not independently verified.
