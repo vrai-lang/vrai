@@ -244,8 +244,15 @@ dependencies. The 54 new case checks reported only `propext`,
 declarations with no prior proof edits and no model-specific Lean.
 Use `experimental-instance-types` with the same five arguments as
 `experimental-instance-readers` and a new output path. It rebuilds
-the reader gate and the every-N dependencies. The host gate passed
-at `173035cc6` with only the standard axioms.
+the reader gate and the every-N dependencies. The host reran this gate
+in a clean detached checkout of `173035cc6`. It exited 0 with 136
+reports containing only the standard axioms.
+
+For host acceptance, use a clean detached checkout of the pushed
+revision and a fresh output directory for each run. Keep the family
+checkout pinned and clean. The gate builds the shared modules in its
+own output directory so edits in an active worktree cannot change the
+sources used partway through a run.
 
 Attempts to apply the older single-carrier table proof directly to
 AsynchInterface and Channel stopped at the declaration plan. The
@@ -305,6 +312,14 @@ reported only `propext`, `Classical.choice` and `Quot.sound`. All nine
 scope and order controls passed their axiom audits. The prior four
 inventory mutations were rejected, and the type, alias and callable
 table checks passed again. The combined host gate remains pending.
+
+As an isolation check, a clean detached build of the 33 affected
+driver modules at `80c9b5d78` matched the installed modules byte for
+byte. The sealed `tfw6qz` source reproduced the same candidate and
+four-state kernel replay. A separate detached check at `00f3e9606`
+reproduced the shared declaration and constant modules and all five
+current EWD840 case modules byte for byte, including both controls.
+These checks used fresh output directories and cached dependencies.
 
 Use `experimental-instance-constants` with the same five arguments as
 `experimental-instance-types` and a fresh output directory. It rebuilds
