@@ -42,28 +42,18 @@ theorem innerTranslation (r : Recorded (innerCx s) (declared xs) (annotations xs
       Family.Decl.Term (innerCx s) (d+3) (.mk (.field (.mk .selfValue p) x) q) v := by
     refine field_term r ty (declFields xs) (visibleState xs) (startLayout r) idx ?_ project
     exact (self_term (Φ := .empty) (p := p) (d := d) r rfl goalSelf).expect rfl
-  have bits {p} (ok : (match (annotations xs).ty (slot p) >>= Front.lay (populatedTypes xs) Front.layDepth with
-      | some (.bv ..) => false | _ => true) = true) : bvAt (innerCx s) p = none := by
-    apply no_bits r
-    have eq : (declared xs).types = (populatedTypes xs).types ∧
-        (declared xs).opaqueTys = (populatedTypes xs).opaqueTys := by
-      unfold declared
-      rw [Methods.frame]
-      exact ⟨rfl,rfl⟩
-    rw [funext (layout_eq eq.1 eq.2 Front.layDepth).1]
-    exact ok
   unfold innerTm
   dsimp only
   refine or_term r ?_ ?_ ?_
-  · exact Binary.mk (bits (by kernel_rfl)) (bits (by kernel_rfl))
+  · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
   · refine equal_term r ?_ rfl ?_ ?_
-    · exact Binary.mk (bits (by kernel_rfl)) (bits (by kernel_rfl))
+    · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
     · refine index_term r ?_ ?_
       · exact field (i := 0) (by kernel_rfl) (by kernel_rfl) rfl
       · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
     · exact tag_term (i := 0) r (by kernel_rfl) (declTags _) (by kernel_rfl) rfl
   · refine member_term r ?_ ?_ ?_
-    · exact Binary.mk (bits (by kernel_rfl)) (bits (by kernel_rfl))
+    · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
     · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
     · exact field (i := 1) (by kernel_rfl) (by kernel_rfl) rfl
 

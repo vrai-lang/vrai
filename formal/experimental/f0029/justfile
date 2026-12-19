@@ -1291,15 +1291,17 @@ experimental-family-passes runner modules dump out:
         if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
-                FamilyCommitGuards FamilyCommitStep FamilyCommitGoal FamilyCommitObservations)
+                FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)
+            cp FamilyCommitStep.lean "$dir/FamilyTail.lean"
             cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
             cp Parametric{Base,Step}.lean "$dir/"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish ]]; then
-            current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated
+            current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTail FamilyTranslated
                 FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
                 FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
+            cp FamilyPublishStep.lean "$dir/FamilyTail.lean"
             cp FamilyNoTypeCheck.lean "$dir/FamilyInstance.lean"
             cp RecordBase.lean "$dir/ParametricBase.lean"
             cp RecordStep.lean "$dir/ParametricStep.lean"
@@ -1315,7 +1317,7 @@ experimental-family-passes runner modules dump out:
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
-                FamilyInstance|ParametricBase|ParametricStep) ;;
+                FamilyTail|FamilyInstance|ParametricBase|ParametricStep) ;;
                 *) cp "$leaf.lean" "$dir/" ;;
             esac
         done
