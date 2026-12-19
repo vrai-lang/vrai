@@ -1266,7 +1266,7 @@ experimental-family-passes runner modules dump out:
         FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer \
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
-        FamilyOutcomes FamilyRedirect; do
+        FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1280,7 +1280,8 @@ experimental-family-passes runner modules dump out:
         if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm); fi
         if [[ $name = publish ]]; then
             current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTranslated
-                FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall)
+                FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
+                FamilyInitialTr FamilyInitialOutcome)
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
