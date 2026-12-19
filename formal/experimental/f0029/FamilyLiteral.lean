@@ -16,7 +16,8 @@ def mapInit {ns s k env d te name labels id t} {x b : Ident} {p sp v bp pat z ou
     (body : Eval s k ([(x.text,.def_ id,.none)] :: env) (d+4) v (some t) t) :
     Raw s k env (d+5) (.mk (.mapOf (localExpr x p sp) v [varBinder b bp pat te z]) outer)
       (some (.map (.def_ id) t)) (.map (.def_ id) t) :=
-  body.pre (fun l => l.pattern pat (.def_ id)) (fun _ => rfl) (fun _ => rfl) <| by
+  body.pre (fun l => l.pattern pat (.def_ id)) (fun a => a.bind pat (.def_ id))
+    (fun l => notes_bind l _ _) (fun _ => rfl) (fun _ => rfl) <| by
     intro l u hit
     unfold Returns at *
     have scope : Scope ns (atEnv s ([] :: env) l) :=
@@ -192,10 +193,12 @@ def receiver {s k env d id sp w} (r : Root s) (has : s.body.hasSelf = true)
     Eval s k env (d+3) (.mk .selfValue sp) w (.def_ id) where
   sites := [slot sp]
   calls := []
+  summary := some (fun a => a.save sp (.def_ id))
   run := by
     intro l _ fresh
     rw [← ty] at expected ⊢
-    refine ⟨saves s l sp _,self_read r sp d has (fresh _ (.head _)) expected,?_,fun _ => by simp [saves]⟩
+    refine ⟨saves s l sp _,self_read r sp d has (fresh _ (.head _)) expected,
+      notes_save _ _ _ _,?_,fun _ => by simp [saves]⟩
     intro z hz
     simp only [List.mem_singleton] at hz
     simp [saves,Std.HashMap.getElem?_insert,Ne.symm hz]

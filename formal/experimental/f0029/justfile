@@ -1262,18 +1262,21 @@ experimental-family-passes runner modules dump out:
     done
     for leaf in FamilyFields FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
         FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion FamilyFinish FamilyBodyEntry \
-        FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilySteps FamilyChoices FamilySegments \
+        FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes FamilySteps FamilyChoices FamilySegments \
         FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer \
-        FamilyBehavior; do
+        FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
-    templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked FamilyRoute)
+    templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked
+        FamilyRoute FamilyAnnotations)
     for name in tcommit prepared publish; do
         dir="$out/$name"
+        current=("${templates[@]}")
+        if [[ $name != prepared ]]; then current+=(FamilyArm); fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
-        for leaf in "${templates[@]}"; do cp "$leaf.lean" "$dir/"; done
-        for leaf in InductionSelect "${templates[@]}"; do
+        for leaf in "${current[@]}"; do cp "$leaf.lean" "$dir/"; done
+        for leaf in InductionSelect "${current[@]}"; do
             (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
         done

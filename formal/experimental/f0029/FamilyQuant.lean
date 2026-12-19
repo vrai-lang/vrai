@@ -28,12 +28,13 @@ def predicate {s k env d b}
     rw [StateT.run_bind,hit]; rfl
 
 def quantify {s k env d b bs p w} (scope : List (String × Ty × Check.Opaque)) (g : Log → Log)
+    (before : Notes → Notes) (recorded : ∀ l, notes (g l) = before (notes l))
     (ty : ∀ l, (g l).types = l.types) (refs : ∀ l, (g l).refs = l.refs)
     (bound : ∀ l, ∃ ts, (bindersAt d bs false).run (atEnv s ([]::env) l) =
       .ok ((ts,[]),atEnv s (scope :: env) (g l)))
     (proof : Evidence k (Returns s (scope :: env) (blockAt d b (some .bool)) {ty := .bool})) :
     Raw s k env d (.mk (.quant .all bs b) p) w .bool :=
-  proof.pre g ty refs fun l _ hit => by
+  proof.pre g before recorded ty refs fun l _ hit => by
     obtain ⟨_,run⟩ := bound l
     unfold Returns at *
     rw [exprBodyAt.eq_def]
@@ -49,7 +50,8 @@ def allOne {ns s k env d te name labels id q sp z b p w} {x : Ident}
     (proof : Evidence k (Returns s ([(x.text,.def_ id,.none)] :: env)
       (blockAt (d+5) b (some .bool)) {ty := .bool})) :
     Raw s k env (d+5) (.mk (.quant .all [varBinder x q sp te z] b) p) w .bool :=
-  quantify _ (fun l => l.pattern sp (.def_ id)) (fun _ => rfl) (fun _ => rfl)
+  quantify _ (fun l => l.pattern sp (.def_ id)) (fun a => a.bind sp (.def_ id))
+    (fun l => notes_bind l _ _) (fun _ => rfl) (fun _ => rfl)
     (fun l => ⟨_,bind_one a r d ty atoms x q sp z l env⟩) proof
 
 def allTwo {ns s k env d te tf name labels id q sp z q' sp' z' b p w} {x y : Ident}
@@ -60,6 +62,7 @@ def allTwo {ns s k env d te tf name labels id q sp z q' sp' z' b p w} {x y : Ide
       (blockAt (d+5) b (some .bool)) {ty := .bool})) :
     Raw s k env (d+5) (.mk (.quant .all [varBinder x q sp te z,varBinder y q' sp' tf z'] b) p) w .bool := by
   refine quantify _ (fun l => (l.pattern sp (.def_ id)).pattern sp' (.def_ id))
+    (fun a => (a.bind sp (.def_ id)).bind sp' (.def_ id)) (by intro l; simp only [notes_bind])
     (fun _ => rfl) (fun _ => rfl) ?_ proof
   intro l
   refine ⟨[.def_ id,.def_ id],?_⟩

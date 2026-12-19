@@ -1,10 +1,8 @@
-import FamilyInvoke
+import FamilyNotes
 
 namespace F0029.Family.Decl
 open _root_.Surface _root_.Surface.Check
 open Pipeline.Surface.Tr.Fragment (Header headerKey)
-
-abbrev Site := Nat × Nat × Nat
 
 def Free (l : Log) (xs : List Site) := ∀ x ∈ xs, l.types.get? x = none
 
@@ -15,8 +13,10 @@ structure Delta (l u : Log) (xs : List Site) (caller : String) (cs : List String
 structure Derivation (s : St) (caller : String) (env : Env) (cmd : Check.M Unit) where
   sites : List Site
   calls : List String
+  summary : Summary := none
   run : ∀ l, sites.Nodup → Free l sites → ∃ u,
-    cmd.run (atEnv s env l) = .ok ((),atEnv s env u) ∧ Delta l u sites caller calls
+    cmd.run (atEnv s env l) = .ok ((),atEnv s env u) ∧
+      WithNotes summary l u (Delta l u sites caller calls)
 
 abbrev Step (s : St) (caller : String) (env : Env) (id d : Nat) (e : Expr) :=
   Derivation s caller env (stepAt d e (.def_ id))
@@ -44,12 +44,14 @@ def call0 {s id owner caller} {env : Env} (a : Active s owner caller id)
     Step s caller env id (d+5) (send p m [] sp) where
   sites := [slot p]
   calls := [methodName owner m]
+  summary := some fun a => (a.save p (.def_ id)).use m.span (.fn (methodName owner m))
   run := by
     intro l _ free
     let r := saves s l p (.def_ id)
     refine ⟨(r.ensure id).sent caller owner m, invoke a p m sp (d+2)
-      (receive a env l p d (free _ (.head _))) hit (vs := []) ?_, ?_,?_⟩
+      (receive a env l p d (free _ (.head _))) hit (vs := []) ?_,?_,?_,?_⟩
     · rw [callArgsAt]; rfl
+    · simp only [r,notes_sent,notes_ensure,notes_save]
     · intro x hx
       change (r.ensure id).types.get? x = _
       rw [Log.ensures.1]
@@ -64,6 +66,8 @@ def call1 {s id owner caller} {env : Env} (a : Active s owner caller id)
     Step s caller env id (d+7) (send p m [.mk none (localExpr x q r)] sp) where
   sites := [slot p,slot r]
   calls := [methodName owner m]
+  summary := some fun a =>
+    (((a.save p (.def_ id)).use q (.local_ x.text)).save r t).use m.span (.fn (methodName owner m))
   run := by
     intro l nd free
     let first := saves s l p (.def_ id)
@@ -76,7 +80,7 @@ def call1 {s id owner caller} {env : Env} (a : Active s owner caller id)
       have h := free (slot r) (by simp)
       simpa [first,saves,Std.HashMap.getElem?_insert,nd.1] using h
     refine ⟨last.sent caller owner m,invoke a p m sp (d+4)
-      (receive a env l p (d+2) (free _ (.head _))) hit (vs := [{ty := t}]) ?_,?_,?_⟩
+      (receive a env l p (d+2) (free _ (.head _))) hit (vs := [{ty := t}]) ?_,?_,?_,?_⟩
     · have arg := local_read (env := env) a.toRoot x q r d bound fresh (.inr rfl)
       unfold Save at arg
       rw [callArgsAt]
@@ -90,6 +94,7 @@ def call1 {s id owner caller} {env : Env} (a : Active s owner caller id)
       dsimp only
       rw [arg]
       rfl
+    · simp only [last,mid,first,notes_sent,notes_save,notes_use,notes_ensure]
     · intro y hy
       simp only [List.mem_cons,not_or,List.not_mem_nil] at hy
       change (mid.types.insert (slot r) t).get? y = _

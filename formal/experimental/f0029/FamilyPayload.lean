@@ -22,9 +22,10 @@ def shorthand {s k d t} {env : Env} {x : Ident} (r : Root s)
     Evidence k (Returns s env (argument (d+1) x none t) {ty := t}) where
   sites := []
   calls := []
+  summary := some (fun a => a.use x.span (.local_ x.text))
   run := by
     intro l _ _
-    refine ⟨uses l x.span (.local_ x.text),?_,fun _ _ => rfl,fun _ => by simp [uses]⟩
+    refine ⟨uses l x.span (.local_ x.text),?_,notes_use l _ _,fun _ _ => rfl,fun _ => by simp [uses]⟩
     have hit : (Check.lookup x.text).run (atEnv s env l) =
         .ok (some (t,Check.Opaque.none),atEnv s env l) := by
       unfold Check.lookup

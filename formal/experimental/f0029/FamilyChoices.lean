@@ -13,9 +13,10 @@ def arms (d id : Nat) (es : List Expr) : Check.M Unit := do
 def emptyArms {s caller env d id} : Derivation s caller env (arms d id []) where
   sites := []
   calls := []
+  summary := some (fun a => a)
   run := by
     intro l _ _
-    exact ⟨l,rfl,fun _ _ => rfl,fun _ => by simp⟩
+    exact ⟨l,rfl,rfl,fun _ _ => rfl,fun _ => by simp⟩
 
 def addArm {s caller env d id e es}
     (front : Derivation s caller env (stepBranchAt d e (.def_ id)))
@@ -23,16 +24,19 @@ def addArm {s caller env d id e es}
     Derivation s caller env (arms d id (e :: es)) where
   sites := front.sites ++ rest.sites
   calls := front.calls ++ rest.calls
+  summary := sequence front.summary rest.summary
   run := by
     intro l nd free
     obtain ⟨nd₁,nd₂,sep⟩ := List.nodup_append.mp nd
     obtain ⟨m,first,w⟩ := front.run l nd₁ (fun x hx => free x (List.mem_append_left _ hx))
+    obtain ⟨fw,w⟩ := withNotes.mp w
     have next : Free m rest.sites := by
       intro x hx
       rw [w.types x (fun h => sep x h x hx rfl)]
       exact free x (List.mem_append_right _ hx)
     obtain ⟨u,tail,z⟩ := rest.run m nd₂ next
-    refine ⟨u,?_,?_,?_⟩
+    obtain ⟨rz,z⟩ := withNotes.mp z
+    refine ⟨u,?_,withNotes.mpr ⟨fw.thenDo rz,?_,?_⟩⟩
     · unfold arms at *
       rw [List.forIn_cons,StateT.run_bind,StateT.run_bind,StateT.run_bind,first]
       exact tail
@@ -80,6 +84,7 @@ def choices {s caller env d id es sp}
     Step s caller env id (d+2) (.mk (.any [] (.arms es)) sp) where
   sites := run.sites
   calls := run.calls
+  summary := run.summary
   run := by
     intro l nd fresh
     obtain ⟨u,hit,delta⟩ := run.run l nd fresh
@@ -99,6 +104,7 @@ def bodyStep {s caller env d id e sp}
     Derivation s caller env (stepBlockAt (d+1) (.mk [] e sp) (.def_ id)) where
   sites := run.sites
   calls := run.calls
+  summary := run.summary
   run := by
     intro l nd fresh
     obtain ⟨u,hit,delta⟩ := run.run l nd fresh
@@ -118,10 +124,12 @@ def chooseOne {ns s caller env d id te name labels aid} {x : Ident} {p sp z b ou
     Step s caller env id (d+6) (.mk (.any [varBinder x p sp te z] (.block b)) outer) where
   sites := run.sites
   calls := run.calls
+  summary := sequence (some (fun a => a.bind sp (.def_ aid))) run.summary
   run := by
     intro l nd fresh
     obtain ⟨u,hit,delta⟩ := run.run (l.pattern sp (.def_ aid)) nd fresh
-    refine ⟨u,?_,delta.types,delta.graph⟩
+    obtain ⟨recording,diff⟩ := withNotes.mp delta
+    refine ⟨u,?_,withNotes.mpr ⟨Tracks.thenDo (tracked (notes_bind l _ _)) recording,diff.types,diff.graph⟩⟩
     rw [stepAt]
     dsimp only [Expr.k]
     rw [scope_run,StateT.run_bind]
@@ -156,16 +164,24 @@ theorem Visits.append {ns id t xs ys l m u}
   | nil => exact b
   | cons run _ ih => exact .cons run (ih b)
 
-theorem action_visit {ns id t caller} {h : Header} (act : h.2.kind = FnKind.action)
+theorem action_recording {ns id t caller} {h : Header} (act : h.2.kind = FnKind.action)
     (proof : Derivation (enterBody ns id h t) caller (enterBody ns id h t).body.scopes
       (stepBlockAt checkDepth h.2.body (.def_ id)))
     (l : Log) (distinct : proof.sites.Nodup) (free : Free l proof.sites) :
-    ∃ u, Visits ns id t [h] l u ∧ Delta l u proof.sites caller proof.calls := by
+    ∃ u, Visits ns id t [h] l u ∧ WithNotes proof.summary l u (Delta l u proof.sites caller proof.calls) := by
   obtain ⟨u,body,marks⟩ := proof.run l distinct free
   refine ⟨u,.cons ?_ (.nil _),marks⟩
   unfold Pipeline.Surface.Tr.Fragment.checkBody
   rw [act]
   exact body
+
+theorem action_visit {ns id t caller} {h : Header} (act : h.2.kind = FnKind.action)
+    (proof : Derivation (enterBody ns id h t) caller (enterBody ns id h t).body.scopes
+      (stepBlockAt checkDepth h.2.body (.def_ id)))
+    (l : Log) (distinct : proof.sites.Nodup) (free : Free l proof.sites) :
+    ∃ u, Visits ns id t [h] l u ∧ Delta l u proof.sites caller proof.calls := by
+  obtain ⟨u,v,w⟩ := action_recording act proof l distinct free
+  exact ⟨u,v,(withNotes.mp w).2⟩
 
 theorem visit_one {ns id t h owner s hs l u}
     (a : Tables ns id hs s t) (b : Start owner ns id hs t) (mem : h ∈ hs)

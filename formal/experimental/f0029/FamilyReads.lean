@@ -15,9 +15,11 @@ def localValue {s k d t w p sp} {x : Ident} {env : Env} (r : Root s)
     Eval s k env (d+4) (localExpr x p sp) w t where
   sites := [slot sp]
   calls := []
+  summary := some (fun a => (a.use p (.local_ x.text)).save sp t)
   run := by
     intro l _ fresh
-    refine ⟨_,local_read r x p sp d bound (fresh _ (.head _)) want,?_,fun _ => by simp [saves,uses]⟩
+    refine ⟨_,local_read r x p sp d bound (fresh _ (.head _)) want,
+      by simp only [notes_save,notes_use],?_,fun _ => by simp [saves,uses]⟩
     intro z hz
     simp only [List.mem_singleton] at hz
     simp [saves,uses,Std.HashMap.getElem?_insert,Ne.symm hz]
@@ -163,13 +165,14 @@ def helper {s id owner caller} {env : Env} {p m sp d w}
     Raw s caller env (d+4) (send p m [] sp) w .bool where
   sites := [slot p]
   calls := [methodName owner m]
+  summary := some (fun a => (a.save p (.def_ id)).use m.span (.fn (methodName owner m)))
   run := by
     intro l _ free
     let u := saves s l p (.def_ id)
     let v := u.ensure id
     let mid := atEnv s env v
     let last := uses (v.edge caller (methodName owner m) false) m.span (.fn (methodName owner m))
-    refine ⟨last,?_,?_,?_⟩
+    refine ⟨last,?_,by simp only [last,v,u,notes_use,notes_edge,notes_ensure,notes_save],?_,?_⟩
     · have recv := receive a.toActive env l p d (free _ (.head _))
       unfold Save at recv
       have defKey : (defKey?At (d+3) (.def_ id)).run (atEnv s env u) =

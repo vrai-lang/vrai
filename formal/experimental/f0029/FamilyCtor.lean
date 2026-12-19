@@ -46,9 +46,10 @@ def resolvedTag {w s k id name cs i d p sp} {x : Ident} {env : Env} (r : Root s)
     Raw s k env (d+2) (localExpr x p sp) w (.def_ id) where
   sites := []
   calls := []
+  summary := some (fun a => a.use p (.ctor (.def_ id) i))
   run := by
     intro l _ _
-    refine ⟨uses l p (.ctor (.def_ id) i),?_,fun _ _ => rfl,fun _ => by simp [uses]⟩
+    refine ⟨uses l p (.ctor (.def_ id) i),?_,notes_use l _ _,fun _ _ => rfl,fun _ => by simp [uses]⟩
     have miss : (Check.lookup x.text).run (atEnv s env l) = .ok (none,atEnv s env l) := by
       unfold Check.lookup
       rw [StateT.run_bind,StateT.run_get,pure_bind]
