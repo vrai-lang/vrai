@@ -84,6 +84,12 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
+    for atom in (True, False):
+        locked = check(cli, coverage_cases.guarded_spread(out, atom=atom, lock=True), "meter", 0)
+        expect(len(locked["artifact"]["evidence"]["closure"]["states"]), 2)
+    overflow = check(cli, coverage_cases.guarded_spread(out, atom=True, lock=False), "meter", 1)
+    expect(overflow["evidence"]["conclusion"]["failure"], "stepFault")
+    expect(len(overflow["artifact"]["evidence"]["failure"]["trace"]), 2)
     check(cli, coverage_cases.ordered(out), "wire", 0)
     safe = check(cli, coverage_cases.naturals(out, 1, 0), "credits", 0)
     expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)

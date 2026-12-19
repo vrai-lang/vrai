@@ -8,7 +8,7 @@ def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Opti
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     let root ← match base with
       | none => do guard (completeRecord l id fields.length); some "self"
-      | some (.mk .selfValue _) => do guard (receiver && id.text == "Self"); some "self"
+      | some (.mk .selfValue _) => do guard (receiver && l.ownsRecord id); some "self"
       | some (.mk (.path ⟨[x],_⟩) _) => do
         guard (receiver && id.text == "Self" && l.stateLocals.contains x.text)
         some x.text
@@ -19,7 +19,7 @@ def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Opti
   | _ => none
 
 def localRecord (l : Layout) : Expr → Bool
-  | .mk (.struct ⟨[id],_⟩ [] _ _) _ => id.text == "Self" || id.text == l.owner
+  | .mk (.struct ⟨[id],_⟩ [] _ _) _ => l.ownsRecord id
   | .mk (.if_ _ (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
     localRecord l a && localRecord l b
   | _ => false

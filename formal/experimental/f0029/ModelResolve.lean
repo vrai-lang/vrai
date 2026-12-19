@@ -723,18 +723,21 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
       project name (.name base) l.fields
   return .give (← pack Term.join values)
 
-/-- `Self` names the enclosing implementation's owner. A receiver
-allows field reads but only a spread permits omitted fields. The
-assignment reader also checks membership and uniqueness. -/
+/-- Record returns and spreads must name the enclosing implementation. -/
+def Layout.ownsRecord (l : Layout) (id : Ident) : Bool :=
+  id.text == l.owner || id.text == "Self"
+
+/-- Only a spread permits omitted fields. The assignment reader also
+checks membership and uniqueness. -/
 def completeRecord (l : Layout) (id : Ident) (count : Nat) : Bool :=
-  (id.text == l.owner || id.text == "Self") && count == l.fields.length
+  l.ownsRecord id && count == l.fields.length
 
 def record (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option Step
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     match base, receiver with
     | none, _ => if l.outer.isNone then guard (completeRecord l id fields.length)
                   else guard (!receiver && id.text == l.owner)
-    | some (.mk .selfValue _), true => guard (id.text == "Self")
+    | some (.mk .selfValue _), true => guard (l.ownsRecord id)
     | _, _ => none
     match l.outer with
     | none => assignments l receiver locals fields
@@ -856,16 +859,23 @@ def actionResult (l : Layout) (hs : List Helper) (xs : List String) : Expr → O
   | .mk (.method (.mk .selfValue _) key args) _ => invoke l hs xs key.text args
   | e => construct l true xs e
 
+/-- Nest the source guards in order. A disabled guard skips all later
+tests, while a fault before a false test still faults the action. -/
 def guarded (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
-  | .mk [.require test _] tail _ => do
-    return .require (← expression l true xs none test) (← actionResult l hs xs tail)
-  | .mk [.require test _,.requireLet p e _] tail _ => do
-    return .require (← expression l true xs none test) (← requiredPattern l xs p e tail)
-  | .mk [.require test _,.let_ (.mk (.path ⟨[x],_⟩) _) none e _] tail _ => do
+  | .mk (.require test _ :: rest) tail _ => do
+    return .require (← expression l true xs none test) (← afterGuard tail rest)
+  | _ => none
+where
+  afterGuard (tail : Expr) : List Stmt → Option Step
+  | .require test _ :: rest => do
+    return .require (← expression l true xs none test) (← afterGuard tail rest)
+  | [] => actionResult l hs xs tail
+  | [.requireLet p e _] => requiredPattern l xs p e tail
+  | [.let_ (.mk (.path ⟨[x],_⟩) _) none e _] => do
     guard (variableName l x.text && !xs.contains x.text)
     let v ← expression l true xs none e
     let out ← resultTerm l (x.text :: xs) tail
-    return .require (← expression l true xs none test) (.give (.bind x.text v out))
+    return .give (.bind x.text v out)
   | _ => none
 
 def choices (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step

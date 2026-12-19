@@ -152,6 +152,36 @@ model noisy {
     return path
 
 
+def guarded_spread(root: Path, *, atom: bool, lock: bool) -> Path:
+    """The second guard overflows on the next visit unless the first disables it."""
+    path = root / f"meter-{atom}-{lock}.spock"
+    path.write_text(("type Port;\n" if atom else "") + """struct Meter {
+    count: Int, locked: Bool, retained: Int,
+}
+impl Meter {
+    action init() -> Meter {
+        Meter { count: 9223372036854775806, locked: false, retained: 7 }
+    }
+    action bump(self) -> Meter {
+        require !self.locked;
+        require self.count + 1 > self.count;
+        require self.count < 9223372036854775807;
+        Meter { ..self, count: self.count + 1, locked: LOCK }
+    }
+    action next(self) -> Meter { self.bump() }
+    fn kept(self) -> Bool { self.retained == 7 }
+}
+model meter {
+    DOMAIN
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::kept];
+    deadlock = false;
+}
+""".replace("LOCK", str(lock).lower()).replace("DOMAIN", "type Port = {p1};" if atom else ""))
+    return path
+
+
 def starts(root: Path) -> Path:
     path = root / "starts.spock"
     path.write_text("""type Lane;

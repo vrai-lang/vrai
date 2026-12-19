@@ -85,3 +85,30 @@ reports a false anchor. Clarify both distinctions before another freeze.
    declaration identity, eager conversions and the declared domain.
    Distinguish missing coverage from a failed proof. Rerun disclosed
    inputs as regressions only, through the installed driver.
+
+## Disclosed reader regressions
+
+After the two shared changes I ran the driver leaves directly with
+`lane_lean.py` and the 16 GiB guard on unchanged exports. These are
+local kernel and diagnostic checks. The installed CLI suite and sampler
+review are separate. No model-specific Lean, strategy changes, new
+proof templates or edits to general proof bodies.
+
+* The kernel checked the 82-state ticket desk and 25-state constrained
+  yard. It replayed the generated failure in twin pumps (five states),
+  burner invariant 1 (five), scanner predicate fault at slot 2 (three)
+  and panel invariant 1 (one). The two atom-free generic files still
+  stop at declarations. Peak verifier RSS among the six was 2,106,343,424
+  bytes for the desk.
+* Fixed induction proved the mill with both supplied strengthening
+  predicates. The dock left `staged ≤ 5` open in preservation. The
+  latch stopped at initialization. The plant and window stopped at
+  arithmetic, the purses at the range binder. No failed obligation
+  counted as a violation.
+* Three new automatic-driver fixtures all stopped at resolution before
+  the change. Both record readers now yield a two-state closure when a
+  first guard disables an overflowing second one. Enabling it yields a
+  two-state step-fault replay even with a false third guard. Ordinary
+  Rust reached two states in both safe cases and reported integer
+  overflow at the second guard of the control. Raw controls also reject
+  a wrong owner, absent receiver, duplicate field and unknown field.
