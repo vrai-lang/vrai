@@ -4305,6 +4305,14 @@ equivalence, other distributed protocols, the unified user interface,
 fairness, rankings and liveness remain open. This result covers the
 safety pilot only.
 
+### M7 second family experiment (#574)
+
+The [record family experiment](research/f0029-record-families.md)
+targets the installed experimental driver with the corpus two-phase
+commit protocol, ordinary safety predicates and deadlock checking.
+Its proof templates and seeded controls await guarded kernel verification.
+The 288-state observation at three managers gives no universal verdict.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
