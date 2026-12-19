@@ -1277,7 +1277,7 @@ experimental-family-passes runner modules dump out:
         FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
         FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
-        FamilyHelper FamilyFrontRun FamilySafetyTransfer; do
+        FamilyHelper FamilyAllBinders FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1290,7 +1290,9 @@ experimental-family-passes runner modules dump out:
         # Prepared has two coordinator arms before its nested choice.
         if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
         if [[ $name = tcommit ]]; then
-            current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers)
+            current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
+                FamilyCommitGuards FamilyCommitStep)
+            cp FamilyCommitGoal.lean "$dir/FamilyInstance.lean"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish ]]; then
@@ -1301,13 +1303,13 @@ experimental-family-passes runner modules dump out:
             cp RecordBase.lean "$dir/ParametricBase.lean"
             cp RecordStep.lean "$dir/ParametricStep.lean"
         fi
-        if [[ $name = publish ]]; then
+        if [[ $name = tcommit || $name = publish ]]; then
             current+=(FamilyInstance FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
-                ParametricBase ParametricStep FamilyElabSafe)
+                FamilyFullTr FamilyAcceptedFull FamilyFrontend)
         fi
         if [[ $name = publish ]]; then
-            current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
+            current+=(FamilyOutcomeTransfer ParametricBase ParametricStep FamilyElabSafe
+                FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
