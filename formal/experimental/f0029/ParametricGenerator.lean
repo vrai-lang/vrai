@@ -9,13 +9,15 @@ namespace F0029.Induction.Parametric
 open Columns Machine TypedTLA
 
 def declarationsIn (g : _root_.Surface.Graph) : List String :=
+  let functionNames := fun (f : _root_.Surface.FnItem) =>
+    f.name.text :: f.params.map fun | .mk x _ _ => x.text
   g.files.flatMap fun f => f.ast.items.flatMap fun
     | .type t => t.name.text :: (match t.def_ with
       | .variant cs => cs.map (·.name.text)
       | _ => [])
     | .struct t => t.name.text :: t.fields.map (·.name.text)
-    | .impl d => d.items.flatMap fun f =>
-      f.name.text :: f.params.map fun | .mk x _ _ => x.text
+    | .fn f => functionNames f
+    | .impl d => d.items.flatMap functionNames
     | .model m => [m.name.text]
     | _ => []
 
