@@ -52,7 +52,8 @@ def fixtures(folder: Path) -> tuple[Path, Path]:
     paths = folder / "prepared.spock", folder / "premature.spock"
     paths[0].write_text(safe)
     paths[1].write_text(safe.replace(guard, ""))
-    return paths
+    # The certified CLI requires canonical sources, even when TMPDIR is a symlink.
+    return paths[0].resolve(strict=True), paths[1].resolve(strict=True)
 
 
 def stalled_case(folder: Path) -> Path:

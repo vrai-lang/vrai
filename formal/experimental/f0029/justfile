@@ -1345,7 +1345,10 @@ experimental-record-tools delivery out:
 experimental-record-export dump:
     python3 -B record_family_cases.py export {{quote(dump)}}
 
-experimental-record-test out:
+experimental-record-paths:
+    python3 -B -OO -m unittest test_record_family_paths
+
+experimental-record-test out: experimental-record-paths
     {{quote(out)}}/proof-only/python -B -OO record_family_cases.py test {{quote(out)}}/spock
 
 experimental-record-observe cli:
