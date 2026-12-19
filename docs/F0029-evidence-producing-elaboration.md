@@ -76,7 +76,7 @@ fixed instance. The application controls the requested domain.
 | Finite closure and replay of a discovered violation, including supported constraints | Auto on ordinary fixed instances, also explicit finite | G2 finite strategy. Retain the exact packet, invariant occurrences, mandatory checks, closure or first failure and verifier metrics. Exercise G3 blind cases. |
 | Replay of a supplied trace | Auto with a witness, also explicit replay | Replay verifier. Validate the instance or family member, every edge, clean prefix and diagnosis. Reject corrupted traces. |
 | Fixed induction with a declared strengthening | Auto with a nonempty `inductive` declaration, also explicit | M6 induction strategy. Check the original goals under the proposed strengthening and exercise independent G3 inputs. |
-| Fixed induction using existing invariants alone | Experimental auto once after an eligible successor cap, also explicit | G2 retry. Keep the request inventory and shared deadline. Require independent review and both installed measurements. |
+| Fixed induction without a declared strengthening | Auto once after an eligible finite successor cap, also explicit `inductive` | [Installed G2 runs](research/f0029-g2.md#installed-automatic-retry-results) gained three kernel receipts on each snapshot, from 17/42 to 20/42. Preserve request identity and the shared deadline on blind inputs. |
 | Safety for every admissible positive size | Auto on a supported family request, also explicit parametric | #517 family strategy. Prove the domain and anchor and generalize to independent G3 inputs. A single instance never establishes a family. |
 | Chunked kernel checks for larger closures | Experimental research only | #553 finite verifier. Connect generated chunks to the same request and receipt, check cross-chunk coverage, measure cost under the guard and reject corrupted boundaries. |
 | Parametric liveness | Experimental research only | Future family verifier. Establish fairness and progress with failing controls before reporting any liveness claim. |
@@ -174,10 +174,9 @@ separates shared blockers from the raw refusal categories.
 The [frontend rerun](research/f0029-g2.md#filtered-requests-and-17-row-rerun)
 covered all 17 former refusals without changing the cohort. Guarded
 components verified two closures and one replay. Fourteen reached the cap.
-The [current installed rerun](research/f0029-g2.md#installed-frontend-rerun)
-reproduced those gains, bringing automatic coverage to 17/42 with ten
-closures, seven replays and 25 state-cap stops. Keep the bounded
-follow-up on fixed induction separate from automatic strategy selection.
+The [installed frontend rerun](research/f0029-g2.md#installed-frontend-rerun)
+reproduced those gains, setting the baseline at 17/42 with ten closures,
+seven replays and 25 state-cap stops.
 
 **G2 automatic selection.** [Both explicit measurements](research/f0029-g2.md#installed-measurement-before-automatic-retry)
 added the same three safety receipts. The three initial-frontier retries
@@ -186,12 +185,17 @@ uses induction first for declared strengthening. It retries an ordinary
 fixed instance once after a default finite **successor** cap, with one
 120 s window from invocation start including a 60 s verification reserve.
 Never retry initial overflow, constraints or an explicit finite limit.
-Require independent review and fresh automatic runs on both frozen
-snapshots before crediting 20/42. Preserve the original ten closures,
-seven replay diagnoses and request slots, including refusals distinct
-from counterexamples. Keep the ordinary Rust path and strict policy unchanged.
+The [installed automatic runs](research/f0029-g2.md#installed-automatic-retry-results)
+with reviewed driver `6b56457b9` reached **20/42 on both snapshots**.
+They preserved all ten closures, seven replay diagnoses and ordered
+request slots. Three induction proofs established safety. The remaining
+22 finite caps stayed inconclusive, including 18 unsupported retries.
+The selector remains opt-in. Ordinary Rust execution and strict policy
+are unchanged.
 
-Next run blind G3 with the reviewed driver. Leave the remaining coverage
+Run blind G3 from protocol checkout `d89fabaa8`. The
+[published G3/2 freeze](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7873329943)
+binds the version of this document at that revision. Leave the remaining coverage
 gaps in the denominator. After G3 prioritize non-atom carriers (seven
 explicit refusals) and sequence-valued state (six), reordering by blind
 results and measured benefit. Require driver-first evidence for each.
