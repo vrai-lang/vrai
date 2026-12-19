@@ -163,6 +163,11 @@ def family_path(surface: dict, model: str, plan: dict) -> dict:
 
 
 def induction_cases(cli: Path, out: Path) -> None:
+    ports = check(cli, coverage_cases.family(out), "bus", 0, "--family", "Port")
+    expect(ports["evidence"]["method"], "parametric_induction")
+    collision = check(cli, coverage_cases.family(out, True), "bus", 15, "--family", "Port")
+    expect(collision["evidence"]["conclusion"]["status"], "unsupported")
+    contains(collision["attempts"][0]["diagnostic"], "family label conflicts")
     pool = check(cli, coverage_cases.fixed(out), "pool", 0)
     expect(pool["evidence"]["method"], "induction")
     lost = SPECS / "lost_update.spock"

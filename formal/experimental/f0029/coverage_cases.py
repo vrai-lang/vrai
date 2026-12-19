@@ -3,6 +3,36 @@
 from pathlib import Path
 
 
+def family(root: Path, collision: bool = False) -> Path:
+    path = root / ("conflict.spock" if collision else "ports.spock")
+    path.write_text("""type Port;
+type Signal = | Idle | Low | High | Lost
+struct Bus { signals: Map<Port, Signal> }
+impl Bus {
+    action init() -> Bus { Bus { signals: { p -> Idle for p: Port } } }
+    action toggle(self, p: Port) -> Bus {
+        if self.signals[p] == Idle {
+            Bus { signals: self.signals.update(p, Low) }
+        } else if self.signals[p] == Low {
+            Bus { signals: self.signals.update(p, High) }
+        } else { self }
+    }
+    action next(self) -> Bus { any p: Port { self.toggle(p) } }
+    fn healthy(self) -> Bool {
+        all x: Port { all y: Port { !(self.signals[x] == Lost) || self.signals[y] == Lost } }
+    }
+}
+model bus {
+    type Port = {pin1, pin2};
+    init = Bus::init;
+    next = Bus::next;
+    invariants = [Bus::healthy];
+    deadlock = false;
+}
+""".replace("healthy", "pin3" if collision else "healthy"))
+    return path
+
+
 def fixed(root: Path) -> Path:
     path = root / "fixed.spock"
     path.write_text("""struct Pool { level: Map<0..=1, Int> }

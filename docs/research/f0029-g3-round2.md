@@ -152,3 +152,47 @@ New controls cover an atom-free integer table and all three positions
 in a sequence. Of twelve disclosed fixed inductions, two now prove,
 d04 leaves step safety open and nine still stop on arithmetic expressions
 in the symbolic reader. These refusals carry no violation claim.
+
+### Family proofs
+
+The probe and kernel now check the same declaration list for an exact
+stem plus a canonical positive decimal suffix. Two new general lemmas
+and one edited proof (`fresh`) retain exclusion for **all** sizes.
+The driver regression pairs a short binder with a two-label anchor,
+then introduces an actual declaration collision at label three.
+The first proves for every positive size. The second is unsupported.
+
+Reflect each guard in order and retain its hypothesis on the path to
+the write. A stutter reuses the current table and assertion. For
+Boolean pair predicates, instantiate the hypothesis on the two
+arbitrary endpoints and the actor, including both orders and diagonals.
+The existing forbidden-pair tactic still handles universal guards.
+The fallback uses Lean's built-in simplification and `grind`. The
+kernel still checks the symbolic successor equation, every generated
+proof and the anchor. No SMT, size enumeration or input-specific Lean.
+
+| Disclosed track | Every positive size | Open preservation, first write |
+|---|---|---|
+| Round 1 | c04, c05, c06 | c01 Open, c02 Busy, c03 Hot |
+| Round 2 | e01, e02, e03 | e04 Fresh, e05 Open |
+
+The generator proposed 31 write obligations across the eleven graphs.
+The six successes checked all 18 of their writes. The five controls
+left actual postconditions open in `ParametricStep`. A failed proof
+does not establish reachability or a violation. The original transaction
+commit family still proves and removing its abort guard still leaves
+preservation open. The step phase on disclosed inputs took 0.65–0.77 s
+with at most 999,260,160 bytes peak RSS per guarded process.
+
+### Acceptance boundary
+
+The final component run of the finite templates checked all 18 selectable
+graphs, seven closures and eleven replays, including both constrained
+closures. The two absent model names from round 1 remain unmodified.
+The largest finite verifier peak in that pass was 1,622,147,072 bytes.
+All checks used the pinned toolchain through `lane_lean.py`, one thread,
+16 GiB. The source, evidence, lowering, resolution, meaning and frame
+controls passed. Keep the experimental gate pending the installed
+`experimental-driver-test`, both `experimental-g2-run` comparisons,
+independent review and coordinator scoring. No blind credit follows
+from these component checks.

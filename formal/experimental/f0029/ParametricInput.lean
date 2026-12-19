@@ -1,6 +1,6 @@
 import InductionSelect
 import Pipeline.SymEval
-import Std.Data.String.ToNat
+import ParametricGenerator
 namespace F0029.Induction.Run
 open Machine TypedTLA
 open _root_.Surface
@@ -47,29 +47,8 @@ def label (i : Nat) : Ident :=
 def labels (n : Nat) := (List.range n).map label
 def graphAt (n : Nat) := withLabels (labels n)
 
-def declarationsIn (g : Graph) : List String :=
-  g.files.flatMap fun f => f.ast.items.flatMap fun
-    | .type t => t.name.text :: (match t.def_ with
-      | .variant cs => cs.map (·.name.text)
-      | _ => [])
-    | .struct t => t.name.text :: t.fields.map (·.name.text)
-    | .impl d => d.items.flatMap fun f =>
-      f.name.text :: f.params.map fun | .mk x _ _ => x.text
-    | .model m => [m.name.text]
-    | _ => []
-
-theorem fresh (i : Nat) : (label i).text ∉ declarationsIn request.1 := by
-  have excluded : (declarationsIn request.1).all
-      (fun x => !((x.toList.drop stem.length).all Char.isDigit)) = true := by kernel_rfl
-  intro h
-  have no := List.all_eq_true.mp excluded _ h
-  have suffix : (label i).text.toList.drop stem.length = (i+1).repr.toList := by
-    change (stem ++ (i+1).repr).toList.drop stem.length = _
-    rw [String.toList_append, ← String.length_toList (s := stem), List.drop_left]
-  have allDigits : (i+1).repr.toList.all Char.isDigit = true := by
-    rw [List.all_eq_true, Nat.toList_repr]
-    exact fun _ h => Nat.isDigit_of_mem_toDigits (by decide) (by decide) h
-  simp only [suffix, allDigits, Bool.not_true, Bool.false_eq_true] at no
+theorem fresh (i : Nat) : (label i).text ∉ Parametric.declarationsIn request.1 :=
+  Parametric.freshLabel (stem := stem) (by kernel_rfl) i
 
 theorem count (n : Nat) : (labels n).length = n := by simp [labels]
 

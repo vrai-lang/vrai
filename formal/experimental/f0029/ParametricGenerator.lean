@@ -1,11 +1,47 @@
 import InductionClaims
 import ParametricLogic
+import Std.Data.String.ToNat
 
 /- Propose equations, logical obligations and proof terms from the
 resolved expressions. The kernel checks the equations against actual
 source evaluation at symbolic size. No names from the input are spliced. -/
 namespace F0029.Induction.Parametric
 open Columns Machine TypedTLA
+
+def declarationsIn (g : _root_.Surface.Graph) : List String :=
+  g.files.flatMap fun f => f.ast.items.flatMap fun
+    | .type t => t.name.text :: (match t.def_ with
+      | .variant cs => cs.map (·.name.text)
+      | _ => [])
+    | .struct t => t.name.text :: t.fields.map (·.name.text)
+    | .impl d => d.items.flatMap fun f =>
+      f.name.text :: f.params.map fun | .mk x _ _ => x.text
+    | .model m => [m.name.text]
+    | _ => []
+
+/-- Exactly the positive canonical suffixes over this particular stem.
+Parsing alone also accepts leading zeroes and separators. -/
+def generatedLabel (stem x : String) : Bool :=
+  let k := Nat.ofDigitChars 10 (x.toList.drop stem.length) 0
+  k != 0 && x == stem ++ k.repr
+
+theorem generatedLabel_succ (stem : String) (i : Nat) :
+    generatedLabel stem (stem ++ (i+1).repr) = true := by
+  have suffix : (stem ++ (i+1).repr).toList.drop stem.length = (i+1).repr.toList := by
+    rw [String.toList_append, ← String.length_toList (s := stem), List.drop_left]
+  unfold generatedLabel
+  rw [suffix, Nat.toList_repr, Nat.ofDigitChars_ten_toDigits]
+  simp
+
+def freshLabels (g : _root_.Surface.Graph) (stem : String) : Bool :=
+  (declarationsIn g).all fun x => !generatedLabel stem x
+
+theorem freshLabel {g : _root_.Surface.Graph} {stem : String}
+    (ok : freshLabels g stem = true) (i : Nat) :
+    stem ++ (i+1).repr ∉ declarationsIn g := by
+  intro h
+  have excluded := List.all_eq_true.mp ok _ h
+  simp only [generatedLabel_succ, Bool.not_true, Bool.false_eq_true] at excluded
 
 structure Test where
   raw : String
@@ -66,27 +102,38 @@ structure Branches where
   proof : Code
   obligations : Code
 
-partial def branches (env : Locals) (path : List Bool) : Machine.Step → Build Branches
+-- Reflect each guard at its evaluation point. A write may depend on
+-- several successful tests along an else-if path.
+partial def branches (env : Locals) (path : List Bool) (guards : List (String × String)) :
+    Machine.Step → Build Branches
   | .letVal x a b | .call _ x _ a b => do
-    branches ((x,← localKey env a)::env) path b
+    branches ((x,← localKey env a)::env) path guards b
   | .either l r => do
-    let a ← branches env (path ++ [false]) l
-    let b ← branches env (path ++ [true]) r
+    let a ← branches env (path ++ [false]) guards l
+    let b ← branches env (path ++ [true]) guards r
     return ⟨app "together" a.raw b.raw, ["apply AllResults.both"] ++ a.proof ++ b.proof,
       a.obligations ++ b.obligations⟩
-  | .require e (.give (.update _ k v)) => do
+  | .require e next => do
+    let g ← predicate env e
+    let h := "enabled" ++ toString guards.length
+    let b ← branches env path ((g.claim,h)::guards) next
+    return ⟨app "reqR" g.raw b.raw,
+      ["refine Reflect.guard " ++ g.proof ++ " ?_", "intro " ++ h] ++ b.proof,b.obligations⟩
+  | .give (.name "self") =>
+    return ⟨"([Val.map m],false)",["exact AllResults.give (asserted (reads n h) t prior)"],[]⟩
+  | .give (.update (.name "self") k v) => do
+    let head :: rest := guards | throw "expected guarded single-key write"
+    let (condition,hyp) := rest.foldl (fun (p,x) (q,y) =>
+      (prop p "∧" q, app "And.intro" x y)) head
     let i ← localKey env k
     let a ← literal (← valOf v)
-    let g ← predicate env e
     let name := suffixId "keep" path
     let vc := "theorem " ++ name ++ " {n : Nat} (f : Fin n → Val) (i0 : Fin n) " ++
-      "(prior : invariant f) (enabled : " ++ g.claim ++ ") : invariant (write f i" ++ i ++
-      " " ++ a ++ ") := by preserve_pair prior enabled"
+      "(prior : invariant f) (enabled : " ++ condition ++ ") : invariant (write f i" ++ i ++
+      " " ++ a ++ ") := by preserve_pair prior enabled i0"
     let post := "([Val.map (updateMapEntries m v" ++ i ++ " " ++ a ++ ")],false)"
-    return ⟨app "reqR" g.raw post,
-      ["refine Reflect.guard " ++ g.proof ++ " ?_", "intro enabled",
-       "exact AllResults.give (asserted (reads n h) (t.store i" ++ i ++ " " ++ a ++
-         ") (" ++ name ++ " f i0 prior enabled))"], [vc]⟩
+    return ⟨post,["exact AllResults.give (asserted (reads n h) (t.store i" ++ i ++ " " ++ a ++
+         ") (" ++ name ++ " f i0 prior " ++ hyp ++ "))"], [vc]⟩
   | _ => throw "expected guarded single-key write"
 
 def generate (c : Checked g name) (steps : Bool) : Build (Code × Nat) := do
@@ -95,7 +142,7 @@ def generate (c : Checked g name) (steps : Bool) : Build (Code × Nat) := do
   let .give (.tabulate _ .primary e) := c.source.entry | throw "expected uniform initialization"
   let a ← literal (← valOf e)
   let .over z .primary action := c.source.plan.next | throw "expected one actor binding"
-  let b ← branches [(z,"0")] [] action
+  let b ← branches [(z,"0")] [] [] action
   let count := b.obligations.length
   if steps then
     return (b.obligations ++ [

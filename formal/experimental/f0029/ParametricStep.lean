@@ -7,7 +7,7 @@ set_option Elab.async false
 
 -- A forbidden pair either survives from the previous state or uses
 -- the written index. Instantiate universal guards at both endpoints.
-macro "preserve_pair " old:ident ok:ident : tactic => `(tactic| (
+macro "forbidden_pair " old:ident ok:ident : tactic => `(tactic| (
   intro i j conflict
   obtain ⟨hi,hj⟩ := conflict
   unfold write at hi hj
@@ -20,6 +20,26 @@ macro "preserve_pair " old:ident ok:ident : tactic => `(tactic| (
      have gj := ($ok).2 j
      simp_all)
   | skip))
+
+-- For Boolean combinations the old pair in the opposite order, or a
+-- diagonal pair, can rule out a value. Keep the two symbolic endpoints
+-- and the actor arbitrary. Leave a true open goal on tactic failure.
+macro "preserve_pair " old:ident ok:ident actor:ident : tactic => `(tactic| (
+  first
+  | solve | forbidden_pair $old $ok
+  | (intro i j
+     have ij := $old i j
+     have ji := $old j i
+     have ii := $old i i
+     have jj := $old j j
+     have ia := $old i $actor
+     have ja := $old j $actor
+     have ai := $old $actor i
+     have aj := $old $actor j
+     have aa := $old $actor $actor
+     clear $old
+     simp [write] at *
+     first | solve | grind | skip)))
 
 run_cmd do
   let (code,count) ← Lean.ofExcept (generate checked true)

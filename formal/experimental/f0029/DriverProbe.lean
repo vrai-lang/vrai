@@ -26,6 +26,8 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
     let stem := ((labels.headD "").dropEnd 1).toString
     unless labels == (List.range labels.length).map (fun i => stem ++ (i+1).repr) do
       throw "expected numbered labels starting at 1"
+    unless Parametric.freshLabels g stem do
+      throw "a generated family label conflicts with a declaration"
     let _ ← Parametric.generate c false
     let _ ← Parametric.generate c true
   if !startsOK c then
