@@ -194,8 +194,7 @@ experimental-row-controls runner out: (experimental-consumers runner out)
         TypedTLA/BitVec TypedTLA/Symmetry TypedTLA/Constraints TypedTLA/FairCycle \
         TypedTLA/EPR TypedTLA/Tableau TypedTLA/Structs TypedTLA Pipeline/Surface/Front \
         Pipeline/Surface/Tr/Base Pipeline/Surface/SeqOps Pipeline/Surface/Limits \
-        Pipeline/Surface/Tr/Cx Pipeline/Surface/Tr/Pattern Pipeline/Surface/Tr/Expr \
-        Pipeline/Surface/Tr/Model; do
+        Pipeline/Surface/Tr/Cx Pipeline/Surface/Tr/Pattern Pipeline/Surface/Tr/Expr; do
         package="${module%%/*}"
         mkdir -p "$(dirname "$out/$module.olean")"
         (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
@@ -1199,6 +1198,8 @@ experimental-driver-modules runner modules:
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
     for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator RecordRules RecordGenerator \
         ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch InductionCTI \
         FamilyResolution FamilyReaders FamilyControls; do
