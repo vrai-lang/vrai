@@ -36,6 +36,18 @@ def inputs(out: Path) -> tuple[Path, Path]:
     return strong, auxiliary
 
 
+def branch_inputs(exporter: Path, out: Path, scratch: Path) -> None:
+    text = (SPECS / "lost_update.spock").read_text()
+    text = replace_once(text, "    fn terminated",
+                        "    fn reflexive(self) -> Bool { self.x == self.x }\n\n    fn terminated")
+    text = text.replace("[State::no_lost_update]", "[State::no_lost_update, State::reflexive]")
+    for width in (16, 17):
+        source = out / f"width{width}.spock"
+        source.write_text(replace_once(text, "self.write(p)", ", ".join(["self.write(p)"] * width)))
+        (scratch / f"width{width}.json").write_bytes(
+            subprocess.check_output([exporter, source.name], cwd=out))
+
+
 def cases(cli: Path, out: Path, surface: Path) -> None:
     lost = SPECS / "lost_update.spock"
     weak = check(cli, lost, "one_proc", 15, strategy="inductive")
@@ -54,6 +66,7 @@ def cases(cli: Path, out: Path, surface: Path) -> None:
     expect(len(proof["evidence"]["claims"]), 1)
     surface.write_bytes(subprocess.check_output(
         [cli.parent / "proof-only" / "surface_ast_dump", strong.name], cwd=out))
+    branch_inputs(cli.parent / "proof-only" / "surface_ast_dump", out, surface.parent)
 
     # A false auxiliary predicate must never become a refuted user claim.
     pending = check(cli, auxiliary, "small", 15)

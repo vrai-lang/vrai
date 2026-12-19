@@ -1248,7 +1248,7 @@ experimental-driver-cti installation:
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     tmp=$(mktemp -d /private/tmp/f0029-cti.XXXXXXXX)
-    trap 'rm -f "$tmp"/{CTIControls.lean,selection,surface.json}; rmdir "$tmp"' EXIT
+    trap 'rm -f "$tmp"/{CTIControls.lean,selection,surface.json,width16.json,width17.json}; rmdir "$tmp"' EXIT
     cp CTIControls.lean "$tmp/"
     "$tools/python" -B -OO cti_cases.py "$tools/../spock" "$tmp/surface.json"
     printf '%s' one_proc > "$tmp/selection"

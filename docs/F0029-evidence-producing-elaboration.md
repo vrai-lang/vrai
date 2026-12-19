@@ -245,16 +245,22 @@ proof. Checked arithmetic can leave safety open before preservation runs.
 Skip the finite-cap retry to preserve its shared deadline. Under the
 existing guard, the [proposer](../formal/experimental/f0029/InductionCTI.lean)
 samples up to 64 rows from the first start, up to three immediate successors
-and single Boolean or small integer edits. It inspects up to 16 successors
-per row. The independent source interpreter rechecks the transition and
-all observations, including generated checks and strengthening. Faults,
-exhaustion or a rejected candidate leave the open goal alone. This is an
-executable diagnostic without a kernel receipt. Reporting faulting
-substitutions remains future work.
+and single Boolean or small integer edits. Before enumerating starts or
+successors, it checks that the action fits within 128 step nodes and 16
+enabled returns. The checker validates both states against the source
+layout, including signed 64-bit integer bounds and fixed table keys.
+The independent source interpreter rechecks the transition and all
+observations, including generated checks and strengthening. The driver
+records the proposal's peak memory before launching the separately guarded
+diagnostic. Faults, exhaustion or a rejected candidate leave the open goal
+alone. This executable diagnostic has no kernel receipt. Reporting
+faulting substitutions remains future work.
 
 The `experimental-driver-cti` recipe exercises `lost_update.one_proc`,
 the hand-written phases strengthening, a false store auxiliary predicate,
-the separate `two_procs` replay and corrupted substitutions.
+the separate `two_procs` replay, the successor limit and corrupted
+substitutions. `experimental-driver-transport` simulates an over-limit
+peak during the proof and during the diagnostic separately.
 
 ### Technical gates and measurements
 

@@ -318,11 +318,7 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
                         artifact=None, cap=result.get("cap"))
         require(result["outcome"] == "candidate", "no proposal")
         if inductive:
-            try:
-                artifact, _ = induction(work, q, proposing=True)
-            except OpenObligation as error:
-                return dict(conclusion=dict(status="inconclusive", obligation=explain_open(work, q, error)),
-                            artifact=None)
+            artifact, _ = induction(work, q, proposing=True)
             return dict(conclusion=safe(q), artifact=artifact)
         artifact = decode((work / "candidate.json").read_bytes())
     return dict(conclusion=finite(q, artifact), artifact=artifact)
@@ -346,6 +342,12 @@ def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
     return finite(q, artifact, summary), metrics
 
 
+def proposal_peak_bytes() -> int:
+    rss = max(resource.getrusage(which).ru_maxrss
+              for which in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
+    return rss * (1 if sys.platform == "darwin" else 1024)
+
+
 def main(phase: str) -> None:
     if phase == "pins":
         print(json.dumps(pins()))
@@ -358,10 +360,17 @@ def main(phase: str) -> None:
         work = Path(directory)
         prepare(work, q)
         if phase == "propose":
-            result = propose(work, q, data["witness"])
-            rss = max(resource.getrusage(which).ru_maxrss
-                      for which in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
-            result["peak_bytes"] = rss * (1 if sys.platform == "darwin" else 1024)
+            try:
+                result = propose(work, q, data["witness"])
+            except OpenObligation as error:
+                # Freeze the proof attempt's high-water mark before waiting on
+                # the separately guarded diagnostic. Child RSS is cumulative.
+                peak = proposal_peak_bytes()
+                goal = explain_open(work, q, error)
+                result = dict(conclusion=dict(status="inconclusive", obligation=goal),
+                              artifact=None, peak_bytes=peak)
+            else:
+                result["peak_bytes"] = proposal_peak_bytes()
         else:
             require(phase == "verify" and set(data) == {"request", "artifact"}, "verifier packet")
             conclusion, metrics = verify(work, q, data["artifact"])
