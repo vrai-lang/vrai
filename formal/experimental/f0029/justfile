@@ -1199,7 +1199,7 @@ experimental-driver-modules runner modules:
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator \
-        ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch; do
+        ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch InductionCTI; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1220,9 +1220,9 @@ experimental-driver-install runner modules dump cli out:
     mkdir "$dir"
     cp {{quote(dump)}} "$dir/surface_ast_dump"
     cp driver.py DriverGenerate.lean FiniteVerify.lean Filtered{Generate,Verify}.lean "$dir/"
-    cp Driver{Select,Probe,Result,Universal,Replay}.lean Induction{Input,Base,Safety,Advance}.lean \
+    cp Driver{Select,Probe,Result,Universal,Replay,CTI}.lean Induction{Input,Base,Safety,Advance}.lean \
         Parametric{Input,Base,Step}.lean "$dir/"
-    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator; do
+    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator InductionCTI; do
         test -f "$modules/$leaf.olean"
     done
     cp -R "$modules" "$dir/modules"
@@ -1237,6 +1237,23 @@ experimental-driver-install runner modules dump cli out:
 
 experimental-driver-test out:
     {{quote(out)}}/proof-only/python -B -OO driver_cases.py {{quote(out)}}/spock
+
+# Exercise real installed reports, then corrupt an edge before the source check.
+experimental-driver-cti installation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    tmp=$(mktemp -d /private/tmp/f0029-cti.XXXXXXXX)
+    trap 'rm -f "$tmp"/{CTIControls.lean,selection,surface.json}; rmdir "$tmp"' EXIT
+    cp CTIControls.lean "$tmp/"
+    "$tools/python" -B -OO cti_cases.py "$tools/../spock" "$tmp/surface.json"
+    printf '%s' one_proc > "$tmp/selection"
+    cd "$tmp"
+    "$tools/python" -B "$runner" --lean-path "$tools/modules" "$lean" -j1 -M16384 -DwarningAsError=true CTIControls.lean
 
 # Test only. The external guard is doubled in a disposable installation.
 experimental-driver-transport out:

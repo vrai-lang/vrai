@@ -79,9 +79,15 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         if mode == "cap-refused":
             result = dict(outcome="unsupported", reason="test domain")
         proposal.write_text(json.dumps(result))
-    elif leaf == "InductionSafety" and mode in ("open", "cap-open"):
+    elif leaf == "InductionSafety" and mode in ("open", "cap-open", "cti", "cti-stop"):
         outcome = 1
         message = b"InductionSafety.lean:12:1: error: unsolved goals\nx : Int\nh : x = 3\n"
+    elif leaf == "DriverCTI" and mode in ("cti", "cti-stop", "cap-open"):
+        # Even a complete file from a failed diagnostic process must be ignored.
+        (cwd / "cti.json").write_text(json.dumps(dict(
+            subject=dict(scope, inductive=[]), occurrence=0, pre={"x": 0},
+            action=["State::next"], post={"x": 2})))
+        outcome = int(mode == "cti-stop")
     elif leaf == "DriverResult":
         if mode == "cap-fifo" and sys.argv[1] == "verify":
             replaced = Path("../fifo-fixture.spock")
@@ -300,6 +306,16 @@ def cases(installed: Path, root: Path) -> None:
     mode.write_text("open")
     pending = check(cli, source, "one_proc", 15, strategy="inductive")
     expect(pending["evidence"]["conclusion"]["obligation"], "InductionSafety: x : Int h : x = 3")
+    for case in ("cti", "cti-stop"):
+        mode.write_text(case)
+        answer = check(cli, source, "one_proc", 15, strategy="inductive")
+        goal = answer["evidence"]["conclusion"]["obligation"]
+        original = pending["evidence"]["conclusion"]["obligation"]
+        if case == "cti":
+            contains(goal, original + " | counterexample to induction (reachability unknown)")
+            contains(goal, "State::no_lost_update")
+        else:
+            expect(goal, original)
     mode.write_text("short")
     witness = root / "large.json"
     witness.write_text(json.dumps("a" * (2 * 1024 * 1024)))

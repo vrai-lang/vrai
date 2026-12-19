@@ -232,15 +232,29 @@ record returns and actor dispatch, then stored naturals, atom-free
 fixed headers and family freshness. Measure both disclosed sets as
 regressions. Blind validation requires a fresh author and a new freeze.
 
-**Induction diagnostics (planned).** When available, report a
-counterexample to induction alongside the open obligation. Show a state
-satisfying the invariants and supplied strengthening, then the enabled
-action and its arguments. Show the successor and the predicate it breaks
-or identify the evaluation fault. Mark the state before the transition
-**reachability unknown**. Keep the induction result inconclusive. If no such example
-is available, report the open obligation alone. Exercise the distinction
-with the `lost_update.one_proc` preservation failure and the separately
-checked `two_procs` replay.
+**Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
+An open fixed induction goal can include a counterexample to induction,
+marked **reachability unknown**. The report keeps the goal, exit 15 and
+no receipt. It shows the pre-state, enabled action and arguments, post-state
+and first false predicate by name, list and zero-based occurrence.
+Only a separate checked replay can establish a violation.
+
+Explicit induction and automatic selection by a supplied `inductive` list
+opt into this search. Try it after an open preservation or step-safety
+proof. Checked arithmetic can leave safety open before preservation runs.
+Skip the finite-cap retry to preserve its shared deadline. Under the
+existing guard, the [proposer](../formal/experimental/f0029/InductionCTI.lean)
+samples up to 64 rows from the first start, up to three immediate successors
+and single Boolean or small integer edits. It inspects up to 16 successors
+per row. The independent source interpreter rechecks the transition and
+all observations, including generated checks and strengthening. Faults,
+exhaustion or a rejected candidate leave the open goal alone. This is an
+executable diagnostic without a kernel receipt. Reporting faulting
+substitutions remains future work.
+
+The `experimental-driver-cti` recipe exercises `lost_update.one_proc`,
+the hand-written phases strengthening, a false store auxiliary predicate,
+the separate `two_procs` replay and corrupted substitutions.
 
 ### Technical gates and measurements
 

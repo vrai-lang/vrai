@@ -110,6 +110,10 @@ def prepare(work: Path, q: dict) -> None:
 class OpenObligation(Exception):
     """Only proposal may classify an unfinished proof as inconclusive."""
 
+    def __init__(self, leaf: str, detail: str):
+        super().__init__(f"{leaf}: {detail}".strip())
+        self.leaf = leaf
+
 
 def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False) -> dict:
     """Exit, guard and fresh outputs must agree. No stdout marker suffices."""
@@ -133,7 +137,7 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
             detail = " ".join(goal.split())
             if len(detail) > 800:
                 detail = detail[:380] + " ... " + detail[-400:]
-            raise OpenObligation(f"{leaf}: {detail}".strip())
+            raise OpenObligation(leaf, detail)
     if proc.returncode:
         raise ValueError(f"{leaf} exit {proc.returncode}: "
                          + (proc.stdout + proc.stderr)[-1600:].decode(errors="replace"))
@@ -263,6 +267,37 @@ def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
     return induction_claim(q, summary), metrics
 
 
+def explain_open(work: Path, q: dict, error: OpenObligation) -> str:
+    """Only an opted-in fixed induction attempt can spend time on diagnostics.
+
+    The finite-cap retry has a hard proposal deadline. Even a successful
+    diagnostic could turn that result into a timeout, so leave it alone.
+    """
+    goal = str(error)
+    if "retry" in q or error.leaf not in ("InductionSafety", "InductionAdvance"):
+        return goal
+    try:
+        run_leaf(work, "DriverCTI")
+        path = work / "cti.json"
+        if not path.exists() or path.stat().st_size > 16384:
+            return goal
+        row = decode(path.read_bytes())
+        subject = row["subject"]
+        induction_claim(q, subject)
+        goals = subject["invariants"]
+        refs = goals + subject["inductive"]
+        i = row["occurrence"]
+        require(type(i) is int and 0 <= i < len(refs), "unknown predicate")
+        require(row["action"] and row["pre"] != row["post"], "incomplete transition")
+        detail = dict(pre=row["pre"], action=row["action"], post=row["post"],
+                      fails="::".join(refs[i]), role="invariants" if i < len(goals) else "inductive",
+                      occurrence=i if i < len(goals) else i - len(goals))
+        return goal + " | counterexample to induction (reachability unknown) " + encode(detail).decode()
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        # A missing, stopped or malformed diagnostic cannot affect certification.
+        return goal
+
+
 def propose(work: Path, q: dict, witness: str | None) -> dict:
     if strategy(q) == "replay":
         artifact = decode(witness)
@@ -286,7 +321,7 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
             try:
                 artifact, _ = induction(work, q, proposing=True)
             except OpenObligation as error:
-                return dict(conclusion=dict(status="inconclusive", obligation=str(error)),
+                return dict(conclusion=dict(status="inconclusive", obligation=explain_open(work, q, error)),
                             artifact=None)
             return dict(conclusion=safe(q), artifact=artifact)
         artifact = decode((work / "candidate.json").read_bytes())
