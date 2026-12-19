@@ -1207,6 +1207,74 @@ experimental-driver-modules runner modules:
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
 
+# G4 research gate. Keep the extra production imports out of the installed driver.
+# Supply completed experimental-driver-modules, the dump binary and a fresh output path.
+experimental-family-passes runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    base={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$base" = /* && "$out" = /* && "$out" != *:* ]]
+    test -f "$base/FamilyReaders.olean"
+    mkdir -m 700 "$out"
+    modules="$out/modules"
+    cp -R "$base" "$modules"
+    python3 -B - {{quote(dump)}} "$out" <<'PY'
+    from pathlib import Path
+    import subprocess
+    import sys
+    from record_family_cases import MODEL, PUBLISH, SPECS, fixtures
+
+    dump = Path(sys.argv[1]).resolve(strict=True)
+    root = Path(sys.argv[2])
+    prepared, _ = fixtures(root)
+    for source, model in ((SPECS / "tcommit.spock", MODEL), (prepared, MODEL), (PUBLISH, "workers")):
+        case = root / source.stem
+        case.mkdir()
+        graph = subprocess.check_output([dump, source.name], cwd=source.parent)
+        (case / "surface.json").write_bytes(graph)
+        (case / "selection").write_text(model)
+    PY
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in \
+        Pipeline/Surface/Tr/FragmentSyntax Pipeline/Surface/Tr/Fragment Pipeline/Surface/Tr/Alpha \
+        Pipeline/Scc Pipeline/RefineVerify Pipeline/Lasso Pipeline/LiveRefute Pipeline/Props \
+        Pipeline/Surface/Tr/Props Pipeline/SymModel SpockIR/Syntax SpockIR/Value SpockIR/Order \
+        Pipeline/IR/Values SpockIR/Eval SpockIR/Den SpockIR/Mono Pipeline/IR/Inv Pipeline/IR/Lower \
+        Pipeline/IR/Ops Pipeline/IR/SimE Pipeline/IR/SimA SpockIR/Json SpockIR/ValueJson \
+        SpockIR/Constraint SpockIR/BigStep SpockIR/Sorted SpockIR/Rename SpockIR/SymEval \
+        SpockIR/SymAgree SpockIR/RenameOps SpockIR/OpsEquiv SpockIR/LoopEquiv SpockIR/Equivariant \
+        SpockIR/Group SpockIR/SymExample SpockIR/SymDiag SpockIR Cert/Spock Pipeline/IR/Model \
+        Pipeline/IR/Sym Pipeline/IR/Check Pipeline/IR/CheckSym Pipeline/IR/SymParts \
+        Pipeline/IR/LiveSym Pipeline/IR/RefineSym Pipeline/IR/RefineSymVerify \
+        Pipeline/Surface/Meaning Pipeline/Surface/Tr/Full Pipeline/Surface/Ast \
+        Pipeline/Surface/Entries Pipeline/Surface/Handles Pipeline/Surface/Erase \
+        Pipeline/Surface/Tr/Fx Pipeline/Surface/Tr/Accept Pipeline/Surface/Tr/FragmentRequests \
+        Pipeline/Surface/Tr/FragmentFront Pipeline/Surface/Tr/FragmentTypes \
+        Pipeline/Surface/Tr/FragmentFields Pipeline/Surface/Tr/FragmentDefine \
+        Pipeline/Surface/Tr/FragmentSignatures Pipeline/Surface/Tr/FragmentCallables \
+        Pipeline/Surface/Tr/FragmentSpecs; do
+        mkdir -p "$(dirname "$modules/$module.olean")"
+        (cd "../../${module%%/*}" && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+            -o "$modules/$module.olean" "$module.lean")
+    done
+    for leaf in FamilyFields FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
+        FamilyRefs FamilyLinks FamilyTableControls; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    for name in tcommit prepared publish; do
+        dir="$out/$name"
+        cp DriverSelect.lean "$dir/InductionSelect.lean"
+        cp ParametricInput.lean FamilyPasses.lean "$dir/"
+        for leaf in InductionSelect ParametricInput FamilyPasses; do
+            (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        done
+    done
+
 # Experimental G1. Supply fresh experimental-driver-modules, feature-built
 # surface_ast_dump and spock, and a new private installation directory.
 experimental-driver-install runner modules dump cli out:
