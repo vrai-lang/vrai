@@ -65,6 +65,23 @@ names the driver consumer it is meant for and the evidence that would
 integrate it. These gates apply in addition to the existing G4 and G5
 requirements, including non-vacuity, full-corpus CI and human review.
 
+**Users supply the strengthening.** This is a permanent product
+principle. The `invariants` list states the requested properties.
+Users supply any additional predicates through the `inductive` list.
+Vrai checks their conjunction with the requested invariants. Without
+additional predicates, induction tries the requested invariants alone.
+Auxiliary predicates are proof obligations. They do not become
+assumptions or additional user requests.
+
+Within the supported fragment, Vrai generates and checks initialization
+at every admitted start, preservation across every enabled transition,
+safety of the original requests, progress where required by the model
+and freedom from evaluation faults. General invariant inference,
+automatic strengthening and proof-search completeness are out of scope.
+**Failed induction never establishes a violation.** A violation requires
+separate checked evidence of a reachable failure of an original request
+or mandatory check.
+
 **Capability inventory at G2.** All entries remain experimental.
 “Auto” means reachable inside opt-in certification. The
 [installed selector](../spock/crates/spock/src/certified_strict/proof.rs)
@@ -208,6 +225,16 @@ restrictive freshness proof. Keep the G2 non-atom carriers (seven
 explicit refusals) and sequence-valued state (six) on the list.
 Require installed driver evidence of benefit and fresh blind inputs.
 
+**Induction diagnostics (planned).** When available, report a
+counterexample to induction alongside the open obligation. Show a state
+satisfying the invariants and supplied strengthening, then the enabled
+action and its arguments. Show the successor and the predicate it breaks
+or identify the evaluation fault. Mark the state before the transition
+**reachability unknown**. Keep the induction result inconclusive. If no such example
+is available, report the open obligation alone. Exercise the distinction
+with the `lost_update.one_proc` preservation failure and the separately
+checked `two_procs` replay.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |
@@ -221,7 +248,7 @@ Require installed driver evidence of benefit and fresh blind inputs.
 | M4c · [Expansion to 42](https://github.com/vrai-lang/vrai/issues/548) | Try the driver first on **every** new selection, then cover the remaining language under the F0028 stages. Record each driver failure as unsupported syntax, resource limit, missing generic machinery or model-specific reasoning. A hand-written fallback never counts as automated. | Count identities once and distinguish driver results, failures by class, manual results and open obligations. Report the pinned 264 and current corpus separately, including refusals, missing requests, unproved results and coverage per family. |
 | M4.5 · [Automated certification](https://github.com/vrai-lang/vrai/issues/556) | After the 42-model cohort and before M5, pass the blind ten-model challenge below with the opt-in driver. | Per round report certification coverage, models requiring zero model-specific Lean, peak RSS, wall time, artifact size and trusted assumptions. |
 | M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Account for values, faults, refusals and model verdicts at the original requests. Tests for isolated, combined, reordered and repeated instances and the three #551 corruptions supplement the general theorem. SI-05 remains open. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
-| M6 · [User-supplied inductive invariants](https://github.com/vrai-lang/vrai/issues/557) | Fix supported invariant and expression families before implementation. Generate initialization, step preservation and safety obligations from surface invariants. Discharge them with checked proofs and report each unresolved obligation. Invariant discovery is outside scope. | Count generated, discharged and open obligations by family. Exercise failing obligations. Use the hand proofs for Bakery, Bosco, Chameneos and the snapshot store as references. |
+| M6 · [User-supplied inductive invariants](https://github.com/vrai-lang/vrai/issues/557) | Fix supported invariant and expression families before implementation. Generate initialization, preservation, safety, required progress and fault-freedom obligations from surface invariants and any user-supplied `inductive` predicates. Discharge them with checked proofs and report each unresolved obligation. Exclude general invariant inference, automatic strengthening and proof-search completeness. | Count generated, discharged and open obligations by family. Exercise failing obligations and distinguish counterexamples to induction from reachable violations. Use the hand proofs for Bakery, Bosco, Chameneos and the snapshot store as references. |
 | M7 · [Parametric verification](https://github.com/vrai-lang/vrai/issues/517) | Link user-supplied invariants and rankings to the source and prove safety and fair liveness for every N in a documented family, one family at a time, in Lean without SMT. Prove one corpus model and reject a noninductive mutant with the failing obligation. | Report quantified parameters, domain restrictions, fairness assumptions, ranking and invariant obligations, counterexamples and trust per family. Count finite instances separately. |
 
 M4a and M4b precede the G2 expansion. Each input gets a proved
