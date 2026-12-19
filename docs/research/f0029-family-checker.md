@@ -67,14 +67,64 @@ and a fresh output directory. It builds in a private copy so the installed
 driver and its claims stay unchanged. Run `experimental-record-test`
 separately for installed behavior.
 
+## Body checking and recursion
+
+The production checker runs `defineCallables` between declarations
+and model lowering. [FamilyBodyEntry](../../formal/experimental/f0029/FamilyBodyEntry.lean)
+reuses `FragmentBodies.bodyLoop` and the production body checker.
+It supports a receiver with an additional parameter, as needed for
+the selected carrier. [FamilyBodies](../../formal/experimental/f0029/FamilyBodies.lean)
+proves that a sequence of successful block derivations updates only the
+specified recording, call and monomorphization fields. It preserves the
+declaration tables, root scope, model and empty pending queue.
+
+[FamilyRecursion](../../formal/experimental/f0029/FamilyRecursion.lean)
+proves that a bounded worklist check on the recorded calls suffices for
+the actual `markRecursion` pass. It handles nonempty calls, repeats and
+arbitrary hash-table enumeration order. The sufficient check starts at
+every header, which also excludes recursive functions. Controls cover
+an acyclic graph, an indirect action cycle and insufficient fuel.
+[FamilyFinish](../../formal/experimental/f0029/FamilyFinish.lean) composes
+empty queues, error selection, model lowering and recursion with the
+body pass. These are conditional composition theorems.
+
+The shared [FamilyDispatcher](../../formal/experimental/f0029/FamilyDispatcher.lean)
+template proves `nextChecked` for all label lists. The selected `next`
+passes the actual `Check.defineCallable` starting from the declaration
+state. `nextVisit` can start after other bodies when its expression spans
+are free. It checks atom binders, nested alternatives, receiver and local
+reads, method lookup and argument types. It records the resulting call
+edges in order. The selection comes from the model's next reference.
+No protocol names appear in the proof rules.
+
+The host gate and independent review passed for the declaration and
+lowering milestone at efd66aaa3. The extended gate adds
+`FragmentBodies`, the shared body lemmas and `FamilyDispatcher`.
+Direct kernel runs on cached inputs gave these results for the latter
+module. The axiom audits for `nextChecked` and `assemble` reported only
+the three axioms above.
+
+| Input | Wall seconds | Peak MB | Proved bodies | Bodies before / after next still needed |
+|---|---:|---:|---:|---:|
+| publish | 1.37 | 1,033 | 1 of 4 | 2 / 1 |
+| tcommit | 1.67 | 1,045 | 1 of 7 | 5 / 1 |
+| prepared | 4.99 | 1,129 | 1 of 13 | 8 / 4 |
+
+These timings use generic entry and scope transport lemmas. Comparing
+fields of fully specialized declaration states during elaboration
+exceeded 120 CPU seconds on tcommit. A reduced heartbeat diagnostic
+isolated the comparisons before the action derivation. The revised proof
+transports the facts before specializing the state.
+
 ## Remaining boundary
 
-The actual checker runs `defineCallables` between declarations and
-model lowering. Prove it produces no diagnostics and preserves the
-root scope, selected entries and declaration tables required by
-`resolve_all`. Then discharge pending work, error selection and
-`markRecursion`, and transport the recorded lookups to the returned
-checker state. Only that composition can establish acceptance for
-the installed driver's every-N consumer. Body translation, the
+`assemble` supplies the `next` derivation at its actual source position.
+It still requires [segments](../../formal/experimental/f0029/FamilySegments.lean)
+for the 21 other body occurrences, distinct recorded expression sites
+and a successful bounded traversal of the combined call graph. In
+particular, initialization, record construction and updates, guards,
+predicate calls and quantified Boolean expressions remain. Full
+`Check.run false` acceptance on the three inputs remains open.
+Body translation, the
 [specialization-independence obligation](https://github.com/vrai-lang/vrai/issues/551)
 and the other G4 production replacement gates remain open.

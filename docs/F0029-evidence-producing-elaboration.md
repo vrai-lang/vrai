@@ -237,8 +237,9 @@ for every-N safety only.** Finite and fixed induction remain in G3.
 The [family agreement proof and cost estimate](research/f0029-family-agreement.md)
 cover production model selection and request extraction at every positive
 size, including the original graph. The [checker pass proofs](research/f0029-family-checker.md)
-cover declarations and direct model lowering separately. Connecting them
-through body checking and proving recursion acceptance remain open.
+cover declarations, direct model lowering and the selected `next` body.
+Full acceptance still needs the other body derivations and a check of
+the resulting call graph.
 The checker remains authoritative.
 Production body translation, SI-05 and the other M5 gates remain open.
 
