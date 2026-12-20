@@ -1269,12 +1269,13 @@ experimental-family-passes runner modules dump out:
         (cd "../../${module%%/*}" && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
             -o "$modules/$module.olean" "$module.lean")
     done
-    for leaf in FamilyFields FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
+    just experimental-bounded-export {{quote(dump)}} "$out/bounded_publish"
+    for leaf in FamilyFields FamilyBounds FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
         FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion FamilyFinish FamilyBodyEntry \
         FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes FamilySteps FamilyChoices FamilySegments \
-        FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyPayload FamilyQuant FamilyInfer \
+        FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer \
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
-        FamilyTerms FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
+        FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
         FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
         FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
@@ -1283,12 +1284,13 @@ experimental-family-passes runner modules dump out:
     done
     templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked
         FamilyRoute FamilyAnnotations)
-    for name in tcommit prepared publish; do
+    for name in tcommit prepared publish bounded_publish; do
         dir="$out/$name"
         current=("${templates[@]}")
-        # The selected next starts with one binder on publish and tcommit.
-        # Prepared has two coordinator arms before its nested choice.
-        if [[ $name = tcommit || $name = publish ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
+        # Only prepared starts with coordinator arms before its nested choice.
+        # All three production targets start with a single actor binder.
+        if [[ $name != prepared ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
+        if [[ $name = bounded_publish ]]; then current+=(FamilyBoundLookups); fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
                 FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)

@@ -54,24 +54,24 @@ def given (fs : List Assignment) (seen : List String) :=
 
 def Writes (s : St) (env : Env) (d : Nat) (ds : List Check.Field)
     (fs : List Assignment) (seen : List String) (l u : Log) :=
-  ∀ step : Assign, (∀ (x : Ident) (v : Expr) (f : Check.Field) (acc : List String) (a b : Log),
+  ∀ step : Assign, (∀ (x : Ident) (v : Expr) (f : Check.Field) (acc : List String) (a b : Log) (out : V),
     ds.find? (·.name == x.text) = some f → acc.contains x.text = false →
-    Returns s env (exprAt d v (some f.ty)) {ty := f.ty} a b →
+    Returns s env (exprAt d v (some f.ty)) out a b →
     Returns s env (step (x,some v) acc) (.yield (x.text :: acc)) a b) →
     Returns s env (forIn fs seen step) (given fs seen) l u
 
 def noFields {s k env d ds seen} : Evidence k (Writes s env d ds [] seen) :=
   Evidence.pure fun _ _ _ => rfl
 
-def field {s k env d fs v} {ds : List Check.Field} {seen : List String} {x : Ident}
+def field {s k env d fs v out} {ds : List Check.Field} {seen : List String} {x : Ident}
     (f : Check.Field)
     (found : ds.find? (·.name == x.text) = some f)
     (fresh : seen.contains x.text = false)
-    (value : Eval s k env d v (some f.ty) f.ty)
+    (value : Evidence k (Returns s env (exprAt d v (some f.ty)) out))
     (tail : Evidence k (Writes s env d ds fs (x.text :: seen))) :
     Evidence k (Writes s env d ds ((x,some v)::fs) seen) :=
   value.pair tail fun _ _ _ h rest step run => by
-    have first := run x v f seen _ _ found fresh h
+    have first := run x v f seen _ _ _ found fresh h
     unfold Returns at first ⊢
     rw [List.forIn_cons,StateT.run_bind,first,ok_bind]
     exact rest step run
@@ -149,7 +149,7 @@ def literal {s k env d id name ds fs base p sp ns} {x : Ident}
       dsimp only
       generalize stepEq : (fun (i : Ident × Option Expr) (_ : List String) => _) = step
       have run := check step (by
-        intro y v f acc b c found fresh hit
+        intro y v f acc b c _ found fresh hit
         unfold Returns at *
         rw [← stepEq]
         dsimp only

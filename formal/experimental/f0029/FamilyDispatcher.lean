@@ -115,23 +115,56 @@ theorem nextVisit (xs : List Ident) (l : Log) (free : Free l (nextProof xs).site
   exact action_visit (h := nextHeader) (t := declared xs) (ns := schema.names)
     (by kernel_rfl) (nextProof xs) l (of_decide_eq_true (by kernel_rfl)) free
 
+-- The declaration pass records integer literals before any body runs.
+def boundSites : List Site :=
+  (rootFile header.labels).ast.items.flatMap fun
+    | .struct r => r.fields.flatMap fun d => match d.ty with
+      | .mk (.range lo hi true) _ => [slot lo.sp,slot hi.sp]
+      | _ => []
+    | _ => []
+
+def seedTypes (x : Site) : Option Check.Ty := if x ∈ boundSites then some .int else none
+
+theorem priorTypes (xs : List Ident) (x : Site) : (declared xs).tyAt.get? x = seedTypes x := by
+  let add := fun (m : Std.HashMap Site Check.Ty) (p : Site) => m.insert p .int
+  have eq : (declared xs).tyAt = boundSites.foldl add {} := by kernel_rfl
+  rw [eq]
+  have read (ps : List Site) (m : Std.HashMap Site Check.Ty) :
+      (ps.foldl add m).get? x = if x ∈ ps then some .int else m.get? x := by
+    induction ps generalizing m with
+    | nil => simp
+    | cons p ps ih =>
+      rw [List.foldl_cons,ih]
+      simp [add,Std.HashMap.getElem?_insert]
+      grind
+  rw [read]
+  simp [seedTypes]
+
+theorem unused {xs : List Ident} {ps : List Site} (sep : (boundSites ++ ps).Nodup) :
+    Free (capture (declared xs)) ps := by
+  suffices ∀ s : Check.St, (∀ x, s.tyAt.get? x = seedTypes x) → Free (capture s) ps from
+    this _ (priorTypes xs)
+  intro s eq x hx
+  change s.tyAt.get? x = _
+  rw [eq,seedTypes,ite_eq_right (fun h => (List.nodup_append.mp sep).2.2 x h x hx rfl)]
+
+theorem noCalls (xs : List Ident) : (declared xs).refs = {} := by
+  unfold declared
+  rw [Methods.frame,(typedAt _).frame]
+  rfl
+
 theorem nextChecked (xs : List Ident) :
     ∃ u, (Check.defineCallable nextHeader.1 none nextHeader.2).run (declared xs) =
       .ok ((),putLog (declared xs) u) ∧
       u.refs.getD (key header.next) [] = (nextProof xs).calls := by
-  have empty : (declared xs).tyAt = {} ∧ (declared xs).refs = {} := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    exact ⟨rfl,rfl⟩
   have free : Free (capture (declared xs)) (nextProof xs).sites := by
-    intro x _
-    simp [capture,empty.1]
+    exact unused (of_decide_eq_true (by kernel_rfl))
   obtain ⟨u,v,delta⟩ := nextVisit xs _ free
   have checked := visit_one (tablesAt xs) (startAt xs) nextMem v
   rw [put_capture] at checked
   refine ⟨u,checked,?_⟩
   rw [delta.graph]
-  simp [capture,empty.2]
+  simp [capture,noCalls]
 
 #print axioms nextChecked
 run_cmd audit ``nextVisit
@@ -154,16 +187,13 @@ theorem assemble (n : Nat) (pos : 0 < n)
     (front : Segment schema.names stateId (declared (labels n)) beforeNext)
     (back : Segment schema.names stateId (declared (labels n)) afterNext)
     (fuel : Nat) (bound : fuel ≤ checkDepth)
+    (sep : (boundSites ++ (front.join ((dispatcher (labels n)).join back)).sites).Nodup)
     (unique : (front.join ((dispatcher (labels n)).join back)).sites.Nodup)
     (graph : recursionOK methods (front.join ((dispatcher (labels n)).join back)).outgoing fuel = true) :
     let h := specialized (labels n)
     ∃ v, Check.checkModelInfo (graphAt n) request.2 true false =
       .ok ({invariants := h.invs.map key, deadlock := h.deadlock},v) := by
-  have empty : (declared (labels n)).tyAt = {} ∧ (declared (labels n)).refs = {} := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    exact ⟨rfl,rfl⟩
-  obtain ⟨last,blocks,out⟩ := Segment.replay _ empty unique
+  obtain ⟨last,blocks,out⟩ := Segment.replay _ (noCalls _) (unused sep) unique
   rw [order] at blocks
   exact ⟨_,(acceptAt n pos last blocks _ out fuel bound graph).2⟩
 

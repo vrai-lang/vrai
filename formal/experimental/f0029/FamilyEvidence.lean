@@ -82,18 +82,18 @@ abbrev Eval (s : St) (k : String) (env : Env) (d : Nat) (e : Expr) (w : Option T
 abbrev Raw (s : St) (k : String) (env : Env) (d : Nat) (e : Expr) (w : Option Ty) (t : Ty) :=
   Evidence k (Returns s env (exprBodyAt (d+1) e w) {ty := t})
 
-def inner {s env d e w t} (root : Root s)
-    (body : Raw s k env d e w t) : Evidence k (Returns s env (exprInnerAt (d+2) e w) {ty := t}) where
+def inner {s env d e w} {v : V} (root : Root s)
+    (body : Evidence k (Returns s env (exprBodyAt (d+1) e w) v)) : Evidence k (Returns s env (exprInnerAt (d+2) e w) v) where
   sites := slot e.sp :: body.sites
   calls := body.calls
-  summary := sequence body.summary (some (fun a => a.save e.sp t))
+  summary := sequence body.summary (some (fun a => a.save e.sp v.ty))
   run := by
     intro l nd fresh
     obtain ⟨ne,tail⟩ := List.nodup_cons.mp nd
     obtain ⟨u,done,r⟩ := body.run l tail (fun z h => fresh z (.tail _ h))
     obtain ⟨a,r⟩ := withNotes.mp r
     have vacant := (r.types _ ne).trans (fresh _ (.head _))
-    refine ⟨saves s u e.sp t,save_inner root vacant done,
+    refine ⟨saves s u e.sp v.ty,save_inner root vacant done,
       withNotes.mpr ⟨a.thenDo (tracked (notes_save s u _ _)),?_,r.graph⟩⟩
     intro x hx
     simp only [List.mem_cons,not_or] at hx

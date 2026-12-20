@@ -27,7 +27,8 @@ structure Typed (ns : Names) (s last : St) : Prop where
   scope : Scope ns last
   frame : last = {s with
     types := last.types, typeUnits := last.typeUnits, names := last.names,
-    atoms := last.atoms, ctors := last.ctors}
+    atoms := last.atoms, ctors := last.ctors,
+    typed := last.typed, tyAt := last.tyAt, boundNames := last.boundNames, boundExprs := last.boundExprs}
 
 theorem type_passes {g : Graph} {f : SourceFile} {m : ModelItem} {p : Plan} (h : Frame.Header)
     (one : h.more = []) (entries : m.entries = h.entries)
@@ -65,7 +66,10 @@ theorem type_passes {g : Graph} {f : SourceFile} {m : ModelItem} {p : Plan} (h :
       rfl
     have steps : t.units[0]!.file.items.mapM (edit ns) = some es := by
       rw [units]; exact edits
-    obtain ⟨defined,changes⟩ := define_types (s := t) a.toScope (by rw [units]; rfl) steps
+    have ready : BoundReady t := by
+      rw [keep]
+      exact ⟨rfl,rfl,rfl,rfl,fun _ => Or.inl (by simp [s,start])⟩
+    obtain ⟨defined,changes⟩ := define_types (s := t) a.toScope ready (by rw [units]; rfl) steps
     refine ⟨?_,changes.scope a.toScope,?_⟩
     · unfold typePasses
       rw [StateT.run_bind,first]
@@ -80,7 +84,9 @@ theorem type_passes {g : Graph} {f : SourceFile} {m : ModelItem} {p : Plan} (h :
       change _ = {s with
         types := (applyEdits t es).types, typeUnits := (applyEdits t es).typeUnits,
         names := (applyEdits t es).names, atoms := (applyEdits t es).atoms,
-        ctors := (applyEdits t es).ctors}
+        ctors := (applyEdits t es).ctors, typed := (applyEdits t es).typed,
+        tyAt := (applyEdits t es).tyAt, boundNames := (applyEdits t es).boundNames,
+        boundExprs := (applyEdits t es).boundExprs}
       rw [changes,keep]
 
 theorem Typed.same_names {s t u v ns} (a : Typed ns s t) (b : Typed ns u v) (x : String) :
