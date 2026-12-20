@@ -42,8 +42,53 @@ def failed(directory: Path, model: str) -> dict:
     return obj
 
 
-def damaged(directory: Path) -> None:
+def missing(directory: Path, leaf: str, model: str) -> None:
     # Unlink only the test copy, never write through a shared inode.
+    with TemporaryDirectory(dir=directory.parent) as root:
+        copy = Path(root) / "install"
+        shutil.copytree(directory, copy, copy_function=os.link)
+        (copy / "checker" / leaf).unlink()
+        result = failed(copy, model)
+        require(result["engine"] is None and result["error"], f"searched without {leaf}")
+        print(f"rejected missing {leaf} before search")
+
+
+def bundle_controls(directory: Path) -> None:
+    checker = directory / "checker"
+    root = checker / "bundle"
+    model = "three_rms"
+    stage = runpy.run_path(str(HERE / "rust_search_stage.py"))
+    builder = runpy.run_path(str(HERE / "rust_family_bundle.py"))
+    plan = CASES["parse"]((checker / "front/family/plan.json").read_bytes())
+    edges = {**CASES["parse"]((checker / "edges.json").read_bytes()),
+             **plan["shared"], **plan["local"]}
+    imports = builder["closure"]({k: set(v) for k, v in edges.items()})
+    names = [n for n in plan["local"] if n in imports]
+    require(names == plan["bundle"] and len(names) == 32, "wrong family proof inventory")
+    require(CASES["parse"]((root / "imports.json").read_bytes()) ==
+            {k: sorted(v) for k, v in imports.items()}, "wrong family imports")
+    exporter = directory / "surface_ast_dump"
+    require((root / "exporter.sha256").read_text().strip() == stage["digest"](exporter) and
+            (checker / "sources.sha256").read_text().strip() == stage["PIN"],
+            "wrong family build inputs")
+    graph = builder["export"](exporter, MODELS[model][0], model)
+    require((root / "surface.json").read_bytes() == graph and
+            (root / "selection").read_bytes() == model.encode(), "incorrect bundle key")
+    manifest = checker / "manifest.json"
+    require(stage["digest"](manifest) == (directory / "seal").read_text().strip(),
+            "unsealed checker")
+    hashes = CASES["parse"](manifest.read_bytes())["hashes"]
+    leaves = {"surface.json", "selection", "imports.json", "exporter.sha256",
+              *("modules/" + name + ".olean" for name in names)}
+    require({k for k in hashes if k.startswith("bundle/")} == {"bundle/" + k for k in leaves}
+            and all(stage["digest"](root / k) == hashes["bundle/" + k] for k in leaves),
+            "unsealed family artifact")
+    print(f"family seal: {model}, {len(names)} objects, {len(imports)} project modules")
+    for leaf in ("surface.json", "selection", "imports.json", "modules/FamilyAcceptedFull.olean"):
+        missing(directory, "bundle/" + leaf, model)
+
+
+def damaged(directory: Path) -> None:
     for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
                  "modules/RustSearchChunks.olean",
                  "front/family/plan.json", "front/family/RustSearchVerify.lean",
@@ -53,13 +98,7 @@ def damaged(directory: Path) -> None:
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "RustSearchKernel.lean", "RustSearchVerify.lean", "rust_search_check.py",
                  "sources.sha256", "manifest.json"):
-        with TemporaryDirectory(dir=directory.parent) as root:
-            copy = Path(root) / "install"
-            shutil.copytree(directory, copy, copy_function=os.link)
-            (copy / "checker" / leaf).unlink()
-            result = failed(copy, "one_proc")
-            require(result["engine"] is None and result["error"], f"searched without {leaf}")
-            print(f"rejected missing {leaf} before search")
+        missing(directory, leaf, "one_proc")
 
 
 def substitute(copy: Path, original: Path, attack: str) -> None:
@@ -198,7 +237,9 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
+    if len(sys.argv) == 3 and sys.argv[2] == "--bundle":
+        bundle_controls(Path(sys.argv[1]))
+    elif len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
         readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
     elif len(sys.argv) == 3:
         captures(Path(sys.argv[1]), Path(sys.argv[2]))

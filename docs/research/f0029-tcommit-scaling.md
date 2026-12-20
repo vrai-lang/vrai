@@ -194,3 +194,48 @@ the write without an active key. All 207 Lean inputs in the SI-05
 plan match `5d5c8f651` byte for byte. The statement and its hypotheses
 are unchanged. These source comparisons do not establish installed
 receipt issuance or its memory cost.
+
+## Graph-dependent production proofs
+
+The 69.55 s production phase above divides into 44.02 s for the 32
+modules ending at `FamilyAcceptedFull`, 20.01 s for plain acceptance
+and 5.51 s for packet binding, alignment and assembly. These are sums
+of per-process times from the same 34-state observation. Only the
+first group is in scope for this experiment. The target is at least
+35 s saved per repeated installed transaction, accounting separately
+for construction, storage and the cold run.
+
+### Checkpoints 1 to 4
+
+The experimental [B3 recipes](../../formal/experimental/f0029/b3.just)
+accept `b3-install out bundle` on an empty destination. The default
+`plain` installation remains the comparison. The trusted builder
+exports the unchanged `tcommit.spock` with the installation's own
+exporter and selects `three_rms`. It keeps the entire graph, including
+paths, spans, declarations and inventory. Object keys are sorted for
+comparison. Array order and the UTF-8 selection are preserved.
+
+The builder compiles the 32 production modules from reviewed sources
+in an empty directory with only the newly built shared parents. A
+separate Lean consumer checks the type and axioms of `acceptedAnchor`
+and reports actual imports. The builder compares all 280 project
+modules and their edges with the source closure. The CLI manifest
+binds the graph, selection, exporter digest, import record and each
+compiled object together with the checker, proof source pin, build
+plan, shared objects, interpreter and Lean compiler. The seal is
+embedded in the CLI after this build. The same trusted builder,
+compiler, library and OS assumptions apply as in the
+[installation contract](f0029-rust-capture.md#issuance-and-trust-boundary).
+
+`b3-bundle-check out` checks the inventory, repeats the export and
+removes the graph, selection, import record and root object from
+separate copies. Each damaged copy must withhold evidence before
+search. At checkpoint 4 the objects are outside the execution search
+path. There is no writable cross-run cache.
+
+The integration gate requires fresh kernel equality of the graph and
+selection even on a match. A different supported graph must follow
+the fresh proof path. Damage to a sealed installation is an evidence
+failure. Keep the full plain pass, including both drains and recursion,
+as well as the new capture, F0020, source and IR row checks, inventory
+and `Run.verified` on every invocation.

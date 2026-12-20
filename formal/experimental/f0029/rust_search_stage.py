@@ -15,8 +15,9 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "8bfedda0aee8442f1f4f2241936e4ddab5d7927a07a5eaeb05e900aed9190c77"
-TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
+PIN = "667ed9c3f5a358ba9f06b48217a2d96022b8bb7fa146afd6b6640e32f5c9cc0f"
+TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustFamilyBundleAudit.lean",
+           "rust_family_bundle.py")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
 
@@ -108,7 +109,12 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
         shutil.copyfile(paths[name], dest / (name + ".lean"))
     require((len(parents), len(static), len(local)) == (54, 26, 40),
             "unexpected family proof inventory")
-    (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **static}, local=local)))
+    reached = runpy.run_path(str(out / "rust_family_bundle.py"))["closure"](graph)
+    bundle = [name for name in local if name in reached]
+    require(len(bundle) == 32 and bundle[0] == "InductionSelect" and
+            bundle[-1] == "FamilyAcceptedFull", "unexpected graph-dependent family modules")
+    (front / "plan.json").write_text(json.dumps(
+        dict(shared={**parents, **static}, local=local, bundle=bundle)))
     # Only the provider of Kernel.established changes. Pin both complete sources.
     first, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
     require(first == "import InstanceRustInventory", "unexpected verification entry point")
@@ -174,7 +180,7 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path) -> None:
+def install(out: Path, exporter: Path | None = None) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
@@ -199,6 +205,14 @@ def install(out: Path) -> None:
             shutil.copyfile(work / obj, checker / obj)
     (checker / "tools").write_text(str(lean) + "\n")
     (checker / "sources.sha256").write_text(PIN + "\n")
+    if exporter is not None:
+        shutil.copyfile(exporter, out / "surface_ast_dump")
+        (out / "surface_ast_dump").chmod(0o700)
+        source = FORMAL.parent / "spock/specs/tcommit.spock"
+        builder = runpy.run_path(str(checker / "rust_family_bundle.py"))
+        audit = runpy.run_path(str(HERE / "rust_imports.py"))["compiled_edges"]
+        builder["build"](checker, out / "surface_ast_dump", source, "three_rms", audit)
+        require(digest(lean) == compiler, "compiler changed during family build")
     hashes = {str(p.relative_to(checker)): digest(p) for p in checker.rglob("*") if p.is_file()}
     python = Path(sys.executable).resolve()
     hashes.update({str(lean): compiler, str(python): digest(python)})
@@ -208,4 +222,5 @@ def install(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    install(Path(sys.argv[1]).resolve())
+    require(len(sys.argv) in (2, 3), "expected destination and optional family exporter")
+    install(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None)

@@ -31,6 +31,17 @@ def family_cases(work: Path) -> None:
     family = work / "front" / "family"
     require((family / "plan.json").is_file(), "no installed tcommit production proof")
     plan = json.loads((family / "plan.json").read_bytes())
+    # The reusable parent must close over the exported graph alone. The
+    # entire packet path, including plain acceptance, stays per invocation.
+    frozen = plan.get("bundle", [])
+    require(len(frozen) == 32 and frozen[0] == "InductionSelect" and
+            frozen[-1] == "FamilyAcceptedFull", "missing graph-only proof plan")
+    rest = [leaf for leaf in plan["local"] if leaf not in frozen]
+    require(set(rest) == {"RustSearchKernel", "RustSearchFront", "RustSearchEdges",
+                          "RustSearchSweep", "RustSearchInventory", "RustFamilyPacket",
+                          "RustFamilyInventory", "RustFamilyEstablished"}, "wrong packet boundary")
+    require(all(set(plan["local"][leaf]).isdisjoint(rest) for leaf in frozen),
+            "bundle depends on fresh packet")
     require(list(plan["local"])[-1] == "RustFamilyEstablished" and
             {"RustSearchSweep", "RustSearchInventory", "FamilyAcceptedFull",
              "RustFamilyInventory"} <= plan["local"].keys(), "incomplete family proof")
@@ -47,6 +58,7 @@ def family_cases(work: Path) -> None:
         with rejected("different proof selection", "model selection mismatch"):
             route(other, proposed)
     rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
+    bundle_cases(work, rows, frozen)
     rows["RustSearchReadiness"] = ["RustSearchQuote"]
     rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]
     audit = checker["imports"]
@@ -64,10 +76,30 @@ def family_cases(work: Path) -> None:
                 audit(work, path.name, True)
 
 
+def bundle_cases(work: Path, rows: dict[str, list[str]], frozen: list[str]) -> None:
+    bundle = runpy.run_path(str(work / "rust_family_bundle.py"))
+    audit = runpy.run_path(str(HERE / "rust_imports.py"))["compiled_edges"]
+    edges = {k: set(v) for k, v in rows.items()}
+    expected = bundle["closure"](edges)
+    STAGE["require"](all(n in expected for n in frozen), "unreachable bundled proof")
+    for leaf in ("RustSearchKernel", "RustSearchSweep", "RustFamilyInventory"):
+        with rejected("family proof imports " + leaf, "packet-dependent bundle import"):
+            bundle["closure"]({**edges, "InductionSelect": {"Induction", leaf}})
+    path = work / "bundle-imports.json"
+    imports = [(n, rows[n]) for n in expected]
+    path.write_text(json.dumps(imports))
+    audit(path, expected)
+    for leaf in ("InductionSelect", "FamilyAcceptedFull", "Surface.Check.Expr"):
+        path.write_text(json.dumps([row for row in imports if row[0] != leaf]))
+        with rejected("family bundle missing " + leaf, "compiled imports differ"):
+            audit(path, expected)
+
+
 def source_cases(work: Path) -> None:
     reviewed = STAGE["reviewed"]
     reviewed(work)
     for leaf in ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustSearchReadiness.lean",
+                 "RustFamilyBundleAudit.lean", "rust_family_bundle.py",
                  "rust_search_check.py", "front.json", "front/InstanceRustReaders.lean",
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",

@@ -6,29 +6,41 @@ b3-negative:
 b3-row-stage packet sha out:
     python3 -IB ../../../ci/experimental/f0029/row_cost.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
 
-b3-install out:
+# bundle builds the selected production proof inside the installation seal.
+b3-install out mode="plain":
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
+    mode={{quote(mode)}}
     [[ "$out" = /* && "$out" != *:* ]]
+    [[ "$mode" = plain || "$mode" = bundle ]]
     umask 077
     mkdir "$out"
     out=$(cd "$out" && pwd -P)
     install="$out/install"
-    python3 -IB rust_search_stage.py "$install"
-    cd ../../../spock
-    unset VRAI_CAPTURE
+    unset VRAI_CAPTURE VRAI_B3_SEAL
     export CARGO_TARGET_DIR="$out/target"
+    (cd ../../../spock && cargo +1.97 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run)
+    exporter="$CARGO_TARGET_DIR/gate/examples/surface_ast_dump"
+    if [[ "$mode" == bundle ]]; then
+        python3 -IB rust_search_stage.py "$install" "$exporter"
+    else
+        python3 -IB rust_search_stage.py "$install"
+        cp "$exporter" "$install/"
+    fi
+    cd ../../../spock
     export VRAI_B3_SEAL
     VRAI_B3_SEAL=$(cat "$install/seal")
     [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
-    cargo +1.97 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run
-    cp "$CARGO_TARGET_DIR/gate/examples/surface_ast_dump" "$install/"
     cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence
     cp "$CARGO_TARGET_DIR/gate/spock" "$install/"
     { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
 
 b3-integration out: b3-negative (b3-install out) (b3-check out)
+
+# Check the sealed installation without issuing a receipt.
+b3-bundle-check out:
+    python3 -IB rust_search_readiness.py {{quote(out)}}/install --bundle
 
 # The engine tests save their actual observed packets for independent checking.
 b3-check out:

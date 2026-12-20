@@ -52,6 +52,12 @@ whole cover for membership. The final proof covers all remaining rows,
 even when the schedule is empty. The issuance theorem, replay checks
 and trusted quotation and rendering boundaries stay the same.
 
+The [family proof experiment](research/f0029-tcommit-scaling.md#graph-dependent-production-proofs)
+allows the trusted installation builder to seal production lemmas about
+one complete exported graph and selection. The Rust search, captured
+rows, request alignment and issuance theorem remain fresh obligations
+on every invocation. No search verdict or receipt is reusable.
+
 ## Conditions for graduation
 
 Users supply models, properties and any necessary strengthening in the
