@@ -266,3 +266,48 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     crate::certified_strict::search::checker::tests::replies(&one, &two)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "experimental read-back preflight requires an installed B3"]
+fn capture_read_back() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../formal/experimental/semantics/fixtures/write_read.spock")
+        .canonicalize()?;
+    let tail = capture(Path::new(&directory), &source, "tail")?;
+    let zero = capture(Path::new(&directory), &source, "zero")?;
+    assert_ne!(tail.frozen.run, zero.frozen.run);
+    let success = tail.packet()?;
+    let failure = zero.packet()?;
+    assert_eq!(success.graph, failure.graph);
+    assert_eq!(success.exit, 0);
+    assert!(matches!(success.kind, Kind::Ok));
+    assert_eq!((success.distinct, success.cover.len()), (13, 13));
+    assert!(success.rows.is_empty());
+    assert_eq!(failure.exit, 12);
+    assert!(matches!(failure.kind, Kind::Invariant));
+    assert_eq!(failure.name, "State::read_back");
+    assert_eq!(failure.rows.len(), 2);
+    assert!(failure.cover.is_empty());
+    for c in [&tail, &zero] {
+        let packet = c.packet()?;
+        assert_eq!(packet.requests.len(), 1);
+        assert_eq!(packet.requests[0].key.name.as_str(), "State::read_back");
+        let folder = Path::new(&scratch).join(&c.frozen.selection.model);
+        fs::create_dir(&folder)?;
+        let stage = c.stage()?;
+        let digest = stage.check(c)?;
+        fs::write(folder.join("stdout"), &c.output.stdout)?;
+        fs::write(folder.join("stderr"), &c.output.stderr)?;
+        fs::write(folder.join("rust-run.json"), &stage.bytes)?;
+        println!(
+            "{} capture only: cover {}, trace {}, sha256 {}",
+            c.frozen.selection.model,
+            packet.cover.len(),
+            packet.rows.len(),
+            digest.as_str()
+        );
+    }
+    Ok(())
+}

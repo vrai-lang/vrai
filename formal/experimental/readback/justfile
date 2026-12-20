@@ -1,0 +1,22 @@
+# Diagnostics only. Supply the directory containing the installed B3 spock.
+capture install out guard:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    install={{quote(install)}}
+    out={{quote(out)}}
+    [[ "$install" = /* && "$out" = /* ]]
+    unset VRAI_CAPTURE
+    export VRAI_B3_INSTALL="$install" VRAI_B3_SCRATCH="$out"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$install/seal")
+    [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
+    echo "5eff86bdec57b9f83a933730fd50151bb5c07107e49695217487685c81644502  ../semantics/fixtures/write_read.spock" | shasum -a 256 --check
+    mkdir "$out"
+    python3 -B {{quote(guard)}} ../../../spock -- test --locked -p spock-cli --bin spock \
+        --features experimental-rust-evidence certified_strict::search::packet::tests::capture_read_back \
+        -- --ignored --exact --nocapture
+    for model in tail zero; do
+        test -s "$out/$model/rust-run.json"
+        test ! -e "$out/$model/claim.json"
+    done
