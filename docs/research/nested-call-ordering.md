@@ -2,11 +2,12 @@
 
 **Status: Rust side measured, Lean side predicted and not yet run.** A caller that
 binds a callee's result (`let t = self.callee();`) meets the callee's later faults
-in a different order in the Rust engine and in the Lean IR evaluator. Every
-fixture fails in both, so no passing check and no certificate depends on it. What
-differs is which problem is reported first. Source inspection only said this;
-the Rust column below is measured, the Lean column is a prediction until
-`lean_compare.py` runs.
+in a different order in the Rust engine and in the Lean IR evaluator. In two
+fixtures this changes the observable outcome category (Rust reports an invariant
+violation where the IR evaluator reports an evaluation error). In three more it
+changes only which fault, or how many successors, are reported. Source
+inspection suggested this; the Rust column below is measured, the Lean column is a
+prediction until `lean_compare.py` runs.
 
 ## Where the order comes from
 
@@ -47,6 +48,7 @@ callee arm `self.n + 1` (integer overflow at MAX). `E1` is the caller's
 | invariant_vs_callee_fault | A=0, E2 | `t`, invariant `n > 0` | invariant violated at n=0 | none | init, callee:0 | 2 |
 | invariant_reversed_arms | E2, A=0 | `t`, invariant `n > 0` | overflow (E2) | line 5 | init | 1 |
 | invariant_no_callee_fault | 0, 0 | `t`, invariant `n > 0` | invariant violated at n=0 | none | init, callee:0 | 2 |
+| enabled_guard_only | A=0, E2 | `self`, guarded by `enabled` | ok | none | none | 2 |
 | order_ab / order_ba | 1,2 / 2,1 | `t.n + 10`, invariant `n < 11` | invariant violated at 11 / 12 | none | first callee yield | 2 |
 
 `caller_fault_first` and `invariant_vs_callee_fault` are the separating cases.
@@ -59,29 +61,61 @@ has already emitted the first callee yield (`generated` 2) when it reports E2.
 `order_ab` and `order_ba` show that successor order follows the callee's arm order
 through the continuation.
 
+## Variants
+
+`enabled_guard_only` and `enabled_guard_reversed` guard `next` with
+`require enabled(self.callee())`, which stops at the callee's first yield: Rust and
+Lean both pass the first and both report E2 on the second.
+`enabled_guard_then_bind` adds the bind after the guard and behaves like
+`caller_fault_first`. `constraint_excluded` and `constraint_excluded_invariant`
+use `constraints = [S::positive]`, which excludes the first yield (n=0); Rust still
+runs its continuation and checks the invariant on it before arm 2, as
+[any-error-semantics](any-error-semantics.md) found. A `Try` region cannot be
+written in a model (`Builtin::Defined` is only wrapped around `--cover` goals,
+RFD0004), so no fixture exists for it.
+
 ## Predicted Lean results (not measured)
 
-From `collect` and `stepD`, for the start state of each fixture: an error at the
-callee's fault (overflow) for every fixture with E2, with no successors listed;
-division by zero for `no_callee_fault`; successors `[0, 0]` for
-`invariant_no_callee_fault` and `[11, 12]` / `[12, 11]` for the `order_*` pair.
-Fixtures disagreeing with Rust on the first problem: `caller_fault_first`
-(Rust E1, Lean E2) and `invariant_vs_callee_fault` (Rust invariant, Lean E2).
+From `collect`, `firstOk` and `stepD`: the callee's first fault for every fixture that
+has one, with no successors listed; division by zero for `no_callee_fault`;
+successors `[0, 0]` for `invariant_no_callee_fault`, `[11, 12]` / `[12, 11]` for the
+`order_*` pair, and `[self]` for `enabled_guard_only`.
 
 ## Classification
 
-**Diagnostic disagreement**, not missed successors, a certification refusal or an
-incorrect certificate. Both evaluators reject every disagreeing fixture, so
-safety verdicts agree. A certificate is issued only after a passing check, and no
-fixture passes, so none can be issued for them. What this does not establish:
-models where the callee fault is guarded by `enabled`, wrapped in a `Try`, or
-excluded by a constraint were not tried, and RFD0004's first-problem wording
-should say which of the two orders it means.
+An invariant violation against an evaluation error is an observable outcome
+disagreement even when neither run calls the model safe. A diagnostic
+disagreement keeps the outcome category and differs in the fault, trace or
+successors emitted before it.
+
+| Fixture | Predicted classification |
+|---|---|
+| invariant_vs_callee_fault | outcome (Rust invariant, Lean error E2) |
+| constraint_excluded_invariant | outcome (Rust invariant, Lean error E2) |
+| caller_fault_first | diagnostic (Rust E1, Lean E2) |
+| enabled_guard_then_bind | diagnostic (Rust E1, Lean E2) |
+| no_caller_fault | diagnostic (both E2; Rust emitted 1 successor first, Lean 0) |
+| constraint_excluded | diagnostic (both E2; Rust emitted 1 successor first, Lean 0) |
+| the other eight | none predicted |
+
+Whether any of these is a missed successor, a certification refusal or an incorrect
+certificate is a separate question, answered by the certification probe below:
+no certificate exists for a failing check.
+
+## Certification probe
+
+`cert/` holds three fixtures with a trivial abstract spec and
+`refines = [cert_spec::main via S::as_spec]`. Measured with `spock check
+--certificate`: `enabled_guard_only` (admitted) issues a certificate (1 state, 0
+steps); `caller_fault_first` (exit 150) and `invariant_vs_callee_fault` (exit 12)
+issue none. `lean_compare.py` also runs `spockworld` on the issued certificate and
+fails if a certificate is issued for a failing check. The `spockworld` result is
+not yet measured.
 
 ## Reproduce
 
 ```
 cd docs/research/nested-call-ordering
 python3 run_rust.py /path/to/spock          # compare with observed.tsv
-python3 lean_compare.py /path/to/spock /path/to/repo /path/to/workdir   # needs lake
+python3 lean_compare.py /path/to/spock /path/to/repo /path/to/workdir   # needs lake; exits 1 on any Rust/Lean disagreement
 ```
