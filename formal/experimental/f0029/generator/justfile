@@ -71,8 +71,9 @@ case-leaf shared generator out module:
     out={{quote(out)}}
     module={{quote(module)}}
     [[ "$out" = /private/tmp/* && "$out" != *:* && "$module" =~ ^[A-Za-z]+$ ]]
-    [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
     just --justfile ../challenge/justfile preflight
+    if [[ "$module" = BarrierControls ]]; then cp "$module.lean" "$out/"; fi
+    [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
