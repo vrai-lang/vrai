@@ -31,3 +31,16 @@ closure-capture guard install out:
     python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock-cli \
         --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --test-threads=1 --nocapture
+
+# Stage separately so the guarded host can invoke Lean directly.
+closure-controls captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -m 700 "$out"
+    cp ClosureControls.lean "$out/"
+    cp ../f0029/RustSearch{Packet,Links,Rows,Quote,Chunks,Receipt,}.lean "$out/"
+    for model in mc one_proc two_procs three_rms; do
+        mkdir "$out/$model"
+        cp {{quote(captures)}}/"$model/rust-run.json" "$out/$model/"
+    done
