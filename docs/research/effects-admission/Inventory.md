@@ -905,9 +905,10 @@ when its storage cannot be resolved.
 The ordinary pass can reuse the nominal finiteness calculation for a generic
 record or variant whose stored types do not mention its parameters. It can
 likewise follow an alias with a parameter-independent target. The actual
-arguments must resolve. The scan is conservative about name collisions and
-depth. Domains requiring substitution remain unsupported. The effect pass
-does not gain generic instantiation.
+arguments must resolve. This calculation applies to a domain queried by
+the binder check. At `6c30d9b9b`, the separate traversal of range bounds
+in referenced declarations discarded their parameters. The containment
+check below addresses that loss. The effect pass does not instantiate generics.
 
 [Declaration discovery](../../../formal/experimental/semantics/SemFrame.lean)
 now returns no list if a root or a followed declaration reaches the name
@@ -922,7 +923,7 @@ On `9ced1de73`, ten Rust rejections reached ready and the finite generic
 `Result` and `Seq` cases refused. All 13 Rust rejections now refuse.
 Of 13 Rust successes, 12 now reach ready and one hits the discovery limit.
 [`template_domain_controls`](../../../formal/experimental/semantics/SemEffectControls.lean)
-checks each full load, including both depth diagnostics. The gate covers
+checks each full load, including both depth diagnostics. At `6c30d9b9b` the gate covered
 **1,150 selections in 1,070 files**, including 762 effect selections.
 All 1,124 prior frame and load results and diagnostics, 13 B0 loads,
 466 historical probes and 2,864 tracked corpus frame results were unchanged.
@@ -942,6 +943,61 @@ All 1,124 prior frame and load results and diagnostics, 13 B0 loads,
 | Bare Bool arity | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_bare_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_bare_bad.spock) |
 | Shallow reference | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_bad.spock) |
 | Exhausted reference | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_ok.spock) | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_bad.spock) |
+
+#### Containment of parameter-dependent range bounds
+
+At `6c30d9b9b`, a global `type A = Bool` could hide a parameter `A` in
+a range endpoint. For `Box<Int>`, [Rust installs the arguments](../../../spock/crates/spock_types/src/lower/generics.rs#L314-L333)
+and [looks up lexical parameters first](../../../spock/crates/spock_types/src/lower.rs#L2105-L2113).
+It rejects `all x: A` over the infinite domain. Lean checked the flattened
+field type against the global alias and admitted ten such programs.
+
+[Frame admission](../../../formal/experimental/semantics/SemFrame.lean)
+now keeps each discovered generic record, alias or variant together with
+its formal parameters. Before combining storage types, it checks both
+range endpoints for names shared with that declaration's parameters.
+Overlap gives `parameter in a template bound`, even for a value path or a
+finite instantiation. An incomplete name walk gives `template reference
+depth exhausted`. Neither check instantiates a template. The
+[coverage theorem](../../../formal/experimental/semantics/SemEffectControls.lean)
+`source_declaration_bounds` proves that every accepted frame passed discovery,
+every template it found passed this check, and the resulting type list passed
+binder validation. It makes no claim that name discovery equals Rust resolution.
+
+In each pair the global alias stays fixed. The parameter is named `A` on
+the left and `B` on the right. Rust rejects every left case and accepts
+every right case. The last pair retains the previous depth refusals.
+
+| Reference | Rust rejects, Lean outcome | Rust accepts, Lean outcome |
+| --- | --- | --- |
+| Stored field | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_record_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_record_independent.spock) |
+| Alias target | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_alias_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_alias_independent.spock) |
+| Positional payload | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_positional_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_positional_independent.spock) |
+| Named payload | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_named_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_named_independent.spock) |
+| Range inside `Map` and `Option` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_nested_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_nested_independent.spock) |
+| `Wrap` through `Mid` to `Box` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_transitive_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_transitive_independent.spock) |
+| `Int` then `Bool` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_first_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_first_independent.spock) |
+| `Bool` then `Int` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_last_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_last_independent.spock) |
+| Lower endpoint | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_lower_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_lower_independent.spock) |
+| Quantifier over `Option<A>` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_independent.spock) |
+| 64 additions in the upper endpoint | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_bad.spock) | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_independent.spock) |
+
+Rust accepts and Lean loads both the [unused template](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unused.spock) and the
+[parameter in a sibling tuple component](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unrelated.spock).
+Three Rust successes previously loaded and now refuse with the parameter gap.
+
+| Newly refused valid input | Reason |
+| --- | --- |
+| [Single use](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_single.spock) | `Box<Bool>` binds the endpoint parameter to a finite type. |
+| [Two uses](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_multiple.spock) | Both `Box<Bool>` and `Box<0..=1>` have finite arguments. |
+| [Indirect use](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_indirect.spock) | `Via<Bool>` supplies the finite argument through an alias. |
+
+`template_containment_controls` checks all 27 full loads. Of 16 Rust
+successes, 12 reach ready, three hit the new refusal and one retains
+the depth gap. All 11 Rust rejections refuse. The gate covers **1,177
+selections in 1,097 files**, including 762 effect selections. All 1,150
+previous frame and load outcomes and diagnostics, 13 B0 loads, 466
+historical probes and 2,864 tracked corpus frame outcomes were unchanged.
 
 ### Exposure of the four pilot selections
 

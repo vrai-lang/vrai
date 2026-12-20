@@ -4180,6 +4180,195 @@
    "message": "S::take takes 1 arguments, not 0"
   }
  },
+ "var7_shared_containment_alias_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_alias_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_domain_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_domain_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_exhausted_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_exhausted_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_first_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_first_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_last_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_last_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_lower_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_lower_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_named_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_named_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_nested_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_nested_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_positional_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_positional_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_record_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_record_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_transitive_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_containment_transitive_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_unrelated.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_valid_indirect.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_valid_multiple.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_containment_valid_single.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_shared_effect_action_bad.spock": {
   "exit": 150,
   "m": {

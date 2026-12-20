@@ -1398,13 +1398,49 @@ def BodySite.concrete (items : List Item) : BodySite → Bool
 def concreteBodies (items : List Item) :=
   (bodyInventory items).filter fun b => b.site.concrete items
 
+/-- Preserve the declaring parameters until every reachable template
+has passed the bound check. No substitution is performed here. -/
+structure DeclarationRoots where
+  concrete : List TypeExpr
+  templates : List Item
+
+def DeclarationRoots.types (d : DeclarationRoots) :=
+  d.concrete ++ EffectTypes.storageTypes d.templates
+
+/-- Only occurrences inside endpoints can make a range depend on a
+template argument. A parameter in a sibling field or a tuple component
+does not suffice. Name overlap is conservative, including value paths. -/
+def templateBoundIssue (item : Item) : Option String :=
+  let params := match item with
+    | .struct s => s.typeParams
+    | .type t => t.typeParams
+    | _ => []
+  let endpoint := fun e =>
+    let names := EffectTypes.exprNames 64 e
+    if "" ∈ names then some "template reference depth exhausted"
+    else if params.any (·.text ∈ names) then some "parameter in a template bound"
+    else none
+  let bound := EffectTypes.boundsIssue endpoint 64
+  ((EffectTypes.storageTypes [item]).findSome? bound).orElse fun _ =>
+    match item with
+    | .struct s => s.derived.findSome? fun f =>
+        ((f.ret :: EffectTypes.params f).findSome? bound).orElse fun _ =>
+          annotations bound 256 (.mk (.block f.body) f.span)
+    | _ => none
+where
+  annotations (bound : TypeExpr → Option String) : Nat → Expr → Option String
+    | 0, _ => some "template reference depth exhausted"
+    | n + 1, .mk k _ =>
+      ((EffectTypes.exprTypes k).findSome? bound).orElse fun _ =>
+        (children k).findSome? (annotations bound n)
+
 /-- Type roots outside concrete callables. Rust elaborates ordinary storage
 and constants even when unused. Only selected effects supply operation
 signatures. Impl arguments belong to deferred blocks, and model handler
 bindings are bare names. Follow references to generic storage using the
 existing conservative name traversal, without instantiating templates. -/
 def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBody) :
-    Option (List TypeExpr) :=
+    Option DeclarationRoots :=
   let (templates, concrete) := items.partition fun
     | .struct s => !s.typeParams.isEmpty
     | .type t => !t.typeParams.isEmpty
@@ -1412,7 +1448,7 @@ def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBod
   let operations := fr.bound.flatMap fun (_, b) => b.iface.items.flatMap fun m =>
     m.ret :: m.params.map fun | .mk _ t _ => t
   let roots := EffectTypes.storageTypes concrete ++ fr.constTys.map Prod.snd ++ operations
-  if templates.isEmpty then some roots else
+  if templates.isEmpty then some ⟨roots, []⟩ else
   let uses := roots.flatMap (EffectTypes.typeNames 64) ++
     bodies.flatMap (EffectTypes.fnNames ·.fn) ++
     fr.consts.flatMap fun (_, _, e) => EffectTypes.exprNames 256 e
@@ -1421,10 +1457,11 @@ def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBod
   -- The empty name signals exhaustion in either a root or a followed
   -- declaration. Never filter templates against an incomplete list.
   if "" ∈ seen then none else
-  some (roots ++ EffectTypes.storageTypes (templates.filter fun
+  let referenced := templates.filter fun
     | .struct s => s.name.text ∈ seen
     | .type t => t.name.text ∈ seen
-    | _ => false))
+    | _ => false
+  some ⟨roots, referenced⟩
 
 /-- Every concrete body gets the same checks, independently of model
 reachability. Only the owner, receiver and visible methods vary by site. -/
@@ -1435,7 +1472,7 @@ structure BodyChecks where
   effects : List TraitItem
   structs : List StructItem
   bodies : List CallableBody
-  declarations : Option (List TypeExpr)
+  declarations : Option DeclarationRoots
 
 def admission (items : List Item) (fr : Frame) : BodyChecks :=
   let bodies := concreteBodies items
@@ -1646,11 +1683,12 @@ def BodyChecks.binderIssue (a : BodyChecks) (fr : Frame) : Option String :=
   (a.bodies.findSome? body).orElse fun _ =>
     match a.declarations with
     | none => some "template reference depth exhausted"
-    | some declarations =>
-      if !BinderAdmission.bounds (BinderAdmission.check root 256) declarations then
-        some "invalid binder in a declared type"
-      else fr.consts.findSome? fun (name, _, e) =>
-        if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
+    | some d =>
+      (d.templates.findSome? templateBoundIssue).orElse fun _ =>
+        if !BinderAdmission.bounds (BinderAdmission.check root 256) d.types then
+          some "invalid binder in a declared type"
+        else fr.consts.findSome? fun (name, _, e) =>
+          if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
 
 /-- Keep the effect pass and its diagnostic order independent of the
 binder check. In particular a plain unit never runs action inference on

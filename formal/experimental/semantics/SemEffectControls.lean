@@ -1002,18 +1002,20 @@ theorem source_binder_admission {g : Surface.Graph} {m : String} {fr : Frame}
     have pass := List.findSome?_eq_none_iff.mp h b mem
     split at pass <;> first | assumption | contradiction
 
-/-- Declaration bounds outside callables also pass in every accepted
-file. This includes constant types, ordinary storage, and the payloads
-of any referenced storage templates in the source inventory. -/
+/-- Successful discovery preserves the declaring scope. Every selected
+template must pass containment before the shared traversal checks the
+bounds of its fields, aliases and variant payloads. -/
 theorem source_declaration_bounds {g : Surface.Graph} {m : String} {fr : Frame}
     (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
     let a := admission file.ast.items fr
-    ∃ ts, declarationTypes file.ast.items fr (concreteBodies file.ast.items) = some ts ∧
-      BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts = true := by
+    ∃ d, declarationTypes file.ast.items fr (concreteBodies file.ast.items) = some d ∧
+      (∀ i ∈ d.templates, templateBoundIssue i = none) ∧
+      BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) d.types = true := by
   let a := admission file.ast.items fr
   have checked : a.binderIssue fr = none := (admitted_passes ok file unit).2
-  change ∃ ts, a.declarations = some ts ∧
-    BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts = true
+  change ∃ d, a.declarations = some d ∧
+    (∀ i ∈ d.templates, templateBoundIssue i = none) ∧
+    BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) d.types = true
   unfold BodyChecks.binderIssue at checked
   dsimp only at checked
   generalize h : a.bodies.findSome? _ = res at checked
@@ -1022,11 +1024,15 @@ theorem source_declaration_bounds {g : Surface.Graph} {m : String} {fr : Frame}
   | none =>
     cases hd : a.declarations with
     | none => simp [hd] at checked
-    | some ts =>
-      refine ⟨ts, rfl, ?_⟩
-      cases hb : BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts with
-      | true => rfl
-      | false => simp [hd, hb] at checked
+    | some d =>
+      cases ht : d.templates.findSome? templateBoundIssue with
+      | some why => simp [hd, ht] at checked
+      | none =>
+        refine ⟨d, rfl, List.findSome?_eq_none_iff.mp ht, ?_⟩
+        cases hb : BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
+            d.types with
+        | true => rfl
+        | false => simp [hd, ht, hb] at checked
 
 /-- No reachability, selected-owner or checker-success premise. Every source
 body of an effect unit passes the common check, apart from deferred impls.
@@ -1168,6 +1174,29 @@ theorem template_domain_controls :
      var7SharedTemplateVariantOk, var7SharedTemplateIndirectOk,
      var7SharedTemplateDependentOk, var7SharedTemplateArityOk,
      var7SharedTemplateBareOk, var7SharedTemplateDepth4Ok].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- Shadows and both orders of mixed use refuse in the same way as
+the three finite instantiations. Depth exhaustion is a separate gap.
+Compare full loads after renaming the template parameter. -/
+theorem template_containment_controls :
+    [var7SharedContainmentRecordBad, var7SharedContainmentAliasBad,
+     var7SharedContainmentNamedBad, var7SharedContainmentPositionalBad,
+     var7SharedContainmentNestedBad, var7SharedContainmentTransitiveBad,
+     var7SharedContainmentFirstBad, var7SharedContainmentLastBad,
+     var7SharedContainmentDomainBad, var7SharedContainmentLowerBad,
+     var7SharedContainmentValidSingle, var7SharedContainmentValidMultiple,
+     var7SharedContainmentValidIndirect].all (fun g =>
+       frameGap (load g "m") == some "parameter in a template bound") = true ∧
+    [var7SharedContainmentExhaustedBad, var7SharedContainmentExhaustedIndependent].all
+      (fun g => frameGap (load g "m") == some "template reference depth exhausted") = true ∧
+    [var7SharedContainmentRecordIndependent, var7SharedContainmentAliasIndependent,
+     var7SharedContainmentNamedIndependent, var7SharedContainmentPositionalIndependent,
+     var7SharedContainmentNestedIndependent, var7SharedContainmentTransitiveIndependent,
+     var7SharedContainmentFirstIndependent, var7SharedContainmentLastIndependent,
+     var7SharedContainmentDomainIndependent, var7SharedContainmentLowerIndependent,
+     var7SharedContainmentUnused, var7SharedContainmentUnrelated].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -1437,6 +1466,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.source_declaration_bounds
 #print axioms SourceSem.EffectControls.type_and_key_controls
 #print axioms SourceSem.EffectControls.template_domain_controls
+#print axioms SourceSem.EffectControls.template_containment_controls
 #print axioms SourceSem.EffectControls.callable_context
 #print axioms SourceSem.EffectControls.source_body_admission
 #print axioms SourceSem.EffectControls.source_method_admission

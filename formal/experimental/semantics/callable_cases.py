@@ -338,7 +338,56 @@ def template_cases() -> Iterator[tuple[str, str]]:
                 "struct Box<A> { n: " + bound + " }\nstruct R { f: 0..=(" + expr + ") }\n" + plain)
 
 
+def containment_cases() -> Iterator[tuple[str, str]]:
+    """Keep the global type fixed while changing only lexical shadowing."""
+    plain = "type A = Bool;\n"
+    tail = UNBOUND.split("\n", 1)[1]
+    test = "(if all x: A { true } { 1 } else { 0 })"
+    bound = "0..=" + test
+
+    def fixture(decl: str, fields: str) -> str:
+        return plain + decl + "\nstruct R { " + fields + " }\n" + tail
+
+    for site, source in (
+        ("record", "struct Box<P> { n: @ }"),
+        ("alias", "type Box<P> = @;"),
+        ("positional", "type Box<P> = Present(@) | Absent;"),
+        ("named", "type Box<P> = Present { n: @ } | Absent;"),
+        ("nested", "struct Box<P> { n: Map<Bool, Option<@>> }"),
+        ("transitive", "struct Box<P> { n: @ }\ntype Mid<B> = Box<B>;\nstruct Wrap<C> { v: Mid<C> }"),
+    ):
+        fields = "v: Wrap<Int>" if site == "transitive" else "v: Box<Int>"
+        for suffix, param in (("bad", "A"), ("independent", "B")):
+            decl = source.replace("<P>", "<" + param + ">").replace("@", bound)
+            yield site + "_" + suffix, fixture(decl, fields)
+
+    for suffix, param in (("bad", "A"), ("independent", "B")):
+        decl = "struct Box<" + param + "> { n: " + bound + " }"
+        yield "first_" + suffix, fixture(decl, "x: Box<Int>, y: Box<Bool>")
+        yield "last_" + suffix, fixture(decl, "x: Box<Bool>, y: Box<Int>")
+        lower = decl.replace(bound, test + "..=2")
+        yield "lower_" + suffix, fixture(lower, "v: Box<Int>")
+        nested = decl.replace("x: A", "x: Option<A>")
+        yield "domain_" + suffix, fixture(nested, "v: Box<Int>")
+        deep = decl.replace(test, "(" + test + " + 0" * 64 + ")")
+        yield "exhausted_" + suffix, fixture(deep, "v: Box<Int>")
+
+    # Finite actual arguments still need substitution. The admission
+    # pass must report the unsupported dependency in these valid files.
+    box = "struct Box<A> { n: " + bound + " }"
+    yield "valid_single", fixture(box, "v: Box<Bool>")
+    yield "valid_multiple", fixture(box, "x: Box<Bool>, y: Box<0..=1>")
+    yield "valid_indirect", fixture(box + "\ntype Via<T> = Box<T>;", "v: Via<Bool>")
+
+    # No instance, and a field using the parameter outside a range.
+    yield "unused", plain + box + "\n" + tail
+    independent = "struct Box<B> { f: (B, " + bound + ") }"
+    yield "unrelated", fixture(independent, "x: Box<Int>, y: Box<Bool>")
+
+
 def shared_cases() -> Iterator[tuple[str, str]]:
+    for name, source in containment_cases():
+        yield "containment_" + name, source
     for name, source in template_cases():
         yield "template_" + name, source
     for name, source in type_and_key_cases():

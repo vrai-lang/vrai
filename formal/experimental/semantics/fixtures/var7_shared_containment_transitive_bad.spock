@@ -1,0 +1,11 @@
+type A = Bool;
+struct Box<A> { n: 0..=(if all x: A { true } { 1 } else { 0 }) }
+type Mid<B> = Box<B>;
+struct Wrap<C> { v: Mid<C> }
+struct R { v: Wrap<Int> }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

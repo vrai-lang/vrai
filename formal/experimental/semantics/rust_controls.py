@@ -65,6 +65,12 @@ EXCEPTIONS = {
     ("var7_stored_generic.spock", "m"): "generic storage in an uninstantiated struct",
     # Discovery must refuse an incomplete reference list even for valid source.
     ("var7_shared_template_depth64_ok.spock", "m"): "template reference depth exhausted",
+    ("var7_shared_containment_exhausted_independent.spock", "m"): "template reference depth exhausted",
+    # A parameter in an endpoint requires substitution even if this
+    # particular model supplies only finite arguments.
+    ("var7_shared_containment_valid_single.spock", "m"): "parameter in a template bound",
+    ("var7_shared_containment_valid_multiple.spock", "m"): "parameter in a template bound",
+    ("var7_shared_containment_valid_indirect.spock", "m"): "parameter in a template bound",
 }
 
 

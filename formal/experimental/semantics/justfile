@@ -115,6 +115,7 @@ experimental-semantics-domain runner out:
         inventory_exact callable_context source_body_admission source_method_admission callable_site_controls \
         admitted_passes plain_binder_only source_binder_admission shared_binder_controls \
         source_declaration_bounds type_and_key_controls template_domain_controls \
+        template_containment_controls \
         value_call_is_function pair_shadows_left call_position_admission \
         choice_binds_name require_in_step quantifier_not_step guard_position_admission \
         wildcard_not_binder admitted_type_domain self_domain_owner domain_part_hidden binder_admission \
