@@ -1,6 +1,6 @@
 import Observe
 import SpecializationDiscoveryEvidence
-import SpecializationDiscoveryQueues
+import SpecializationDiscoveryRelocation
 
 /-! Executable differential evidence on unmodified parser exports. This
 driver gets only the graph and model name. The existing generator's row
@@ -50,6 +50,7 @@ def matrixRow (g : Graph) (model : String) : Except String Json := do
   unless referencesOK i run do throw s!"references: {repr (paths run.callersDone)} vs {repr i.records}, {repr (references run.callersDone)} vs {repr i.edges}"
   let st ← Pipeline.Surface.Front.run g model
   unless queuesOK g i run do throw "allocation or queue mismatch"
+  unless i.work.jobs.all (jobOK i run.recording) do throw "signature, selector or read mismatch"
   let answers ← i.hits.mapM (results g st i)
   let (bodies,provider) := answers.filterMap id |>.unzip
   return Json.mkObj [("current",← current st),("bodies",toJson bodies),

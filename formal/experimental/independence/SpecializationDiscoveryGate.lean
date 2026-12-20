@@ -1,3 +1,4 @@
+import SpecializationDiscoveryRelocation
 import SpecializationDiscoveryQueues
 import SpecializationDiscoveryReferences
 import SpecializationDiscoveryExecution
@@ -30,7 +31,8 @@ run_cmd do
                ``meter_eq, ``measured, ``meter_stable, ``poll_budget,
                ``execute_eq, ``execute_stable, ``executed, ``both_drains, ``execution_ok, ``execution_rejected,
                ``Hit.selected_key, ``references_sound,
-               ``allocated_sound, ``queues_sound, ``Queues.cost] do
+               ``allocated_sound, ``queues_sound, ``Queues.cost,
+               ``tail_eq, ``reads_sound, ``installed_sound, ``jobs_sound, ``relocated, ``Installed.translate_eq, ``RecordedJobs.translation] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -81,4 +83,11 @@ run_cmd do
 #print axioms allocated_sound
 #print axioms queues_sound
 #print axioms Queues.cost
+#print axioms tail_eq
+#print axioms reads_sound
+#print axioms installed_sound
+#print axioms jobs_sound
+#print axioms relocated
+#print axioms Installed.translate_eq
+#print axioms RecordedJobs.translation
 end Independence.Discovery
