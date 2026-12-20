@@ -220,5 +220,5 @@ hosted-aggregate:
     test "$SHARD_STATUS" = success
 
 # Score published evidence only. No installed code is executed.
-hosted-replay evidence out receipt:
-    {{python}} -B hosted_report.py {{quote(evidence)}} {{quote(out)}} {{quote(receipt)}}
+hosted-replay evidence out receipt index:
+    {{python}} -B hosted_report.py {{quote(evidence)}} {{quote(out)}} {{quote(receipt)}} {{quote(index)}}

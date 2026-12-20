@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -91,6 +92,25 @@ def save(path: Path, value: Any) -> None:
     path.write_text(public(canonical(value).decode()) + "\n")
 
 
+def gather(incoming: Path, evidence: Path, attempt: str) -> None:
+    # Keep artifact directories separate until duplicate and digest checks pass.
+    for folder in sorted(incoming.glob("*")):
+        match = re.fullmatch(r"strict-([0-9]+)-shard-([0-9]+)-([0-9a-f]{64})", folder.name)
+        require(match is not None and match[1] == attempt, "foreign shard artifact")
+        path = folder / f"shard-{match[2]}.json"
+        require(list(folder.iterdir()) == [path] and path.is_file() and not path.is_symlink(),
+                "foreign artifact contents")
+        data = path.read_bytes()
+        require(sha256(data) == match[3], "shard digest mismatch")
+        target = evidence / path.name
+        require(not target.exists(), "duplicate shard artifact")
+        target.write_bytes(data)
+
+
+def index(evidence: Path) -> dict[str, str]:
+    return {p.name: sha256(p.read_bytes()) for p in sorted(evidence.iterdir())}
+
+
 def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[str, Cohort]) -> None:
     layout = build["plan"]["shards"]
     measured(build["cold"]["wall_s"], build["cold"]["peak_bytes"])
@@ -104,9 +124,10 @@ def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[s
     parts = {i: json.loads(public(path.read_text()), object_pairs_hook=unique) for i, path in files.items()}
     rows = reconcile(build, expected, groups, parts)
     out.mkdir()
-    save(out / "digests.json", {p.name: sha256(p.read_bytes()) for p in sorted(evidence.iterdir())})
+    save(out / "digests.json", index(evidence))
+    evidence_hash = sha256((out / "digests.json").read_bytes())
     lines = ["## Strict installation acceptance", "", f"Revision `{build['session']['revision']}`",
-             f"Receipt SHA-256 `{expected}`", "",
+             f"Receipt SHA-256 `{expected}`", "", f"Evidence index SHA-256 `{evidence_hash}`", "",
              f"Cold build {build['cold']['wall_s']} s, peak {build['cold']['peak_bytes']} bytes."]
     timings = {}
     for name, data in rows.items():
@@ -131,15 +152,18 @@ def main(args: list[str]) -> None:
     evidence, out, expected = Path(args[0]), Path(args[1]), args[2]
     groups = cohorts()
     path = evidence / "receipt.json"
-    if len(args) == 4 and args[3] == "hosted":
+    hosted_run = len(args) == 4 and args[3] == "hosted"
+    if hosted_run:
         build = receipt(path, expected)
+        gather(Path(os.environ["RUNNER_TEMP"]) / "incoming", evidence, build["session"]["attempt"])
     else:
-        require(len(args) == 3 and sha256(path.read_bytes()) == expected, "wrong receipt")
+        require(len(args) == 4 and sha256(path.read_bytes()) == expected, "wrong receipt")
+        require(sha256(canonical(index(evidence)) + b"\n") == args[3], "evidence index mismatch")
         build = json.loads(path.read_bytes())
         require(build["session"]["revision"] == git("rev-parse", "HEAD").decode().strip() and
                 build["plan"] == plan(groups, len(build["plan"]["shards"])), "wrong replay checkout")
     report(build, expected, evidence, out, groups)
-    if len(args) == 4:
+    if hosted_run:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
             stream.write((out / "summary.md").read_text())
 

@@ -134,6 +134,8 @@ def shard(work: Path, slot: int, expected: str) -> None:
     record = canonical({"receipt": expected, "slot": slot, "rows": rows})
     public(record.decode())
     (work / f"shard-{slot}.json").write_bytes(record)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as outputs:
+        print("digest=" + sha256(record), file=outputs)
 
 
 if __name__ == "__main__":

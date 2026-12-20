@@ -103,13 +103,14 @@ jobs:
         with:
           name: receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/strict
-      - env:
+      - id: measure
+        env:
           SLOT: ${{ matrix.slot }}
           RECEIPT: ${{ needs.build.outputs.receipt }}
         run: just -f ci/baseline/justfile hosted-shard
       - uses: actions/upload-artifact@v4
         with:
-          name: strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}
+          name: strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}-${{ steps.measure.outputs.digest }}
           path: ${{ runner.temp }}/strict/shard-${{ matrix.slot }}.json
           if-no-files-found: error
           retention-days: 7
@@ -131,8 +132,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: strict-${{ github.run_attempt }}-shard-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/results/evidence
+          path: ${{ runner.temp }}/incoming
       - env:
           RECEIPT: ${{ needs.build.outputs.receipt }}
           SHARD_STATUS: ${{ needs.verify.result }}

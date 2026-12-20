@@ -237,3 +237,31 @@ class HostedWorkflow(unittest.TestCase):
             self.assertLessEqual(job["timeout-minutes"], 210)
         self.assertEqual(doc["jobs"]["aggregate"]["if"], "always()")
         self.assertEqual(set(doc["jobs"]["aggregate"]["needs"]), {"build", "verify"})
+
+
+class Transport(unittest.TestCase):
+    def test_archive_names_bind_timing_and_attempt_metadata(self):
+        from hosted_report import gather
+        from inventory import sha256
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            incoming = root / "incoming"
+            evidence = root / "evidence"
+            evidence.mkdir()
+            data = b'{"slot":0,"rows":[{"wall_s":22}]}'
+            folder = incoming / ("strict-2-shard-0-" + sha256(data))
+            folder.mkdir(parents=True)
+            path = folder / "shard-0.json"
+            path.write_bytes(data.replace(b"22", b"25"))
+            with self.assertRaisesRegex(InventoryError, "shard digest"):
+                gather(incoming, evidence, "2")
+            path.write_bytes(data)
+            with self.assertRaises(InventoryError):
+                gather(incoming, evidence, "3")
+            gather(incoming, evidence, "2")
+            self.assertEqual((evidence / path.name).read_bytes(), data)
+            with self.assertRaisesRegex(InventoryError, "duplicate"):
+                gather(incoming, evidence, "2")
