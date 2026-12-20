@@ -1,0 +1,33 @@
+impl Lamps {
+    fn daylight(self) -> Bool {
+        self.east
+    }
+
+    action exchange(self) -> Lamps {
+        Lamps { east: self.west, west: self.east }
+    }
+
+    fn exclusive(self) -> Bool {
+        !(self.west && self.east)
+    }
+
+    action start() -> Lamps {
+        Lamps { west: false, east: true }
+    }
+
+    fn contexts(self) -> Bool {
+        ((self.east && self.west) && self.east) && ((self.east && self.west) && !self.west)
+    }
+}
+
+struct Lamps {
+    west: Bool,
+    east: Bool,
+}
+
+model b0_safe {
+    init = Lamps::start;
+    next = Lamps::exchange;
+    invariants = [Lamps::exclusive, Lamps::exclusive];
+    deadlock = false;
+}

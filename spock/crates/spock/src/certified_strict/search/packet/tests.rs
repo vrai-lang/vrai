@@ -148,6 +148,23 @@ fn save_capture(scratch: &Path, c: &Captured) -> Result<()> {
 
 #[test]
 #[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn b0_closure_and_swap_violation() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let safe = capture(Path::new(&directory), &fixtures.join("b0_safe.spock"), "b0_safe")?;
+    let bad = capture(Path::new(&directory), &fixtures.join("b0_bad.spock"), "b0_bad")?;
+    assert_eq!(safe.output.status.code(), Some(0));
+    assert_eq!(bad.output.status.code(), Some(12));
+    assert_eq!(safe.observed.cover.len(), 2);
+    assert_eq!(bad.packet()?.rows, safe.observed.cover);
+    assert_eq!(bad.packet()?.name, "Lamps::daylight");
+    save_capture(Path::new(&scratch), &safe)?;
+    save_capture(Path::new(&scratch), &bad)
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
 fn singleton_closure_and_initial_violation() -> Result<()> {
     let directory = std::env::var("VRAI_B3_INSTALL")?;
     let scratch = std::env::var("VRAI_B3_SCRATCH")?;
