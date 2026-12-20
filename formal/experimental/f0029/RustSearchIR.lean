@@ -15,14 +15,14 @@ theorem returned_ok {r : M α} (h : returned r = true) : ∃ v, r = .ok v := by
 
 def containsRow (r : M (List Val)) (x : Val) : Bool :=
   match r with
-  | .ok xs => decide (x ∈ xs)
+  | .ok xs => SpockCert.memB x xs
   | .error _ => false
 
 theorem containsRow_ok {r : M (List Val)} {x : Val} (h : containsRow r x = true) :
     ∃ xs, r = .ok xs ∧ x ∈ xs := by
   cases r with
   | error => cases h
-  | ok xs => exact ⟨xs,rfl,of_decide_eq_true h⟩
+  | ok xs => exact ⟨xs,rfl,SpockCert.memB_iff.mp h⟩
 
 /-- The index is in the ordered IR invariant list, before the generated
     type predicate is inserted into the translated slot list. -/
@@ -88,7 +88,7 @@ theorem path_refutes : ∀ {v ws}, Path c i v ws → IRReach c v → ¬ IRSafe c
     obtain ⟨_,_,localChecks⟩ := safe.local_ v reach
     have good := localChecks.holds.2 f (List.mem_of_getElem? atIndex)
     rw [bad] at good
-    contradiction
+    cases good
   | _, _ :: _, path, reach, safe => by
     rw [Path] at path
     obtain ⟨_,⟨_,step,mem,admitted⟩,rest⟩ := path

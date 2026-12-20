@@ -10,7 +10,7 @@ import SemOutcome
    a second set of states or for which request should have failed. -/
 namespace F0029.RustSearch
 open Pipeline
-open SourceSem.Outcome (Agrees FiniteViolation agrees source_closure source_replay)
+open SourceSem.Outcome (FiniteViolation agrees source_closure source_replay)
 
 inductive Result where
   | closure (entries : Nat)
@@ -40,7 +40,7 @@ inductive Evidence (p : Packet) (a : Links p) : Answer → Result → Prop
     Finite.Certified a.core (.closure tree) →
     SourceSem.checkSafe p.graph p.id.model ss = true →
     SourceSem.Domain.FiniteClaim limits p.graph p.id.model p.options →
-    Agrees p.graph p.id.model a.binding →
+    SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
     Evidence p a (.closure xs) (.closure xs.length)
   | invariant {xs : List SpockIR.Val} {ss : List SourceSem.Val}
       {i slot : Nat} {name owner member : String} {occ : _root_.Scope.OccId} :
@@ -53,8 +53,10 @@ inductive Evidence (p : Packet) (a : Links p) : Answer → Result → Prop
     NamedFailure a.translation.model.M (traceOf p xs) slot →
     Finite.Certified a.core (.failure (.invariant i slot owner member) (traceOf p xs)) →
     SourceSem.namesSlot p.graph p.id.model (.predicateFalse slot) (.request i) = true →
+    sourceRows p.program xs = some ss →
+    SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse slot) = true →
     FiniteViolation limits p.graph p.id.model p.options ss (.predicateFalse slot) →
-    Agrees p.graph p.id.model a.binding →
+    SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
     Evidence p a (.invariant name xs) (.invariant name i slot xs.length)
 
 def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.binding = true) :
@@ -103,7 +105,7 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     return ⟨.invariant name i slot xs.length,
       .invariant (owner := owner) (member := member) identity.1 identity.2 atIndex read.1 bad.2.2
         ir.1 ir.2 (sameRows mapped) (Witness.replayNamedInvC_sound named)
-        (Finite.certify a.core candidate a.ready ok) names bad.1 bad.2.1⟩
+        (Finite.certify a.core candidate a.ready ok) names mapped source bad.1 bad.2.1⟩
 
 def Established (p : Packet) (r : Result) : Prop := ∃ a : Links p, Evidence p a p.answer r
 
@@ -125,6 +127,24 @@ theorem inspect_sound {p : Packet} {r : Result} (h : inspect p = .ok r) : Establ
     have e : v.val = r := Except.ok.inj h
     exact e ▸ v.property
 
+/-- Rust can stop at a false invariant before expanding the state. If
+    source replay rejects that diagnosis, even a legal trace and a false
+    predicate do not suffice to certify the reported failure. -/
+theorem refuse_mismatch {p : Packet} {name xs ss i slot n}
+    (reported : p.answer = .invariant name xs)
+    (rows : sourceRows p.program xs = some ss)
+    (rejected : SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse slot) = false) :
+    inspect p ≠ .ok (.invariant name i slot n) := by
+  intro h
+  obtain ⟨a,e⟩ := inspect_sound h
+  rw [reported] at e
+  cases e with
+  | invariant _ _ _ _ _ _ _ _ _ _ _ mapped accepted _ _ =>
+    rw [rows] at mapped
+    cases mapped
+    rw [rejected] at accepted
+    cases accepted
+
 def verify (raw : Lean.Json) : Except String Result := (decode raw).bind inspect
 
 theorem verify_sound {raw : Lean.Json} {r : Result} (h : verify raw = .ok r) :
@@ -136,4 +156,5 @@ theorem verify_sound {raw : Lean.Json} {r : Result} (h : verify raw = .ok r) :
 
 #print axioms verify_sound
 #print axioms check
+#print axioms refuse_mismatch
 end F0029.RustSearch

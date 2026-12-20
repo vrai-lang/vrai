@@ -119,19 +119,19 @@ theorem Links.translated {p : Packet} (a : Links p) :
 
 def checkedOk {α ε : Type} (why : String) (r : Except ε α) :
     Except String {x : α // r = .ok x} :=
-  match h : r with
-  | .ok v => .ok ⟨v,h⟩
+  match r with
+  | .ok v => .ok ⟨v,rfl⟩
   | .error _ => .error why
 
 def checkedSome {α : Type} (why : String) (r : Option α) :
     Except String {x : α // r = some x} :=
-  match h : r with
-  | some v => .ok ⟨v,h⟩
+  match r with
+  | some v => .ok ⟨v,rfl⟩
   | none => .error why
 
 def checkedUnit (r : Except String Unit) : Except String (PLift (r = .ok ())) :=
-  match h : r with
-  | .ok () => .ok ⟨h⟩
+  match r with
+  | .ok () => .ok ⟨rfl⟩
   | .error why => .error why
 
 def requireFact (why : String) (P : Prop) [Decidable P] : Except String (PLift P) :=

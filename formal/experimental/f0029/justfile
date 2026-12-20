@@ -2073,7 +2073,8 @@ experimental-rust-search-modules runner shared out:
                 -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean" < /dev/null
         done < modules
     )
-    for leaf in RustSearchIR RustSearchPacket RustSearchRows RustSearchLinks RustSearch RustSearchQuote; do
+    for leaf in RustSearchIR RustSearchPacket RustSearchRows RustSearchLinks RustSearch \
+        RustSearchQuote RustSearchProbes; do
         python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
             -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean"
     done
