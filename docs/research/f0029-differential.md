@@ -67,9 +67,15 @@ See [`compare.py`](../../ci/differential/compare.py).
   relate (variants with payloads). Trace values are compared through a canonical flattening
   of records, maps, sets, sequences, atoms, payload-free variants, integers and Booleans.
 * **refused, both_rejected.** Counted, never agreement.
-* **out_of_scope.** Rust reports a violated `inductive` strengthening (spock checks those
-  predicates on every reachable state) and production, whose verdict lists `inductive` under
-  `ignored`, reports safe. Counted, never agreement.
+* **witness_order.** Rust and F0029 both unsafe with a different first failure (kind or
+  invariant). F0029's certified failure stands, and Rust's alternate witness is checked on its
+  own: [`witness.py`](../../ci/differential/witness.py) guards the original step with
+  `require` along the witness, stutters elsewhere and keeps only the violated invariant, and
+  F0029 must certify that violation along a trace equal to Rust's. Counted, never a
+  disagreement. An uncertified witness stays `disagree:failure` or `disagree:property`.
+* **out_of_scope.** Rust reports a violated predicate listed only under `inductive` (spock
+  checks those on every reachable state) and production, whose verdict lists `inductive` under
+  `ignored`, reports safe. A predicate that `invariants` also lists stays in scope.
 * **accepts_rejected, protocol.** Fail the run like a disagreement.
 
 An always-refusing F0029 fails the run through floors on certified safe and certified
@@ -106,16 +112,56 @@ just nightly /private/tmp/NEW/driver /private/tmp/NEW/production /private/tmp/NE
 just test
 ```
 
-## Proposed CI wiring
+## Guards
 
-Not applied: the coordinator gates workflow changes. The driver's runner must be the host's
-`lane_lean.py`, so a hosted runner cannot run `pr` as written.
+Every Lean leaf, in the driver and in every build recipe, runs under a guard whose last stderr
+line the driver checks (`exit`, `mode`, `stop_reason`, `wall`, `peak_bytes`). On the Mac host
+it is `delivery-v2/lane_lean.py` around `lean_guard.py`; on Linux (GitHub-hosted CI) it is
+[`ci/guard/linux_lean.py`](../../ci/guard/linux_lean.py). The driver accepts the Mac guard
+only on macOS and the Linux guard only on Linux, and pins the guard's bytes (with
+`lean_guard.py` on the Mac), so the guard's identity is part of the checker digest every
+report carries.
 
-1. Hosted `Gate`: add `just -f ci/differential/justfile test` (tool-free, under a second).
-2. Host job per PR touching `formal/experimental/f0029`, `formal/Pipeline`, `formal/Surface`
-   or `spock/crates`: `just install` once per revision (cache the directory by revision),
-   then `just pr`. Fail on its exit code. Upload `summary.json` and `cells.jsonl`.
-3. Nightly host job: `just nightly` on `main`, open an issue for each new minimized case.
+| Limit | Mac (`lane_lean.py`, `lean_guard.py`) | Linux (`linux_lean.py`) |
+| --- | --- | --- |
+| Program | a stock elan Lean, `-j1`, no `--run` | the same checks |
+| CPU | `RLIMIT_CPU` 900 s | `RLIMIT_CPU` 900 s |
+| Wall | 1,080 s, then SIGKILL | 1,080 s, then SIGKILL |
+| Files | `RLIMIT_FSIZE` 64 MiB, `RLIMIT_CORE` 0 | the same |
+| Own memory | RSS from `ps` every 50 ms below 16 GiB; final `ru_maxrss` below 16 GiB | RSS of the process tree from `/proc` every 50 ms below 16 GiB; final `ru_maxrss` (KiB, converted to bytes) below 16 GiB |
+| Shared memory | every Lean of the host below the slot pool, with room for a full 16 GiB slot at admission | every Lean of the user below the pool, with the same admission rule |
+| Slots | 7 fcntl-locked lane slots, waiting up to 30 minutes | one slot per 16 GiB of physical memory, at least one, waiting up to 30 minutes |
+| Pressure | `kern.memorystatus_vm_pressure_level` normal; swap growth below 256 MiB | PSI `full avg10` at most 10 where the kernel reports it; swap growth below 256 MiB |
+| Network | seatbelt `deny network*` | a new user and network namespace; the guard fails closed without one |
+| Child processes | seatbelt `deny process-fork` | not denied; counted in the sampled tree and killed with it |
+| Writes | seatbelt: only `/private/tmp`, `/private/var/folders` | not confined; the hosted runner is a fresh single-tenant VM |
+| Status | `mode: direct`, `peak_bytes` in bytes | the same object plus `guard: linux` |
+
+The last two rows are confinement, not resource limits, and the Linux guard does not
+reproduce them. States (at most 1,024 for finite search) and threads (`threads: 1`,
+`memory_mib: 16384`) are request limits the driver checks before any leaf runs, on both
+platforms. A 16 GB hosted runner gets one slot, so its leaves run one at a time.
+
+## CI
+
+[`differential.yml`](../../.github/workflows/differential.yml) runs on GitHub-hosted Linux and
+is not yet required by Gate:
+
+* `unit`, on every PR, merge group and main push: `just -f ci/differential/justfile test`.
+* `corpus`, on PRs and merge groups whose diff touches F0029, scope, semantics, Pipeline,
+  Surface, the crates or the harness: `install-linux` (cached by its inputs), the guard's
+  tests against real Lean, then `just pr`.
+* `semantics` and `scope-joint`: the #531 and #580 recipes, on trees that carry them.
+* nightly: a clean `install-linux` without cache, the driver's own cases, then seeds 1:400
+  in four shards with `--shrink`.
+
+## Graduation edge
+
+[`graduation/`](../../ci/differential/graduation) holds controls the first graduation must
+refuse: set difference, intersection, a constant range endpoint and an arithmetic one. A run
+lists every decided F0029 cell that uses one of those constructs under `GRADUATION`;
+`--require-graduation` makes that fail. The installed driver at pins `3c456940eadb7899`
+certifies all four controls.
 
 ## Results
 

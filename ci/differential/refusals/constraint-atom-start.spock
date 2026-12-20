@@ -1,0 +1,18 @@
+// F0029 refuses (unsupported, "expected a final nonempty list of resolved state constraints
+// on an inline model") a model whose constraints are its final entry, when the state holds
+// an atom chosen per initial state. Minimized from directed seed 162.
+type Port;
+struct S { owner: Port, fill: Map<Port, 0..=0> }
+impl S {
+    action init() -> S {
+        any p: Port { S { owner: p, fill: { i -> 0 for i: Port } } }
+    }
+    fn admits(self) -> Bool { exists q: Port { q == self.owner } }
+    action next(self) -> S { self }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    constraints = [S::admits];
+}

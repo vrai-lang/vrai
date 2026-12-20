@@ -47,6 +47,8 @@ from backends import ROOT, Tools  # noqa: E402
 SPECS = ROOT / "spock" / "specs"
 FIXTURES = backends.F0029 / "fixtures"
 REGRESSIONS = HERE / "regressions"
+# Minimized in-scope translation refusals, for the F0029 lane (refusals/README.md).
+REFUSALS = HERE / "refusals"
 # Controls outside the first graduation: F0029 must refuse each of them.
 GRADUATION = HERE / "graduation"
 # Constructs the first graduation leaves out; a decided F0029 cell on one is listed.
@@ -97,6 +99,8 @@ def collect(work: Path, seeds: range, corpus: bool) -> list[Case]:
         cases.append(Case(f"reg.{path.stem}", path, "", "regression"))
     for path in sorted(GRADUATION.glob("*.spock")):
         cases.append(Case(f"grad.{path.stem}", path, "", "graduation"))
+    for path in sorted(REFUSALS.glob("*.spock")):
+        cases.append(Case(f"refusal.{path.stem}", path, "", "refusal"))
     gen = work / "inputs" / "generated"
     gen.mkdir(parents=True, exist_ok=True)
     for seed in seeds:
@@ -371,6 +375,8 @@ def run_cmd(a) -> int:
                "plants": plants, "disagreements": new, "known": sorted(f"{k} {d}" for k, d in seen_known),
                "stale_known": stale, "regression_failures": regression_failures,
                "graduation": graduation,
+               "refusals": sorted(f"{r['key']} f0029 {r['outcomes']['f0029']['status']}"
+                                  for r in rows if r["origin"] == "refusal"),
                "expected_regressions": sorted(f"{r['key']} {d}" for r in rows if r["origin"] == "regression"
                                               for d in r["disagreements"] if d not in r["new"]),
                "minimized": minimized, "coverage": table,
@@ -403,6 +409,8 @@ def print_summary(s: dict) -> None:
         print(f"  REGRESSION {d}")
     for d in s.get("graduation", []):
         print(f"  GRADUATION {d}")
+    for d in s.get("refusals", []):
+        print(f"  REFUSAL {d}")
 
 
 def print_coverage(table: dict) -> None:

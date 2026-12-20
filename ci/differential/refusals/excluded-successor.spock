@@ -1,0 +1,25 @@
+// F0029 stops inconclusive ("constraint fault or failed invariant on excluded successor"):
+// the only successor breaks both the invariant and the state constraint, so the constraint
+// excludes it. Rust checks the invariant on that excluded successor and reports the
+// violation. Minimized from directed seed 254 (28 checker calls).
+type Mode = | Fresh | Used | Done
+struct Rack { slot: 0..=1, mode: Mode }
+impl Rack {
+    action init() -> Rack {
+        any {
+            Rack { slot: 0, mode: Fresh },
+        }
+    }
+    action finish(self) -> Rack {
+        Rack { mode: Done, slot: self.slot }
+    }
+    fn mode_ok(self) -> Bool { self.mode != Done }
+    fn admits(self) -> Bool { self.mode != Done }
+    action next(self) -> Rack { self.finish() }
+}
+model m {
+    init = Rack::init;
+    next = Rack::next;
+    invariants = [Rack::mode_ok];
+    constraints = [Rack::admits];
+}

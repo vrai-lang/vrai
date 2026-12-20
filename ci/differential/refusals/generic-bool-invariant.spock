@@ -1,0 +1,29 @@
+// F0029 refuses (unsupported, "invariant N (Owner::chosen): open scalar"): an invariant
+// that returns a generic helper's result, Choice::<Bool>::pick. Minimized from directed seed
+// 171 (30 checker calls).
+type Port;
+struct Choice<T> { value: T }
+impl<T> Choice<T> {
+    fn pick(test: Bool, a: T, b: T) -> T { a }
+}
+struct Meter { credit: Nat, seen: Set<Port>, flag: Bool }
+impl Meter {
+    action init() -> Meter {
+        Meter { credit: 0, seen: {}, flag: false }
+    }
+    action spend(self) -> Meter {
+        Meter { ..self, credit: Choice::<Nat>::pick(true, self.credit - 1, self.credit) }
+    }
+    fn credit_ok(self) -> Bool { self.credit > 0 }
+    fn seen_ok(self) -> Bool { exists q: Port { !(q in self.seen) } }
+    fn flag_ok(self) -> Bool { !self.flag }
+    fn chosen(self) -> Bool { Choice::<Bool>::pick(true, self.credit > 0, false) }
+    action next(self) -> Meter { any { self.spend() } }
+}
+model m {
+    type Port = {p1};
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::flag_ok, Meter::credit_ok, Meter::chosen, Meter::seen_ok];
+    inductive = [Meter::chosen];
+}
