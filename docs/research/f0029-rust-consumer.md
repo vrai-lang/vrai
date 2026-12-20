@@ -2,9 +2,9 @@
 
 Experimental consumer for [#585](https://github.com/vrai-lang/vrai/issues/585).
 The guarded module build includes the engine order check and source
-receipt controls. The two concrete kernel checks and the full probe run
-await private B3 captures. No command here writes `claim.json` or changes
-strict reporting.
+receipt controls. The executable probes pass on the first private B3
+captures. Both full concrete kernel checks fail. No command here writes
+`claim.json` or changes strict reporting.
 
 ## One input
 
@@ -167,12 +167,56 @@ parent options. No B3 packet was constructed, no custody was established
 and no concrete theorem was proved. An alternative legal interleaving
 can survive semantic replay. B3 must still check the original bytes.
 
+## Checkpoints 13–16 with B3
+
+The accepted checkpoint-12 consumer is `c5cf35658`. For integration,
+m8-driver owns the private directory, installed launcher, packet
+rechecks and reporting. F0029 owns the semantic gate. The launcher at
+`82ceb790e` uses `RustSearch.Run.verified` with type
+`Established capture.1 capture.2`. Keep that type and the byte contract
+at `b015b197f`. A proposal or a component proof cannot authorize a reply.
+
+The guarded `spock-cli` search tests at `46a882269` passed both cases
+(68 filtered). The independent #273 comparison agreed. The original
+capture-only installation returned strict exit 15 on both. Here are the
+two private packet SHA-256 values for this run. Nonces vary by run.
+
+| Model | Packet SHA-256 |
+| --- | --- |
+| one_proc | `6dea217eb3ff7cd7d22eeca2ef87e5d7ccbc3dd3d4c40ceafcb84f13f047026d` |
+| two_procs | `b92e9beacc6699f38ac5edbd766649bd481129b94cd1363e672821db40b71fa3` |
+
+| Scenario | Implementation | Verification evidence | Acceptance / remaining work |
+| --- | --- | --- | --- |
+| B3-01 | B1 cover on original raw rows | Engine 0, three states. Executable checks accepted and each omission with adjusted count failed. | Strict success still blocked. |
+| B3-02 | B2 replay on the same chronological rows | Engine 12, five states. Executable checks named `State::no_lost_update`, occurrence 0, slot 0. Skipped edges and all 39 source receipt mutations failed. | Strict violation still blocked. |
+| B3-03, B3-04 | Parent custody in B3, occurrence and declaration alignment in Lean | Real packets each have a single invariant. The probes check individual identity changes. | Exercise repeated requests and generated offsets together through the installed path. |
+| B3-05 | Full `RustSearchVerify` and axiom gate | Both concrete proofs stopped reducing at `matchesResult`. Neither passed the axiom gate. | No claim. Test every missing link and verifier termination in B3. |
+| B3-06 | Installed acceptance and performance | The Rust capture and the Lean checks ran separately. | Installed positive controls, CI and comparative timings remain open. |
+
+On the unchanged one-process input, individual kernel probes for plain
+`checkModel`, recording `Front.run` and `Tr.accept` all stopped reducing.
+This is a proof gap, not a production refusal. Scope admission, IR loading
+and F0029 production reduced. A separate obstruction in the B1 lookup
+index reproduced even on the list `[1, 0, 1]`. The standard
+`List.mergeSort` call did not reduce. The kernel now uses structural
+recursion with a length bound. The proof of `ordered_eq` establishes
+equality for every input and keeps the original runtime sort via
+`csimp`. The small regression and the real three-state F0029 closure
+both reduce. The capture order remains unchanged.
+
+The two executable controls together took 0.64 seconds with peak RSS
+1,032,912,896 bytes. The import audits counted 239 generic modules
+and 241 with probes. In the #581 update only `SemCorrupt` changed
+among the 18 staged Lean files. Check that one separately under
+`--consumer` when updating the m8-driver staging pin.
+
 ## Reproduction
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
 sequentially under the lane guard. `experimental-rust-search-generic`
 stages the 18 fixture-free scope and semantics modules from
-[#581 at 36d3795fa](https://github.com/vrai-lang/vrai/blob/36d3795fad5bb2d26221f67d5f74cfec8208754e/formal/experimental/semantics/SemCorrupt.lean).
+[#581 at 410e3dfee](https://github.com/vrai-lang/vrai/blob/410e3dfee0046c8acf743ef3fde315e20a55596e/formal/experimental/semantics/SemCorrupt.lean).
 It runs the source firewall on the core and on `SemVerdict`, `SemEngine`,
 `SemDomain`, `SemOutcome` and `SemCorrupt`. The generic firewall rejected the previous API at
 `3ca4e5b4a`, including both fixture imports. It accepts the split API.
@@ -199,7 +243,7 @@ Require agreement at the last row and check that the engine order
 names slot zero and rejects slot one. Reject a step or predicate fault
 substituted for the false invariant. Require the original B2 receipt
 to pass with its actual binding, physical slot and source occurrence.
-Require at least 29 mutants and an empty `Corrupt.refusals` list. Any
+Require exactly 39 mutants and an empty `Corrupt.refusals` list. Any
 survivor is reported by name.
 Run both concrete kernel checks and audit the axioms independently of
 these executable controls.

@@ -41,7 +41,7 @@ def checkB2Receipt (g : _root_.Surface.Graph) (call : _root_.Scope.Invocation)
   unless r.accepts limits g call (SourceSem.Outcome.evidence g call.model b) do
     throw "original B2 source receipt rejected"
   let count := (mutants r).length
-  if count < 29 then throw s!"incomplete B2 mutation suite ({count})"
+  if count != 39 then throw s!"unexpected B2 mutation count ({count})"
   let accepted := refusals limits g call r
   unless accepted.isEmpty do throw s!"accepted B2 receipt mutations: {accepted}"
   return count

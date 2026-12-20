@@ -2032,16 +2032,16 @@ experimental-rust-search-generic out:
     out={{quote(out)}}
     [[ "$out" = /private/tmp/* && ! -e "$out" ]]
     here=$PWD
-    rev=36d3795fad5bb2d26221f67d5f74cfec8208754e
+    rev=410e3dfee0046c8acf743ef3fde315e20a55596e
     mkdir -m 700 "$out"
     cd "$(git rev-parse --show-toplevel)"
     scope=(ScopeIdentity ScopeFirst ScopeSyntax ScopeInventory ScopeClassify ScopeCoverage ScopeReceipt)
     core=(SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict)
-    generic=(SemEngine SemDomain SemOutcome SemCorrupt)
+    generic=(SemEngine SemDomain SemOutcome)
     for leaf in "${scope[@]}"; do
         git show "$rev:formal/experimental/scope/$leaf.lean" > "$out/$leaf.lean"
     done
-    for leaf in "${core[@]}" "${generic[@]}"; do
+    for leaf in "${core[@]}" "${generic[@]}" SemCorrupt; do
         git show "$rev:formal/experimental/semantics/$leaf.lean" > "$out/$leaf.lean"
     done
     git show "$rev:formal/experimental/semantics/firewall.py" > "$out/firewall.py"
@@ -2049,7 +2049,8 @@ experimental-rust-search-generic out:
     python3 -B firewall.py --self-test
     python3 -B firewall.py "${core[@]}"
     python3 -B firewall.py --generic SemVerdict "${generic[@]}"
-    printf '%s\n' "${scope[@]}" "${core[@]}" "${generic[@]}" > modules
+    python3 -B firewall.py --consumer SemCorrupt
+    printf '%s\n' "${scope[@]}" "${core[@]}" "${generic[@]}" SemCorrupt > modules
     python3 -IB "$here/rust_imports.py" "$out"
 
 # Reuse the production dependencies. Build #581 from source on each gate.

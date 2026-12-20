@@ -18,9 +18,72 @@ inductive Result where
   | invariant (name : String) (occurrence slot traceStates : Nat)
   deriving DecidableEq, Repr
 
-/-- Sort the lookup index only. The cover itself remains in capture order. -/
+/-- Structurally recursive specification for the kernel. The standard
+    well-founded sort does not reduce on quoted covers. -/
+private def mergeRows (le : TypedTLA.Val → TypedTLA.Val → Bool) :
+    Nat → List TypedTLA.Val → List TypedTLA.Val → List TypedTLA.Val
+  | 0, xs, ys => xs ++ ys
+  | _+1, [], ys => ys
+  | _+1, xs, [] => xs
+  | n+1, x :: xs, y :: ys =>
+    if le x y then x :: mergeRows le n xs (y :: ys)
+    else y :: mergeRows le n (x :: xs) ys
+
+private theorem mergeRows_eq (le) (n) (xs ys : List TypedTLA.Val)
+    (bound : xs.length + ys.length ≤ n) :
+    mergeRows le n xs ys = xs.merge ys le := by
+  induction n generalizing xs ys with
+  | zero =>
+    simp at bound
+    simp [mergeRows, bound.1, bound.2]
+  | succ n ih =>
+    cases xs <;> cases ys <;> simp [mergeRows]
+    rw [List.merge]
+    simp only [List.length_cons] at bound
+    split <;> rw [ih _ _ (by simp only [List.length_cons]; omega)]
+
+private def sortRows (le : TypedTLA.Val → TypedTLA.Val → Bool) :
+    Nat → List TypedTLA.Val → List TypedTLA.Val
+  | 0, xs => xs
+  | _+1, [] => []
+  | _+1, [x] => [x]
+  | n+1, xs =>
+    let cut := (xs.length + 1) / 2
+    mergeRows le xs.length (sortRows le n (xs.take cut)) (sortRows le n (xs.drop cut))
+
+private theorem sortRows_eq (le) (n) (xs : List TypedTLA.Val) (bound : xs.length ≤ n) :
+    sortRows le n xs = xs.mergeSort le := by
+  induction n generalizing xs with
+  | zero => simp at bound; simp [sortRows, bound]
+  | succ n ih =>
+    match xs with
+    | [] => simp [sortRows]
+    | [x] => simp [sortRows]
+    | x :: y :: zs =>
+      let data := x :: y :: zs
+      let cut := (data.length + 1) / 2
+      have len : 2 ≤ data.length := by simp [data]
+      change data.length ≤ n + 1 at bound
+      have left : (data.take cut).length ≤ n := by rw [List.length_take]; unfold cut; omega
+      have right : (data.drop cut).length ≤ n := by rw [List.length_drop]; unfold cut; omega
+      change mergeRows le data.length (sortRows le n (data.take cut))
+        (sortRows le n (data.drop cut)) = data.mergeSort le
+      rw [ih _ left, ih _ right, mergeRows_eq, ← List.mergeSort_append, List.take_append_drop]
+      all_goals
+        simp only [List.length_mergeSort, List.length_take, List.length_drop]
+        unfold cut
+        omega
+
+/-- Only the lookup index is sorted. Keep the original efficient sort at runtime. -/
 def ordered (xs : List TypedTLA.Val) :=
+  sortRows (fun a b => a.cmp b != .gt) xs.length xs
+
+private def fastOrder (xs : List TypedTLA.Val) :=
   xs.mergeSort (fun a b => a.cmp b != .gt)
+
+@[csimp] private theorem ordered_eq : @ordered = @fastOrder := by
+  funext xs
+  exact sortRows_eq _ xs.length xs (Nat.le_refl _)
 
 def traceOf (p : Packet) (xs : List SpockIR.Val) := (coreRows p.program xs).reverse
 
@@ -76,7 +139,7 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     have direct := CertifiedRun.cover_ok cover
     have ir := CertifiedRun.safe direct
     have perm : tree.toList.Perm data := by
-      rw [exactTree]
+      rw [exactTree, ordered_eq]
       exact List.mergeSort_perm data _
     have safe := source_closure (call := p.call) a.plainOK a.bound agree source
     return ⟨.closure xs.length,.closure shape.1 shape.2.1 shape.2.2 direct ir.1 ir.2

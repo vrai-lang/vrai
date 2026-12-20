@@ -102,16 +102,19 @@ fixtures already pass.
   missing link. A verifier failure stays distinct from a model failure.
 
 The [B1/B2 consumer](research/f0029-rust-consumer.md) pins the generic
-#581 API at `36d3795fa`. B2 requires the source replay and the modeled
+#581 API at `410e3dfee`. B2 requires the source replay and the modeled
 engine order to name the same failure on the same chronological trace.
 Disagreement withholds certification. Correspondence of this order to
 the Rust implementation is a trusted step checked by probes. The import
 gate checks the full source and compiled dependency graphs, including
-shared parents. Only the controls use `SemCorrupt`. All 29 mutations of
-a source receipt from five real #273 child rows were rejected under a
-test invocation. B3 parent custody, the full controls on its packets,
-both concrete kernel checks, independent review and installed acceptance
-remain open. The consumer cannot issue a certification.
+shared parents. Only the controls use `SemCorrupt`. The checkpoint-12
+consumer passed recheck at `c5cf35658`. Both private B3 captures from
+`46a882269` passed executable checks, including rejection of 39 B2
+receipt mutations with the expanded suite. Neither full concrete
+theorem reduces in the stock kernel. Production checker acceptance,
+translation and request alignment still need kernel evidence. Keep
+issuance closed until both theorems, custody and installed acceptance
+pass independent review.
 
 Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
 before and after integration. Report ordinary Rust, engine-linked and
