@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Expr
+import Pipeline.Surface.Tr.Model
 
 /-! F0019, #524. Exercise the translated terms before closed map keys are quoted.
 The parser only emits signed 64-bit Int literals. Graph inputs can also supply
@@ -58,6 +58,36 @@ private def recordedDomain (lo : Int) (hi : SExpr) : Option EvalRes := do
 #guard recordedDomain (top - 1) (.mk (.block (.mk [] (lit top) default)) default) == some .err
 #guard recordedDomain (top - 2) (lit (top - 1)) == some (.ok (.set [.int (top - 2)]))
 #guard recordedDomain (-top) (lit (-top)) == some (.ok (.set []))
+
+-- #584. Exercise the checker's shared table and both production reads.
+-- The earlier upper bound and the lower bound of Choice have the same key.
+private def choice (lo hi : Int) (inclusive earlierFirst earlierInclusive : Bool) :
+    Option (EvalRes × EvalRes × EvalRes) := do
+  let range (a b : Int) (closed : Bool) := _root_.Surface.Check.ty
+    (.mk (.range (lit a) (lit b) closed) default)
+  let earlier := range 0 (if earlierInclusive then lo else lo + 1) earlierInclusive
+  let target := range lo hi inclusive
+  let order := if earlierFirst then earlier *> target else target <* earlier
+  let (ty, st) ← (order.run cx.st).toOption
+  let d ← (tyDom 32 .empty (fun _ => none) { cx with st } ty).toOption
+  let some p ← (typeOkOf st ty .int 0).toOption | none
+  let accepts := fun n => evalM elabCfg .empty (Pipeline.Model.env (.int n)) p.e
+  return (evalM elabCfg .empty (fun _ => none) d.tm.e,
+    accepts lo, accepts (if lo == -top then hi + 1 else lo - 1))
+
+private def orders (lo hi : Int) (inclusive : Bool) (expected : List Int) : Bool :=
+  [true, false].all fun first => [true, false].all fun closed =>
+    choice lo hi inclusive first closed ==
+      some (.ok (.set (expected.map Val.int)), .ok (.bool true), .ok (.bool false))
+
+#guard orders 1 3 true [1, 2, 3]
+#guard orders 1 4 false [1, 2, 3]
+-- Both entries of the target may come from the same exclusive upper.
+#guard orders 1 1 true [1]
+#guard orders 1 2 false [1]
+-- Predecessor at MIN, and the largest representable exclusive endpoint.
+#guard orders (-top) (-top) true [-top]
+#guard orders (top - 2) (top - 1) false [top - 2]
 
 private def fixed (e : SExpr) (signed : Bool := true) (width : Nat := 8) :=
   let st := { cx.st with tyAt := cx.st.tyAt.insert (0, 0, 0) (.bv signed width) }
