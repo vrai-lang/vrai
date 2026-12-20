@@ -395,8 +395,16 @@ may choose an enabled actor from the current state. Preservation and
 fault freedom still cover every actor. On the safe barrier the generated
 `DriverUniversal` proof establishes structural safety and production
 request agreement for every positive size with deadlock checking enabled.
-Installed integration and a production `ElabSafe` proof for this family
-remain open.
+The experimental installed production profile subsequently checked
+`ElabSafe` for the barrier and lockage. For positive families it requests
+this endpoint when deadlock checking is on, with no generated predicates
+or assumptions. Other supported families retain the structural endpoint.
+Before induction, `DriverProbe` identifies unsupported production proof
+shapes in declarations, initialization order, request lists and dispatch.
+The supervisor applies these exclusions only to the production endpoint.
+They say nothing about the source's safety. Proof failures still fail
+closed without fallback. The `set-empty` generation defect and the
+`exists` and `set-subset` comparison failures remain open.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 

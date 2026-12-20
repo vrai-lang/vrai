@@ -265,6 +265,26 @@ def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
     return dict(status="required_violation", failure=cause, **common)
 
 
+def family_endpoint(summary: dict, production: bool) -> str:
+    plain_record = summary["deadlock"] and not summary["generated"] and not summary["assumptions"]
+    return PRODUCTION_ENDPOINT if production and plain_record else STRUCTURAL_ENDPOINT
+
+
+def admission(result: dict, *, production: bool) -> dict:
+    """Only a successful structural probe may report a production capability gap."""
+    if "production_gap" not in result:
+        return result
+    gap = result["production_gap"]
+    require(result["outcome"] == "candidate" and set(result) == {"outcome", "production_gap"}
+            and set(gap) == {"reason", "deadlock", "generated", "assumptions"}
+            and type(gap["deadlock"]) is bool and type(gap["generated"]) is int
+            and gap["generated"] in (0, 1) and isinstance(gap["assumptions"], list)
+            and isinstance(gap["reason"], str) and gap["reason"], "malformed production capability")
+    if family_endpoint(gap, production) == PRODUCTION_ENDPOINT:
+        return dict(outcome="unsupported", reason="production proof capability: " + gap["reason"])
+    return dict(outcome="candidate")
+
+
 def induction_claim(q: dict, summary: dict, *, production: bool = False) -> dict:
     inventory(q, summary)
     hints = ["::".join(ref) for ref in summary["inductive"]]
@@ -275,9 +295,7 @@ def induction_claim(q: dict, summary: dict, *, production: bool = False) -> dict
     artifact = {"proof": strategy(q), "subject": summary}
     if strategy(q) == "parametric":
         # The proposal requests an endpoint. Only verify can attest its backing.
-        plain_record = summary["deadlock"] and not summary["generated"] and not summary["assumptions"]
-        artifact["required_endpoint"] = (PRODUCTION_ENDPOINT if production and plain_record
-                                         else STRUCTURAL_ENDPOINT)
+        artifact["required_endpoint"] = family_endpoint(summary, production)
     if "retry" in q:
         # An automated result must remain independently rescorable from stdout.
         artifact["surface"] = q["surface"]
@@ -351,6 +369,8 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
         generator = "FilteredGenerate" if "constraints" in q["mandatory"] else "DriverGenerate"
         run_leaf(work, "DriverProbe" if inductive else generator)
         result = decode((work / "proposal.json").read_bytes())
+        if strategy(q) == "parametric":
+            result = admission(result, production=PRODUCTION.is_dir())
         if "cap" in result:
             require(not inductive and result["outcome"] == "inconclusive",
                     "unexpected search cap")

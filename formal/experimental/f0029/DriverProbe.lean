@@ -35,12 +35,58 @@ private def startFailure {g : _root_.Surface.Graph} {name : String}
       return s!"{place} {list} {ref.owner.text}::{ref.member.text} {detail}"
   return "initialization check failed"
 
+open _root_.Surface in
+private def dispatchGap (body : Block) : Option String := Id.run do
+  -- DerivedCalls.branches and DerivedMoves.deriveBranches use one outer
+  -- alternatives list. FamilyDispatcher.nextProof has only call0 and call1.
+  let .mk [] (.mk (.any [] (.arms arms)) _) _ := body |
+    return some "next must have an outer list of alternatives"
+  for arm in arms do
+    let call := match arm with
+      | .mk (.any _ (.block (.mk [] e _))) _ => e
+      | e => e
+    match call with
+    | .mk (.any [] (.arms _)) _ => return some "nested lists of alternatives"
+    | .mk (.method _ _ (_ :: _ :: _)) _ => return some "dispatch calls with multiple arguments"
+    | _ => pure ()
+  return none
+
+/-- Known boundaries of the production proof templates, after structural
+admission. Inspect syntax only. A failed derivation is never a shape test. -/
+private def productionGap (g : _root_.Surface.Graph) (h : Frame.Header) : Option String := Id.run do
+  -- FamilyPasses.selectedTables requires a named or explicit tail, even
+  -- when the invariant list is empty.
+  if let .plain := h.tail then return some "an explicit invariant list is required"
+  let file :: _ := g.files | return none
+  let mut first := true
+  for item in file.ast.items do
+    match item with
+    | .fn _ => return some "free functions"
+    | .struct s =>
+      if s.name.text == h.init.owner.text then
+        for field in s.fields do
+          match field.ty with
+          | .mk (.tuple _) _ => return some "tuple-valued state fields"
+          | .mk (.path ⟨[⟨"Int",_⟩],_⟩ []) _ => return some "unbounded Int state fields"
+          | _ => pure ()
+    | .impl i =>
+      for f in i.items do
+        -- FamilyActions.remaining drops the first method as the initializer.
+        if first && (i.ty.text, f.name.text) != h.init.key then
+          return some "the initializer must be the first method"
+        first := false
+        if (i.ty.text, f.name.text) == h.next.key then
+          if let some reason := dispatchGap f.body then return some reason
+    | _ => pure ()
+  return none
+
 def supported (g : _root_.Surface.Graph) (name family : String) : Except String Json := do
   let some v := views g name | throw "selected model or inductive list"
   let some target := produce v.requested name | throw "requested model frame, declarations or typing"
   let some c := produce v.strengthened name | throw "strengthening resolution or typing"
   -- Applicability belongs to the selected strategy. A failed start on
   -- the anchor cannot discharge or mask a family prerequisite.
+  let mut gap := none
   if family.isEmpty then
     let row ← Columns.stateColumns c
     Columns.checkColumns (← Columns.claims c row)
@@ -63,10 +109,18 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
     let generate := if h.deadlock then Parametric.Record.generate c else Parametric.generate c
     let _ ← generate false
     let _ ← generate true
+    gap := productionGap g h
   if !startsOK c then
     let reason := startFailure c target.source.frame.header.invs.length
     return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str ("initialization: " ++ reason))]
-  return Json.mkObj [("outcome",.str "candidate")]
+  let candidate := Json.mkObj [("outcome",.str "candidate")]
+  let some reason := gap | return candidate
+  -- Same policy inputs as DriverSelect.summary. Only the installed supervisor
+  -- knows which endpoint is required. Structural admission is unchanged.
+  return candidate.setObjVal! "production_gap" (Json.mkObj [
+    ("reason",.str reason), ("deadlock",toJson target.model.deadlock),
+    ("generated",toJson (target.source.index 0)),
+    ("assumptions",toJson (target.source.frame.header.assumptions.refs.map (·.id.text)))])
 
 def probe : IO Unit := do
   let (g,name) ← input

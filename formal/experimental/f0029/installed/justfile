@@ -1,6 +1,38 @@
 python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
 export PATH := python_bin + ":" + env("PATH")
 
+# The host gate passes "host". In a lane run the two printed commands directly
+# from the private staging directory, then use admission-check.
+admission-stage installation survey host="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ -z {{quote(host)}} || {{quote(host)}} == host ]]
+    just --justfile ../challenge/justfile preflight
+    dir=$(mktemp -d /private/tmp/admission576.XXXXXXXX)
+    cp ../DriverProbe.lean AdmissionCases.lean "$dir/"
+    echo "$dir"
+    cd ..
+    "{{python_bin}}/python3" -B -OO -m installed.admission prepare "$dir" {{quote(installation)}} {{quote(survey)}}
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    for leaf in DriverProbe AdmissionCases; do
+        command=("{{python_bin}}/python3" -B "$runner" --lean-path "$dir:"{{quote(installation)}}/proof-only/modules \
+            "$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        if [[ {{quote(host)}} == host ]]; then
+            just --justfile challenge/justfile preflight
+            (cd "$dir" && "${command[@]}")
+        else
+            printf '%q ' "${command[@]}"
+            printf '\n'
+        fi
+    done
+    if [[ {{quote(host)}} == host ]]; then
+        just --justfile installed/justfile admission-check "$dir"
+    fi
+
+admission-check dir:
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.admission check {{quote(dir)}}
+
 # #577 audit with the module allowlist extension. Use the exact upstream
 # source without importing the sibling branch's driver or changing its ledger.
 audit-source out:
