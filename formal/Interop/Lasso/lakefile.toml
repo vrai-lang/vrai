@@ -1,6 +1,6 @@
 name = "InteropLasso"
 version = "0.1.0"
-defaultTargets = ["InteropLasso"]
+defaultTargets = ["InteropLasso", "LassoControls"]
 
 [[require]]
 name = "Lasso"
@@ -17,3 +17,6 @@ path = "../../Pipeline"
 
 [[lean_lib]]
 name = "InteropLasso"
+
+[[lean_lib]]
+name = "LassoControls"

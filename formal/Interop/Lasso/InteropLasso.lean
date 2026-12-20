@@ -155,6 +155,24 @@ theorem holds_iff (h : translate M t ps φ = some f) :
     φ.Holds M ↔ ∀ σ, runs M σ → f.satisfies (word M ps σ) := by
   simp only [Temp.Holds, runs_iff, at_zero h]
 
+/-- Positive polarity. The generated TGBA accepts precisely the satisfying
+behaviours. Its existence and language both come from the pinned translator. -/
+theorem satisfying_automaton (h : translate M t ps φ = some f) :
+    ∃ a, Lasso.ltl3ba (f.toNNF true) = some a ∧
+      ∀ σ, a.toSpec.accepts (word M ps σ) ↔ φ.Sat M σ (fun _ => none) true 0 := by
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (Lasso.ltl3ba_isSome (f.toNNF true))
+  exact ⟨a, ha, fun σ => (Lasso.ltl3ba_accepts _ ha _).trans (at_zero h σ)⟩
+
+/-- The model-checking wrapper translates the negation. Emptiness must be
+restricted to words of fair model behaviours, not all words. -/
+theorem violation_automaton (h : translate M t ps φ = some f) :
+    ∃ a, Lasso.ltl3baFormula f = some a ∧
+      (φ.Holds M ↔ ¬ ∃ σ, runs M σ ∧ a.toSpec.accepts (word M ps σ)) := by
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (Lasso.ltl3ba_isSome (f.toNNF false))
+  refine ⟨a, ha, ?_⟩
+  rw [holds_iff h]
+  simp only [Lasso.ltl3baFormula_accepts f ha, not_exists, not_and, Classical.not_not]
+
 /-! Translation checks only. No temporal verdict is computed here. -/
 private def sample : Model :=
   { init := .ret (.boolLit false), next := .ret (.var "self"), invs := [] }
@@ -178,7 +196,7 @@ example : encode [.boolLit true] (.always (.step (.boolLit true))) = none := by 
 
 end InteropLasso
 
-/-! Audit the bridge and inspect the upstream candidates before application. -/
+/-! Audit the bridge and the upstream theorems it applies. -/
 #print axioms Lasso.ltl3ba_isSome
 #print axioms Lasso.ltl3ba_accepts
 #print axioms Lasso.ltl3baFormula_accepts
