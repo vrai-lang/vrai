@@ -134,8 +134,12 @@ future work. The installed dispatcher and `Run.verified` are unchanged.
   names, arities, definition sites, key flow, handle chain, projections and
   unique write-back. It accepts the shape of this guarded write/read action
   with integer literals at initialization and ordinary updates from the
-  written and read locals. This narrow check leaves expression semantics,
-  operation bodies and full typing to the later production proof.
+  written and read locals. CP11 also checks their scalar inputs. Workload
+  guards and initializers may use ordinary integer fields and literals.
+  The handler may use its payload and, when writing, its integer argument.
+  Arithmetic has one binary level. The constructor needs a literal and the
+  reader must return its receiver alongside its scalar answer. Evaluation,
+  fault behaviour and full typing remain separate obligations.
 * [Row admission](../../formal/experimental/readback/ReadBackRows.lean)
   checks both independent and IR initializations against the first row.
   The fragment requires a singleton start in position zero. Every supplied
@@ -151,7 +155,12 @@ future work. The installed dispatcher and `Run.verified` are unchanged.
   Dropping the IR write-back and changing its key also fail. An extra copy
   of the handle into an ordinary column initially passed the IR check.
   The reader now checks every update destination and restricts ordinary
-  values to the integer locals. All three IR mutations fail.
+  values to the integer locals. Review found that an initializer could
+  still put a handle in one of those locals. With four unique destinations,
+  the CP10 dispatcher refused a direct escape but admitted a handle in the
+  initializer (original or forged annotation), guard, read answer or write
+  payload for each packet. CP11 refuses all twelve cases at dispatch.
+  The control checks the destination list in addition to refusal.
 * Both executable `Front.run` tables agree with the independent operation
   inventory. The kernel proof of those specific runs remains open.
   `Recorded.excludes_links` proves a matching nonempty production table
