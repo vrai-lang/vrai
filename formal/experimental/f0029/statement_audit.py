@@ -31,6 +31,8 @@ class Case:
     constraint: str | None = None
     endpoints: list[str] = field(default_factory=list)
     summaries: list[str] = field(default_factory=list)
+    # Library endpoints need no fixture. Audit them in the named module.
+    library: str | None = None
 
 
 FINITE = ["F0029.Finite.Run.verified", "F0029.Finite.certify"]
@@ -42,6 +44,8 @@ INDUCTION = ["F0029.Induction.Run.certified", "F0029.Induction.Run.transfer",
              "F0029.Driver.projectResult", "F0029.Induction.conclude"]
 
 CASES = [
+    Case("elaboration", "", "", [], library="Extension",
+         endpoints=["F0029.endToEnd", "F0029.Assignment.endToEnd"]),
     Case("finite_closure", "lost_update.spock", "one_proc", ["FiniteVerify"], "DriverGenerate",
          limit=1024, endpoints=FINITE, summaries=["F0029.Finite.Run.summary"]),
     Case("finite_failure", "lost_update.spock", "two_procs", ["FiniteVerify"], "DriverGenerate",
@@ -134,6 +138,10 @@ run_cmd do
 def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Path:
     work = out / case.name
     work.mkdir()
+    if case.library:
+        (work / "Audit.lean").write_text(audit_file(case, case.library, strict))
+        lane.run(work, "Audit.lean", module=False)
+        return work
     if case.constraint is None:
         source = SPECS / case.source
     else:
@@ -200,6 +208,8 @@ FILTER = "the stated meaning excludes states the model constraints reject"
 RULES: list[tuple[str, str, str]] = [
     ("hypothesis", r"#\d+ data ", "domain:subject data fixed by the consumer"),
     ("hypothesis", r"#1 prop LT\.lt$", "domain:the family claim covers every positive size"),
+    ("hypothesis", r"^#3 prop F0029\.(Assignment\.)?Valid$",
+     "domain:translation is claimed only for a well-typed input"),
     ("hypothesis", r"#\d+ prop ", "construction"),
     ("field", r"#\d+\.", "construction"),
     ("conditional", r"\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),

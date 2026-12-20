@@ -7,6 +7,17 @@ namespace F0029.StatementAudit.Ledger
 open F0029.StatementAudit
 
 -- generated
+def elaboration : List Entry := [
+  ⟨`F0029.endToEnd, .hypothesis, "#0 data F0029.Scope", "ff5091e854c819af", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.endToEnd, .hypothesis, "#1 data F0029.Term", "19e8d0fed79b213d", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.endToEnd, .hypothesis, "#2 data F0029.Kind", "97434286a6ba38bf", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.endToEnd, .hypothesis, "#3 prop F0029.Valid", "ab3aae5dac3bf174", .domain "translation is claimed only for a well-typed input"⟩,
+  ⟨`F0029.Assignment.endToEnd, .hypothesis, "#0 data F0029.Scope", "ff5091e854c819af", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.Assignment.endToEnd, .hypothesis, "#1 data F0029.Assignment", "42688b52eefc316b", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.Assignment.endToEnd, .hypothesis, "#2 data F0029.Kind", "97434286a6ba38bf", .domain "subject data fixed by the consumer"⟩,
+  ⟨`F0029.Assignment.endToEnd, .hypothesis, "#3 prop F0029.Assignment.Valid", "609cf84370f1aee6", .domain "translation is claimed only for a well-typed input"⟩
+]
+
 def finite_closure : List Entry := [
   ⟨`F0029.Finite.Run.verified, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.invs Membership.mem", "76e3e2b1c8686f3b", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.Run.verified, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.fairness Membership.mem", "c4aee270272924d0", .semantic "each listed member is well typed"⟩,
