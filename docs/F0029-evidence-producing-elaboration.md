@@ -300,8 +300,7 @@ connects 53 of 104 declarations across 27/42 selections per snapshot to
 production checking, translation and checked 64-bit literal evaluation.
 Six single-declaration selections also run both production constant
 loops from the declared state. They still need the intervening
-definition passes. The later schedule check covers some collection
-expressions through production checking.
+definition passes.
 The [field definition check](research/f0029-instance-agreement.md#state-fields-and-constructor-definitions)
 reaches 12/42 per snapshot. It checks the production state after
 `defineTypes`, including declaration IDs, source field order and the
@@ -313,10 +312,12 @@ requested references per snapshot to the production signatures and
 source declarations. The [constant schedules](research/f0029-instance-agreement.md#constant-schedules)
 bring **11/42** to the start of production body checking. Seven have
 no constants. Four run both loops of `defineConsts`, with every type
-and path resolution still readable after the last write. In two of
-these the production translation of `GOAL = 4` from that state agrees
-with both experimental evaluations. Echo passes the type loop only.
-Translation and evaluation of collection constants remain open.
+and path resolution still readable after the last write. Echo passes
+the type loop only. [Collection translation](research/f0029-instance-agreement.md#collection-constant-values)
+now connects all eight values in those four schedules to production
+`trDest` and checked evaluation at body entry. Six are new, bringing
+the combined value checks to **59 of 104 declarations across 29/42
+selections** per snapshot. Reads by callers after body checking remain open.
 [Checking numeric bodies](research/f0029-instance-agreement.md#numeric-bodies-and-production-annotations)
 brings full production checker acceptance paired with a certificate
 to 4/42 G2 selections per snapshot. Both Lost Update instances now

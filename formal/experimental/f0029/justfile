@@ -1762,3 +1762,30 @@ experimental-instance-schedules installation family current pinned out:
             *-28|*-29) check_case InstanceScheduledLiteral ;;
         esac
     done
+
+# Translate and evaluate every value from the four complete nonempty schedules.
+experimental-instance-collections installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-schedules {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceCollectionTerms InstanceCollectionSets InstanceCollectionMaps \
+        InstanceCollectionValues InstanceCollectionDamage; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    for slot in current-{20,27,28,29}; do
+        dir="$out/proof-$slot"
+        echo "Constant translation $slot"
+        for leaf in InstanceCollectionCase InstanceCollectionControl; do
+            cp "$leaf.lean" "$dir/"
+            (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        done
+    done

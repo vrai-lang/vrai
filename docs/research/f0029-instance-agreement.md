@@ -433,8 +433,8 @@ The loop starts from the declared state too. Production first runs
 `defineTypes`, `declareCallables`, `declareDerived` and `declareSpecs`.
 The next section carries freshness and lookup through those passes for
 two other selections. The six singleton schedules still need that step.
-Composing writes across multiple declarations and connecting the full
-translation context remain open. There is no new claim of complete
+The [schedule proof](#constant-schedules) below composes writes across
+declarations in four other selections. There is no new claim of complete
 checker acceptance, arithmetic operator agreement or driver coverage.
 
 On both EWD840 exports the [control](../../formal/experimental/f0029/InstanceValueControl.lean)
@@ -575,10 +575,9 @@ resolved path while retaining all later writes. In 28 and 29
 [InstanceScheduledLiteral](../../formal/experimental/f0029/InstanceScheduledLiteral.lean)
 also proves that translating and evaluating `GOAL = 4` from this
 state agrees with the experimental source and core lookups for every
-translation fuel of at least three. The collection results concern
-checking and annotations. Collection translation, execution agreement
-and intervening writes by later passes remain open. This adds no
-installed verdicts or full production acceptance proofs.
+translation fuel of at least three. The next check adds the remaining
+values in those schedules. Later passes can still write to the tables.
+This adds no installed verdicts or full production acceptance proofs.
 
 The 16 GiB guard stopped two exploratory runs, one unfolding the
 whole constant pass and one simplifying reads on a concrete checker
@@ -599,6 +598,58 @@ Run `experimental-instance-schedules` with the same five arguments as
 `experimental-instance-calls` and a fresh output directory. It rebuilds
 the callable gate first. Independent review and the combined isolated
 host gate are pending.
+
+## Collection constant values
+
+The [joint theorem](../../formal/experimental/f0029/InstanceCollectionControl.lean)
+checks all eight declarations in the four complete nonempty schedules.
+It connects the selected experimental program, the production checker
+at body entry and the exact ordered declaration keys to the value proof.
+The two `GOAL` literals already had individual proofs. The three sets
+and three maps bring the combined total to **59 of 104 declarations
+across 29/42 selections** per snapshot. Only these eight start from
+the production state after all constant checks.
+
+* [Closed terms](../../formal/experimental/f0029/InstanceCollectionTerms.lean)
+  use the final expression and path records. Atom numbering starts
+  at zero in each domain because the production state has no symmetry
+  offsets. [Set translation](../../formal/experimental/f0029/InstanceCollectionSets.lean)
+  checks the element type and each recursive call of `trListAt`,
+  including the nested offers in Smokers.
+* [Map translation](../../formal/experimental/f0029/InstanceCollectionMaps.lean)
+  proves the actual `trEntries` freshness test for each atom key
+  against the preceding translated updates. The direct rule requires
+  distinct keys. The runtime duplicate-key branch remains outside
+  this result.
+* [Value agreement](../../formal/experimental/f0029/InstanceCollectionValues.lean)
+  checks the proposed layout with `Front.lay` and proves that production
+  `trDest` returns the typed term for every root context with this state.
+  The [shared case](../../formal/experimental/f0029/InstanceCollectionCase.lean)
+  uses a sufficient fuel bound of 17 for all eight expressions.
+  Evaluation in the empty environment with checked 64-bit integers must
+  succeed and equal both experimental lookups. Two faults cannot pass.
+
+The [mutation](../../formal/experimental/f0029/InstanceCollectionDamage.lean)
+drops the first outer set insertion or the last map update, or adds
+one to a direct numeral. For all eight terms the kernel proves that
+the changed term retains its type and evaluates successfully to a
+value that differs from both lookups.
+
+The five shared modules took 3.98 summed wall seconds, the four
+positive cases 9.79 s and the four controls 5.06 s. Peak RSS was
+1,456,930,816 bytes with earlier modules cached. The guarded runs
+reported only `propext`, `Classical.choice` and `Quot.sound`.
+There are ten new theorem declarations including private lemmas
+and controls, zero prior proof edits and zero model-specific Lean.
+The proof concerns the value expressions directly. It does not yet
+cover the caller's `trPath` read after body checking, the symmetry
+translation or a complete model lowering. The installed driver and
+the 4/42 full checker and certificate pairs are unchanged.
+
+Run `experimental-instance-collections` with the same five arguments
+as `experimental-instance-schedules` and a fresh output directory.
+It rebuilds the schedule gate first. Independent review and the
+combined isolated host gate are pending.
 
 ## Numeric bodies and production annotations
 
