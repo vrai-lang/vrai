@@ -194,14 +194,15 @@ An action's body is statements and a tail.
   - an operation `R.op(args)`, with pure `args`, on a receiver `self.F` (a field `any I`),
     `self.F[k]` (a table of `any I`, with `k` a parameter no `let` has rebound), or a live
     local instance. It consumes the receiver, which is never consumed twice. The pattern is
-    `x` or `(x, y)`; `x` is the returned instance, with the consumed one's origin;
+    `x` when the interface declares the operation to return `Self`, and `(x, y)` when it
+    returns a pair; `x` is the returned instance, with the consumed one's origin;
   - `I::new()`, only in a method not reachable from `next`. The pattern is `x`, a fresh
     instance;
   - `x`, a live local instance, moved to the pattern's one name;
   - a pure expression.
 
   No pattern names a name twice, or rebinds an instance name or a key an instance was taken
-  at.
+  at. After an operation, no statement is a `require` and no `let` value calls `one_of`.
 * The tail is one of these:
   - a record literal whose base, if any, is `..self`. A field that holds instances gets a live
     instance `x`, or `F: self.F.update(k, x)`, or `{k -> x for k: T}` (one binder over a
@@ -217,6 +218,8 @@ An action's body is statements and a tail.
 * A function touches no instance.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
+* Each operation of an interface is implemented with the same kind, `self`, parameter types
+  and result type.
 * Each state field is typed `any I`, `Map<K, any I>`, or neither, with no instance or handler
   struct inside `K` or the field's type; each handler struct field holds no instance.
 -/
@@ -257,9 +260,8 @@ def irrefutable : Pattern → Bool
 
 /-- What an expression names: `self.f` for a field of `self`, `self().m` for a call of a
 method on `self`, `self` for `self` as a value, `x` for a local, `A::b` for a longer path, and
-`?` for a construct this check does not look inside, record literals and nested `require`s
-included. `!fallible` marks what may fail or choose: a refutable `let` and an `any` (a call of
-`one_of` shows as the name `one_of`). `self` as the receiver of a
+`?` for a construct this check does not look inside: record literals, `any`, nested `require`s
+and refutable `let`s included. A call of `one_of` shows as the name `one_of`. `self` as the receiver of a
 field or method is not a value. -/
 def mentions : Nat → Expr → List String
   | 0, _ => ["?"]
@@ -267,8 +269,8 @@ def mentions : Nat → Expr → List String
     let go := mentions n
     let blk : Block → List String := fun
       | .mk ss t _ => (ss.flatMap fun
-          | .let_ p _ e _ => (if irrefutable p then [] else ["!fallible"]) ++ go e
-          | .require _ _ | .requireLet _ _ _ => ["?"]) ++ go t
+          | .let_ p _ e _ => (if irrefutable p then [] else ["?"]) ++ go e
+          | .require e _ | .requireLet _ e _ => "?" :: go e) ++ go t
     let dom : Binder → List String := fun
       | .mk _ (.in_ e) _ => go e
       | .mk _ (.type _) _ => []
@@ -291,8 +293,9 @@ def mentions : Nat → Expr → List String
     | .method r _ as => go r ++ args as
     | .call c as => go c ++ args as
     | .quant _ bs b => bs.flatMap dom ++ blk b
-    | .any bs (.arms as) => "!fallible" :: bs.flatMap dom ++ as.flatMap go
-    | .any bs (.block b) => "!fallible" :: bs.flatMap dom ++ blk b
+    -- A choice is never pure, but the calls inside it still count for `selfCalls`.
+    | .any bs (.arms as) => "?" :: bs.flatMap dom ++ as.flatMap go
+    | .any bs (.block b) => "?" :: bs.flatMap dom ++ blk b
     | _ => ["?"]
 
 /-- What the discipline knows inside one body. -/
@@ -329,7 +332,7 @@ def pureE (c : HCtx) (hs : Handles) (e : Expr) : Bool :=
     x ≠ "?" && x ≠ "self" && !((c.plain ++ c.keyed).any fun f => x = "self." ++ f) &&
       !(c.acts.any fun m => x = "self()." ++ m) && !(hs.insts.any (·.1 = x)) &&
       !(c.bound.any fun i => x.startsWith (i ++ "::")) &&
-      !(hs.committed && (x = "!fallible" || x = "one_of"))
+      !(hs.committed && x = "one_of")
 
 /-- The names a `let` pattern binds, if it is a name or a tuple of names. -/
 def patternNames : Pattern → Option (List String)
@@ -375,7 +378,7 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
   let pureLet : Except String Handles :=
     if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) }
     else if pureE c { hs with committed := false } e then
-      .error "a choice or refutable `let` after an operation"
+      .error "`one_of` after an operation"
     else refuse
   match e with
   | .mk (.method r op as) _ =>
@@ -493,6 +496,37 @@ def stepReach (methods : List FnItem) (next : String) : List String :=
     acc ++ (acc.flatMap fun m => (methods.find? (·.name.text = m)).map selfCalls |>.getD []).filter (· ∉ acc)
   (List.range (methods.length + 1)).foldl (fun acc _ => grow acc |>.eraseDups) [next]
 
+/-- A type as a string, with `Self` and `handler` both written `Self`, or `none` for a type
+this check does not compare. -/
+def tyKey (handler : String) : Nat → TypeExpr → Option String
+  | 0, _ => none
+  | n + 1, .mk k _ =>
+    let all := fun (ts : List TypeExpr) =>
+      ts.foldr (fun t acc => match tyKey handler n t, acc with
+        | some a, some b => some (a :: b) | _, _ => none) (some [])
+    match k with
+    | .path ⟨[x], _⟩ [] => some (if x.text = "Self" ∨ x.text = handler then "Self" else x.text)
+    | .path ⟨segs, _⟩ args =>
+      (all args).map fun a => segs.foldl (fun acc t => acc ++ "." ++ t.text) "" ++ "<" ++
+        a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ">"
+    | .tuple ts => (all ts).map fun a => "(" ++ a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ")"
+    | _ => none
+
+/-- What is wrong with an implementation, if anything: each operation of the interface must
+be implemented with the same kind, `self`, parameter types and result type. -/
+def conformance (handler : String) (iface : TraitItem) (ops : List FnItem) : Option String :=
+  let key := tyKey handler 64
+  iface.items.findSome? fun t =>
+    match ops.find? (·.name.text = t.name.text) with
+    | none => some ("an operation not implemented: " ++ t.name.text)
+    | some f =>
+      if f.kind == t.kind && f.selfParam.isSome == t.selfParam.isSome &&
+          f.params.length == t.params.length &&
+          (f.params.zip t.params).all (fun (pf, pt) => match pf, pt with
+            | Param.mk _ a _, Param.mk _ b _ => (key a).isSome && key a == key b) &&
+          (key f.ret).isSome && key f.ret == key t.ret then none
+      else some ("an operation implemented with another signature: " ++ t.name.text)
+
 /-- A parameter type that holds no instance and no state: it names none of `bad`, and is no
 `any` type and no function type. -/
 def typeOk (bad : List String) : Nat → TypeExpr → Bool
@@ -587,12 +621,14 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | _ => false
   -- A model that binds no effect has no instances to discipline.
   match if names = [] then none
+      else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
+        some w
       else if !(state.fields.all fieldOk) ∨
           !(bound.all fun b => b.2.struct.fields.all (plainType ·.ty)) then
         some "instance in an unsupported field"
       else methodsHandles names (plainIfaces names state) (keyedIfaces names state)
-        (bound.flatMap fun (i, b) => b.ops.map fun f =>
-          (i, f.name.text, match f.ret with | .mk (.tuple _) _ => true | _ => false))
+        (bound.flatMap fun (i, b) => b.iface.items.map fun t =>
+          (i, t.name.text, match t.ret with | .mk (.tuple _) _ => true | _ => false))
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
         nm.text with
   | some w => .gap (.frame ("handle discipline: " ++ w))

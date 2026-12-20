@@ -176,9 +176,9 @@ theorem variant_refusals :
 and three shapes Rust admits (listed exceptions in `SemAdmission`: a key bound by a `let`, a key
 parameter rebound by a `let`, and `one_of` over a nonempty literal after an operation), is
 refused at load with the reason given. Mirrored from the Rust discipline: after an operation a
-`require` is refused, and so are `one_of`, `any` and refutable `let`s (Rust admits `one_of`
-over a nonempty literal set there; load refuses every `one_of`); an operation's result is bound
-as `h` when the operation returns `Self` and as `(h, r)` when it returns a pair. -/
+`require` and `one_of` are refused (Rust admits `one_of` over a nonempty literal set there; load
+refuses every `one_of`); an operation's result is bound as `h` when the interface declares it to
+return `Self` and as `(h, r)` when it returns a pair. -/
 theorem commit_refusals :
     ([
       (var3V01PairAsInst, "handle discipline: operation result bound with the wrong shape"),
@@ -200,11 +200,11 @@ theorem commit_refusals :
       (var3V18UpdateComputedKey, "handle discipline: instance put in the wrong place"),
       (var3V19HandlerField, "handle discipline: instance in an unsupported field"),
       (var3V21AliasParamAction, "handle discipline: unsupported use of an instance"),
-      (var3V22OneOfAfterOp, "handle discipline: a choice or refutable `let` after an operation"),
+      (var3V22OneOfAfterOp, "handle discipline: `one_of` after an operation"),
       (var3V23AliasValid, "handle discipline: unsupported use of an instance"),
       (var3V24NewViaPathCall, "handle discipline: unsupported use of an instance"),
       (var3V26SingleBinderInit, "handle discipline: operation result bound with the wrong shape"),
-      (var4OneOfLiteralAfter, "handle discipline: a choice or refutable `let` after an operation"),
+      (var4OneOfLiteralAfter, "handle discipline: `one_of` after an operation"),
       (var4RefutableAfter, "handle discipline: unsupported use of an instance"),
       (var4RequireNested, "handle discipline: unsupported use of an instance")
     ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
@@ -262,6 +262,28 @@ theorem keyed_isolation :
       = false := by
   decide +kernel
 
+
+/-- **Implementations match their interface, and choices stay out of values.** An
+implementation whose operation differs from the interface in its result or parameter types, or
+that lacks one of its operations, is refused at load, whether or not the model uses that
+operation; the result shape of a binding is read from the interface. A refutable `let` inside a
+quantifier and an `any` used as a value, over a set or a range, are refused too: they are never
+pure. Rust rejects each of these. -/
+theorem conformance_refusals :
+    ([
+      (var5M01TraitPairImplSelf, "handle discipline: an operation implemented with another signature: reset"),
+      (var5M02TraitSelfImplPair, "handle discipline: an operation implemented with another signature: reset"),
+      (var5M03TraitSelfImplPairPairbind, "handle discipline: an operation implemented with another signature: reset"),
+      (var5M04TraitSelfImplPairUnused, "handle discipline: an operation implemented with another signature: reset"),
+      (var5M05TraitSelfImplPairAddUsed, "handle discipline: an operation implemented with another signature: add"),
+      (var5M06ImplMissingUnusedOp, "handle discipline: an operation not implemented: reset"),
+      (var5M07ImplParamTypeDiffers, "handle discipline: an operation implemented with another signature: add"),
+      (var5N11QuantRefutableBody, "handle discipline: unsupported use of an instance"),
+      (var5N31AnyValueAfter, "handle discipline: unsupported use of an instance"),
+      (var5N32AnyRangeValueAfter, "handle discipline: unsupported use of an instance")
+    ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
+  decide +kernel
+
 end SourceSem.EffectControls
 
 #print axioms SourceSem.EffectControls.mem_safe
@@ -274,5 +296,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.probe_refusals
 #print axioms SourceSem.EffectControls.variant_refusals
 #print axioms SourceSem.EffectControls.commit_refusals
+#print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

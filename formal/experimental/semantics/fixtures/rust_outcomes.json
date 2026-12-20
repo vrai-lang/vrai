@@ -906,6 +906,76 @@
    "message": "`require` is a guard of an action; a function has no guards"
   }
  },
+ "var5_m01_trait_pair_impl_self.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset must be the action reset of Counter, with Cell for Counter"
+  }
+ },
+ "var5_m02_trait_self_impl_pair.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset must be the action reset of Counter, with Cell for Counter"
+  }
+ },
+ "var5_m03_trait_self_impl_pair_pairbind.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "bind reset's result as `let h = ..`, naming the Counter it returns"
+  }
+ },
+ "var5_m04_trait_self_impl_pair_unused.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset must be the action reset of Counter, with Cell for Counter"
+  }
+ },
+ "var5_m05_trait_self_impl_pair_add_used.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "bind add's result as `let h = ..`, naming the Counter it returns"
+  }
+ },
+ "var5_m06_impl_missing_unused_op.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell has no action reset, an operation of Counter"
+  }
+ },
+ "var5_m07_impl_param_type_differs.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::add must be the action add of Counter, with Cell for Counter"
+  }
+ },
+ "var5_n11_quant_refutable_body.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a `let` binds a name or a tuple of names; use `match` for the rest"
+  }
+ },
+ "var5_n31_any_value_after.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
+  }
+ },
+ "var5_n32_any_range_value_after.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
+  }
+ },
  "var_dup_pattern.spock": {
   "exit": 150,
   "good": {

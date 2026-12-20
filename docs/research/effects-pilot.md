@@ -208,14 +208,19 @@ two checks.
     deferred.
   - Bounded table keys are still a gap.
 
-**Admission repair (after the checkpoint 12 reviews).** Three review rounds found shapes that
+**Admission repair (after the checkpoint 12 reviews).** Four review rounds found shapes that
 Rust rejects and load admitted: 6 shapes in the first round, 4 of 16 variants in the second,
-and 4 of 26 in the third. Admission is now an allowlist of instance shapes (`blockHandles`), and
-every other shape is refused. Two rules of the Rust discipline are mirrored directly. After an
-operation, a `require`, a choice, `one_of` and a refutable `let` are refused. An operation's
-result is bound as `h` when it returns `Self` and as `(h, r)` when it returns a pair.
+4 of 26 in the third, and 5 implementation mismatches in the fourth. Admission is now an
+allowlist of instance shapes (`blockHandles`), and every other shape is refused. These Rust
+rules are mirrored directly:
+- after an operation, a `require` and `one_of` are refused (`any` and refutable `let`s are
+  refused everywhere);
+- an operation's result is bound as `h` when the interface declares it to return `Self`, and
+  as `(h, r)` when it returns a pair;
+- each implementation provides every interface operation with the same kind, `self`,
+  parameter types and result type.
 
-The 49 review probes and variants are fixtures, with 23 more controls:
+The 61 review probes and variants are fixtures, with 23 more controls:
 - the 7 first-round probes, refused (`probe_refusals`);
 - the 16 second-round variants and 12 more controls, refused (`variant_refusals`). Two of
   them are refused by the record-literal check and the rest by the handle discipline. The 12
@@ -226,14 +231,16 @@ The 49 review probes and variants are fixtures, with 23 more controls:
   - a table comprehension with a constant key or over a set;
   - state fields holding instances in a tuple or a sequence;
   - a rebound key parameter, and an unused function with a state parameter;
-- the 26 third-round variants and 6 more controls (`commit_refusals` for the refused ones, each
-  with its full reason);
+- the 28 third-round variants and controls and 6 more controls. The refused ones are in
+  `commit_refusals`, each with its full reason;
+- 10 fourth-round variants, refused (`conformance_refusals`): implementations that differ from
+  their interface, and `any` or a refutable `let` used as a value;
 - shapes both checkers admit: names shadowed in nested blocks, branches and quantifiers, a
   pure block beside a live instance, quantifiers after an operation, and a `require` before one.
 
-`SemAdmission` covers every fixture and corpus effect model: `load` refuses exactly when Rust
-rejects, except for eleven listed exceptions, each refused on purpose. Five are shapes Rust
-admits and the allowlist refuses:
+On these fixtures and the corpus effect models, `SemAdmission` proves that `load` refuses
+exactly when Rust rejects, except for eleven listed exceptions, each refused on purpose. Five
+are shapes Rust admits and the allowlist refuses:
 - a key bound by a `let`;
 - a key parameter rebound by a `let` (two fixtures);
 - `one_of` over a nonempty literal set after an operation;
@@ -242,6 +249,16 @@ admits and the allowlist refuses:
 For models that bind an effect the agreement is exact: ready when Rust admits, and otherwise a
 handle-discipline or record-literal refusal. The substitution theorem and `SemEffectLink` are
 unchanged.
+
+The fourth round's probes also include shapes Rust admits and load refuses, which are not
+fixtures:
+- an operation inside an `if` branch;
+- `_` in an operation's pattern;
+- `any` over a literal set as a tail after an operation;
+- an `if` tail after an operation;
+- a handle name shadowed by a pure `let`;
+- refutable and wildcard `let`s after an operation;
+- `one_of` in init before an operation.
 
 What is proved about admission is agreement on these fixtures. It is not a proof that the
 allowlist implies Rust's discipline in general.

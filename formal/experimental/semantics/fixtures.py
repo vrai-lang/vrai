@@ -129,6 +129,16 @@ SOURCES = [
     ("var4RefutableAfter", HERE / "fixtures", "var4_refutable_after.spock"),
     ("var4RequireBefore", HERE / "fixtures", "var4_require_before.spock"),
     ("var4RequireNested", HERE / "fixtures", "var4_require_nested.spock"),
+    ("var5M01TraitPairImplSelf", HERE / "fixtures", "var5_m01_trait_pair_impl_self.spock"),
+    ("var5M02TraitSelfImplPair", HERE / "fixtures", "var5_m02_trait_self_impl_pair.spock"),
+    ("var5M03TraitSelfImplPairPairbind", HERE / "fixtures", "var5_m03_trait_self_impl_pair_pairbind.spock"),
+    ("var5M04TraitSelfImplPairUnused", HERE / "fixtures", "var5_m04_trait_self_impl_pair_unused.spock"),
+    ("var5M05TraitSelfImplPairAddUsed", HERE / "fixtures", "var5_m05_trait_self_impl_pair_add_used.spock"),
+    ("var5M06ImplMissingUnusedOp", HERE / "fixtures", "var5_m06_impl_missing_unused_op.spock"),
+    ("var5M07ImplParamTypeDiffers", HERE / "fixtures", "var5_m07_impl_param_type_differs.spock"),
+    ("var5N11QuantRefutableBody", HERE / "fixtures", "var5_n11_quant_refutable_body.spock"),
+    ("var5N31AnyValueAfter", HERE / "fixtures", "var5_n31_any_value_after.spock"),
+    ("var5N32AnyRangeValueAfter", HERE / "fixtures", "var5_n32_any_range_value_after.spock"),
     ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
     ("initOrder", SPECS, "examples/effects/init_order.spock"),
     ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),
@@ -165,7 +175,7 @@ def part(ident: str) -> int:
     """Which module holds a fixture: 0 for `SemFixtures`, and 1 or 2 for the handle-discipline
     probes and variants, which only the admission controls read. They are modules of their own,
     imported in a chain, to keep each module's output under the build's size limit."""
-    if ident.startswith(("var3", "var4")):
+    if ident.startswith(("var3", "var4", "var5")):
         return 2
     return 1 if ident.startswith(("probe", "var")) else 0
 
