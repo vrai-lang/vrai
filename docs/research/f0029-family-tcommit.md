@@ -32,7 +32,7 @@ translation and evaluation lemmas.
   annotations, actor domain and choice, inlining and argument binding,
   field reads, map construction, update, guarded return, predicate entry,
   singleton quantification, atom and map ranges, `Body.preserves`,
-  `emit_preserves`, `choice_outcomes` and
+  `emit_preserves` and
   [OutcomesAgree.safe_iff](../../formal/experimental/f0029/FamilySafetyTransfer.lean)
   all apply directly. The existing [parametric induction](../../formal/experimental/f0029/ParametricStep.lean)
   discharges three symbolic returns and three quantified preservation

@@ -257,6 +257,11 @@ covers four ordered requests and deadlock freedom at every positive manager
 count. At the three-manager anchor, removing the vote guard permits a
 first step that falsifies only `all_prepared`. The production proof covers
 `prepared.spock` with three requests added to the original `consistent`.
+All four families use [the same evaluation proof](research/f0029-family-evaluation.md)
+for initialization, ordered choices and the full predicate list. The
+kernel checks the domain substitution at every size. This removes the
+family-specific evaluation proofs. Production translation still uses
+handwritten terms and derivations.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 
