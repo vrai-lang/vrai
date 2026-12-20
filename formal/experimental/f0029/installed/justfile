@@ -6,24 +6,51 @@ rule-baseline survey:
     cd .. && "{{python_bin}}/python3" -B -OO -m installed.rules {{quote(survey)}}
 
 # Host only. Install into a fresh directory using the admission run's
-# unchanged binaries and shared dependencies. Reprove just three requests.
-rule-test survey:
+# unchanged binaries and shared dependencies. "accept" adds the previous
+# successes, combined example, model mutations and missing-rule controls.
+rule-test survey scope="three":
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
     [[ -z "$(git status --porcelain)" ]]
+    scope={{quote(scope)}}
+    [[ "$scope" = three || "$scope" = accept ]]
     just --justfile ../challenge/justfile preflight
     survey={{quote(survey)}}
     tools="$survey/production/proof-only"
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     out=$(mktemp -d /private/tmp/rule-test576.XXXXXXXX)
     echo "Targeted rule results $out"
+    if [[ "$scope" = accept ]]; then
+        cp RuleControls.lean "$out/"
+        version=$(cat ../../../TypedTLA/lean-toolchain)
+        lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+        (cd "$out" && "{{python_bin}}/python3" -B "$runner" --lean-path "$out:$tools/modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true RuleControls.lean) 2>&1 | tee "$out/controls.log"
+    fi
     just --justfile ../justfile experimental-driver-install "$runner" "$tools/modules" \
         "$tools/surface_ast_dump" "$survey/production/spock" "$out/production"
     [[ "$out/production/proof-only/python" -ef "{{python_bin}}/python3" ]]
     cd ..
     "{{python_bin}}/python3" -B -OO -m installed.package "$out/production/proof-only" "$tools/modules" "$tools/modules"
-    "{{python_bin}}/python3" -B -OO -m installed.rules "$survey" "$out"
+    "{{python_bin}}/python3" -B -OO -m installed.rules "$survey" "$out" "$scope"
+
+# Print the two guarded lane commands for a private cabinet mutation.
+rule-mutant installation key:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    tools={{quote(installation)}}/proof-only
+    dir=$(mktemp -d /private/tmp/rule-mutant576.XXXXXXXX)
+    key={{quote(key)}}
+    (cd .. && "{{python_bin}}/python3" -B -OO -c 'from installed.rules import mutant; from pathlib import Path; import sys; mutant(Path(sys.argv[1]), sys.argv[2])' "$dir" "$key")
+    just --justfile ../justfile experimental-action-input "$tools/surface_ast_dump" "$dir/$key.spock" cabinet "$dir/proof"
+    printf 1024 > "$dir/proof/limit"
+    echo "$dir/proof"
+    for leaf in DriverGenerate FiniteVerify; do
+        cp "$tools/$leaf.lean" "$dir/proof/"
+        just leaf "$dir/proof" "$tools/modules" "$leaf"
+    done
 
 # Development only. Stage each unchanged survey source separately and
 # print sequential direct lane commands for the two checked endpoints.
@@ -139,7 +166,7 @@ leaf out paths module:
     module={{quote(module)}}
     [[ "$out" = /private/tmp/* && "$module" =~ ^[a-zA-Z]+$ ]]
     case "$module" in
-        StatementAudit|ReceiptRealized) test -f "$out/$module.lean" ;;
+        StatementAudit|ReceiptRealized|DriverGenerate|FiniteVerify) test -f "$out/$module.lean" ;;
         *) cp "$module.lean" "$out/" ;;
     esac
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
