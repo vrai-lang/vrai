@@ -512,6 +512,36 @@ theorem free_receiver_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- The default declaration pass excludes function-level type parameters
+and both kinds of ghost field, even on declarations that nobody uses. -/
+theorem default_feature_boundary {items : List Surface.Item}
+    (h : items.findSome? defaultFeatureIssue = none) :
+    (∀ f, .fn f ∈ items → f.typeParams = []) ∧
+    (∀ i, .impl i ∈ items → ∀ f ∈ i.items, f.typeParams = []) ∧
+    (∀ s, .struct s ∈ items →
+      (∀ d ∈ s.fields, d.name.text.startsWith "#" = false) ∧
+      (∀ d ∈ s.derived, d.name.text.startsWith "#" = false)) := by
+  have clean := List.findSome?_eq_none_iff.mp h
+  refine ⟨fun f hf => ?_, fun i hi f hf => ?_, fun s hs => ?_⟩
+  · simpa [defaultFeatureIssue, defaultFeatureIssue.checkFn] using clean _ hf
+  · have methods := List.findSome?_eq_none_iff.mp (show i.items.findSome?
+        defaultFeatureIssue.checkFn = none from clean _ hi)
+    simpa [defaultFeatureIssue.checkFn] using methods _ hf
+  · simpa [defaultFeatureIssue] using clean _ hs
+
+/-- Uncalled declarations participate. A generic impl alone passes this
+check, but a method introducing its own parameter does not. -/
+theorem default_feature_admission :
+    ([
+      ([var7FeatGhost, var7FeatUnused, var7FeatDerived], "unsupported ghost fields"),
+      ([var7FeatSingle, var7FeatDuplicate, var7FeatAction, var7FeatMethod, var7FeatBoth],
+        "unsupported generic functions")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7FeatField, var7FeatVisible, var7FeatPlain, var7FeatMethodOk, var7FeatGenericImpl].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -543,6 +573,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.callable_admission
 #print axioms SourceSem.EffectControls.free_callables_receiverless
 #print axioms SourceSem.EffectControls.free_receiver_admission
+#print axioms SourceSem.EffectControls.default_feature_boundary
+#print axioms SourceSem.EffectControls.default_feature_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

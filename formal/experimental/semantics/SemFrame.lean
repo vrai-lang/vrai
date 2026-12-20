@@ -104,6 +104,20 @@ def entriesRead (es : List ModelEntry) : Res Unit :=
   | some _ => .gap (.frame "model entry")
   | none => if sets.eraseDups.length = sets.length then .ok () else .gap (.frame "repeated key")
 
+/-- The default Rust build checks all declarations before resolving effects
+(lower.rs, F0014). An impl's own type parameters do not make its methods
+generic. Stored and derived ghost fields both retain the leading `#`. -/
+def defaultFeatureIssue : Item → Option String
+  | .fn f => checkFn f
+  | .impl i => i.items.findSome? checkFn
+  | .struct s =>
+    if s.fields.any (·.name.text.startsWith "#") || s.derived.any (·.name.text.startsWith "#")
+    then some "unsupported ghost fields" else none
+  | _ => none
+where
+  checkFn (f : FnItem) : Option String :=
+    if f.typeParams.isEmpty then none else some "unsupported generic functions"
+
 /-- Check declaration shape before selecting a model. Only methods can
 declare a receiver, and only plain traits can declare laws. -/
 def itemsRead (items : List Item) : Res Unit :=
@@ -997,6 +1011,9 @@ end Commitment
 
 private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
+  match items.findSome? defaultFeatureIssue with
+  | some w => .gap (.frame ("handle discipline: " ++ w))
+  | none => pure ()
   itemsRead items
   let model ← selectModel m items
   let es := model.entries
