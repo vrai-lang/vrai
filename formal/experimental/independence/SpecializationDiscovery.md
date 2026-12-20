@@ -135,6 +135,10 @@ selected body in the projected batch, without rechecking edited models.
 
 ## Reproduction
 
+For an independent submission, follow the [frozen host protocol](SpecializationDiscoveryFreeze.md).
+Give the author only the [source and submission guide](AuthorGuide.md).
+The baseline below runs the existing fixtures.
+
 From the repository root in a clean checkout, emit the guarded plan with
 `just --justfile formal/experimental/independence/SpecializationDiscovery.just plan /private/tmp/si05-discovery-accept`.
 Use a fresh absolute output directory. Save stdout outside that directory
