@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import Literal
 
 
-def helper_choice(root: Path, limit: int, *, forward: bool = False) -> Path:
-    path = root / ("forward.spock" if forward else f"bins-{limit}.spock")
+def helper_choice(root: Path, limit: int, *, forward: bool = False, bound: bool = False) -> Path:
+    stem = "bound" if bound else "bins"
+    path = root / ("forward.spock" if forward else f"{stem}-{limit}.spock")
     add = """    action add(self, bin: Bin) -> Rack {
         require self.fill[bin] < LIMIT;
         Rack { fill: self.fill.update(bin, self.fill[bin] + 1) }
@@ -15,6 +16,13 @@ def helper_choice(root: Path, limit: int, *, forward: bool = False) -> Path:
         any { self.clear(target), self, self.add(target) }
     }
 """
+    dispatch = "any k: Bin { self.route(k) }"
+    if bound:
+        route = """    action route(self) -> Rack {
+        any target: Bin { self.clear(target), self.add(target) }
+    }
+"""
+        dispatch = "self.route()"
     path.write_text("""type Bin;
 struct Rack { fill: Map<Bin, 0..=1> }
 impl Rack {
@@ -22,7 +30,7 @@ impl Rack {
     action clear(self, bin: Bin) -> Rack {
         Rack { fill: self.fill.update(bin, 0) }
     }
-HELPERS    action next(self) -> Rack { any k: Bin { self.route(k) } }
+HELPERS    action next(self) -> Rack { DISPATCH }
     fn stocked(self) -> Bool { all b: Bin { self.fill[b] >= 0 } }
 }
 model bins {
@@ -30,9 +38,10 @@ model bins {
     init = Rack::init;
     next = Rack::next;
     invariants = [Rack::stocked];
-    deadlock = false;
+    deadlock = DEADLOCK;
 }
-""".replace("HELPERS", route + add if forward else add + route).replace("LIMIT", str(limit)))
+""".replace("HELPERS", route + add if forward else add + route).replace("LIMIT", str(limit))
+        .replace("DISPATCH", dispatch).replace("DEADLOCK", str(bound).lower()))
     return path
 
 

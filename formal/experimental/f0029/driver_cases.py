@@ -84,13 +84,14 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
-    bins = check(cli, coverage_cases.helper_choice(out, 1), "bins", 0)
-    expect(len(bins["artifact"]["evidence"]["closure"]["states"]), 4)
-    overfull = check(cli, coverage_cases.helper_choice(out, 2), "bins", 1)
-    expect(overfull["evidence"]["conclusion"]["failure"], "generated")
-    expect(len(overfull["artifact"]["evidence"]["failure"]["trace"]), 3)
-    require(not any(row["status"] == "refuted" for row in overfull["evidence"]["claims"]),
-            "a range violation refuted the user invariant")
+    for bound in (False, True):
+        bins = check(cli, coverage_cases.helper_choice(out, 1, bound=bound), "bins", 0)
+        expect(len(bins["artifact"]["evidence"]["closure"]["states"]), 4)
+        overfull = check(cli, coverage_cases.helper_choice(out, 2, bound=bound), "bins", 1)
+        expect(overfull["evidence"]["conclusion"]["failure"], "generated")
+        expect(len(overfull["artifact"]["evidence"]["failure"]["trace"]), 3)
+        require(not any(row["status"] == "refuted" for row in overfull["evidence"]["claims"]),
+                "a range violation refuted the user invariant")
     forward = check(cli, coverage_cases.helper_choice(out, 1, forward=True), "bins", 15)
     expect(forward["evidence"]["conclusion"]["status"], "unsupported")
     token = check(cli, coverage_cases.scalar_helper(out, False), "token", 0)

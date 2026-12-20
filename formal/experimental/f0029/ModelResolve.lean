@@ -810,8 +810,9 @@ mutual
 def construct (l : Layout) (receiver : Option (List Helper)) (xs : List String) : Expr → Option Step
   | .mk (.any (b :: bs) (.block (.mk [] e _))) _ =>
     bindings l xs (fun locals => construct l receiver locals e) (b :: bs)
-  | .mk (.any [] (.arms es)) _ => do
-    pack Step.either (← constructArms l receiver xs es)
+  | .mk (.any bs (.arms es)) _ =>
+    bindings l xs (fun locals => do
+      pack Step.either (← constructArms l receiver locals es)) bs
   | .mk (.block (.mk [] e _)) _ => construct l receiver xs e
   | .mk (.if_ c (.mk [] yes _) (some no)) _ => do
     return chooseBranch (← expression l receiver.isSome xs (some .bool) c)
