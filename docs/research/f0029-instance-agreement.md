@@ -1297,6 +1297,24 @@ Peak RSS was 1,220,296,704 bytes. The six printed axiom reports contained
 only `propext`, `Classical.choice` and `Quot.sound`. Seven new theorems
 and no prior proof edits. The recipe is `experimental-instance-range-settings`.
 
+## Production initializer action
+
+Checkpoint 12 [assembles the two fields](../../formal/experimental/f0029/InstanceRangeInitAction.lean)
+and proves that translating the checked initializer with its recorded
+references yields the quoted production action. This uses the first of
+three body visits. It does not assume the other two visits succeeded.
+Both selectors passed the additional guarded checks with cached imports
+in 2.00 summed wall seconds, peaking at 1,186,365,440 bytes. The four
+axiom reports listed only `propext`, `Classical.choice` and `Quot.sound`.
+Four new named theorems, no edits to previous proofs.
+
+At the twelve-checkpoint reassessment, the shared map binder rule and
+four final proofs cover the initializer on both selections. The next
+increment would require separate checking and translation of `next`
+and `positive`. Stop here for the Rust certificate bridge. Neither this
+prefix proof nor the installed verdicts establish whole-model production
+translation agreement.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.
