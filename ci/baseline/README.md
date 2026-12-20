@@ -1,5 +1,8 @@
 # Full-corpus certification baseline (#586)
 
+For fresh installation acceptance use the [hosted workflow](hosted.md).
+The recorded runs below describe the historical baseline.
+
 Phase 1 is the accounting. It enumerates every identity before anything runs, so the
 F0029 run of phase 2 cannot drop a selection without failing aggregation.
 
