@@ -20,6 +20,8 @@ pub const CERTIFICATION_SCHEMA: &str = "vrai.certification/1";
 /// The schema of the CLI's evidence report. Its `outcome` counts only accepted certificates, a
 /// departure from F0023 §4 (see docs/evidence-contract.md), so it is not a property-ledger version.
 pub const REPORT_SCHEMA: &str = "vrai.evidence-report/1";
+/// Engine-linked mandatory deadlock replay only. Named replays and closures retain v1.
+pub const DEADLOCK_REPORT_SCHEMA: &str = "vrai.evidence-report/2";
 
 /// A driver's claim about one run, as printed. Untrusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,10 +138,31 @@ impl From<Aggregate> for LeanAggregate {
 #[serde(rename_all = "snake_case", tag = "status", deny_unknown_fields)]
 pub enum CertificationSummary {
     NotRequested,
-    Unsupported { reason: Text, affected: Vec<RequestKey> },
-    Inconclusive { obligation: Text },
-    Safe { scope: CertifiedScope, obligations: u64, receipt: Digest },
-    Violation { scope: CertifiedScope, key: RequestKey, trace: Digest, receipt: Digest },
+    Unsupported {
+        reason: Text,
+        affected: Vec<RequestKey>,
+    },
+    Inconclusive {
+        obligation: Text,
+    },
+    Safe {
+        scope: CertifiedScope,
+        obligations: u64,
+        receipt: Digest,
+    },
+    Violation {
+        scope: CertifiedScope,
+        key: RequestKey,
+        trace: Digest,
+        receipt: Digest,
+    },
+    MandatoryViolation {
+        scope: CertifiedScope,
+        obligation: Mandatory,
+        origin: ModelKey,
+        trace: Digest,
+        receipt: Digest,
+    },
 }
 
 impl From<&Certification> for CertificationSummary {
@@ -157,6 +180,13 @@ impl From<&Certification> for CertificationSummary {
                 scope: safe.scope(),
                 obligations: safe.obligations(),
                 receipt: safe.receipt().clone(),
+            },
+            Certification::Deadlock(dead) => CertificationSummary::MandatoryViolation {
+                scope: CertifiedScope::SourceModel,
+                obligation: Mandatory::Deadlock,
+                origin: dead.candidate.origin.clone(),
+                trace: dead.candidate.trace.clone(),
+                receipt: dead.candidate.receipt.clone(),
             },
             Certification::Violation(replay) => CertificationSummary::Violation {
                 scope: replay.scope(),
@@ -188,6 +218,8 @@ pub struct ClaimRecord {
 pub struct MandatoryRecord {
     pub obligation: Mandatory,
     pub engine: ClaimStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_reported: Option<ClaimStatus>,
     pub lean: Option<LeanObservation>,
     pub certified: ClaimStatus,
 }
@@ -214,7 +246,7 @@ pub struct ReportRecord {
 
 impl ReportRecord {
     pub fn of(report: &VerificationReport) -> ReportRecord {
-        let certified_mandatory = report.certification().mandatory_status();
+        let deadlock = matches!(report.certification(), Certification::Deadlock(_));
         let claims = report
             .claims()
             .iter()
@@ -235,13 +267,14 @@ impl ReportRecord {
             .iter()
             .map(|m| MandatoryRecord {
                 obligation: m.obligation,
-                engine: m.engine.status().clone(),
+                engine: report.engine_mandatory_status(m),
+                engine_reported: deadlock.then(|| m.engine.status().clone()),
                 lean: m.lean.clone(),
-                certified: certified_mandatory.clone(),
+                certified: report.certification().mandatory_status(m.obligation),
             })
             .collect();
         ReportRecord {
-            schema: REPORT_SCHEMA.to_owned(),
+            schema: if deadlock { DEADLOCK_REPORT_SCHEMA } else { REPORT_SCHEMA }.to_owned(),
             identity: report.identity().clone(),
             scope: report.scope(),
             raw: report.raw(),
