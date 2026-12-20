@@ -12,7 +12,7 @@ Shared interface between the source-only scope classifier ([#580](https://github
 
 ## Types
 
-The Lean definitions are in `formal/experimental/scope/ScopeIdentity.lean`, which imports only `Surface.Syntax`. Either lane may import it, or mirror it with the same fields.
+The Lean definitions are in `formal/experimental/scope/ScopeIdentity.lean`, which imports only `Surface.Syntax`. The semantics lane imports it directly. It also provides `Scope.decEqSpan`, so the semantics needs no derived instance of its own.
 
 | Identity | Fields | Meaning |
 |---|---|---|
@@ -24,16 +24,22 @@ The Lean definitions are in `formal/experimental/scope/ScopeIdentity.lean`, whic
 | `DeadlockPolicy` | `absent` or `explicit entry value span` | The deadlock request. |
 | `GeneratedOcc` | field, name, site, span | One bounded type written in a state field. `site` is its preorder position in the field type. All generated checks share slot 0. |
 | `OtherOcc` | entry, item | Any other entry, kept explicit. |
+| `Slot` | `generated` or `request i` | A predicate slot by identity. |
+
+## Physical slots
+
+`Slot` is `generated` or `request i`. `Slot.physical` puts every generated check in slot 0, which exists when the state struct writes any bound, and request occurrence `i` in slot `i`, shifted by one when slot 0 exists. `slots` lists a selection's slots in physical order. Duplicate requests keep separate slots.
 
 ## Observations
 
-| Type | Values | Use |
-|---|---|---|
-| `Verdict` | holds, fails, faults | One predicate occurrence at one state. |
-| `PredicateId` | `generated i`, `invariant i` | Slot order: generated checks first, then invariant occurrences in list order, duplicates included. |
-| `LoadStop` | `binding entry`, `assumptionFalse i`, `assumptionFault i`, `initFault`, `emptyStart` | The occurrence that stops loading. Constants are evaluated before assumptions, so a faulting binding outranks a false assumption. |
+Observation types (predicate verdicts, load stops, failures and gaps) belong to the semantics lane and are not part of this module. A load stop names its occurrence with these identities: a binding by its name and entry position, an assumption by its index.
+
+## Joint regression
+
+`formal/experimental/scope/ScopeJoint.lean` compiles against both the classifier's inventory and the semantics' frame and load, on one exported fixture with two models. It checks duplicate invariants, repeated assumptions (index, name and element span), two generated bounds sharing slot 0, the physical slots and the number of predicate slots evaluated at a start, a faulting constant named by both, and the implicit deadlock policy. A per-bound slot assignment and a dropped duplicate both fail it. Run `just experimental-scope-joint RUNNER OUT SEMANTICS` after `just experimental-scope RUNNER OUT`.
 
 ## Open points for the semantics lane
 
 - Whether generated checks need a finer identity than field and preorder site (for example, one per table key).
-- Whether `PredicateId` should carry the entry position as well as the index, for models that repeat a key. The classifier refuses a repeated key, so in scope the index alone is unambiguous.
+- Whether a slot should carry the entry position as well as the index, for models that repeat a key. The classifier refuses a repeated key, so in scope the index alone is unambiguous.
+- The site of a list element is the span of its path expression inside the list. `Request` refusals use the same span.

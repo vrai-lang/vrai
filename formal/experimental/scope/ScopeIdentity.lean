@@ -8,13 +8,19 @@ before any selection, resolution or translation. The independent source semantic
 scope classifier both speak in these terms, so a result about one occurrence can be
 checked against the other without consulting translator output.
 
-Positions are zero based. An entry position counts every entry of the model, whatever its
+Only source identities, occurrences and physical slots live here. Observation types belong
+to the semantics. Positions are zero based. An entry position counts every entry of the model, whatever its
 kind. A request index counts the elements of one list entry, so two equal requests in one
 list have different indices.
 -/
 
 namespace Scope
 open Surface
+
+/-- Equality of spans, for observation types that decide equality. -/
+instance decEqSpan : DecidableEq Span := fun a b =>
+  if h : a.lo = b.lo ∧ a.hi = b.hi then isTrue (by cases a; cases b; simp_all)
+  else isFalse (by intro e; subst e; simp at h)
 
 /-- A source unit. The fragment has one: the entry file. -/
 structure UnitId where
@@ -85,27 +91,22 @@ structure OtherOcc where
   entry : Nat
   item : ModelEntry
 
-/-- What a predicate occurrence evaluates to at one state. -/
-inductive Verdict where
-  | holds
-  | fails
-  | faults
+/-- A predicate slot by source identity: the generated range check, or one invariant
+occurrence by its index in the `invariants` list. -/
+inductive Slot where
+  | generated
+  | request (index : Nat)
   deriving Repr, BEq, DecidableEq
 
-/-- A predicate by identity: a generated check, or a requested invariant occurrence. Slot
-order is generated checks first, then invariants in list order. -/
-inductive PredicateId where
-  | generated (index : Nat)
-  | invariant (index : Nat)
-  deriving Repr, BEq, DecidableEq
+/-- Physical slots. Every generated check shares slot 0, which exists when the state
+struct writes any bound. Invariant occurrence `i` is slot `i`, shifted by one when slot 0
+exists. Duplicates keep separate slots. -/
+def Slot.physical (bounded : Bool) : Slot → Nat
+  | .generated => 0
+  | .request i => (if bounded then 1 else 0) + i
 
-/-- Why a selection does not load, by the occurrence that decides it. -/
-inductive LoadStop where
-  | binding (entry : Nat)
-  | assumptionFalse (index : Nat)
-  | assumptionFault (index : Nat)
-  | initFault
-  | emptyStart
-  deriving Repr, BEq, DecidableEq
+/-- Every slot of one selection, in physical order. -/
+def slots (generated : List GeneratedOcc) (invariants : List RequestOcc) : List Slot :=
+  (if generated.isEmpty then [] else [.generated]) ++ invariants.map (.request ·.index)
 
 end Scope
