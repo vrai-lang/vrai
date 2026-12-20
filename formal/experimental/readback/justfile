@@ -76,6 +76,26 @@ stage install retained plain out:
     done
     cp ../semantics/{SemCheck,SemVerdict,SemEngine,SemDomain,SemOutcome}.lean "$out/"
     cp ../f0029/{RustSearch,RustSearchQuote,RustSearchReceipt}.lean ReadBack*.lean "$out/"
+    # Quote exactly one declaration. Do not import the fixture proofs.
+    for ref in "$admission" "$transfer"; do
+        git show "$ref:$semantics/SemQuote.lean" | cmp - ../semantics/SemQuote.lean
+        git show "$ref:$semantics/SemFixtures.lean" | grep '^def writeRead ' > "$out/$ref.graph"
+        test "$(wc -l < "$out/$ref.graph")" -eq 1
+    done
+    cmp "$out/$admission.graph" "$out/$transfer.graph"
+    cp ../semantics/SemQuote.lean "$out/"
+    {
+        echo 'import SemQuote'
+        echo 'namespace SourceSem.Fixtures'
+        cat "$out/$admission.graph"
+        echo 'end SourceSem.Fixtures'
+    } > "$out/ReadBackIndependent.lean"
+    # Reuse the generic acyclicity lemma without importing the plain capture.
+    {
+        echo 'import FamilyRecursion'
+        sed -n '/^namespace F0029.RustSearch.Kernel.Plain/,$p' ../f0029/RustSearchEdges.lean | sed '/^\/-- The proposal/,$d'
+        echo 'end F0029.RustSearch.Kernel.Plain'
+    } > "$out/ReadBackEdges.lean"
     for model in tail zero one_proc two_procs three_rms; do
         case "$model" in
             tail|zero) src="$retained" ;;
