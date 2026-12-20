@@ -380,6 +380,22 @@ theorem admission_refusals :
       gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true := by
   decide +kernel
 
+/-- Both handler choices must refuse the same invalid caller before evaluation.
+The smaller cases cover a nested type, a helper, an alias and each label separately. -/
+theorem keyed_caller_refusals :
+    ([
+      (var7LocalInterface, ["mem", "tail"], "opaque local type"),
+      (var7LocalInterfaceNested, ["m"], "opaque local type"),
+      (var7LocalInterfaceHelper, ["m"], "opaque local type"),
+      (var7LocalInterfaceAlias, ["m"], "opaque alias or payload"),
+      (var7UpdateLabels, ["mem", "tail"], "unsupported use of an instance"),
+      (var7UpdateLabelKey, ["m"], "unsupported use of an instance"),
+      (var7UpdateLabelValue, ["m"], "unsupported use of an instance"),
+      (var7UpdateLabelPlain, ["m"], "named method argument")
+    ] : List (Surface.Graph × List String × String)).all (fun (g, ms, w) =>
+      ms.all fun m => frameGap (load g m) = some ("handle discipline: " ++ w)) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -402,6 +418,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.stored_interfaces_bound
 #print axioms SourceSem.EffectControls.admission_refusals
+#print axioms SourceSem.EffectControls.keyed_caller_refusals
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

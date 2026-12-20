@@ -1,0 +1,16 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: Map<Bool, any E>, seen: Map<Bool, Int> }
+impl S {
+  action start() -> S {
+    let e = E::new();
+    S { e: { k -> e for k: Bool }, seen: { k -> 0 for k: Bool } }
+  }
+  action put(self, k: Bool) -> S {
+    let h = self.e[k].tick();
+    S { e: self.e.update(k, value: h), seen: self.seen.update(k, 1) }
+  }
+  action go(self) -> S { any k: Bool { self.put(k), self } }
+}
+model m { type E = H; init = S::start; next = S::go; deadlock = false; }

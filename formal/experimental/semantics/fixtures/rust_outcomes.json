@@ -1540,6 +1540,45 @@
    "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
   }
  },
+ "var7_local_interface.spock": {
+  "exit": 150,
+  "mem": {
+   "kind": "error",
+   "message": "this value holds a handler here: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  },
+  "tail": {
+   "kind": "error",
+   "message": "this value holds a handler here: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_local_interface_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait E"
+  }
+ },
+ "var7_local_interface_helper.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this value holds a handler here: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_local_interface_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this value holds a handler here: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_local_interface_private.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_map_wrong_iface.spock": {
   "exit": 150,
   "m": {
@@ -1847,6 +1886,38 @@
   "m": {
    "distinct": 1,
    "kind": "ok"
+  }
+ },
+ "var7_update_label_key.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_update_label_plain.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_update_label_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_update_labels.spock": {
+  "exit": 150,
+  "mem": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  },
+  "tail": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
   }
  },
  "var7_variant.spock": {

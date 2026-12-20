@@ -301,6 +301,12 @@ private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
     (var7IfaceResultNested, "m", false, true),
     (var7LeftThenGuard, "m", false, true),
     (var7LiteralFresh, "m", false, true),
+    (var7LocalInterface, "mem", false, true),
+    (var7LocalInterface, "tail", false, true),
+    (var7LocalInterfaceAlias, "m", false, true),
+    (var7LocalInterfaceHelper, "m", false, true),
+    (var7LocalInterfaceNested, "m", false, true),
+    (var7LocalInterfacePrivate, "m", true, true),
     (var7MapWrongIface, "m", false, true),
     (var7MayStop, "m", false, true),
     (var7MinPair, "m", true, true),
@@ -318,18 +324,18 @@ private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
     (var7OpBadLabel, "m", false, true),
     (var7OpFailAfter, "m", false, true),
     (var7OpFailFirst, "m", true, true),
-    (var7OpResultVariant, "m", false, true),
-    (var7PairDrop, "m", false, true),
-    (var7PairedOpaque, "m", false, true),
-    (var7PrivateCtor, "m", false, true),
-    (var7QualifiedSelf, "m", false, true),
-    (var7ReadAsInst, "m", false, true),
-    (var7ReadSpecAction, "m", false, true)
+    (var7OpResultVariant, "m", false, true)
   ]
 
 private theorem batch7_ok : batch7.all agreesRow = true := by decide +kernel
 
 private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7PairDrop, "m", false, true),
+    (var7PairedOpaque, "m", false, true),
+    (var7PrivateCtor, "m", false, true),
+    (var7QualifiedSelf, "m", false, true),
+    (var7ReadAsInst, "m", false, true),
+    (var7ReadSpecAction, "m", false, true),
     (var7ReadStateTag, "m", false, true),
     (var7SelfCallBadArg, "m", false, true),
     (var7SiblingHandler, "b", false, true),
@@ -351,6 +357,16 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnusedCtl, "m", false, true),
     (var7UnusedField, "m", false, true),
     (var7UnusedGuard, "m", true, true),
+    (var7UpdateLabelKey, "m", false, true),
+    (var7UpdateLabelPlain, "m", false, true),
+    (var7UpdateLabelValue, "m", false, true),
+    (var7UpdateLabels, "mem", false, true),
+    (var7UpdateLabels, "tail", false, true)
+  ]
+
+private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
+
+private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (var7Variant, "m", false, true),
     (var7VariantNamed, "m", false, true),
     (var7WrongIface, "m", false, true),
@@ -362,12 +378,7 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (varFnStateUnused, "good", false, true),
     (varFreshWholeRecord, "good", false, true),
     (varHandlerLiteral, "good", false, true),
-    (varInitFreshDroppedTuple, "good", false, true)
-  ]
-
-private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
-
-private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
+    (varInitFreshDroppedTuple, "good", false, true),
     (varInitFreshTuple, "good", false, true),
     (varInitFreshTwice, "good", false, true),
     (varInstRebindTuplepat, "good", false, true),
@@ -389,7 +400,12 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfBlockalias, "good", false, true),
     (varSelfFnarg, "good", false, true),
     (varSelfIfalias, "good", false, true),
-    (varSelfRecordLocal, "good", false, true),
+    (varSelfRecordLocal, "good", false, true)
+  ]
+
+private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
+
+private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfTuple, "good", false, true),
     (varSelfTupleNested, "good", false, true),
     (varSeqField, "good", false, true),
@@ -400,12 +416,7 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (widen, "difference", true, false),
     (widen, "intersect", true, false),
     (writeRead, "mem", true, true),
-    (writeRead, "tail", true, true)
-  ]
-
-private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
-
-private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
+    (writeRead, "tail", true, true),
     (writeRead, "zero", true, true),
     (twoCounters, "m", true, true),
     (initOrder, "m", true, true),

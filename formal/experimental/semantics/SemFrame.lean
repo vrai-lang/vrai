@@ -433,7 +433,7 @@ def placement (c : HCtx) (hs : Handles) (n : String) (e : Expr) : Option (String
   let isLive := fun x => (Ident.lookup x hs.insts).isSome
   match e with
   | .mk (.path ⟨[x], _⟩) _ => if isLive x.text then some (x.text, n, .plain) else none
-  | .mk (.method b u [.mk _ k, .mk _ v]) _ =>
+  | .mk (.method b u [.mk none k, .mk none v]) _ =>
     match selfField b, localName k, localName v with
     | some f, some kx, some x =>
       if u.text = "update" ∧ f = n ∧ f ∈ c.keyed ∧ isLive x then some (x, f, .key kx) else none
@@ -771,7 +771,10 @@ def bodyIssue (bad paths specs : List String) : Nat → Expr → Option String
       | .path ⟨o :: m :: _, _⟩ =>
         if o.text ∈ paths then some "qualified access to an opaque type"
         else if m.text ∈ specs then some "spec read in a handler" else none
-      | .method _ m _ => if m.text ∈ specs then some "spec read in a handler" else none
+      | .method _ m args =>
+        -- Check labels before evaluation takes only the values, even for a plain map.
+        if args.any (fun | .mk label _ => label.isSome) then some "named method argument"
+        else if m.text ∈ specs then some "spec read in a handler" else none
       | _ => if (localTypes k).any (containsName bad 64) then some "opaque local type" else none
     here.orElse fun _ => (children k).findSome? (bodyIssue bad paths specs n)
 
@@ -795,7 +798,9 @@ def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
   else if !privateBody && (params f).any (containsName bad 64) then some "opaque parameter"
   else if (!privateBody || f.kind == .action) && resultEscapes r owner f then some "opaque result"
   else
-    let locals := if privateBody then [] else if owner.any (· ∈ bad) then "Self" :: bad else bad
+    -- A local collection of interface values holds handlers, even when empty.
+    let locals := if privateBody then [] else
+      r.ifaces ++ (if owner.any (· ∈ bad) then "Self" :: bad else bad)
     let paths := if privateBody then r.ifaces ++ bad.filter (fun x => owner != some x) else bad
     bodyIssue locals paths (if privateBody then r.specReads else []) 256 (.mk (.block f.body) f.span)
 
@@ -813,7 +818,9 @@ def issues (r : Roles) : Item → List (String × String)
           then some "opaque field"
         else if s.derived.any (bad ·.ret) then some "opaque derived field"
         else none)
-    | .type t => issue t.name.text (if (payloads t.def_).any bad then some "opaque alias or payload" else none)
+    | .type t => issue t.name.text (
+        if (payloads t.def_).any (containsName (r.ifaces ++ r.protectedTypes) 64)
+          then some "opaque alias or payload" else none)
     | .const c => issue c.name.text (
         if containsName r.ifaces 64 c.ty then some "interface in a constant"
         else if bad c.ty then some "opaque constant" else none)
