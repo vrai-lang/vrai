@@ -40,7 +40,8 @@ and imports. They make no claim about transitive recompilation.
 
 The host acceptance recorded in #576 (comment 7892526508) reissued the
 three repaired certificates, the combined example and seven prior
-successes. Both mutants were rejected. Withdrawing each of the three
+successes. Six of those seven used production endpoints and one used a
+structural endpoint. Both mutants were rejected. Withdrawing each of the three
 derivation rules prevented certification. These are development and
 regression checks. **No new frozen holdouts were scored for this repair
 interval.** Its first-attempt holdout rate is undefined.
