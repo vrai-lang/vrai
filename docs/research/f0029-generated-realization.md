@@ -228,3 +228,75 @@ The audit recipe now checks its 19 required declarations silently and
 requires 84 distinct standard reports. On the retained lockage logs the
 old recipe repeated 19 lines. The revised audit passed without repeating
 any and rejected a copy with one declaration replaced by a duplicate.
+
+## Checkpoints 21 and 22, generic set synthesis
+
+The extension froze at `60b8c60a1c5709f8e73b012c85ee3cd5c0345c36`.
+The [shared tactic](../../formal/experimental/f0029/realized/DerivedTerms.lean)
+now applies `member_term` to membership in a field and `union_term` to
+union. The existing quantifier rule supplies the bound variable and
+context. The same recursion handles membership inside a universal guard
+or invariant. `singletonAt` and `emptyAt` apply `singleton_term` and
+`empty_term` using the type recorded at the literal site. Even an empty
+set gets its element type from that recording. The two literals and map
+initialization share `fieldLayout` in `DerivedLayout`. There are no new
+production translation rules, family names, branch indices or expected
+target terms in the tactic.
+
+The development build initially exposed atom-only lemma signatures in
+the shared cache. The gate now compiles `FamilyOperators`, `FamilyWrites`
+and `FamilyInitialMap` from the checkout before using their polymorphic
+rules. The barrier development check then reached the endpoint and
+controls. The frozen CP20 failure above and the original challenge
+score stand.
+
+## Checkpoints 23 and 24, replay of the expanded generator
+
+Both retained exports passed the [checker sequence](../../formal/experimental/f0029/realized/justfile)
+at the freeze above. All 52 staged Lean source files were byte-identical
+across the two clean runs. The barrier selection was
+`example` over `Peer`, with the surface digest recorded at CP20. The
+`lockage` selection over `Boat` had surface SHA-256
+`27eae63582d4873b0bf6822e425f44d6c509e7fed0087b0dc2855abf7a207384`.
+Both model files still matched their recorded source digests.
+
+For each export, [`Generated.everyPositive`](../../formal/experimental/f0029/bridge/ReceiptRealized.lean)
+proves `ElabSafe (Tr.Frontend.tr (graphAt n)) request.2` from `0 < n`
+alone. `originalVerdict` covers the literal two-actor anchor.
+`acceptedOutcomes` connects the accepted production model to the
+structural semantics, including ordered initial and successor lists,
+multiplicity, faults, both predicate occurrences and deadlock policy.
+Neither model generates a range predicate.
+
+* [Realization controls](../../formal/experimental/f0029/realized/RealizationControls.lean)
+  rejected an empty actor domain, negated guards, reversed predicate
+  order and inverted deadlock policy. The first three changes also
+  failed the separate template comparison.
+* [Outcome controls](../../formal/experimental/f0029/bridge/ReceiptGeneratedControls.lean)
+  rejected policy inversion, erasing all predicates and inserting an
+  extra occurrence. These are proofs against corrupted correspondence
+  claims. They do not diagnose reachable protocol violations.
+* Each audit passed with 84 distinct reports, all using only
+  `propext`, `Classical.choice` and `Quot.sound`.
+
+| Family | Structural (11 modules), s | Production and controls (41 modules), s | Total, s | Peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Barrier | 25.50 | 428.82 | 454.32 | 2476.2 |
+| Lockage | 17.96 | 230.63 | 248.59 | 1998.3 |
+
+Times sum sequential guarded module wall times with cached shared
+dependencies. Both peaks occurred in `FamilyActions`. The largest time
+cost was `DerivedMoves` at 202.45 s and 99.91 s respectively. Rebuilding
+the three set modules took 2.58 s and 1.95 s. Totals exclude staging,
+development attempts and an interrupted lockage run. The guard timed
+out sampling `/bin/ps` during `FamilyVariantTr` on that attempt. The
+wrapper exited 1 despite Lean exiting 0. The complete lockage measurement
+comes from a fresh directory after host load subsided, with no changes
+to the guard or generator.
+
+The retained successful result manifests have SHA-256 digests
+`02065309c32c061d8b901394000124b5b6af674824ab6a3760372f21efb7c608`
+and `2033f96159ac9d8e79f0aa29dd2b68a5408e7aa24b1c8d97c8ffdfe07672651e`
+in table order. These are local proofs on installed exports. Installed
+automatic selection of the stronger endpoint, paired CLI measurements
+and a fresh independent challenge remain separate work.
