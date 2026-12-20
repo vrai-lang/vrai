@@ -23,15 +23,17 @@ def proposal (g : Surface.Graph) : List Val :=
   (reach g "m" 1024).mergeSort fun a b => decide (position a ≤ position b)
 
 /-- Keep the original start, concatenation and whole-suffix obligations.
-    The widths may change costs but cannot relax coverage. -/
-def certifyIndexed (g : Surface.Graph) (cover : List Val) (budget := 112) : TacticM Unit := do
+    The index and widths may change costs but cannot relax coverage. -/
+def certifyIndexed (g : Surface.Graph) (cover : List Val) (budget := 112)
+    (key : Name := ``position) : TacticM Unit := do
   let widths := plan g "m" cover budget
+  let k := mkCIdent key
   logInfo m!"{cover.length} states in {widths.size} chunks {widths.toList}"
   evalTactic (← `(tactic| refine finish (by decide +kernel) ?_))
   for n in widths.pop do
     let w := Syntax.mkNumLit (toString n)
-    evalTactic (← `(tactic| refine prepend $w (indexedBlock position (by decide +kernel)) ?_))
-  evalTactic (← `(tactic| exact indexedTail position (by decide +kernel)))
+    evalTactic (← `(tactic| refine prepend $w (indexedBlock $k:ident (by decide +kernel)) ?_))
+  evalTactic (← `(tactic| exact indexedTail $k:ident (by decide +kernel)))
 
 run_cmd audit ``checkedRows
 run_cmd audit ``dense
