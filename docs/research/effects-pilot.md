@@ -202,7 +202,8 @@ two checks.
 - **Smaller items.**
   - `bit_operators_gap` controls `^`, `<<` and `>>`. They apply only to fixed-width integers,
     which the slice does not read.
-  - `keyed_log_counts` checks the corpus `keyed_log` sizes (103 and 83).
+  - `keyed_log_counts` checks that the explored `keyed_log` state lists have Rust's
+    exploration counts (103 and 83). It does not prove closure.
   - The 625-state `two_counters` closure exceeded 16 GiB under `decide +kernel` and is
     deferred.
   - Bounded table keys are still a gap.

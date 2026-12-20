@@ -151,8 +151,10 @@ def isolatedOver (g : Surface.Graph) (m : String) (S : List Val) : Bool :=
   | .ready ctx _ => S.all fun v => (successors ctx v).all (isolated v)
   | _ => false
 
-/-- The corpus `keyed_log` closures have the sizes Rust reports (103 and 83 states). Their
-generated check is a gap at the bounded table key, so no verdict is claimed. -/
+/-- The breadth-first exploration of the corpus `keyed_log` models finds as many states as
+Rust's exploration counts (103 and 83). This is a count of the explored lists, not a proof
+that they are closed. Their generated check is a gap at the bounded table key, so no verdict
+is claimed. -/
 theorem keyed_log_counts :
     (closureOf keyedLog "mem" 400).length = 103 ∧ (closureOf keyedLog "tail" 400).length = 83 := by
   decide +kernel
