@@ -15,7 +15,7 @@ impl State {
     }
 
     action init_twice() -> State {
-        any { State { x: 0 }, State { x: 0 }, State { x: 1 } }
+        any { State { x: 0 }, State { x: 1 }, State { x: 0 } }
     }
 
     action next(self) -> State {

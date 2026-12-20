@@ -59,36 +59,36 @@ def visit (deps : String → List String) : Nat → List String → String → L
     if k ∈ done then done
     else ((deps k).foldl (visit deps n) done) ++ [k]
 
-def constOrder (cs : List (ConstantId × Expr)) : List (ConstantId × Expr) :=
-  let keys := cs.map (·.1.key)
-  let deps := fun k => match cs.find? (·.1.key = k) with
-    | some (_, e) => keys.filter (· ∈ names budget e)
+def constOrder (cs : List (String × Nat × Expr)) : List (String × Nat × Expr) :=
+  let keys := cs.map (·.1)
+  let deps := fun k => match cs.find? (·.1 = k) with
+    | some (_, _, e) => keys.filter (· ∈ names budget e)
     | none => []
   let order := keys.foldl (visit deps (keys.length + 1)) []
-  order.filterMap fun k => cs.find? (·.1.key = k)
+  order.filterMap fun k => cs.find? (·.1 = k)
 
 /-- The outcome of loading and initialization. -/
 inductive Loaded where
   | gap (g : Gap)
-  | stop (s : LoadStop)
+  | stop (s : Scope.LoadStop)
   | ready (ctx : Ctx) (starts : List Val)
 
-def evalConsts (fr : Frame) : List (String × Val) → List (ConstantId × Expr) → Loaded ⊕ Ctx
+def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Expr) → Loaded ⊕ Ctx
   | acc, [] => .inr ⟨fr, acc⟩
-  | acc, (c, e) :: rest =>
+  | acc, (k, entry, e) :: rest =>
     match eval budget ⟨fr, acc⟩ ⟨[], none⟩ e with
-    | .ok v => evalConsts fr (acc ++ [(c.key, v)]) rest
-    | .fault => .inl (.stop (.constantFault c.key))
+    | .ok v => evalConsts fr (acc ++ [(k, v)]) rest
+    | .fault => .inl (.stop (.binding entry))
     | .gap g => .inl (.gap g)
 
-def checkAssumptions (ctx : Ctx) : List (AssumptionId × FnItem) → Option Loaded
+def checkAssumptions (ctx : Ctx) : List (Nat × FnItem) → Option Loaded
   | [] => none
-  | (a, f) :: rest =>
+  | (i, f) :: rest =>
     match evalBlock budget ctx ⟨[], none⟩ f.body with
     | .ok (.bool true) => checkAssumptions ctx rest
-    | .ok (.bool false) => some (.stop (.assumptionRejected a.index))
+    | .ok (.bool false) => some (.stop (.assumptionFalse i))
     | .ok _ => some (.gap (.frame "assumption value"))
-    | .fault => some (.stop (.assumptionFault a.index))
+    | .fault => some (.stop (.assumptionFault i))
     | .gap g => some (.gap g)
 
 def blockSpan : Block → Span
@@ -125,62 +125,77 @@ def successors (ctx : Ctx) (v : Val) : List Val :=
   | .done ws _ => dedup ws
   | .gap _ => []
 
-/-- Does a value satisfy the bounds its declared type states? `none` when the type states no
-bound anywhere. Endpoints are literals. -/
-def bounded : Nat → TypeExpr → Val → Option (Res Bool)
-  | 0, _, _ => some (.gap .fuel)
-  | _ + 1, .mk (.range lo hi inc) s, v =>
-    some (match literalInt lo, literalInt hi, v with
-      | some a, some b, .int z => .ok (decide (a ≤ z) && (if inc then decide (z ≤ b) else decide (z < b)))
-      | _, _, _ => .gap (.construct "bound" s))
-  | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) _, .map _ vs =>
-    if c.text = "Map" then
-      match bounded n t (.int 0) with
-      | none => none
-      | some _ => some (vs.toList.foldl (fun acc w => match acc, bounded n t w with
-          | .ok true, some r => r
-          | acc, _ => acc) (.ok true))
-    else none
-  | n + 1, .mk (.path ⟨[c], _⟩ [t]) _, v =>
-    match v with
-    | .set xs | .seq xs =>
-      if c.text = "Set" ∨ c.text = "Seq" then
-        match bounded n t (.int 0) with
-        | none => none
-        | some _ => some (xs.toList.foldl (fun acc w => match acc, bounded n t w with
-            | .ok true, some r => r
-            | acc, _ => acc) (.ok true))
-      else none
-    | _ => none
-  | _ + 1, _, _ => none
+def scalarType (fr : Frame) (x : String) : Bool :=
+  x = "Bool" ∨ x = "Int" ∨ x = "Nat" ∨ (fr.domains.any (·.1 = x)) ∨ (fr.variants.any (·.1 = x))
 
-/-- The generated range check: present when some state field declares a bound. -/
-def generated (fr : Frame) (v : Val) : Option Pred :=
+/-- Does a declared type state a bound anywhere? A type shape this slice does not read is a
+gap, so an unread bound can never drop slot 0. A bound on a table key is a gap. -/
+def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
+  | 0, _ => .gap .fuel
+  | _ + 1, .mk (.range lo hi _) s =>
+    match literalInt lo, literalInt hi with
+    | some _, some _ => .ok true
+    | _, _ => .gap (.construct "bound" s)
+  | n + 1, .mk (.path ⟨[c], _⟩ args) s =>
+    match c.text, args with
+    | "Map", [k, v] => do
+      if ← typeBound fr n k then .gap (.construct "bounded table key" s) else typeBound fr n v
+    | "Set", [t] | "Seq", [t] => typeBound fr n t
+    | x, [] => if scalarType fr x then .ok false else .gap (.construct "field type" s)
+    | _, _ => .gap (.construct "field type" s)
+  | _ + 1, .mk _ s => .gap (.construct "field type" s)
+
+def allRes (f : Val → Res Bool) : List Val → Res Bool
+  | [] => .ok true
+  | v :: vs => do if ← f v then allRes f vs else pure false
+
+/-- Does a value satisfy every bound its declared type states? Endpoints are literals. -/
+def withinBound : Nat → TypeExpr → Val → Res Bool
+  | 0, _, _ => .gap .fuel
+  | _ + 1, .mk (.range lo hi inc) s, v =>
+    match literalInt lo, literalInt hi, v with
+    | some a, some b, .int z => .ok (decide (a ≤ z) && (if inc then decide (z ≤ b) else decide (z < b)))
+    | _, _, _ => .gap (.construct "bound" s)
+  | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) s, v =>
+    match c.text, v with
+    | "Map", .map _ vs => allRes (withinBound n t) vs.toList
+    | _, _ => .gap (.construct "bounded value" s)
+  | n + 1, .mk (.path ⟨[c], _⟩ [t]) s, v =>
+    match c.text, v with
+    | "Set", .set xs | "Seq", .seq xs => allRes (withinBound n t) xs.toList
+    | _, _ => .gap (.construct "bounded value" s)
+  | _ + 1, _, _ => .ok true
+
+def bodyDepth : Nat := 16
+
+/-- The generated range check: one slot, present when some state field states a bound. -/
+def generated (fr : Frame) (v : Val) : Res (Option Pred) := do
+  let marks ← mapM' (fun (d : FieldDecl) => typeBound fr bodyDepth d.ty) fr.state.fields
+  if !(marks.any id) then pure none else
   match v with
   | .record _ ns vs =>
-    let rows := fr.state.fields.filterMap fun d =>
-      match field d.name.text ns vs.toList with
-      | some w => bounded 8 d.ty w
-      | none => some (.gap (.name d.name.text))
-    if rows.isEmpty then none
-    else some (rows.foldl (fun acc r => match acc, r with
-      | .holds, .ok true => .holds
-      | .holds, .ok false => .fails
-      | .holds, .fault => .fault
-      | .holds, .gap g => .gap g
-      | acc, _ => acc) .holds)
-  | _ => if fr.state.fields.any (fun d => (bounded 8 d.ty (.int 0)).isSome) then some (.gap (.frame "state value")) else none
+    let rows ← mapM' (fun ((d : FieldDecl), b) =>
+        if b then match field d.name.text ns vs.toList with
+          | some w => withinBound bodyDepth d.ty w
+          | none => .gap (.name d.name.text)
+        else pure true)
+      (fr.state.fields.zip marks)
+    pure (some (.verdict (if rows.all id then .holds else .fails)))
+  | _ => .gap (.frame "state value")
 
 def predOf : Res Val → Pred
-  | .ok (.bool true) => .holds
-  | .ok (.bool false) => .fails
+  | .ok (.bool true) => .verdict .holds
+  | .ok (.bool false) => .verdict .fails
   | .ok _ => .gap (.frame "predicate value")
-  | .fault => .fault
+  | .fault => .verdict .faults
   | .gap g => .gap g
 
 /-- Every predicate slot at a state, in physical order. -/
 def preds (ctx : Ctx) (v : Val) : List Pred :=
-  (generated ctx.frame v).toList ++
+  (match generated ctx.frame v with
+    | .ok p => p.toList
+    | .fault => [.verdict .faults]
+    | .gap g => [.gap g]) ++
     ctx.frame.requests.map fun (_, f) => predOf (evalBlock budget ctx ⟨[], some v⟩ f.body)
 
 def firstIndex (p : Pred → Bool) : Nat → List Pred → Option Nat
@@ -200,12 +215,12 @@ def diagnose (ctx : Ctx) (v : Val) : Res (Option Failure) :=
     | some (.gap g) => .gap g
     | _ =>
       if fault then .ok (some .stepFault) else
-      match firstIndex (· == .fault) 0 ps with
+      match firstIndex (· == .verdict .faults) 0 ps with
       | some i => .ok (some (.predicateFault i))
-      | none => match firstIndex (· == .fails) 0 ps with
+      | none => match firstIndex (· == .verdict .fails) 0 ps with
         | some i => .ok (some (.predicateFalse i))
         | none =>
-          if ctx.frame.policy.deadlock ∧ ws = [] then .ok (some .deadlock) else .ok none
+          if ctx.frame.deadlock ∧ ws = [] then .ok (some .deadlock) else .ok none
 
 def Follows (ctx : Ctx) (v w : Val) : Prop := w ∈ successors ctx v
 
@@ -238,7 +253,7 @@ def Violation (g : Graph) (m : String) (tr : List Val) (f : Failure) : Prop :=
 /-- What loading shows, without the context. -/
 inductive LoadObs where
   | gap (g : Gap)
-  | stop (s : LoadStop)
+  | stop (s : Scope.LoadStop)
   | ready (starts : List Val)
   deriving DecidableEq
 

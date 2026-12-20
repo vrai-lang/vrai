@@ -16,16 +16,19 @@ structure Frame where
   unit : String
   domains : List (String × List String)
   variants : List (String × List String)
-  /-- Top-level `const` items in declaration order, with the value the item or model gives. -/
-  consts : List (ConstantId × Expr)
+  /-- Top-level `const` items in declaration order, with the entry position and value of
+  the model binding. -/
+  consts : List (String × Nat × Expr)
   state : StructItem
   methods : List FnItem
   functions : List FnItem
   init : FnItem
   next : FnItem
-  assumptions : List (AssumptionId × FnItem)
-  requests : List (RequestId × FnItem)
-  policy : Policy
+  /-- Assumption occurrences by list index. -/
+  assumptions : List (Nat × FnItem)
+  /-- Invariant occurrences by list index, duplicates kept. -/
+  requests : List (Nat × FnItem)
+  deadlock : Bool
 
 def bare : Expr → Option Ident
   | .mk (.path ⟨[x], _⟩) _ => some x
@@ -69,22 +72,46 @@ def indexed {α} : Nat → List α → List (Nat × α)
   | _, [] => []
   | i, a :: as => (i, a) :: indexed (i + 1) as
 
+def keys : List String := ["init", "next", "assumptions", "invariants", "deadlock"]
+
+/-- Every model entry is one this slice reads: atom domains, `const` bindings, and each of
+the keys above at most once. Anything else is a gap, never silently dropped. -/
+def entriesRead (es : List ModelEntry) : Res Unit :=
+  let sets := es.filterMap fun | .set k _ _ => some k.text | _ => none
+  match es.find? (fun | .atoms .. | .const .. => false | .set k _ _ => k.text ∉ keys | _ => true) with
+  | some _ => .gap (.frame "model entry")
+  | none => if sets.eraseDups.length = sets.length then .ok () else .gap (.frame "repeated key")
+
+/-- Every item is one this slice reads. -/
+def itemsRead (items : List Item) : Res Unit :=
+  match items.find? (fun | .const _ | .type _ | .struct _ | .impl _ | .fn _ | .model _ => false | _ => true) with
+  | some _ => .gap (.frame "declaration")
+  | none => .ok ()
+
+def isNat (t : TypeExpr) : Bool :=
+  match t with
+  | .mk (.path ⟨[x], _⟩ []) _ => x.text = "Nat"
+  | _ => false
+
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
+  itemsRead items
   let model ← selectModel m items
   let es := model.entries
-  let site := fun (s : Span) => (⟨unit, s⟩ : Site)
+  entriesRead es
+  let positioned := indexed 0 es
   let domains := es.filterMap fun
     | .atoms t xs _ => some (t.text, xs.map (·.text)) | _ => none
   let variants := items.filterMap fun
     | .type ⟨n, [], .variant cs, _⟩ => some (n.text, cs.map (·.name.text)) | _ => none
-  let bindings := es.filterMap fun
-    | .const n v s => some (n.text, v, s) | _ => none
+  let bindings := positioned.filterMap fun
+    | (i, .const n v _) => some (n.text, i, v) | _ => none
   let consts ← mapM' (fun (c : ConstItem) =>
-      match c.value, bindings.find? (·.1 = c.name.text) with
-      | some v, _ => .ok (⟨c.name.text, site c.span, none⟩, v)
-      | none, some (_, v, s) => .ok (⟨c.name.text, site c.span, some (site s)⟩, v)
-      | none, none => .gap (.name c.name.text))
+      match c.value, bindings.find? (·.1 = c.name.text), isNat c.ty with
+      | _, _, true => .gap (.construct "Nat constant" c.span)
+      | none, some (_, i, v), false => .ok (c.name.text, i, v)
+      | some _, _, false => .gap (.construct "constant value on the declaration" c.span)
+      | none, none, false => .gap (.name c.name.text))
     (items.filterMap fun | .const c => some c | _ => none)
   let (initE, _) ← opt "init" (setting es "init")
   let (nextE, _) ← opt "next" (setting es "next")
@@ -98,6 +125,9 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | .impl i => if i.ty.text = io.text ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items ++ acc else acc
     | _ => acc) []
   let functions := items.filterMap fun | .fn f => some f | _ => none
+  match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
+  | some f => .gap (.construct "Nat parameter or result" f.span)
+  | none => pure ()
   let method := fun (n : String) => opt ("method " ++ n) (methods.find? (·.name.text = n))
   let init ← method im.text
   let next ← method nm.text
@@ -108,7 +138,7 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       mapM' (fun (i, e) => do
           let f ← opt "assumption name" (bare e)
           let fn ← opt ("function " ++ f.text) (functions.find? (·.name.text = f.text))
-          pure (⟨i, f.text, site (exprSpan e)⟩, fn))
+          pure (i, fn))
         (indexed 0 xs)
   let requests ← match setting es "invariants" with
     | none => pure []
@@ -118,13 +148,13 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
           let (o, mem) ← opt "invariant path" (pair e)
           if o.text ≠ io.text then .gap (.frame "invariant owner") else
           let fn ← method mem.text
-          pure (⟨i, o.text, mem.text, site (exprSpan e)⟩, fn))
+          pure (i, fn))
         (indexed 0 xs)
-  let policy ← match setting es "deadlock" with
-    | none => pure ⟨true, none⟩
-    | some (.mk (.bool b) _, s) => pure ⟨b, some (site s)⟩
+  let deadlock ← match setting es "deadlock" with
+    | none => pure true
+    | some (.mk (.bool b) _, _) => pure b
     | some (e, _) => .gap (.construct "deadlock" (exprSpan e))
   pure { unit, domains, variants, consts, state, methods, functions, init, next,
-         assumptions, requests, policy }
+         assumptions, requests, deadlock }
 
 end SourceSem

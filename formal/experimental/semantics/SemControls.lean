@@ -17,6 +17,10 @@ set_option maxRecDepth 8192
 
 def st (x : Int) : Val := .record "State" ["x"] (.ofList [.int x])
 
+abbrev H := Pred.verdict .holds
+abbrev F := Pred.verdict .fails
+abbrev X := Pred.verdict .faults
+
 /-! ## Fault before and after a guard -/
 
 /-- A faulting guard ahead of `require false` faults. Rules out evaluating guards lazily or
@@ -62,17 +66,18 @@ theorem atom_domain_order :
     observe atoms "listed" (.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])) =
       some (.done [.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 1, .int 0])]),
                    .record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 1])])] false,
-            [.holds]) := by decide +kernel
+            [H]) := by decide +kernel
 
 /-- Duplicate candidates are kept in the raw observation, including one equal only after
 evaluation. The successor set keeps the first occurrence. -/
 theorem duplicate_candidates :
-    observe guards "twice" (st 0) = some (.done [st 0, st 0, st 0] false, []) := by decide +kernel
+    observe guards "twice" (st 0) = some (.done [st 1, st 0, st 1] false, []) := by decide +kernel
 
+/-- Rules out keeping the last occurrence, which gives `[0, 1]`. -/
 theorem duplicate_successors_merge :
     (match load guards "twice" with
       | .ready ctx _ => some (successors ctx (st 0))
-      | _ => none) = some [st 0] := by decide +kernel
+      | _ => none) = some [st 1, st 0] := by decide +kernel
 
 /-! ## Initialization -/
 
@@ -83,27 +88,28 @@ theorem init_fault : (load initial "init_fault").obs = .stop .initFault := by de
 /-- An init that yields no state is an empty start set, distinct from an init fault. -/
 theorem init_empty : (load initial "init_empty").obs = .stop .emptyStart := by decide +kernel
 
-/-- Duplicate starts merge, keeping the first occurrence. -/
+/-- Duplicate starts merge, keeping the first occurrence: `0, 1, 0` starts at `[0, 1]`, not
+the keep-last `[1, 0]`. -/
 theorem init_duplicates : (load initial "init_twice").obs = .ready [st 0, st 1] := by decide +kernel
 
 /-! ## Load order -/
 
 /-- An unused constant that divides by zero fails before a false assumption. -/
 theorem unused_constant_first :
-    (load loadOrder "unused_fault").obs = .stop (.constantFault "A") := by decide +kernel
+    (load loadOrder "unused_fault").obs = .stop (.binding 0) := by decide +kernel
 
 /-- Repairing the constant exposes the false assumption. -/
 theorem repaired_assumption :
-    (load loadOrder "repaired").obs = .stop (.assumptionRejected 0) := by decide +kernel
+    (load loadOrder "repaired").obs = .stop (.assumptionFalse 0) := by decide +kernel
 
 /-- Constants run in dependency order: `A = B / 0` needs `B = 1 / 0`, so `B` faults first.
 Rules out declaration order, which reports `A`. -/
 theorem dependency_order :
-    (load loadOrder "dependency").obs = .stop (.constantFault "B") := by decide +kernel
+    (load loadOrder "dependency").obs = .stop (.binding 1) := by decide +kernel
 
 /-- Assumptions run in list order, false before faulting ... -/
 theorem false_before_fault :
-    (load loadOrder "false_first").obs = .stop (.assumptionRejected 1) := by decide +kernel
+    (load loadOrder "false_first").obs = .stop (.assumptionFalse 1) := by decide +kernel
 
 /-- ... and faulting before false. -/
 theorem fault_before_false :
@@ -111,16 +117,16 @@ theorem fault_before_false :
 
 /-- Negating the minimum integer overflows (#524). -/
 theorem negated_minimum :
-    (load loadOrder "negated_minimum").obs = .stop (.constantFault "A") := by decide +kernel
+    (load loadOrder "negated_minimum").obs = .stop (.binding 0) := by decide +kernel
 
 /-! ## Predicate slots and deadlock -/
 
 /-- The generated bound is slot 0, then requests in order with duplicates. -/
-theorem slots_hold : observe predSlots "slots" (st 0) = some (.done [st 2] false, [.holds, .holds, .holds, .holds]) := by
+theorem slots_hold : observe predSlots "slots" (st 0) = some (.done [st 2] false, [H, H, H, H]) := by
   decide +kernel
 
 theorem slots_at_two :
-    observe predSlots "slots" (st 2) = some (.done [st 4] false, [.holds, .fails, .fails, .fault]) := by
+    observe predSlots "slots" (st 2) = some (.done [st 4] false, [H, F, F, X]) := by
   decide +kernel
 
 /-- A fault in slot 3 outranks the false slots 1 and 2. Rules out reporting the lowest
@@ -154,6 +160,39 @@ theorem two_procs_violation :
     ∃ tr, Violation lostUpdate "two_procs" tr (.predicateFalse 0) :=
   ⟨_, checkViolation_sound (tr := findTrace lostUpdate "two_procs" 64) (by decide +kernel)⟩
 
+/-! ## Arithmetic and evaluation order -/
+
+theorem div_toward_zero : div (-7) 2 = .ok (.int (-3)) := by decide
+theorem rem_toward_zero : rem (-7) 2 = .ok (.int (-1)) := by decide
+theorem rem_minimum : rem minI64 (-1) = .ok (.int 0) := by decide
+theorem div_minimum : div minI64 (-1) = .fault := by decide
+theorem add_overflow : add maxI64 1 = .fault := by decide
+
+/-- `&&` short-circuits left to right: a false left side hides a faulting right side ... -/
+theorem false_and_fault : (load exprs "false_and_fault").obs = .ready [st 0] := by decide +kernel
+
+/-- ... and a faulting left side faults. -/
+theorem fault_and_false : (load exprs "fault_and_false").obs = .stop (.binding 0) := by decide +kernel
+
+/-- `all` stops at the first false element in canonical order, before a later fault ... -/
+theorem all_false_first : (load exprs "all_false_first").obs = .ready [st 0] := by decide +kernel
+
+/-- ... and a fault at an earlier element is a fault, not false. -/
+theorem all_fault_first : (load exprs "all_fault_first").obs = .stop (.binding 0) := by decide +kernel
+
+/-- Arguments are evaluated although the callee ignores them. -/
+theorem ignored_argument : (load exprs "ignored_argument").obs = .stop (.binding 1) := by decide +kernel
+
+/-- A block returning the negated minimum overflows (#531, #524). -/
+theorem block_negated_minimum :
+    (load exprs "block_negated_minimum").obs = .stop (.binding 1) := by decide +kernel
+
+/-- Storing a negative into a `Nat` field is a step fault. -/
+def natSt (n : Int) : Val := .record "State" ["n"] (.ofList [.int n])
+
+theorem nat_store : observe Fixtures.nat "countdown" (natSt 1) = some (.done [natSt 0] false, []) := by decide +kernel
+theorem nat_negative : observe Fixtures.nat "countdown" (natSt 0) = some (.done [] true, []) := by decide +kernel
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -184,5 +223,18 @@ theorem two_procs_violation :
 #print axioms one_proc_safe
 #print axioms one_proc_states
 #print axioms two_procs_violation
+#print axioms div_toward_zero
+#print axioms rem_toward_zero
+#print axioms rem_minimum
+#print axioms div_minimum
+#print axioms add_overflow
+#print axioms false_and_fault
+#print axioms fault_and_false
+#print axioms all_false_first
+#print axioms all_fault_first
+#print axioms ignored_argument
+#print axioms block_negated_minimum
+#print axioms nat_store
+#print axioms nat_negative
 
 end SourceSem.Controls

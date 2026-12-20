@@ -71,10 +71,6 @@ def typeName? : TypeExpr → Option String
   | .mk (.path ⟨[x], _⟩ []) _ => some x.text
   | _ => none
 
-def typeArgs : TypeExpr → List TypeExpr
-  | .mk (.path _ args) _ => args
-  | _ => []
-
 /-- The canonical elements of a type used as a binder domain. -/
 def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
   | t@(.mk (.path ⟨[x], _⟩ []) _) =>
@@ -130,10 +126,10 @@ def anyOf {α} (f : α → Res Val) : List α → Res Val
 /-- A block's statements in order. `let` binds, `require` is a gap in a pure block. -/
 def blockWith (ev : Env → Expr → Res Val) (env : Env) : List Stmt → Expr → Res Val
   | [], tail => ev env tail
-  | .let_ p _ e s :: rest, tail =>
-    match patternName p with
-    | some x => do let v ← ev env e; blockWith ev (env.bind x v) rest tail
-    | none => .gap (.construct "let pattern" s)
+  | .let_ p ty e s :: rest, tail =>
+    match patternName p, ty.any isNat with
+    | some x, false => do let v ← ev env e; blockWith ev (env.bind x v) rest tail
+    | _, _ => .gap (.construct "let pattern" s)
   | .require _ s :: _, _ => .gap (.construct "require in a pure block" s)
   | .requireLet _ _ s :: _, _ => .gap (.construct "require let" s)
 
@@ -360,13 +356,13 @@ or `let` is a fault of the branch. -/
 def runBlockWith (ev : Env → Expr → Res Val) (rn : Env → Expr → Run) (env : Env) :
     List Stmt → Expr → Run
   | [], tail => rn env tail
-  | .let_ p _ e s :: rest, tail =>
-    match patternName p with
-    | some x => match ev env e with
+  | .let_ p ty e s :: rest, tail =>
+    match patternName p, ty.any isNat with
+    | some x, false => match ev env e with
       | .ok v => runBlockWith ev rn (env.bind x v) rest tail
       | .fault => .done [] true
       | .gap g => .gap g
-    | none => .gap (.construct "let pattern" s)
+    | _, _ => .gap (.construct "let pattern" s)
   | .require c _ :: rest, tail =>
     match boolOf (ev env c) with
     | .ok true => runBlockWith ev rn env rest tail

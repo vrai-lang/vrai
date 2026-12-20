@@ -1,0 +1,69 @@
+// Evaluation order inside expressions, observed through constant loading.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+const A: Bool;
+const B: Int;
+
+fn ignore(x: Int) -> Int {
+    0
+}
+
+fn negmin() -> Int {
+    let m = -9223372036854775808;
+    -m
+}
+
+model false_and_fault {
+    const A = false && 1 / 0 == 0;
+    const B = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model fault_and_false {
+    const A = 1 / 0 == 0 && false;
+    const B = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model all_false_first {
+    const A = all k in {0, 1} { 1 / (1 - k) == 7 };
+    const B = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model all_fault_first {
+    const A = all k in {0, 1} { 1 / k == 7 };
+    const B = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model ignored_argument {
+    const A = true;
+    const B = ignore(1 / 0);
+    init = State::init;
+    next = State::next;
+}
+
+model block_negated_minimum {
+    const A = true;
+    const B = negmin();
+    init = State::init;
+    next = State::next;
+}

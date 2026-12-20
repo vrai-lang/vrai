@@ -18,6 +18,9 @@ SOURCES = [
     ("loadOrder", HERE / "fixtures", "load.spock"),
     ("predSlots", HERE / "fixtures", "preds.spock"),
     ("atoms", HERE / "fixtures", "atoms.spock"),
+    ("exprs", HERE / "fixtures", "exprs.spock"),
+    ("nat", HERE / "fixtures", "nat.spock"),
+    ("joint", HERE / "fixtures", "joint.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

@@ -39,7 +39,7 @@ impl State {
     }
 
     action twice(self) -> State {
-        any { self, self, Self { ..self, x: self.x + 0 } }
+        any { Self { ..self, x: 1 }, self, Self { ..self, x: 0 + 1 } }
     }
 
     action once(self) -> State {
