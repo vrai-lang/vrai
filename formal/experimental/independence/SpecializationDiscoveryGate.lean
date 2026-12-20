@@ -1,3 +1,4 @@
+import SpecializationDiscoveryMatrix
 import SpecializationDiscoveryEvidence
 import SpecializationDiscoveryInventory
 import SpecializationDiscoveryTraversal
