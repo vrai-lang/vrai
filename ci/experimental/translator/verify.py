@@ -16,7 +16,7 @@ CGROUP = "/system.slice/translator-probe.service"
 MEMORY = 12 * 1024**3
 ASSET = "https://api.github.com/repos/leanprover/lean4/releases/assets/881831258"
 LINUX = "7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43"
-INPUTS = "9f69a05e86d665c81815307c86546f885a917d11cd3be3410ab48b0014354093"
+INPUTS = "ed553e39093e4fa2e02268178e7f3c12f475d503e0e33229d112efdb7f058dbd"
 WITNESS = "b200728aca8c5a3b804ce83cbcde8ee050ee899853bfd56ead55ebce3b1fa2b6"
 CONTROL = (
     "CONTROL PASS graph round-trip, inventory, AST, baseline, request, key, predicate, "

@@ -17,19 +17,20 @@ class Comparison(unittest.TestCase):
         ]:
             key = "layout-" + name
             expected = {"value": values[0], "verdict": "safe", "refused": values[0] < 0}
-            self.rows[key] = dict(expected=expected, rust=expected, known=len(types) > 1,
+            self.rows[key] = dict(expected=expected, rust=expected,
                                   requests=[dict(owner="Box", ty=t) for t in types], provider=values)
             self.results[key] = dict(current=expected, bodies=values, provider=values)
         self.key = "layout-Bool-combined"
 
-    def test_only_the_known_translation_refusal_is_exempt(self) -> None:
+    def test_shared_suffix_is_always_a_failure(self) -> None:
         observed = self.results[self.key]
-        self.assertEqual(differences(self.rows, self.results), (set(), []))
+        self.assertEqual(differences(self.rows, self.results), set())
         observed.update(current=WRONG_LAYOUT, bodies=[WRONG_LAYOUT, -1])
-        self.assertEqual(differences(self.rows, self.results), (set(), [self.key]))
+        self.assertEqual(differences(self.rows, self.results), {self.key})
+        observed["current"] = self.rows[self.key]["expected"]
         for sibling in ("fault", 1, WRONG_LAYOUT):
-            observed["bodies"] = [WRONG_LAYOUT, sibling]
-            self.assertEqual(differences(self.rows, self.results)[0], {self.key})
+            observed["bodies"] = [1, sibling]
+            self.assertEqual(differences(self.rows, self.results), {self.key})
 
     def test_each_observation_matters(self) -> None:
         observed = self.results[self.key]
@@ -38,7 +39,7 @@ class Comparison(unittest.TestCase):
                        dict(fault=True), dict(rejected="another translation error")]:
             with self.subTest(change=change):
                 observed["current"] = {**baseline, **change} if change.keys() <= baseline.keys() else change
-                self.assertEqual(differences(self.rows, self.results)[0], {self.key})
+                self.assertEqual(differences(self.rows, self.results), {self.key})
 
     def test_dropped_and_repeated_rows_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
