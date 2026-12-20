@@ -31,8 +31,14 @@ def controls(drivers: Path, retained: list[Path]) -> None:
             require((proof / original).read_bytes() == (root / "family" / file).read_bytes(),
                     f"changed structural source {file}")
 
+    add_broken(drivers)
+    print("PASS structural and production sources match both freezes, realization mutation changes pins")
+
+
+def add_broken(drivers: Path) -> None:
+    """Keep the same realization mutation across installed driver gates."""
     broken = drivers / "broken"
-    shutil.copytree(driver, broken, symlinks=True)
+    shutil.copytree(drivers / "production", broken, symlinks=True)
     before = installed_tools(broken)
     path = broken / "proof-only/production/ReceiptRealized.lean"
     body = path.read_text()
@@ -49,7 +55,6 @@ def controls(drivers: Path, retained: list[Path]) -> None:
             "realization template not bound to checker identity")
     with (drivers / "tools.json").open("xb") as stream:
         stream.write(encode(pins))
-    print("PASS structural and production sources match both freezes, realization mutation changes pins")
 
 
 if __name__ == "__main__":

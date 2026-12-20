@@ -33,6 +33,27 @@ admission-stage installation survey host="":
 admission-check dir:
     cd .. && "{{python_bin}}/python3" -B -OO -m installed.admission check {{quote(dir)}}
 
+admission-baseline survey:
+    just --justfile ../challenge/justfile grammar-check {{quote(survey)}}
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.admission_survey baseline {{quote(survey)}}
+
+# Host only. Read the accepted installations, use fresh private copies for
+# every CLI invocation, and leave the public development inventory untouched.
+admission-survey drivers survey:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ -z "$(git status --porcelain)" ]]
+    just admission-baseline {{quote(survey)}}
+    just admission-stage {{quote(drivers)}}/production {{quote(survey)}} host
+    out=$(mktemp -d /private/tmp/capability576.XXXXXXXX)
+    echo "Admission survey results $out"
+    just --justfile ../challenge/justfile preflight
+    cd ..
+    "{{python_bin}}/python3" -B -OO -m installed.admission_survey prepare {{quote(drivers)}} {{quote(survey)}} "$out"
+    "{{python_bin}}/python3" -B -OO -m installed.admission_survey run {{quote(survey)}} "$out"
+    echo "PASS production admission $out/comparison.tsv"
+
 # #577 audit with the module allowlist extension. Use the exact upstream
 # source without importing the sibling branch's driver or changing its ledger.
 audit-source out:
