@@ -12,6 +12,7 @@ FORMAL = HERE.parents[1]
 # Entry points are outside the generic closure. Only the control runner
 # and the import audit may import the probes.
 PROBES = "RustSearchProbes"
+CONTROL_ONLY = {PROBES, "SemCorrupt"}
 ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}
 LIBRARY = {"Init", "Lean", "Std"}
@@ -61,10 +62,11 @@ def main(generic: Path, compiled: Path | None = None) -> None:
     for entry, required in ENTRY.items():
         if project(imports(source(entry, generic).read_text())) != required:
             raise ValueError(f"unexpected entry imports: {entry}")
+    with_controls = allowed | CONTROL_ONLY
     sources = {name: project(imports(source(name, generic).read_text()))
-               for name in allowed | {PROBES}}
+               for name in with_controls}
     check({"RustSearchQuote"}, sources, allowed)
-    check({"RustSearchQuote", PROBES}, sources, allowed | {PROBES})
+    check({"RustSearchQuote", PROBES}, sources, with_controls)
     # Regression for the former transitive WitnessInput dependency.
     # Plant an import in memory, leaving the shared parent's file intact.
     parent, fixture = "CertifiedRun.Request", "Pipeline.Surface.GenG.LostUpdate"
@@ -84,8 +86,8 @@ def main(generic: Path, compiled: Path | None = None) -> None:
     loaded = {name: project(deps) for name, deps in json.loads(compiled.read_text())
               if name.split(".")[0] not in LIBRARY}
     check({"RustSearchQuote"}, loaded, allowed)
-    check({"RustSearchQuote", PROBES}, loaded, allowed | {PROBES})
-    for name in sorted(loaded.keys() | allowed | {PROBES}):
+    check({"RustSearchQuote", PROBES}, loaded, with_controls)
+    for name in sorted(loaded.keys() | with_controls):
         if loaded.get(name) != sources.get(name):
             raise ValueError(f"compiled imports differ for {name}: {loaded.get(name)} vs {sources.get(name)}")
     print(f"compiled firewall: {len(loaded)} project modules including the probes")

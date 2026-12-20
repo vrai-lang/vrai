@@ -2032,12 +2032,12 @@ experimental-rust-search-generic out:
     out={{quote(out)}}
     [[ "$out" = /private/tmp/* && ! -e "$out" ]]
     here=$PWD
-    rev=24d9897b9412f5c1ec18f6c7c0c1e7f349b2480f
+    rev=36d3795fad5bb2d26221f67d5f74cfec8208754e
     mkdir -m 700 "$out"
     cd "$(git rev-parse --show-toplevel)"
     scope=(ScopeIdentity ScopeFirst ScopeSyntax ScopeInventory ScopeClassify ScopeCoverage ScopeReceipt)
     core=(SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict)
-    generic=(SemEngine SemDomain SemOutcome)
+    generic=(SemEngine SemDomain SemOutcome SemCorrupt)
     for leaf in "${scope[@]}"; do
         git show "$rev:formal/experimental/scope/$leaf.lean" > "$out/$leaf.lean"
     done

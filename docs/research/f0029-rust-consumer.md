@@ -1,9 +1,10 @@
 # B1/B2 consumption of a Rust search
 
 Experimental consumer for [#585](https://github.com/vrai-lang/vrai/issues/585).
-The last verified build at `1f7804940` predates the engine order check.
-The two concrete kernel checks and execution of the probes await private
-B3 captures. No command here writes `claim.json` or changes strict reporting.
+The guarded module build includes the engine order check and source
+receipt controls. The two concrete kernel checks and the full probe run
+await private B3 captures. No command here writes `claim.json` or changes
+strict reporting.
 
 ## One input
 
@@ -97,7 +98,8 @@ The [consumer firewall](../../formal/experimental/f0029/rust_imports.py)
 walks every project import from `RustSearchQuote`, including shared
 parents. It requires exact agreement with the [239-module inventory](../../formal/experimental/f0029/rust-search.modules).
 Only `Init`, `Lean` and `Std` are treated as toolchain libraries.
-The probe module is allowed separately for controls and the import audit.
+`RustSearchProbes` and `SemCorrupt` are allowed separately for controls
+and the import audit. Neither is available to the verifier.
 The source test plants a Lost Update import in `CertifiedRun.Request` in
 memory and requires rejection at that edge. The [compiled audit](../../formal/experimental/f0029/RustSearchImportAudit.lean)
 reads Lean's loaded import graph and compares every project edge with
@@ -123,20 +125,56 @@ reports listed only `propext`, `Classical.choice` and `Quot.sound`.
 That gate checked this allowlist on seven bridge declarations including
 `verify_sound`, `refuse_mismatch` and `matchesResult_sound`.
 
-The `24d9897b9` integration adds `refuse_disagreement` to the audit.
-The import firewall and the byte comparison of all 17 staged sources
-passed. Free space fell below the 14 GiB disk floor during shared
-dependency preparation. The updated Lean build and independent review
-are pending.
+The `24d9897b9` integration at `13ce9b2a4` added `refuse_disagreement`.
+After free space recovered above 14 GiB, all 24 modules compiled.
+The new audit rejected that build's cached path through
+`CertifiedRun.Request → Pipeline.Witness`. At `196132689` ten shared
+and compatibility targets and 25 pinned, consumer and audit targets
+passed. The compiled audit rejected a second build with a direct import
+of `Pipeline.Surface.GenG.LostUpdate` planted in a private copy of
+`CertifiedRun.Request`.
+
+With #581 at `36d3795fa`, the 18 pinned sources matched the Git object
+byte for byte. The 26 guarded module checks took 16.26 summed wall
+seconds with peak RSS 1,038,614,528 bytes, excluding shared dependencies.
+All 19 axiom reports used only the three standard axioms above. The
+compiled graph matched the 239 generic modules plus the two control
+modules. Repeating the planted shared import still failed at that edge.
+Independent review is pending.
+
+The experimental translator still compares the same replay proof bytes
+against `Subject.lean`. Its `just test` passed 20 of 21 tests both before
+and after extraction. `test_inputs` has the same 16 stale Surface and
+Pipeline module pins at both revisions. Only the witness source and
+`Cert.Spock` pins and their manifest hashes changed here.
+
+## B2 source receipt exercise
+
+A fresh #273 Rust child on the unchanged `two_procs` selection exited
+12 with five tagged states. The rendered rows matched the public trace.
+A separate guarded probe decoded the exported graph and executed IR,
+used `CertifiedRun.readRows` and `sourceRows`, and derived occurrence
+zero and slot zero from the F0029 diagnosis. IR replay, F0020 validation,
+production named replay and F0029 replay succeeded. Under an engine-linked
+test invocation, the classifier admitted the binding and `checkB2Receipt`
+accepted the original receipt for `State::no_lost_update`. It rejected
+all 29 mutants. Supplying the wrong slot, wrong occurrence or reversed
+trace as the original also failed. The probe took 0.65 seconds with
+peak RSS 1,042,841,600 bytes.
+
+This was executable evidence on a child trace. The test supplied the
+parent options. No B3 packet was constructed, no custody was established
+and no concrete theorem was proved. An alternative legal interleaving
+can survive semantic replay. B3 must still check the original bytes.
 
 ## Reproduction
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
 sequentially under the lane guard. `experimental-rust-search-generic`
-stages the 17 generic scope and semantics modules from
-[#581 at 24d9897b9](https://github.com/vrai-lang/vrai/blob/24d9897b9412f5c1ec18f6c7c0c1e7f349b2480f/formal/experimental/semantics/SemOutcome.lean).
+stages the 18 fixture-free scope and semantics modules from
+[#581 at 36d3795fa](https://github.com/vrai-lang/vrai/blob/36d3795fad5bb2d26221f67d5f74cfec8208754e/formal/experimental/semantics/SemCorrupt.lean).
 It runs the source firewall on the core and on `SemVerdict`, `SemEngine`,
-`SemDomain` and `SemOutcome`. The generic firewall rejected the previous API at
+`SemDomain`, `SemOutcome` and `SemCorrupt`. The generic firewall rejected the previous API at
 `3ca4e5b4a`, including both fixture imports. It accepts the split API.
 It then checks the full consumer source closure and the planted import.
 
@@ -159,7 +197,10 @@ individual checkers as well as the whole consumer. Mutate the origin,
 declaration, occurrence, position, slot, mandatory checks and outcome.
 Require agreement at the last row and check that the engine order
 names slot zero and rejects slot one. Reject a step or predicate fault
-substituted for the false invariant.
+substituted for the false invariant. Require the original B2 receipt
+to pass with its actual binding, physical slot and source occurrence.
+Require at least 29 mutants and an empty `Corrupt.refusals` list. Any
+survivor is reported by name.
 Run both concrete kernel checks and audit the axioms independently of
 these executable controls.
 

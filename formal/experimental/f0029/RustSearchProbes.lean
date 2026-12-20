@@ -1,9 +1,11 @@
 import RustSearch
+import SemCorrupt
 
 /- These probes run only on captures supplied by B3. They make no search,
    never write a claim, and keep the expected verdict out of the checker. -/
 namespace F0029.RustSearch.Controls
 open Lean
+open SourceSem.Outcome.Corrupt (mutants refusals)
 
 def expectRejected (what : String) (result : Except String Result) : Except String Unit :=
   match result with
@@ -28,11 +30,27 @@ def checkSkip (p : Packet) (a : Links p) (xs : List SpockIR.Val) : Except String
   if SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse 0) then
     throw "source accepted skipped edge"
 
-def exercise (role : String) (p : Packet) : Except String Unit := do
+/-- Use the checked occurrence, physical slot and chronological rows from the
+    capture. Require the unmodified receipt to pass before trying any mutant. -/
+def checkB2Receipt (g : _root_.Surface.Graph) (call : _root_.Scope.Invocation)
+    (b : _root_.Scope.Binding) (i slot : Nat) (ss : List SourceSem.Val) :
+    Except String Nat := do
+  let some occ := b.invariants[i]? | throw "missing reported occurrence"
+  let r : _root_.Scope.Receipt SourceSem.Val :=
+    ⟨b, .failure (.predicateFalse slot) (.invariant occ) ss⟩
+  unless r.accepts limits g call (SourceSem.Outcome.evidence g call.model b) do
+    throw "original B2 source receipt rejected"
+  let count := (mutants r).length
+  if count < 29 then throw s!"incomplete B2 mutation suite ({count})"
+  let accepted := refusals limits g call r
+  unless accepted.isEmpty do throw s!"accepted B2 receipt mutations: {accepted}"
+  return count
+
+def exercise (role : String) (p : Packet) : Except String Nat := do
   let result ← inspect p
   let a ← prepare p
-  match role, result, p.answer with
-  | "one_proc", .closure 3, .closure xs =>
+  let count ← match role, result, p.answer with
+  | "one_proc", .closure 3, .closure xs => do
     -- Rebalance the count. A length mismatch alone must not explain rejection.
     for i in [:xs.length] do
       let rest := xs.eraseIdx i
@@ -42,7 +60,9 @@ def exercise (role : String) (p : Packet) : Except String Unit := do
     expectRejected "pass as replay" (inspect {p with
       answer := .invariant "State::no_lost_update" xs
       observed := {p.observed with exit := 12, origin := some p.id}})
-  | "two_procs", .invariant "State::no_lost_update" 0 0 5, .invariant key rows =>
+    pure 0
+  | "two_procs", .invariant "State::no_lost_update" i slot 5, .invariant key rows => do
+    unless i == 0 && slot == 0 do throw "unexpected B2 occurrence or slot"
     for i in [1:4] do
       checkSkip p a (rows.eraseIdx i)
       expectRejected s!"skipped step {i}" (inspect {p with answer := .invariant key (rows.eraseIdx i)})
@@ -74,6 +94,7 @@ def exercise (role : String) (p : Packet) : Except String Unit := do
     if SourceSem.checkReplay p.graph p.id.model ss .stepFault ||
         SourceSem.checkReplay p.graph p.id.model ss (.predicateFault 0) then
       throw "source accepted a fault in place of the reported false invariant"
+    checkB2Receipt p.graph p.call a.binding i slot ss
   | _, _, _ => throw s!"unexpected positive result for {role}"
   let some first := p.requests.head? | throw "missing request in positive control"
   expectRejected "missing type checks" (inspect {p with
@@ -82,6 +103,7 @@ def exercise (role : String) (p : Packet) : Except String Unit := do
   expectRejected "shifted position" (inspect {p with requests := [{first with position := 1}]})
   expectRejected "shifted declaration span" (inspect {p with requests := [{first with lo := first.lo + 1}]})
   expectRejected "dropped request" (inspect {p with requests := []})
+  return count
 
 def checkEnvelope (raw : Json) : Except String Unit := do
   for (field,substitute) in [("mandatory",toJson ["initialization"]),
@@ -96,13 +118,15 @@ def checkEnvelope (raw : Json) : Except String Unit := do
 def run : Lean.Elab.Command.CommandElabM Unit := do
   for role in ["one_proc", "two_procs"] do
     let bytes ← IO.FS.readFile (System.FilePath.mk role / "rust-run.json")
-    let outcome : Except String Unit := do
+    let outcome : Except String Nat := do
       let raw ← Json.parse bytes
       let p ← decode raw
       checkEnvelope raw
       exercise role p
     match outcome with
-    | .ok _ => logInfo m!"checked {role} and corruption controls"
+    | .ok count =>
+      logInfo m!"checked {role} and corruption controls"
+      if count > 0 then logInfo m!"rejected {count} source receipt mutations"
     | .error why => throwError "{role}: {why}"
 
 end F0029.RustSearch.Controls
