@@ -7,7 +7,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-HALT = Path(__file__).with_name("halt.spock")
+# The host can invoke this file through f0029/../deadlock.
+HERE = Path(__file__).resolve(strict=True).parent
+HALT = HERE / "halt.spock"
+HANDSHAKE = HERE.parents[2] / "spock/specs/two_phase_handshake.spock"
 
 
 def require(condition: bool, message: str) -> None:
@@ -53,8 +56,7 @@ def run(binary: Path, directory: Path, fault: bool) -> None:
 
 
 def unsupported(binary: Path) -> None:
-    source = HALT.parents[3] / "spock/specs/two_phase_handshake.spock"
-    original = source.read_bytes()
+    original = HANDSHAKE.read_bytes()
     cycle = HALT.read_bytes().replace(b"require self.x < 2;", b"").replace(
         b"self.x + 1", b"(self.x + 1) % 3")
     for label, model, body, states in (
@@ -65,7 +67,7 @@ def unsupported(binary: Path) -> None:
     ):
         require(body != original, "vacuous routing control")
         with TemporaryDirectory() as tmp:
-            path = Path(tmp).resolve() / source.name
+            path = Path(tmp).resolve() / HANDSHAKE.name
             path.write_bytes(body)
             child = subprocess.run([binary, "check", "--experimental-certified-run",
                                     "--experimental-require-certification", path, "--model", model],
