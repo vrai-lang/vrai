@@ -200,6 +200,15 @@ exported by the in-tree `surface_ast_dump`:
   `broken: translator: the model's fairness is not modelled (translator: not yet this quantifier)`
   and the same for `partial`, then exits 0.
 
+- **The merged tree compiles.** Every module that imports `Tr.Model`, directly or
+  transitively, compiled with stock Lean, except the 42 verdict modules under
+  `Pipeline.Proofs`, which are left to hosted lean-full (901 modules including
+  dependencies). `temporal.lean`, `WholeJointTest.lean` and `WholeTemporalTest.lean` also
+  pass on the merged tree.
+- **Axioms.** Every constant of the 24 changed Lean modules (975 theorems among 2230
+  constants), plus `tr_meaning_of_accept`, depends only on `propext`, `Classical.choice` and
+  `Quot.sound`. No `sorryAx`.
+
 [`scripts/temporal.lean`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/scripts/temporal.lean)
 now requires the `ignored` and `fairness_only` models, both with a `changes:` view, to be
 refused by both `pipeline props` and `pipeline verdict`. CI runs both fixtures in the
