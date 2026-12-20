@@ -9,7 +9,7 @@ import sys
 from blind import command, installation_lock, save, sha as is_digest
 from cohort_sources import ROOT, git
 from driver import LEAN, PRODUCTION_LEAVES, decode, digest, require
-from installed.package import source as production_source
+from installed.package import FROZEN, source as production_source
 
 HERE = Path(__file__).resolve().parent
 DRIVER = "51f760bf4a45f6a8c1cb14b837f3289120eb0420"
@@ -22,7 +22,13 @@ HISTORICAL = {
     "FamilyGuardOutcomes.lean": ("71d8898965bd062339e1afdad4a2ff59213fd20f",
                                  "dbc0d754337b8ae3a92f77baa6970a4da7ea8602c6e6bd5602a94238ac21aec2"),
 }
-SHEET = "df6aa31b329e4a994baeb0b9b3e1f65a00cc3f80701a35f1c164eac6ba5d262e"
+SHEET = "9c31577d926e0dd8e9925d6841c16f896cce9826d63ccb9b211c979184ae9ad0"
+SURVEY = "a8ca86aba5cc55ab2ab30514fe845508da0e5576ae6ae571c19edb8760ff37d4"
+# Same installed binaries, module paths and proof leaves as the accepted
+# production pair and the 108-probe survey. The checker digest includes paths.
+ACCEPTED = dict(spock="1396703d0ac0c969cb8e25acfece599d342f87a8613354175a022b66ec4b7ce4",
+                exporter="cab8276ec25bcfa89b1aef7997a05a3d84ed0b166b01c3a3a4b9937ed5729bc0",
+                checker="06200af80b88c258877d24ef7eba3eee8aed9f99b5279bb55efc7f194dfec10c")
 TEMPLATES = {
     "DriverCTI", "DriverGenerate", "DriverProbe", "DriverReplay", "DriverResult",
     "DriverSelect", "DriverUniversal", "FilteredGenerate", "FilteredVerify", "FiniteVerify",
@@ -84,10 +90,12 @@ def inventory(installation: Path) -> dict:
     require(just is not None, "missing just")
     tools = [Path(sys.executable).resolve(), Path(just).resolve(), LEAN,
              runner, runner.with_name("lean_guard.py"), runner.with_name("cargo_guard.py")]
-    sheet = ROOT / "docs/research/f0029-whole-family-author.md"
+    sheet = HERE / "AuthorGuide.md"
     require(sha(sheet) == SHEET, "changed author instructions")
+    require(sha(HERE / "GrammarResults.tsv") == SURVEY, "changed grammar inventory")
     harness = [sheet, HERE / "justfile", HERE / "freeze.py", HERE / "trial.py", HERE / "test_protocol.py",
                HERE / "Scoring.md", HERE / "Preregistration.md", HERE / "test_scorer.py",
+               HERE / "survey.py", HERE / "GrammarResults.tsv",
                HERE.parent / "installed/package.py", HERE.parent / "installed/justfile",
                HERE / "development.py", HERE / "timing_regression.py", HERE.parent / "justfile",
                ROOT / "formal/TypedTLA/lean-toolchain", ROOT / "spock/Cargo.lock"]
@@ -100,7 +108,7 @@ def inventory(installation: Path) -> dict:
         if role == "safe":
             case["carrier"] = "<carrier>"
         commands[role] = command(installation, Path("<source-directory>"), case)
-    return dict(installation=str(installation), commands=commands,
+    return dict(installation=str(installation), generator=FROZEN, commands=commands,
                 files={str(p.relative_to(installation)): sha(p) for p in installation.rglob("*")
                        if p.is_file()},
                 sources=project_sources(proof / "modules"),
@@ -127,6 +135,7 @@ def create(installation: Path, driver_revision: str, destination: Path) -> None:
                     "formal/experimental/f0029/*.lean"), "changed Lean sources since installation")
     inv = inventory(installation)
     lock = installation_lock(installation, driver_revision, revision)
+    require(lock["tools"] == ACCEPTED, "different installation from accepted production pair")
     manifest = dict(protocol="576/2", capture_root=str(root), inventory=inv, lock=lock)
     print(save(destination, (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()))
 
@@ -138,6 +147,7 @@ def verify(manifest: Path, expected: str) -> tuple[Path, dict]:
     require(pins["protocol"] == "576/2" and pins["lock"]["revision"] == DRIVER, "unexpected protocol")
     require(pins["capture_root"] == str(capture_root(manifest)), "changed trial directory")
     inv, lock = pins["inventory"], pins["lock"]
+    require(lock["tools"] == ACCEPTED, "different installation from accepted production pair")
     installation = Path(inv["installation"]).resolve(strict=True)
     # Compare installed bytes before allowing the pin reporter to execute.
     require(inventory(installation) == inv, "changed installation or challenge dependencies")

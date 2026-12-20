@@ -22,6 +22,13 @@ preparation: preflight
 scorer-test drivers paired: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m challenge.test_scorer {{quote(drivers)}} {{quote(paired)}}
 
+# Offline only. Reconstruct the survey table from the original captures.
+grammar-read results:
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.survey {{quote(results)}}
+
+grammar-check results:
+    set -o pipefail; just grammar-read {{quote(results)}} | cmp - GrammarResults.tsv
+
 # Exercise the actual reader on a retained public CLI report, without recertifying.
 timing-test host: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m challenge.timing_regression {{quote(host)}}
@@ -59,6 +66,21 @@ freeze installation driver_revision manifest: preflight
 
 verify manifest fingerprint: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m challenge.freeze verify {{quote(manifest)}} {{quote(fingerprint)}}
+
+# Each author gets one pinned path. No submission or author identity is read.
+freeze-round installation: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out=$(mktemp -d /private/tmp/round576.XXXXXXXX)
+    echo "Manifest root $out"
+    for slot in A B; do
+        mkdir "$out/$slot"
+        file="$out/$slot/manifest.json"
+        digest=$(just freeze {{quote(installation)}} 51f760bf4a45f6a8c1cb14b837f3289120eb0420 "$file")
+        just verify "$file" "$digest"
+        echo "$slot $digest"
+    done
 
 # Coordinator-disclosed inputs only. All paths absolute. No output override.
 trial manifest fingerprint model carrier safe safe_sha mutant mutant_sha: preflight

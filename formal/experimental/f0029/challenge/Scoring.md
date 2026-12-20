@@ -1,7 +1,8 @@
 # Two-author challenge evidence
 
 This note covers the scorer at the accepted driver revision `51f760bf4`.
-The grammar and the custodial checks must still be fixed before sealing.
+The [preregistration](Preregistration.md) specifies the grammar, custody
+and the checks required beyond the scorer.
 
 ## Reading the two results
 

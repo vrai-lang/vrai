@@ -11,6 +11,12 @@ from driver import ANCHOR_ENDPOINT, PRODUCTION_ENDPOINT, decode, digest, encode,
 from driver_report import report_for
 
 
+def source_entry(path: Path) -> str:
+    """Match certified_strict::Selection::of for canonical paths without --root."""
+    root = next((parent for parent in path.parents if parent.name == "spec"), path.parent)
+    return path.relative_to(root).as_posix()
+
+
 def inputs(model: str, carrier: str, safe: str, safe_hash: str,
            mutant: str, mutant_hash: str) -> list[dict]:
     require(model and carrier, "missing model or carrier")
@@ -19,6 +25,7 @@ def inputs(model: str, carrier: str, safe: str, safe_hash: str,
     for role, filename, expected in [("safe", safe, safe_hash), ("mutant", mutant, mutant_hash)]:
         path = Path(filename)
         require(path.resolve(strict=True) == path and path.suffix == ".spock", "expected a canonical Spock file")
+        require(source_entry(path) == path.name, "place the submission outside nested spec directories")
         require(sha(expected) and digest(path.read_bytes()) == expected, f"{role} seal mismatch")
         case = dict(id=role, entry=path.name, model=model, files={path.name: expected},
                     directory=str(path.parent))

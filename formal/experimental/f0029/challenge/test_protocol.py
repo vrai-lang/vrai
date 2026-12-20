@@ -6,11 +6,21 @@ import unittest
 
 from blind import command
 from challenge.freeze import HERE, SHEET, sha, verify
-from challenge.trial import inputs
+from challenge.trial import inputs, source_entry
 from record_family_cases import MODEL, fixtures
 
 
 class ChallengeInputs(unittest.TestCase):
+    def test_source_directory_under_spec_changes_the_cli_entry(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve() / "spec" / "source"
+            base.mkdir(parents=True)
+            safe, bad = fixtures(base)
+            self.assertEqual(source_entry(base / "spec.spock"), "source/spec.spock")
+            self.assertEqual(source_entry(base.parent / "spec.spock"), "spec.spock")
+            with self.assertRaisesRegex(ValueError, "nested spec"):
+                inputs(MODEL, "RM", str(safe), sha(safe), str(bad), sha(bad))
+
     def test_commands_select_automatically(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
@@ -35,7 +45,7 @@ class ChallengeInputs(unittest.TestCase):
                 inputs(*original[:4], *original[2:4])
 
     def test_wrong_manifest_rejected_before_decoding(self):
-        sheet = HERE.parents[3] / "docs/research/f0029-whole-family-author.md"
+        sheet = HERE / "AuthorGuide.md"
         self.assertEqual(sha(sheet), SHEET)
         with self.assertRaisesRegex(ValueError, "unexpected freeze digest"):
             verify(sheet, "0" * 64)
