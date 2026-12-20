@@ -470,4 +470,86 @@ theorem covered_elements {lim : Limits} {g : Graph} {call : Invocation} {m : Mod
       exact .inl (.inl (.inl (.inl (.inr (List.mem_map_of_mem hall))))))
   exact ⟨_, _, rfl, rfl, mem, h _ mem⟩
 
+/-! ## Members, options and the invocation -/
+
+theorem body_site {lim : Limits} {g : Graph} {call : Invocation} {m : ModelItem}
+    (hm : modelsNamed (entryItems g) call.model = [m]) {x : Site}
+    (hx : x ∈ bodySites lim (entryItems g) m (declsOf lim.depth (entryItems g) m)) :
+    x ∈ (catalog lim g call).occs :=
+  model_sites hm (by unfold modelSites; simp only [List.mem_append]; exact .inr hx)
+
+/-- **Members.** For an input in scope, every function of every impl and every derived
+function of every struct in the entry unit is a member site whose test passed. -/
+theorem covered_members {lim : Limits} {g : Graph} {call : Invocation} {m : ModelItem}
+    (h : InScope lim g call) (hm : modelsNamed (entryItems g) call.model = [m]) {f : FnItem} :
+    ((∃ i, Item.impl i ∈ entryItems g ∧ f ∈ i.items) ∨
+      (∃ st, Item.struct st ∈ entryItems g ∧ f ∈ st.derived)) →
+    ∃ gen, Site.member f gen ∈ (catalog lim g call).occs ∧ memberTest f gen = none := by
+  intro hf
+  let d := declsOf lim.depth (entryItems g) m
+  have item : ∀ {it x}, it ∈ entryItems g → x ∈ itemBodySites lim d it →
+      x ∈ (catalog lim g call).occs := fun hit hx =>
+    body_site hm (List.mem_append_left _ (List.mem_flatMap.mpr ⟨_, hit, hx⟩))
+  rcases hf with ⟨i, hi, hf⟩ | ⟨st, hs, hf⟩
+  · by_cases hg : i.typeParams.length = 1
+    · have mem : Site.member f true ∈ (catalog lim g call).occs := item hi (by
+        simp only [itemBodySites, hg, ite_true]
+        exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨f, hf, List.mem_cons_self⟩))
+      exact ⟨true, mem, h _ mem⟩
+    · obtain ⟨j, hj⟩ := mem_indexed 0 hf
+      have mem : Site.member f false ∈ (catalog lim g call).occs := item hi (by
+        simp only [itemBodySites, hg, ite_false]
+        exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨(j, f), hj, List.mem_cons_self⟩))
+      exact ⟨false, mem, h _ mem⟩
+  · have mem : Site.member f false ∈ (catalog lim g call).occs := item hs (by
+      simp only [itemBodySites]
+      exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨f, hf, List.mem_cons_self⟩))
+    exact ⟨false, mem, h _ mem⟩
+
+theorem invocation_site {lim : Limits} {g : Graph} {call : Invocation} {x : Site}
+    (hx : x ∈ sites lim g call) : x ∈ (catalog lim g call).occs := by
+  simp only [catalog, ordered, List.mem_mergeSort]; exact hx
+
+/-- **The invocation.** An input in scope is one file, the entry, with no `use` items;
+it names exactly one model; it opts in; and every option passed its test. -/
+theorem covered_invocation {lim : Limits} {g : Graph} {call : Invocation}
+    (h : InScope lim g call) :
+    g.files.length = 1 ∧ (∃ f rest, g.files = f :: rest ∧ f.path = g.entry) ∧
+    (∀ it ∈ entryItems g, ∀ u, it ≠ .use u) ∧
+    (modelsNamed (entryItems g) call.model).length = 1 ∧
+    call.options.any (·.1 = "experimental-certify") = true ∧
+    ∀ o ∈ call.options, optionTest call.model o.1 o.2 = none := by
+  have t := fun {x} (hx : x ∈ sites lim g call) => h x (invocation_site hx)
+  have hf := t (x := .files g.files.length
+    (match g.files with | f :: _ => decide (f.path = g.entry) | [] => false)) (by
+    simp only [sites]
+    exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_singleton_self _))))))
+  have hs := t (x := .selection call.model (modelsNamed (entryItems g) call.model).length)
+    (by
+      simp only [sites]
+      exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton_self _)))))
+  have ho := t (x := .optIn (call.options.any (·.1 = "experimental-certify"))) (by
+    simp only [sites]
+    exact List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton_self _)))
+  simp only [catalog, siteTest] at hf hs ho
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · by_cases c : g.files.length = 1 <;> simp_all
+  · revert hf
+    cases hg : g.files with
+    | nil => simp
+    | cons f rest => intro hf; by_cases c : f.path = g.entry <;> simp_all
+  · intro it hit u hu
+    subst hu
+    have := t (x := .useItem u.span) (by
+      simp only [sites]
+      exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_filterMap.mpr ⟨_, by simpa [entryItems] using hit, rfl⟩))))))
+    simp [catalog, siteTest] at this
+  · by_cases c : (modelsNamed (entryItems g) call.model).length = 1 <;> simp_all
+  · revert ho; cases call.options.any (·.1 = "experimental-certify") <;> simp
+  · intro o ho'
+    have := t (x := .option call.model o.1 o.2) (by
+      simp only [sites]
+      exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨o, ho', rfl⟩))))
+    simpa [catalog, siteTest] using this
+
 end Scope

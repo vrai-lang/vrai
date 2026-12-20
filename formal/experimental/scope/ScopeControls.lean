@@ -15,8 +15,9 @@ open Surface Scope
 
 def graph (s : String) : Option Graph := (Lean.Json.parse s >>= Surface.decodeGraph).toOption
 
-/-- Provisional until the frozen depth bound is measured. -/
-def lim : Limits := ⟨256⟩
+/-- The depth bound: 128 syntax levels. The deepest input in the corpus nests 19, and the
+resolver spends at most two of its 256 levels per syntax level. See the classifier note. -/
+def lim : Limits := ⟨128⟩
 
 /-- An opted-in invocation of a model. -/
 def call (m : String) (opts : List (String × String) := []) : Invocation :=

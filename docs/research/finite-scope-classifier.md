@@ -62,7 +62,14 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - Trait, spec and interface items, trait impls and bounded impls are refused at their item sites.
 - Models other than the selection are not read.
 
-**Trust base.** `Sub` and `Root` are correct by inspection against `Surface.Syntax`. Nothing generates them from the syntax.
+**Checked against the declarations.** `ScopeSyntaxCheck.lean` reads the constructors of the Surface inductives from the environment. It builds sample values in which every field holding syntax carries a marker with its own span. Two theorems, checked by the kernel, state that the traversal lists every marker:
+
+- `children_listed` covers `Node.children` for each of the six node kinds;
+- `item_roots_listed` covers `itemBodySites` for every item that is not skipped.
+
+`skipped_refused` proves that skipped trait, spec and interface items and trait impls are refused at their item sites. Test, use and model items are skipped for the reasons above. A field added to `Surface.Syntax` gets a marker that no traversal lists, so the theorem stops elaborating.
+
+`Sub` and `Root` remain the vocabulary of `covered`. `children_complete` and `root_sites` tie them to the two checked traversals.
 
 **Mutation controls.** `just experimental-scope-mutants RUNNER OUT` runs after the gate. It applies each mutation below to a scratch copy, checks that the modules before `ScopeCoverage` still build, and requires `ScopeCoverage` to fail:
 
@@ -71,12 +78,14 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - M1 drops the qualified-path guard on `init` and `next`.
 - M2 drops the Boolean guard on `deadlock`.
 - M3 drops the request element sites.
+- S1 and S2 drop the `random` outcome child and impl type arguments, and require `ScopeSyntaxCheck` to fail.
 
-The unmutated `ScopeCoverage` is built green by the gate.
+The gate builds the unmutated targets green. Trait arguments on an impl are now refused, like a trait path.
 
-**Not covered by a lemma yet.**
+**Members, the invocation and entry values.**
 
-- Impl members, options and invocation sites have sites, but no coverage lemma states it.
+- `covered_members` covers every impl function and derived function.
+- `covered_invocation` covers the invocation: one entry file, no `use` items, exactly one selected model, the opt-in, and options that each pass.
 
 Model entry values other than constants are not roots. `entry_value` proves that an admitted `set` entry is `init` or `next` with a qualified path, `deadlock` with a Boolean literal, or a request list. `covered_elements` proves that every element of every request list is an element site whose test passed.
 
@@ -91,18 +100,25 @@ Model entry values other than constants are not roots. `entry_value` proves that
 
 The kind comes from declared types in the source only. A subtraction is admitted only when both operands are integers. Every other subtraction is refused, whether its operands are sets or of unknown kind. A union is admitted only when both operands are sets.
 
-## Provisional depth bound
+## Depth bound
 
-The syntactic depth bound is **provisional at 256**. It is not frozen.
+**Decision: 128 syntax levels.** The controls now use 128, down from the provisional 256.
 
-The classifier counts nesting of syntax nodes: each expression, block, statement, binder, type or argument is one level. The resolver's `visit 256` and the checker's `checkDepth` count different operations, so the same number does not mean the same limit.
+The classifier counts nesting of syntax nodes: each expression, block, statement, binder, type or argument is one level. Two other budgets apply to the same inputs.
 
-The bound is frozen only after two steps:
+| Budget | What it counts | Limit |
+|---|---|---|
+| Classifier | syntax levels | 128 |
+| Checker `checkDepth` | recursion steps of the plain checker | 100000 |
+| Resolver `ModelResolve.expression` | `visit` fuel | 256 |
 
-1. Measure the deepest in-scope input in every input set of the #536 ledger.
-2. Prove that every input within the bound fits both of those budgets.
+**Evidence.**
 
-Until then, a `Depth` refusal is evidence of a provisional limit. The controls on each side of the bound use the measured nesting of `lost_update`, which is 8. `covered` holds for any budget, so freezing the bound does not reopen coverage.
+- **Measured.** Across all 168 inputs, the deepest is `sailfish` and `bcast_folklore` at 19 levels; `barriers` follows at 18. The inputs are every `spock/specs` model, every scope fixture and every F0029 fixture. They were measured with the classifier's own `nesting`, over every item root and every model entry value, whether in scope or not. That leaves a margin of more than six times.
+- **Resolver, by reading `visit`.** The resolver spends one unit of fuel per expression level, and one more when it narrows a natural to an integer at the same node. A `let` value costs one unit, while the classifier counts the block, the statement and the value as three levels. So reaching a node at syntax depth `k` costs the resolver at most `2k`, and 128 levels fit its 256. This is an argument from the code, not a theorem. The firewall keeps resolver modules out of this lane, so proving it belongs to the resolver.
+- **Checker.** Its budget of 100000 is far above both numbers.
+
+`covered` holds for any budget, so the bound can change without reopening coverage. A `Depth` refusal at 128 is a scope exclusion and is witnessed like any other.
 
 ## Ledger controls and translator outcomes
 

@@ -384,7 +384,7 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
     else if s.name.text = d.state ∧ s.derived = [] then single 4 s.name.text s.span
     else some (.declaration s.name.text s.span)
   | .impl i =>
-    if i.traitPath.isSome then some (.declaration i.ty.text i.span)
+    if i.traitPath.isSome ∨ !i.traitArgs.isEmpty then some (.declaration i.ty.text i.span)
     else if i.typeParams.length > 1 ∨ !i.bounds.isEmpty then some (.generic i.ty.text i.span)
     else if i.typeParams.length = 1 then
       if some i.ty.text = d.generic then

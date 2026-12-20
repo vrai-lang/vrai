@@ -1,5 +1,6 @@
 import ScopeDomain
 import ScopeCoverage
+import ScopeSyntaxCheck
 
 #print axioms Scope.classify
 #print axioms Scope.first_iff
@@ -23,3 +24,8 @@ import ScopeCoverage
 #print axioms Scope.covered_entries
 #print axioms Scope.entry_value
 #print axioms Scope.covered_elements
+#print axioms Scope.covered_members
+#print axioms Scope.covered_invocation
+#print axioms Scope.SyntaxCheck.children_listed
+#print axioms Scope.SyntaxCheck.item_roots_listed
+#print axioms Scope.SyntaxCheck.skipped_refused
