@@ -93,7 +93,9 @@ def request(row: dict, surface: dict, case: dict) -> dict:
 def verify_proof(row: dict, q: dict) -> None:
     phases = row["verification"]
     wanted = (PHASES if row["strategy"] == "inductive" else
-              ["InductionSelect", "ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"])
+              ["InductionSelect", "ParametricInput", "ParametricBase", "ParametricStep",
+               "FamilyActionEvidence", "FamilyStartEvidence", "FamilyPredicateEvidence",
+               "FamilyModelEvidence", "FamilyInductionEvidence", "DriverUniversal"])
     require([p["phase"] for p in phases] == wanted and all(
         set(p) == {"phase", "peak_bytes", "wall"} and type(p["peak_bytes"]) is int
         and 0 < p["peak_bytes"] <= 16384 * 2**20 and type(p["wall"]) in (float, int)

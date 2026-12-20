@@ -135,6 +135,11 @@ fn verification_peak(
             "ParametricInput",
             "ParametricBase",
             "ParametricStep",
+            "FamilyActionEvidence",
+            "FamilyStartEvidence",
+            "FamilyPredicateEvidence",
+            "FamilyModelEvidence",
+            "FamilyInductionEvidence",
             "DriverUniversal",
         ],
         Strategy::Replay if !matches!(domain, Domain::Instance) => {
@@ -164,6 +169,39 @@ fn verification_peak(
         peak = peak.max(bytes);
     }
     Ok(peak)
+}
+
+#[cfg(test)]
+#[test]
+fn family_verification_requires_the_complete_ordered_evidence() {
+    let domain = Domain::PositiveAtoms { carrier: Name::parse("Actor").unwrap() };
+    let check = |rows: &[Value]| {
+        verification_peak(&json!(rows), Strategy::Parametric, false, &domain).ok()
+    };
+    let mut rows = [
+        "InductionSelect",
+        "ParametricInput",
+        "ParametricBase",
+        "ParametricStep",
+        "FamilyActionEvidence",
+        "FamilyStartEvidence",
+        "FamilyPredicateEvidence",
+        "FamilyModelEvidence",
+        "FamilyInductionEvidence",
+        "DriverUniversal",
+    ]
+    .map(|phase| {
+        let peak_bytes = if phase == "FamilyModelEvidence" { 3000 } else { 1000 };
+        json!({"phase": phase, "peak_bytes": peak_bytes, "wall": 0.5})
+    });
+    assert_eq!(check(&rows), Some(3000));
+    let mut legacy = rows.to_vec();
+    legacy.drain(4..9);
+    assert_eq!(check(&legacy), None);
+    rows.swap(7, 8);
+    assert_eq!(check(&rows), None);
+    rows[7] = rows[8].clone();
+    assert_eq!(check(&rows), None);
 }
 
 fn execute(

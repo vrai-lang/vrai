@@ -261,7 +261,9 @@ def induction_claim(q: dict, summary: dict) -> dict:
 
 
 def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
-    phases = (["ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"]
+    phases = (["ParametricInput", "ParametricBase", "ParametricStep",
+               "FamilyActionEvidence", "FamilyStartEvidence", "FamilyPredicateEvidence",
+               "FamilyModelEvidence", "FamilyInductionEvidence", "DriverUniversal"]
               if strategy(q) == "parametric"
               else ["InductionInput", "InductionBase", "InductionSafety", "InductionAdvance",
                     "DriverResult"])

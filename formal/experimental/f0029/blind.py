@@ -79,8 +79,14 @@ def installation_lock(installation: Path, revision: str, protocol_revision: str)
                 f"use a full {kind} revision")
     stem = "formal/experimental/f0029/"
     installed = installation / "proof-only"
+    # The installer flattens request templates into the proof-only directory.
+    locations = {"FamilyInductionEvidence.lean": "challenge/",
+                 "FamilyStartEvidence.lean": "model-evidence/",
+                 "FamilyPredicateEvidence.lean": "model-evidence/",
+                 "FamilyModelEvidence.lean": "model-evidence/"}
     for file in [installed / "driver.py", *installed.glob("*.lean")]:
-        require(file.read_bytes() == git("show", f"{revision}^{{commit}}:{stem}{file.name}"),
+        path = stem + locations.get(file.name, "") + file.name
+        require(file.read_bytes() == git("show", f"{revision}^{{commit}}:{path}"),
                 f"installed template differs from driver revision: {file.name}")
 
     def committed(path: Path) -> str:

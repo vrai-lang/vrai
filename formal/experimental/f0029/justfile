@@ -1474,6 +1474,8 @@ experimental-driver-install runner modules dump cli out:
     cp driver.py DriverGenerate.lean FiniteVerify.lean Filtered{Generate,Verify}.lean "$dir/"
     cp Driver{Select,Probe,Result,Universal,Replay,CTI}.lean Induction{Input,Base,Safety,Advance}.lean \
         Parametric{Input,Base,Step}.lean Record{Base,Step}.lean "$dir/"
+    cp FamilyActionEvidence.lean model-evidence/Family{Start,Predicate,Model}Evidence.lean \
+        challenge/FamilyInductionEvidence.lean "$dir/"
     for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator RecordGenerator InductionCTI FamilyReaders; do
         test -f "$modules/$leaf.olean"
     done

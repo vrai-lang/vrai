@@ -1,11 +1,14 @@
-import ParametricStep
+import FamilyInductionEvidence
 import FamilyReaders
 
 namespace F0029.Induction.Run
 
 -- The family builder acts directly on the supplied graph.
 theorem inputExact : request = raw := by kernel_rfl
-theorem certified : Result target := transfer anchor
+theorem certified : Result target := by
+  obtain ⟨c,_,proof⟩ := structuralAnchor
+  have same := Option.some.inj (proof.result.checked.symm.trans (Machine.produce_complete target))
+  exact same ▸ proof.result
 
 set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
@@ -46,11 +49,11 @@ theorem productionAnchor :
   exact h
 
 theorem agreedEverySize (n : Nat) (pos : 0 < n) :
-    ∃ c : Machine.Checked (graphAt n) request.2, c.source.size = n ∧ Exact c ∧
-      Result c ∧ Family.Agreement (graphAt n) request.2 requestedFamily n c.source.frame.header := by
-  obtain ⟨c,size,exactness,proof⟩ := everySize n pos
-  have eq := Option.some.inj ((admitted n pos).symm.trans proof.checked)
-  exact ⟨c,size,exactness,proof,eq ▸ productionAt n pos⟩
+    let c := instanceAtSize n pos
+    Exact c ∧ StructuralSafety c n ∧
+      Family.Agreement (graphAt n) request.2 requestedFamily n c.source.frame.header := by
+  obtain ⟨exactness,proof⟩ := structuralEverySize n pos
+  exact ⟨exactness,proof,productionAt n pos⟩
 
 theorem reported :
     Family.keys raw.1 raw.2 = some (target.source.frame.header.invs.map Frame.Ref.key) :=
@@ -64,6 +67,8 @@ run_cmd do
   audit ``agreedEverySize
   audit ``productionAnchor
   audit ``reported
+  audit ``structuralEverySize
+  audit ``structuralAnchor
   audit ``everySize
   audit ``original
   audit ``fresh
