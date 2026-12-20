@@ -1,4 +1,4 @@
-import SpecializationChainRules
+import SpecializationChainIndependence
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -13,7 +13,15 @@ run_cmd do
                ``recordAll,
                ``flattened,
                ``Probe.read,
-               ``Types.check] do
+               ``Types.check,
+               ``Typed.lower,
+               ``rows,
+               ``ofBody,
+               ``Well.recorded,
+               ``Well.resources,
+               ``Well.stable,
+               ``Well.observations,
+               ``originals] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -26,5 +34,13 @@ run_cmd do
 #print axioms flattened
 #print axioms Probe.read
 #print axioms Types.check
+#print axioms Typed.lower
+#print axioms rows
+#print axioms ofBody
+#print axioms Well.recorded
+#print axioms Well.resources
+#print axioms Well.stable
+#print axioms Well.observations
+#print axioms originals
 
 end Independence.Chain
