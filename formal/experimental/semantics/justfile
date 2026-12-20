@@ -40,6 +40,32 @@ experimental-semantics runner out:
         check_module "$module" -DwarningAsError=true
     done
 
+# The composed domain theorem (#531, #580): a `Safe` result is a finite claim only for
+# graphs the plain checker accepts and the classifier admits. It imports the checker and
+# the classifier, so it is not part of the core recipe above. Supply the absolute lane
+# runner path and the scratch path on which the classifier's `experimental-scope` and then
+# `experimental-scope-joint` (with this directory as its semantics) have run.
+experimental-semantics-domain runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
+    for m in ScopeDomain ScopeJoint SemSystem; do
+        [[ -f "$out/$m.olean" ]] || { echo "experimental-semantics-domain: run the scope joint recipe on $out first" >&2; exit 1; }
+    done
+    py="${PYTHON:-python3}"
+    "$py" -B firewall.py --domain SemDomain
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/SemDomain.olean" -DwarningAsError=true SemDomain.lean > "$out/domain.txt"
+    cat "$out/domain.txt"
+    grep -q "finite_claim' depends on axioms" "$out/domain.txt"
+    if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
+        | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
+        echo "axiom audit: unexpected axiom" >&2; exit 1
+    fi
+
 # Regenerate the fixture graphs from fixtures/*.spock with a surface_ast_dump binary.
 experimental-semantics-fixtures dump:
     python3 -B fixtures.py {{quote(dump)}}
