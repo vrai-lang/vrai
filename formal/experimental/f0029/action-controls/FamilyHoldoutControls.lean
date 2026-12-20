@@ -92,6 +92,34 @@ run_cmd audit ``rejectOrder
 run_cmd audit ``rejectMultiplicity
 run_cmd audit ``rejectCarrier
 
+-- Generating a faithful action is consistent with a reachable violation.
+-- The first update leaves the set empty, falsifying the sole recorded request.
+theorem oneStepViolation :
+    checked.source.frame.header.invs.map Frame.Ref.key = [("State","recorded")] ∧
+    checked.source.observations start = [.ok (.bool true)] ∧
+    checked.model.Init start ∧ checked.model.Next start first ∧
+    checked.source.observations first = [.ok (.bool false)] ∧ ¬ Safe checked.model := by
+  have init : checked.model.Init start := by
+    rw [checked.starts]
+    unfold Source.starts
+    rw [anchor.2.2.2.2.1]
+    exact .head _
+  have step : checked.model.Next start first := by
+    change first ∈ (run checked.model.next start).1
+    rw [anchor.2.2.2.2.2]
+    exact .head _
+  have bad : checked.source.observations first = [.ok (.bool false)] := by kernel_rfl
+  refine ⟨by kernel_rfl, by kernel_rfl, init, step, bad, fun safe => ?_⟩
+  have reach : Reachable checked.model.Init checked.model.Next first :=
+    .step (.init init) (.inl step)
+  have holds := (checked.holds first).mp (safe.2 first reach).2.1
+  rw [bad] at holds
+  have impossible := holds _ (.head _)
+  contradiction
+
+#print axioms oneStepViolation
+run_cmd audit ``oneStepViolation
+
 #print axioms anchor
 #print axioms guardCases
 run_cmd audit ``anchor
