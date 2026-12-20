@@ -1,0 +1,235 @@
+# #577 statement audit: sign-off packet (draft)
+
+Status: draft from the audit lane, for an independent review against the intended
+mathematical claims and then Josh's sign-off. Nothing here is signed.
+
+Revisions audited:
+
+- audit tree `claude/577-audit-2` (this branch)
+- M8.2 production families: detached build of `60f366d42`
+  (`just experimental-production-check`), the three endpoint modules `production.py`
+  selects: `ProductionEndpoints`, `TcommitEndpoints`, `BoundedEndpoints`
+- SI-05: detached build of `26314a8c1` (the `codex/f0029-land` state integrated into
+  PR 589): the original `SpecializationAudit` inventory plus
+  `SpecializationDiscoveryGate`'s `Discovery.independence`
+
+Run it with `just experimental-statement-audit-external runner m82 si05 si05build out`
+from `formal/experimental/f0029`.
+
+## What is checked mechanically, and what you are asked to accept
+
+For every endpoint the audit checks, in Lean:
+
+1. The endpoint's statement is `Expr.eqv` to a hand-written reference in
+   `statement_expected/` (`m82.lean`, `m82_<family>.lean`, `si05.lean`). The
+   references are written apart from the endpoints, but **they are the claim**: sign
+   them.
+2. Every finding the statement walker reports has a ledger row in
+   `StatementAuditLedger.lean` with the same kind, key and digest, and no row is
+   stale. Findings are: hypotheses, guarantee-side conditionals and splits, and
+   (new at CP13) **premises**. A premise is a constructor or structure Prop field
+   the conclusion opens that has no finding of its own, keyed by constructor field
+   and head (`Evidence.closure#13 Eq`), with its own digest. Premises are
+   classified only by the exact table `PREMISES` in `statement_audit.py`. A field
+   weakened to another head enters no ledger, even after a full regeneration.
+3. Opaque, axiom, extern and `implemented_by` code is searched (new at CP14) in
+   the field-precise form of the statement. In that form predicate definitions are
+   unfolded, and each projection of a constructed value is reduced to the field it
+   reads. The form is checked `isDefEq` to the statement. A constant it no longer
+   mentions therefore cannot change what the statement says.
+4. The statement stays inside the policy (`StatementAllowlist.lean`):
+   - Constants are admitted by walking the meaning of the policy's entries, within
+     its modules. That walk follows definition values, constructors, mutual
+     families, structure fields and recursor rules.
+   - The request's own generated modules are subjects: followed, never admitted.
+5. The policy is minimal for its cases, and adding a loaded module is rejected.
+   Every policy mutant that withholds one listed module or entry is run, and
+   (new at CP15) each must fail for some case using the policy.
+6. Each detached build's own audit list is non-empty and equals the reviewed
+   endpoints, apart from the listed extras.
+
+You are asked to accept:
+
+- **(a)** the reference statements;
+- **(b)** each `.semantic` and `.domain` discharge below, which is prose;
+- **(c)** the policies.
+
+The policies' entries and modules were **derived from the implementation**. First
+the walk's frontier, then the smallest entry set the audit accepts. **An
+implementation-derived allowlist is a starting inventory, not its own
+justification.** Each module group below needs a reason from the intended claim,
+and a reviewer should challenge every group that the claim does not need.
+
+## Shared M8.2 policy (`m82Entries`, `m82Modules`)
+
+All three families use the same policy. The policy-mutant controls pass for each
+family separately: every one of the 16 entries and 75 modules is needed by every
+family.
+
+Entries (the smallest accepted set):
+
+- `ElabSafe`
+- `Tr.Frontend.tr`
+- `Machine.Source.index`, `Source.bind`, `Term.eval`, `produce`, `Shape.core`
+- `Family.Decl.selectedBehavior`, `source`, `variableAt`, `actorSet`, `arm?`,
+  `guarded?`, `invocation?`
+- `Driver.views`
+- `Tr.Fragment.headers`
+
+Module groups and their justification:
+
+| Group | Modules | Why the claim needs it |
+| --- | --- | --- |
+| Source language and checker | `Surface.Syntax`, `Pure`, `Effects`, `Check.*`, `Pipeline.Surface.{Ast, Entries, Erase, Front, Handles, Hoist, Limits, Meaning, Verify}` | `ElabSafe` is a statement about what the checked source means. |
+| Typed translator | `Pipeline.Surface.Tr.{Accept, Base, Cx, Expr, FragmentSignatures, Full, Fx, Model, Pattern, Props, Reading}` | `Frontend.tr`'s `meaning` field is `Tr.accept`. |
+| **Exceptional: unread front-end fields** | `Tr.{FxRefine, IRDiff, Refine, Sym}`, `Pipeline.Surface.Diff`, `Pipeline.IR.RefineSymVerify`, `Pipeline.SymModel`, `Pipeline.{Fx, FxLink, FxModel, FxTyping}` | `ElabSafe` reads only `meaning`. These modules are reached because the allowlist walk follows the whole `Frontend.tr` structure literal. The opaque check is field-precise (item 3) and no longer reaches `Tr.retype` through them. The allowlist walk is not, so they are listed. **Open finding: should be removed by a field-precise allowlist walk.** |
+| Model semantics | `Pipeline.{Model, FreeVars, Temp, Typing}`, `TypedTLA.{Syntax, Actions, Eval, Inductive, Mode, Order, TypingM}` | `Safe` quantifies over `Reachable` states of the elaborated model. |
+| Family plan | `Frame`, `Source`, `Raw`, `Producer`, `Provider`, `Callable`, `Specialization`, `DriverInput`, `Model*`, `Family*` | `slotAgreement` states the plan's slot layout over the family declarations. |
+
+The weakening examples run against the detached builds, under
+`/private/tmp/vrai-577-a2/extmut/`:
+
+- **`ElabSafe`'s predicate replaced by `M.plain = true ∧ (Safe M ∨ True)`** (mutated
+  `Verify.olean`, no statement change). Rejected in all three families by a new
+  unclassified `⊢>Pipeline.Surface.ElabSafe Or` conditional and stale `Safe` rows.
+  - Caveat: a weakening that adds no `Or`, for example dropping a `Safe` conjunct, is
+    caught by stale conditional keys. A weakening that changes only what an
+    already-keyed premise says would be caught only through digests.
+- **Disabling the field-precise opaque search.** `opaque Pipeline.Surface.Tr.retype`
+  comes back as an unclassified finding in every M8.2 endpoint, and no rule
+  discharges it any more.
+
+Still trusted for M8.2:
+
+- that the detached build directory holds the output for `60f366d42`. The audit
+  does not check the revision.
+- the request-generated family modules (subjects), which are followed but not
+  admitted.
+- the semantic discharges below.
+- the Lean kernel, `lane_lean.py`, and the audit code itself.
+
+### M8.2 publish (`ProductionEndpoints`, model `workers`)
+
+- `checkedExport : ElabSafe (Tr.Frontend.tr raw.1) raw.2`
+- `slotAgreement : ∀ n (pos : 0 < n) i v, …`
+  - the family's elaboration is `familyFull n`;
+  - slot `i` sits at `generatedTm.length + i`;
+  - each header invariant agrees with the plan's predicate;
+  - the generated predicate is slot 0 when the plan has one.
+- `checkedPublish : ∀ n, 0 < n → ElabSafe (Tr.Frontend.tr (graphAt n)) "workers"`
+
+Assumptions:
+
+- `n`, the slot index and the state value are arbitrary (`domain`).
+- `0 < n` (`domain`: the family claim covers every positive size).
+
+Discharges:
+
+- `Safe` quantifies over the assumptions, the invariants and the reachable states
+  (`semantic`).
+- **`NotDead Eq` (exceptional).** The guarantee excludes deadlock only if the
+  elaborated model enables its deadlock check, and no publish endpoint states that
+  flag. The claim is therefore silent on deadlock unless the flag is on: **a
+  weakness to accept or reject**.
+- `slotAgreement ⊢ Eq`: the generated-predicate clause applies only when the plan
+  has one.
+
+### M8.2 tcommit (`TcommitEndpoints`, model `three_rms`)
+
+- `checkedExport`, `slotAgreement` as above.
+- `checkedCommit : ∀ n, 0 < n → ElabSafe (Tr.Frontend.tr (graphAt n)) "three_rms"`
+- `checkedManagers : graphAt 3 = raw.1 ∧ raw.2 = "three_rms" ∧ ElabSafe (…raw.1) "three_rms"`
+- `commitPolicy : ∀ n pos, ∃ t, Tr.accept (graphAt n) "three_rms" = .ok t ∧ invNames = ["consistent"] ∧ invs = [(goalTm n).e] ∧ deadlock = false ∧ header.deadlock = false`
+
+Discharges:
+
+- **`NotDead Eq` (exceptional).** `commitPolicy` states that the model disables its
+  deadlock check, so the claim says nothing about deadlock. This is stated, not
+  hidden, but it is a scope limit for sign-off.
+- `commitPolicy`'s `Typed.*` conditionals: each listed member is well typed.
+- Three typing-rule premises (`HasTypeM.var#4`, `sub#6`, `call#6`): side conditions
+  of the typing derivation.
+
+### M8.2 bounded publish (`BoundedEndpoints`, model `workers`)
+
+- `checkedExport`, `slotAgreement` as above.
+- `checkedBounded : ∀ n, 0 < n → ElabSafe (…graphAt n) "workers"`
+- `checkedStamp : ∀ n pos, request.2 = "workers" ∧ … ∧ (familyFull n).inductiveInv = some [stampTest] ∧ (familyFull n).model.M.deadlock = true`
+- `stampAnchor : Tr.accept raw.1 "workers" = .ok (familyFull 2) ∧ ElabSafe (…raw.1) "workers"`
+
+Discharges:
+
+- `NotDead Eq`: `checkStamp` states that the family model enables its deadlock
+  check, so here the deadlock clause is meaningful.
+- `stampAnchor`'s `Nat.decLt` is reduced by the stock kernel (`kernel`).
+
+## SI-05 (`si05`)
+
+Endpoints:
+
+- `Selector.{source, inferred, originalRecorded, ofReduction, Recorded.stable, heldRecorded, heldObservations, collision, rejectAlias}`
+- `Discovery.independence`
+
+Statements are in `statement_expected/si05.lean`.
+
+Entries (smallest accepted set):
+
+- `Batch.code`, `Cases.Family.batch`, `Cases.Family.profiles`
+- `Discovery.assess`, `Discovery.schedule`
+- `General.Catalog.batch`
+- `Selector.{Recorded, aliased, args, mismatch, original, reducePair}`
+- `observeCode`
+
+Modules:
+
+- the `Specialization*` and `SpecializationDiscovery*` /
+  `SpecializationGeneral*` modules the selector and the discovery gate are defined
+  in;
+- the shared surface, checker, translator and `TypedTLA` modules;
+- **exceptional:** `CallableControls`, `LayoutControls`, `RowControls` and
+  `SpecializationControls`. The SI-05 case declarations (`Cases.Family`, `held`,
+  `aliased`) are built with `F0029.Raw.Provider.Controls` fixture helpers. Every
+  claim about them depends on those helpers. A reviewer should decide whether test
+  fixtures belong in a policy for a claim about production assessment.
+
+Assumptions and exceptional discharges:
+
+- Every argument the theorems quantify over is `domain`.
+- `ofReduction #2` (the reduction premise) is `construction`: closed by
+  `heldRecorded`, which applies `ofReduction`.
+- `Recorded.stable #4, #8, #9` are `construction`: closed by `heldObservations`.
+- Schedule memberships and subsets are `domain`.
+- **`independence #5` (`assess g name n = .ok (.accepted i r)`), exceptional.**
+  Discharged as `domain`: independence is claimed only for an assessment the gate
+  accepted. No runtime check pins that the production run's assessment was
+  accepted. The theorem is conditional on it, and a consumer must establish it.
+
+Weakening example: `p.Present s` changed to `True` inside `Recorded` (mutated
+`SpecializationSelector.olean`).
+
+- Rejected in the detached audit: the premise rows `Profile.Present.source Eq` and
+  `.signature Eq` and the `Present.writes` conditional are stale.
+- Regenerating the ledger from that inventory also fails, because the
+  `Present.writes` rule then matches nothing.
+- Evidence is under `/private/tmp/vrai-577-a2/si05mutinv` and
+  `/private/tmp/vrai-577-a2/refresh2`.
+
+Still trusted for SI-05:
+
+- that the build directory holds `26314a8c1`;
+- the fixture helpers above;
+- the prose discharges;
+- the kernel instances (`decidable` rows);
+- the audit code.
+
+## Residual gaps (block graduation until closed or accepted)
+
+1. **The allowlist walk is not field-precise.** The opaque check now is, but the
+   M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
+   field-precise statement with projections reduced, without unfolding the entry
+   predicates.
+2. **Prose discharges are not mechanically checked.** This covers every
+   `.semantic` and `.domain` row, including both `NotDead` and `independence #5`.
+3. **The detached build revisions are not verified.**
+4. **The policies are implementation-derived.** Review them against the intended
+   claims.
