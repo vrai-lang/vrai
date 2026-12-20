@@ -1,4 +1,4 @@
-import SpecializationChainRegression
+import SpecializationChainLengths
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -25,7 +25,9 @@ run_cmd do
                ``tripleWell,
                ``tripleObservations,
                ``mixedRecords,
-               ``rejectLocalJoins] do
+               ``rejectLocalJoins,
+               ``Lengths.everyLength,
+               ``Lengths.atLimit] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -50,5 +52,7 @@ run_cmd do
 #print axioms tripleObservations
 #print axioms mixedRecords
 #print axioms rejectLocalJoins
+#print axioms Lengths.everyLength
+#print axioms Lengths.atLimit
 
 end Independence.Chain
