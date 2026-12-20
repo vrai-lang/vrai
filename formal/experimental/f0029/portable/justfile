@@ -1,6 +1,8 @@
 # Author-side packaging only. The verifier receives sources, never Python or oleans.
 package out family="publish":
     python3 -B package.py {{quote(out)}} {{quote(family)}}
+    @just --dry-run --color never _stage 2> {{quote(out)}}/stage.sh
+    @/bin/bash -n {{quote(out)}}/stage.sh
 
 # Distributor-side example. The detached reader needs only these three inputs.
 demo dir family="publish":
@@ -14,7 +16,7 @@ demo dir family="publish":
         *) exit 1 ;;
     esac
     mkdir -m 700 "$out"
-    python3 -B package.py "$out/verifier" "$family"
+    just package "$out/verifier" "$family"
     cp "$source" "examples/$family.json" "$out/"
 
 # Project an accepted M8 saved report and packet. This step runs on the producer.
@@ -24,34 +26,65 @@ issue saved report:
 issue-test saved:
     python3 -B issue_cases.py {{quote(saved)}}
 
-# Render outside just. The host lane monitor launches one stock Lean process per file.
+# Distributor renders this script into each independent verifier. It copies
+# only sources and writes one stock Lean argument vector per line.
+_stage:
+    #!/bin/bash
+    set -euo pipefail
+    umask 077
+    bundle="$1"
+    work="$2"
+    phase="$3"
+    [[ "$bundle" = /* && "$work" = /* && "$work" != *:* ]]
+    /bin/mkdir -m 700 "$work"
+    emit() {
+        local name="$1" flags="$2" plan="$3"
+        [[ "$name" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]]
+        if [[ "$name" = */* ]]; then /bin/mkdir -p "$work/${name%/*}"; fi
+        /bin/cp "$bundle/$name.lean" "$work/$name.lean"
+        printf -- '-j1 -M16384 %s-o %s.olean %s.lean\n' "$flags" "$name" "$name" >> "$work/$plan.plan"
+    }
+    strict='-DwarningAsError=true '
+    case "$phase" in
+        base)
+            /bin/cp "$bundle/base" "$work/base"
+            for name in PortableDigest PortableBase; do emit "$name" "$strict" base; done
+            while IFS= read -r name; do emit "$name" '' base; done < "$work/base"
+            ;;
+        proof)
+            [[ -f "$4" && -f "$5" ]]
+            /usr/bin/head -c 65537 < "$4" > "$work/source.spock"
+            /usr/bin/head -c 65537 < "$5" > "$work/report.json"
+            /bin/cp "$bundle/proof" "$work/proof"
+            for name in PortableDigest PortableInput ReviewedInput; do emit "$name" "$strict" input; done
+            while IFS= read -r name; do
+                [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
+                emit "$name" "$strict" proof
+            done < "$work/proof"
+            for name in PortableGraph ReviewedEndpoints PortableAudit Verify; do emit "$name" "$strict" proof; done
+            ;;
+        *) exit 1 ;;
+    esac
+
+# Render only. The host monitor executes each stock Lean leaf outside just.
 bootstrap runner bundle work:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
     bundle={{quote(bundle)}}
     work={{quote(work)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$bundle" = /* && "$work" = /private/tmp/* && "$work" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$work" = /private/tmp/* ]]
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
-    mkdir -m 700 "$work"
+    /usr/bin/env -i PATH=/nonexistent /bin/bash --noprofile --norc "$bundle/stage.sh" "$bundle" "$work" base
     origin="$PWD"
     cd "$work"
-    cp "$bundle/base" base
-    while IFS= read -r name; do
-        [[ "$name" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]]
-        if [[ "$name" = */* ]]; then mkdir -p "${name%/*}"; fi
-        cp "$bundle/$name.lean" "$name.lean"
-    done < base
-    for name in PortableDigest PortableBase; do
-        cp "$bundle/$name.lean" "$name.lean"
-        python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
-    done
-    while IFS= read -r name; do
-        python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -o "$name.olean" "$name.lean"
-    done < base
+    while read -r -a args; do
+        python3 -B "$runner" --lean-path "$work" "$lean" "${args[@]}" < /dev/null
+    done < base.plan
+    test -s PortableBase.olean
     cd "$origin"
 
-# This phase alone cannot issue a verdict. Copy untrusted data only under fixed names.
+# This phase alone cannot issue a verdict.
 preflight runner bundle source report work:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -60,23 +93,14 @@ preflight runner bundle source report work:
     work={{quote(work)}}
     source={{quote(source)}}
     report={{quote(report)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$bundle" = /* && "$work" = /private/tmp/* && "$work" != *:* ]]
-    [[ -f "$source" && -f "$report" ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$work" = /private/tmp/* ]]
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
-    mkdir -m 700 "$work"
-    head -c 65537 < "$source" > "$work/source.spock"
-    head -c 65537 < "$report" > "$work/report.json"
+    /usr/bin/env -i PATH=/nonexistent /bin/bash --noprofile --norc "$bundle/stage.sh" "$bundle" "$work" proof "$source" "$report"
     origin="$PWD"
     cd "$work"
-    cp "$bundle/proof" proof
-    while IFS= read -r name; do
-        [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
-        cp "$bundle/$name.lean" "$name.lean"
-    done < proof
-    for name in PortableDigest PortableInput ReviewedInput; do
-        cp "$bundle/$name.lean" "$name.lean"
-        python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
-    done
+    while read -r -a args; do
+        python3 -B "$runner" --lean-path "$work" "$lean" "${args[@]}" < /dev/null
+    done < input.plan
     test -s surface.json
     cd "$origin"
 
@@ -121,22 +145,15 @@ finish runner bundle base source report work: (preflight runner bundle source re
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
-    bundle={{quote(bundle)}}
     work={{quote(work)}}
     base={{quote(base)}}
     [[ "$base" = /private/tmp/* && "$base" != *:* ]]
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
     cd "$work"
-    check_leaf() {
-        local name="$1"
-        [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
-        python3 -B "$runner" --lean-path "$work:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
-    }
-    while IFS= read -r name; do check_leaf "$name"; done < proof
-    for name in PortableGraph ReviewedEndpoints PortableAudit Verify; do
-        cp "$bundle/$name.lean" "$name.lean"
-        check_leaf "$name"
-    done
+    while read -r -a args; do
+        python3 -B "$runner" --lean-path "$work:$base" "$lean" "${args[@]}" < /dev/null
+    done < proof.plan
+    test -s Verify.olean
 
 # Full clean recheck. Supply two absent directories for the base and proof builds.
 recheck runner bundle source report base work: (bootstrap runner bundle base) (finish runner bundle base source report work)
@@ -159,3 +176,53 @@ audit-test runner base proof work:
     for name in AuditFixtures AuditControls GraphControls; do
         python3 -B "$runner" --lean-path "$work:$proof:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     done
+
+# Author and test harness only. Run the generated gate.sh outside just.
+# With an M8 acceptance directory, also test issuance and the original packet control.
+cohort runner dir saved="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    root={{quote(dir)}}
+    saved={{quote(saved)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$root" = /private/tmp/* && "$root" != *:* ]]
+    mkdir -m 700 "$root"
+    printf '%s\n' '#!/bin/bash' 'set -euo pipefail' > "$root/gate.sh"
+    printf 'cd %q\n' "$PWD" >> "$root/gate.sh"
+    render() {
+        local tag="$1"
+        shift
+        just --dry-run --color never "$@" 2> "$root/$tag.sh"
+        bash -n "$root/$tag.sh"
+        printf 'bash %q > %q 2>&1 || { tail -60 %q; exit 1; }\n' \
+            "$root/$tag.sh" "$root/$tag.log" "$root/$tag.log" >> "$root/gate.sh"
+    }
+    for family in publish tcommit bounded_publish; do
+        demo="$root/$family"
+        just demo "$demo" "$family"
+        if [[ -n "$saved" ]]; then
+            capture="$saved/$family"
+            if [[ "$family" = publish ]]; then capture="$saved"; fi
+            just issue-test "$capture" > "$root/$family-issue.log"
+        fi
+        bundle="$demo/verifier"
+        if [[ "$family" = publish ]]; then
+            render base bootstrap "$runner" "$bundle" "$root/base"
+        fi
+        inputs=("$demo/$family.spock" "$demo/$family.json")
+        render "$family" finish "$runner" "$bundle" "$root/base" "${inputs[@]}" "$root/$family-proof"
+        render "$family-audit" audit-test "$runner" "$root/base" "$root/$family-proof" "$root/$family-audit"
+        controls=("$runner" "$bundle" "${inputs[@]}" "$root/$family-input")
+        if [[ "$family" = publish && -n "$saved" ]]; then
+            render "$family-input" cross-test "${controls[@]}" "$saved/bounded_publish/packet.json"
+        else
+            render "$family-input" input-test "${controls[@]}"
+        fi
+        printf 'grep "^verified " %q\n' "$root/$family.log" >> "$root/gate.sh"
+    done
+    bash -n "$root/gate.sh"
+    echo "Rendered $root/gate.sh"
+
+# Measurements are diagnostic. They never produce a verdict.
+costs dir:
+    python3 -B costs.py {{quote(dir)}}
