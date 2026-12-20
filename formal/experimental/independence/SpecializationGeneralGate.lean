@@ -8,6 +8,7 @@ import SpecializationGeneralPlan
 import SpecializationGeneralQueue
 import SpecializationGeneralExecute
 import SpecializationGeneralWork
+import SpecializationGeneralDrain
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -48,7 +49,12 @@ run_cmd do
                ``CheckedBody.execute,
                ``recordOne,
                ``work,
-               ``Selectors.work] do
+               ``Selectors.work,
+               ``production,
+               ``Work.rounds,
+               ``Work.finish,
+               ``Selectors.check,
+               ``Selectors.exhausted] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -87,5 +93,10 @@ run_cmd do
 #print axioms recordOne
 #print axioms work
 #print axioms Selectors.work
+#print axioms production
+#print axioms Work.rounds
+#print axioms Work.finish
+#print axioms Selectors.check
+#print axioms Selectors.exhausted
 
 end Independence.General
