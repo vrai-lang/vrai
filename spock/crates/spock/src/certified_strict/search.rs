@@ -2,9 +2,10 @@
 //! collect evidence. No observation, including an engine pass, earns a certificate.
 mod input;
 mod observe;
+mod packet;
 
 use crate::certified_strict::search::input::{Call, Frozen};
-use crate::certified_strict::{Failure, Selection, nonce, proof::deadline, tool_directory};
+use crate::certified_strict::{Failure, nonce, proof::deadline, tool_directory};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::{
@@ -42,7 +43,6 @@ impl Captured {
         let output = invoke(&mut child).context("explicit search")?;
         let public = decode(&output.stdout).context("public report")?;
         let observed = observe::observe(&frozen, &output, &public)?;
-        frozen.recheck()?;
         Ok(Self { frozen, output, public, observed })
     }
 }
@@ -56,13 +56,23 @@ fn collect(directory: &Path, call: Call) -> Result<Captured> {
 pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -> ExitCode {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let call = Call::read(&args, paths, model, root);
-    let result = call.and_then(|call| collect(&tool_directory().map_err(failure)?, call));
+    let mut engine = None;
+    let result = call.and_then(|call| {
+        let capture = collect(&tool_directory().map_err(failure)?, call)?;
+        engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
+        let staged = capture.stage()?;
+        staged.check(&capture)?;
+        capture.frozen.recheck()?;
+        // No consumer is installed at the capture milestone.
+        staged.check(&capture)?;
+        Ok(capture)
+    });
     match result {
         Ok(capture) => {
             let out = json!({
                 "verdict": "incomplete", "exit": 15, "evidence": null,
                 "invocation": capture.frozen.run,
-                "engine": {"exit": capture.output.status.code(), "report": capture.public},
+                "engine": engine,
                 "error": "experimental Rust capture only: source and lowering verification unavailable"
             });
             println!("{out}");
@@ -70,7 +80,7 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         }
         Err(err) => {
             let out = json!({"verdict": "evidence_failure", "exit": 150,
-                "evidence": null, "engine": null, "error": format!("{err:#}")});
+                "evidence": null, "engine": engine, "error": format!("{err:#}")});
             println!("{out}");
             ExitCode::from(150)
         }

@@ -1,5 +1,5 @@
 //! Decode the private event stream independently of the public answer.
-use crate::certified_strict::search::{decode, input::Frozen};
+use crate::certified_strict::search::{decode, input::Frozen, packet::Identity};
 use crate::certified_strict::settings;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -54,6 +54,7 @@ pub(super) fn events<'a>(
 }
 
 pub(super) struct Observation {
+    pub identity: Identity,
     pub report: Report,
     pub cover: Vec<Row>,
 }
@@ -141,5 +142,13 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
     expected["passed"] = json!(output.status.success());
     expected["warnings"] = json!([]);
     ensure!(*public == expected, "public report differs from engine result");
-    Ok(Observation { report, cover })
+    let identity = Identity::new(
+        f,
+        input["entry"].as_str().context("entry")?,
+        result["model"].as_str().context("model")?,
+        &json!([result["model"], ir["consts"], ir["types"]]),
+        &result["settings"],
+        result["run"].as_str().context("nonce")?,
+    )?;
+    Ok(Observation { report, cover, identity })
 }
