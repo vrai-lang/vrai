@@ -2,12 +2,14 @@
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from blind_evidence import verify_proof
 from driver import decode, distinct, induction_claim
 from generator.readings import read
-from installed.paired import cost, subject
+from installed.paired import cost, subject, timed
 
 
 class FamilyReport(unittest.TestCase):
@@ -73,6 +75,30 @@ class FamilyReport(unittest.TestCase):
         self.assertNotEqual(sample["verify_ns"] % 10**9, 0)
         self.assertEqual(sample["receipt"], self.row["evidence"]["receipt"])
         self.assertGreaterEqual(sample["peak_bytes"], self.row["peak_bytes"])
+
+    def test_paired_cli_uses_one_canonical_input_and_four_output_directories(self) -> None:
+        # Stop at the process boundary. The CLI includes the absolute path
+        # in the IR and settings digest even for byte-identical sources.
+        class AtLaunch(Exception):
+            pass
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "source" / "safe.spock"
+            source.parent.mkdir()
+            source.write_bytes((self.saved / "source/safe.spock").read_bytes())
+            outputs = set()
+            for profile in ("structural", "production"):
+                for temperature in ("cold", "warm"):
+                    work = root / f"{profile}-{temperature}"
+                    with patch("subprocess.Popen", side_effect=AtLaunch) as launch:
+                        with self.assertRaises(AtLaunch):
+                            timed(root / profile, {}, work, source, "example", "Peer")
+                    args = launch.call_args
+                    self.assertEqual(Path(args.args[0][2]), source)
+                    self.assertEqual(args.kwargs["cwd"], source.parent)
+                    outputs.add(Path(args.kwargs["stdout"].name).parent)
+            self.assertEqual(len(outputs), 4)
 
 
 if __name__ == "__main__":

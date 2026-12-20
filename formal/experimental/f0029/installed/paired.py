@@ -10,6 +10,7 @@ from challenge.trial import same_requests
 from cohort_sources import git
 from driver import (PRODUCTION_ENDPOINT, PRODUCTION_LEAVES, STRUCTURAL_ENDPOINT,
                     decode, digest, encode, require)
+from driver_report import report_for
 from generator.acceptance import CARRIER, FIXTURE, MODEL, check_pair, stage
 from generator.deadlock import create
 from installed.package import ROOT, source
@@ -67,6 +68,27 @@ def cost(work: Path, row: dict) -> dict:
                 verify_ns=round(sum(p["wall"] for p in row["verification"]) * 1e9))
 
 
+def timed(driver: Path, tools: dict, work: Path, path: Path, model: str, carrier: str) -> dict:
+    """Keep Program.files fixed across runs. Only the output directory varies."""
+    work.mkdir(mode=0o700)
+    data = path.read_bytes()
+    case = dict(entry=path.name, model=model, carrier=carrier, files={path.name: digest(data)})
+    record = invoke(command(driver, path.parent, case), path.parent, work)
+    (work / "record.json").write_bytes(encode(record))
+    stdout = (work / "stdout").read_bytes()
+    require(path.read_bytes() == data and record["stdout"] == digest(stdout)
+            and record["stderr"] == digest((work / "stderr").read_bytes()), "changed capture")
+    result, packet = observe(driver, tools, case, Snapshot(record, {path.name: data}, stdout))
+    (work / "observed.json").write_bytes(encode(result))
+    require(packet is not None, f"{path.name}: {result}")
+    (work / "packet.json").write_bytes(packet)
+    row = report_for(stdout, record["exit"], path.name, model, "auto")
+    require(row["strategy"] == "parametric" and row["selection_reason"] == "positive atom family"
+            and len(row["attempts"]) == 1, "unexpected selection or retry")
+    print(path.name, record["exit"], record["wall_ns"] / 1e9, result["receipt"], flush=True)
+    return row
+
+
 def negative(driver: Path, tools: dict, out: Path, barrier: dict) -> None:
     preflight()
     mutant = run(driver, tools, out / "mutant", FIXTURE / "mutant.spock", MODEL, None, None)
@@ -110,6 +132,10 @@ def measure(drivers: Path, variation: Path, out: Path) -> None:
         ("lockage", variation, "lockage", "Boat"),
         ("barrier", FIXTURE / "safe.spock", MODEL, CARRIER),
     ]:
+        source = out / family / path.name
+        source.parent.mkdir(mode=0o700)
+        source.write_bytes(path.read_bytes())
+        source.chmod(0o400)
         baseline = None
         for profile, lock in locks.items():
             for temperature in ("cold", "warm"):
@@ -117,7 +143,8 @@ def measure(drivers: Path, variation: Path, out: Path) -> None:
                 key = f"{family}-{profile}-{temperature}"
                 print("Starting", key, flush=True)
                 work = out / key
-                row = run(drivers / profile, lock["tools"], work, path, model, carrier, None)
+                require(source.read_bytes() == path.read_bytes(), "changed paired input")
+                row = timed(drivers / profile, lock["tools"], work, source, model, carrier)
                 surface = decode((work / "packet.json").read_bytes())["request"]["surface"]
                 current = subject(row, profile, model, carrier, surface)
                 if baseline is None:

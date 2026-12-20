@@ -67,6 +67,10 @@ experimental CLI twice with the model and carrier, leaving strategy
 selection automatic. Cold means the first timed invocation for that
 input and installation. Warm means the next invocation. Each starts
 a fresh process and proof directory. There is no OS cache flush.
+All four runs of a family read one private, read-only source at the
+same canonical path. Rust hashes the serialized program, including
+absolute file names, into the settings digest. Per-run source copies
+changed that digest in the first lockage pair at `6c84bc5d0`.
 The comparison requires distinct invocation IDs and receipts, identical
 exported graphs, settings, limits, ordered requests, mandatory checks
 and conclusions, and the expected endpoint for each profile.
