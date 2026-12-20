@@ -2,6 +2,10 @@
 b3-negative:
     python3 -IB rust_search_negative.py
 
+# Diagnostic staging only. Each kernel probe runs in a separate process.
+b3-row-stage packet sha out:
+    python3 -IB ../../../ci/experimental/f0029/row_cost.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
+
 b3-install out:
     #!/usr/bin/env bash
     set -euo pipefail
