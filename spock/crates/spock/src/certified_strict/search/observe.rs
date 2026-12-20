@@ -91,7 +91,8 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         *result
             == json!({
                 "run": f.run, "model": s.model, "files": program.files, "cached": false,
-                "settings": settings(), "report": report
+                "settings": settings(), "report": report,
+                "continuation": crate::certified_strict::order::has_continuation(program)
             }),
         "result identity, shape or settings differ"
     );

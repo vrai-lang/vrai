@@ -3,7 +3,7 @@
 //! agrees, even a bind whose continuation just returns the local is excluded.
 use spock_ir::{Program, Step};
 
-pub(super) fn has_continuation(program: &Program) -> bool {
+pub(crate) fn has_continuation(program: &Program) -> bool {
     program
         .actions
         .iter()

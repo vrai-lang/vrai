@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "f70e289dc7aaf4748bf578677fca97e8926f4539b6bd0d4eabe735140aba9af9"
+PIN = "180f05c0685ee22a2425a7b77be5efd7aefc8feb71bf629b3fd6d15f0f8f9e5e"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -127,7 +127,8 @@ def toolchain() -> Path:
     return lean.resolve(strict=True)
 
 
-def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
+def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
+                 guard: Path | None = None) -> None:
     modules = work / "modules"
     modules.mkdir()
     start = monotonic()
@@ -135,12 +136,19 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
         stem = name.replace(".", "/")
         obj = modules / (stem + ".olean")
         obj.parent.mkdir(exist_ok=True, parents=True)
-        subprocess.run([lean, "-j1", "-M16384", "-o", obj, stem + ".lean"],
-                       cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        cmd = [lean, "-j1", "-M16384", "-o", obj, stem + ".lean"]
+        if guard is None:
+            subprocess.run(cmd, cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        else:
+            # Resource accounting at build time. The installation itself has
+            # exactly the usual toolchain, manifest and checker.
+            subprocess.run([sys.executable, "-B", guard, "--lean-path", modules, *cmd],
+                           cwd=work / "src", check=True)
+            require(0 < obj.stat().st_size < 64 * 1024**2, f"object size for {name}")
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path) -> None:
+def install(out: Path, *, guard: Path | None = None) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
@@ -150,7 +158,7 @@ def install(out: Path) -> None:
     with TemporaryDirectory(dir=out) as folder:
         work = Path(folder)
         edges = sources(work, work)
-        compile_base(work, lean, edges)
+        compile_base(work, lean, edges, guard)
         reviewed(work)
         require(digest(lean) == compiler, "compiler changed during installation")
         checker = out / "checker"

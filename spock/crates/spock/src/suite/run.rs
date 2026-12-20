@@ -343,6 +343,7 @@ fn explicit(
                 "cache": cache.is_some()
             },
             "cached": cached, "report": report,
+            "continuation": crate::certified_strict::order::has_continuation(&program),
         });
         eprintln!("#273 result {observed}");
         if let Ok(ir) = serde_json::to_string(&program) {

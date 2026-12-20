@@ -34,7 +34,7 @@ def source_cases(work: Path) -> None:
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
-                 "src/RustSearchLinks.lean", "src/SemOutcome.lean",
+                 "src/RustSearchLinks.lean", "src/SemOutcome.lean", "src/CertifiedRun/Driver.lean",
                  "src/Pipeline/Lowering/Check.lean", "edges.json"):
         file = work / leaf
         original = file.read_bytes()

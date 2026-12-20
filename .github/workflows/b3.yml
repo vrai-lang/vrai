@@ -4,6 +4,13 @@ on:
     paths:
       - ".github/workflows/b3.yml"
       - "formal/experimental/f0029/**"
+      - "formal/experimental/certified/CertifiedRun/Driver.lean"
+      - "spock/crates/spock/src/certified_strict.rs"
+      - "spock/crates/spock/src/certified_strict/order.rs"
+      - "spock/crates/spock/src/certified_run.py"
+      - "spock/crates/spock/src/suite/run.rs"
+      - "spock/crates/spock/tests/fixtures/continuation*.spock"
+      - "spock/specs/tcommit.spock"
       - "spock/crates/spock/src/certified_strict/search*"
       - "spock/crates/spock/src/certified_strict/search/**"
       - "spock/crates/spock_engine/src/search.rs"
@@ -42,7 +49,7 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Rebuild checker, certify both searches and challenge the receipts
+      - name: Rebuild checker, reject both bound searches and audit their historical proofs
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
 
   scan-logs:

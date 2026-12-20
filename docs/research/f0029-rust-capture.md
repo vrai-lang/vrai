@@ -6,6 +6,10 @@ answer of a single explicit Rust search on each of the two unchanged
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
 
+The [#608 eligibility check](f0029-continuation-order.md) suspends new
+receipts for both selections because the executed IR contains action binds.
+The rows and the existing Lean endpoints remain regression targets.
+
 ## Install and check
 
 Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
@@ -20,7 +24,7 @@ and an empty build directory. It restores no Lean or Rust build products.
 * `b3-integration out` includes installation. It runs the negative controls,
   preserves two private test captures in `out/captures`, checks them against
   the independent #273 collector, damages copies of the installation and
-  certifies both selections with the installed CLI. It also runs the
+  requires the installed CLI to withhold both receipts. It also runs the
   downstream receipt checks described below. The capture directories
   contain the input and engine streams. Keep them private.
 * `b3-negative` checks source substitutions, compiled import records,
@@ -32,10 +36,10 @@ The strict invocation uses `check`, both `--experimental-certified-run` and
 The ordinary search path stays available. There is no public packet-import
 option, proof-only retry or search replay on verification failure.
 
-| Selection | Engine exit | Strict exit | Required receipt |
+| Selection | Engine exit | Strict exit | Required observation with certification withheld |
 | --- | ---: | ---: | --- |
-| `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
-| `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
+| `one_proc` | 0 | 15 | Three-state cover, unsupported continuation |
+| `two_procs` | 12 | 15 | Five chronological states and `State::no_lost_update` at occurrence 0, slot 0, unsupported continuation |
 
 A capture-only development build has no embedded checker seal. Its
 incomplete verdict exits 15 and carries no evidence. A missing or mismatched
@@ -74,7 +78,7 @@ source scope, checker digest, invocation nonce and receipt together.
    the SHA-256 digest of the bytes. The kernel does not establish that
    those bytes produced `capture.1`. The general `verify_sound` theorem
    starts from a `Lean.Json` value and is not applied to this input.
-4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
+4. For eligible programs issuance requires `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
    that deadlock checking is disabled in the scope binding, executed IR,
    translated model and checked machine, and that `Tr.deadlockOf` on the
@@ -99,7 +103,8 @@ source scope, checker digest, invocation nonce and receipt together.
 
 `ReceiptFor` is a downstream theorem. It has no role in runtime issuance.
 For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
-executes the installed proof path in a new directory, then imports that
+requires the installed verifier to reject the continuation, exercises the
+proof path separately without producing a claim, then imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or

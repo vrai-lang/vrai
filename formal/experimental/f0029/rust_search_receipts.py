@@ -56,7 +56,7 @@ def reading_sources(modules: Path) -> dict[str, Path]:
 
 def receipts(checker: Path, captures: Path, work: Path) -> None:
     audit = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/gate.py"))
-    verify = runpy.run_path(str(checker / "rust_search_check.py"))["verify"]
+    consumer = runpy.run_path(str(checker / "rust_search_check.py"))
     lean, = (checker / "tools").read_text().splitlines()
     shared = work / "reading"
     shutil.copytree(checker / "modules", shared)
@@ -71,7 +71,16 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         folder = work / model
         folder.mkdir()
         data = (captures / model / "rust-run.json").read_bytes()
-        result = verify(folder, data)
+        # Regress the historical theorem separately from the installed claim
+        # boundary. Neither model is eligible for an executed receipt (#608).
+        try:
+            consumer["verify"](folder, data)
+        except ValueError as exc:
+            require(str(exc) == "unsupported: nested action continuation (#608)", str(exc))
+        else:
+            raise ValueError(f"{model}: verifier admitted a bound action")
+        require(not (folder / "claim.json").exists(), "unexpected claim")
+        result = consumer["prove"](folder, data, (folder / "proposal.json").read_bytes())
         expected = (dict(kind="closure", entries=3) if model == "one_proc" else
                     dict(kind="invariant", name="State::no_lost_update", occurrence=0,
                          slot=0, traceStates=5))
@@ -87,7 +96,7 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
                             "-o", leaf + ".olean", src], cwd=folder,
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)
         audit["check_statements"](folder / "statements.json")
-        print(f"{model}: derived ReceiptFor from Run.verified", flush=True)
+        print(f"{model}: proved ReceiptFor from Run.verified, issuance withheld", flush=True)
 
 
 if __name__ == "__main__":
