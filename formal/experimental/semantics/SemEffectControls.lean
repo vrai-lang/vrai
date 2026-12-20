@@ -282,12 +282,25 @@ theorem bounded_keys :
       (.predicateFalse 1) = false :=
   ⟨checkSafe_sound (S := closureOf boundedKeys "within" 32) (by decide +kernel), by decide +kernel⟩
 
-/-- The breadth-first exploration of the corpus `keyed_log` models finds as many states as
-Rust's exploration counts (103 and 83). This is a count of the explored lists, not a proof
-that they are closed, and no verdict is claimed. -/
-theorem keyed_log_counts :
-    (closureOf keyedLog "mem" 400).length = 103 ∧ (closureOf keyedLog "tail" 400).length = 83 := by
+theorem keyed_log_mem_closed : checkSafe keyedLog "mem" (closureOf keyedLog "mem" 400) = true := by
   decide +kernel
+
+theorem keyed_log_mem_count : (closureOf keyedLog "mem" 400).length = 103 := by decide +kernel
+
+theorem keyed_log_tail_closed : checkSafe keyedLog "tail" (closureOf keyedLog "tail" 400) = true := by
+  decide +kernel
+
+theorem keyed_log_tail_count : (closureOf keyedLog "tail" 400).length = 83 := by decide +kernel
+
+/-- The corpus `keyed_log` models keep their properties over the 103 and 83 states Rust
+reports. Their state types bound the table keys (`Map<Node, ...>` with `Node = 0..2`), so the
+generated check is read at every state, and `checkSafe` checks that the explored lists are
+closed. -/
+theorem keyed_log_safe :
+    Safe keyedLog "mem" ∧ (closureOf keyedLog "mem" 400).length = 103 ∧
+    Safe keyedLog "tail" ∧ (closureOf keyedLog "tail" 400).length = 83 :=
+  ⟨checkSafe_sound keyed_log_mem_closed, keyed_log_mem_count,
+    checkSafe_sound keyed_log_tail_closed, keyed_log_tail_count⟩
 
 theorem keyed_isolation :
     isolatedOver countersPilot "good" (closureOf countersPilot "good" 256) = true ∧
@@ -371,5 +384,5 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.EffectControls.bounded_keys
-#print axioms SourceSem.EffectControls.keyed_log_counts
+#print axioms SourceSem.EffectControls.keyed_log_safe
 #print axioms SourceSem.EffectControls.keyed_isolation

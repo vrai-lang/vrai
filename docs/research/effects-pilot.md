@@ -204,7 +204,7 @@ two checks.
   - `bit_operators_gap` controls `^`, `<<` and `>>`. They apply only to fixed-width integers,
     which the slice does not read.
   - `keyed_log_counts` checks that the explored `keyed_log` state lists have Rust's
-    exploration counts (103 and 83). It does not prove closure.
+    exploration counts (103 and 83). It does not prove closure. (Now `keyed_log_safe`, below.)
   - The 625-state `two_counters` closure exceeded 16 GiB under `decide +kernel` and is
     deferred.
   - Bounded table keys were still a gap (read since; see "Bounded table keys" below).
@@ -337,6 +337,10 @@ key as a gap, which left the corpus effect models without a verdict.
 - `value_past`: a value past its range at a key within;
 - `with_invariant`: the key check beside a false invariant, named first.
 
-Each failure is checked on Rust's trace with `checkReported`. A tuple key type is still a
+Each failure is checked on Rust's trace with `checkReported`.
+
+With the keys read, `keyed_log_safe` replaces `keyed_log_counts`: both corpus `keyed_log` models
+are `Safe`, checked by `checkSafe` over the 103 and 83 states Rust reports (about 17 s and
+5 GB for both). The 625-state `two_counters` closure is still deferred. A tuple key type is still a
 gap, as are the other type shapes `typeBound` does not read.
 
