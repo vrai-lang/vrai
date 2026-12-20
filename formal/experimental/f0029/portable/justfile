@@ -108,9 +108,29 @@ finish runner bundle base source report work: (preflight runner bundle source re
         python3 -B "$runner" --lean-path "$work:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     }
     while IFS= read -r name; do check_leaf "$name"; done < proof
-    cp "$bundle/PortablePublish.lean" PortablePublish.lean
-    check_leaf PortablePublish
+    for name in PortablePublish PortableAudit PublishAudit; do
+        cp "$bundle/$name.lean" "$name.lean"
+        check_leaf "$name"
+    done
     printf '%s\n' 'verified publish.spock workers Worker every positive N'
 
 # Full clean recheck. Supply two absent directories for the base and proof builds.
 recheck runner bundle source report base work: (bootstrap runner bundle base) (finish runner bundle base source report work)
+
+# Negative controls for a completed recheck. Keep intentional bad proofs isolated.
+audit-test runner base proof work:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    base={{quote(base)}}
+    proof={{quote(proof)}}
+    work={{quote(work)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    for dir in "$base" "$proof" "$work"; do [[ "$dir" = /private/tmp/* && "$dir" != *:* ]]; done
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    mkdir -m 700 "$work"
+    cp tests/{AuditFixtures,AuditControls}.lean "$work/"
+    cd "$work"
+    for name in AuditFixtures AuditControls; do
+        python3 -B "$runner" --lean-path "$work:$proof:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
+    done

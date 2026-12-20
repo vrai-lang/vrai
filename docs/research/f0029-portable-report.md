@@ -90,8 +90,8 @@ Render `recheck` with the absolute lane runner, verifier directory,
 source, report and two absent absolute work directories under
 `/private/tmp`. Run the rendered script outside just. The required
 host monitor wraps each stock Lean process. The input phase emits
-no verdict. Only successful reconstruction of the endpoints and the
-subject check can establish safety. The split `bootstrap` and `finish`
+no verdict. Success requires the reconstructed subject, both endpoint
+statements and kernel replay. The split `bootstrap` and `finish`
 recipes are for continuing a single controlled build. Never accept
 someone else's compiled base as an input to a clean recheck.
 
@@ -100,10 +100,26 @@ someone else's compiled base as an input to a clean recheck.
 The publish roots in `F0029.Induction.Run` are `checkedExport` and
 `checkedPublish`. The literal statement uses `raw`. The quantified
 statement uses `graphAt` and has only the positivity premise. The
-verifier fixes these types and names. The [statement audit](https://github.com/vrai-lang/vrai/issues/577)
-must cover the expected types and the definitions they reach, including
-the graph and label construction. A proof-side premise cannot grant
-itself admission by appearing in the report. Separately, check proof
-dependencies transitively against the stock axiom allowance of
-`propext`, `Classical.choice` and `Quot.sound`. A statement hash alone
-establishes neither check.
+verifier fixes these names and elaborates the two propositions in
+`PortablePublish`. The final verifier imports only Lean and its own
+audit code. It loads the target in a second environment and compares
+the kernel expressions structurally, without unfolding aliases.
+
+The [candidate policy](../../formal/experimental/f0029/portable/PortableAudit.lean)
+for [#577](https://github.com/vrai-lang/vrai/issues/577) follows types,
+definitions, opaque bodies, constructors and recursor rules. A theorem
+contributes only its type. Project declarations must be reachable from
+`ElabSafe`, `Frontend.tr`, `raw` and, for the family alone, `graphAt`.
+The literal claim reaches 48 project modules. The family additionally
+reaches `ParametricInput`, `DriverInput` and `Frame`. Each list is exact.
+These are proposed publish policies awaiting independent review.
+
+The proof traversal includes theorem bodies for both roots,
+`slotAgreement` and `originalRequest`. Only `propext`, `Classical.choice`
+and `Quot.sound` are permitted axioms. The verifier compares every reused
+declaration with the trusted environment, then replays all additions
+in its kernel. The `audit-test` recipe takes the runner, completed base
+and proof directories and an absent scratch directory. It exercises
+proof-side aliases, extra premises, a restricted domain and a concealed
+axiom behind an unchanged statement. Its deliberately invalid fixtures
+are excluded from the verifier distribution.

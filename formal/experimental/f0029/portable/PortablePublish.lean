@@ -8,10 +8,14 @@ open Machine Pipeline.Surface
 
 set_option Elab.async false
 
--- The two expected types are part of the reader. Never elaborate report text.
-example : ElabSafe (Tr.Frontend.tr raw.1) raw.2 := checkedExport
-example : ∀ n : Nat, 0 < n →
-    ElabSafe (Tr.Frontend.tr (graphAt n)) "workers" := checkedPublish
+-- Retain the reader's two expected expressions for structural comparison
+-- in a separate environment. Never elaborate report text.
+def expectedExport : Prop := ElabSafe (Tr.Frontend.tr raw.1) raw.2
+def expectedPublish : Prop := ∀ n : Nat, 0 < n →
+    ElabSafe (Tr.Frontend.tr (graphAt n)) "workers"
+
+example : expectedExport := checkedExport
+example : expectedPublish := checkedPublish
 
 run_cmd do
   audit ``checkedExport

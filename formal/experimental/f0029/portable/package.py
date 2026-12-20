@@ -17,7 +17,8 @@ ALIASES = {
     "FamilyColumn": "FamilySetColumn",
     "FamilyChecks": "FamilyAbsent",
 }
-READER = ("PortableDigest", "PortableBase", "PortableInput", "PublishInput", "PortablePublish")
+READER = ("PortableDigest", "PortableBase", "PortableInput", "PublishInput", "PortablePublish",
+          "PortableAudit", "PublishAudit")
 IMPORT = re.compile(r"^(?:(?:public|private|meta|all) )*import +([\w.]+)\s*$", re.MULTILINE)
 
 
@@ -57,6 +58,7 @@ def package(out: Path) -> None:
         return depends
 
     visit("PortablePublish")
+    visit("PublishAudit")
     for name in READER:
         del dynamic[name]
     for phase, dependent in (("base", False), ("proof", True)):
