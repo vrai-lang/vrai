@@ -24,7 +24,7 @@ b0-stage install out:
         B0Safety B0Elaborate B0Marks B0BodyExpr B0BodyForms B0BodyWrites \
         B0BodyBlock B0BodyLoop B0BodyModel B0BodyPass B0TrField B0TrBool \
         B0TrWrites B0TrEntry B0TrActions B0Local B0Core \
-        B0Inspect B0SemRequests B0SemFrame; do
+        B0Inspect B0SemRequests B0SemFrame B0SemExpr B0SemWrites B0SemLoad B0Complete; do
         cp "$leaf.lean" "$out/"
         echo "$leaf" >> "$out/modules.list"
     done

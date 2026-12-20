@@ -45,7 +45,7 @@ when the unit consists of one nonempty Boolean record, its matching plain
 monomorphic implementation and one model. This rule concerns declaration
 shape. Other site tests still apply. [`declaration_pass`](../formal/experimental/f0029/B0Order.lean)
 covers all B0 declaration sites. The experimental `b0-contract` recipe in
-[b3.just](../formal/experimental/f0029/b3.just) now checks 53 modules.
+[b3.just](../formal/experimental/f0029/b3.just) now checks 61 modules.
 Its [controls](../formal/experimental/f0029/B0EvidenceControls.lean) check
 engine-linked binding on the original and reversed orders and rejection of
 a duplicate implementation and an invalid member.
@@ -74,20 +74,31 @@ acceptance, `SpecB0` and `Within language` suffice for `Tr.accept`, exact
 request identity and agreement of the translated model with the independent
 initial state, transition and ordered observations.
 
-The [experimental elaborator](../formal/experimental/f0029/B0Elaborate.lean)
-returns the first exclusion from the frozen catalog. Its positive guarantee
-remains conditional on two universal evaluations in `guarantee_of_evaluations`.
+### Language guarantee
 
-1. `CoreEvaluation` must establish the same outcomes for the produced core.
-   The initial outcome also discharges the remaining finite readiness check.
-2. `SourceEvaluation` must establish source loading, frame identity, steps
-   and observations in the independent source interpreter.
+[`language_guarantee`](../formal/experimental/f0029/B0Complete.lean) proves
+`LanguageGuarantee elaborate` with no remaining proof premises. For each
+ordinarily accepted graph and selection, every bounded B0 reading yields a
+successful answer with the evidence in [`Built`](../formal/experimental/f0029/B0Guarantee.lean).
+Every successful answer has such a reading. Outside eligibility the
+[elaborator](../formal/experimental/f0029/B0Elaborate.lean) returns the
+unique first exclusion from the frozen catalog.
 
-Given evaluation agreement, [the safety
-proof](../formal/experimental/f0029/B0Safety.lean) characterizes all three
-reachable sets by the same deterministic sequence and proves both verdict
-equivalences. Full finite binding and installed issuance through
-`Components.establish` and `Run.verified` remain open.
+The [core proof](../formal/experimental/f0029/B0Core.lean) shows that
+initialization produces exactly one encoded state without a fault, which
+discharges `Finite.ready`. It also proves simultaneous transitions and
+ordered observations on every encoded Boolean state. The [source frame
+proof](../formal/experimental/f0029/B0SemFrame.lean) checks every method
+and identifies each requested body by name and span. [Source evaluation](../formal/experimental/f0029/B0SemWrites.lean)
+uses one receiver for all assignments, then assembles the named record in
+declaration order. Both core readiness and [source agreement](../formal/experimental/f0029/B0Complete.lean)
+follow from the independent specification and bounds alone.
+
+The [safety proof](../formal/experimental/f0029/B0Safety.lean) characterizes
+all three reachable sets by the same deterministic sequence. Core `Safe`
+and translated `SafeC` are each equivalent to `SourceSem.Safe`. Finite packet
+binding and installed issuance through `Components.establish` and
+`Run.verified` remain open.
 
 ### Ordinary checker completeness
 
