@@ -96,7 +96,8 @@ experimental-semantics-domain runner out:
         successor_first finite_claim \
         source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
         two_procs_claim two_procs_reported refused_of_refusals lost_update_refusals \
-        interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation; do
+        interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation \
+        counters_safe swapped_violation confused_violation crossed_violation keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \

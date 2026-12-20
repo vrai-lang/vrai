@@ -15,7 +15,7 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemEngineControls` | Simultaneous failures, generated checks, duplicates and competing faults, each against the engine's report |
 | `SemCorrupt` | Executable corruption controls for a consumer's own receipt: `mutants` derives corrupted receipts (listed in its header) and `refusals` lists any still accepted. Imports `SemOutcome` and no fixture or control module. Built by `experimental-semantics-domain` |
 | `SemCorruptControls` | `refusals` is empty on the lost update, duplicate-invariant and generated-check receipts (39, 36 and 32 mutants); a second interleaving is not detected |
-| `SemEffectControls` | Effects pilot: the effect fragment on `fixtures/write_read.spock`, agreeing with Rust on each handler |
+| `SemEffectControls` | Effects pilot: the effect fragment on `fixtures/write_read.spock` and the counter fixtures, agreeing with Rust, with init-swap, wrong-path, crossed-key and keyed-isolation controls |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
 | `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
 | `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Imports no fixture or control module. Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
