@@ -42,8 +42,9 @@ exit and reports `uncertified: unsupported` without evidence. The legacy
 strict parent independently derives both fields from its lowering and the
 packet. It reports unsupported requests and exits 15 without running a
 checker. The [standalone Lean checker](../../formal/experimental/certified/CertifiedRun/Driver.lean)
-also traverses the decoded actions, irrespective of an annotation in the
-packet. Both Rust and Lean reject a bind in any branch.
+and the B0 packet path use the same
+[structural test](../../formal/experimental/certified/CertifiedRun/Order.lean)
+on the decoded actions, irrespective of an annotation in the packet. Both Rust and Lean reject a bind in any branch.
 
 The B3 verifier reads the same eligibility decision from Lean on its
 private packet, checks that the bytes did not change and requires eligibility

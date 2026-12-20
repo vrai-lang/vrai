@@ -1,6 +1,6 @@
 import B0V1Packet
 import B0V1Plain
-import RustSearchQuote
+import RustSearchQuotation
 
 /-! Diagnostic on a private capture. This creates no receipt file and
     supplies no model, schedule or translation witness. -/

@@ -1,5 +1,5 @@
 import B0V1Source
-import RustSearch
+import RustSearchValidation
 
 /-! Packet obligations for the proposed source reading. Reuse the typed
     packet and the existing IR, lowering, core and row validators. The model

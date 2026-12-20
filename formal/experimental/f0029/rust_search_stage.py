@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "320c97792ed4aabe299fa1835e4d80e0e1be06484c2108e97c629574a1c66b8b"
+PIN = "3a78dca0947a302abbb11c6f762cd87006bf01ee08ef4f5f7de25c188a6dc0c8"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -88,7 +88,7 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
     """Stage the fixed-size transaction proof, excluding the retained-packet test leaf."""
     anchor = runpy.run_path(str(FORMAL.parent / "ci/experimental/f0029/anchor.py"))
     paths, graph = anchor["proof_plan"](out, core.keys() | shared.keys(), audit, parser)
-    require(core.keys() <= graph.keys() and len(graph) == 359, "unexpected family closure")
+    require(core.keys() <= graph.keys() and len(graph) == 364, "unexpected family closure")
     front = out / "front/family"
     front.mkdir()
     parents = {k: v for k, v in shared.items() if k in graph}
@@ -176,7 +176,7 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     parser = runpy.run_path(str(generic / "firewall.py"))
     parser["COMMANDS"].add("run_cmd")
     modules = (here / "rust-search.modules").read_text().split()
-    require(len(set(modules)) == len(modules) == 239, "unexpected module inventory")
+    require(len(set(modules)) == len(modules) == 244, "unexpected module inventory")
     edges = {}
     for name in modules:
         src = audit["source"](name, generic)

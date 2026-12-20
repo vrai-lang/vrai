@@ -95,7 +95,7 @@ source scope, checker digest, invocation nonce and receipt together.
    Between `5ae57aa9a` and `76dbf07fb`, only `front/family/ParametricInput.lean`
    changed in the 390 staged inputs. The fixed-size proof checks the
    packet's own graph and model at three managers.
-   The installer compiles 381 shared modules, including the
+   The installer compiles 386 shared modules, including the
    [closure proof rules](f0029-tcommit-scaling.md), sequentially into an
    empty directory from the integrated checkout and checks those sources again.
    The manifest binds the source digest, fresh object bytes, local proof
