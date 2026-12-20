@@ -1,3 +1,5 @@
+pin := "4aed37b034d184d691723fc284d95d122cd454aa"
+
 default:
     @just --list
 
@@ -9,7 +11,7 @@ experimental-source-stage out:
     [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
     mkdir -m 700 "$out"
     mkdir "$out/Surface"
-    rev=4aed37b034d184d691723fc284d95d122cd454aa
+    rev={{pin}}
     cp ../../Surface/Surface/{Syntax,Json}.lean "$out/Surface/"
     git show "$rev:formal/experimental/scope/ScopeIdentity.lean" > "$out/ScopeIdentity.lean"
     core=(SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict)
@@ -39,3 +41,45 @@ experimental-source-chunks runner out:
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$leaf.olean" "$leaf.lean"
     done
+
+# Survey pinned inputs, then enlarge only the positive pilot's Node domain.
+experimental-scale-stage exporter out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exporter={{quote(exporter)}}
+    out={{quote(out)}}
+    [[ "$exporter" = /* && -x "$exporter" ]]
+    just experimental-source-stage "$out"
+    cp Scale{Survey,Cover,Whole,Split}.lean "$out/"
+    mkdir "$out/catalog"
+    git -C ../../.. archive {{pin}} spock/specs spock/examples spock/bench/{effects,lang,contracts,traits} \
+        formal/experimental/{scope,semantics,f0029}/fixtures | tar -xf - -C "$out/catalog"
+    cd "$out"
+    (
+        cd catalog/spock
+        find specs examples -name '*.spock' -print0 | xargs -0 "$exporter"
+        cd ..
+        find formal/experimental spock/bench -name '*.spock' -print0 | xargs -0 "$exporter"
+    ) > catalog.ndjson
+    sed '1,/type Node = {a, b};/s/type Node = {a, b};/type Node = {a, b, c};/' \
+        catalog/formal/experimental/semantics/fixtures/counters_pilot.spock > counters3.spock
+    "$exporter" counters3.spock > scaled.json
+    shasum -a 256 "$exporter" counters3.spock scaled.json
+
+experimental-source-scale runner exporter out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    just experimental-scale-stage {{quote(exporter)}} "$out"
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cd "$out"
+    for leaf in Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem \
+        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote \
+        ScaleSurvey ScaleCover ScaleSplit ScaleWhole; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$leaf.olean" "$leaf.lean"
+    done
+    awk -F '\t' '$3 ~ /coverage true$/ {print $3, $1, $2}' survey.tsv | sort -nr
