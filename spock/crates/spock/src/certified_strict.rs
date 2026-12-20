@@ -16,6 +16,9 @@
 //! inconclusive, 150 anything else (missing, malformed, rejected or contradictory evidence,
 //! tool failure, timeout).
 
+#[cfg(feature = "experimental-rust-evidence")]
+pub(crate) mod search;
+
 use std::{
     collections::BTreeMap,
     ffi::OsString,
