@@ -211,6 +211,47 @@ and 241 with probes. In the #581 update only `SemCorrupt` changed
 among the 18 staged Lean files. Check that one separately under
 `--consumer` when updating the m8-driver staging pin.
 
+## Kernel evidence on the private captures
+
+The [component gate](../../formal/experimental/f0029/RustSearchKernel.lean)
+reads each packet once and quotes the packet, proposed model and result.
+`Inputs` checks the observation, scope binding in engine-linked mode,
+IR load, lowering against that model, F0029 production and initialization.
+`Components` requires slot and deadlock agreement. Both the diagnostic
+and the full consumer run the same `validateRows`. The resulting
+`RowEvidence` includes the following unconditional conclusions.
+
+| Packet | What the kernel proved |
+| --- | --- |
+| one_proc | The three raw states cover every reachable IR state. IR safety transfers to the quoted model by F0020. The F0029 tree certifies, and the same ordered rows establish independent source safety. |
+| two_procs | The five raw states replay in the executed IR. The converted trace has a clean named failure in the quoted model and a certified F0029 failure. Independent source replay and the modeled engine name the same diagnosis. The reported name is checked at occurrence 0 and physical slot 0. |
+
+For each packet the kernel also proved refusal after dropping row 1
+(zero based, adjusting the closure count) and after deleting the
+candidate's predicates. Both controls require the checker to return
+an error even if allowed to propose a different result.
+
+`Components.establish` proves exactly how to finish. Supply plain
+acceptance, recording, production acceptance, equality of its model
+to the quoted model, and inventory alignment for the admitted binding
+and produced core. The last two witnesses exist by `Inputs`. Only
+then does `attach` use `source_closure` or `source_reported` to add
+the full source domain claims. In particular the
+[plain checker issue](https://github.com/vrai-lang/vrai/issues/273)
+alone does not account for the recording and translation obligations.
+
+With fresh #581 and consumer outputs and cached production dependencies,
+29 sequential `lane_lean.py` invocations passed, 27.98 summed wall
+seconds and 1,643,216,896 bytes maximum sampled RSS. The two diagnostic
+proofs including controls took 2.24 and 2.54 seconds respectively.
+All 23 axiom reports listed only `propext`, `Classical.choice` and
+`Quot.sound`. The source and compiled import audits passed. The two
+additional full verification attempts failed in 0.64 and 0.66 seconds
+at `matchesResult` and the axiom gate rejected the incomplete proofs.
+There was no resource stop and no claim. The installed launcher still
+requires the original `Established` theorem. It cannot import this
+diagnostic entry point under the 239-module policy.
+
 ## Reproduction
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
@@ -231,7 +272,7 @@ The recipe includes staging, rebuilding #581 and the consumer, and
 checking the compiled import graph.
 The repository must have the pinned Git object locally.
 
-`experimental-rust-search-controls` includes the module build and takes
+`experimental-rust-search-components` includes the module build and takes
 a private B3 capture directory with `one_proc/rust-run.json` and
 `two_procs/rust-run.json`. The [probes](../../formal/experimental/f0029/RustSearchProbes.lean)
 expect a three-state closure and a five-state replay of
@@ -244,12 +285,13 @@ names slot zero and rejects slot one. Reject a step or predicate fault
 substituted for the false invariant. Require the original B2 receipt
 to pass with its actual binding, physical slot and source occurrence.
 Require exactly 39 mutants and an empty `Corrupt.refusals` list. Any
-survivor is reported by name.
-Run both concrete kernel checks and audit the axioms independently of
-these executable controls.
+survivor is reported by name. The component proofs and their kernel
+controls run after those probes. `experimental-rust-search-controls`
+with the same arguments in a fresh directory additionally requires
+both full verification targets. It stops on the first error. The two
+failure times above come from running those targets individually.
 
-Still required for issuance are the duplicate and generated-offset
-fixtures, B3 custody and substitution tests, a reviewed dependency and
-endpoint audit, and the success-only reply bound to the input bytes,
-nonce and model. No claims about either search or production equivalence
-follow from this draft.
+Still required for issuance are full production evidence, duplicate
+and generated-offset fixtures, installed B3 integration, a reviewed
+dependency and endpoint audit, and the success-only reply bound to
+the input bytes, nonce and model.

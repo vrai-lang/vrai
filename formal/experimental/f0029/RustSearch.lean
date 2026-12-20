@@ -124,8 +124,38 @@ inductive Evidence (p : Packet) (a : Links p) : Answer → Result → Prop
     SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
     Evidence p a (.invariant name xs) (.invariant name i slot xs.length)
 
-def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.binding = true) :
-    (answer : Answer) → Except String {r : Result // Evidence p a answer r}
+/-- Unconditional row facts. They establish safety or a replay in the
+    independent source semantics even before production acceptance. -/
+inductive RowEvidence (p : Packet) {M : Model} (a : Inputs p M) : Answer → Result → Prop
+  | closure {xs : List SpockIR.Val} {ss : List SourceSem.Val} {tree : VTree} :
+    xs ≠ [] → xs.Nodup → xs.length = p.distinct →
+    CertifiedRun.CoverOK a.ir xs → (∀ x, Lowering.IRReach a.ir x → x ∈ xs) →
+    Lowering.IRSafe a.ir → SafeC M →
+    SameRows p.program xs (coreRows p.program xs) ss →
+    tree.toList.Perm (coreRows p.program xs) →
+    Finite.Certified a.core (.closure tree) →
+    SourceSem.checkSafe p.graph p.id.model ss = true →
+    SourceSem.Safe p.graph p.id.model →
+    RowEvidence p a (.closure xs) (.closure xs.length)
+  | invariant {xs : List SpockIR.Val} {ss : List SourceSem.Val}
+      {i slot : Nat} {name owner member : String} {occ : _root_.Scope.OccId} :
+    name = owner ++ "::" ++ member →
+    p.requests[i]?.map Request.name = some name →
+    a.binding.invariants[i]? = some occ → occ.index = i →
+    a.binding.reads (.predicateFalse slot) = some (.invariant occ) →
+    Replay a.ir i xs → (¬ Lowering.IRSafe a.ir) →
+    SameRows p.program xs (coreRows p.program xs) ss →
+    NamedFailure M (traceOf p xs) slot →
+    Finite.Certified a.core (.failure (.invariant i slot owner member) (traceOf p xs)) →
+    SourceSem.namesSlot p.graph p.id.model (.predicateFalse slot) (.request i) = true →
+    sourceRows p.program xs = some ss →
+    SourceSem.checkReported p.graph p.id.model ss (.predicateFalse slot) = true →
+    SourceSem.Replay p.graph p.id.model ss (.predicateFalse slot) →
+    SourceSem.EngineNames p.graph p.id.model ss (.predicateFalse slot) →
+    RowEvidence p a (.invariant name xs) (.invariant name i slot xs.length)
+
+def validateRows (p : Packet) {M : Model} (a : Inputs p M) :
+    (answer : Answer) → Except String {r : Result // RowEvidence p a answer r}
   | .closure xs => do
     let ⟨shape⟩ ← requireFact "empty, repeated or miscounted cover"
       (xs ≠ [] ∧ xs.Nodup ∧ xs.length = p.distinct)
@@ -141,10 +171,9 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     have perm : tree.toList.Perm data := by
       rw [exactTree, ordered_eq]
       exact List.mergeSort_perm data _
-    have safe := source_closure (call := p.call) a.plainOK a.bound agree source
     return ⟨.closure xs.length,.closure shape.1 shape.2.1 shape.2.2 direct ir.1 ir.2
       (Lowering.checkLowering_sound a.lowered ir.2) (sameRows mapped) perm
-      (Finite.certify a.core (.closure tree) a.ready ok) source safe.1 safe.2⟩
+      (Finite.certify a.core (.closure tree) a.ready ok) source (SourceSem.closure_safe source)⟩
   | .invariant name xs => do
     let tr := traceOf p xs
     let some (.invariant i slot owner member) := tr.head?.bind (Finite.diagnose a.core)
@@ -157,7 +186,7 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     let ⟨raw⟩ ← requireFact "IR replay" (replayB a.ir i xs = true)
     let ⟨ss,mapped⟩ ← checkedSome "unsupported state representation" (sourceRows p.program xs)
     let ⟨named⟩ ← requireFact "translated replay"
-      (Witness.replayNamedInvC a.translation.model.M tr slot = true)
+      (Witness.replayNamedInvC M tr slot = true)
     let candidate := Finite.Candidate.failure (.invariant i slot owner member) tr
     let ⟨ok⟩ ← requireFact "F0029 replay" (Finite.accepts a.core candidate = true)
     let ⟨names⟩ ← requireFact "source slot mismatch"
@@ -165,13 +194,29 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     let ⟨source⟩ ← requireFact "source replay or engine diagnosis mismatch"
       (SourceSem.checkReported p.graph p.id.model ss (.predicateFalse slot) = true)
     have ir := replay_ok raw
-    have report := source_reported (call := p.call) (f := .predicateFalse slot)
-      (why := .invariant occ) a.plainOK a.bound agree read.2 source
-    return ⟨.invariant name i slot xs.length, by
-      obtain ⟨bad,engine,bindings,resolution⟩ := report
-      exact .invariant (owner := owner) (member := member) identity.1 identity.2 atIndex read.1
-        resolution ir.1 ir.2 (sameRows mapped) (Witness.replayNamedInvC_sound named)
-        (Finite.certify a.core candidate a.ready ok) names mapped source bad engine bindings⟩
+    have report := SourceSem.checkReported_sound source
+    return ⟨.invariant name i slot xs.length,
+      .invariant (owner := owner) (member := member) identity.1 identity.2 atIndex read.1
+        read.2 ir.1 ir.2 (sameRows mapped) (Witness.replayNamedInvC_sound named)
+        (Finite.certify a.core candidate a.ready ok) names mapped source report.1 report.2⟩
+
+theorem attach {p : Packet} (a : Links p) (agree : agrees p.graph p.id.model a.binding = true)
+    {answer : Answer} {r : Result} (h : RowEvidence p a.inputs answer r) : Evidence p a answer r := by
+  cases h with
+  | closure ne nd count direct reach ir safe rows perm core source _ =>
+    have claim := source_closure (call := p.call) a.plainOK a.bound agree source
+    exact .closure ne nd count direct reach ir safe rows perm core source claim.1 claim.2
+  | @invariant xs ss i slot name owner member occ id req atIndex idx read raw ir rows
+        named core names mapped source _ _ =>
+    obtain ⟨bad,engine,bindings,resolution⟩ := source_reported (call := p.call)
+      (f := .predicateFalse slot) (why := .invariant occ) a.plainOK a.bound agree read source
+    exact .invariant (owner := owner) (member := member) id req atIndex idx resolution
+      raw ir rows named core names mapped source bad engine bindings
+
+def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.binding = true)
+    (answer : Answer) : Except String {r : Result // Evidence p a answer r} := do
+  let ⟨r,h⟩ ← validateRows p a.inputs answer
+  return ⟨r,attach a agree h⟩
 
 def Established (p : Packet) (r : Result) : Prop := ∃ a : Links p, Evidence p a p.answer r
 

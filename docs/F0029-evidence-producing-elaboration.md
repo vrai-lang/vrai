@@ -110,9 +110,12 @@ gate checks the full source and compiled dependency graphs, including
 shared parents. Only the controls use `SemCorrupt`. The checkpoint-12
 consumer passed recheck at `c5cf35658`. Both private B3 captures from
 `46a882269` passed executable checks, including rejection of 39 B2
-receipt mutations with the expanded suite. Neither full concrete
-theorem reduces in the stock kernel. Production checker acceptance,
-translation and request alignment still need kernel evidence. Keep
+receipt mutations with the expanded suite. The stock kernel proved
+the [row facts](research/f0029-rust-consumer.md#kernel-evidence-on-the-private-captures)
+for both packets, including IR, F0020 against a quoted candidate,
+F0029 and independent source safety or replay. Neither full concrete
+theorem reduces. Production checker acceptance, translation to that
+candidate and request alignment still need kernel evidence. Keep
 issuance closed until both theorems, custody and installed acceptance
 pass independent review.
 

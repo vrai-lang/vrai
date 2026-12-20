@@ -14,6 +14,7 @@ FORMAL = HERE.parents[1]
 PROBES = "RustSearchProbes"
 CONTROL_ONLY = {PROBES, "SemCorrupt"}
 ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES},
+         "RustSearchKernel": {"RustSearchQuote"},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}
 LIBRARY = {"Init", "Lean", "Std"}
 

@@ -109,6 +109,23 @@ structure Links (p : Packet) where
   engine : binding.mode = .engineLinked
   inventory : align p recorded translation binding core = .ok ()
 
+/-- Everything needed to check the rows against a candidate model M.
+    Its provenance is a separate obligation, never inferred from lowering. -/
+structure Inputs (p : Packet) (M : Model) where
+  observation : Observed p
+  ir : SpockIR.Ctx
+  loaded : SpockIR.Ctx.load p.program = .ok ir
+  lowered : Lowering.checkLowering ir M = true
+  core : Machine.Checked p.graph p.id.model
+  produced : Machine.produce p.graph p.id.model = some core
+  ready : Finite.ready core = true
+  binding : _root_.Scope.Binding
+  bound : _root_.Scope.Bound limits p.graph p.call binding
+  engine : binding.mode = .engineLinked
+
+def Links.inputs {p : Packet} (a : Links p) : Inputs p a.translation.model.M :=
+  ⟨a.observation,a.ir,a.loaded,a.lowered,a.core,a.produced,a.ready,a.binding,a.bound,a.engine⟩
+
 theorem Links.translated {p : Packet} (a : Links p) :
     Tr.trFull a.recorded = .ok a.translation ∧
     a.translation.model.M.Typed a.translation.model.S := by
@@ -137,18 +154,30 @@ def checkedUnit (r : Except String Unit) : Except String (PLift (r = .ok ())) :=
 def requireFact (why : String) (P : Prop) [Decidable P] : Except String (PLift P) :=
   if h : P then .ok ⟨h⟩ else .error why
 
+def admitEngine (p : Packet) : Except String
+    {b : _root_.Scope.Binding // _root_.Scope.Bound limits p.graph p.call b ∧ b.mode = .engineLinked} := do
+  let ⟨b,hb⟩ ← checkedSome "scope admission" (_root_.Scope.admitted limits p.graph p.call)
+  let ⟨he⟩ ← requireFact "proof-only invocation" (b.mode = .engineLinked)
+  return ⟨b,hb,he⟩
+
+def loadInputs (p : Packet) (M : Model) (ho : Observed p) (b : _root_.Scope.Binding)
+    (hb : _root_.Scope.Bound limits p.graph p.call b ∧ b.mode = .engineLinked) :
+    Except String (Inputs p M) := do
+  let ⟨ir,hi⟩ ← checkedOk "IR load" (SpockIR.Ctx.load p.program)
+  let ⟨hl⟩ ← requireFact "F0020 lowering mismatch" (Lowering.checkLowering ir M = true)
+  let ⟨c,hc⟩ ← checkedSome "F0029 typing" (Machine.produce p.graph p.id.model)
+  let ⟨hr⟩ ← requireFact "F0029 initialization" (Finite.ready c = true)
+  return ⟨ho,ir,hi,hl,c,hc,hr,b,hb.1,hb.2⟩
+
 def prepare (p : Packet) : Except String (Links p) := do
   let ⟨ho⟩ ← requireFact "wrong observed invocation or result" (Observed p)
   let ⟨plain,hp⟩ ← checkedOk "plain check" (_root_.Surface.Check.checkModel p.graph p.id.model false)
-  let ⟨b,hb⟩ ← checkedSome "scope admission" (_root_.Scope.admitted limits p.graph p.call)
-  let ⟨he⟩ ← requireFact "proof-only invocation" (b.mode = .engineLinked)
+  let ⟨b,hb⟩ ← admitEngine p
   let ⟨st,hst⟩ ← checkedOk "recording" (Front.run p.graph p.id.model)
   let ⟨t,ht⟩ ← checkedOk "production translation" (Tr.accept p.graph p.id.model)
-  let ⟨ir,hi⟩ ← checkedOk "IR load" (SpockIR.Ctx.load p.program)
-  let ⟨hl⟩ ← requireFact "F0020 lowering mismatch" (Lowering.checkLowering ir t.model.M = true)
-  let ⟨c,hc⟩ ← checkedSome "F0029 typing" (Machine.produce p.graph p.id.model)
-  let ⟨hr⟩ ← requireFact "F0029 initialization" (Finite.ready c = true)
-  let ⟨ha⟩ ← checkedUnit (align p st t b c)
-  return ⟨ho,plain,hp,st,hst,t,ht,ir,hi,hl,c,hc,hr,b,hb,he,ha⟩
+  let v ← loadInputs p t.model.M ho b hb
+  let ⟨ha⟩ ← checkedUnit (align p st t v.binding v.core)
+  return ⟨ho,plain,hp,st,hst,t,ht,v.ir,v.loaded,v.lowered,v.core,v.produced,v.ready,
+    v.binding,v.bound,v.engine,ha⟩
 
 end F0029.RustSearch

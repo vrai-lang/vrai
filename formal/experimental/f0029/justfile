@@ -2087,8 +2087,8 @@ experimental-rust-search-modules runner shared out:
         -DwarningAsError=true -o RustSearchImportAudit.olean RustSearchImportAudit.lean)
     python3 -IB rust_imports.py "$out/generic" "$out/rust-imports.json"
 
-# Two prevalidated private B3 captures. No search, issuance or CLI dispatch.
-experimental-rust-search-controls runner shared captures out:
+# Diagnostic component proofs only. No search, issuance or CLI dispatch.
+experimental-rust-search-components runner shared captures out:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -2113,5 +2113,21 @@ experimental-rust-search-controls runner shared captures out:
     done
     run_module RustSearchControls "$out"
     for model in one_proc two_procs; do
-        run_module RustSearchVerify "$out/$model"
+        run_module RustSearchKernel "$out/$model"
+    done
+
+# Full acceptance still requires both Established theorems.
+experimental-rust-search-controls runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-components "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearchVerify.lean "$out/$model/"
+        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o RustSearchVerify.olean RustSearchVerify.lean)
     done
