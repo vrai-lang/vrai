@@ -248,8 +248,12 @@ and fault flag on every input at every positive size. The
 two-worker export. The [tcommit proof](research/f0029-family-tcommit.md)
 uses the same production assembly for every positive manager count,
 including the unchanged three-manager export. It retains the single
-`consistent` request and disabled deadlock checking. The installed receipt
-remains experimental. The checker remains authoritative. Complete production
+`consistent` request and disabled deadlock checking. The
+[bounded publish proof](research/f0029-family-generated.md) covers a generated
+`0..=1` test at slot 0 and the first requested invariant at slot 1. Changing
+only the initial stamp to 2 gives production `ElabUnsafe` while `recorded`
+remains true at the failing state. The installed receipt remains experimental.
+The checker remains authoritative. Complete production
 agreement for prepared, SI-05, F0028, the production differential and
 human review remain open.
 
