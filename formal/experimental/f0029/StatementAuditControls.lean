@@ -280,12 +280,27 @@ run_cmd liftTermElabM do
   addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.Absurd._sunfold []
     (.forallE `n nat (.sort 0) .default) value .abbrev .safe [`F0029.StatementAudit.Controls.Absurd._sunfold]
 
-/-- A family of propositions whose smart-unfolding auxiliary returns data:
-Meta reads a premise of type `p : Sorted 0` as data, the kernel as a
-proposition. -/
+/-- A family of propositions whose smart-unfolding auxiliary, added after
+the theorem below, returns data: Meta reads a premise `h : falsehood` as
+data, the kernel as a proposition, and a false one. No binder has type
+`Sorted 0`, so no structure reduction sees the auxiliary. -/
 def Sorted (_ : Nat) : Type := Prop
 
-theorem fromSorted (p : Sorted 0) (h : p) : p := h
+def falsehood : Sorted 0 := False
+
+theorem fromSorted (h : falsehood) : innerBound = 6 := False.elim h
+
+/-- A closed decidable premise whose smart-unfolding auxiliary, added after
+the theorem below, makes Meta decide it `true`; the kernel decides `false`. -/
+def flag (_ : Nat) : Bool := false
+
+theorem fromFlag (h : flag 0 = true) : innerBound = 6 := absurd h (by decide)
+
+run_cmd liftTermElabM do
+  let nat := mkConst ``Nat
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.flag._sunfold []
+    (.forallE `n nat (mkConst ``Bool) .default) (.lam `n nat (mkConst ``Bool.true) .default) .abbrev .safe
+    [`F0029.StatementAudit.Controls.flag._sunfold]
 
 run_cmd liftTermElabM do
   let nat := mkConst ``Nat
@@ -656,8 +671,12 @@ run_cmd liftTermElabM do
   unless (← findings ``fromAbsurd).any (fun f => f.kind.tag == "vacuous" && f.key == "#0") do
     throwError "control smart-unfolded vacuous premise was accepted"
 
--- A premise Meta takes for data is refused, not walked past. The kernel
--- check of its structure's reduction refuses it too; either check alone does.
+-- A closed premise the kernel decides `false` is vacuous though Meta decides it.
+run_cmd liftTermElabM do
+  unless (← findings ``fromFlag).any (fun f => f.kind.tag == "vacuous" && f.key == "#0") do
+    throwError "control smart-unfolded decided premise was accepted"
+
+-- A premise Meta takes for data is refused, not walked past.
 run_cmd liftTermElabM do
   let refused ← try
       let _ ← findings ``fromSorted
