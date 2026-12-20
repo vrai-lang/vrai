@@ -5,3 +5,4 @@ import SpecializationDiscoveryGate
 #eval Independence.Discovery.rollbackControls
 #eval Independence.Discovery.queueControls
 #eval Independence.Discovery.successControls
+#eval Independence.Discovery.fallbackControls

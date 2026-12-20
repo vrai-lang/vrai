@@ -20,8 +20,14 @@ have separate gates.
 
 ## Production outcomes
 
-`assess` runs production before consulting the [syntactic inventory](SpecializationDiscoveryInventory.lean).
-The experimental evidence provider may consume only an **accepted** inventory.
+`assess` meters the production checker before consulting the
+[syntactic inventory](SpecializationDiscoveryInventory.lean).
+[Metered execution](SpecializationDiscoverySource.lean) starts from the
+entry returned by production's `Pure.read`, which can remove pure traits.
+Discovery still requires the original entry to be unchanged. The theorem
+`read_metered` proves both readers select the same source whenever the
+discovery reader succeeds. Only an **accepted** inventory may supply
+evidence to the experimental provider.
 The theorem `assess_sound` covers all three outcomes.
 
 * **Accepted** includes the measured execution. The production state is
@@ -55,7 +61,10 @@ The theorem `assess_sound` covers all three outcomes.
   erases to the actual checker loop-limit error.
 
 Outside the three outcomes, `Except.error` reports a missing scope or a
-failed correspondence check. A mismatch in the predicted work after a
+failed correspondence check. If `meteredSource` cannot establish a checker
+start state, `unmetered_gap` gives `.outside .source` for every budget below
+`checkDepth`. Only at or above that limit can the unrestricted checker
+supply a fallback diagnostic. A mismatch in predicted work after a
 completed run is an audit failure. It cannot produce a program rejection,
 a budget result or evidence.
 
@@ -143,3 +152,9 @@ can still queue two jobs. A queued error earlier in the file wins over a
 caller error collected first. The checks compare diagnostic file, span
 and text and exercise budgets one poll short. Repeated requests share
 one job, and two unused generic declarations leave both drains empty.
+
+The pure-trait regression appends an unused trait to the queued-error
+fixture. One poll runs the method, leaving no poll to observe the empty
+queue. Two polls recover the production diagnostic at its original span.
+The valid variant returns a source gap after two polls. A missing model
+also exercises the fallback boundary at `checkDepth - 1` and `checkDepth`.

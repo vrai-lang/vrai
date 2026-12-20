@@ -75,13 +75,13 @@ theorem execute_stable {s n m r} (le : n ≤ m) (h : execute n s = r)
       | none => simp [*] at done
       | some d => rw [meter_stable rfl v le]
 
-theorem executed {g name src n r} (input : read g name = some src)
+theorem executed {g name src n r} (input : meteredSource g name = some src)
     (h : execute (min n checkDepth) src.start = r)
     (done : r ≠ .error .first ∧ r ≠ .error .second) :
     checkModelInfo g name true false = (do
       let (info,st) ← erase r
       return (info,{st with effects := []})) := by
-  rw [reader input,Source.finish,← execute_eq,execute_stable (Nat.min_le_right ..) h done]
+  rw [metered_reader input,Source.finish,← execute_eq,execute_stable (Nat.min_le_right ..) h done]
 
 theorem both_drains {s n r} (h : execute n s = .ok r) :
     before.run s = .ok (r.callerErrors,r.callersDone) ∧
@@ -98,12 +98,12 @@ theorem both_drains {s n r} (h : execute n s = .ok r) :
 
 def Execution.recording (r : Execution) : St := {r.final with effects := []}
 
-theorem execution_ok {g name src n r} (input : read g name = some src)
+theorem execution_ok {g name src n r} (input : meteredSource g name = some src)
     (h : execute (min n checkDepth) src.start = .ok r) :
     checkModelInfo g name true false = .ok (r.info,r.recording) :=
   executed input h (by simp)
 
-theorem execution_rejected {g name src n d} (input : read g name = some src)
+theorem execution_rejected {g name src n d} (input : meteredSource g name = some src)
     (h : execute (min n checkDepth) src.start = .error (.diagnostic d)) :
     checkModelInfo g name true false = .error d :=
   executed input h (by simp)

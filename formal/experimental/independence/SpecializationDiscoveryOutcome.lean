@@ -46,17 +46,24 @@ def reconcile (g : Graph) (name : String) (n : Nat) (r : Execution) : Except Gap
     else .ok (.accepted i r)
 
 def assess (g : Graph) (name : String) (budget := checkDepth) : Except Gap Outcome :=
-  match read g name with
+  match meteredSource g name with
   | none =>
-    match checkModelInfo g name true false with
-    | .error d => .ok (diagnostic d)
-    | .ok _ => .error (.outside .source)
+    if budget < checkDepth then .error (.outside .source)
+    else
+      match checkModelInfo g name true false with
+      | .error d => .ok (diagnostic d)
+      | .ok _ => .error (.outside .source)
   | some src =>
     match execute (min budget checkDepth) src.start with
     | .error .first => .ok (.exhausted .first)
     | .error .second => .ok (.exhausted .second)
     | .error (.diagnostic d) => .ok (diagnostic d)
     | .ok r => reconcile g name budget r
+
+/-- Never consult the unmetered fallback when the requested limit is smaller. -/
+theorem unmetered_gap {g name n} (outside : meteredSource g name = none) (small : n < checkDepth) :
+    assess g name n = .error (.outside .source) := by
+  simp [assess,outside,small]
 
 structure Agreement (g : Graph) (name : String) (n : Nat) (i : Inventory) (r : Execution) : Prop where
   extraction : Extracted g name n i
@@ -70,9 +77,9 @@ def Sound (g : Graph) (name : String) (n : Nat) : Outcome → Prop
   | .accepted i r => Agreement g name n i r
   | .rejected d => checkModelInfo g name true false = .error d ∧ depthError d = false
   | .exhausted (.checker d) => checkModelInfo g name true false = .error d ∧ depthError d = true
-  | .exhausted .first => ∃ src, read g name = some src ∧
+  | .exhausted .first => ∃ src, meteredSource g name = some src ∧
       execute (min n checkDepth) src.start = .error .first
-  | .exhausted .second => ∃ src, read g name = some src ∧
+  | .exhausted .second => ∃ src, meteredSource g name = some src ∧
       execute (min n checkDepth) src.start = .error .second
   | .exhausted .traversal => discover g name n = .error .depth ∧
       ∃ result, checkModelInfo g name true false = .ok result
@@ -81,7 +88,7 @@ theorem diagnostic_sound {g name d} (h : checkModelInfo g name true false = .err
     Sound g name n (diagnostic d) := by
   cases e : depthError d <;> simp [diagnostic,e,Sound,h]
 
-theorem reconcile_sound {g name n src r o} (input : read g name = some src)
+theorem reconcile_sound {g name n src r o} (input : meteredSource g name = some src)
     (run : execute (min n checkDepth) src.start = .ok r)
     (ok : reconcile g name n r = .ok o) : Sound g name n o := by
   have checked := execution_ok input run
@@ -95,7 +102,7 @@ theorem reconcile_sound {g name n src r o} (input : read g name = some src)
   rename_i refs queues reads
   simp at refs queues reads
   have x := extracted inventory
-  rw [x.source] at input
+  rw [read_metered x.source] at input
   cases Option.some.inj input
   exact ⟨x,run,checked,references_sound refs,queues_sound queues,jobs_sound (List.all_eq_true.mpr reads)⟩
 
@@ -103,6 +110,7 @@ theorem assess_sound {g name n o} (ok : assess g name n = .ok o) : Sound g name 
   unfold assess at ok
   split at ok
   · split at ok <;> try contradiction
+    split at ok <;> try contradiction
     cases ok
     exact diagnostic_sound (by assumption) _
   rename_i _ src input
@@ -122,7 +130,7 @@ theorem rejection {g name n d} (ok : assess g name n = .ok (.rejected d)) :
   exact ⟨h.1,by rw [Pipeline.Surface.Front.run,checkModel,h.1]; rfl⟩
 
 theorem exhausted_first {g name n} (ok : assess g name n = .ok (.exhausted .first)) :
-    ∃ src errors s, read g name = some src ∧ before.run src.start = .ok (errors,s) ∧
+    ∃ src errors s, meteredSource g name = some src ∧ before.run src.start = .ok (errors,s) ∧
       meter (min n checkDepth) [] ([],false) s = none := by
   obtain ⟨src,input,run⟩ := assess_sound ok
   unfold execute at run
@@ -132,7 +140,7 @@ theorem exhausted_first {g name n} (ok : assess g name n = .ok (.exhausted .firs
   iterate 3 (split at run <;> try solve | cases run)
 
 theorem exhausted_second {g name n} (ok : assess g name n = .ok (.exhausted .second)) :
-    ∃ src errors s d info t, read g name = some src ∧ before.run src.start = .ok (errors,s) ∧
+    ∃ src errors s d info t, meteredSource g name = some src ∧ before.run src.start = .ok (errors,s) ∧
       meter (min n checkDepth) [] ([],false) s = some (.ok d) ∧
       (between (errors ++ d.errors)).run d.state = .ok (info,t) ∧
       meter (min n checkDepth) [] ([],false) t = none := by
@@ -146,7 +154,7 @@ theorem exhausted_limit {g name which}
     (ok : assess g name checkDepth = .ok (.exhausted which))
     (queue : which = .first ∨ which = .second) : checkModelInfo g name true false = .error limit := by
   rcases queue with rfl|rfl <;> obtain ⟨src,input,run⟩ := assess_sound ok <;>
-    rw [Nat.min_self] at run <;> rw [reader input,Source.finish,← execute_eq,run] <;> rfl
+    rw [Nat.min_self] at run <;> rw [metered_reader input,Source.finish,← execute_eq,run] <;> rfl
 
 theorem Agreement.front {g name n i r} (h : Agreement g name n i r) :
     Pipeline.Surface.Front.run g name = .ok r.recording := by
@@ -191,10 +199,10 @@ theorem rejection_iff {g name d} :
   · exact fun h => assess_sound h
   rintro ⟨h,ordinary⟩
   unfold assess
-  cases input : read g name with
+  cases input : meteredSource g name with
   | none => simp [h,diagnostic,ordinary]
   | some src =>
-    rw [reader input,Source.finish,← execute_eq] at h
+    rw [metered_reader input,Source.finish,← execute_eq] at h
     rw [Nat.min_self]
     cases run : execute checkDepth src.start with
     | ok => rw [run] at h; cases h

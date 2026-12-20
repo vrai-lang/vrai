@@ -22,7 +22,7 @@ namespace Independence.Discovery
 
 open Lean Elab Command in
 run_cmd do
-  for decl in [``read_origin, ``reader,
+  for decl in [``read_origin, ``read_metered, ``metered_reader, ``reader, ``unmetered_gap,
                ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin,
                ``select_origin, ``occurrence_origin, ``selected_method,
                ``call_first, ``visit_nonempty, ``unit_origin,
@@ -42,6 +42,9 @@ run_cmd do
       throwError "unexpected axioms for {decl}: {axioms}"
 
 #print axioms read_origin
+#print axioms read_metered
+#print axioms metered_reader
+#print axioms unmetered_gap
 #print axioms reader
 #print axioms split_run
 #print axioms resolved_ground

@@ -175,10 +175,13 @@ pending dump out:
     bad_method = "expected `Int`, found `Bool`"
     repeated = common.replace("Box::<Nat>", "Box::<Int>")
     queued = repeated.replace("-> A { x }", "-> A { true }")
+    spare = "trait Spare { fn spare(self) -> Bool; }\n"
     cases = [
         ("before", common.replace("let a =", "let wrong: Bool = 5; let a ="), bad_caller),
         ("between", common.replace("let b =", "let wrong: Bool = 5; let b ="), bad_caller),
         ("queued", queued, bad_method),
+        ("queued_trait", queued + spare, bad_method),
+        ("valid_trait", repeated + spare, None),
         ("precedence", queued + "fn later() -> Bool { 6 }\n", bad_method),
         ("repeated", repeated, None),
         ("unused", common.replace("Box::<Int>::keep(7)", "7").replace("Box::<Nat>::keep(3)", "3"), None),

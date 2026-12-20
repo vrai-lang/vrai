@@ -82,6 +82,31 @@ def queueControls : IO Unit := do
     rejectAt g 2 "true" methodMessage
     IO.println s!"{label}: queued error wins at two polls, exhaustion at one"
 
+/-- A pure trait is removed by production. Its presence still excludes
+the original graph from discovery, including on successful runs. -/
+def fallbackControls : IO Unit := do
+  let g ← fixture "queued_trait"
+  unless (read g "m").isNone do throw (IO.userError "trait entered the source inventory")
+  let .ok (.rejected full) := assess g "m" | throw (IO.userError "missing default diagnostic")
+  atToken g full "true" methodMessage
+  match assess g "m" 1 with
+  | .ok (.exhausted .first) => pure ()
+  | .ok (.rejected d) => throw (IO.userError s!"premature diagnostic at one poll: {d.msg}")
+  | _ => throw (IO.userError "trait fallback missed first-drain exhaustion at one poll")
+  rejectAt g 2 "true" methodMessage
+  let valid ← fixture "valid_trait"
+  short valid 1
+  let .error (.outside .source) := assess valid "m" 2
+    | throw (IO.userError "desugared input supplied discovery evidence")
+  IO.println "pure trait: exhaustion at one poll, exact queued diagnostic or source gap at two"
+  -- No checker state can be initialized for a missing model.
+  let .error (.outside .source) := assess valid "missing" (checkDepth - 1)
+    | throw (IO.userError "unmetered fallback ignored a sub-production budget")
+  let .ok (.rejected d) := assess valid "missing"
+    | throw (IO.userError "lost missing-model diagnostic at the default budget")
+  unless d.msg == "no model named missing" do throw (IO.userError d.msg)
+  IO.println "missing model: scope gap below checkDepth, production diagnostic at checkDepth"
+
 def successControls : IO Unit := do
   let g ← fixture "repeated"
   let .ok (.accepted i r) := assess g "m" 2 | throw (IO.userError "repeated calls failed")
