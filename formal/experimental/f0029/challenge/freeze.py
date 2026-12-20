@@ -58,7 +58,7 @@ def inventory(installation: Path) -> dict:
     sheet = ROOT / "docs/research/f0029-whole-family-author.md"
     require(sha(sheet) == SHEET, "changed author instructions")
     harness = [sheet, HERE / "justfile", HERE / "freeze.py", HERE / "trial.py", HERE / "test_protocol.py",
-               HERE / "development.py", HERE.parent / "justfile",
+               HERE / "development.py", HERE / "timing_regression.py", HERE.parent / "justfile",
                ROOT / "formal/TypedTLA/lean-toolchain", ROOT / "spock/Cargo.lock"]
     harness.extend(HERE.parent / name for name in (
         "blind.py", "blind_evidence.py", "cohort.py", "cohort_induction.py",

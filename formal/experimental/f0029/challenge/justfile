@@ -18,6 +18,10 @@ phase-test delivery: preflight
 preparation: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m unittest challenge.test_protocol
 
+# Exercise the actual reader on a retained public CLI report, without recertifying.
+timing-test host: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.timing_regression {{quote(host)}}
+
 request-test case: preflight
     #!/usr/bin/env bash
     set -euo pipefail
@@ -74,6 +78,7 @@ continue-development host: preflight
     set -euo pipefail
     host={{quote(host)}}
     [[ "$host" = /private/tmp/whole576-host.* && "$host/driver/proof-only/python" -ef "{{python_bin}}/python3" ]]
+    just timing-test "$host"
     out=$(mktemp -d /private/tmp/whole576-continue.XXXXXXXX)
     echo "Host continuation $out"
     cd ..
@@ -97,6 +102,7 @@ development delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2": preflig
     just experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" \
         "$out/tools/spock" "$out/driver" 2>&1 | tee "$out/install.log"
     just --justfile challenge/justfile installed "$out/driver" "$out/results" 2>&1 | tee "$out/results.log"
+    just --justfile challenge/justfile timing-test "$out"
     [[ -z "$(git status --porcelain)" ]]
 
 # Development fixtures only. The installed selector owns the blind trial.
