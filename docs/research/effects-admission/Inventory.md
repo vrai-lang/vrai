@@ -210,12 +210,45 @@ does not model opt-in Rust builds with `experimental-ghost-carriers` or
 | Methods | [Generic second method](../../../formal/experimental/semantics/fixtures/var7_feat_method.spock), [method and impl both generic](../../../formal/experimental/semantics/fixtures/var7_feat_both.spock) | [Ordinary second method](../../../formal/experimental/semantics/fixtures/var7_feat_method_ok.spock), [only the impl generic](../../../formal/experimental/semantics/fixtures/var7_feat_generic_impl.spock) |
 
 All 13 loaded on `ecaa8e391`. Now `default_feature_admission` checks
-the eight refusals and five positive controls. The table covers 409
+the eight refusals and five positive controls. At `29c384707` the table covered 409
 selections across 332 files, including 286 effect selections. All 396
 earlier decisions are unchanged. In the original 466 runs only `ghost`
 and `duplicate_generic` move from READY to REFUSE. Both checks already
 refused `shadow_generic`, and Lean now reports the same feature restriction
 as Rust. That leaves 19 READY, 71 GAP, 319 REFUSE, 55 PASS and two PARSE.
+
+### Declaration names (row 140)
+
+The F0014 frame checks each name within its scope, even in an unused
+declaration. `declaration_names_unique` proves that a successful scan
+leaves each list in `declarationScopes` free of duplicates. It uses the
+same first-repeat check as `callable_keys_unique`. Effect signature
+labels do not bind locals. Implementation parameters do.
+
+| Scope | Refused by both | Accepted by both |
+|---|---|---|
+| Structs and types in one file | [Two handlers of the same name](../../../formal/experimental/semantics/fixtures/var7_names_struct_extra.spock), [two aliases](../../../formal/experimental/semantics/fixtures/var7_names_alias.spock), a struct [before](../../../formal/experimental/semantics/fixtures/var7_names_cross.spock) or [after an alias](../../../formal/experimental/semantics/fixtures/var7_names_reverse.spock), [a generic struct declared second](../../../formal/experimental/semantics/fixtures/var7_names_generic_last.spock), [repeated type parameter](../../../formal/experimental/semantics/fixtures/var7_names_generic_param.spock) | [Distinct structs with the same field name](../../../formal/experimental/semantics/fixtures/var7_names_other.spock) |
+| Fields and constructors | [Repeated stored field](../../../formal/experimental/semantics/fixtures/var7_names_field_dupe.spock), [first repeat in x, y, y, x](../../../formal/experimental/semantics/fixtures/var7_names_repeat.spock), [stored and derived collision](../../../formal/experimental/semantics/fixtures/var7_names_derived.spock), [repeated constructor](../../../formal/experimental/semantics/fixtures/var7_names_constructor.spock), [repeated field inside one payload](../../../formal/experimental/semantics/fixtures/var7_names_payload.spock) | [Two constructors using the same field name](../../../formal/experimental/semantics/fixtures/var7_names_payload_ok.spock) |
+| Top-level constants and selected model bindings | [Two declarations](../../../formal/experimental/semantics/fixtures/var7_names_const_dupe.spock), [two bindings](../../../formal/experimental/semantics/fixtures/var7_names_binding.spock) | [One declaration and one binding](../../../formal/experimental/semantics/fixtures/var7_names_constant.spock) |
+| Parameters of a single callable | [Handler operation](../../../formal/experimental/semantics/fixtures/var7_names_param_dupe.spock), [ordinary method](../../../formal/experimental/semantics/fixtures/var7_names_method.spock), [free function](../../../formal/experimental/semantics/fixtures/var7_names_free.spock), [first repeat in a, b, b, a](../../../formal/experimental/semantics/fixtures/var7_names_param_order.spock) | [Repeated interface labels with distinct implementation parameters](../../../formal/experimental/semantics/fixtures/var7_names_dupe_decl_param.spock), [reuse across functions](../../../formal/experimental/semantics/fixtures/var7_names_fn_ok.spock) |
+
+The frame checks all names before evaluation. Rust accepts three additional
+inputs without effects. A [generic struct followed by an ordinary struct of the same name](../../../formal/experimental/semantics/fixtures/var7_names_generic.spock)
+uses separate Rust lookup tables in this order. Rust defers checks of
+[unused generic fields](../../../formal/experimental/semantics/fixtures/var7_names_generic_field.spock) and
+[unused generic method parameters](../../../formal/experimental/semantics/fixtures/var7_names_generic_method.spock) until instantiation.
+The pilot has no such instantiation pass. It conservatively refuses all three.
+These are new, explicit exceptions in `rust_controls.py`. No prior exception
+changed. `declaration_name_admission` checks each refusal and each positive
+control. Lean names the conflicting declaration and scope. The wording and
+precedence across different checks can differ from Rust.
+
+All 25 controls loaded at `29c384707`. Now 17 refuse in both implementations,
+five still load in both and three refuse only in Lean. The table covers 434
+selections in 357 files, including 293 effect selections. The previous 409
+decisions are unchanged. Of the original 466 cases, only the four READY
+cases in row 140 change. They now refuse with the same declaration kind
+and name as Rust, leaving 15 READY, 71 GAP, 323 REFUSE, 55 PASS and two PARSE.
 
 ### Remaining READY cases
 
@@ -223,7 +256,7 @@ as Rust. That leaves 19 READY, 71 GAP, 319 REFUSE, 55 PASS and two PARSE.
 |---|---:|---|
 | 24, 31–32 | 6 | Duplicate interface selection, unknown impl trait or type and three invalid trait arities. |
 | 127, 129 | 4 | Three malformed generic traits and an unsatisfied generic implementation. |
-| 140, 142 | 6 | Duplicate structs, fields, constants or parameters, an init receiver and a step using absent self. |
+| 142 | 2 | An init receiver and a step using absent self. |
 | 143–144 | 3 | Wrong operation argument type, handler field value type or operation return expression type. |
 
 ### Exposure of the four pilot selections
@@ -458,7 +491,7 @@ control and eight inputs added after the 466-run audit.
 | ID | Rust rule | Rust source | SemFrame.lean at 011556cca | Existing pilot fixture | Probe and direction |
 |---|---|---|---|---|---|
 | 139 | Default feature gates reject ghost fields and generic functions before effect resolution. Generic function duplicate-key path is not the first diagnostic | [lower.rs:850-881](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L850-L881)<br>[lower.rs:2841-2849](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L2841-L2849) | [MISSING. 636-640 reads functions](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L636) | MISSING | [ghost](../../../formal/experimental/semantics/fixtures/var7_feat_ghost.spock) READY → REFUSE<br>[duplicate_generic](../../../formal/experimental/semantics/fixtures/var7_feat_duplicate.spock) READY → REFUSE |
-| 140 | Struct names, fields, constants and impl parameter names must each be unique in their scope | [lower.rs:1885](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L1885)<br>[lower.rs:1974](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L1974)<br>[lower.rs:2611](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L2611)<br>[lower.rs:3039](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L3039) | [MISSING. 613-640 lookup by name. Interface parameter labels need not be unique here](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L613) | MISSING | `struct_extra` READY<br>`field_dupe` READY<br>`const_dupe` READY<br>`param_dupe` READY<br>`dupe_decl_param` PASS |
+| 140 | Struct names, fields, constants and impl parameter names must each be unique in their scope | [lower.rs:1885](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L1885)<br>[lower.rs:1974](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L1974)<br>[lower.rs:2611](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L2611)<br>[lower.rs:3039](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L3039) | [MISSING. 613-640 lookup by name. Interface parameter labels need not be unique here](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L613) | MISSING | [struct_extra](../../../formal/experimental/semantics/fixtures/var7_names_struct_extra.spock) READY → REFUSE<br>[field_dupe](../../../formal/experimental/semantics/fixtures/var7_names_field_dupe.spock) READY → REFUSE<br>[const_dupe](../../../formal/experimental/semantics/fixtures/var7_names_const_dupe.spock) READY → REFUSE<br>[param_dupe](../../../formal/experimental/semantics/fixtures/var7_names_param_dupe.spock) READY → REFUSE<br>[dupe_decl_param](../../../formal/experimental/semantics/fixtures/var7_names_dupe_decl_param.spock) PASS → PASS |
 | 141 | Record literals must name legal fields once and supply required fields unless spread | [lower.rs:4151-4252](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L4151-L4252)<br>[effects/walk.rs:826-945](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/effects/walk.rs#L826-L945) | [155-178,641-649 recordGap, sometimes earlier than Rust walk](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L155) | [rec_twice](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/fixtures/rec_twice.spock) [rec_missing](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/fixtures/rec_missing.spock) [rec_unknown](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/fixtures/rec_unknown.spock) | `bad_handler_rec` REFUSE<br>`record_missing` REFUSE<br>`state_bad` REFUSE |
 | 142 | Self only exists on a receiver, init cannot have parameters | [lower.rs:3191](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L3191)<br>[lower.rs:7403](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L7403) | [MISSING at 628-639,692-694](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L628) | MISSING | `bad_init_takes_self` READY<br>`go_no_receiver` READY |
 | 143 | Concrete operation and action call arity, argument labels and types checked after conformance | [lower.rs:2554](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L2554)<br>[lower.rs:4264-4344](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L4264-L4344)<br>[lower.rs:7093-7110](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L7093-L7110) | [MISSING invocation checks at 385-401,443-456. Some invalid initializers later gap](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L385) | MISSING | `ctrl_arg` PASS<br>[op_arity](../../../formal/experimental/semantics/fixtures/var7_op_arity.spock) READY → REFUSE<br>[op_bad_label](../../../formal/experimental/semantics/fixtures/var7_op_bad_label.spock) READY → REFUSE<br>`op_arg` READY<br>[self_call_bad_arg](../../../formal/experimental/semantics/fixtures/var7_self_call_bad_arg.spock) READY → REFUSE<br>`ctor_bad_arity` REFUSE<br>`ctor_bad_arg` REFUSE |

@@ -1824,6 +1824,181 @@
    "kind": "ok"
   }
  },
+ "var7_names_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "type R is declared twice"
+  }
+ },
+ "var7_names_binding.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "the model gives X twice"
+  }
+ },
+ "var7_names_const_dupe.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "constant X is declared twice"
+  }
+ },
+ "var7_names_constant.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_constructor.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "R has two constructors First"
+  }
+ },
+ "var7_names_cross.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "type R is declared twice"
+  }
+ },
+ "var7_names_derived.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Spare has a stored and a derived field n"
+  }
+ },
+ "var7_names_dupe_decl_param.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_field_dupe.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "field n is declared twice"
+  }
+ },
+ "var7_names_fn_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_free.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "parameter p is declared twice"
+  }
+ },
+ "var7_names_generic.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_generic_field.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_generic_last.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "R is declared twice"
+  }
+ },
+ "var7_names_generic_method.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_generic_param.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "type parameter T is declared twice"
+  }
+ },
+ "var7_names_method.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "parameter p is declared twice"
+  }
+ },
+ "var7_names_other.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_param_dupe.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "parameter a is declared twice"
+  }
+ },
+ "var7_names_param_order.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "parameter b is declared twice"
+  }
+ },
+ "var7_names_payload.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "field x is declared twice"
+  }
+ },
+ "var7_names_payload_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_names_repeat.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "field y is declared twice"
+  }
+ },
+ "var7_names_reverse.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "type R is declared twice"
+  }
+ },
+ "var7_names_struct_extra.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "type H is declared twice"
+  }
+ },
  "var7_neg_zero_hi.spock": {
   "exit": 150,
   "m": {

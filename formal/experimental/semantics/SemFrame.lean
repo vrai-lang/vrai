@@ -636,15 +636,54 @@ def callableKeys (items : List Item) : List CallableKey :=
     | .fn f => if f.typeParams.isEmpty then [(none, f.name.text)] else []
     | _ => []
 
-/-- Report the first redeclaration in source order, as in `declare_unit_callables`. -/
-def duplicateCallable (seen : List CallableKey) : List CallableKey → Option String
+/-- Return the first key whose second occurrence has been reached. Each
+namespace starts with its own empty list. -/
+def firstDuplicate {α : Type} [DecidableEq α] (seen : List α) : List α → Option α
   | [] => none
-  | k :: ks =>
-    if k ∈ seen then
-      match k with
-      | (none, name) => some ("a function defined twice: " ++ name)
-      | (some owner, name) => some ("a method defined twice: " ++ owner ++ "::" ++ name)
-    else duplicateCallable (k :: seen) ks
+  | k :: ks => if k ∈ seen then some k else firstDuplicate (k :: seen) ks
+
+/-- Report the first redeclaration in source order, as in `declare_unit_callables`. -/
+def duplicateCallable (seen keys : List CallableKey) : Option String :=
+  (firstDuplicate seen keys).map fun
+    | (none, name) => "a function defined twice: " ++ name
+    | (some owner, name) => "a method defined twice: " ++ owner ++ "::" ++ name
+
+/-- One list per namespace in the single entry unit. Type declarations and
+structs share a namespace. Stored and derived fields share one per struct.
+An effect signature's labels do not bind locals. Its implementation does.
+Check generic declarations eagerly since this frame does not specialize them. -/
+def declarationScopes (items : List Item) (es : List ModelEntry) : List (String × List String) :=
+  let types := items.filterMap fun
+    | .struct s => some s.name.text
+    | .type t => some t.name.text
+    | _ => none
+  let constants := items.filterMap fun | .const c => some c.name.text | _ => none
+  let bindings := es.filterMap fun | .const n .. => some n.text | _ => none
+  let params := fun (f : FnItem) =>
+    let receiver := if f.selfParam.isSome then ["self"] else []
+    ("parameter", receiver ++ f.params.map fun | .mk n _ _ => n.text)
+  let fields := fun (ds : List FieldDecl) => ds.map (·.name.text)
+  [("type", types), ("constant", constants), ("model constant", bindings)] ++
+    items.flatMap fun
+      | .struct s =>
+          [("type parameter", s.typeParams.map (·.text)),
+           ("field", fields s.fields ++ s.derived.map (·.name.text))]
+      | .type t =>
+          ("type parameter", t.typeParams.map (·.text)) ::
+            match t.def_ with
+            | .variant cs =>
+                ("constructor", cs.map (·.name.text)) ::
+                  cs.filterMap fun c => match c.payload with
+                    | .named ds => some ("field", fields ds)
+                    | _ => none
+            | _ => []
+      | .impl i => i.items.map params
+      | .fn f => [params f]
+      | _ => []
+
+def duplicateDeclaration (items : List Item) (es : List ModelEntry) : Option String :=
+  (declarationScopes items es).findSome? fun (kind, names) =>
+    (firstDuplicate [] names).map fun n => kind ++ " " ++ n ++ " is declared twice"
 
 /-- All inherent, monomorphic impl blocks of one owner, in declaration order. -/
 def inherentMethods (items : List Item) (owner : String) : List FnItem :=
@@ -1083,6 +1122,7 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   -- Declaration checks precede the short circuit for a model with no instances.
   match if let some w := effects.findSome? declCheck then some w
       else if let some w := duplicateCallable [] (callableKeys items) then some w
+      else if let some w := duplicateDeclaration items es then some w
       else if names = [] then none
       else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
         some w

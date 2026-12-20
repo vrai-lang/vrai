@@ -101,6 +101,7 @@ experimental-semantics-domain runner out:
         counters_safe swapped_violation handle_refusals handle_boundary probe_refusals variant_refusals commit_refusals conformance_refusals trait_refusals \
         stored_interfaces_bound admission_refusals keyed_caller_refusals expression_root_admission pilot_ready \
         pure_self_calls admitted_traits_law_free effect_law_admission callable_keys_unique callable_admission \
+        declaration_names_unique declaration_name_admission \
         free_callables_receiverless free_receiver_admission default_feature_boundary default_feature_admission \
         admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do

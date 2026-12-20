@@ -47,6 +47,10 @@ EXCEPTIONS = {
     ("bits.spock", "shr"): "fixed-width integers are not read",
     ("computed.spock", "computed"): "range bounds that are not literals are not read",
     ("rec_other.spock", "m"): "records other than the state and handler structs are not read",
+    # The single-file frame checks names before any generic instantiation.
+    ("var7_names_generic.spock", "m"): "a generic struct and a later ordinary struct share a name",
+    ("var7_names_generic_field.spock", "m"): "duplicate stored fields in an unused generic struct",
+    ("var7_names_generic_method.spock", "m"): "duplicate parameters in an unused generic impl",
 }
 
 

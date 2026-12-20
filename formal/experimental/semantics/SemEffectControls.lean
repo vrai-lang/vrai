@@ -450,21 +450,19 @@ theorem effect_law_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
-/-- A successful declaration check gives unique keys over all collected
-callables, including declarations no model selects. -/
-theorem callable_keys_unique {items : List Surface.Item}
-    (h : duplicateCallable [] (callableKeys items) = none) :
-    (callableKeys items).Nodup :=
+/-- A successful scan of any single namespace gives unique keys. -/
+private theorem keys_unique {α : Type} [DecidableEq α] {keys : List α}
+    (h : firstDuplicate [] keys = none) : keys.Nodup :=
   (scan h).1
 where
-  scan {seen keys : List CallableKey} (ok : duplicateCallable seen keys = none) :
+  scan {seen keys : List α} (ok : firstDuplicate seen keys = none) :
       keys.Nodup ∧ ∀ key ∈ keys, key ∉ seen := by
     induction keys generalizing seen with
     | nil => simp
     | cons k ks ih =>
-      simp only [duplicateCallable] at ok
+      simp only [firstDuplicate] at ok
       split at ok
-      · rcases k with ⟨_ | owner, name⟩ <;> contradiction
+      · contradiction
       · rename_i fresh
         obtain ⟨nodup, disjoint⟩ := ih ok
         refine ⟨List.nodup_cons.mpr ⟨fun mem => disjoint k mem (by simp), nodup⟩, ?_⟩
@@ -472,6 +470,49 @@ where
         rcases List.mem_cons.mp hx with rfl | m
         · exact fresh
         · exact fun mem => disjoint x m (List.mem_cons_of_mem _ mem)
+
+/-- A successful declaration check gives unique keys over all collected
+callables, including declarations no model selects. -/
+theorem callable_keys_unique {items : List Surface.Item}
+    (h : duplicateCallable [] (callableKeys items) = none) :
+    (callableKeys items).Nodup :=
+  keys_unique (by simpa [duplicateCallable] using h)
+
+/-- Each scope is checked independently, including every implementation's
+parameter list and every named constructor payload. -/
+theorem declaration_names_unique {items : List Surface.Item} {es : List Surface.ModelEntry}
+    (h : duplicateDeclaration items es = none) :
+    ∀ scope ∈ declarationScopes items es, scope.2.Nodup := by
+  rintro ⟨kind, names⟩ mem
+  apply keys_unique
+  unfold duplicateDeclaration at h
+  simpa using List.findSome?_eq_none_iff.mp h _ mem
+
+/-- The first repeated name wins inside a scope. The generic-first
+struct, unused generic field and unused generic method are conservative
+refusals. The other negatives are rejected by the default Rust checker. -/
+theorem declaration_name_admission :
+    ([
+      ([var7NamesStructExtra], "type H"),
+      ([var7NamesAlias, var7NamesCross, var7NamesReverse, var7NamesGenericLast,
+        var7NamesGeneric], "type R"),
+      ([var7NamesGenericParam], "type parameter T"),
+      ([var7NamesFieldDupe, var7NamesDerived], "field n"),
+      ([var7NamesPayload, var7NamesGenericField], "field x"),
+      ([var7NamesRepeat], "field y"),
+      ([var7NamesConstructor], "constructor First"),
+      ([var7NamesConstDupe], "constant X"),
+      ([var7NamesBinding], "model constant X"),
+      ([var7NamesParamDupe], "parameter a"),
+      ([var7NamesParamOrder], "parameter b"),
+      ([var7NamesFree, var7NamesMethod, var7NamesGenericMethod], "parameter p")
+    ] : List (List Surface.Graph × String)).all (fun (gs, name) =>
+      gs.all fun g => frameGap (load g "m") =
+        some ("handle discipline: " ++ name ++ " is declared twice")) = true ∧
+    [var7NamesConstant, var7NamesDupeDeclParam, var7NamesFnOk,
+     var7NamesOther, var7NamesPayloadOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
 
 /-- Declaration order determines which key is repeated first. Binding and
 reachability do not change the namespace of a callable. -/
@@ -570,6 +611,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.admitted_traits_law_free
 #print axioms SourceSem.EffectControls.effect_law_admission
 #print axioms SourceSem.EffectControls.callable_keys_unique
+#print axioms SourceSem.EffectControls.declaration_names_unique
+#print axioms SourceSem.EffectControls.declaration_name_admission
 #print axioms SourceSem.EffectControls.callable_admission
 #print axioms SourceSem.EffectControls.free_callables_receiverless
 #print axioms SourceSem.EffectControls.free_receiver_admission
