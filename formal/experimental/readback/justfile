@@ -137,3 +137,43 @@ cp10 install retained plain out guards: (stage install retained plain out)
     test "$(grep -hc '^audited ' ReadBackAudit.log)" = 17
     test "$(grep -hc '^audited ' ReadBackChecks.log)" = 19
     grep -Fx 'PASS read-back admission only, no issuance' ReadBackChecks.log
+
+# Replay the admission gate first. Keep each checker proof in its own object.
+cp14 install retained plain out guards: (cp10 install retained plain out guards)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    checker={{quote(install)}}/checker
+    out={{quote(out)}}
+    cd "$out"
+    modules=(SemQuote ReadBackIndependent ReadBackIdentity ReadBackEdges ReadBackProduction ReadBackPlan)
+    for name in TailPlain TailRecorded ZeroPlain ZeroRecorded; do
+        modules+=("ReadBackDecl$name" "ReadBackSweep$name")
+    done
+    modules+=(ReadBackAgreement ReadBackProductionChecks)
+    for mod in "${modules[@]}"; do
+        echo "Checking $mod"
+        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
+            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
+        test -s "$mod.olean"
+    done
+    shasum -a 256 --check inputs.sha256 > inputs.checked
+    test "$(grep -hc '^audited ' ReadBackProductionChecks.log)" = 19
+    grep -Fx 'PASS production checker agreement only, no issuance' ReadBackProductionChecks.log
+    python3 -IB - "${modules[@]}" <<'PY'
+    import json, sys
+    from pathlib import Path
+    def stats(stem):
+        path = Path(stem + ".log")
+        row, = (json.loads(line) for line in path.read_text().splitlines() if line.startswith('{"exit":'))
+        if row["exit"] != 0 or row["stop_reason"] is not None:
+            raise SystemExit(f"guard refused {stem}")
+        return row["wall"], row["peak_bytes"], Path(stem + ".olean").stat().st_size
+    def report(group, names):
+        times, peaks, sizes = zip(*(stats(name) for name in names))
+        print(f"{group}: {len(times)} modules, {sum(times):.2f} s, peak {max(peaks)} bytes, largest object {max(sizes)} bytes")
+    plans = sys.argv[1:]
+    for index in range(6, 14, 2):
+        report(plans[index].removeprefix("ReadBackDecl"), plans[index:index+2])
+    report("Production", plans)
+    report("Full replay", [p.stem for p in Path(".").glob("*.log")])
+    PY

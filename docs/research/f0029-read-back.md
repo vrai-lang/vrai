@@ -4,8 +4,8 @@
 
 The existing Rust collector, production checker, typed translation and F0020
 validator represent both selections. **No general lowering work is needed for
-this pair.** Neither packet can currently issue a receipt. The results below
-are executable observations. They do not discharge a kernel premise.
+this pair.** Neither packet can currently issue a receipt. The CP1–4 results
+are executable observations. CP11–14 add the production checker proofs.
 
 The [fixture](../../formal/experimental/semantics/fixtures/write_read.spock)
 is byte-identical to `claude/effects-pilot` at `330c15b86`, SHA-256
@@ -162,7 +162,7 @@ future work. The installed dispatcher and `Run.verified` are unchanged.
   payload for each packet. CP11 refuses all twelve cases at dispatch.
   The control checks the destination list in addition to refusal.
 * Both executable `Front.run` tables agree with the independent operation
-  inventory. The kernel proof of those specific runs remains open.
+  inventory. CP14 below proves both runs in the kernel.
   `Recorded.excludes_links` proves a matching nonempty production table
   excludes plain links. `Admission.transfer` consumes CL-531's
   `transfer_safe` for a cover, with the packet's actual loaded context and
@@ -192,24 +192,97 @@ Summed guard wall time was 30.90 s and the largest single-process peak was
 launch overhead outside the guard and the original Rust searches. All 36
 audit targets use at most propext, Classical.choice and Quot.sound.
 
+## CP11–14 production checker agreement
+
+The kernel checks both modes of `Surface.Check.checkModel` for the two
+retained packets. [Agreement](../../formal/experimental/readback/ReadBackAgreement.lean)
+stores the successful non-recording result, the successful recording
+result and the corresponding `Recorded` witness. In particular,
+`tailAgreement.recorded` and `zeroAgreement.recorded` supply both
+`produced` and `exactTable` without assumptions. The recorded tables have
+one binding each, respectively `Log = Tail` and `Log = Zero`, with exactly
+`new`, `append`, `last` in that order. `excludeCrossedTables` rules out
+exchanging them for **any** successful production front result on these
+inputs. `neitherPlain` rules out existing plain links for either packet.
+No receipt or behavioural verdict follows from checker acceptance.
+
+### Evidence and cost
+
+1. The overlay compares the single `writeRead` graph declaration and its
+   quotation code at both CP10 research pins. It builds that declaration
+   alone. [Identity](../../formal/experimental/readback/ReadBackIdentity.lean)
+   checks the entire graph including source sites and unselected declarations,
+   entry, selector, independent reader and load, binding, declaration name and
+   nominal IR tag. The B3 decoder and both quotations retain their previous
+   trust requirements. The Rust request inventory is a separate input.
+2. [Production](../../formal/experimental/readback/ReadBackProduction.lean)
+   proves a split of the production pass at declarations and recursion.
+   The selector keeps the effect bindings. The same direct selection rule
+   checks both packets. The [plan](../../formal/experimental/readback/ReadBackPlan.lean)
+   quotes a compact proposed input and a proposed call graph. The proofs
+   check equality with the resolved units, model and substitution, and the
+   complete ordered reference map in **each** mode. The unchanged generic
+   part of `RustSearchEdges` and `Family.Decl.mark` discharge recursion.
+3. Two templates cover all four runs. They produce proof terms for the
+   actual declarations, scheduled callable bodies, error handling, settings
+   and pending-work drains using Lean's `cbv`. The full post-state remains
+   available for translation. A single recorded proof exceeded the 64 MiB
+   object guard during development. The split keeps both objects under
+   that limit. Larger graphs may need a further split at callable boundaries.
+
+Use `cp14` in the [read-back justfile](../../formal/experimental/readback/justfile)
+with the same arguments as `cp10`. It includes the admission replay and
+19 additional axiom audits. The cost below sums the sequential guard wall
+times for elaboration, proof generation, kernel checking and object output.
+Peak is the maximum individual process RSS. The four runs include their
+declarations and sweep. The production total adds the shared modules and
+audits. Staging, the original searches and the installed dependencies are
+excluded.
+
+| Guarded work | Modules | Wall seconds | Peak RSS bytes | Largest object bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `tail` recording off | 2 | 14.10 | 1,606,991,872 | 37,749,048 |
+| `tail` recording on | 2 | 29.33 | 1,959,444,480 | 63,525,072 |
+| `zero` recording off | 2 | 16.38 | 1,632,174,080 | 37,756,024 |
+| `zero` recording on | 2 | 30.51 | 1,969,684,480 | 63,532,048 |
+| Production total | 16 | 100.40 | 1,969,684,480 | 63,532,048 |
+| With the admission replay | 41 | 126.33 | 1,969,684,480 | 63,532,048 |
+
+The fresh local overlay used the recipe's staged inputs and all 41
+guarded invocations in order. The sandbox denied the nested recipe access
+to the guard slot file before the first build, so each invocation ran
+through the guard directly. The recipe's post-checks passed. All five
+packet digests matched and all 55 audit targets used at most propext,
+Classical.choice and Quot.sound. The 41 objects totalled 315,778,192 bytes.
+These costs concern retained inputs only. The plain installed path is
+unchanged and the keyed route has no issuer.
+
+The model-specific checker inputs are the pinned graph, packet names,
+selectors, expected handler identities and tags, and the operation
+expectations in the tests. Moving from `tail` to `zero` required a second
+plan and instantiation, with zero additional body or operation proof rules.
+This is evidence for these inputs only. There is no general completeness
+claim for effects.
+
 ## Remaining proof and integration work
 
-* Reconcile one sealed source snapshot. The exported graph, separating
-  the Rust inventory, matched the serialized `writeRead` graphs at si05
-  `ecaa8e391` and CL-531 `330c15b86` by JSON comparison. Any proof imported on
-  a separate fixture still needs kernel graph and selection equality.
-  CP10 runs the reader on the original packet.
+* Carry the checked graph and both full post-states into a proof of
+  `Tr.trFull`, production acceptance of the translation and exact candidate
+  equality for each selector. Check F0020 against each captured IR. The
+  selected handler bodies differ in the payload update and returned value.
+  The common workload still requires keyed operation discipline beyond
+  `Tr.carrierOf`.
+* Reconcile one sealed source snapshot. Extend the producer and scope
+  reader for the declaration inventory, keyed field, effect calls and
+  destructuring. Prove origin, readiness, the complete request inventory
+  and engine-linked alignment with the correct span for each selection.
   `listed_effect_ready_iff` covers listed inputs against recorded admission
-  bits. It is no general checker equivalence. Discharge the positive
-  transfer premises with CL-531. Keep exploration and control
-  imports out of the verifier. `tail_source_safe` alone has no Rust custody.
-* Establish both checker runs, translation and exact candidate equality in
-  the kernel. Retain F0020 validation, checked origin, full inventory and
-  request alignment. Extend the producer and source-side scope reader as
-  above. Use the CP10 alignment of the tagged rows.
-  Adapt the transition relation at `4a97792f6` for mixed fields, atom keys,
-  variable fan-out including terminal rows, faults, repetitions and predicate
-  results. Use the captured rows only.
+  bits. Discharge the positive transfer premises with CL-531. Keep
+  exploration and control imports out of the verifier.
+* Use the CP10 alignment of the tagged rows. Adapt the transition
+  relation at `4a97792f6` for mixed fields, atom keys, variable fan-out
+  including terminal rows, faults, repetitions and predicate results.
+  Use the captured rows only.
 * For `tail`, check initialization, full successor closure, safety, and
   the finite and independent source verdicts. For `zero`, follow the actual
   trace from initialization, check the first false slot, named production
