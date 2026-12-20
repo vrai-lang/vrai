@@ -129,3 +129,87 @@ class Evidence(unittest.TestCase):
         for unsafe in ["/Users/person/x", "/home/runner/other", "password=fixture", "Bearer fixture"]:
             with self.assertRaisesRegex(InventoryError, "unsafe evidence"):
                 sanitize(unsafe, work)
+
+
+class Reporting(unittest.TestCase):
+    def setUp(self):
+        from hosted_plan import Cohort
+        from inventory import Inventory
+        from rows import Row, RunPath, Outcome
+
+        identity, install = example()
+        self.key = identity.key
+        self.parts, self.groups = {}, {}
+        layout = []
+        for slot, name in enumerate(("current", "pinned")):
+            inv = Inventory(name, "a" * 40, "", (), (identity,))
+            old = Row(name, inv.revision, inv.digest(), self.key, identity.source_sha256, RunPath.CERTIFIED_RUN,
+                      Outcome.UNSUPPORTED, None, None, {}, (), "refused")
+            self.groups[name] = Cohort(inv, inv.digest(), {self.key: old}, "abc")
+            layout.append([[name, self.key]])
+            self.parts[slot] = {"slot": slot, "receipt": "expected",
+                                "rows": [{"snapshot": name, "identity": self.key, "source": identity.source_sha256,
+                                          "strict": attempt(identity, "strict"), "rust": attempt(identity, "rust")}]}
+        self.build = {"installation": install, "plan": {"shards": layout, "inventories": {"current": {}, "pinned": {}}},
+                      "session": {"revision": "a" * 40}, "cold": {"wall_s": 120, "peak_bytes": 1000}}
+
+    def test_replay_is_repeatable_and_keeps_same_named_identities_separate(self):
+        from hosted_report import report, save
+        from pathlib import Path
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            evidence = base / "evidence"
+            evidence.mkdir()
+            save(evidence / "receipt.json", self.build)
+            save(evidence / "shard-0.json", self.parts[0])
+            with self.assertRaisesRegex(InventoryError, "missing"):
+                report(self.build, "expected", evidence, base / "invalid", self.groups)
+            self.assertFalse((base / "invalid").exists())
+            save(evidence / "shard-1.json", self.parts[1])
+            for output in [base / "one", base / "two"]:
+                report(self.build, "expected", evidence, output, self.groups)
+                for name in self.groups:
+                    data = json.loads((output / f"{name}.json").read_text())
+                    self.assertEqual(data["snapshot"], name)
+                    self.assertEqual(data["summary"]["gains"], [self.key])
+                    self.assertEqual(data["summary"]["warm"]["strict"], {"wall_s": 3, "peak_bytes": 123})
+                    self.assertEqual(data["summary"]["outcomes"]["certified_safety"], 1)
+            for path in (base / "one").iterdir():
+                self.assertEqual(path.read_bytes(), (base / "two" / path.name).read_bytes())
+
+    def test_incomplete_duplicate_stale_and_cross_snapshot_results_are_invalid(self):
+        from hosted_report import reconcile
+
+        first = self.parts[0]
+        for wrong in [{}, {**self.parts, 2: first}, {0: self.parts[1], 1: first},
+                      *[{**self.parts, 0: dict(first, **mutation)} for mutation in
+                        [dict(receipt="stale"), dict(rows=[]), dict(rows=first["rows"] * 2),
+                         dict(rows=self.parts[1]["rows"]), dict(rows=[dict(first["rows"][0], source="wrong")])]]]:
+            with self.assertRaises(InventoryError):
+                reconcile(self.build, "expected", self.groups, wrong)
+
+    def test_regressions_disagreements_and_missing_results_are_distinct(self):
+        from dataclasses import replace
+        from hosted_report import compare, classification
+        from hosted_shard import Answer
+        from rows import Outcome, Verdict
+
+        safe = Answer(Outcome.ENGINE_CERTIFICATE, Verdict.SAFE, None, {}, "")
+        old = replace(self.groups["current"].baseline[self.key], outcome=safe.outcome, verdict=safe.verdict)
+        fail = replace(safe, verdict=Verdict.VIOLATION, failing="bad")
+        self.assertEqual(classification(fail), "certified_violation")
+        self.assertTrue(compare(old, fail, safe)["disagreement"])
+        for outcome, label in [(Outcome.UNSUPPORTED, "unsupported"), (Outcome.LOAD_FAILURE, "load_failure"),
+                               (Outcome.OPEN_OBLIGATION, "inconclusive"), (Outcome.UNAVAILABLE, "evidence_failure"),
+                               (Outcome.VERIFIER_FAILURE, "evidence_failure"),
+                               (Outcome.RESOURCE_EXHAUSTED, "resource_exhaustion")]:
+            stop = Answer(outcome, None, None, {}, "")
+            result = compare(old, stop, safe)
+            self.assertEqual(result["class"], label)
+            self.assertEqual(result["change"], "regression")
+            self.assertIsNone(result["disagreement"])
+            self.assertTrue(result["strict_missing"])
+            self.assertTrue(compare(old, safe, stop)["rust_missing"])
