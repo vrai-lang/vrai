@@ -167,6 +167,7 @@ local macro "deriveBody" : tactic => `(tactic| (
     | exact noFields
     | refine asSet (by kernel_rfl) (Replay.union ?_ ?_)
     | refine asSet (by kernel_rfl) (Replay.singleton ?_)
+    | exact asSet (by kernel_rfl) emptySet
     | refine asMap (by kernel_rfl) (Replay.update m.dynamic (by kernel_rfl) ?_ ?_ ?_)
     | exact receiver r m.hasSelf m.selfTy (.inr rfl)
     | exact receiver r m.hasSelf m.selfTy (.inl rfl)

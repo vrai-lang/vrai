@@ -1,6 +1,38 @@
 python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
 export PATH := python_bin + ":" + env("PATH")
 
+# Development only. Stage each unchanged survey source separately and
+# print sequential direct lane commands for the two checked endpoints.
+rule-stage installation survey key:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    tools={{quote(installation)}}/proof-only
+    key={{quote(key)}}
+    [[ "$tools" = /private/tmp/* && "$tools" != *:* && "$key" =~ ^[a-z-]+$ ]]
+    file={{quote(survey)}}/"$key/source/$key.spock"
+    sha=$(awk -F '\t' -v key="$key" '$1==key {print $7}' ../challenge/GrammarResults.tsv)
+    echo "$sha  $file" | shasum -a 256 -s -c -
+    dir=$(mktemp -d /private/tmp/rules576.XXXXXXXX)
+    wd="$dir/proof"
+    just --justfile ../justfile experimental-action-input "$tools/surface_ast_dump" "$file" sample "$dir/input"
+    printf %s Actor > "$dir/input/family"
+    just --justfile ../generator/justfile stage "$dir/input" "$wd"
+    cp "$tools"/production/*.lean "$wd/"
+    cp ../Family{Actions,Init}.lean ../realized/DerivedTerms.lean "$wd/"
+    cd ..
+    echo "$wd"
+    production=$("{{python_bin}}/python3" -B -OO -c 'from driver import PRODUCTION_LEAVES; print(*PRODUCTION_LEAVES)')
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    for leaf in DriverProbe InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
+        FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence FamilyInductionEvidence DriverUniversal $production; do
+        [[ -f "$wd/$leaf.lean" && ! -e "$tools/modules/$leaf.olean" ]]
+        printf '%q ' "{{python_bin}}/python3" -B "$runner" --lean-path "$wd:$tools/modules" \
+            "$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+        printf '\n'
+    done
+
 # The host gate passes "host". In a lane run the two printed commands directly
 # from the private staging directory, then use admission-check.
 admission-stage installation survey host="":

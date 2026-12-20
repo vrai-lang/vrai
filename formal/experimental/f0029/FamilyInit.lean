@@ -54,6 +54,7 @@ def initProof (xs : List Ident) :
     | exact noFields
     | refine asMap (by kernel_rfl) (mapInit bodyScope r bodyAtoms (by kernel_rfl) (by kernel_rfl) (Replay.record r (.inr rfl) ?_))
     | exact asSet (by kernel_rfl) emptySet
+    | refine asSet (by kernel_rfl) (Replay.singleton (Replay.record r (.inr rfl) ?_))
     | exact asData (by kernel_rfl) (bare r (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) (by kernel_rfl))
 
 run_cmd audit ``initProof

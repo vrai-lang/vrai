@@ -129,6 +129,7 @@ macro "synthTerm " r:ident : tactic => `(tactic| (
     | apply or_term (reenter $r rfl rfl)
     | apply not_term (reenter $r rfl rfl)
     | apply equal_term (reenter $r rfl rfl)
+    | apply different_term (reenter $r rfl rfl)
     | apply index_term (reenter $r rfl rfl)
     | apply write_term (reenter $r rfl rfl)
     | apply quantAt (reenter $r rfl rfl) (by kernel_rfl)
