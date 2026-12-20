@@ -341,6 +341,38 @@ checks successive table updates in evaluation order, including writes
 whose values are overwritten. See the [kernel checks and fault controls](research/f0029-g3-round3.md#fixed-models-with-helpers-and-table-updates).
 These disclosed regressions give no blind credit.
 
+**Finite combinations under [#522](https://github.com/vrai-lang/vrai/issues/522).**
+The experimental atom-domain reader now consumes unannotated, fresh
+name bindings and guards in helper actions in source order (D1).
+It reads each right-hand side in the preceding environment and emits
+the existing checked `Step.letVal`, including for an unused binding.
+The same reader already specialized one helper at both `Nat` and
+`Int` with an atom domain (D2). Its four-state control passed before
+the change. The locals-only and combined cases stopped at
+`Machine.Stop.declarations` on the same build.
+
+The [installed controls](../formal/experimental/f0029/combination_cases.py)
+use two lanes. Each can advance once, incrementing a natural counter
+and decrementing a signed balance. On the unchanged combined input
+the guarded generator and stock kernel verifier checked four states
+for `balanced` and a three-state replay refuting `limited` at slot 0.
+An unused division before the disabling guard faults at state three.
+Moving it past the guard restores closure. Moving the zero divisor to
+an enabled transition faults at state two. Passing a negative second
+actual to the natural specialization faults at state one even though
+the helper returns its first argument. Ordinary Rust exploration
+agrees on these outcomes.
+
+F10 still excludes combining the generic helper with either a supplied
+model constant or an assumption. Both controls stop as unsupported.
+Their non-generic twins each close over four states. The
+`experimental-driver-combinations` recipe checks automatic selection,
+receipt binding and explicit replay through the CLI. The local run
+checked the installed Lean phases separately. The CLI gate is pending.
+These are finite experimental results. Production translation
+completeness and correspondence with independent source semantics
+remain separate obligations.
+
 **G3 fixed arithmetic.** The experimental driver checks symbolic sums,
 differences, products with a closed factor, comparisons and narrowing
 into stored naturals. Each intermediate operation must succeed where

@@ -877,23 +877,20 @@ def requiredPattern (l : Layout) (xs : List String) (p : Pattern) (rhs tail : Ex
     Term.casesOnSum v "#none" no "#option" inner
   return .require (choose (.flag true) (.flag false)) (.give (choose bound (.name "self")))
 
-/-- Nest the source guards in order. A disabled guard skips all later
-tests, while a fault before a false test still faults the action. -/
+/-- Read each RHS before extending its scope. Keep bindings between guards
+as action steps so even an unused RHS faults exactly when reached. -/
 def guarded (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
-  | .mk (.require test _ :: rest) tail _ => do
-    return .require (← expression l true xs none test) (← afterGuard tail rest)
-  | _ => none
+  | .mk stmts tail _ => go l xs tail stmts
 where
-  afterGuard (tail : Expr) : List Stmt → Option Step
+  go (ctx : Layout) (names : List String) (tail : Expr) : List Stmt → Option Step
   | .require test _ :: rest => do
-    return .require (← expression l true xs none test) (← afterGuard tail rest)
-  | [] => construct l (some hs) xs tail
-  | [.requireLet p e _] => requiredPattern l xs p e tail
-  | [.let_ (.mk (.path ⟨[x],_⟩) _) none e _] => do
-    guard (variableName l x.text && !xs.contains x.text)
-    let v ← expression l true xs none e
-    let out ← resultTerm l (x.text :: xs) tail
-    return .give (.bind x.text v out)
+    return .require (← expression ctx true names none test) (← go ctx names tail rest)
+  | s@(.let_ (.mk (.path ⟨[x],_⟩) _) none _ _) :: rest => do
+    guard (!names.contains x.text)
+    let (next,ys,[(key,v)]) ← localBindings expression ctx true names [s] | none
+    return .letVal key v (← go next ys tail rest)
+  | [] => construct ctx (some hs) names tail
+  | [.requireLet p e _] => requiredPattern ctx names p e tail
   | _ => none
 
 def choices (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
