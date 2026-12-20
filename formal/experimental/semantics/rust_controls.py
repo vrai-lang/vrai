@@ -53,6 +53,12 @@ EXCEPTIONS = {
     ("var7_names_generic_method.spock", "m"): "duplicate parameters in an unused generic impl",
     ("var7_recv_generic_unused.spock", "m"): "unbound self in an unused generic impl",
     ("var7_recv_next_state.spock", "m"): "the step evaluator requires an explicit receiver",
+    # Rust keeps the last local interface. Frame admission requires a unique declaration.
+    ("var7_registry_bound_duplicate_bad.spock", "m"): "last declaration hides an invalid operation",
+    ("var7_registry_duplicate_effect.spock", "m"): "last declaration hides a missing implementation",
+    ("var7_registry_shadow_first.spock", "m"): "last declaration hides a different operation set",
+    ("var7_registry_identical.spock", "m"): "two identical interfaces with one name",
+    ("var7_registry_unused.spock", "m"): "duplicate unused interface",
 }
 
 

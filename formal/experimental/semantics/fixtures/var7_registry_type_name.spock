@@ -1,0 +1,8 @@
+effect A<T> { action put(self, x: T) -> Self; }
+type A = Int;
+struct S { n: Int }
+impl S {
+  action start() -> S { S { n: 0 } }
+  action go(self) -> S { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

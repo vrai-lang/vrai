@@ -648,14 +648,30 @@ def duplicateCallable (seen keys : List CallableKey) : Option String :=
     | (none, name) => "a function defined twice: " ++ name
     | (some owner, name) => "a method defined twice: " ++ owner ++ "::" ++ name
 
-/-- One list per namespace in the single entry unit. Type declarations and
-structs share a namespace. Stored and derived fields share one per struct.
+/-- Rust lifts local monomorphic effects into a separate interface map.
+Generic effects stay in the trait registry and share names with types. -/
+def localInterfaces (items : List Item) : List TraitItem :=
+  items.filterMap fun
+    | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t else none
+    | _ => none
+
+/-- Refuse repeated names before selecting a handler. Rust keeps the last
+declaration in its map, while list lookup would pick the first. -/
+def checkedInterfaces (items : List Item) : Res (List TraitItem) :=
+  let effects := localInterfaces items
+  match firstDuplicate [] (effects.map (·.name.text)) with
+  | some name => .gap (.frame ("handle discipline: duplicate effect interface " ++ name))
+  | none => .ok effects
+
+/-- One list per namespace in the single entry unit. Stored and derived
+fields share one per struct. Each generic effect has its own member list.
 An effect signature's labels do not bind locals. Its implementation does.
 Check generic declarations eagerly since this frame does not specialize them. -/
 def declarationScopes (items : List Item) (es : List ModelEntry) : List (String × List String) :=
   let types := items.filterMap fun
     | .struct s => some s.name.text
     | .type t => some t.name.text
+    | .trait t => if t.typeParams.isEmpty then none else some t.name.text
     | _ => none
   let constants := items.filterMap fun | .const c => some c.name.text | _ => none
   let bindings := es.filterMap fun | .const n .. => some n.text | _ => none
@@ -677,6 +693,9 @@ def declarationScopes (items : List Item) (es : List ModelEntry) : List (String 
                     | .named ds => some ("field", fields ds)
                     | _ => none
             | _ => []
+      | .trait t =>
+          if t.typeParams.isEmpty then [] else
+            [("operation", t.items.map (·.name.text)), ("type parameter", t.typeParams.map (·.text))]
       | .impl i => i.items.map params
       | .fn f => [params f]
       | _ => []
@@ -1126,10 +1145,10 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   match (bodies ++ bindings.map (state, ·.2.2)).findSome? (fun (st, e) => recordGap st 256 e) with
   | some g => .gap g
   | none => pure ()
+  let effects ← checkedInterfaces items
   let bound ← mapM' (fun (i, h) => do
-      let iface ← opt ("handle discipline: no effect interface " ++ i.text) (items.findSome? fun
-        | .trait t => if t.keyword == .effect ∧ t.name.text = i.text ∧ t.typeParams = [] then some t else none
-        | _ => none)
+      let iface ← opt ("handle discipline: no effect interface " ++ i.text)
+        (effects.find? (·.name.text == i.text))
       let st ← opt ("handle discipline: a handler that is not a struct: " ++ h.text) (structs.find? fun s => s.name.text = h.text ∧ s.typeParams = [])
       let ops ← opt ("handle discipline: no implementation of " ++ i.text) (items.findSome? fun
         | .impl im =>
@@ -1139,9 +1158,6 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
     (es.filterMap ModelEntry.handler?)
   let names := bound.map (·.1)
-  let effects := items.filterMap fun
-    | .trait t => if t.keyword == .effect ∧ t.typeParams = [] then some t else none
-    | _ => none
   let handlers := bound.map (·.2.struct.name.text)
   let plainType := typeOk (names ++ handlers) 64
   let fieldOk := fun (d : FieldDecl) => (ifaceOf names d.ty).isSome || plainType d.ty ||
@@ -1207,9 +1223,7 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
 Unlike type reachability, this includes fields of unused structs. -/
 def storedInterfaces (g : Graph) : List String :=
   g.files.flatMap fun file =>
-    let names := file.ast.items.filterMap fun
-      | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t.name.text else none
-      | _ => none
+    let names := (localInterfaces file.ast.items).map (·.name.text)
     if names.isEmpty then [] else file.ast.items.flatMap fun
       | .struct s => s.fields.filterMap (EffectTypes.fieldIface names ·.ty)
       | _ => []

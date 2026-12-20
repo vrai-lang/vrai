@@ -635,6 +635,72 @@ theorem receiver_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- With a checked interface list, looking up a name from either
+end selects the same declaration, including its operation signatures. -/
+theorem interface_lookup_agrees {items : List Surface.Item} {ts : List Surface.TraitItem}
+    (h : checkedInterfaces items = .ok ts) (name : String) :
+    ts.find? (·.name.text == name) = ts.reverse.find? (·.name.text == name) := by
+  have unique : (ts.map (·.name.text)).Nodup := by
+    simp only [checkedInterfaces] at h
+    split at h
+    · contradiction
+    · rename_i absent
+      cases h
+      exact keys_unique absent
+  clear h
+  induction ts with
+  | nil => rfl
+  | cons t rest ih =>
+    rw [List.map_cons, List.nodup_cons] at unique
+    rw [List.reverse_cons, List.find?_append]
+    by_cases same : t.name.text = name
+    · have miss : rest.reverse.find? (·.name.text == name) = none := by
+        apply List.find?_eq_none.mpr
+        intro u mem
+        simp only [beq_iff_eq]
+        intro eq
+        exact unique.1 (List.mem_map.mpr ⟨u, List.mem_reverse.mp mem, eq.trans same.symm⟩)
+      simp [same, miss]
+    · simp [same, ih unique.2]
+
+/-- Retained generic effects have separate member and parameter namespaces.
+The monomorphic declarations go through declCheck instead. -/
+theorem generic_effect_names_unique {items : List Surface.Item} {es : List Surface.ModelEntry}
+    {t : Surface.TraitItem} (h : duplicateDeclaration items es = none)
+    (mem : .trait t ∈ items) (generic : t.typeParams ≠ []) :
+    (t.items.map (·.name.text)).Nodup ∧ (t.typeParams.map (·.text)).Nodup := by
+  have scope := declaration_names_unique h
+  constructor
+  · apply scope ("operation", t.items.map (·.name.text))
+    apply List.mem_append_right
+    exact List.mem_flatMap.mpr ⟨_, mem, by simp [generic]⟩
+  · apply scope ("type parameter", t.typeParams.map (·.text))
+    apply List.mem_append_right
+    exact List.mem_flatMap.mpr ⟨_, mem, by simp [generic]⟩
+
+/-- Duplicate monomorphic names refuse in both orders, even when Rust
+accepts the last declaration. The generic checks cover clashes with types,
+member and parameter precedence, and the two distinct namespaces. -/
+theorem interface_admission :
+    ([
+      ([var7RegistryBoundDuplicateTrait, var7RegistryShadowFirst, var7RegistryBoundDuplicateBad,
+        var7RegistryBadLast, var7RegistryDuplicateEffect, var7RegistryIdentical,
+        var7RegistryUnused], "duplicate effect interface E"),
+      ([var7RegistryGenericTraitClash, var7RegistryArity, var7RegistryTypeName,
+        var7RegistryTypeAfter, var7RegistryOwner, var7RegistryGenericOwner,
+        var7RegistryAlias], "type A is declared twice"),
+      ([var7RegistryGenericTraitDupe, var7RegistryMulti], "operation put is declared twice"),
+      ([var7RegistryOperationOrder], "operation b is declared twice"),
+      ([var7RegistryGenericParamDupe], "type parameter T is declared twice"),
+      ([var7RegistryParamOrder], "type parameter U is declared twice")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7RegistryUnique, var7RegistryDistinct, var7RegistryDistinctGeneric,
+     var7RegistryArityOk, var7RegistryLabel, var7RegistrySplitBound,
+     var7RegistrySplitReverse, var7RegistryMonoStruct, var7RegistryCtor].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -673,6 +739,9 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.behavior_signature
 #print axioms SourceSem.EffectControls.body_receiver_scope
 #print axioms SourceSem.EffectControls.receiver_admission
+#print axioms SourceSem.EffectControls.interface_lookup_agrees
+#print axioms SourceSem.EffectControls.generic_effect_names_unique
+#print axioms SourceSem.EffectControls.interface_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

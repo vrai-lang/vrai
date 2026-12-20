@@ -470,6 +470,44 @@ private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RecvSignature, "m", false, false),
     (var7RecvSignatureOk, "m", true, false),
     (var7RecvValid, "m", true, true),
+    (var7RegistryAlias, "m", false, true),
+    (var7RegistryArity, "m", false, true),
+    (var7RegistryArityOk, "m", true, true),
+    (var7RegistryBadLast, "m", false, true),
+  -- exception: last declaration hides an invalid operation
+    (var7RegistryBoundDuplicateBad, "m", false, true),
+    (var7RegistryBoundDuplicateTrait, "m", false, true),
+    (var7RegistryCtor, "m", true, true),
+    (var7RegistryDistinct, "m", true, true)
+  ]
+
+private theorem batch11_ok : batch11.all agreesRow = true := by decide +kernel
+
+private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7RegistryDistinctGeneric, "m", true, true),
+  -- exception: last declaration hides a missing implementation
+    (var7RegistryDuplicateEffect, "m", false, true),
+    (var7RegistryGenericOwner, "m", false, true),
+    (var7RegistryGenericParamDupe, "m", false, true),
+    (var7RegistryGenericTraitClash, "m", false, true),
+    (var7RegistryGenericTraitDupe, "m", false, true),
+  -- exception: two identical interfaces with one name
+    (var7RegistryIdentical, "m", false, true),
+    (var7RegistryLabel, "m", true, true),
+    (var7RegistryMonoStruct, "m", true, true),
+    (var7RegistryMulti, "m", false, true),
+    (var7RegistryOperationOrder, "m", false, true),
+    (var7RegistryOwner, "m", false, true),
+    (var7RegistryParamOrder, "m", false, true),
+  -- exception: last declaration hides a different operation set
+    (var7RegistryShadowFirst, "m", false, true),
+    (var7RegistrySplitBound, "m", true, true),
+    (var7RegistrySplitReverse, "m", true, true),
+    (var7RegistryTypeAfter, "m", false, true),
+    (var7RegistryTypeName, "m", false, true),
+    (var7RegistryUnique, "m", true, true),
+  -- exception: duplicate unused interface
+    (var7RegistryUnused, "m", false, true),
     (var7RootConstLabel, "m", false, true),
     (var7RootConstLocal, "m", false, true),
     (var7RootConstOk, "m", true, true),
@@ -477,16 +515,16 @@ private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootConstSibling, "m", true, true),
     (var7RootConstSibling, "sibling", false, true),
     (var7RootDerivedHandle, "m", false, true),
-    (var7RootDerivedLabel, "m", false, true)
-  ]
-
-private theorem batch11_ok : batch11.all agreesRow = true := by decide +kernel
-
-private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7RootDerivedLabel, "m", false, true),
     (var7RootDerivedLocal, "m", false, true),
     (var7RootDerivedOk, "m", true, true),
     (var7RootFnLabel, "m", false, true),
-    (var7RootFnPositional, "m", true, true),
+    (var7RootFnPositional, "m", true, true)
+  ]
+
+private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
+
+private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootPlainFn, "m", false, false),
     (var7RootPlainFnOk, "m", true, false),
     (var7RootRangeFn, "m", false, true),
@@ -514,16 +552,16 @@ private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnusedCtl, "m", false, true),
     (var7UnusedField, "m", false, true),
     (var7UnusedGuard, "m", true, true),
-    (var7UpdateLabelKey, "m", false, true)
-  ]
-
-private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
-
-private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7UpdateLabelKey, "m", false, true),
     (var7UpdateLabelPlain, "m", false, true),
     (var7UpdateLabelValue, "m", false, true),
     (var7UpdateLabels, "mem", false, true),
-    (var7UpdateLabels, "tail", false, true),
+    (var7UpdateLabels, "tail", false, true)
+  ]
+
+private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
+
+private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
     (var7Variant, "m", false, true),
     (var7VariantNamed, "m", false, true),
     (var7WrongIface, "m", false, true),
@@ -553,16 +591,16 @@ private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (varNestedIf, "good", false, true),
     (varNestedIfLet, "good", true, true),
     (varNestedUse, "good", true, true),
-    (varQuantBinder, "good", true, true)
-  ]
-
-private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
-
-private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
+    (varQuantBinder, "good", true, true),
     (varSelfBlockalias, "good", false, true),
     (varSelfFnarg, "good", false, true),
     (varSelfIfalias, "good", false, true),
-    (varSelfRecordLocal, "good", false, true),
+    (varSelfRecordLocal, "good", false, true)
+  ]
+
+private theorem batch14_ok : batch14.all agreesRow = true := by decide +kernel
+
+private def batch15 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfTuple, "good", false, true),
     (varSelfTupleNested, "good", false, true),
     (varSeqField, "good", false, true),
@@ -581,13 +619,13 @@ private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
     (keyedLog, "tail", true, true)
   ]
 
-private theorem batch14_ok : batch14.all agreesRow = true := by decide +kernel
+private theorem batch15_ok : batch15.all agreesRow = true := by decide +kernel
 
-def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10 ++ batch11 ++ batch12 ++ batch13 ++ batch14
+def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10 ++ batch11 ++ batch12 ++ batch13 ++ batch14 ++ batch15
 
 theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true := by
   change table.all agreesRow = true
-  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok, batch11_ok, batch12_ok, batch13_ok, batch14_ok]
+  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok, batch11_ok, batch12_ok, batch13_ok, batch14_ok, batch15_ok]
 
 /-- Exact boundary on listed effect selections. The flag is the recorded Rust
 admission bit after the explicit conservative exclusions. No claim for other inputs. -/
