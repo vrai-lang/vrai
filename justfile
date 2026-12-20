@@ -687,6 +687,35 @@ negated-guards-test:
 negated-guards-cli-test:
     cd spock && cargo test --locked -p spock-cli --test check negated_guards::
 
+# #585. Reuse the pinned candidate's release builds, CLI and result checks.
+b3-pairs-test:
+    python3 -B -m unittest discover -s research/b3
+
+b3-pairs: b3-pairs-test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$(git -C before rev-parse HEAD)" == "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c" ]]
+    [[ "$(git -C after rev-parse HEAD)" == "76dbf07fb58e51514da399ae7a1041ac8e57c8c4" ]]
+    for file in Cargo.lock specs/{lost_update,tcommit,kvstore}.spock; do
+        cmp "before/spock/$file" "after/spock/$file"
+    done
+    out="$RUNNER_TEMP/b3-perf"
+    mkdir b3-results
+    {
+        git rev-parse HEAD
+        rustc +1.97 -Vv
+        python3 --version
+        grep -m1 'model name' /proc/cpuinfo
+        sha256sum after/spock/{Cargo.lock,specs/{lost_update,tcommit,kvstore}.spock}
+    } >b3-results/environment.txt
+    dir="$PWD/after/formal/experimental/f0029"
+    just --justfile "$dir/b3.just" b3-perf "$PWD/before" "$out" | tee b3-results/smoke.log
+    sha256sum "$out/capture/surface_ast_dump" >>b3-results/environment.txt
+    python3 -IB research/b3/measure.py b3-results "$out" "$dir/rust_search_perf.py"
+
+b3-pairs-report results:
+    python3 -IB research/b3/measure.py {{quote(results)}}
+
 # Hosted engine-perf checks out both revisions independently of the measurement code.
 paired-engine-perf:
     #!/usr/bin/env bash

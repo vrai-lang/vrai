@@ -15,13 +15,17 @@ on:
       paired_head:
         description: Full candidate SHA for paired measurements (requires a full base SHA)
         default: ""
+      b3:
+        description: Run only the pinned issue 585 Rust capture experiment
+        type: boolean
+        default: false
       lower70:
         description: Run only the pinned PR 70 lowering experiment (ignores base and repeats)
         type: boolean
         default: false
 jobs:
   perf:
-    if: ${{ !inputs.lower70 && !inputs.paired_head }}
+    if: ${{ !inputs.b3 && !inputs.lower70 && !inputs.paired_head }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
@@ -128,7 +132,7 @@ jobs:
             spock/perf-${{ matrix.backend }}.*
 
   paired:
-    if: ${{ !inputs.lower70 && inputs.paired_head != '' }}
+    if: ${{ !inputs.b3 && !inputs.lower70 && inputs.paired_head != '' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -183,7 +187,7 @@ jobs:
           if-no-files-found: error
 
   lower70:
-    if: inputs.lower70
+    if: ${{ !inputs.b3 && inputs.lower70 }}
     env:
       GIT_NO_REPLACE_OBJECTS: "1"
     permissions:
@@ -213,9 +217,43 @@ jobs:
           path: lower70-results/
           if-no-files-found: error
 
+  b3:
+    if: inputs.b3
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 76dbf07fb58e51514da399ae7a1041ac8e57c8c4
+          path: after
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - name: Compare release, idle and active Rust capture
+        run: |
+          just b3-pairs
+          cat b3-results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b3-perf-${{ github.run_id }}-${{ github.run_attempt }}
+          path: b3-results/
+          if-no-files-found: error
+
   scan-logs:
     if: always()
-    needs: [perf, paired, lower70]
+    needs: [perf, paired, lower70, b3]
     permissions:
       actions: read
       contents: read
