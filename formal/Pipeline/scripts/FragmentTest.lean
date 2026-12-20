@@ -5119,3 +5119,6 @@ def main (args : List String) : IO Unit := do
   ensure (← verify "renamed" control ⟨59,8⟩) "renamed control refused"
   ensure (← verify "bounds" limit ⟨256,16⟩) "boundary control refused"
   if mode == "complete" then regressions exporter control capture
+
+-- Temporary merge-queue build probe.
+example : (2 : Nat) + 2 = 4 := rfl
