@@ -188,3 +188,21 @@ just inventory DUMP CURRENT_REVISION OUT
 just baseline INSTALL OUT        # run, score and aggregate both snapshots
 just rescore current OUT         # recheck a published result without running anything
 ```
+
+## Strict certified-run scoring
+
+`certified_run` rows are read by `strict.py`, not by the proof-only reader (whose contract
+requires `engine == "not_run"`). It reads the envelope of
+`spock check --experimental-certified-run --experimental-require-certification` as the CLI
+prints it (`certified_strict/search.rs`) and accepts exit 0 or 1 only when the report, the
+checker's claim and the engine's own report name the same run, model and request inventory.
+Exit 15 (an installation with no sealed verifier), a damaged installation and every refusal score
+as non-answers; a reading that does not fit is a `verifier_failure`. It is pinned to the CLI that
+built the installed checker: the older proof-path envelope (no claim) is rejected on purpose.
+
+```sh
+just capture-strict INSTALL SCRATCH OUT   # real outputs of the installed CLI, with a damaged copy
+just adopt-strict OUT                     # into fixtures/strict/real
+just strict-controls                      # remove each guard; its test must go red
+just dispatch-red BASE                    # the harness before this change scores the same runs red
+```

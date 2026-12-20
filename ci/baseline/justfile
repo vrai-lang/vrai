@@ -11,6 +11,18 @@ default:
 # Tool-free: base inheritance, request order, aggregation failures, snapshot binding.
 test:
     {{python}} -B test_baseline.py
+    {{python}} -B test_strict.py
+
+# Remove each guard of the strict scorer in turn: its test must go red, and green again restored.
+strict-controls:
+    {{python}} -B strict_controls.py
+
+# Copy captured strict output (a `capture-strict` OUT) into the fixtures the tests read.
+adopt-strict captured:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p fixtures/strict/real
+    cp -f {{quote(captured)}}/*.json {{quote(captured)}}/*.exit {{quote(captured)}}/provenance.txt fixtures/strict/real/
 
 # Both inventories and their changes. The pinned one must reproduce the 264 historical identities.
 inventory dump current out:
@@ -77,3 +89,48 @@ rescore snapshot out:
     {{python}} -B rows.py aggregate "snapshots/{{snapshot}}.json" "$out/rows.jsonl" "$out/aggregate.json"
     cmp "$out/rows.jsonl" "$from/rows.jsonl"
     cmp "$out/aggregate.json" "$from/aggregate.json"
+
+# Strict certified-run fixtures: the real output of the installed CLI on the three cases plus a
+# damaged copy of the installation. INSTALL holds spock, surface_ast_dump, build.txt and checker/
+# built together. SCRATCH receives the damaged copy; OUT must not exist. Runs the sealed checker.
+capture-strict install scratch out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}; install={{quote(install)}}; scratch={{quote(scratch)}}
+    [[ "$out" = /* && ! -e "$out" && "$install" = /* && "$scratch" = /* && ! -e "$scratch" ]]
+    mkdir "$out" "$scratch"
+    specs="$PWD/fixtures/strict/specs"
+    cd "$specs"
+    run() { # NAME INSTALL MODEL SPEC; the exit is kept beside the stdout
+        set +e
+        "$2/spock" check --experimental-certified-run --experimental-require-certification \
+            "${4:-lost_update.spock}" --model "$3" > "$out/$1.json" 2> "$out/$1.stderr"
+        echo $? > "$out/$1.exit"
+        set -e
+    }
+    run safe "$install" one_proc
+    run violation "$install" two_procs
+    run refused "$install" with_temporal extras.spock
+    run unloaded "$install" unloadable extras.spock
+    run scope "$install" one_proc extras.spock
+    cp -R "$install" "$scratch/damaged"
+    printf '\n' >> "$scratch/damaged/checker/rust_search_check.py"
+    run damaged "$scratch/damaged" one_proc
+    rm -r "$scratch/damaged/checker"
+    run missing "$scratch/damaged" one_proc
+    {
+        echo "build.txt:"; cat "$install/build.txt"
+        echo "sha256 spock: $(shasum -a 256 "$install/spock" | cut -d' ' -f1)"
+        echo "seal: $(cat "$install/seal" 2>/dev/null | head -c 300)"
+    } > "$out/provenance.txt"
+
+# The harness dispatch test against a checkout of the harness before the strict scorer (BASE is the
+# root of such a worktree): the certified-run rows must be red there, and are green here.
+dispatch-red base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest={{quote(base)}}/ci/baseline
+    [[ -f "$dest/run.py" && ! -e "$dest/strict.py" ]]
+    cp -R fixtures strict.py test_strict.py "$dest/"
+    cd "$dest"
+    {{python}} -B -m unittest test_strict.Baseline

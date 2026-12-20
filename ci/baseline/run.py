@@ -31,6 +31,7 @@ from typing import Any
 
 from inventory import CORPUS, ROOT, Identity, Inventory, InventoryError, git, load, require, sha256
 from rows import ANSWERS, MANDATORY, Outcome, Row, RowError, RunPath, Stage, Status, Verdict
+from strict import score_strict
 
 F0029 = ROOT / "formal/experimental/f0029"
 HERE = Path(__file__).resolve().parent
@@ -116,7 +117,7 @@ def manifest(inv: Inventory, install: Path) -> dict[str, Any]:
         "python": os.path.realpath(tools / "python"), "runner": str(runner),
         "runner_sha256": sha256(runner.read_bytes()),
         "harness_revision": git("rev-parse", "HEAD").decode().strip(),
-        "harness_sha256": {name: sha256((HERE / name).read_bytes()) for name in ("inventory.py", "rows.py", "run.py")},
+        "harness_sha256": {name: sha256((HERE / name).read_bytes()) for name in ("inventory.py", "rows.py", "run.py", "strict.py")},
         "host": {"system": platform.system(), "machine": platform.machine(), "release": platform.release()},
         "budgets": {"rust_wall_s": RUST_WALL, "rust_max_distinct": RUST_MAX_DISTINCT, "rust_workers": 1,
                     "certify_wall_s": CERTIFY_WALL, "certify_strategy": "auto",
@@ -347,6 +348,12 @@ def score(out: Path, rows_path: Path) -> None:
         if path is RunPath.CERTIFIED_RUN and a["exit"] is None and not a["timed_out"]:
             outcome, verdict, failing, requests, detail, stages = (
                 Outcome.UNAVAILABLE, None, None, {r: Status.UNRUN for r in identity.requests}, a["detail"], [])
+        elif path is RunPath.CERTIFIED_RUN:
+            # The strict consumer's own contract: the proof-only reader requires engine == not_run.
+            strict = score_strict(identity.requests, identity.entry, identity.model, a["exit"], a["timed_out"],
+                                  stdout, CERTIFY_WALL)
+            outcome, verdict, failing, requests, detail, stages = (
+                strict.outcome, strict.verdict, strict.failing, strict.requests, strict.detail, [])
         elif path is RunPath.RUST:
             outcome, verdict, failing, requests, detail = score_rust(identity, a, stdout)
             stages = []
