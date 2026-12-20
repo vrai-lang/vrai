@@ -1,3 +1,4 @@
+import SpecializationDiscoveryExecution
 import SpecializationDiscoveryMeter
 import SpecializationDiscoveryPhases
 import SpecializationDiscoveryProjection
@@ -24,7 +25,8 @@ run_cmd do
                ``replies_length, ``target_origin, ``refusal, ``emitted, ``Extracted.evidence,
                ``Extracted.selected, ``Extracted.exhausted, ``schedule_sub, ``Extracted.project,
                ``split_callers, ``production_phases,
-               ``meter_eq, ``measured, ``meter_stable, ``poll_budget] do
+               ``meter_eq, ``measured, ``meter_stable, ``poll_budget,
+               ``execute_eq, ``execute_stable, ``executed, ``both_drains, ``execution_ok, ``execution_rejected] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -64,4 +66,10 @@ run_cmd do
 #print axioms measured
 #print axioms meter_stable
 #print axioms poll_budget
+#print axioms execute_eq
+#print axioms execute_stable
+#print axioms executed
+#print axioms both_drains
+#print axioms execution_ok
+#print axioms execution_rejected
 end Independence.Discovery
