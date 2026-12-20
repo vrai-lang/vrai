@@ -1,0 +1,46 @@
+// Bit operators are read only on fixed-width integers. The slice reads neither those types
+// nor the operators, so each model is a gap where the Rust engine faults.
+
+struct State {
+    x: u8,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0u8 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn xor(self) -> Bool {
+        ((1u8 / self.x) ^ 1u8) == 0u8
+    }
+
+    fn shl(self) -> Bool {
+        ((1u8 / self.x) << 1u8) == 0u8
+    }
+
+    fn shr(self) -> Bool {
+        ((1u8 / self.x) >> 1u8) == 0u8
+    }
+}
+
+model xor {
+    init = State::init;
+    next = State::next;
+    invariants = [State::xor];
+}
+
+model shl {
+    init = State::init;
+    next = State::next;
+    invariants = [State::shl];
+}
+
+model shr {
+    init = State::init;
+    next = State::next;
+    invariants = [State::shr];
+}

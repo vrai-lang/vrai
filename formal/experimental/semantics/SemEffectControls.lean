@@ -14,10 +14,12 @@ fragment, agrees on each.
 apart: `left` starts at 10, `right` at 20, each key of `cells` at 0. Shadow fields count what
 each instance should hold; the invariants compare them with what an operation returns. Its
 `swapped` model binds the two initial instances the other way round, and Rust reports
-`State::left_ok` failing after one `bump_left`. The wrong-path, crossed-key, dropped and
-used-twice variants (`counters_confused`, `counters_crossed`, `counters_dropped`,
-`counters_twice`) break the handle discipline: Rust rejects each before checking, and so does
-the source semantics at load (`SemFrame`, `blockHandles`).
+`State::left_ok` failing after one `bump_left`. The wrong-path, crossed-key, dropped,
+used-twice and aliased variants (`counters_confused`, `counters_crossed`, `counters_dropped`,
+`counters_twice`, `counters_aliased`) break the handle discipline: Rust rejects each before
+checking, and so does the source semantics at load (`SemFrame`, `blockHandles`).
+`counters_branch` is the discipline's boundary: Rust accepts it, and load refuses it. The Rust
+outcomes are asserted by `just experimental-semantics-rust`.
 
 `mem_safe` and `tail_safe` check their closures directly. They are regression controls: the
 guarantee for `tail` is derived by substitution in `SemEffectLink` (`tail_source_safe`).
@@ -98,15 +100,24 @@ def frameGap : Loaded → Option String
   | .gap (.frame w) => some w
   | _ => none
 
-/-- **Handle discipline**: the four variants Rust rejects statically are refused at load,
+/-- **Handle discipline**: the five variants Rust rejects statically are refused at load,
 each for the reason Rust gives. Wrong path: `left`'s result stored in `right`. Crossed key: the
 instance taken at `k` put back at `j`. Dropped: an operation's result not put back. Twice: a
-second operation on an instance already consumed. -/
+second operation on an instance already consumed. Aliased: `self.left` moved to a local by
+`let`, which Rust allows only for an operation or a put-back. -/
 theorem handle_refusals :
     frameGap (load countersConfused "confused") = some "handle discipline: instance put in the wrong place" ∧
     frameGap (load countersCrossed "crossed") = some "handle discipline: instance put in the wrong place" ∧
     frameGap (load countersDropped "dropped") = some "handle discipline: instance not put back" ∧
-    frameGap (load countersTwice "twice") = some "handle discipline: instance used twice: p" := by
+    frameGap (load countersTwice "twice") = some "handle discipline: instance used twice: p" ∧
+    frameGap (load countersAliased "aliased") = some "handle discipline: unsupported use of an instance" := by
+  decide +kernel
+
+/-- **The boundary refuses, it does not skip.** An operation inside an `if` branch is outside
+the shapes the discipline reads. Rust accepts the model (70 states); load refuses it rather
+than pass it unchecked. -/
+theorem handle_boundary :
+    frameGap (load countersBranch "branch") = some "handle discipline: unsupported use of an instance" := by
   decide +kernel
 
 /-! ## Keyed isolation
@@ -140,6 +151,12 @@ def isolatedOver (g : Surface.Graph) (m : String) (S : List Val) : Bool :=
   | .ready ctx _ => S.all fun v => (successors ctx v).all (isolated v)
   | _ => false
 
+/-- The corpus `keyed_log` closures have the sizes Rust reports (103 and 83 states). Their
+generated check is a gap at the bounded table key, so no verdict is claimed. -/
+theorem keyed_log_counts :
+    (closureOf keyedLog "mem" 400).length = 103 ∧ (closureOf keyedLog "tail" 400).length = 83 := by
+  decide +kernel
+
 theorem keyed_isolation :
     isolatedOver countersPilot "good" (closureOf countersPilot "good" 256) = true ∧
     isolated (ct0 (cell 10) (cell 20)) (ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 0 (cell 0) (cell 1))
@@ -154,4 +171,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.counters_safe
 #print axioms SourceSem.EffectControls.swapped_violation
 #print axioms SourceSem.EffectControls.handle_refusals
+#print axioms SourceSem.EffectControls.handle_boundary
+#print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

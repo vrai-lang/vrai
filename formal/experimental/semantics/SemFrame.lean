@@ -190,11 +190,15 @@ lowering enforces, for the pilot fragment: an action's body is `let` statements 
 * An operation on `self.F` (a field `any I`) or on `self.F[k]` (a table of `any I`) consumes
   it; an operation on a local instance consumes the local. Nothing is consumed twice.
 * The instance an operation returns (a `let x` or the first name of `let (x, r)`) has the
-  origin of the one it consumed. `let y = x` moves `x` to `y`. `I::new()` returns a fresh instance, with no origin.
+  origin of the one it consumed. `let y = x` moves a local `x` to `y`; a field of `self` is
+  never moved by `let`. `I::new()` returns a fresh instance, with no origin.
 * The tail record puts each live instance with an origin back at it: `F: x`, or
   `F: self.F.update(k, x)` with the same key `k`. It puts no instance anywhere else, and no
   field `G` of `self` in another instance field.
-* A tail that is not a record literal leaves no live instance with an origin. -/
+* A tail that is not a record literal leaves no live instance with an origin.
+* Anything else that names a handle field of `self`, an instance with an origin or a
+  consumed one, or a construct this check does not look inside (`mentions` gives `?`), is
+  refused: an unread shape never passes silently. -/
 
 inductive Origin where
   | field (f : String)
@@ -223,6 +227,42 @@ def localName : Expr → Option String
   | .mk (.path ⟨[x], _⟩) _ => some x.text
   | _ => none
 
+/-- What an expression names: `self.f` for a field of `self`, `x` for a local, and `?` for a
+construct this check does not look inside. -/
+def mentions : Nat → Expr → List String
+  | 0, _ => ["?"]
+  | n + 1, .mk k _ =>
+    let go := mentions n
+    let blk : Block → List String := fun
+      | .mk ss t _ => (ss.flatMap fun
+          | .let_ _ _ e _ => go e
+          | .require e _ => go e
+          | .requireLet _ e _ => go e) ++ go t
+    let dom : Binder → List String := fun
+      | .mk _ (.in_ e) _ => go e
+      | .mk _ (.type _) _ => []
+    let args : List Arg → List String := fun as => as.flatMap fun | .mk _ v => go v
+    match k with
+    | .bool _ | .int _ | .selfValue | .hole => []
+    | .path ⟨[x], _⟩ => [x.text]
+    | .path _ => []
+    | .field (.mk .selfValue _) f => ["self." ++ f.text]
+    | .field a _ | .unary _ a | .component a _ _ => go a
+    | .tuple xs | .set xs | .seq xs => xs.flatMap go
+    | .binary _ a b | .index a b | .range a b _ | .mapOf a b [] => go a ++ go b
+    | .mapOf a b bs => go a ++ go b ++ bs.flatMap dom
+    | .map es => es.flatMap fun (a, b) => go a ++ go b
+    | .if_ c t o => go c ++ blk t ++ (o.map go).getD []
+    | .block b => blk b
+    | .struct _ _ fs base =>
+      (fs.flatMap fun (x, e) => match e with | some e => go e | none => [x.text]) ++ (base.map go).getD []
+    | .method r _ as => go r ++ args as
+    | .call c as => go c ++ args as
+    | .quant _ bs b => bs.flatMap dom ++ blk b
+    | .any bs (.arms as) => bs.flatMap dom ++ as.flatMap go
+    | .any bs (.block b) => bs.flatMap dom ++ blk b
+    | _ => ["?"]
+
 /-- The live instances, and what has been consumed. -/
 structure Handles where
   live : List (String × Origin) := []
@@ -234,6 +274,13 @@ def returnedName : Pattern → Option String
   | .mk (.tuple [.mk (.path ⟨[x], _⟩) _, _]) _ => some x.text
   | _ => none
 
+/-- Names an expression may not mention outside the shapes the discipline reads: a handle
+field of `self`, an instance with an origin, a consumed instance, or an unread construct. -/
+def touches (plain keyed : List String) (hs : Handles) (e : Expr) : Bool :=
+  (mentions 256 e).any fun x =>
+    x = "?" || (plain ++ keyed).any (fun f => x = "self." ++ f) || x ∈ hs.used ||
+      (match Ident.lookup x hs.live with | some o => o ≠ .fresh | none => false)
+
 def letHandles (bound plain keyed : List String) (hs : Handles) (p : Pattern) (e : Expr) :
     Except String Handles :=
   let consume (key : String) (o : Origin) : Except String Handles :=
@@ -241,52 +288,61 @@ def letHandles (bound plain keyed : List String) (hs : Handles) (p : Pattern) (e
     match returnedName p with
     | some x => .ok { live := (x, o) :: hs.live, used := key :: hs.used }
     | none => .error "operation result pattern"
-  match e with
-  | .mk (.method r _ _) _ =>
+  let other : Except String Handles :=
+    if touches plain keyed hs e then .error "unsupported use of an instance" else .ok hs
+  -- The receiver an operation consumes, or a value moved by `let`: `self.F`, `self.F[k]`, a
+  -- local instance.
+  let take (r : Expr) (otherwise : Except String Handles) : Except String Handles :=
     match selfField r, r with
-    | some f, _ => if f ∈ plain then consume ("self." ++ f) (.field f) else .ok hs
+    | some f, _ => if f ∈ plain then consume ("self." ++ f) (.field f) else otherwise
     | none, .mk (.index b k) _ =>
       match selfField b, localName k with
-      | some f, some kx => if f ∈ keyed then consume ("self." ++ f ++ "[" ++ kx ++ "]") (.key f kx) else .ok hs
-      | some f, none => if f ∈ keyed then .error "instance key" else .ok hs
-      | none, _ => .ok hs
+      | some f, some kx => if f ∈ keyed then consume ("self." ++ f ++ "[" ++ kx ++ "]") (.key f kx) else otherwise
+      | some f, none => if f ∈ keyed then .error "instance key" else otherwise
+      | none, _ => otherwise
     | none, _ => match localName r with
       | some x => match Ident.lookup x hs.live with
-        | some o => consume x o
-        | none => .ok hs
-      | none => .ok hs
+        | some o => if x ∈ hs.used then .error ("instance used twice: " ++ x) else consume x o
+        | none => otherwise
+      | none => otherwise
+  match e with
+  | .mk (.method r _ as) _ =>
+    if as.any (fun | .mk _ v => touches plain keyed hs v) then .error "unsupported use of an instance"
+    else take r other
   | .mk (.call (.mk (.path ⟨[i, _], _⟩) _) _) _ =>
     if i.text ∈ bound then
       match returnedName p with
       | some x => .ok { hs with live := (x, .fresh) :: hs.live }
       | none => .error "operation result pattern"
-    else .ok hs
+    else other
+  -- `let y = x` moves a local instance. A field of `self` is not moved this way: it only
+  -- receives operations or is put back, as the Rust lowering requires.
   | _ => match localName e with
-    | some x => match Ident.lookup x hs.live with
-      | some o => consume x o
-      | none => .ok hs
-    | none => .ok hs
+    | some _ => take e other
+    | none => other
 
-/-- The field `fname` of the tail record gets `e`. -/
-def fieldOk (plain keyed : List String) (live : List (String × Origin)) (fname : String) (e : Expr) :
-    Bool :=
+/-- The field `fname` of the tail record gets `e`: an instance at its own origin, a table
+update at the key it was taken from, `self.F` at `F`, or a value that touches no instance
+(`bad` says which do). -/
+def fieldOk (plain keyed : List String) (live : List (String × Origin)) (bad : Expr → Bool)
+    (fname : String) (e : Expr) : Bool :=
   match localName e with
   | some x => match Ident.lookup x live with
     | some o => o = .fresh || o = .field fname
-    | none => true
+    | none => !bad e
   | none => match e with
     | .mk (.method b u [.mk _ k, .mk _ v]) _ =>
       match selfField b, localName v with
       | some g, some x =>
         if u.text = "update" ∧ g ∈ keyed then
           match Ident.lookup x live with
-          | some o => g = fname && (o = .fresh || some o = (localName k).map (.key g ·))
-          | none => true
-        else true
-      | _, _ => true
+          | some o => g = fname && (o = .fresh || some o = (localName k).map (.key g ·)) && !bad k
+          | none => !bad e
+        else !bad e
+      | _, _ => !bad e
     | _ => match selfField e with
-      | some g => !(g ∈ plain) || g = fname
-      | none => true
+      | some g => if g ∈ plain ∨ g ∈ keyed then g = fname else true
+      | none => !bad e
 
 /-- The tail record puts the instance with origin `o` back. -/
 def placed (fs : List (Ident × Option Expr)) (x : String) : Origin → Bool
@@ -303,18 +359,27 @@ def blockHandles (bound plain keyed : List String) : Block → Option String
   | .mk ss t _ =>
     let step := fun (acc : Except String Handles) (st : Stmt) => match acc, st with
       | .ok hs, .let_ p _ e _ => letHandles bound plain keyed hs p e
+      | .ok hs, .require e _ | .ok hs, .requireLet _ e _ =>
+        if touches plain keyed hs e then .error "unsupported use of an instance" else .ok hs
       | acc, _ => acc
     match ss.foldl step (.ok {}) with
     | .error w => some w
     | .ok hs =>
       let live := hs.live.filter fun (x, _) => x ∉ hs.used
+      -- Instances placed by the record are checked by `fieldOk`; everything else touching one
+      -- is refused.
+      let bad := touches plain keyed { hs with live := live }
       match t with
-      | .mk (.struct _ _ fs _) _ =>
-        if !(fs.all fun (n, e) => fieldOk plain keyed live n.text ((e.getD (.mk (.path ⟨[n], n.span⟩) n.span))))
+      | .mk (.struct _ _ fs base) _ =>
+        if (base.map bad).getD false then some "unsupported use of an instance"
+        else if !(fs.all fun (n, e) => fieldOk plain keyed live bad n.text ((e.getD (.mk (.path ⟨[n], n.span⟩) n.span))))
         then some "instance put in the wrong place"
         else if !(live.all fun (x, o) => placed fs x o) then some "instance not put back"
         else none
-      | _ => if live.any (fun (_, o) => o ≠ .fresh) then some "instance not put back" else none
+      | _ =>
+        if live.any (fun (_, o) => o ≠ .fresh) then some "instance not put back"
+        else if bad t then some "unsupported use of an instance"
+        else none
 
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
@@ -376,7 +441,8 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
     (es.filterMap ModelEntry.handler?)
   let names := bound.map (·.1)
-  match methods.findSome? (fun f => blockHandles names (plainHandles names state)
+  -- A model that binds no effect has no instances to discipline.
+  match if names = [] then none else methods.findSome? (fun f => blockHandles names (plainHandles names state)
       (keyedHandles names state) f.body) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()

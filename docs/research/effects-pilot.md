@@ -189,6 +189,39 @@ Hand-written correspondence for `write_read`:
 Changing the handler from `Mem` to `Tail` needed `tail_sim` (10 lines), an encoder, and the
 two checks.
 
+## Status at checkpoint 12
+
+- **Handle admission refuses at its boundary.** `blockHandles` refuses anything it does not
+  read. That covers any expression naming a handle field of `self`, an instance with an
+  origin, a consumed instance, or a construct it does not look inside. `handle_refusals`
+  covers five variants, all of which Rust also rejects; `counters_aliased` is the new one.
+  `handle_boundary` (`counters_branch`, an operation inside an `if` branch) is one that Rust
+  accepts and load refuses: incomplete, never unchecked.
+- **Rust controls are automated.** `just experimental-semantics-rust SPOCK` checks all 40
+  fixtures against `fixtures/rust_outcomes.json`.
+- **Smaller items.**
+  - `bit_operators_gap` controls `^`, `<<` and `>>`. They apply only to fixed-width integers,
+    which the slice does not read.
+  - `keyed_log_counts` checks the corpus `keyed_log` sizes (103 and 83).
+  - The 625-state `two_counters` closure exceeded 16 GiB under `decide +kernel` and is
+    deferred.
+  - Bounded table keys are still a gap.
+
+**Generating the correspondence from F0029 evidence** (not started). The 256-world check
+shows proof reuse, not speed, and it is hand-scoped. Generating it would need:
+
+1. A Rust-emitted, typed encoding of the effect model. Today `EModel`, the handlers and the
+   encoders are written by hand from the source (about 75 lines). The lowering already
+   resolves `type I = H` and records `St.effects`, so it could emit the interface signature,
+   the per-label operation sequence and each handler's operations. F0029 assembly currently
+   requires `st.effects = []`.
+2. A domain the evidence fixes, instead of the hand-written box. The checker's reachable
+   rows (B3 capture) would serve, with `checkReported`-style certification that the rows are
+   closed. Correspondence would then be checked over the rows Rust already explored.
+3. A per-handler `HSim` obligation as the only hand-written proof. `tail_sim` is 10 lines
+   here. The rest (`agreeAt`, the box closure and the predicate correspondence) becomes a
+   receipt check, so changing the handler re-runs checks and re-proves only `HSim`.
+
 ## Risks
 
 - **Cost.** 625 states under `decide +kernel` has not been measured.

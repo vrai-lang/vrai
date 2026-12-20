@@ -1,0 +1,548 @@
+{
+ "atoms.spock": {
+  "listed": {
+   "kind": "invariant",
+   "name": "State::total",
+   "trace": 3
+  }
+ },
+ "bits.spock": {
+  "shl": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::shl: division by zero",
+   "trace": 1
+  },
+  "shr": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::shr: division by zero",
+   "trace": 1
+  },
+  "xor": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::xor: division by zero",
+   "trace": 1
+  }
+ },
+ "boundaries.spock": {
+  "field_nats": {
+   "kind": "error",
+   "message": "computing the initial states: -1 is not a Nat: a Nat is never negative"
+  },
+  "let_nats": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::let_nats: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "let_range": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "param_nats": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::param_nats: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "param_range": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "result_nats": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::result_nats: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "result_range": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "builtins.spock": {
+  "concat": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::concat: division by zero",
+   "trace": 1
+  },
+  "concat_clean": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "seq_update": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::seq_update: division by zero",
+   "trace": 1
+  }
+ },
+ "computed.spock": {
+  "computed": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "consts.spock": {
+  "fine": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "map_nat": {
+   "kind": "error",
+   "message": "evaluating the constant M: -1 is not a Nat: a Nat is never negative"
+  },
+  "range": {
+   "kind": "error",
+   "message": "the constant B is outside its type 0..=2"
+  },
+  "seq_nat": {
+   "kind": "error",
+   "message": "evaluating the constant Q: -1 is not a Nat: a Nat is never negative"
+  },
+  "set_nat": {
+   "kind": "error",
+   "message": "evaluating the constant S: -1 is not a Nat: a Nat is never negative"
+  }
+ },
+ "counters_aliased.spock": {
+  "aliased": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "counters_branch.spock": {
+  "branch": {
+   "distinct": 70,
+   "kind": "ok"
+  }
+ },
+ "counters_confused.spock": {
+  "confused": {
+   "kind": "error",
+   "message": "right must get the Counter the last operation on it returned"
+  }
+ },
+ "counters_crossed.spock": {
+  "crossed": {
+   "kind": "error",
+   "message": "cells holds a Counter per key: put the instance back with `cells: self.cells.update(k, h)`, k the key it was taken at and h what the last operation returned"
+  }
+ },
+ "counters_dropped.spock": {
+  "dropped": {
+   "kind": "error",
+   "message": "the Counter in l is dropped: put it back with `left: l`"
+  }
+ },
+ "counters_pilot.spock": {
+  "good": {
+   "distinct": 70,
+   "kind": "ok"
+  },
+  "swapped": {
+   "kind": "invariant",
+   "name": "State::left_ok",
+   "trace": 2
+  }
+ },
+ "counters_twice.spock": {
+  "twice": {
+   "kind": "error",
+   "message": "p is a Counter that an operation already used: the next operation takes the Counter the last one returned"
+  }
+ },
+ "dup_requests.spock": {
+  "twice": {
+   "kind": "invariant",
+   "name": "State::small",
+   "trace": 3
+  }
+ },
+ "exprs.spock": {
+  "all_false_first": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "all_fault_first": {
+   "kind": "error",
+   "message": "evaluating the constant A: division by zero"
+  },
+  "block_negated_minimum": {
+   "kind": "error",
+   "message": "evaluating the constant B: integer overflow"
+  },
+  "false_and_fault": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "fault_and_false": {
+   "kind": "error",
+   "message": "evaluating the constant A: division by zero"
+  },
+  "ignored_argument": {
+   "kind": "error",
+   "message": "evaluating the constant B: division by zero"
+  }
+ },
+ "guards.spock": {
+  "beside": {
+   "kind": "error",
+   "message": "computing the successors of a state: division by zero",
+   "trace": 1
+  },
+  "deadlock_off": {
+   "distinct": 2,
+   "kind": "ok"
+  },
+  "deadlock_on": {
+   "kind": "deadlock",
+   "trace": 2
+  },
+  "fault_after": {
+   "kind": "deadlock",
+   "trace": 1
+  },
+  "fault_before": {
+   "kind": "error",
+   "message": "computing the successors of a state: division by zero",
+   "trace": 1
+  },
+  "fault_let": {
+   "kind": "error",
+   "message": "computing the successors of a state: division by zero",
+   "trace": 1
+  },
+  "ordered": {
+   "distinct": 3,
+   "kind": "ok"
+  },
+  "set_order": {
+   "distinct": 2,
+   "kind": "ok"
+  },
+  "twice": {
+   "distinct": 2,
+   "kind": "ok"
+  }
+ },
+ "init.spock": {
+  "init_empty": {
+   "kind": "error",
+   "message": "no initial state was generated"
+  },
+  "init_fault": {
+   "kind": "error",
+   "message": "computing the initial states: division by zero"
+  },
+  "init_twice": {
+   "distinct": 2,
+   "kind": "ok"
+  }
+ },
+ "joint.spock": {
+  "joint": {
+   "kind": "error",
+   "message": "evaluating State::inverse: division by zero",
+   "trace": 2
+  },
+  "joint_fault": {
+   "kind": "error",
+   "message": "evaluating the constant K: division by zero"
+  }
+ },
+ "load.spock": {
+  "dependency": {
+   "kind": "error",
+   "message": "evaluating the constant B: division by zero"
+  },
+  "false_first": {
+   "kind": "assumption",
+   "name": "no"
+  },
+  "fault_first": {
+   "kind": "error",
+   "message": "evaluating boom: division by zero"
+  },
+  "negated_minimum": {
+   "kind": "error",
+   "message": "evaluating the constant A: integer overflow"
+  },
+  "repaired": {
+   "kind": "assumption",
+   "name": "no"
+  },
+  "unused_fault": {
+   "kind": "error",
+   "message": "evaluating the constant A: division by zero"
+  }
+ },
+ "lost_update_guard.spock": {
+  "one_proc": {
+   "distinct": 3,
+   "kind": "ok"
+  },
+  "two_procs": {
+   "distinct": 12,
+   "kind": "ok"
+  }
+ },
+ "method.spock": {
+  "clean": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "collide": {
+   "kind": "invariant",
+   "name": "State::collide",
+   "trace": 1
+  },
+  "faulting": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::faulting: division by zero",
+   "trace": 1
+  }
+ },
+ "nat.spock": {
+  "countdown": {
+   "kind": "error",
+   "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
+   "trace": 2
+  }
+ },
+ "natif.spock": {
+  "int_first": {
+   "distinct": 2,
+   "kind": "ok"
+  },
+  "let_then": {
+   "kind": "error",
+   "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "nat_first": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::nat_first: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  }
+ },
+ "natmap.spock": {
+  "helper_minus": {
+   "kind": "error",
+   "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "let_minus": {
+   "kind": "error",
+   "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "minus": {
+   "kind": "error",
+   "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
+   "trace": 1
+  },
+  "plus": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "negbound.spock": {
+  "negated": {
+   "kind": "error",
+   "message": "evaluating the constant --9223372036854775808 - 1: integer overflow"
+  }
+ },
+ "orders.spock": {
+  "deadlock_and_false": {
+   "kind": "invariant",
+   "name": "State::below_three",
+   "trace": 4
+  },
+  "deadlock_and_step_fault": {
+   "kind": "error",
+   "message": "computing the successors of a state: division by zero",
+   "trace": 2
+  },
+  "deadlock_only": {
+   "kind": "deadlock",
+   "trace": 4
+  },
+  "false_then_fault": {
+   "kind": "invariant",
+   "name": "State::small",
+   "trace": 3
+  },
+  "fault_then_false": {
+   "kind": "error",
+   "message": "evaluating State::divides: division by zero",
+   "trace": 3
+  },
+  "step_fault": {
+   "kind": "error",
+   "message": "computing the successors of a state: division by zero",
+   "trace": 3
+  },
+  "step_fault_and_false": {
+   "kind": "invariant",
+   "name": "State::not_two",
+   "trace": 3
+  },
+  "step_fault_and_fault": {
+   "kind": "error",
+   "message": "evaluating State::nonzero: division by zero",
+   "trace": 3
+  },
+  "successor_first": {
+   "kind": "invariant",
+   "name": "State::not_one",
+   "trace": 2
+  },
+  "two_false": {
+   "kind": "invariant",
+   "name": "State::small",
+   "trace": 3
+  },
+  "two_faults": {
+   "kind": "error",
+   "message": "evaluating State::nonzero: division by zero",
+   "trace": 3
+  }
+ },
+ "orders_range.spock": {
+  "range_and_fault": {
+   "kind": "invariant",
+   "name": "State.x: 0..=3",
+   "trace": 3
+  }
+ },
+ "plan.spock": {
+  "field": {
+   "kind": "error",
+   "message": "the constant F is outside its type State"
+  },
+  "fine": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "map_key": {
+   "kind": "error",
+   "message": "the constant K is outside its type Map<0..=2, Bool>"
+  },
+  "map_value": {
+   "kind": "error",
+   "message": "the constant V is outside its type Map<D, 0..=2>"
+  },
+  "nat_key": {
+   "kind": "error",
+   "message": "evaluating the constant NK: -1 is not a Nat: a Nat is never negative"
+  },
+  "payload": {
+   "kind": "error",
+   "message": "the constant P is outside its type Mode"
+  },
+  "seq_elem": {
+   "kind": "error",
+   "message": "the constant Q is outside its type Seq<0..=2>"
+  },
+  "set_elem": {
+   "kind": "error",
+   "message": "the constant E is outside its type Set<0..=2>"
+  }
+ },
+ "predbound.spock": {
+  "predecessor": {
+   "kind": "error",
+   "message": "evaluating the constant -9223372036854775808 - 1: integer overflow"
+  }
+ },
+ "preds.spock": {
+  "slots": {
+   "kind": "invariant",
+   "name": "State::small",
+   "trace": 2
+  }
+ },
+ "range_trace.spock": {
+  "past_bound": {
+   "kind": "invariant",
+   "name": "State.x: 0..=3",
+   "trace": 3
+  }
+ },
+ "rec_missing.spock": {
+  "m": {
+   "kind": "error",
+   "message": "State needs field y, or `..base` for the rest: `State { ..base, f: e }`"
+  }
+ },
+ "rec_other.spock": {
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "rec_spread.spock": {
+  "m": {
+   "distinct": 2,
+   "kind": "ok"
+  }
+ },
+ "rec_twice.spock": {
+  "m": {
+   "kind": "error",
+   "message": "field x is given twice"
+  }
+ },
+ "rec_unknown.spock": {
+  "m": {
+   "kind": "error",
+   "message": "State has no field z"
+  }
+ },
+ "rec_unreached.spock": {
+  "m": {
+   "kind": "error",
+   "message": "field x is given twice"
+  }
+ },
+ "variant.spock": {
+  "payload": {
+   "kind": "invariant",
+   "name": "State.m: Mode",
+   "trace": 2
+  }
+ },
+ "widen.spock": {
+  "aliases": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::union_fault_left: division by zero",
+   "trace": 1
+  },
+  "cond_difference": {
+   "kind": "error",
+   "message": "computing the initial states: evaluating State::cond_difference: division by zero",
+   "trace": 1
+  },
+  "difference": {
+   "kind": "invariant",
+   "name": "State.x: 1..=2",
+   "trace": 2
+  },
+  "intersect": {
+   "kind": "invariant",
+   "name": "State.x: 1..=2",
+   "trace": 2
+  }
+ },
+ "write_read.spock": {
+  "mem": {
+   "distinct": 15,
+   "kind": "ok"
+  },
+  "tail": {
+   "distinct": 13,
+   "kind": "ok"
+  },
+  "zero": {
+   "kind": "invariant",
+   "name": "State::read_back",
+   "trace": 2
+  }
+ }
+}

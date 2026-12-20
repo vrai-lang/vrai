@@ -322,6 +322,13 @@ theorem sequence_operators :
     diagnoseAt builtins "concat_clean" (st 0) = some (.ok none) ∧
     gapRule (diagnoseAt builtins "seq_update" (st 0)) = some "method" := by decide +kernel
 
+/-- `^`, `<<` and `>>` apply only to fixed-width integers. The slice reads neither, so each
+model of `bits.spock` is a gap at load, where the Rust engine faults dividing by zero inside
+the operand: no verdict is given. -/
+theorem bit_operators_gap :
+    ["xor", "shl", "shr"].all (fun m => match load bits m with | .gap _ => true | _ => false) = true := by
+  decide +kernel
+
 /-! ## Declared types meeting values -/
 
 /-- A constant crosses its declared type at load: a negative value in a `Nat` position of a
@@ -461,6 +468,7 @@ theorem record_spread : Safe rec_spread "m" :=
 #print axioms nat_first_let
 #print axioms int_first_branch
 #print axioms sequence_operators
+#print axioms bit_operators_gap
 #print axioms constants_checked
 #print axioms constants_within
 #print axioms nat_positions_checked
