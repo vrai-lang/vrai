@@ -625,17 +625,42 @@ def conformance (handler : String) (iface : TraitItem) (ops : List FnItem) : Opt
           (mine f.ret).isSome && mine f.ret == want t.ret then none
       else some ("an operation implemented with another signature: " ++ t.name.text)
 
+/-- A body keeps its source owner even if no model selects or calls it.
+The receiver is a property of the callable, not of the enclosing impl. -/
+inductive BodySite where
+  | free
+  | method (block : ImplItem)
+  | derived (st : StructItem)
+
+def BodySite.owner : BodySite → Option String
+  | .free => none
+  | .method i => some i.ty.text
+  | .derived s => some s.name.text
+
+structure CallableBody where
+  site : BodySite
+  fn : FnItem
+
+/-- The source side of `fn_items`. Keep templates here too, so exclusions
+are explicit. Trait methods have only signatures. `itemsRead` refuses laws,
+plain traits, tests and already-lowered interface items. -/
+def itemBodies : Item → List CallableBody
+  | .fn f => [⟨.free, f⟩]
+  | .impl i => i.items.map (⟨.method i, ·⟩)
+  | .struct s => s.derived.map (⟨.derived s, ·⟩)
+  | .trait _ | .interface _ | .const _ | .type _ | .model _ | .test _ | .use _ | .spec _ => []
+
+def bodyInventory (items : List Item) := items.flatMap itemBodies
+
 /-- In the single entry unit, `none` is the free-function namespace. Rust lifts
 monomorphic effect implementations onto their owner and treats derived fields as
 methods (F0012). The pilot conservatively uses the owner for every impl. -/
 abbrev CallableKey := Option String × String
 
 def callableKeys (items : List Item) : List CallableKey :=
-  items.flatMap fun
-    | .impl i => i.items.map fun f => (some i.ty.text, f.name.text)
-    | .struct s => s.derived.map fun f => (some s.name.text, f.name.text)
-    | .fn f => if f.typeParams.isEmpty then [(none, f.name.text)] else []
-    | _ => []
+  (bodyInventory items).filterMap fun b =>
+    if b.site.owner.isNone && !b.fn.typeParams.isEmpty then none
+    else some (b.site.owner, b.fn.name.text)
 
 /-- Return the first key whose second occurrence has been reached. Each
 namespace starts with its own empty list. -/
@@ -753,9 +778,10 @@ def implementationIssue (items : List Item) (effects : List TraitItem) : Option 
 
 /-- All inherent, monomorphic impl blocks of one owner, in declaration order. -/
 def inherentMethods (items : List Item) (owner : String) : List FnItem :=
-  items.flatMap fun
-    | .impl i => if i.ty.text = owner ∧ i.traitPath.isNone ∧ concreteImpl i then i.items else []
-    | _ => []
+  (bodyInventory items).filterMap fun
+    | ⟨.method i, f⟩ =>
+      if i.ty.text == owner && i.traitPath.isNone && concreteImpl i then some f else none
+    | _ => none
 
 /-- The discipline over every method and function: no parameter type names one of `bad` (the
 state, the handler structs, the interfaces); an action is checked by `blockHandles`, with
@@ -1133,10 +1159,7 @@ def incoming (owner : String) (f : FnItem) : List (String × List String) :=
   (key, [f.name.text]) :: deps.map (·, [key])
 
 def blocking (items : List Item) (bound : List (String × EffectBinding)) : List (String × String) :=
-  let deps := items.flatMap fun
-    | .impl i => i.items.flatMap (incoming i.ty.text)
-    | .fn f => incoming "" f
-    | _ => []
+  let deps := (bodyInventory items).flatMap fun b => incoming (b.site.owner.getD "") b.fn
   let stops := EffectTypes.follow deps.length deps [""]
   bound.flatMap fun (i, b) => b.iface.items.filterMap fun t =>
     if b.struct.name.text ++ "::" ++ t.name.text ∈ stops then some (i, t.name.text) else none
@@ -1211,16 +1234,16 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
     | .struct s => if s.name.text = io.text ∧ s.typeParams = [] then some s else none
     | _ => none)
   let methods := inherentMethods items io.text
-  let functions := items.filterMap fun | .fn f => some f | _ => none
-  let structs := items.filterMap fun | .struct s => some s | _ => none
+  let inventory := bodyInventory items
+  let functions := inventory.filterMap fun | ⟨.free, f⟩ => some f | _ => none
+  let structs : List StructItem := items.filterMap fun | .struct s => some s | _ => none
   -- Implementations and derived fields use their owner, free functions and bindings the state.
-  let bodies := items.flatMap fun
-    | .struct s => s.derived.map fun f => (s, Expr.mk (.block f.body) f.span)
-    | .impl i =>
-      let own := (structs.find? (·.name.text = i.ty.text)).getD state
-      i.items.map fun f => (own, Expr.mk (.block f.body) f.span)
-    | .fn f => [(state, Expr.mk (.block f.body) f.span)]
-    | _ => []
+  let bodies : List (StructItem × Expr) := inventory.map fun b =>
+    let own : StructItem := match b.site with
+      | .derived s => s
+      | .method i => (structs.find? fun (s : StructItem) => s.name.text == i.ty.text).getD state
+      | .free => state
+    (own, Expr.mk (.block b.fn.body) b.fn.span)
   match (bodies ++ bindings.map (state, ·.2.2)).findSome? (fun (st, e) => recordGap st 256 e) with
   | some g => .gap g
   | none => pure ()
