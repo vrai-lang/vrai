@@ -92,3 +92,52 @@ used only the three standard axioms above. Staging rejected both a
 different exported graph and a planted import of `SemEffectControls`
 in the indexed checker. The sub-4 GiB target awaits quiet-host
 measurement. The admission and substitution work remain separate.
+
+## Second graph and rejection controls (CP7–12)
+
+`OrderCover` and `OrderClosure` import neither the first cover nor its
+proof. They instantiate the same proposal and proof functions on
+`init_order.m`. No checker, planning, ranking or proof rule changed.
+The second set of four endpoints proves the same statements on its own
+input. Only the control module compares the two independently quoted
+covers. They are definitionally equal. Both proofs check all 625 rows,
+including the final row, and both diagnostic edge counts agree.
+
+| Control | Kernel result |
+| --- | --- |
+| Remove row 125 from each cover | The singleton start remains. Its actual `bump_left(1)` successor is absent. The indexed and ordinary start-row checks and `checkSafe` all reject. |
+| Replace that successor's second table key with 2 | All 625 proposed positions still match. The full-value comparison and `checkSafe` both reject. |
+| Append key 2 to the valid keys 0 and 1 | Every one of the five successor lookups succeeds. The generated check fails and diagnosis is `predicateFalse 0`. Both row checks reject. This is a synthetic row, with no assertion of reachability. |
+| Interchange the initial field assignments | Ordinary `add(0)` leaves an unobservable swap. In two scratch exports of `init_order`, `add(1)` makes the result observable. The first graph starts with right 1, the second with left 1. Each loads cleanly and rejects the other's singleton in `startsIn`. |
+
+The controls import no closure proofs. Neither closure imports a control.
+The five control endpoints used only the standard axioms above or none.
+The two scratch sources keep the original constructor order and literal
+field order. Only the call argument, then the assignment of its returned
+instance, differ. They are outside the corpus and provide no admission
+evidence.
+
+### Guarded development runs
+
+| Module | Kernel type checking of `closed` | Process wall | Process peak RSS |
+| --- | ---: | ---: | ---: |
+| TwoCover | | 2.97 s | 585.4 MiB |
+| TwoClosure | 71.1 s | 72.12 s | 1,025.6 MiB |
+| OrderCover | | 3.03 s | 585.7 MiB |
+| OrderClosure | 72.5 s | 73.78 s | 1,030.9 MiB |
+| EffectControls | | 3.95 s | 847.9 MiB |
+
+These are observations from the individual guarded checks, with the
+matching prerequisites reused. Both closure processes started with
+one-minute load below 14. Longer averages were elevated, so the table
+does not establish a quiet-host performance result. The profiler reports
+kernel type checking for the scoped theorem. Wall and RSS are the
+runner's per-process `wall` and `peak_bytes`, including elaboration.
+There was no retry of the earlier over-limit monolithic closure.
+
+For a clean 23-module run use
+`just experimental-effects-cohort RUNNER EXPORTER OUT`. This includes
+the first closure, the second closure and the controls. The recipe
+stages into an absent output path and waits for all three load averages
+to be below 14 before each leaf. The engineering target is below 4 GiB
+per process. Review of admission and timing under that gate remain open.

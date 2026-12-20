@@ -13,6 +13,10 @@ experimental-effects-inputs runner exporter out:
 experimental-effects-two runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} two
 
+# Independently check both closures, followed by the corruption controls.
+experimental-effects-cohort runner exporter out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} cohort
+
 _effects runner exporter out target:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -20,6 +24,9 @@ _effects runner exporter out target:
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /private/tmp/* ]]
     just experimental-effects-stage {{quote(exporter)}} "$out"
+    if [[ {{quote(target)}} = cohort ]]; then
+        python3 -IB order_controls.py {{quote(exporter)}} "$out"
+    fi
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     cd "$out"
@@ -28,6 +35,8 @@ _effects runner exporter out target:
     case {{quote(target)}} in
         inputs) leaves+=(EffectProbe) ;;
         two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
+        cohort) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure OrderCover OrderClosure
+            ControlGraphs EffectControls) ;;
         *) exit 2 ;;
     esac
     for leaf in "${leaves[@]}"; do
