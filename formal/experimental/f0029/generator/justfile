@@ -1,3 +1,10 @@
+python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
+export PATH := python_bin + ":" + env("PATH")
+
+pair-test safe mutant:
+    just --justfile ../challenge/justfile preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m generator.test_pair {{quote(safe)}} {{quote(mutant)}}
+
 # Print a guarded direct command to run from this directory.
 leaf shared out module:
     #!/usr/bin/env bash
