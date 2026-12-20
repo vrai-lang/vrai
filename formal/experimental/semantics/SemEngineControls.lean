@@ -24,6 +24,7 @@ def failuresAt (g : Graph) (m : String) (tr : List Val) : Option (List Pred × B
     | .gap _ => none
   | _, _ => none
 
+def holds : Pred := .verdict .holds
 def fails : Pred := .verdict .fails
 def faults : Pred := .verdict .faults
 
@@ -68,6 +69,14 @@ theorem deadlock_and_false :
     failuresAt orders "deadlock_and_false" (trace [0, 1, 2, 3]) = some ([fails], false, true) ∧
     checkReported orders "deadlock_and_false" (trace [0, 1, 2, 3]) (.predicateFalse 0) = true ∧
     checkReported orders "deadlock_and_false" (trace [0, 1, 2, 3]) .deadlock = false := by
+  decide +kernel
+
+/-- A faulting step at a state with no other successor, deadlock enabled: both name the step
+fault before the deadlock. Rust: an error computing the successors at x = 1. -/
+theorem deadlock_and_step_fault :
+    failuresAt orders "deadlock_and_step_fault" (trace [0, 1]) = some ([], true, true) ∧
+    checkReported orders "deadlock_and_step_fault" (trace [0, 1]) .stepFault = true ∧
+    checkReported orders "deadlock_and_step_fault" (trace [0, 1]) .deadlock = false := by
   decide +kernel
 
 /-- An enabled deadlock alone. Rust: deadlock at x = 3. -/
@@ -122,6 +131,19 @@ theorem step_fault_and_fault :
     checkReported orders "step_fault_and_fault" (trace [0, 5, 2]) .stepFault = false := by
   decide +kernel
 
+/-- Across states: the engine checks a successor's slots before a later action of its parent
+faults. At x = 0 one branch gives x = 1 and the other divides by zero. Rust reports
+`State::not_one` on [0, 1]; the semantics' step at x = 0 faults, so that trace does not
+replay and the report is withheld. The step fault at x = 0 replays, but it is not the
+reported failure. -/
+theorem successor_first :
+    failuresAt orders "successor_first" (trace [0]) = some ([holds], true, false) ∧
+    engineNames orders "successor_first" (trace [0, 1]) (.predicateFalse 0) = true ∧
+    checkReplay orders "successor_first" (trace [0, 1]) (.predicateFalse 0) = false ∧
+    checkReported orders "successor_first" (trace [0, 1]) (.predicateFalse 0) = false ∧
+    checkReported orders "successor_first" (trace [0]) .stepFault = true := by
+  decide +kernel
+
 /-- The generated range check is false beside a faulting invariant. Rust reports
 `State.x: 0..=3`, the generated slot 0; `diagnose` names the fault in slot 1. -/
 theorem range_and_fault :
@@ -149,6 +171,7 @@ end SourceSem.EngineControls
 #print axioms SourceSem.EngineControls.fault_then_false
 #print axioms SourceSem.EngineControls.step_fault
 #print axioms SourceSem.EngineControls.deadlock_and_false
+#print axioms SourceSem.EngineControls.deadlock_and_step_fault
 #print axioms SourceSem.EngineControls.deadlock_only
 #print axioms SourceSem.EngineControls.duplicates
 #print axioms SourceSem.EngineControls.lost_update
@@ -156,3 +179,4 @@ end SourceSem.EngineControls
 #print axioms SourceSem.EngineControls.step_fault_and_false
 #print axioms SourceSem.EngineControls.step_fault_and_fault
 #print axioms SourceSem.EngineControls.range_and_fault
+#print axioms SourceSem.EngineControls.successor_first

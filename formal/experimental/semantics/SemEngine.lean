@@ -16,6 +16,12 @@ when `ordersAgree` holds (`orders_agree_iff`): either no slot fails, or the step
 fault and the first failing slot faults or no slot faults. Two shapes disagree: a failing
 slot beside a step fault, and a false slot before a faulting one.
 
+The characterization is per state. Across states the engine checks a successor's slots
+before a later action of the parent runs, so it can report a failure on a successor where
+the parent's step faults. The semantics' parent is then not clean, that trace does not
+replay, and the report is withheld (`successor_first` in the controls). That
+`engineDiagnose` matches the engine is a trusted step at the reported last state only.
+
 A reported failure is certified only when both orders name it at the last state of a
 replayed trace (`checkReported`). That is exactly a replay together with the checked
 agreement condition at the trace's last state (`checkReported_iff`, `replay_engine`). When

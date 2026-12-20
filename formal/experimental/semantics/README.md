@@ -86,11 +86,11 @@ Remaining trusted steps:
 
 The fragment leaves open which failure is reported first when a state has several, and `diagnose` differs from the Rust engine here. `diagnose` names a step fault, then the lowest faulting slot, then the lowest false slot, then a deadlock. The engine checks a state's type (slot 0), then its invariants in list order, reporting the first that is false or faults, before it computes the state's successors, where it reports a step fault and then a deadlock. `SemEngine` states that order as `engineDiagnose`, over the same slots and step, and leaves `diagnose` as it is.
 
-Whether some failure exists does not depend on the order (`engine_none_iff`), so neither do `Safe` and the existence of a `Violation`. Where nothing is a gap, the two orders name the same failure exactly when `ordersAgree` holds (`orders_agree_iff`): no slot fails, or the step does not fault and the first failing slot faults or no slot faults. They differ in two shapes only: a failing slot beside a faulting step, where the engine names the slot, and a false slot before a faulting one, where the engine names the false slot.
+Whether some failure exists does not depend on the order (`engine_none_iff`), so neither do `Safe` and the existence of a `Violation`. Where nothing is a gap, the two orders name the same failure exactly when `ordersAgree` holds (`orders_agree_iff`): no slot fails, or the step does not fault and the first failing slot faults or no slot faults. At one state they differ in two shapes only: a failing slot beside a faulting step, where the engine names the slot, and a false slot before a faulting one, where the engine names the false slot.
 
 Since the receipt certifies the engine's answer, `checkReported` accepts a failure only when the trace replays to it under `diagnose` and `engineDiagnose` names it at the last state. It is exactly a checked replay and the checked condition `agreeAt` at the last state (`checkReported_iff`), and a replay with `agreeAt` gives the engine's report (`replay_engine`). Where the orders disagree, no failure is certified for the trace (`reported_agree`), and `evidence` in `SemOutcome` withholds the receipt. `receipt_sound` keeps its statement; `receipt_reported` and `source_reported` add `EngineNames`.
 
-`engineDiagnose` is a model of the engine's order, checked only against the probes below. That it matches the engine on every graph is a trusted step.
+`engineDiagnose` is a model of the engine's order at the reported last state, checked only against the probes below. That it matches the engine there on every graph is a trusted step. The characterization is per state: across states the engine checks a successor's slots before a later action of the parent runs, so it can report a failure on a successor of a state whose step faults. That trace does not replay, since its parent is not clean, so the report is withheld: sound, but not complete.
 
 The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures/orders_range.spock`. `failuresAt` checks which failures are present at the last state. Each control records the failure `spock check --json` reported.
 
@@ -100,6 +100,7 @@ The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures
 | `two_faults` | two faulting invariants | first | first | yes, the second is not |
 | `fault_then_false` | faulting invariant, then a false one | the fault | the fault | yes |
 | `deadlock_and_false` | false invariant, deadlock | invariant | invariant | yes, the deadlock is not |
+| `deadlock_and_step_fault` | faulting step, no other successor | step fault | step fault | yes, the deadlock is not |
 | `step_fault`, `deadlock_only` | one failure | it | it | yes |
 | `duplicates` | the same invariant listed twice | occurrence 0 | occurrence 0 | yes, occurrence 1 is not |
 | `lost_update` | `State::no_lost_update` | it | it | yes |
@@ -107,6 +108,7 @@ The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures
 | `step_fault_and_false` | false invariant, faulting step | invariant | step fault | no |
 | `step_fault_and_fault` | faulting invariant, faulting step | invariant | step fault | no |
 | `range_and_fault` | generated range check false, faulting invariant | slot 0 | the fault | no |
+| `successor_first` | false invariant on a successor of a state whose step faults | invariant at [0, 1] | step fault at [0] | no |
 
 ## Declared types meeting values
 

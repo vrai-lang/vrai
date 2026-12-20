@@ -18,6 +18,22 @@ impl State {
         Self { ..self, x: self.x + 10 / (2 - self.x) }
     }
 
+    action edge(self) -> State {
+        require self.x < 2;
+        Self { ..self, x: self.x + 1 + 0 / (1 - self.x) }
+    }
+
+    action branch(self) -> State {
+        any {
+            Self { ..self, x: 1 },
+            Self { ..self, x: 10 / self.x },
+        }
+    }
+
+    fn not_one(self) -> Bool {
+        self.x != 1
+    }
+
     fn small(self) -> Bool {
         self.x < 2
     }
@@ -94,6 +110,18 @@ model step_fault_and_fault {
     init = State::init;
     next = State::jump;
     invariants = [State::nonzero];
+    deadlock = false;
+}
+
+model deadlock_and_step_fault {
+    init = State::init;
+    next = State::edge;
+}
+
+model successor_first {
+    init = State::init;
+    next = State::branch;
+    invariants = [State::not_one];
     deadlock = false;
 }
 
