@@ -16,6 +16,10 @@ Declared gaps. The audit covers statements, not these:
 - The IR deadlock guard. align pins the program model's deadlock off, but
   that Ctx.load keeps that program is not kernel-checked here.
 - Module allowlists, #491 requirements 1 to 3 and the #520 wiring.
+- Props inside data. A closed atom hides a direct Prop argument or a user
+  or anonymous instance, but not a Prop nested in data, such as
+  `[a → b] = [True]`. No shipped endpoint has one; the reference
+  statements are what pin such a shape.
 """
 
 import json
