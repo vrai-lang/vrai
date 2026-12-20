@@ -7,13 +7,14 @@ from cohort_induction import installed_tools
 from driver import decode, digest, encode, require
 from driver_report import report_for
 
+LOCKAGE = "e82112ec9e5979ea8a87b7a33c1b5c94619ebfa12139aa4027efe1feecef7312"
+
 
 def reject(drivers: Path, source: Path) -> None:
     broken = drivers / "broken"
     tools = decode((drivers / "tools.json").read_bytes())["broken"]
     require(installed_tools(broken) == tools, "changed negative installation")
-    require(digest(source.read_bytes()) ==
-            "e82112ec9e5979ea8a87b7a33c1b5c94619ebfa12139aa4027efe1feecef7312", "changed lockage")
+    require(digest(source.read_bytes()) == LOCKAGE, "changed lockage")
     work = drivers / "rejection"
     work.mkdir(mode=0o700)
     folder = work / "source"
@@ -22,7 +23,23 @@ def reject(drivers: Path, source: Path) -> None:
     case = dict(entry=source.name, model="lockage", carrier="Boat")
     record = invoke(command(broken, folder, case), folder, work)
     (work / "record.json").write_bytes(encode(record))
-    row = report_for((work / "stdout").read_bytes(), record["exit"], source.name, "lockage", "auto")
+    check_rejection(drivers, source)
+
+
+def check_rejection(drivers: Path, source: Path) -> None:
+    """Read the isolated negative run without attempting another verification."""
+    broken = drivers / "broken"
+    tools = decode((drivers / "tools.json").read_bytes())["broken"]
+    work = drivers / "rejection"
+    folder = work / "source"
+    case = dict(entry=source.name, model="lockage", carrier="Boat")
+    record = decode((work / "record.json").read_bytes())
+    stdout = (work / "stdout").read_bytes()
+    require(record["command"] == command(broken, folder, case)
+            and digest((folder / source.name).read_bytes()) == LOCKAGE
+            and record["stdout"] == digest(stdout)
+            and record["stderr"] == digest((work / "stderr").read_bytes()), "changed rejection capture")
+    row = report_for(stdout, record["exit"], source.name, "lockage", "auto")
     require(row["exit"] == 150 and row["strategy"] == "parametric" and len(row["attempts"]) == 1
             and "ReceiptRealized exit 1" in row["error"]
             and "unchecked proof or unapproved axiom for F0029.Bridge.Generated.realized" in row["error"]

@@ -7,6 +7,7 @@ import unittest
 from blind_evidence import verify_proof
 from driver import decode, distinct, induction_claim
 from generator.readings import read
+from installed.paired import cost, subject
 
 
 class FamilyReport(unittest.TestCase):
@@ -50,6 +51,28 @@ class FamilyReport(unittest.TestCase):
         for production in (False, True):
             with self.assertRaisesRegex(ValueError, "wrong induction phases"):
                 verify_proof(self.row, self.request, production=production)
+
+    def test_paired_subject_rejects_a_changed_deadlock_policy_or_predicate_order(self) -> None:
+        surface = self.request["surface"]
+        scope = self.row["artifact"]["subject"]
+        subjects = []
+        for profile in ("production", "structural"):
+            self.row["artifact"] = induction_claim(self.request, scope, production=profile == "production")
+            self.row["verification"][-1]["backing"] = profile
+            subjects.append(subject(self.row, profile, "example", "Peer", surface))
+        self.assertEqual(*subjects)
+        for changed in (dict(deadlock=False), dict(invariants=scope["invariants"][::-1])):
+            self.row["artifact"]["subject"] = scope | changed
+            with self.assertRaisesRegex(ValueError, "wrong anchor, predicates or settings"):
+                subject(self.row, "structural", "example", "Peer", surface)
+
+    def test_paired_cost_preserves_fractional_timings_and_receipt(self) -> None:
+        sample = cost(self.saved, self.row)
+        self.assertGreater(sample["wall_ns"], sample["verify_ns"])
+        self.assertGreater(sample["verify_ns"], 0)
+        self.assertNotEqual(sample["verify_ns"] % 10**9, 0)
+        self.assertEqual(sample["receipt"], self.row["evidence"]["receipt"])
+        self.assertGreaterEqual(sample["peak_bytes"], self.row["peak_bytes"])
 
 
 if __name__ == "__main__":

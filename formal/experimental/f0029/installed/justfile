@@ -94,3 +94,48 @@ gate base shared barrier lockage source:
 # Host only. Exercise the real CLI with the isolated realization mutation.
 reject drivers source:
     cd .. && "{{python_bin}}/python3" -B -OO -m installed.reject {{quote(drivers)}} {{quote(source)}}
+
+# Read the installation's template and binary pins without checking any models.
+package-check drivers:
+    cd .. && "{{python_bin}}/python3" -B -OO -c 'from installed.paired import installations; from pathlib import Path; import sys; print("Matched", *installations(Path(sys.argv[1])))' {{quote(drivers)}}
+
+# Host only. Use the drivers directory from the successful gate. Each
+# invocation starts a new CLI and rechecks every request-specific proof.
+paired drivers source:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ -z "$(git status --porcelain)" ]]
+    just --justfile ../challenge/justfile preflight
+    just --justfile ../generator/justfile fixtures
+    drivers={{quote(drivers)}}
+    [[ "$drivers" = /private/tmp/* && "$drivers" != *:* ]]
+    out=$(mktemp -d /private/tmp/paired576.XXXXXXXX)
+    echo "Paired installation results $out"
+    (cd .. && "{{python_bin}}/python3" -B -OO -m installed.paired "$drivers" {{quote(source)}} "$out") \
+        2>&1 | tee "$out/paired.log"
+    just replay "$drivers" "$out"
+    echo "PASS paired production, structural, rejection and controls $out"
+
+# Kernel checks on the actual installed CLI packets, outside timed runs.
+replay drivers out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(drivers)}}/production/proof-only
+    out={{quote(out)}}
+    [[ "$tools/python" -ef "{{python_bin}}/python3" && "$out" = /private/tmp/* ]]
+    cd ../generator
+    for name in mutant deadlock; do
+        dir="$out/$name/check"
+        if [[ "$name" = mutant ]]; then last=BarrierViolation; else last=BarrierDeadlock; fi
+        cp "$tools/FiniteVerify.lean" BarrierRows.lean "$last.lean" "$dir/"
+        just _check-controls "$dir" "$tools" FiniteVerify BarrierRows "$last"
+    done
+    dir="$out/lockage-production-warm/check"
+    cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+    cp ProgressWitness.lean "$dir/"
+    just _check-controls "$dir" "$tools" InductionSelect ProgressWitness
+    for name in Finite.Run.Barrier.{reached,rejectsShortcut,rejectsRedirect} \
+            Finite.Run.Blocked.{reached,predicatesHold} Induction.Run.Progress.changing; do
+        grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out"/*/check/*.log
+    done

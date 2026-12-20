@@ -52,3 +52,36 @@ equality passes through a model with the opposite deadlock policy. The
 CLI test requires failure at that proof without any certificate or
 verification label. The frozen generator and original evidence stay
 unchanged.
+
+## Checkpoints 5 to 8
+
+The host `paired` recipe takes the successful `gate` drivers directory
+and the sealed lockage source. It rechecks the failed realization's CLI
+command, source, installation, output digests and exit 150 diagnostic.
+It then checks both installations against the checkout and the gate's
+tool pins. The archive reader can still compare old structural captures.
+Both live profiles require the endpoint and verifier label.
+
+For lockage and the barrier, each installation runs the ordinary
+experimental CLI twice with the model and carrier, leaving strategy
+selection automatic. Cold means the first timed invocation for that
+input and installation. Warm means the next invocation. Each starts
+a fresh process and proof directory. There is no OS cache flush.
+The comparison requires distinct invocation IDs and receipts, identical
+exported graphs, settings, limits, ordered requests, mandatory checks
+and conclusions, and the expected endpoint for each profile.
+
+The host retains each packet and its timings. `costs.json` records
+elapsed CLI time, summed verification phase time and the larger of
+the process RSS observation and CLI-reported peak. The log gives the
+paired wall time differences and ratios. Installation, independent
+receipt reconstruction and subsequent replay controls are outside the
+timed interval. Costs alone do not indicate a passing gate.
+
+The production installation must also report the six-state barrier
+violation, leave the blocked family progress goal open and report a
+three-state deadlock at its anchor. Kernel checks use the resulting
+packets to replay both failures, reject a shortened or redirected trace,
+check the deadlock predicates and witness disjoint enabled actors on
+lockage. These are development regressions. The original challenge
+result remains a failure.
