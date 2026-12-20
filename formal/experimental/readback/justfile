@@ -97,9 +97,12 @@ stage install retained plain out:
         echo 'end F0029.RustSearch.Kernel.Plain'
     } > "$out/ReadBackEdges.lean"
     for model in tail zero; do
+        if [[ "$model" == tail ]]; then role=Tail; else role=Zero; fi
+        sed -e "s/@MODEL@/$model/g" -e "s/@ROLE@/$role/g" \
+            ReadBackTranslate.lean.in > "$out/ReadBackTranslate$role.lean"
         for mode in Plain Recorded; do
             if [[ "$mode" == Plain ]]; then record=false; else record=true; fi
-            if [[ "$model" == tail ]]; then name="Tail$mode"; else name="Zero$mode"; fi
+            name="$role$mode"
             for step in Decl Sweep; do
                 sed -e "s/@MODEL@/$model/g" -e "s/@RECORD@/$record/g" -e "s/@CASE@/$name/g" \
                     "ReadBack$step.lean.in" > "$out/ReadBack$step$name.lean"

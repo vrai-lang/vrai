@@ -1,0 +1,50 @@
+import ReadBackProposal
+
+namespace F0029.RustSearch.ReadBack.Tests.@ROLE@Translation
+open Pipeline Pipeline.Surface
+
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 7500000
+set_option cbv.maxSteps 1350000
+attribute [local cbv_opaque] String.hash Std.HashMap.toList
+attribute [local cbv_eval] Tr.trBlockA.eq_def Tr.trA.eq_def Tr.tr.eq_def
+  Tr.trFields.eq_def Tr.trDest.eq_def Tr.trAt.eq_def Tr.trPath.eq_def Tr.tyDom.eq_def
+  Tr.typeDom.eq_def Tr.binderDom.eq_def Tr.Tm.tup.eq_def
+  Tr.trAny.eq_def Tr.inlineA.eq_def Tr.bindParamsA.eq_def
+  Tr.trMethod.eq_def Tr.trBinary.eq_def Tr.Tm.field.eq_def
+  Tr.trBlockAt.eq_def Tr.trBlock.eq_def Tr.trQuant.eq_def
+  Tr.trLet.eq_def Tr.trLetValue.eq_def Tr.trCall.eq_def
+
+/-- The only field compacted for evaluation is the effect table. Check
+    equality with the entire recorded result before using the proposal. -/
+def st : _root_.Surface.Check.St :=
+  {@ROLE@Recorded.swept.val.2 with effects := effectTable% "@MODEL@"}
+
+theorem exactState : @MODEL@Agreement.recorded.st = st := by kernel_rfl
+
+theorem front : Front.run @MODEL@.graph @MODEL@.id.model = .ok st :=
+  @MODEL@Agreement.recorded.produced.trans (congrArg Except.ok exactState)
+
+def full : {t // Tr.trFull st = .ok t} := by
+  refine ⟨?_, ?_⟩
+  rotate_left
+  conv => lhs; cbv
+
+def entry := @MODEL@.graph.files.head?.get (by decide +kernel)
+
+/-- Production skips discipline for per-key carriers. Its success here
+    supplies only the production premise. Admission separately checks flow. -/
+theorem discipline : Tr.disciplineOf st (SurfaceErase.file entry.ast) "@MODEL@" = .ok () := by
+  conv => lhs; cbv
+
+theorem accepted : Tr.accept @MODEL@.graph @MODEL@.id.model = .ok full.val :=
+  Tr.accept_iff.mpr ⟨entry,st,by kernel_rfl,front,full.property,by
+    rw [@MODEL@Input.model]
+    exact discipline⟩
+
+def candidate : Pipeline.Model := translationCandidate% "@MODEL@"
+
+theorem same : full.val.model.M = candidate := by kernel_rfl
+
+end F0029.RustSearch.ReadBack.Tests.@ROLE@Translation
