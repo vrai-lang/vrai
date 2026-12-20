@@ -54,10 +54,13 @@ and trusted quotation and rendering boundaries stay the same.
 
 The [keyed read-back preflight](research/f0029-read-back.md) exercises
 two handlers with one user invariant. Both pass executable production
-lowering. The proposed keyed receipt requires independent evidence for
-handler identity, instance placement, key correspondence and operation
-discipline. It preserves the plain-model theorem and keeps `Run.verified`
-as the sole issuance gate. The revised statement requires #577 review.
+lowering. The kernel checks keyed admission on their retained rows,
+including nominal handler identity before erasure, instance placement,
+key correspondence and operation discipline. A failed keyed admission
+cannot fall back to plain. The proposed receipt still needs the concrete
+closure or named replay and production proof. It preserves the plain-model
+theorem and keeps `Run.verified` as the sole issuance gate. The revised
+statement requires #577 review.
 No keyed receipt is issued by this experiment.
 
 ## Conditions for graduation

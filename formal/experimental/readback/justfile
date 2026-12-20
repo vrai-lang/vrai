@@ -34,3 +34,76 @@ probe install out guards:
     python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$checker/modules" "$(cat "$checker/tools")" -j1 -s65536 "$file"
 
 cp4 install out guards: (capture install out guards) (probe install out guards)
+
+# Make an isolated overlay. Rebuild all imported descendants of SemFrame.
+# The installed dispatcher, checker tree and manifest stay read-only.
+stage install retained plain out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    install={{quote(install)}}
+    retained={{quote(retained)}}
+    plain={{quote(plain)}}
+    out={{quote(out)}}
+    [[ "$install" = /* && "$retained" = /* && "$plain" = /* && "$out" = /* ]]
+    python3 -IB - "$install" <<'PY'
+    import hashlib, json, sys
+    from pathlib import Path
+    root = Path(sys.argv[1])
+    checker = root / "checker"
+    manifest = (checker / "manifest.json").read_bytes()
+    pin = "03184ecc614607ce750a5dc5bae4c946160d1743d20083caf6c033fb923591e9"
+    if hashlib.sha256(manifest).hexdigest() != pin or (root / "seal").read_text().strip() != pin:
+        raise SystemExit("expected the CP4 installation")
+    hashes = json.loads(manifest)["hashes"]
+    for path, expected in hashes.items():
+        if hashlib.sha256((checker / path).read_bytes()).hexdigest() != expected:
+            raise SystemExit(f"changed dependency {path}")
+    for obj in (checker / "modules").rglob("*.olean"):
+        if str(obj.relative_to(checker)) not in hashes:
+            raise SystemExit(f"unlisted module {obj}")
+    PY
+    mkdir "$out"
+    semantics=formal/experimental/semantics
+    admission=29c384707ac46b15c751c58d3a4626918a6370bc
+    transfer=4908d68d4b87825880bcb5dd12d6f1a7ec54ea47
+    for mod in SemFrame SemEval SemSystem; do
+        git show "$admission:$semantics/$mod.lean" > "$out/$mod.lean"
+    done
+    git show "$transfer:$semantics/SemEffectTransfer.lean" > "$out/SemEffectTransfer.lean"
+    for mod in SemObservation SemValue SemCheck SemVerdict SemEngine SemDomain SemOutcome; do
+        git show "$admission:$semantics/$mod.lean" | cmp - "../semantics/$mod.lean"
+    done
+    cp ../semantics/{SemCheck,SemVerdict,SemEngine,SemDomain,SemOutcome}.lean "$out/"
+    cp ../f0029/{RustSearch,RustSearchQuote,RustSearchReceipt}.lean ReadBack*.lean "$out/"
+    for model in tail zero one_proc two_procs three_rms; do
+        case "$model" in
+            tail|zero) src="$retained" ;;
+            *) src="$plain" ;;
+        esac
+        mkdir "$out/$model"
+        cp "$src/$model/rust-run.json" "$out/$model/"
+    done
+    cd "$out"
+    shasum -a 256 *.lean */rust-run.json > inputs.sha256
+
+# No second search, issuer or claim file. Requires the two pinned research refs.
+cp10 install retained plain out guards: (stage install retained plain out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    checker={{quote(install)}}/checker
+    out={{quote(out)}}
+    cd "$out"
+    for mod in SemFrame SemEval SemSystem SemEffectTransfer SemCheck SemVerdict SemEngine SemDomain SemOutcome \
+        RustSearch RustSearchQuote RustSearchReceipt ReadBackRoute ReadBackSource ReadBackIR ReadBackRows \
+        ReadBackBoundary ReadBackAudit ReadBackPackets ReadBackSourceControls ReadBackIRControls \
+        ReadBackFlowControls ReadBackRowControls ReadBackBoundaryControls ReadBackChecks; do
+        echo "Checking $mod"
+        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
+            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
+        test -s "$mod.olean"
+    done
+    shasum -a 256 --check inputs.sha256 > inputs.checked
+    test "$(grep -hc '^audited ' ReadBackAudit.log)" = 17
+    test "$(grep -hc '^audited ' ReadBackChecks.log)" = 19
+    grep -Fx 'PASS read-back admission only, no issuance' ReadBackChecks.log

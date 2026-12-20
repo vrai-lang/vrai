@@ -58,20 +58,27 @@ private def start (p : Packet) (l : Layout) (n : Nominal) : Option TyId := do
   let some (.defn state) := pr.tys[t]? | none
   guard (a.params == 0 && state == pr.state && sid == state &&
     fs.length == l.frame.state.fields.length)
+  guard (fs.zipIdx.all fun (e,j) => j == l.field || match e with
+    | .mk (.int _) ty => integer pr ty
+    | _ => false)
   let some (.mk (.mapOf k (.type kt) (.mk (.local_ v) ht)) mt) := fs[l.field]? | none
   guard (h != k && h == v && mt == n.tableTy && ht == n.handlerTy && kt == n.keyTy)
   opAt p l op.text new []
   return t
 
-private def commitAt (l : Layout) (n : Nominal) (key handle : Nat)
+private def commitAt (l : Layout) (n : Nominal) (key handle v x it : Nat)
     (updates : List (List PathStep × SpockIR.Expr)) : Option Unit := do
-  let [(path,value)] := updates.filter (fun u => match u.1 with
-    | [.field i] => i == l.field || i >= l.frame.state.fields.length
-    | _ => true)
-    | none
-  let [.field i,.index (.mk (.local_ j) kt)] := path | none
-  let .mk (.local_ h) ht := value | none
-  guard (i == l.field && j == key && kt == n.keyTy && h == handle && ht == n.handlerTy)
+  let indices ← updates.mapM fun (path,value) => do
+    match path, value with
+    | [.field i], .mk (.local_ localId) ty =>
+      guard (i < l.frame.state.fields.length && i != l.field && ty == it &&
+        (localId == v || localId == x))
+      return i
+    | [.field i,.index (.mk (.local_ j) kt)], .mk (.local_ h) ht =>
+      guard (i == l.field && j == key && kt == n.keyTy && h == handle && ht == n.handlerTy)
+      return i
+    | _, _ => none
+  guard (decide indices.Nodup && indices.contains l.field)
 
 /-- Restrict to one keyed call with a write followed by a read. Check the
     same instance crosses both calls and returns to the original column/key.
@@ -95,7 +102,7 @@ private def flow (p : Packet) (l : Layout) (n : Nominal) (st : TyId)
   let some (.tuple ts) := p.program.tys[pt]? | none
   guard (c == pair && d == pair && gt == ht && xt == it && pt' == pt && ts == [ht,it] &&
     base == st && result == st && decide [0,1,v,h,pair,g,x].Nodup)
-  commitAt l n 1 g updates
+  commitAt l n 1 g v x it updates
 
 def calls (p : Packet) (l : Layout) (n : Nominal) : Option Unit := do
   let pr := p.program

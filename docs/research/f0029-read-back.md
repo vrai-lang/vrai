@@ -87,7 +87,7 @@ issuance gate on the exact quoted packet and rendered result:
 def Verified (p : Packet) (r : Result) : Prop :=
   match route p.graph p.id.model with
   | some .plain => Established p r
-  | some .keyed => KeyedEstablished p r
+  | some (.keyed i h) => KeyedEstablished p i h r
   | none => False
 
 theorem Run.verified : Verified capture.1 capture.2
@@ -107,20 +107,97 @@ on its packet, plus an independent check of all four facts below.
 | Key correspondence | Relate both atom ordinals of `Node = {a,b}` to the source keys and map cells. Require complete, unique, correctly typed keys and preserve the selected key through both calls and the final update. |
 | Operation discipline | Check fresh initialization, consuming the selected handle in `append`, passing its returned handle to `last`, destructuring its pair and reinstalling that returned handle exactly once. Reject aliasing, dropped handles and cross-key substitution. |
 
+## CP5–10 admission and statement boundary for #577
+
+The isolated [boundary](../../formal/experimental/readback/ReadBackBoundary.lean)
+has two disjoint stages. Only the plain stage carries a result. The keyed
+stage carries **admission only**. The proposed `Verified` above remains
+future work. The installed dispatcher and `Run.verified` are unchanged.
+
+* [Routing](../../formal/experimental/readback/ReadBackRoute.lean) uses the
+  original single-file graph and selected model, before inspecting the
+  answer. One effect, one type binding, one handler declaration and one
+  implementing block are required for this fragment. Ambiguity refuses.
+  `plain_iff`, `keyed_iff`, `no_retry` and `disjoint` preclude a fallback.
+  The three prior captures select plain. On this route `preserve` recovers
+  exactly `Established` and `plain_receipt` retains both conclusions of
+  `Links.restrictions`, the original evidence and receipt. This tests
+  selection on those packets without issuing them again.
+* [Source admission](../../formal/experimental/readback/ReadBackSource.lean)
+  consumes si05's checked frame, including linear use and placement, from
+  the actual packet. The bounded shape is one atom domain and one keyed
+  field among integer fields, with a single signed integer per handler.
+  The [IR check](../../formal/experimental/readback/ReadBackIR.lean)
+  follows the field's map type to the nominal definition. TyId 4 points to
+  definition 2 for `tail` and 3 for `zero`. Both programs contain both
+  definitions. It checks the invoked implementation actions, qualified
+  names, arities, definition sites, key flow, handle chain, projections and
+  unique write-back. It accepts the shape of this guarded write/read action
+  with integer literals at initialization and ordinary updates from the
+  written and read locals. This narrow check leaves expression semantics,
+  operation bodies and full typing to the later production proof.
+* [Row admission](../../formal/experimental/readback/ReadBackRows.lean)
+  checks both independent and IR initializations against the first row.
+  The fragment requires a singleton start in position zero. Every supplied
+  row must preserve the state and handler tags, signed bounds, column
+  placement, and every atom key in declaration order. `Admission.aligned`
+  relates the 13 cover rows or two chronological witness rows positionally
+  to both projections. The kernel confirms that the tagged starts differ
+  and their `Lowering.bk` images coincide.
+* The kernel rejects an ambiguous binding, a dropped or misdirected source
+  handle, swapped programs or definition names, redirected constructor
+  calls, exchanged initial rows, a reversed trace, and malformed later cells
+  (crossed, missing, repeated or foreign keys and wrong handler tags).
+  Dropping the IR write-back and changing its key also fail. An extra copy
+  of the handle into an ordinary column initially passed the IR check.
+  The reader now checks every update destination and restricts ordinary
+  values to the integer locals. All three IR mutations fail.
+* Both executable `Front.run` tables agree with the independent operation
+  inventory. The kernel proof of those specific runs remains open.
+  `Recorded.excludes_links` proves a matching nonempty production table
+  excludes plain links. `Admission.transfer` consumes CL-531's
+  `transfer_safe` for a cover, with the packet's actual loaded context and
+  initial value. It still requires the Composed proof, initialization,
+  closure, successor correspondence and diagnosis premises. It provides
+  no negative inference. This milestone proves neither concrete verdict.
+
+### Reproduction and trust
+
+The [cp10 recipe](../../formal/experimental/readback/justfile) takes the
+CP4 installation, the two retained capture directories' parent, the three
+plain capture directories' parent, a new work directory and the guard
+directory, all absolute. It verifies the original manifest and hashes, then
+builds a private overlay from si05 `29c384707` (SemFrame, SemEval, SemSystem),
+CL-531 `4908d68d4` (SemEffectTransfer), and the unchanged shared and plain
+sources. Both research commits must be available locally. It rebuilds
+the imported dependents, checks the generic environment before introducing
+test packets, and audits 17 endpoints and 19 control declarations. The
+input log records the SHA-256 of each staged source and packet. It uses the
+existing B3 JSON decoder and quotation at elaboration time. The kernel
+checks the quoted inputs. This procedure assumes retained input custody,
+the pinned build and quotation, and does no new search or issuance.
+
+The fresh local overlay passed all 25 sequential guarded Lean invocations.
+Summed guard wall time was 30.90 s and the largest single-process peak was
+1,330,298,880 bytes (1.24 GiB). These measurements exclude staging, process
+launch overhead outside the guard and the original Rust searches. All 36
+audit targets use at most propext, Classical.choice and Quot.sound.
+
 ## Remaining proof and integration work
 
 * Reconcile one sealed source snapshot. The exported graph, separating
   the Rust inventory, matched the serialized `writeRead` graphs at si05
-  `ecaa8e391` and CL-531 `330c15b86` by JSON comparison. Prove graph and
-  selection equality in Lean. Recheck si05 admission on that snapshot.
+  `ecaa8e391` and CL-531 `330c15b86` by JSON comparison. Any proof imported on
+  a separate fixture still needs kernel graph and selection equality.
+  CP10 runs the reader on the original packet.
   `listed_effect_ready_iff` covers listed inputs against recorded admission
-  bits. It is no general checker equivalence. Ask CL-531 for a fixture-free
-  substitution interface for the positive case. Keep exploration and control
+  bits. It is no general checker equivalence. Discharge the positive
+  transfer premises with CL-531. Keep exploration and control
   imports out of the verifier. `tail_source_safe` alone has no Rust custody.
 * Establish both checker runs, translation and exact candidate equality in
   the kernel. Retain F0020 validation, checked origin, full inventory and
   request alignment. Extend the producer and source-side scope reader as
-  above. Bind each tagged row positionally to its core and source values.
+  above. Use the CP10 alignment of the tagged rows.
   Adapt the transition relation at `4a97792f6` for mixed fields, atom keys,
   variable fan-out including terminal rows, faults, repetitions and predicate
   results. Use the captured rows only.
