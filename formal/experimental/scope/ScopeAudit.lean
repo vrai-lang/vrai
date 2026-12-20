@@ -21,3 +21,5 @@ import ScopeCoverage
 #print axioms Scope.covered
 #print axioms Scope.covered_items
 #print axioms Scope.covered_entries
+#print axioms Scope.entry_value
+#print axioms Scope.covered_elements

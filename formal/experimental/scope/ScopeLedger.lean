@@ -26,26 +26,33 @@ def Row.fails : Row → Bool
   | .defect => true
   | _ => false
 
-def row (lim : Limits) (g : Graph) (call : Invocation) (translated : Bool) : Row :=
-  Row.ofOutcome (classifyInput lim g call) translated
+/-- A translator as the ledger sees it: whether it certified the selection. This lane
+runs none. Every theorem below holds for every translator, so none depends on what a
+translator does; the controls name the stub they supply. -/
+abbrev Translator := Graph → Invocation → Bool
 
-/-- Failure to translate cannot establish an exclusion: the exclusion is the first source
-refusal for every translator outcome. -/
-theorem row_excluded {lim g call r} (t : Bool) :
-    row lim g call t = .excluded r ↔ SourceFirst lim g call r := by
+def row (tr : Translator) (lim : Limits) (g : Graph) (call : Invocation) : Row :=
+  Row.ofOutcome (classifyInput lim g call) (tr g call)
+
+/-- Failure to translate cannot establish an exclusion: for every translator, the
+exclusion is exactly the first source refusal. -/
+theorem row_excluded {lim g call r} (tr : Translator) :
+    row tr lim g call = .excluded r ↔ SourceFirst lim g call r := by
   rw [← classify_refused]
   unfold row
-  cases classifyInput lim g call <;> cases t <;> simp [Row.ofOutcome]
+  cases classifyInput lim g call <;> cases tr g call <;> simp [Row.ofOutcome]
 
-theorem row_defect {lim g call} (t : Bool) :
-    row lim g call t = .defect ↔ InScope lim g call ∧ t = false := by
+/-- For every translator, a defect is exactly an in-scope input it does not certify. -/
+theorem row_defect {lim g call} (tr : Translator) :
+    row tr lim g call = .defect ↔ InScope lim g call ∧ tr g call = false := by
   rw [← classify_inScope]
   unfold row
-  cases classifyInput lim g call <;> cases t <;> simp [Row.ofOutcome]
+  cases classifyInput lim g call <;> cases tr g call <;> simp [Row.ofOutcome]
 
 /-- Control: an always-refusing translator makes every in-scope input a defect. -/
-theorem always_refusing {lim g call} (h : InScope lim g call) : (row lim g call false).fails := by
-  have := (row_defect false).mpr ⟨h, rfl⟩
+theorem always_refusing {lim g call} (h : InScope lim g call) :
+    (row (fun _ _ => false) lim g call).fails := by
+  have := (row_defect (fun _ _ => false)).mpr ⟨h, rfl⟩
   rw [this]
   rfl
 

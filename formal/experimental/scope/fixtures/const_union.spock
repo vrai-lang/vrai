@@ -1,0 +1,16 @@
+// Set union in a model constant binding (in scope per amendment).
+type Proc;
+const S: Set<Proc>;
+struct State { n: 0..=3 }
+impl State {
+    action init() -> State { State { n: S.len() } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.n <= 3 }
+}
+model m {
+    type Proc = {p, q};
+    const S = {p} | {q};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

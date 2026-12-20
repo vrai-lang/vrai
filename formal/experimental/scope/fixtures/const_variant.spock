@@ -1,0 +1,15 @@
+// A variant value bound as a model constant.
+type Mode = | Idle | Busy;
+const M: Mode;
+struct State { mode: Mode }
+impl State {
+    action init() -> State { State { mode: M } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.mode == Idle }
+}
+model m {
+    const M = Idle;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

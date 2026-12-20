@@ -7,7 +7,7 @@ The source-only classifier for [#580](https://github.com/vrai-lang/vrai/issues/5
 The owner admitted two constructs into the first graduation:
 
 - **Literal range aliases**, such as `type Slot = 0..2;`. An alias takes no type parameters, both endpoints are integer literals, and it sits with the atom carriers, before any variant. Its range is a generated bound wherever a state field type names it, a map key included, just as a written range is.
-- **Finite set union**, `s | t`, when the declared source types make both operands sets.
+- **Finite set union**, `s | t`, when the declared source types make both operands sets, in bodies and in model constant values (`const_union`).
 
 `guarded`, `exposed` and the F0029 `publish` model (`workers`) are in scope. `exposed` faults in the plain checker, which does not change its classification.
 
@@ -17,13 +17,16 @@ Each family below stays outside the first graduation. On a plain-checked input, 
 
 | Family | Refusal | Control |
 |---|---|---|
-| Set difference, `s - t` on sets | `expression "set difference"` at the operator | `sets_field`, `sets_local`, `sets_len` (`sub_shapes` keeps integer subtraction in scope) |
+| Set difference, `s - t` on sets, in bodies and in constant values | `expression "set difference"` at the operator | `sets_field`, `sets_local`, `sets_len`, `const_diff` (`sub_shapes` and `generic_sub` keep integer subtraction in scope) |
 | Set intersection, `s & t` | `expression "set or bit operator"` at the operator | `sets_meet` |
 | Computed range endpoints, `type Slot = 0..1 + 1;` | `bounds` at the endpoint | `alias_computed` |
 | Parameterized top-level functions, `fn same(v: Bool) -> Bool` | `declaration` at the function | `top_fn` |
 | Parameterized variants, `type Mode<T> = ...` | `generic` at the declaration | `generic_variant` |
 | Sequences of non-integers, `Seq<Bool>` | `declaration "Seq"` at the type | `seq_bool` |
 | A generic helper with more than one function | `generic` at the impl | `generic_two` |
+| A generic helper specialized at a non-scalar type | `generic` at the specialization | `generic_set` |
+| Sequence literals of non-integers, nested included | `expression "sequence"` at the literal | `seq_bool_lit`, `seq_seq` |
+| Variant constructors in constant values | `constValue "variant"` at the constructor | `const_variant` |
 
 Set difference was a classifier defect: the earlier test recognized only set literals, so two set-valued field reads escaped it. It is fixed by the operand kinds below. Set difference stays excluded and is not admitted by this widening. General top-level functions come later. They need call semantics with argument evaluation order, recursion refusal across function and helper calls, and the depth adequacy result below.
 
@@ -66,8 +69,9 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 
 **Not covered by a lemma yet.**
 
-- Request elements, impl members and options have sites, but no coverage lemma states it.
-- Model entry values other than constants are not roots. Every model entry has a site (`covered_entries`), and `entryTest` admits only the exact shapes the grammar lists: atom domains, paths to the actions, lists of paths, and a Boolean.
+- Impl members, options and invocation sites have sites, but no coverage lemma states it.
+
+Model entry values other than constants are not roots. `entry_value` proves that an admitted `set` entry is `init` or `next` with a qualified path, `deadlock` with a Boolean literal, or a request list. `covered_elements` proves that every element of every request list is an element site whose test passed.
 
 ## Subtraction operands
 
@@ -95,4 +99,4 @@ Until then, a `Depth` refusal is evidence of a provisional limit. The controls o
 
 ## Ledger controls and translator outcomes
 
-The ledger rows in `ScopeControls.lean`, including the round 5 `tfw6qz` reconstruction (`lifts`), take the translator outcome as an argument. The controls supply `false` for the inputs the current translator refuses. They do not run the translator. They show that such an input is a completeness defect and never an exclusion, whatever translator outcome is supplied. They do not show what the translator does today. The classifier never reads that outcome.
+The ledger is stated for an arbitrary `Translator`, a function from the input and invocation to whether it certified the selection. `row_excluded` and `row_defect` hold for every translator, so no theorem depends on what a translator does. No translator runs in this lane: the binary built here has no certify command. The controls name the stubs they supply. `recordedRefusal` restates the round 5 record that the translator refused `helper_bound`, `lifts` (`tfw6qz`) and `local_let`, and `acceptsAll` stands for a translator that accepts the forward call. The controls show that such inputs are completeness defects and never exclusions. They do not show what the translator does today.

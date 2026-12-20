@@ -259,6 +259,29 @@ def overState : List Item → List Item :=
   | _ => false
 #guard inScope (run lim (graph lostUpdate) "two_procs" [("model", "two_procs")])
 
+/-! Second review regressions. -/
+
+-- Model constants: union is admitted, difference and variant values are not.
+#guard inScope (run lim (graph constUnion) "m")
+#guard refused (run lim (graph constDiff) "m") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard refused (run lim (graph constVariant) "m") fun
+  | .constValue "M" "variant" _ => true
+  | _ => false
+-- Sequence literals hold integers, whether or not a Seq type is written.
+#guard refused (run lim (graph seqBoolLit) "m") fun
+  | .expression "sequence" _ => true
+  | _ => false
+#guard refused (run lim (graph seqSeq) "m") fun
+  | .expression "sequence" _ => true
+  | _ => false
+-- The generic helper is specialized at scalars, and its result has the specialization's kind.
+#guard refused (run lim (graph genericSet) "m") fun
+  | .generic "Box" _ => true
+  | _ => false
+#guard inScope (run lim (graph genericSub) "m")
+
 /-! Both sides of the depth bound. -/
 
 def depthOf (s m : String) : Nat :=
@@ -272,8 +295,13 @@ def depthOf (s m : String) : Nat :=
 
 /-! Ledger rows. -/
 
-def rowOf (s m : String) (translated : Bool) : Option Row :=
-  (graph s).map fun g => row lim g (call m) translated
+/-- Stubs, not translator runs. `recordedRefusal` restates the round 5 record that the
+translator refused these selections; no translator runs here. -/
+def recordedRefusal : Translator := fun _ _ => false
+def acceptsAll : Translator := fun _ _ => true
+
+def rowOf (s m : String) (tr : Translator) : Option Row :=
+  (graph s).map fun g => row tr lim g (call m)
 
 def isDefect : Option Row → Bool
   | some .defect => true
@@ -285,10 +313,10 @@ def isExcluded : Option Row → Bool
 
 -- Round 5 recorded the helper-choice selections refused at declarations. Under the ledger
 -- that refusal is a completeness defect, not an exclusion.
-#guard isDefect (rowOf helperBound "bins" false)
-#guard isDefect (rowOf lifts "lifts" false)
-#guard isDefect (rowOf localLet "counters" false)
+#guard isDefect (rowOf helperBound "bins" recordedRefusal)
+#guard isDefect (rowOf lifts "lifts" recordedRefusal)
+#guard isDefect (rowOf localLet "counters" recordedRefusal)
 -- A translator that accepts the forward call does not make it in scope.
-#guard isExcluded (rowOf helperForward "bins" true)
+#guard isExcluded (rowOf helperForward "bins" acceptsAll)
 
 end Scope.Controls

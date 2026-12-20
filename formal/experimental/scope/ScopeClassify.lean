@@ -147,6 +147,9 @@ def kindOf (d : Decls) (env : List (String × Kind)) : Nat → Expr → Kind
         | _ => .unknown
     | .call (.mk (.path ⟨[o, h], _⟩) _) _ =>
       if o.text = d.state then (lookupKind d.returns h.text).getD .unknown else .unknown
+    -- The generic helper's one function returns its parameter type.
+    | .call (.mk (.genericPath ⟨[g], _⟩ [t] (some _)) _) _ =>
+      if some g.text = d.generic then typeKind d.known d.ints d.depth t else .unknown
     | .index t _ =>
       match go t with
       | .map v | .seq v => v
@@ -467,7 +470,10 @@ def bodyExprTest (body : Body) (d : Decls) (env : List (String × Kind)) (k : Ex
   | .bool _ | .path _ | .selfValue | .set _ | .field .. | .index .. | .unary .. | .if_ ..
   | .block _ | .any .. => none
   | .int n => literalTest n s
-  | .seq es => if es.length ≥ 2 then none else some (.expression "sequence" s)
+  | .seq es =>
+    -- Multi-element sequences of integers only, as `Seq<Int>` types are.
+    if es.length ≥ 2 ∧ es.all (kindOf d env d.depth · = .int) then none
+    else some (.expression "sequence" s)
   | .mapOf _ _ [_] => none
   | .struct _ [] _ _ => none
   | .struct p _ _ _ => some (.generic ((p.segments.map (·.text)).getD 0 "") s)
@@ -506,24 +512,38 @@ def bodyExprTest (body : Body) (d : Decls) (env : List (String × Kind)) (k : Ex
           | .mk (.path ⟨[x], _⟩ []) _ => x.text ∈ ps
           | _ => false
       | _ => false
+    -- Closed scalar specializations only.
+    let scalar := ts.all fun t => typeKind d.known d.ints d.depth t = .int || t.isBool
     match p.segments.map (·.text), m with
-    | [g], some f => if some g = d.generic ∧ f.text ∈ d.genericFns ∧ !open_ then none
+    | [g], some f => if some g = d.generic ∧ f.text ∈ d.genericFns ∧ !open_ ∧ scalar then none
         else some (.generic g s)
     | _, _ => some (.generic "specialization" s)
   | k => some (.expression (kindName k) s)
 
-def constExprTest (key : String) (k : ExprKind) (s : Span) : Option Refusal :=
+/-- A constant value: literals, names of atoms and constants, arithmetic, Boolean
+operations, literal sets of names and set union. Variant constructors, set difference and
+every other operator are refused. -/
+def constExprTest (key : String) (d : Decls) (k : ExprKind) (s : Span) : Option Refusal :=
+  let name (x : Ident) : Option Refusal :=
+    if x.text ∈ d.ctors then some (.constValue key "variant" s) else none
   match k with
   | .bool _ => none
   | .int n => literalTest n s
-  | .path ⟨[_], _⟩ => none
+  | .path ⟨[x], _⟩ => name x
   | .unary _ _ => none
-  | .binary op _ _ =>
+  | .binary op a b =>
+    let ka := kindOf d [] d.depth a
+    let kb := kindOf d [] d.depth b
     match op with
-    | .add | .sub | .mul | .div | .rem | .and | .or => none
+    | .add | .mul | .div | .rem | .and | .or => none
+    | .sub =>
+      if ka = .set ∨ kb = .set then some (.expression "set difference" s)
+      else if ka = .int ∧ kb = .int then none
+      else some (.constValue key "operator" s)
+    | .union => if ka = .set ∧ kb = .set then none else some (.constValue key "operator" s)
     | _ => some (.constValue key "operator" s)
   | .set es =>
-    if es.all fun | .mk (.path ⟨[_], _⟩) _ => true | _ => false then none
+    if es.all fun | .mk (.path ⟨[x], _⟩) _ => x.text ∉ d.ctors | _ => false then none
     else some (.constValue key "set" s)
   | k => some (.constValue key (kindName k) s)
 
@@ -553,7 +573,7 @@ def fixedDomain : Domain → Bool
 
 def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
   match c.body, n with
-  | .constValue key, .expr (.mk k s) => constExprTest key k s
+  | .constValue key, .expr (.mk k s) => constExprTest key c.decls k s
   | .constValue key, n => some (.constValue key "form" n.span)
   | .typeOf key, .expr (.mk k s) => typeExprTest key k s
   | .typeOf key, .ty (.mk k s) => typeTest c.decls.ints key k s

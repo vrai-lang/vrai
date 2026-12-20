@@ -373,4 +373,101 @@ theorem covered_entries {lim : Limits} {g : Graph} {call : Invocation} {m : Mode
     exact .inl (.inl (.inl (.inl (.inl (.inl (.inr hq)))))))
   exact ⟨j, q, mem, h _ mem⟩
 
+/-! ## Model entry values and request elements -/
+
+/-- An admitted `set` entry is one of the five listed keys, and its value has the exact
+shape the grammar lists: a qualified action path, a Boolean, or a request list whose
+elements `covered_elements` covers. -/
+theorem entry_value {j : Nat} {q : Option Nat} {k : Ident} {v : Expr} {s : Span}
+    (h : entryTest j (.set k v s) q = none) :
+    ((k.text = "init" ∨ k.text = "next") ∧ v.isRef = true) ∨
+    (k.text = "deadlock" ∧ ∃ b sp, v = .mk (.bool b) sp) ∨
+    k.text = "assumptions" ∨ k.text = "invariants" := by
+  by_cases h1 : k.text = "init"
+  · have hc : setClass k v = .ordered 2 := by simp [setClass, h1]
+    simp only [entryTest, entryClass, hc] at h
+    split at h
+    · simp only [entryShape, h1, true_or, ite_true] at h
+      split at h
+      · exact .inl ⟨.inl h1, ‹_›⟩
+      · cases h
+    · cases h
+  by_cases h2 : k.text = "next"
+  · have hc : setClass k v = .ordered 3 := by simp [setClass, h2]
+    simp only [entryTest, entryClass, hc] at h
+    split at h
+    · simp only [entryShape, h2, or_true, ite_true] at h
+      split at h
+      · exact .inl ⟨.inr h2, ‹_›⟩
+      · cases h
+    · cases h
+  by_cases h3 : k.text = "assumptions"
+  · exact .inr (.inr (.inl h3))
+  by_cases h4 : k.text = "invariants"
+  · exact .inr (.inr (.inr h4))
+  by_cases h5 : k.text = "deadlock"
+  · have hc : setClass k v = .ordered 6 := by simp [setClass, h5]
+    simp only [entryTest, entryClass, hc] at h
+    split at h
+    · simp only [entryShape, h5, ite_true] at h
+      obtain ⟨kd, sp⟩ := v
+      cases kd <;> simp at h
+      exact .inr (.inl ⟨h5, _, _, rfl⟩)
+    · cases h
+  exfalso
+  cases hc : setClass k v with
+  | ordered c =>
+    simp only [setClass, h1, h2, h3, h4, h5, ite_false] at hc
+    split at hc
+    · split at hc <;> cases hc
+    · split at hc <;> cases hc
+  | _ => simp [entryTest, entryClass, hc] at h
+
+/-- The elements of a request entry's value: a list literal's elements, else the value. -/
+def requestElems : Expr → List Expr
+  | .mk (.seq xs) _ => xs
+  | v => [v]
+
+theorem elems_of_set {l : RequestList} {j : Nat} {k : Ident} {v : Expr} {s : Span}
+    (hl : requestList k = some l) :
+    ∃ r, setEntry j k v s = .requests r ∧ r.list = l ∧ r.elems = elemsOf l j (requestElems v) := by
+  obtain ⟨kd, vs⟩ := v
+  cases kd <;> simp [setEntry, hl, requestElems]
+
+theorem mem_elemsOf {l : RequestList} {j : Nat} {xs : List Expr} {x : Expr} (hx : x ∈ xs) :
+    ∃ i, (⟨l, j, i, x⟩ : RequestOcc) ∈ elemsOf l j xs := by
+  obtain ⟨i, hi⟩ := mem_indexed 0 hx
+  exact ⟨i, List.mem_map.mpr ⟨(i, x), hi, rfl⟩⟩
+
+/-- **Request elements.** For an input in scope, every element of every request list of
+the selected model is an element site of the catalog, and its test passed. -/
+theorem covered_elements {lim : Limits} {g : Graph} {call : Invocation} {m : ModelItem}
+    (h : InScope lim g call) (hm : modelsNamed (entryItems g) call.model = [m])
+    {k : Ident} {v x : Expr} {s : Span} {l : RequestList}
+    (he : ModelEntry.set k v s ∈ m.entries) (hl : requestList k = some l)
+    (hx : x ∈ requestElems v) :
+    ∃ o d, o.expr = x ∧ o.list = l ∧ Site.element o d ∈ (catalog lim g call).occs ∧
+      elementTest o d = none := by
+  obtain ⟨j, hj⟩ := mem_indexed 0 he
+  obtain ⟨r, hr, hrl, hre⟩ := elems_of_set (j := j) (v := v) (s := s) hl
+  obtain ⟨i, ho⟩ := mem_elemsOf (l := l) (j := j) hx
+  rw [← hre] at ho
+  let inv := inventory lim.depth (entryItems g) m
+  have hent : EntryOcc.requests r ∈ inv.entries := by
+    simp only [inv, inventory, List.mem_map]
+    exact ⟨(j, .set k v s), hj, hr⟩
+  have hreq : (⟨l, j, i, x⟩ : RequestOcc) ∈ inv.requests l := by
+    simp only [Inventory.requests, List.mem_flatMap]
+    exact ⟨_, hent, by simp [hrl, ho]⟩
+  have hall : (⟨l, j, i, x⟩ : RequestOcc) ∈ inv.assumptions ++ inv.invariants := by
+    cases l with
+    | assumptions => exact List.mem_append_left _ hreq
+    | invariants => exact List.mem_append_right _ hreq
+  have mem := model_sites (lim := lim) (call := call) hm
+    (x := .element ⟨l, j, i, x⟩ (declsOf lim.depth (entryItems g) m)) (by
+      unfold modelSites
+      simp only [List.mem_append]
+      exact .inl (.inl (.inl (.inl (.inr (List.mem_map_of_mem hall))))))
+  exact ⟨_, _, rfl, rfl, mem, h _ mem⟩
+
 end Scope
