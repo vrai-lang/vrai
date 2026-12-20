@@ -17,7 +17,7 @@ Each family below stays outside the first graduation. On a plain-checked input, 
 
 | Family | Refusal | Control |
 |---|---|---|
-| Set difference, `s - t` on sets | `expression "set difference"` at the operator | `sets_field`, `sets_local`, `sets_len` |
+| Set difference, `s - t` on sets | `expression "set difference"` at the operator | `sets_field`, `sets_local`, `sets_len` (`sub_shapes` keeps integer subtraction in scope) |
 | Set intersection, `s & t` | `expression "set or bit operator"` at the operator | `sets_meet` |
 | Computed range endpoints, `type Slot = 0..1 + 1;` | `bounds` at the endpoint | `alias_computed` |
 | Parameterized top-level functions, `fn same(v: Bool) -> Bool` | `declaration` at the function | `top_fn` |
@@ -58,6 +58,16 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - Test and use items hold no syntax that a model check reads, and a use item is refused anyway.
 - Trait, spec and interface items, trait impls and bounded impls are refused at their item sites.
 - Models other than the selection are not read.
+
+**Trust base.** `Sub` and `Root` are correct by inspection against `Surface.Syntax`. Nothing generates them from the syntax. Two mutations in a scratch copy each break `ScopeCoverage`:
+
+- dropping the outcome block of `random` from `Node.children`;
+- dropping alias bodies from `itemBodySites`.
+
+**Not covered by a lemma yet.**
+
+- Request elements, impl members and options have sites, but no coverage lemma states it.
+- Model entry values other than constants are not roots. Every model entry has a site (`covered_entries`), and `entryTest` admits only the exact shapes the grammar lists: atom domains, paths to the actions, lists of paths, and a Boolean.
 
 ## Subtraction operands
 

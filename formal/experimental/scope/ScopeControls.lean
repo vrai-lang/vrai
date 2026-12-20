@@ -201,6 +201,8 @@ def overState : List Item → List Item :=
   | .expression "set difference" _ => true
   | _ => false
 #guard inScope (run lim (graph setsInts) "sets")
+-- Integer subtraction through a helper result, a table lookup, a binder and a parameter.
+#guard inScope (run lim (graph subShapes) "shapes")
 
 /-! The first graduation admits literal range aliases and finite set union. -/
 
