@@ -1,0 +1,90 @@
+// Effects pilot: a keyed log where each step writes a value at one key and reads that key
+// back. `read_back` says the value read is the value just written. `Mem` and `Tail` keep
+// it; `Zero`, whose `last` always returns 0, does not. Keys are atoms, since the semantics
+// reads no bounded table key.
+
+type Node;
+
+effect Log {
+    action new() -> Self;
+    action append(self, x: Int) -> Self;
+    action last(self) -> (Self, Int);
+}
+
+// Keeps every entry.
+struct Mem { entries: Seq<Int> }
+impl Log for Mem {
+    action new() -> Mem { Mem { entries: [] } }
+    action append(self, x: Int) -> Mem { Mem { entries: self.entries ++ [x] } }
+    action last(self) -> (Mem, Int) {
+        if self.entries.len() == 0 { (self, 0) } else { (self, self.entries[self.entries.len() - 1]) }
+    }
+}
+
+// Keeps the last entry only.
+struct Tail { last: Int }
+impl Log for Tail {
+    action new() -> Tail { Tail { last: 0 } }
+    action append(self, x: Int) -> Tail { Tail { last: x } }
+    action last(self) -> (Tail, Int) { (self, self.last) }
+}
+
+// Forgets every entry.
+struct Zero { writes: Int }
+impl Log for Zero {
+    action new() -> Zero { Zero { writes: 0 } }
+    action append(self, x: Int) -> Zero { Zero { writes: self.writes + 1 } }
+    action last(self) -> (Zero, Int) { (self, 0) }
+}
+
+struct State { round: Int, got: Int, want: Int, logs: Map<Node, any Log> }
+
+impl State {
+    action init() -> State {
+        let h = Log::new();
+        State { round: 0, got: 0, want: 0, logs: { k -> h for k: Node } }
+    }
+
+    action write_read(self, k: Node) -> State {
+        require self.round < 3;
+        let v = self.round + 1;
+        let h = self.logs[k].append(v);
+        let (g, x) = h.last();
+        State { ..self, round: v, got: x, want: v, logs: self.logs.update(k, g) }
+    }
+
+    action next(self) -> State {
+        any k: Node { self.write_read(k) }
+    }
+
+    fn read_back(self) -> Bool {
+        self.got == self.want
+    }
+}
+
+model mem {
+    type Node = {a, b};
+    type Log = Mem;
+    init = State::init;
+    next = State::next;
+    invariants = [State::read_back];
+    deadlock = false;
+}
+
+model tail {
+    type Node = {a, b};
+    type Log = Tail;
+    init = State::init;
+    next = State::next;
+    invariants = [State::read_back];
+    deadlock = false;
+}
+
+model zero {
+    type Node = {a, b};
+    type Log = Zero;
+    init = State::init;
+    next = State::next;
+    invariants = [State::read_back];
+    deadlock = false;
+}

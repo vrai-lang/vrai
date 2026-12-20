@@ -76,7 +76,7 @@ experimental-semantics-domain runner out:
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     "$py" -B firewall.py --generic SemVerdict SemEngine SemDomain SemOutcome
     "$py" -B firewall.py --consumer SemCorrupt
-    "$py" -B firewall.py --domain SemOutcomeLostUpdate SemEngineControls SemCorruptControls
+    "$py" -B firewall.py --domain SemOutcomeLostUpdate SemEngineControls SemCorruptControls SemEffectControls
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     check_module() {
@@ -86,8 +86,8 @@ experimental-semantics-domain runner out:
         check_module "$m" > /dev/null
     done
     : > "$out/domain.txt"
-    for m in SemEngine SemEngineControls SemDomain SemOutcome SemOutcomeLostUpdate SemCorrupt \
-        SemCorruptControls; do
+    for m in SemEngine SemEngineControls SemEffectControls SemDomain SemOutcome SemOutcomeLostUpdate \
+        SemCorrupt SemCorruptControls; do
         check_module "$m" >> "$out/domain.txt"
     done
     cat "$out/domain.txt"
@@ -96,7 +96,7 @@ experimental-semantics-domain runner out:
         successor_first finite_claim \
         source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
         two_procs_claim two_procs_reported refused_of_refusals lost_update_refusals \
-        interleaving_not_detected twice_refusals past_bound_refusals; do
+        interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \

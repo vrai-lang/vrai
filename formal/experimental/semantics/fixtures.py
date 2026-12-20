@@ -45,6 +45,10 @@ SOURCES = [
     ("rangeTrace", HERE / "fixtures", "range_trace.spock"),
     ("orders", HERE / "fixtures", "orders.spock"),
     ("ordersRange", HERE / "fixtures", "orders_range.spock"),
+    ("writeRead", HERE / "fixtures", "write_read.spock"),
+    ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
+    ("initOrder", SPECS, "examples/effects/init_order.spock"),
+    ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),
 ]
 
 

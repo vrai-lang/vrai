@@ -12,6 +12,13 @@ and deadlock entries. A shape this slice does not read is a gap, never a fault.
 namespace SourceSem
 open Surface
 
+/-- An effect interface bound by the model (`type I = H;`) to a handler struct, with the
+handler's implementation of the interface. -/
+structure EffectBinding where
+  iface : TraitItem
+  struct : StructItem
+  ops : List FnItem
+
 structure Frame where
   unit : String
   domains : List (String × List String)
@@ -35,6 +42,8 @@ structure Frame where
   /-- Invariant occurrences, duplicates kept. -/
   requests : List (Scope.RequestOcc × FnItem)
   deadlock : Scope.DeadlockPolicy
+  /-- The effect interfaces the model binds, by interface name (effects pilot). -/
+  bound : List (String × EffectBinding) := []
 
 def bare : Expr → Option Ident
   | .mk (.path ⟨[x], _⟩) _ => some x
@@ -87,13 +96,20 @@ def keys : List String := ["init", "next", "assumptions", "invariants", "deadloc
 the keys above at most once. Anything else is a gap, never silently dropped. -/
 def entriesRead (es : List ModelEntry) : Res Unit :=
   let sets := es.filterMap fun | .set k _ _ => some k.text | _ => none
-  match es.find? (fun | .atoms .. | .const .. => false | .set k _ _ => k.text ∉ keys | _ => true) with
+  match es.find? (fun
+      | .atoms .. | .const .. => false
+      | .set k _ _ => k.text ∉ keys
+      | e@(.type ..) => e.handler?.isNone
+      | _ => true) with
   | some _ => .gap (.frame "model entry")
   | none => if sets.eraseDups.length = sets.length then .ok () else .gap (.frame "repeated key")
 
 /-- Every item is one this slice reads. -/
 def itemsRead (items : List Item) : Res Unit :=
-  match items.find? (fun | .const _ | .type _ | .struct _ | .impl _ | .fn _ | .model _ => false | _ => true) with
+  match items.find? (fun
+      | .const _ | .type _ | .struct _ | .impl _ | .fn _ | .model _ => false
+      | .trait t => t.keyword != .effect
+      | _ => true) with
   | some _ => .gap (.frame "declaration")
   | none => .ok ()
 
@@ -197,13 +213,29 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | .impl i => if i.ty.text = io.text ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items ++ acc else acc
     | _ => acc) []
   let functions := items.filterMap fun | .fn f => some f | _ => none
+  let structs := items.filterMap fun | .struct s => some s | _ => none
+  -- Each implementation's record literals name its own struct; everything else, the state's.
   let bodies := items.flatMap fun
-    | .impl i => i.items.map fun f => Expr.mk (.block f.body) f.span
-    | .fn f => [Expr.mk (.block f.body) f.span]
+    | .impl i =>
+      let own := (structs.find? (·.name.text = i.ty.text)).getD state
+      i.items.map fun f => (own, Expr.mk (.block f.body) f.span)
+    | .fn f => [(state, Expr.mk (.block f.body) f.span)]
     | _ => []
-  match (bodies ++ bindings.map (·.2.2)).findSome? (recordGap state 256) with
+  match (bodies ++ bindings.map (state, ·.2.2)).findSome? (fun (st, e) => recordGap st 256 e) with
   | some g => .gap g
   | none => pure ()
+  let bound ← mapM' (fun (i, h) => do
+      let iface ← opt ("effect " ++ i.text) (items.findSome? fun
+        | .trait t => if t.keyword == .effect ∧ t.name.text = i.text ∧ t.typeParams = [] then some t else none
+        | _ => none)
+      let st ← opt ("handler " ++ h.text) (structs.find? fun s => s.name.text = h.text ∧ s.typeParams = [])
+      let ops ← opt ("implementation of " ++ i.text) (items.findSome? fun
+        | .impl im =>
+          if im.ty.text = h.text ∧ im.typeParams = [] ∧ im.traitPath.map (·.segments.map (·.text)) = some [i.text]
+          then some im.items else none
+        | _ => none)
+      pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
+    (es.filterMap ModelEntry.handler?)
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
   | some f => .gap (.construct "Nat parameter or result" f.span)
   | none => pure ()
@@ -235,6 +267,6 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | some (_, e, _) => .gap (.construct "deadlock" (exprSpan e))
   let constTys := items.filterMap fun | .const c => some (c.name.text, c.ty) | _ => none
   pure { unit, domains, variants, ctors, aliases, consts, constTys, state, methods, functions, init, next,
-         assumptions, requests, deadlock }
+         assumptions, requests, deadlock, bound }
 
 end SourceSem

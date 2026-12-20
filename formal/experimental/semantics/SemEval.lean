@@ -41,6 +41,10 @@ inductive VTy where
   | set (elem : VTy)
   | seq (elem : VTy)
   | map (key val : VTy)
+  /-- An instance of a bound effect interface: a value of its handler struct. -/
+  | handler (iface : String)
+  /-- A pair, as a handler operation returns its next instance and a result. -/
+  | pair (a b : VTy)
   deriving DecidableEq
 
 /-- `Int`, `Nat` and ranges: the integer types, which an `if` widens to `Int`. -/
@@ -60,6 +64,26 @@ def Env.bind (env : Env) (x : String) (v : Val) (t : Option VTy) : Env :=
 def Ident.lookup {α} (x : String) : List (String × α) → Option α
   | [] => none
   | (y, a) :: rest => if x = y then some a else Ident.lookup x rest
+
+/-- The context in which a bound handler's operations run: its struct is the record type
+`Self` and `self` read, and its operations are the methods. -/
+def handlerCtx (ctx : Ctx) (i : String) : Option Ctx :=
+  (Ident.lookup i ctx.frame.bound).map fun b =>
+    { ctx with frame := { ctx.frame with state := b.struct, methods := b.ops } }
+
+/-- A handler operation of a bound interface, by name. -/
+def handlerOp? (ctx : Ctx) (i op : String) : Option FnItem :=
+  (Ident.lookup i ctx.frame.bound).bind fun b =>
+    b.ops.find? fun f => f.name.text = op ∧ f.kind == .action
+
+/-- A type read in a handler's context, seen from outside it: its `Self` is the instance. -/
+def VTy.lift (i : String) : VTy → VTy
+  | .state => .handler i
+  | .pair a b => .pair (a.lift i) (b.lift i)
+  | t => t
+
+/-- A pair value. Its record type name is empty, which no source struct can have. -/
+def pairVal (a b : Val) : Val := .record "" ["0", "1"] (.ofList [a, b])
 
 def indexOf (x : String) : List String → Option Nat
   | [] => none
@@ -177,6 +201,9 @@ def ofTypeAt (ctx : Ctx) : Nat → TypeExpr → Option VTy
         else none
   | n + 1, .mk (.path ⟨[m], _⟩ [k, v]) _ =>
     if m.text = "Map" then do pure (.map (← ofTypeAt ctx n k) (← ofTypeAt ctx n v)) else none
+  | _ + 1, .mk (.anyTrait ⟨[i], _⟩ []) _ =>
+    if (Ident.lookup i.text ctx.frame.bound).isSome then some (.handler i.text) else none
+  | n + 1, .mk (.tuple [a, b]) _ => do pure (.pair (← ofTypeAt ctx n a) (← ofTypeAt ctx n b))
   | n + 1, .mk (.path ⟨[m], _⟩ [e]) _ =>
     if m.text = "Set" then (ofTypeAt ctx n e).map .set
     else if m.text = "Seq" then (ofTypeAt ctx n e).map .seq
@@ -236,13 +263,21 @@ def checkValue (ctx : Ctx) (m : Mode) : Nat → VTy → Val → Res Bool
   | n + 1, .map k v, .map ks vs => do
     if ← allOk (checkValue ctx m n k) ks.toList then allOk (checkValue ctx m n v) vs.toList
     else pure false
+  | n + 1, .handler i, w@(.record _ _ _) =>
+    match handlerCtx ctx i with
+    | some hc => checkValue hc m n .state w
+    | none => .gap (.frame "effect binding")
+  | n + 1, .pair a b, .record "" _ vs =>
+    match vs.toList with
+    | [x, y] => do if ← checkValue ctx m n a x then checkValue ctx m n b y else pure false
+    | _ => .gap (.frame "pair arity")
   | _ + 1, _, _ => .gap (.frame "value shape")
 
 /-- The outer shape a type admits. -/
 def VTy.fits : VTy → Val → Bool
   | .bool, .bool _ | .int, .int _ | .nat, .int _ | .range _ _, .int _ | .atoms _, .atom _ _
   | .variant _, .ctor _ _ _ | .state, .record _ _ _ | .set _, .set _ | .seq _, .seq _
-  | .map _ _, .map _ _ => true
+  | .map _ _, .map _ _ | .handler _, .record _ _ _ | .pair _ _, .record _ _ _ => true
   | _, _ => false
 
 /-- No case of `checkValue` accepts a value whose shape does not fit the type, for every
@@ -289,6 +324,21 @@ def anyOf {α} (f : α → Res Val) : List α → Res Val
     | .fault => .fault
     | .gap g => .gap g
 
+/-- `let (a, b) = e`: two names. -/
+def pairNames : Pattern → Option (String × String)
+  | .mk (.tuple [a, b]) _ => do pure ((← patternName a), (← patternName b))
+  | _ => none
+
+/-- Bind both names of a pair pattern to a pair value, each with its component's type. -/
+def bindPair (env : Env) (xy : String × String) (t : Option VTy) (v : Val) : Option Env :=
+  let ta := match t with | some (.pair a _) => some a | _ => none
+  let tb := match t with | some (.pair _ b) => some b | _ => none
+  match v with
+  | .record "" _ vs => match vs.toList with
+    | [x, y] => some ((env.bind xy.1 x ta).bind xy.2 y tb)
+    | _ => none
+  | _ => none
+
 /-- The static type a `let` gives its name: the annotation, else the value's type. -/
 def letTy (ctx : Ctx) (tyIn : Env → Expr → Option VTy) (env : Env) (ty : Option TypeExpr)
     (e : Expr) : Option VTy :=
@@ -306,6 +356,14 @@ def blockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Expr �
       let v ← ev env e
       let v ← match ty with | some t => narrow ctx t v | none => pure v
       blockWith ctx ev tyIn (env.bind x v (letTy ctx tyIn env ty e)) rest tail
+    | none, false =>
+      match pairNames p, ty with
+      | some xy, none => do
+        let v ← ev env e
+        match bindPair env xy (tyIn env e) v with
+        | some env' => blockWith ctx ev tyIn env' rest tail
+        | none => .gap (.construct "let pattern" s)
+      | _, _ => .gap (.construct "let pattern" s)
     | _, _ => .gap (.construct "let pattern" s)
   | .require _ s :: _, _ => .gap (.construct "require in a pure block" s)
   | .requireLet _ _ s :: _, _ => .gap (.construct "require let" s)
@@ -472,15 +530,25 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option VTy) → Expr → Option V
       | _ => none
     | .method r m args =>
       if isSelf r then (method? ctx .fn m.text).bind (ofType ctx ·.ret)
-      else match m.text, args.length with
-        | "len", 0 => some .int
-        | "update", 2 => tyOf ctx n te r
-        | _, _ => none
+      else match tyOf ctx n te r with
+        | some (.handler i) => do
+          let f ← handlerOp? ctx i m.text
+          let hc ← handlerCtx ctx i
+          (ofType hc f.ret).map (·.lift i)
+        | _ => match m.text, args.length with
+          | "len", 0 => some .int
+          | "update", 2 => tyOf ctx n te r
+          | _, _ => none
     | .call (.mk (.path ⟨segs, _⟩) _) _ =>
       match ctorCall? ctx segs, segs with
       | some (t, _, _), _ => some (.variant t)
       | none, [f] => (function? ctx f.text).bind (ofType ctx ·.ret)
+      | none, [i, op] => do
+        let f ← handlerOp? ctx i.text op.text
+        let hc ← handlerCtx ctx i.text
+        (ofType hc f.ret).map (·.lift i.text)
       | none, _ => none
+    | .tuple [a, b] => do pure (.pair (← tyOf ctx n te a) (← tyOf ctx n te b))
     | .struct _ _ _ _ => some .state
     | .quant _ _ _ => some .bool
     | .mapOf _ v [b] =>
@@ -508,6 +576,7 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
     let no := fun (r : String) => some (Gap.construct r s)
     match k with
     | .bool _ | .selfValue | .set _ | .seq _ | .unary _ _ | .block _ => none
+    | .tuple [_, _] => none
     | .int z => if inRange z then none else no "literal"
     | .path ⟨[_], _⟩ | .path ⟨[_, _], _⟩ => none
     | .binary op a b =>
@@ -523,6 +592,9 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
         | some (.set _) => none
         | _ => no "membership"
       | .intersect => no "set intersection"
+      | .concat => match ty a, ty b with
+        | some (.seq _), some (.seq _) => none
+        | _, _ => no "concatenation"
       | _ => no "operator"
     | .if_ _ _ (some _) => none
     | .field b f => match ty b with
@@ -534,7 +606,13 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
     | .struct p _ fs base => (recordIssue ctx.frame.state p fs base).bind no
     | .method r m args =>
       if isSelf r then (if (method? ctx .fn m.text).isSome then none else no "method")
-      else match m.text, args.length, ty r with
+      else match ty r with
+      | some (.handler i) =>
+        match handlerOp? ctx i m.text with
+        | some f => if f.selfParam.isSome ∧ f.params.length = args.length then none else no "operation"
+        | none => no "operation"
+      | _ =>
+      match m.text, args.length, ty r with
         | "len", 0, some (.map _ _) | "len", 0, some (.set _) | "len", 0, some (.seq _) => none
         | "update", 2, some (.map _ _) => none
         | _, _, _ => no "method"
@@ -543,6 +621,10 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
       | _, some (_, _, tys) =>
         if tys.length = args.length then none else no "constructor arguments"
       | [f], none => if (function? ctx f.text).isSome then none else no "call"
+      | [i, op], none =>
+        match handlerOp? ctx i.text op.text with
+        | some f => if f.selfParam.isNone ∧ f.params.length = args.length then none else no "call"
+        | none => no "call"
       | _, none => no "call"
     | .quant q _ _ => if q == .all || q == .exists_ then none else no "quantifier"
     | .mapOf (.mk (.path ⟨[x], _⟩) _) _ [b] =>
@@ -557,10 +639,12 @@ def handled : Expr → Bool
   | .mk k _ =>
     match k with
     | .bool _ | .int _ | .selfValue | .set _ | .seq _ | .unary _ _ | .block _ => true
+    | .tuple [_, _] => true
     | .path ⟨[_], _⟩ | .path ⟨[_, _], _⟩ => true
     | .binary op _ _ =>
       match op with
       | .and | .or | .implies | .eq | .ne | .union | .in_ | .add | .sub | .mul | .div | .rem
+      | .concat
       | .lt | .le | .gt | .ge => true
       | _ => false
     | .if_ _ _ (some _) | .field _ _ | .index _ _ | .struct _ _ _ _ | .method _ _ _ => true
@@ -597,6 +681,7 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       | some c => pure (.set (.ofList c))
       | none => .gap (.construct "set element" s)
     | .seq xs => do pure (.seq (.ofList (← mapM' (ev env) xs)))
+    | .tuple [a, b] => do pure (pairVal (← ev env a) (← ev env b))
     | .unary .not a => do
       let b ← boolOf (ev env a)
       pure (.bool (!b))
@@ -628,6 +713,10 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       match ← ev env b with
       | .set xs => pure (.bool (decide (x ∈ xs.toList)))
       | _ => .gap (.construct "membership" s)
+    | .binary .concat a b => do
+      match ← ev env a, ← ev env b with
+      | .seq xs, .seq ys => pure (.seq (.ofList (xs.toList ++ ys.toList)))
+      | _, _ => .gap (.construct "concatenation" s)
     | .binary op a b => do
       let x ← intOf (← ev env a)
       let y ← intOf (← ev env b)
@@ -674,6 +763,14 @@ def eval : Nat → Ctx → Env → Expr → Res Val
           narrow ctx f.ret (← evalBlock n ctx e f.body)
         | none => .gap (.construct "method" s)
       else
+      match tyOf ctx n env.tys r with
+      | some (.handler i) =>
+        match handlerOp? ctx i m.text, handlerCtx ctx i with
+        | some f, some hc => do
+          let e ← bindParams hc ⟨[], some recv, []⟩ f.params vs
+          narrow hc f.ret (← evalBlock n hc e f.body)
+        | _, _ => .gap (.construct "operation" s)
+      | _ =>
       match m.text, recv, vs, tyOf ctx n env.tys r with
       | "len", .set xs, [], _ => pure (.int xs.toList.length)
       | "len", .map ks _, [], _ => pure (.int ks.toList.length)
@@ -698,6 +795,13 @@ def eval : Nat → Ctx → Env → Expr → Res Val
           let e ← bindParams ctx ⟨[], none, []⟩ fn.params vs
           narrow ctx fn.ret (← evalBlock n ctx e fn.body)
         | none => .gap (.construct "call" s)
+      | [i, op], none =>
+        match handlerOp? ctx i.text op.text, handlerCtx ctx i.text with
+        | some f, some hc => do
+          let vs ← mapM' (fun a => ev env (argValue a)) args
+          let e ← bindParams hc ⟨[], none, []⟩ f.params vs
+          narrow hc f.ret (← evalBlock n hc e f.body)
+        | _, _ => .gap (.construct "call" s)
       | _, none => .gap (.construct "call" s)
     | .quant q bs body => do
       let envs ← bindersWith (domain n ctx) domTy env bs
@@ -770,6 +874,16 @@ def runBlockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Exp
       | .ok v => runBlockWith ctx ev tyIn rn (env.bind x v (letTy ctx tyIn env ty e)) rest tail
       | .fault => .done [] true
       | .gap g => .gap g
+    | none, false =>
+      match pairNames p, ty with
+      | some xy, none =>
+        match ev env e with
+        | .ok v => match bindPair env xy (tyIn env e) v with
+          | some env' => runBlockWith ctx ev tyIn rn env' rest tail
+          | none => .gap (.construct "let pattern" s)
+        | .fault => .done [] true
+        | .gap g => .gap g
+      | _, _ => .gap (.construct "let pattern" s)
     | _, _ => .gap (.construct "let pattern" s)
   | .require c _ :: rest, tail =>
     match boolOf (ev env c) with

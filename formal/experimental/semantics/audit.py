@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODULES = [
     "SemVerdict", "SemVerdictControls", "SemEngine", "SemEngineControls", "SemOutcome",
-    "SemOutcomeLostUpdate", "SemCorrupt", "SemCorruptControls",
+    "SemOutcomeLostUpdate", "SemCorrupt", "SemCorruptControls", "SemEffectControls",
 ]
 DEFINITIONS = [
     "SourceSem.Diagnosis", "SourceSem.Closure", "SourceSem.Checks", "SourceSem.closedSafe",
@@ -38,7 +38,8 @@ def theorems(module: str) -> list[str]:
 
 def main() -> None:
     lines = [
-        "import SemOutcomeLostUpdate", "import SemEngineControls", "import SemCorruptControls", "",
+        "import SemOutcomeLostUpdate", "import SemEngineControls", "import SemCorruptControls",
+        "import SemEffectControls", "",
         "set_option pp.proofs false", "",
     ]
     lines += [f"#print {d}" for d in DEFINITIONS]

@@ -152,6 +152,12 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
         | none, some t@(.mk (.range _ _ _) _) => typeBound fr n t
         | _, _ => .gap (.construct "field type" s)
     | _, _ => .gap (.construct "field type" s)
+  | n + 1, .mk (.anyTrait ⟨[i], _⟩ []) s =>
+    match Ident.lookup i.text fr.bound with
+    | some b => do
+      let marks ← mapM' (fun (d : FieldDecl) => typeBound fr n d.ty) b.struct.fields
+      pure (marks.any id)
+    | none => .gap (.construct "field type" s)
   | _ + 1, .mk _ s => .gap (.construct "field type" s)
 
 def bodyDepth : Nat := 16
@@ -179,7 +185,8 @@ def boundTypes (fr : Frame) : List TypeExpr :=
   fr.ctors.flatMap (fun (_, cs) => cs.flatMap fun c => match c.payload with
     | .positional tys => tys.flatMap (rangesIn 16)
     | _ => []) ++
-  fr.state.fields.flatMap (fun d => rangesIn 16 d.ty)
+  fr.state.fields.flatMap (fun d => rangesIn 16 d.ty) ++
+  fr.bound.flatMap (fun (_, b) => b.struct.fields.flatMap fun d => rangesIn 16 d.ty)
 
 def checkBounds : List TypeExpr → Option Loaded
   | [] => none
