@@ -143,12 +143,60 @@ the three law-bearing declarations and accepted their twins.
 These five new files bring the table to 375 selections across 298 files,
 including 272 effect selections. The original 466 probes are unchanged.
 
+### Callable names (rows 15, 23, 33 and 34)
+
+Rust [lifts monomorphic effect implementations](../../../spock/crates/spock_types/src/effects/traits.rs#L65-L78)
+before [collecting methods, derived fields and free functions](../../../spock/crates/spock_types/src/lower.rs#L2786-L2829).
+[Declaration](../../../spock/crates/spock_types/src/lower.rs#L2874-L2879)
+rejects a repeated key even if the selected model binds no effect.
+`callableKeys` pairs each name with its owner, using no owner for a
+monomorphic free function or action. `duplicateCallable` checks those keys
+before the no-binding return. `callable_keys_unique` proves that a successful
+scan implies the collected keys are distinct.
+
+| Check | Controls in `callable_admission` |
+|---|---|
+| Method redeclaration (23) | Reject a repeated method [within an impl](../../../formal/experimental/semantics/fixtures/var7_key_plain.spock), [across blocks](../../../formal/experimental/semantics/fixtures/var7_key_split.spock) and [in an unbound effect impl](../../../formal/experimental/semantics/fixtures/var7_key_unused.spock). |
+| Owner after lifting (15) | Reject [an inherent method on the same handler](../../../formal/experimental/semantics/fixtures/var7_key_lift.spock). Accept [the same name on another owner](../../../formal/experimental/semantics/fixtures/var7_key_lift_ok.spock). |
+| Derived fields (33) | Reject collisions with an inherent method when the derived field comes [first](../../../formal/experimental/semantics/fixtures/var7_key_derived.spock) or [last](../../../formal/experimental/semantics/fixtures/var7_key_derived_last.spock), and [two derived fields of one name](../../../formal/experimental/semantics/fixtures/var7_key_derived_pair.spock). A [stored field](../../../formal/experimental/semantics/fixtures/var7_key_field.spock) does not declare a method. |
+| Free callables (34) | Reject duplicates [with effects](../../../formal/experimental/semantics/fixtures/var7_key_function.spock) and [without effects](../../../formal/experimental/semantics/fixtures/var7_key_free_plain.spock), including [a function and an action](../../../formal/experimental/semantics/fixtures/var7_key_mixed.spock). For [f, g, g, f](../../../formal/experimental/semantics/fixtures/var7_key_order.spock) the first redeclaration is `g`. Accept [a free function and methods on two owners](../../../formal/experimental/semantics/fixtures/var7_key_owners.spock) with one name. |
+
+All 14 loaded on `4a92e089f` with lowering erased. Rust rejected 11.
+The new frame refusals identify the same first repeated key in each case.
+All three positive controls still load. The five original READY
+cases in rows 23, 33 and 34 are the only changes in the 466 runs, leaving
+21 READY, 71 GAP, 317 REFUSE, 55 PASS and two PARSE.
+
+As before, the pilot conservatively groups all impl blocks by owner.
+Rust has separate key spaces for trait implementations that survive lifting
+and for generic functions. Generic free functions remain outside this
+check (row 139). The uniqueness theorem concerns the collected keys only.
+
+### Receivers on free callables
+
+[Rust requires an impl owner for a receiver](../../../spock/crates/spock_types/src/lower.rs#L2914-L2924).
+The original `var7_pure_free_caller` has no receiver. Adding one used to
+give the function the selected state's methods. `itemsRead` now rejects
+any receiver on a top-level function or action before model selection.
+`free_callables_receiverless` proves this for every accepted item list.
+
+| Check | Controls in `free_receiver_admission` |
+|---|---|
+| Called from an action | Reject [a value receiver](../../../formal/experimental/semantics/fixtures/var7_owner_move.spock) and [a borrowed receiver](../../../formal/experimental/semantics/fixtures/var7_owner_borrow.spock) on the free function. Admit [an ordinary free function](../../../formal/experimental/semantics/fixtures/var7_owner_free.spock) and [a method with its own receiver](../../../formal/experimental/semantics/fixtures/var7_owner_method.spock). |
+| Unused declarations without effects | Reject [a function with a receiver](../../../formal/experimental/semantics/fixtures/var7_owner_fn_borrow.spock) and [an action with a receiver](../../../formal/experimental/semantics/fixtures/var7_owner_action_move.spock). Admit [the receiverless action](../../../formal/experimental/semantics/fixtures/var7_owner_action_ok.spock). |
+
+All seven loaded on `4a92e089f`. Rust rejected four. Together with the
+callable-name controls, the table now has 396 selections across 319 files,
+including 281 effect selections. All 375 earlier admission decisions are
+unchanged. The only earlier diagnostic to change is `var7_pure_collision`.
+Rust flags an action in a pure expression. Lean now detects the duplicate
+`S::bogus` declaration before inspecting the call. Both refuse.
+
 ### Remaining READY cases
 
 | Rule IDs | Runs | Outstanding check |
 |---|---:|---|
-| 23 | 3 | Duplicate methods in files with no selected binding. |
-| 24, 31–34 | 8 | Duplicate interface selection, unknown impl trait or type, three invalid trait arities, a derived-method collision and a duplicate free function. |
+| 24, 31–32 | 6 | Duplicate interface selection, unknown impl trait or type and three invalid trait arities. |
 | 127, 129, 139 | 6 | Three malformed generic traits, an unsatisfied generic implementation, generic functions and ghost fields. |
 | 140, 142 | 6 | Duplicate structs, fields, constants or parameters, an init receiver and a step using absent self. |
 | 143–144 | 3 | Wrong operation argument type, handler field value type or operation return expression type. |

@@ -419,7 +419,8 @@ derived field reaches a helper chain even when no action calls its methods. -/
 theorem pure_self_calls :
     ([
       ([var7PureUnknown, var7PureForeign, var7PureStatic, var7PureArity, var7PureNested,
-        var7PureOpArg, var7PureTail, var7PureCollision], "unsupported use of an instance"),
+        var7PureOpArg, var7PureTail], "unsupported use of an instance"),
+      ([var7PureCollision], "a method defined twice: S::bogus"),
       ([var7PureHelper, var7PureFreeCaller, var7PureChainMissing], "instance in a function"),
       ([var7PureDerived], "instance in a derived field")
     ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
@@ -446,6 +447,68 @@ theorem effect_law_admission :
       (fun (g, name) => frameGap (load g "m") =
         some ("handle discipline: law on effect " ++ name)) = true ∧
     [var7LocalInterfacePrivate, var7LawUnusedOk, var7LawGenericOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- A successful declaration check gives unique keys over all collected
+callables, including declarations no model selects. -/
+theorem callable_keys_unique {items : List Surface.Item}
+    (h : duplicateCallable [] (callableKeys items) = none) :
+    (callableKeys items).Nodup :=
+  (scan h).1
+where
+  scan {seen keys : List CallableKey} (ok : duplicateCallable seen keys = none) :
+      keys.Nodup ∧ ∀ key ∈ keys, key ∉ seen := by
+    induction keys generalizing seen with
+    | nil => simp
+    | cons k ks ih =>
+      simp only [duplicateCallable] at ok
+      split at ok
+      · rcases k with ⟨_ | owner, name⟩ <;> contradiction
+      · rename_i fresh
+        obtain ⟨nodup, disjoint⟩ := ih ok
+        refine ⟨List.nodup_cons.mpr ⟨fun mem => disjoint k mem (by simp), nodup⟩, ?_⟩
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | m
+        · exact fresh
+        · exact fun mem => disjoint x m (List.mem_cons_of_mem _ mem)
+
+/-- Declaration order determines which key is repeated first. Binding and
+reachability do not change the namespace of a callable. -/
+theorem callable_admission :
+    ([
+      ([var7KeyUnused, var7KeyLift], "m", "a method defined twice: H::tick"),
+      ([var7KeyPlain, var7KeySplit], "good", "a method defined twice: State::ok"),
+      ([var7KeyDerived], "m", "a method defined twice: S::go"),
+      ([var7KeyDerivedPair, var7KeyDerivedLast], "m", "a method defined twice: Spare::flag"),
+      ([var7KeyFunction, var7KeyFreePlain, var7KeyMixed], "m", "a function defined twice: f"),
+      ([var7KeyOrder], "m", "a function defined twice: g")
+    ] : List (List Surface.Graph × String × String)).all (fun (gs, m, w) =>
+      gs.all fun g => frameGap (load g m) = some ("handle discipline: " ++ w)) = true ∧
+    [var7KeyOwners, var7KeyField, var7KeyLiftOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- No free function or action that passes declaration admission can acquire
+a receiver from the state selected later. -/
+theorem free_callables_receiverless {items : List Surface.Item} {f : Surface.FnItem}
+    (h : itemsRead items = .ok ()) (hf : .fn f ∈ items) : f.selfParam = none := by
+  unfold itemsRead at h
+  split at h
+  · contradiction
+  · rename_i absent
+    simpa using List.find?_eq_none.mp absent _ hf
+
+/-- The selected state has a method of the requested name, but a free
+function cannot obtain its receiver. The no-effect cases are uncalled. -/
+theorem free_receiver_admission :
+    ([
+      ([var7OwnerMove, var7OwnerBorrow], "check"),
+      ([var7OwnerFnBorrow, var7OwnerActionMove], "unused")
+    ] : List (List Surface.Graph × String)).all (fun (gs, name) =>
+      gs.all fun g => frameGap (load g "m") =
+        some ("handle discipline: receiver on a free callable " ++ name)) = true ∧
+    [var7OwnerFree, var7OwnerMethod, var7OwnerActionOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -476,6 +539,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.pure_self_calls
 #print axioms SourceSem.EffectControls.admitted_traits_law_free
 #print axioms SourceSem.EffectControls.effect_law_admission
+#print axioms SourceSem.EffectControls.callable_keys_unique
+#print axioms SourceSem.EffectControls.callable_admission
+#print axioms SourceSem.EffectControls.free_callables_receiverless
+#print axioms SourceSem.EffectControls.free_receiver_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

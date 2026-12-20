@@ -104,14 +104,16 @@ def entriesRead (es : List ModelEntry) : Res Unit :=
   | some _ => .gap (.frame "model entry")
   | none => if sets.eraseDups.length = sets.length then .ok () else .gap (.frame "repeated key")
 
-/-- Every item is one this slice reads. Rust rejects laws on effects before
-selecting a model or specializing a generic trait (`pure::check_effect_laws`). -/
+/-- Check declaration shape before selecting a model. Only methods can
+declare a receiver, and only plain traits can declare laws. -/
 def itemsRead (items : List Item) : Res Unit :=
   match items.find? (fun
-      | .const _ | .type _ | .struct _ | .impl _ | .fn _ | .model _ => false
+      | .const _ | .type _ | .struct _ | .impl _ | .model _ => false
+      | .fn f => f.selfParam.isSome
       | .trait t => t.keyword != .effect || !t.laws.isEmpty
       | _ => true) with
   | some item => .gap (.frame (match item with
+      | .fn f => "handle discipline: receiver on a free callable " ++ f.name.text
       | .trait t => if t.keyword == .effect then "handle discipline: law on effect " ++ t.name.text
                     else "declaration"
       | _ => "declaration"))
@@ -223,8 +225,8 @@ An action's body is statements and a tail.
   `action`. The pilot does not evaluate reads through an instance and refuses them.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
-* Each declared effect interface is well formed (`declCheck`), bound or not; no type has a method defined twice, and
-  each operation of a bound interface is implemented with the same kind, `spec` flag, `self`,
+* Check interface declarations and callable names even without a binding. Each operation
+  of a bound interface is implemented with the same kind, `spec` flag, `self`,
   parameter types and result type (`conformance`).
 * Each state field is typed `any I`, `Map<K, any I>`, or neither, with no instance or handler
   struct inside `K` or the field's type; each handler struct field holds no instance.
@@ -608,14 +610,27 @@ def conformance (handler : String) (iface : TraitItem) (ops : List FnItem) : Opt
           (mine f.ret).isSome && mine f.ret == want t.ret then none
       else some ("an operation implemented with another signature: " ++ t.name.text)
 
-/-- A type with a method defined twice across its implementations, if any. Rust refuses this
-for inherent and effect implementations; load refuses it for every implementation. -/
-def definedTwice (items : List Item) : Option String :=
-  let methods := items.flatMap fun
-    | .impl im => im.items.map fun f => im.ty.text ++ "::" ++ f.name.text
+/-- In the single entry unit, `none` is the free-function namespace. Rust lifts
+monomorphic effect implementations onto their owner and treats derived fields as
+methods (F0012). The pilot conservatively uses the owner for every impl. -/
+abbrev CallableKey := Option String × String
+
+def callableKeys (items : List Item) : List CallableKey :=
+  items.flatMap fun
+    | .impl i => i.items.map fun f => (some i.ty.text, f.name.text)
+    | .struct s => s.derived.map fun f => (some s.name.text, f.name.text)
+    | .fn f => if f.typeParams.isEmpty then [(none, f.name.text)] else []
     | _ => []
-  methods.findSome? fun m =>
-    if (methods.filter (· = m)).length > 1 then some ("a method defined twice: " ++ m) else none
+
+/-- Report the first redeclaration in source order, as in `declare_unit_callables`. -/
+def duplicateCallable (seen : List CallableKey) : List CallableKey → Option String
+  | [] => none
+  | k :: ks =>
+    if k ∈ seen then
+      match k with
+      | (none, name) => some ("a function defined twice: " ++ name)
+      | (some owner, name) => some ("a method defined twice: " ++ owner ++ "::" ++ name)
+    else duplicateCallable (k :: seen) ks
 
 /-- All inherent, monomorphic impl blocks of one owner, in declaration order. -/
 def inherentMethods (items : List Item) (owner : String) : List FnItem :=
@@ -1048,11 +1063,10 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
     match d.ty with
     | .mk (.path ⟨[m], _⟩ [k, v]) _ => m.text = "Map" && (ifaceOf names v).isSome && plainType k
     | _ => false
-  -- Every declared interface is checked, as Rust checks each at load; a model that binds no
-  -- effect has no instances to discipline.
+  -- Declaration checks precede the short circuit for a model with no instances.
   match if let some w := effects.findSome? declCheck then some w
+      else if let some w := duplicateCallable [] (callableKeys items) then some w
       else if names = [] then none
-      else if let some w := definedTwice items then some w
       else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
         some w
       else if !(state.fields.all fieldOk) ∨

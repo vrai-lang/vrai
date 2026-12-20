@@ -100,7 +100,8 @@ experimental-semantics-domain runner out:
         interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation \
         counters_safe swapped_violation handle_refusals handle_boundary probe_refusals variant_refusals commit_refusals conformance_refusals trait_refusals \
         stored_interfaces_bound admission_refusals keyed_caller_refusals expression_root_admission pilot_ready \
-        pure_self_calls admitted_traits_law_free effect_law_admission admission_agrees listed_effect_ready_iff \
+        pure_self_calls admitted_traits_law_free effect_law_admission callable_keys_unique callable_admission \
+        free_callables_receiverless free_receiver_admission admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done

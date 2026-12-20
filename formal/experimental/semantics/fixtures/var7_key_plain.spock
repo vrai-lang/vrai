@@ -1,0 +1,13 @@
+struct State { x: Int }
+impl State {
+    action init_good() -> State { State { x: 0 } }
+    action next_good(self) -> State { State { x: 0 } }
+    fn ok(self) -> Bool { true }
+    fn ok(self) -> Bool { false }
+}
+model good {
+    init = State::init_good;
+    next = State::next_good;
+    invariants = [State::ok];
+    deadlock = false;
+}
