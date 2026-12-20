@@ -276,3 +276,6 @@ cp23 install retained plain out guards scope="keyed": (cp22 install retained pla
 cp24 install retained plain out guards: (cp23 install retained plain out guards "substitution") \
     (verify install out guards "ReadBackTransfer" "20" "ReadBackKeyed" "ReadBackComposed" \
         "ReadBackReference" "ReadBackSubstitute" "ReadBackClosure" "ReadBackTransfer")
+
+cp25 install retained plain out guards: (cp24 install retained plain out guards) \
+    (verify install out guards "ReadBackReplay" "8" "ReadBackReplay")
