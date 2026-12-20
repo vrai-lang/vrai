@@ -1,4 +1,5 @@
 import B0Evidence
+import RustSearch
 import B0Order
 import B0Controls
 

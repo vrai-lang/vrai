@@ -1,4 +1,5 @@
 import B0Requests
+import Induction
 
 /-! Structural completeness for the existing F0029 producer. The only
     premises are the frozen source judgment and its language budgets. -/
@@ -17,7 +18,7 @@ structure OriginAgreement (q : Reading) (src : Machine.Source g m) : Prop where
     Across HasMethod q.program.predicates ms
 
 structure RequestAgreement (q : Reading) (src : Machine.Source g m) : Prop where
-  refs : src.frame.header.invs = (inventory q.program).map (·.written.ref)
+  refs : src.frame.header.invs = (inventory q.program).map (·.written.framed)
   ordered : Across (Requested q.program.predicates) q.program.requests src.invs
   count : src.invs.length = q.program.requests.length
   slot : ∀ i, src.index i = i
@@ -32,10 +33,10 @@ theorem Across.atIndex {P : α → β → Prop} {xs ys} (links : Across P xs ys)
     exact Fin.cases ⟨_,rfl,head⟩ (fun j => ih j) i
 
 theorem written_inventory (p : Program) :
-    (inventory p).map (·.written.ref) = (p.requests.map Request.written).map Reference.ref := by
+    (inventory p).map (·.written.framed) = (p.requests.map Request.written).map Reference.framed := by
   simp only [inventory,List.map_map,Function.comp_def]
   suffices ∀ (xs : List (Request p.predicates.length)) (i : Nat),
-      (xs.zipIdx i).map (fun r => r.1.written.ref) = xs.map (fun r => r.written.ref) from
+      (xs.zipIdx i).map (fun r => r.1.written.framed) = xs.map (fun r => r.written.framed) from
     this _ _
   intro xs
   induction xs with
@@ -66,7 +67,7 @@ theorem build_checked (frame : Frame.Selected g m)
   · rw [same] at hdr
     exact hdr
   · rw [written_inventory]
-    exact hdr.invs.trans (congrArg (List.map Reference.ref) same)
+    exact hdr.invs.trans (congrArg (List.map Reference.framed) same)
 
 theorem source_has_checked (spec : SpecB0 g m q) (bound : Within language q) :
     ∃ c : Checked g m, OriginAgreement q c.source ∧ RequestAgreement q c.source := by

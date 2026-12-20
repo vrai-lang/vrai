@@ -1,11 +1,14 @@
 import B0Declarations
-import B0Guarantee
 
 namespace F0029.B0
 open Surface Rules
 
+/-- A reference in the F0029 producer keeps both source spans. -/
+def Reference.framed (r : Reference) : Frame.Ref :=
+  ⟨r.owner,r.member,r.path,r.expr⟩
+
 theorem reference_ok {o e r} (h : (reference o e).Yields r) :
-    e = r.ref.expr ∧ r.owner.text = o := by
+    e = r.framed.expr ∧ r.owner.text = o := by
   unfold reference at h
   split at h <;> try exact (stop_iff.mp h).elim
   rw [ensure_bind,pure_iff] at h
@@ -13,7 +16,7 @@ theorem reference_ok {o e r} (h : (reference o e).Yields r) :
   exact ⟨rfl,eq_of_beq key⟩
 
 theorem written {xs rs o} (h : Across (fun e r => (reference o e).Yields r) xs rs) :
-    xs = (rs.map Reference.ref).map Frame.Ref.expr ∧ ∀ r ∈ rs, r.owner.text = o := by
+    xs = (rs.map Reference.framed).map Frame.Ref.expr ∧ ∀ r ∈ rs, r.owner.text = o := by
   induction h with
   | nil => simp
   | cons h _ ih =>
@@ -24,9 +27,9 @@ structure HeaderFor (s : Source) (rs : List Reference) (a : Frame.Input) : Prop 
   domains : a.domains = []
   given : a.given = []
   closed : a.assumptions = .absent
-  init : a.init = s.initial.ref
-  next : a.next = s.step.ref
-  invs : a.invs = rs.map Reference.ref
+  init : a.init = s.initial.framed
+  next : a.next = s.step.framed
+  invs : a.invs = rs.map Reference.framed
   nonempty : a.invs.isEmpty = false
   initialOwner : s.initial.owner.text = s.record.name.text
   stepOwner : s.step.owner.text = s.record.name.text
@@ -62,8 +65,8 @@ theorem Declared.frame {g m s rs} (d : Declared g m s rs) :
   obtain ⟨ea,oa⟩ := reference_ok hu
   obtain ⟨eb,ob⟩ := reference_ok hv
   obtain ⟨values,owners⟩ := written (mapped href)
-  let hd : Frame.Input := ⟨[],[],⟨i.span,si⟩,s.initial.ref,⟨n.span,sn⟩,s.step.ref,
-    .absent,.explicit ⟨q.span,sq⟩ (rs.map Reference.ref) sa ⟨z.span,sz⟩ false sf⟩
+  let hd : Frame.Input := ⟨[],[],⟨i.span,si⟩,s.initial.framed,⟨n.span,sn⟩,s.step.framed,
+    .absent,.explicit ⟨q.span,sq⟩ (rs.map Reference.framed) sa ⟨z.span,sz⟩ false sf⟩
   have origin : Frame.selectInput g m = some hd := by
     have read := Frame.refs_iff.mpr values
     rw [Frame.selectInput,d.files]
@@ -71,7 +74,7 @@ theorem Declared.frame {g m s rs} (d : Declared g m s rs) :
       ki,kn,Frame.readClaims,kq,kz,Frame.readTail,Except.toOption,read,
       Frame.ref_iff.mpr ea,Frame.ref_iff.mpr eb,hd]
   refine ⟨⟨hd,origin⟩,rfl,rfl,rfl,rfl,rfl,rfl,?_,oa,ob,by simpa using ne,owners⟩
-  change (rs.map Reference.ref).isEmpty = false
+  change (rs.map Reference.framed).isEmpty = false
   rw [values] at pop
   simpa using pop
 

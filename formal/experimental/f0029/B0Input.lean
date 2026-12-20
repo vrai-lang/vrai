@@ -20,7 +20,7 @@ theorem Declared.inventory (d : Declared g m s rs) (hdr : HeaderFor s rs h) :
     s.file.ast.items.filterMap (fun | .fn f => some f | _ => none) = [] := by
   have t := d.items
   generalize s.file.ast.items = items at t ⊢
-  cases t <;> simp [hdr.init,Reference.ref,hdr.initialOwner]
+  cases t <;> simp [hdr.init,Reference.framed,hdr.initialOwner]
 
 theorem Declared.single (d : Declared g m s rs) (hdr : HeaderFor s rs h) :
     resolveInput g m h = resolveInline s.file.ast.items h := by
@@ -60,7 +60,7 @@ theorem resolve_input (d : Declared g m s rs) (hdr : HeaderFor s rs h)
     have i := d.impl
     simp only [Bool.and_eq_true] at r i
     simp [r.1.1,r.1.2,i.1.1.1.1.1,i.1.1.1.1.2,i.1.1.1.2,i.1.1.2,i.1.2,i.2,
-      d.methods,hdr.init,hdr.next,Reference.ref,hdr.initialOwner,hdr.stepOwner,hdr.different,
+      d.methods,hdr.init,hdr.next,Reference.framed,hdr.initialOwner,hdr.stepOwner,hdr.different,
       show distinct [] = true from rfl]
   have ty : pack Shape.pair ((layout s).columns.map Prod.snd) = some (shape s.fs.length) :=
     packed_shape d.positive

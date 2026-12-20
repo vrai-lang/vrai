@@ -47,7 +47,7 @@ theorem request_terms {rs : List Reference} {qs : List (Request ps.length)}
     (s : Source) (a b) (owners : ∀ r ∈ rs, r.owner.text = s.record.name.text)
     (spec : Across (fun r q => (request ps r).Yields q) rs qs) :
     rs = qs.map Request.written ∧ ∃ ts,
-      (plan s ms a b).requests (rs.map Reference.ref) = some ts ∧
+      (plan s ms a b).requests (rs.map Reference.framed) = some ts ∧
       Across (Requested ps) qs ts := by
   induction spec with
   | nil => exact ⟨rfl,[],rfl,.nil⟩
@@ -60,8 +60,8 @@ theorem request_terms {rs : List Reference} {qs : List (Request ps.length)}
     have key := eq_of_beq hit
     obtain ⟨x,lookup,rel⟩ := method_at h nd i
     rw [key] at lookup
-    have get : (plan s ms a b).lookup r.ref = some x := by
-      simp [Machine.Program.lookup,Reference.ref,plan,owner,lookup]
+    have get : (plan s ms a b).lookup r.framed = some x := by
+      simp [Machine.Program.lookup,Reference.framed,plan,owner,lookup]
     exact ⟨congrArg (r :: ·) same,x :: ts,by
       rw [List.map_cons,Machine.Program.requests,get,ht]; rfl,.cons rel links⟩
 
