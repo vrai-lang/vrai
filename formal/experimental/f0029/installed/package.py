@@ -1,4 +1,4 @@
-"""Assemble the experimental production add-on from the #576 freeze."""
+"""Assemble the experimental production add-on with pinned #576 derivations."""
 from pathlib import Path
 import shutil
 import sys
@@ -6,11 +6,13 @@ import sys
 from cohort_sources import git
 from driver import PRODUCTION_LEAVES, require
 
-FROZEN = "60b8c60a1c5709f8e73b012c85ee3cd5c0345c36"
+ORIGINAL = "60b8c60a1c5709f8e73b012c85ee3cd5c0345c36"
+FROZEN = "5e04d469016ae93f768a80341a72bff8b3eb4c35"
+REPAIRED = {"FamilyActions", "FamilyInit", "DerivedTerms"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def source(leaf: str) -> bytes:
+def source(leaf: str, *, original: bool = False) -> bytes:
     if leaf == "ProductionAudit":
         return (ROOT / "installed/ProductionAudit.lean").read_bytes()
     if leaf == "FamilyGoals":
@@ -20,7 +22,11 @@ def source(leaf: str) -> bytes:
               "realized" if leaf.startswith("Derived") or leaf == "RecordedProgram" else "")
     path = Path(folder) / (leaf + ".lean")
     data = (ROOT / path).read_bytes()
-    require(data == git("show", f"{FROZEN}:formal/experimental/f0029/{path}"),
+    location = f"formal/experimental/f0029/{path}"
+    previous = git("show", f"{ORIGINAL}:{location}")
+    if original:
+        return previous
+    require(data == git("show", f"{FROZEN}:{location}") and (data != previous) == (leaf in REPAIRED),
             f"changed frozen production template {path}")
     return data
 

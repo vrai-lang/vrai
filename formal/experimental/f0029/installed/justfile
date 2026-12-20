@@ -1,6 +1,30 @@
 python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
 export PATH := python_bin + ":" + env("PATH")
 
+# Offline baseline and template check. No new verifier invocations.
+rule-baseline survey:
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.rules {{quote(survey)}}
+
+# Host only. Install into a fresh directory using the admission run's
+# unchanged binaries and shared dependencies. Reprove just three requests.
+rule-test survey:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ -z "$(git status --porcelain)" ]]
+    just --justfile ../challenge/justfile preflight
+    survey={{quote(survey)}}
+    tools="$survey/production/proof-only"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    out=$(mktemp -d /private/tmp/rule-test576.XXXXXXXX)
+    echo "Targeted rule results $out"
+    just --justfile ../justfile experimental-driver-install "$runner" "$tools/modules" \
+        "$tools/surface_ast_dump" "$survey/production/spock" "$out/production"
+    [[ "$out/production/proof-only/python" -ef "{{python_bin}}/python3" ]]
+    cd ..
+    "{{python_bin}}/python3" -B -OO -m installed.package "$out/production/proof-only" "$tools/modules" "$tools/modules"
+    "{{python_bin}}/python3" -B -OO -m installed.rules "$survey" "$out"
+
 # Development only. Stage each unchanged survey source separately and
 # print sequential direct lane commands for the two checked endpoints.
 rule-stage installation survey key:

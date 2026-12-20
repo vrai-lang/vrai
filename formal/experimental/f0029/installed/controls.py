@@ -6,6 +6,7 @@ import sys
 
 from cohort_induction import installed_tools
 from driver import PRODUCTION_LEAVES, distinct, encode, require
+from installed.package import ORIGINAL, source
 
 
 def controls(drivers: Path, retained: list[Path]) -> None:
@@ -15,14 +16,15 @@ def controls(drivers: Path, retained: list[Path]) -> None:
     require(len(retained) == 2, "expected both CP24 proof trees")
     for root in retained:
         replay = json.loads((root / "first.json").read_bytes(), object_pairs_hook=distinct)
-        require(replay["sha"] == "60b8c60a1c5709f8e73b012c85ee3cd5c0345c36" and replay["exit"] == 0,
+        require(replay["sha"] == ORIGINAL and replay["exit"] == 0,
                 "not a passed frozen replay")
         order = [leaf["name"] for leaf in replay["leaves"]]
         require(order[order.index("FamilyTemplate"):-2] == PRODUCTION_LEAVES[:-1],
                 "production driver differs from frozen derivation order")
         for name in PRODUCTION_LEAVES[:-1]:
             file = name + ".lean"
-            require((production / file).read_bytes() == (root / "production" / file).read_bytes(),
+            require((root / "production" / file).read_bytes() == source(name, original=True)
+                    and (production / file).read_bytes() == source(name),
                     f"changed production source {file}")
         for name in order[:order.index("FamilyTemplate")]:
             file = name + ".lean"
@@ -32,7 +34,7 @@ def controls(drivers: Path, retained: list[Path]) -> None:
                     f"changed structural source {file}")
 
     add_broken(drivers)
-    print("PASS structural and production sources match both freezes, realization mutation changes pins")
+    print("PASS original and repaired templates match their pins, realization mutation changes pins")
 
 
 def add_broken(drivers: Path) -> None:

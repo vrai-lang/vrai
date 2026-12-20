@@ -39,7 +39,7 @@ def prepare(drivers: Path, baseline: Path, out: Path) -> None:
             require(path.is_file() and not path.is_symlink(), f"unexpected template {path}")
             shutil.copyfile(TABLE.parents[1] / name, path)
     add_broken(out)
-    locks = installations(out)
+    locks = installations(out, original=True)
     save(out / "installations.json", encode(locks))
     save(out / "prior.json", encode(installed_tools(out / "prior")))
 
@@ -137,7 +137,8 @@ def run(baseline: Path, out: Path) -> None:
     differences = compare(baseline, out, tools["production"], out / "comparison.tsv")
     require(not differences, f"unexpected outcomes {differences}")
     controls(out, tools)
-    require(installations(out) == decode((out / "installations.json").read_bytes()), "installation drift")
+    require(installations(out, original=True) == decode((out / "installations.json").read_bytes()),
+            "installation drift")
 
 
 def compare(baseline: Path, out: Path, tools: dict, destination: Path) -> set[str]:

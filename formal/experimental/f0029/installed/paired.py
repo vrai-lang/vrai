@@ -21,7 +21,7 @@ def preflight() -> None:
     subprocess.run(["just", "--justfile", str(ROOT / "challenge/justfile"), "preflight"], check=True)
 
 
-def installations(drivers: Path) -> dict[str, dict]:
+def installations(drivers: Path, *, original: bool = False) -> dict[str, dict]:
     revision = git("rev-parse", "HEAD").decode().strip()
     pins = decode((drivers / "tools.json").read_bytes())
     locks = {}
@@ -31,7 +31,7 @@ def installations(drivers: Path) -> dict[str, dict]:
         require(templates.is_dir() == (profile == "production"), "wrong installed capability")
         if templates.is_dir():
             for leaf in PRODUCTION_LEAVES:
-                require((templates / (leaf + ".lean")).read_bytes() == source(leaf),
+                require((templates / (leaf + ".lean")).read_bytes() == source(leaf, original=original),
                         f"changed production leaf {leaf}")
         lock = installation_lock(directory, revision, revision)
         require(lock["tools"] == pins[profile], f"{profile} differs from CP4")
