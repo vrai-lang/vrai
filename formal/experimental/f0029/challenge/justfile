@@ -15,6 +15,34 @@ preflight:
 phase-test delivery: preflight
     "{{python_bin}}/python3" -B {{quote(delivery)}}/cargo_guard.py "$PWD/../../../../spock" -- test --locked -p spock-cli --features experimental-certified-run --bin spock family_verification_requires_the_complete_ordered_evidence
 
+# Host only. The installed driver launches guarded leaves in fresh directories.
+installed installation out: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    [[ "$tools" = /* && "$tools/python" -ef "{{python_bin}}/python3" ]]
+    cd ..
+    "$tools/python" -B -OO -m challenge.development {{quote(installation)}} {{quote(out)}}
+
+development delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2": preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    delivery={{quote(delivery)}}
+    [[ "$delivery" = /*/delivery-v2 && -z "$(git status --porcelain)" ]]
+    runner="$delivery/lane_lean.py"
+    out=$(mktemp -d /private/tmp/whole576-host.XXXXXXXX)
+    echo "Host results $out"
+    mkdir "$out/modules"
+    cd ..
+    just experimental-induction-modules "$runner" "$out/modules" 2>&1 | tee "$out/induction.log"
+    just experimental-driver-modules "$runner" "$out/modules" 2>&1 | tee "$out/modules.log"
+    just experimental-record-tools "$delivery" "$out/tools" 2>&1 | tee "$out/tools.log"
+    just experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" \
+        "$out/tools/spock" "$out/driver" 2>&1 | tee "$out/install.log"
+    just --justfile challenge/justfile installed "$out/driver" "$out/results" 2>&1 | tee "$out/results.log"
+    [[ -z "$(git status --porcelain)" ]]
+
 # Development fixtures only. The installed selector owns the blind trial.
 stage dump fixture out: preflight
     #!/usr/bin/env bash
