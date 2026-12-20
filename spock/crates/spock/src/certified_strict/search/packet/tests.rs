@@ -323,7 +323,7 @@ fn blocked_trace_is_bound_to_the_original_exit_11_and_policy() -> Result<()> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../formal/experimental/deadlock/halt.spock")
         .canonicalize()?;
-    let run = capture(Path::new(&directory), &source, "halt")?;
+    let mut run = capture(Path::new(&directory), &source, "halt")?;
     let packet = run.packet()?;
     assert_eq!(packet.schema, "vrai.rust-search/2");
     assert_eq!(packet.exit, 11);
@@ -364,5 +364,5 @@ fn blocked_trace_is_bound_to_the_original_exit_11_and_policy() -> Result<()> {
         other[field] = value;
         reject(&run, field, other, "staged packet differs")?;
     }
-    Ok(())
+    crate::certified_strict::search::checker::tests::blocked(&mut run)
 }

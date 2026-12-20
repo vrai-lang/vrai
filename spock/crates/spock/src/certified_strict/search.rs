@@ -44,6 +44,14 @@ struct Captured {
 }
 
 impl Captured {
+    fn permits_deadlock_replay(&self) -> bool {
+        self.frozen.inputs.program.model.deadlock
+            && self.frozen.checker.as_ref().is_some_and(|c| c.deadlock_replay)
+            && self.frozen.selection.entry == "halt.spock"
+            && self.frozen.selection.model == "halt"
+            && self.observed.identity.graph.as_str() == checker::HALT_GRAPH
+    }
+
     fn search(frozen: Frozen) -> Result<Self> {
         let mut child = Command::new(frozen.directory.join("spock"));
         child.current_dir(frozen.snapshot.path()).env_clear().envs(&frozen.env).args(&frozen.argv);
@@ -71,29 +79,30 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         invocation = Some(capture.frozen.run.clone());
         files.extend(capture.frozen.inputs.files.keys().cloned());
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
-        if capture.frozen.inputs.program.model.deadlock
-            && !matches!(capture.observed.report.outcome, spock_engine::Outcome::Ok)
-        {
-            capture.frozen.recheck()?;
-            return Ok(incomplete(
-                &capture.frozen.run,
-                engine.clone(),
-                "deadlock-enabled certification currently supports safe closures only",
-            ));
+        if capture.frozen.inputs.program.model.deadlock {
+            use spock_engine::Outcome;
+            let refusal = match capture.observed.report.outcome {
+                Outcome::Ok
+                    if capture.frozen.selection.model == "mc"
+                        && capture.observed.identity.graph.as_str() == HANDSHAKE_GRAPH =>
+                {
+                    None
+                }
+                Outcome::Ok => {
+                    Some("no reviewed deadlock-enabled closure proof for this source and model")
+                }
+                Outcome::Deadlock { .. } if capture.permits_deadlock_replay() => None,
+                _ => Some(
+                    "no reviewed deadlock-enabled replay for this installation, source and outcome",
+                ),
+            };
+            if let Some(reason) = refusal {
+                capture.frozen.recheck()?;
+                return Ok(incomplete(&capture.frozen.run, engine.clone(), reason));
+            }
         }
         let staged = capture.stage()?;
         let input = staged.check(&capture)?;
-        if capture.frozen.inputs.program.model.deadlock
-            && (capture.frozen.selection.model != "mc"
-                || capture.observed.identity.graph.as_str() != HANDSHAKE_GRAPH)
-        {
-            capture.frozen.recheck()?;
-            return Ok(incomplete(
-                &capture.frozen.run,
-                engine.clone(),
-                "no reviewed deadlock-enabled closure proof for this source and model",
-            ));
-        }
         let reply = capture
             .frozen
             .checker
