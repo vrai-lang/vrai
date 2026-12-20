@@ -1,0 +1,10 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { let v: Set<Int> = {}; let h = self.e.tick(); S { e: h } }
+}
+const C: Int;
+model m { const C = { let x: Map<Bool, Int> = { k -> 0 for k: Bool }; x.update(true, v: 1)[true] }; type E = H; init = S::start; next = S::go; deadlock = false;  }

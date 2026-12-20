@@ -1754,6 +1754,136 @@
    "message": "e is a E: give it the E the last operation returned"
   }
  },
+ "var7_root_const_label.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_const_local.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait E"
+  }
+ },
+ "var7_root_const_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_root_const_qualified.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no function E::new"
+  }
+ },
+ "var7_root_const_sibling.spock": {
+  "exit": 150,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  },
+  "sibling": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_derived_handle.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this is a E, a trait: it can only receive one of E's operations or be put back into the state"
+  }
+ },
+ "var7_root_derived_label.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_derived_local.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this value holds a handler here: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_root_derived_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_root_fn_label.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_fn_positional.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_root_plain_fn.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_plain_fn_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_root_range_fn.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_range_local.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_range_tuple.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
+ "var7_root_unused_carrier.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this is a E, a trait: it can only receive one of E's operations or be put back into the state"
+  }
+ },
+ "var7_root_unused_derived.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
  "var7_self_call_bad_arg.spock": {
   "exit": 150,
   "m": {

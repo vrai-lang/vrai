@@ -1,0 +1,9 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E, leak: Bool = { let z: Set<any E> = {}; true } }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { let v = self.leak; let h = self.e.tick(); S { e: h } }
+}
+model m { type E = H; init = S::start; next = S::go; deadlock = false;  }

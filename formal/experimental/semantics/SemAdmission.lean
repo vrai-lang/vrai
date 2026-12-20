@@ -337,12 +337,36 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7ReadAsInst, "m", false, true),
     (var7ReadSpecAction, "m", false, true),
     (var7ReadStateTag, "m", false, true),
+    (var7RootConstLabel, "m", false, true),
+    (var7RootConstLocal, "m", false, true),
+    (var7RootConstOk, "m", true, true),
+    (var7RootConstQualified, "m", false, true),
+    (var7RootConstSibling, "m", true, true),
+    (var7RootConstSibling, "sibling", false, true),
+    (var7RootDerivedHandle, "m", false, true),
+    (var7RootDerivedLabel, "m", false, true),
+    (var7RootDerivedLocal, "m", false, true),
+    (var7RootDerivedOk, "m", true, true),
+    (var7RootFnLabel, "m", false, true),
+    (var7RootFnPositional, "m", true, true),
+    (var7RootPlainFn, "m", false, false),
+    (var7RootPlainFnOk, "m", true, false),
+    (var7RootRangeFn, "m", false, true),
+    (var7RootRangeLocal, "m", false, true),
+    (var7RootRangeTuple, "m", false, true),
+    (var7RootUnusedCarrier, "m", false, true),
+    (var7RootUnusedDerived, "m", false, true),
     (var7SelfCallBadArg, "m", false, true),
     (var7SiblingHandler, "b", false, true),
     (var7SiblingHandler, "m", false, true),
     (var7SpecInStep, "m", false, true),
     (var7SpecIndirect, "m", false, true),
-    (var7SpecViaHandler, "m", false, true),
+    (var7SpecViaHandler, "m", false, true)
+  ]
+
+private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
+
+private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (var7Successive, "m", true, true),
     (var7TableNoBinding, "m", false, true),
     (var7TypeAlias, "m", false, true),
@@ -361,12 +385,7 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UpdateLabelPlain, "m", false, true),
     (var7UpdateLabelValue, "m", false, true),
     (var7UpdateLabels, "mem", false, true),
-    (var7UpdateLabels, "tail", false, true)
-  ]
-
-private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
-
-private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7UpdateLabels, "tail", false, true),
     (var7Variant, "m", false, true),
     (var7VariantNamed, "m", false, true),
     (var7WrongIface, "m", false, true),
@@ -380,7 +399,12 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (varHandlerLiteral, "good", false, true),
     (varInitFreshDroppedTuple, "good", false, true),
     (varInitFreshTuple, "good", false, true),
-    (varInitFreshTwice, "good", false, true),
+    (varInitFreshTwice, "good", false, true)
+  ]
+
+private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
+
+private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (varInstRebindTuplepat, "good", false, true),
     (varKeyAliasTwoTakes, "good", false, true),
     (varKeyNestedLet, "good", true, true),
@@ -400,12 +424,7 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfBlockalias, "good", false, true),
     (varSelfFnarg, "good", false, true),
     (varSelfIfalias, "good", false, true),
-    (varSelfRecordLocal, "good", false, true)
-  ]
-
-private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
-
-private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
+    (varSelfRecordLocal, "good", false, true),
     (varSelfTuple, "good", false, true),
     (varSelfTupleNested, "good", false, true),
     (varSeqField, "good", false, true),
@@ -418,19 +437,24 @@ private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (writeRead, "mem", true, true),
     (writeRead, "tail", true, true),
     (writeRead, "zero", true, true),
-    (twoCounters, "m", true, true),
+    (twoCounters, "m", true, true)
+  ]
+
+private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
+
+private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
     (initOrder, "m", true, true),
     (keyedLog, "mem", true, true),
     (keyedLog, "tail", true, true)
   ]
 
-private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
+private theorem batch11_ok : batch11.all agreesRow = true := by decide +kernel
 
-def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10
+def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10 ++ batch11
 
 theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true := by
   change table.all agreesRow = true
-  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok]
+  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok, batch11_ok]
 
 /-- Exact boundary on listed effect selections. The flag is the recorded Rust
 admission bit after the explicit conservative exclusions. No claim for other inputs. -/

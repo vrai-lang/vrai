@@ -396,6 +396,24 @@ theorem keyed_caller_refusals :
       ms.all fun m => frameGap (load g m) = some ("handle discipline: " ++ w)) = true := by
   decide +kernel
 
+/-- Check rejection at frame construction, before evaluating a constant or stepping
+into a derived field. In particular, the other model's binding must not contaminate
+the valid selection in the same file. -/
+theorem expression_root_admission :
+    ([
+      ([var7RootDerivedLocal, var7RootConstLocal], "opaque local type"),
+      ([var7RootDerivedHandle, var7RootUnusedCarrier], "instance in a derived field"),
+      ([var7RootConstQualified], "qualified access to an opaque type"),
+      ([var7RootFnLabel], "named call argument"),
+      ([var7RootConstLabel, var7RootDerivedLabel, var7RootUnusedDerived, var7RootPlainFn,
+        var7RootRangeFn, var7RootRangeLocal, var7RootRangeTuple], "named method argument")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    frameGap (load var7RootConstSibling "sibling") = some "handle discipline: named method argument" ∧
+    [var7RootDerivedOk, var7RootConstOk, var7RootConstSibling, var7RootFnPositional, var7RootPlainFnOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -419,6 +437,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.stored_interfaces_bound
 #print axioms SourceSem.EffectControls.admission_refusals
 #print axioms SourceSem.EffectControls.keyed_caller_refusals
+#print axioms SourceSem.EffectControls.expression_root_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

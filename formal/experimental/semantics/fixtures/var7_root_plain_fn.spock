@@ -1,0 +1,7 @@
+const C: Int;
+struct S { x: Int }
+impl S {
+  action start() -> S { S { x: C } }
+  action go(self) -> S { let x = { let x: Map<Bool, Int> = { k -> 0 for k: Bool }; x.update(true, v: 1)[true] }; self }
+}
+model m { init = S::start; next = S::go; deadlock = false; const C = 1; }

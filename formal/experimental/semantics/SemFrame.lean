@@ -649,6 +649,11 @@ def localTypes : ExprKind → List TypeExpr
     | .lambda _ ps r _ => r.toList ++ ps.filterMap fun | .mk _ t _ => t
     | _ => []
 
+/-- Written type arguments can themselves contain range expressions. -/
+def exprTypes : ExprKind → List TypeExpr
+  | .struct _ ts .. | .genericPath _ ts _ => ts
+  | k => localTypes k
+
 mutual
   def exprNames : Nat → Expr → List String
     | 0, _ => [""]
@@ -657,7 +662,7 @@ mutual
         | .path p | .struct p .. | .genericPath p .. => p.segments.map (·.text)
         | .method _ m _ => [m.text]
         | _ => []
-      here ++ (localTypes k).flatMap (typeNames n) ++ (children k).flatMap (exprNames n)
+      here ++ (exprTypes k).flatMap (typeNames n) ++ (children k).flatMap (exprNames n)
   def typeNames : Nat → TypeExpr → List String
     | 0, _ => [""]
     | n + 1, .mk k _ =>
@@ -761,22 +766,31 @@ def roles (names : List String) (items : List Item) : Roles :=
     | _ => []
   ⟨names, handlers, handlers ++ carriers ++ implementations, specReads⟩
 
-/-- A qualified path can bypass the slot syntax entirely. Include calls in helpers
-and nested blocks. Within a handler, conservatively exclude spec reads by name,
-including calls made by a private helper of an operation. -/
+/-- Follow a type back into its expression roots. Stop on exhaustion, including
+when a type nested in a local annotation contains another range. -/
+def boundsIssue (visit : Expr → Option String) : Nat → TypeExpr → Option String
+  | 0, _ => some "type depth"
+  | _ + 1, .mk (.range lo hi _) _ => (visit lo).orElse fun _ => visit hi
+  | n + 1, .mk k _ => (components k).findSome? (boundsIssue visit n)
+
+/-- Check argument labels before evaluation erases them. The other checks depend
+on the enclosing owner's access to the representation. -/
 def bodyIssue (bad paths specs : List String) : Nat → Expr → Option String
   | 0, _ => some "body depth"
   | n + 1, .mk k _ =>
+    let go := bodyIssue bad paths specs n
+    let named := fun (args : List Arg) => args.any fun | .mk label _ => label.isSome
     let here := match k with
       | .path ⟨o :: m :: _, _⟩ =>
         if o.text ∈ paths then some "qualified access to an opaque type"
         else if m.text ∈ specs then some "spec read in a handler" else none
       | .method _ m args =>
-        -- Check labels before evaluation takes only the values, even for a plain map.
-        if args.any (fun | .mk label _ => label.isSome) then some "named method argument"
+        if named args then some "named method argument"
         else if m.text ∈ specs then some "spec read in a handler" else none
+      | .call _ args => if named args then some "named call argument" else none
       | _ => if (localTypes k).any (containsName bad 64) then some "opaque local type" else none
-    here.orElse fun _ => (children k).findSome? (bodyIssue bad paths specs n)
+    here.orElse fun _ =>
+      ((exprTypes k).findSome? (boundsIssue go 64)).orElse fun _ => (children k).findSome? go
 
 /-- An action may yield its own state, including the first component of a pair.
 The optional value in the second position is still subject to opacity. -/
@@ -804,37 +818,64 @@ def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
     let paths := if privateBody then r.ifaces ++ bad.filter (fun x => owner != some x) else bad
     bodyIssue locals paths (if privateBody then r.specReads else []) 256 (.mk (.block f.body) f.span)
 
-def issues (r : Roles) : Item → List (String × String)
-  | item =>
-    let bad := containsName r.protectedTypes 64
-    let issue := fun (key : String) (w : Option String) => w.toList.map (key, ·)
-    match item with
-    | .struct s =>
-      issue s.name.text (
-        if s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && containsName r.ifaces 64 d.ty)
-          then some "interface nested in a field"
-        else if s.name.text ∉ r.handlers &&
-          s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && bad d.ty)
-          then some "opaque field"
-        else if s.derived.any (bad ·.ret) then some "opaque derived field"
-        else none)
-    | .type t => issue t.name.text (
-        if (payloads t.def_).any (containsName (r.ifaces ++ r.protectedTypes) 64)
-          then some "opaque alias or payload" else none)
-    | .const c => issue c.name.text (
-        if containsName r.ifaces 64 c.ty then some "interface in a constant"
-        else if bad c.ty then some "opaque constant" else none)
-    | .impl i => i.items.flatMap fun f => issue f.name.text (fnIssue r (some i.ty.text) f)
-    | .fn f => issue f.name.text (fnIssue r none f)
-    | _ => []
+/-- A carrier's derived fields are read like stored fields. Rust checks these
+even if there is no explicit read in an action (effects/mod.rs, check_file). -/
+def derivedIssue (r : Roles) (s : StructItem) : Option String :=
+  let plain := plainIfaces r.ifaces s
+  let keyed := keyedIfaces r.ifaces s
+  let c : HCtx := ⟨r.ifaces, plain, keyed, [], [], "Self" :: (r.ifaces ++ r.protectedTypes), []⟩
+  s.derived.findSome? fun f =>
+    (fnIssue r (some s.name.text) f).orElse fun _ =>
+      if (!plain.isEmpty || !keyed.isEmpty) && !pureE c {} (.mk (.block f.body) f.span)
+      then some "instance in a derived field" else none
 
-def check (items : List Item) (names : List String) : Option String :=
-  if names.isEmpty then none else
-  let candidates := items.flatMap (issues (roles names items))
-  if candidates.isEmpty then none else
-  let seen := reached items
-  if "" ∈ seen then some "type reachability depth"
-  else (candidates.find? (fun (key, _) => key ∈ seen)).map Prod.snd
+/-- Run positional-argument checks even in a unit with no effects, and even in
+unreached functions. Only the representation checks depend on type reachability. -/
+def itemIssue (r : Roles) (seen : List String) (item : Item) : Option String :=
+  let active := fun (key : String) => !r.ifaces.isEmpty && key ∈ seen
+  let bound := boundsIssue (bodyIssue (r.ifaces ++ r.protectedTypes) r.protectedTypes [] 256) 64
+  let fnBounds := fun (f : FnItem) => (f.ret :: params f).findSome? bound
+  let callable := fun (owner : Option String) (f : FnItem) =>
+    (fnBounds f).orElse fun _ =>
+      if active f.name.text then fnIssue r owner f
+      else bodyIssue [] [] [] 256 (.mk (.block f.body) f.span)
+  let bad := containsName r.protectedTypes 64
+  match item with
+  | .struct s =>
+    let malformed := if !active s.name.text then none
+      else if s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && containsName r.ifaces 64 d.ty)
+        then some "interface nested in a field"
+      else if s.name.text ∉ r.handlers &&
+        s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && bad d.ty)
+        then some "opaque field"
+      else if s.derived.any (bad ·.ret) then some "opaque derived field" else none
+    malformed.orElse fun _ =>
+      (s.fields.findSome? (bound ·.ty)).orElse fun _ =>
+        (s.derived.findSome? fnBounds).orElse fun _ => derivedIssue r s
+  | .type t =>
+    let ts := payloads t.def_
+    if active t.name.text && ts.any (containsName (r.ifaces ++ r.protectedTypes) 64)
+    then some "opaque alias or payload" else ts.findSome? bound
+  | .const c =>
+    if active c.name.text && containsName r.ifaces 64 c.ty then some "interface in a constant"
+    else if active c.name.text && bad c.ty then some "opaque constant" else bound c.ty
+  | .impl i =>
+    ((i.tyArgs ++ i.traitArgs).findSome? bound).orElse fun _ =>
+      i.items.findSome? (callable (some i.ty.text))
+  | .fn f => callable none f
+  | .trait t => t.items.findSome? fun m =>
+      (m.ret :: m.params.map fun | .mk _ ty _ => ty).findSome? bound
+  | _ => none
+
+/-- Only the selected model supplies constant expressions. Its other settings
+are restricted to names, lists of names and a Boolean by the frame reader. -/
+def check (items : List Item) (names : List String) (bindings : List Expr) : Option String :=
+  let r := roles names items
+  let seen := if names.isEmpty then [] else reached items
+  if "" ∈ seen then some "type reachability depth" else
+  (items.findSome? (itemIssue r seen)).orElse fun _ =>
+    let opaqueNames := r.ifaces ++ r.protectedTypes
+    bindings.findSome? (bodyIssue opaqueNames opaqueNames [] 256)
 
 end EffectTypes
 
@@ -945,8 +986,9 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
     | _ => acc) []
   let functions := items.filterMap fun | .fn f => some f | _ => none
   let structs := items.filterMap fun | .struct s => some s | _ => none
-  -- Each implementation's record literals name its own struct; everything else, the state's.
+  -- Implementations and derived fields use their owner, free functions and bindings the state.
   let bodies := items.flatMap fun
+    | .struct s => s.derived.map fun f => (s, Expr.mk (.block f.body) f.span)
     | .impl i =>
       let own := (structs.find? (·.name.text = i.ty.text)).getD state
       i.items.map fun f => (own, Expr.mk (.block f.body) f.span)
@@ -993,7 +1035,7 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
         nm.text (Commitment.blocking items bound) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
-  match EffectTypes.check items (effects.map (·.name.text)) with
+  match EffectTypes.check items (effects.map (·.name.text)) (bindings.map (·.2.2)) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
