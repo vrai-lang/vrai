@@ -73,10 +73,17 @@ inductive Loaded where
   | stop (s : LoadStop)
   | ready (ctx : Ctx) (starts : List Val)
 
+/-- Each constant's value crosses its declared type: a negative value in a `Nat` position
+stops loading at the binding, as the Rust lowering's `ToNat` does while the constant is
+evaluated. A declared type this slice does not know is a gap. -/
 def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Expr) → Loaded ⊕ Ctx
   | acc, [] => .inr ⟨fr, acc⟩
   | acc, (k, entry, e) :: rest =>
-    match eval budget ⟨fr, acc⟩ ⟨[], none, []⟩ e with
+    let ctx : Ctx := ⟨fr, acc⟩
+    match eval budget ctx ⟨[], none, []⟩ e >>= fun v =>
+        match Ident.lookup k fr.constTys with
+        | some t => narrow ctx t v
+        | none => .gap (.name k) with
     | .ok v => evalConsts fr (acc ++ [(k, v)]) rest
     | .fault => .inl (.stop (.binding k entry))
     | .gap g => .inl (.gap g)
@@ -156,6 +163,8 @@ def allPairs (f : TypeExpr → Val → Res Bool) : List TypeExpr → List Val �
   | [], [] => .ok true
   | _, _ => .gap (.frame "payload arity")
 
+def bodyDepth : Nat := 16
+
 /-- Does a value satisfy every bound its declared type states? -/
 def withinBound (fr : Frame) : Nat → TypeExpr → Val → Res Bool
   | 0, _, _ => .gap .fuel
@@ -210,7 +219,24 @@ def checkBounds : List TypeExpr → Option Loaded
     | .gap g => let _ := t; some (.gap g)
   | _ :: rest => checkBounds rest
 
-/-- Constants, then range bounds, then assumptions, then init. -/
+/-- After every constant is evaluated and the range bounds are computed, each constant's
+value must lie within the bounds its declared type states, checked in evaluation order; the
+first one outside stops loading at its binding, as the Rust engine's type check of the
+constants does before any assumption runs. -/
+def checkConstBounds (fr : Frame) (ctx : Ctx) : List (String × Nat × Expr) → Option Loaded
+  | [] => none
+  | (k, entry, _) :: rest =>
+    match Ident.lookup k fr.constTys, Ident.lookup k ctx.consts with
+    | some t, some v =>
+      match withinBound fr bodyDepth t v with
+      | .ok true => checkConstBounds fr ctx rest
+      | .ok false => some (.stop (.binding k entry))
+      | .fault => some (.gap (.construct "constant bound" (match t with | .mk _ s => s)))
+      | .gap g => some (.gap g)
+    | _, _ => some (.gap (.name k))
+
+/-- Constants, then range bounds, then constants within their types, then assumptions, then
+init. -/
 def load (g : Graph) (m : String) : Loaded :=
   match readFrame g m with
   | .gap g => .gap g
@@ -219,7 +245,8 @@ def load (g : Graph) (m : String) : Loaded :=
     match evalConsts fr [] (constOrder fr.consts) with
     | .inl l => l
     | .inr ctx =>
-      match (checkBounds (boundTypes fr)).orElse (fun _ => checkAssumptions ctx fr.assumptions) with
+      match ((checkBounds (boundTypes fr)).orElse (fun _ => checkConstBounds fr ctx (constOrder fr.consts))).orElse
+          (fun _ => checkAssumptions ctx fr.assumptions) with
       | some l => l
       | none =>
         match runBody ctx none fr.init with
@@ -228,7 +255,6 @@ def load (g : Graph) (m : String) : Loaded :=
         | .done [] false => .stop .emptyStart
         | .done sts false => .ready ctx (dedup sts)
 
-def bodyDepth : Nat := 16
 
 /-- The generated range check: one slot, present when some state field states a bound. -/
 def generated (fr : Frame) (v : Val) : Res (Option Pred) := do

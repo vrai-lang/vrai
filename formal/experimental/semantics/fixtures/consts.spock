@@ -1,0 +1,87 @@
+// A constant crosses its declared type at load: every Nat position is checked and every
+// range bound holds, or loading stops at the binding.
+
+type D;
+type R = 0..3;
+
+const S: Set<Nat>;
+const M: Map<D, Nat>;
+const Q: Seq<Nat>;
+const B: R;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn uses_s(self) -> Bool { S == S }
+
+    fn uses_m(self) -> Bool { M == M }
+
+    fn uses_q(self) -> Bool { Q == Q }
+
+    fn uses_b(self) -> Bool { B == B }
+}
+
+model set_nat {
+    type D = {a, b};
+    const S = {0 - 1};
+    const M = { q -> 0 for q: D };
+    const Q = [0];
+    const B = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::uses_s];
+}
+
+model map_nat {
+    type D = {a, b};
+    const S = {0};
+    const M = { q -> 0 - 1 for q: D };
+    const Q = [0];
+    const B = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::uses_m];
+}
+
+model seq_nat {
+    type D = {a, b};
+    const S = {0};
+    const M = { q -> 0 for q: D };
+    const Q = [0 - 1];
+    const B = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::uses_q];
+}
+
+model range {
+    type D = {a, b};
+    const S = {0};
+    const M = { q -> 0 for q: D };
+    const Q = [0];
+    const B = 7;
+    init = State::init;
+    next = State::next;
+    invariants = [State::uses_b];
+}
+
+model fine {
+    type D = {a, b};
+    const S = {0};
+    const M = { q -> 0 for q: D };
+    const Q = [0];
+    const B = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::uses_s, State::uses_m, State::uses_q, State::uses_b];
+}

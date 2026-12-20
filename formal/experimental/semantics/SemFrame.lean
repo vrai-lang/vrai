@@ -23,6 +23,8 @@ structure Frame where
   /-- Top-level `const` items in declaration order, with the entry position and value of
   the model binding. -/
   consts : List (String × Nat × Expr)
+  /-- The declared type of every top-level `const`. -/
+  constTys : List (String × TypeExpr)
   state : StructItem
   methods : List FnItem
   functions : List FnItem
@@ -165,7 +167,8 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | none => pure .absent
     | some (j, .mk (.bool b) vs, _) => pure (.explicit j b vs)
     | some (_, e, _) => .gap (.construct "deadlock" (exprSpan e))
-  pure { unit, domains, variants, ctors, aliases, consts, state, methods, functions, init, next,
+  let constTys := items.filterMap fun | .const c => some (c.name.text, c.ty) | _ => none
+  pure { unit, domains, variants, ctors, aliases, consts, constTys, state, methods, functions, init, next,
          assumptions, requests, deadlock }
 
 end SourceSem

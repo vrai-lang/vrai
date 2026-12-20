@@ -349,13 +349,10 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option STy) → Expr → Option S
     | .bool _ => some .bool
     | .int _ => some .int
     | .path ⟨[x], _⟩ =>
-      match Ident.lookup x.text te with
-      | some t => t
-      | none => match Ident.lookup x.text ctx.consts with
-        | some (.int _) => some .int
-        | some (.bool _) => some .bool
-        | some _ => none
-        | none => some .other
+      match Ident.lookup x.text te, Ident.lookup x.text ctx.frame.constTys with
+      | some t, _ => t
+      | none, some t => ofType ctx t
+      | none, none => some .other
     | .path ⟨[_, _], _⟩ => some .other
     | .selfValue => some .state
     | .unary .not _ => some .bool
@@ -483,8 +480,8 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
       | _ => no "table binder"
     | _ => no "expression"
 
-/-- The constructors `eval` has a case for, one arm each; everything else reaches its final
-gap. -/
+/-- The constructors `eval` has an arm for, written out by hand to match its arms;
+everything else reaches its final gap. -/
 def handled : Expr → Bool
   | .mk k _ =>
     match k with
@@ -500,8 +497,9 @@ def handled : Expr → Bool
     | .mapOf (.mk (.path ⟨[_], _⟩) _) _ [_] => true
     | _ => false
 
-/-- `support` admits only constructors `eval` has a case for. The proof goes through every
-expression constructor, so a construct admitted without a case breaks it. -/
+/-- `support` admits only constructors on the `handled` list, by cases over every expression
+constructor. `handled` is kept beside `eval`'s arms by hand: this theorem does not inspect
+`eval`, so the list and the arms must agree on review. -/
 theorem support_covers {ctx : Ctx} {env : Env} {n : Nat} {e : Expr}
     (h : support ctx env n e = none) : handled e = true := by
   rcases e with ⟨k, s⟩

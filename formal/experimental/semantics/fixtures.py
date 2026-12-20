@@ -30,6 +30,8 @@ SOURCES = [
     ("method", HERE / "fixtures", "method.spock"),
     ("natif", HERE / "fixtures", "natif.spock"),
     ("builtins", HERE / "fixtures", "builtins.spock"),
+    ("consts", HERE / "fixtures", "consts.spock"),
+    ("boundaries", HERE / "fixtures", "boundaries.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

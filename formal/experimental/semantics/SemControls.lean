@@ -322,6 +322,37 @@ theorem unread_operator_first :
     gapRule (diagnoseAt builtins "concat_clean" (st 0)) = some "operator" ∧
     gapRule (diagnoseAt builtins "seq_update" (st 0)) = some "method" := by decide +kernel
 
+/-! ## Declared types meeting values -/
+
+/-- A constant crosses its declared type at load: a negative value in a `Nat` position of a
+set, table or sequence constant, or a value outside a range constant's type, stops loading at
+the binding. A constant within its type loads. -/
+theorem constants_checked :
+    (load consts "set_nat").obs = .stop (.binding "S" 1) ∧
+    (load consts "map_nat").obs = .stop (.binding "M" 2) ∧
+    (load consts "seq_nat").obs = .stop (.binding "Q" 3) ∧
+    (load consts "range").obs = .stop (.binding "B" 4) := by decide +kernel
+
+theorem constants_within : Safe consts "fine" := checkSafe_sound (S := [st 0]) (by decide +kernel)
+
+def bst : Val := .record "State" ["x", "s"] (.ofList [.int 0, .set (.ofList [.int 0])])
+
+/-- `Nat` positions are checked where a parameter, a `let` annotation, a helper result or a
+state field receives a value; range bounds are not checked at the first three, as in the
+Rust engine, and a state field's are the generated slot. -/
+theorem nat_positions_checked :
+    Violation boundaries "param_nats" [bst] (.predicateFault 0) ∧
+    Violation boundaries "let_nats" [bst] (.predicateFault 0) ∧
+    Violation boundaries "result_nats" [bst] (.predicateFault 0) ∧
+    (load boundaries "field_nats").obs = .stop .initFault :=
+  ⟨checkViolation_sound (by decide +kernel), checkViolation_sound (by decide +kernel),
+    checkViolation_sound (by decide +kernel), by decide +kernel⟩
+
+theorem ranges_unchecked :
+    Safe boundaries "param_range" ∧ Safe boundaries "let_range" ∧ Safe boundaries "result_range" :=
+  ⟨checkSafe_sound (S := [bst]) (by decide +kernel), checkSafe_sound (S := [bst]) (by decide +kernel),
+    checkSafe_sound (S := [bst]) (by decide +kernel)⟩
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -390,5 +421,9 @@ theorem unread_operator_first :
 #print axioms nat_first_let
 #print axioms int_first_branch
 #print axioms unread_operator_first
+#print axioms constants_checked
+#print axioms constants_within
+#print axioms nat_positions_checked
+#print axioms ranges_unchecked
 
 end SourceSem.Controls
