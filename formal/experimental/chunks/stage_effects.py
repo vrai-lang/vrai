@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -54,6 +55,11 @@ def stage(exporter: Path, out: Path) -> None:
             dest.write(path.read_bytes())
     for args in (["--self-test"], [*CORE, "SemChunks"]):
         subprocess.run([sys.executable, "-IB", "firewall.py", *args], cwd=out, check=True)
+    # The indexed checker also uses the generic closure and mandatory-check
+    # lemmas. Keep quotation, planning, fixtures and controls out of it.
+    imports = runpy.run_path(str(out / "firewall.py"))["imports"]
+    if imports((out / "IndexedRows.lean").read_text()) != ["SemChunks", "SemVerdict"]:
+        raise ValueError("unexpected indexed checker import")
     fixtures = pinned(f"{SEM}/SemFixtures.lean").decode().splitlines()
     lines = ["import SemQuote", "namespace SourceSem.Fixtures",
              graph(exporter, fixtures, "twoCounters", "two_counters"),
