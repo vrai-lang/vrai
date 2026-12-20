@@ -1,0 +1,21 @@
+# Author-side packaging only. The verifier receives sources, never Python or oleans.
+package out:
+    python3 -B package.py {{quote(out)}}
+
+# Render outside just. The host lane monitor launches one stock Lean process per file.
+bootstrap runner bundle work:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    bundle={{quote(bundle)}}
+    work={{quote(work)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$bundle" = /* && "$work" = /private/tmp/* && "$work" != *:* ]]
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    mkdir -m 700 "$work"
+    cd "$work"
+    while IFS= read -r name; do
+        [[ "$name" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]]
+        if [[ "$name" = */* ]]; then mkdir -p "${name%/*}"; fi
+        cp "$bundle/$name.lean" "$name.lean"
+        python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -o "$name.olean" "$name.lean"
+    done < "$bundle/base"
