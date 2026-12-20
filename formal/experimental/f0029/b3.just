@@ -59,13 +59,21 @@ b3-check out:
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
     python3 -IB rust_search_receipts.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
 
-# A new verifier process and nonce, reusing only the installed shared parents.
+# A new verifier process and nonce on the same installation.
 b3-tcommit-repeat out:
     #!/usr/bin/env bash
     set -euo pipefail
     out=$(cd {{quote(out)}} && pwd -P)
     unset VRAI_CAPTURE
     python3 -IB rust_search_readiness.py "$out/install" --repeat "$out/reports"
+
+# A supported graph with new spans must rebuild the complete production proof.
+b3-bundle-fallback out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=$(cd {{quote(out)}} && pwd -P)
+    unset VRAI_CAPTURE
+    python3 -IB rust_search_readiness.py "$out/install" --shifted "$out/reports"
 
 # Run the same harness for both releases. The reference is a separate checkout.
 b3-perf before out:

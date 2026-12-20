@@ -162,24 +162,58 @@ def proof(work: Path, leaf: str, after: str, output: str, data: bytes, proposed:
     return conclusion(work, output, data, proposed, family)
 
 
+def stage_family(work: Path, names: list[str]) -> set[str]:
+    """Copy only sealed graph lemmas. A healthy key miss leaves LEAN_PATH unchanged."""
+    # Checker::load authenticates the whole manifest against the CLI before
+    # and after verification. Check the bytes we actually stage against it.
+    hashes = json.loads((HERE / "manifest.json").read_bytes())["hashes"]
+    sealed = {k for k in hashes if k.startswith("bundle/")}
+    root = HERE / "bundle"
+    if not sealed:
+        require(not root.exists() and not root.is_symlink(), "unsealed family bundle")
+        return set()
+    objects = {name: f"modules/{name}.olean" for name in names}
+    leaves = {"surface.json", "selection", "imports.json", "exporter.sha256", *objects.values()}
+    require(len(objects) == len(names) == 32 and sealed == {"bundle/" + k for k in leaves},
+            "incomplete family bundle")
+    content = {}
+    for leaf in leaves:
+        path = root / leaf
+        require(path.is_file() and not path.is_symlink(), f"missing family input {leaf}")
+        data = path.read_bytes()
+        require(sha256(data).hexdigest() == hashes["bundle/" + leaf],
+                f"changed family input {leaf}")
+        content[leaf] = data
+    exporter = sha256((HERE.parent / "surface_ast_dump").read_bytes()).hexdigest()
+    require(content["exporter.sha256"] == (exporter + "\n").encode(), "changed family exporter")
+    if any(content[k] != (work / k).read_bytes() for k in ("surface.json", "selection")):
+        return set()
+    for name, leaf in objects.items():
+        with (work / (name + ".olean")).open("xb") as output:
+            output.write(content[leaf])
+    return set(names)
+
+
 def production(work: Path, data: bytes, proposed: bytes) -> bool:
     # InstanceInput or InductionSelect reads this projection. Kernel.sameInput
     # or Kernel.Anchor.selected proves equality with the packet's own pair.
     packet = json.loads(data)
     family = family_plan(packet["requested"]["model"], proposed)
-    (work / "surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False,
-                                                 separators=(",", ":")), encoding="utf-8")
+    graph = json.dumps(packet["graph"], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    (work / "surface.json").write_bytes(graph.encode())
     (work / "selection").write_text(packet["requested"]["model"], encoding="utf-8")
-    plan = plan_for(family)["local"]
+    plan = plan_for(family)
+    local = plan["local"]
+    reused = stage_family(work, plan["bundle"]) if family else set()
     suffix = (["RustFamilyEstablished"] if family else
               ["InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
                "InstanceRustProduction", "InstanceRustInventory"])
-    require(list(plan)[-len(suffix):] == suffix, "missing production endpoint")
+    require(list(local)[-len(suffix):] == suffix, "missing production endpoint")
     report = (FAMILY_FRONT if family else FRONT) + REPORT_FRONT
     source = FAMILY if family else HERE / "front"
-    for leaf in plan:
-        if leaf == "RustSearchKernel":
-            continue  # The already checked, capture-specific row theorem.
+    for leaf in local:
+        if leaf == "RustSearchKernel" or leaf in reused:
+            continue  # Freshly checked rows or exact-match graph lemmas.
         path = leaf + ".lean"
         src = (source / path).read_text()
         (work / path).write_text(src + (report if leaf == suffix[0] else ""))

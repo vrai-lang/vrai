@@ -30,9 +30,16 @@ and an empty build directory. It restores no Lean or Rust build products.
   then `b3-check out` and `b3-tcommit-repeat out`. The first installed
   certification in the check is transaction commit. The repeat uses the
   same installation, requires a fresh invocation and packet digest and
-  records a second report. Both runs recheck all input-dependent proofs.
+  records a second report. Both runs recheck all packet-dependent proofs.
   Child RSS is a process high-water mark, cumulative within each harness
   process. The first call and repeat start in separate harnesses.
+* For the experimental [graph reuse measurement](f0029-tcommit-scaling.md#graph-dependent-production-proofs),
+  use `b3-install out bundle` on an empty destination. Run
+  `b3-bundle-check out`, `b3-check out`, `b3-tcommit-repeat out` and
+  `b3-bundle-fallback out` in order. The last gate inserts a newline in
+  a temporary source copy. It requires a fresh production proof and
+  checks both shifted endpoints of the reported request. The ordinary
+  installation still builds the full production proof on every run.
 * `b3-negative` checks source substitutions, compiled import records,
   process output and response substitutions without launching a search.
   The installed controls also change one byte of the transaction header
@@ -86,7 +93,10 @@ source scope, checker digest, invocation nonce and receipt together.
    into the CLI. The CLI checks the inventory and hashes before and after
    verification. This trusts the clean builder, compiler, toolchain libraries
    and OS. A hash of installed objects alone cannot establish which sources
-   produced them. No prebuilt objects are distributed.
+   produced them. No prebuilt objects are distributed. In bundle mode
+   the builder also compiles and audits 32 graph-dependent objects.
+   The CLI seal covers them, the complete graph, selection, exporter
+   digest and transitive project imports. No packet or claim is bundled.
 3. The [checker](../../formal/experimental/f0029/rust_search_check.py) stages
    private packet bytes and checks compiled import edges and endpoint axioms.
    On input, [`rustCapture%`](../../formal/experimental/f0029/RustSearchQuote.lean)
@@ -95,6 +105,11 @@ source scope, checker digest, invocation nonce and receipt together.
    the SHA-256 digest of the bytes. The kernel does not establish that
    those bytes produced `capture.1`. The general `verify_sound` theorem
    starts from a `Lean.Json` value and is not applied to this input.
+   With graph reuse, the checker copies matching sealed objects into
+   the private proof directory. The kernel still checks
+   [graph and selection equality](../../formal/experimental/f0029/RustFamilyPacket.lean)
+   against this packet. A different graph gets fresh elaboration with
+   the same proof plan. A damaged installation withholds certification.
 4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
    that deadlock checking is disabled in the scope binding, executed IR,

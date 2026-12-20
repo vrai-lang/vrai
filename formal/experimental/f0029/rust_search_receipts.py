@@ -78,6 +78,28 @@ def reading_sources(modules: Path) -> dict[str, Path]:
     return inputs
 
 
+def family_inputs(checker: Path, work: Path) -> None:
+    """Check the actual proof consumed by the downstream receipt tests."""
+    plan = json.loads((checker / "front/family/plan.json").read_bytes())
+    bundle = checker / "bundle"
+    expected = set()
+    if bundle.is_dir():
+        for path in ("surface.json", "selection"):
+            require((work / path).read_bytes() == (bundle / path).read_bytes(),
+                    "expected the unchanged installed tcommit model")
+        expected = set(plan["bundle"])
+    modules = {*plan["local"], "RustSearchVerify", "RustSearchReadiness"}
+    reused = {n for n in modules if not (work / (n + ".lean")).exists()}
+    require(reused == expected, "unexpected family proof reuse")
+    for name in modules:
+        obj = name + ".olean"
+        require((work / obj).is_file(), f"missing proof object {obj}")
+        if name in reused:
+            require((work / obj).read_bytes() == (bundle / "modules" / obj).read_bytes(),
+                    f"wrong family proof object {obj}")
+    print(f"three_rms: {len(reused)} reused, {len(modules - reused)} fresh proof modules")
+
+
 def receipts(checker: Path, captures: Path, work: Path) -> None:
     audit = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/gate.py"))
     verify = runpy.run_path(str(checker / "rust_search_check.py"))["verify"]
@@ -102,6 +124,8 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         folder.mkdir()
         data = (captures / model / "rust-run.json").read_bytes()
         result = verify(folder, data)
+        if model == "three_rms":
+            family_inputs(checker, folder)
         reply = dict(model=model, run=json.loads(data)["requested"]["run"], result=expected)
         require(json.dumps(result, sort_keys=True) == json.dumps(reply, sort_keys=True),
                 "rendered result differs from expected capture")

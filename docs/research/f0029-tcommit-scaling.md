@@ -239,3 +239,38 @@ the fresh proof path. Damage to a sealed installation is an evidence
 failure. Keep the full plain pass, including both drains and recursion,
 as well as the new capture, F0020, source and IR row checks, inventory
 and `Run.verified` on every invocation.
+
+### Checkpoints 5 to 8
+
+Only `rust_search_check.py` changed among the 393 pinned builder
+inputs since checkpoint 4. The aggregate digest is
+`a0386df8e1cf8565a3667e46981829952f5fb2bedb9f6a4455a4c077717e09c7`.
+The gate also fixes a missing script directory binding in
+`rust_search_readiness.py`. That test harness is outside the seal.
+
+The Rust parent still validates the complete installation against the
+embedded seal before search and after verification. The verifier checks
+the 36 bundle members against that manifest before comparing keys. It
+stages private copies from those same bytes only on a complete graph
+and selection match. The bundle directory never enters `LEAN_PATH`.
+An ordinary installation or a supported graph change keeps the full
+42-module schedule. Failed integrity checks cannot select that fallback.
+
+| Fresh on each exact match | Modules | What is checked |
+| --- | ---: | --- |
+| `RustSearchReadiness`, `RustSearchKernel` | 2 | This search, F0020 and the actual IR, core and source rows |
+| `RustSearchFront`, `RustSearchEdges`, `RustSearchSweep`, `RustSearchInventory` | 4 | Plain checker acceptance and inventory rules |
+| `RustFamilyPacket`, `RustFamilyInventory`, `RustFamilyEstablished` | 3 | Kernel equality with the selected input, candidate, translation and alignment of requests |
+| `RustSearchVerify` | 1 | `Run.verified` on the new packet and result |
+
+An offline comparison against the retained 34-state run matched the
+scheduled proof sources byte for byte, 10 fresh on a hit and 42 on
+the plain path. Changing the selection or inventory independently
+staged zero objects. The real exporter moved every span by one byte
+after a leading newline, and the verifier scheduled all 39 production
+inputs after the two row stages. Separate staging checks refused a
+missing or changed member for each of 36 members on both a graph hit
+and a miss. These checks used historical objects and reports. They
+measure routing only. The [installed gate](f0029-rust-capture.md#install-and-check)
+requires fresh kernel runs, both Lost Update outcomes, receipt audits,
+repeat issuance and the shifted request before reporting savings.

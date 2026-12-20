@@ -26,9 +26,9 @@ MODELS = {
 }
 
 
-def invoke(directory: Path, model: str) -> dict:
+def invoke(directory: Path, model: str, source: Path | None = None) -> dict:
     args = [directory / "spock", "check", "--experimental-certified-run",
-            "--experimental-require-certification", MODELS[model][0], "--model", model]
+            "--experimental-require-certification", source or MODELS[model][0], "--model", model]
     child = subprocess.run(args, capture_output=True, timeout=1300)
     obj = CASES["parse"](child.stdout)
     require(child.returncode == obj["exit"], f"{model}: exit disagrees with report")
@@ -51,7 +51,36 @@ def missing(directory: Path, leaf: str, model: str) -> None:
         (copy / "checker" / leaf).unlink()
         result = failed(copy, model)
         require(result["engine"] is None and result["error"], f"searched without {leaf}")
+        if leaf.startswith("bundle/"):
+            # Even on a key miss, damage cannot route to a fresh proof.
+            try:
+                staging(copy / "checker", b"{}", model, False)
+            except ValueError as error:
+                require(str(error) == "missing family input " + leaf.removeprefix("bundle/"),
+                        f"unexpected staging error {error}")
+            else:
+                raise ValueError(f"fell back on damaged bundle {leaf}")
         print(f"rejected missing {leaf} before search")
+
+
+def staging(checker: Path, graph: bytes, model: str, hit: bool) -> None:
+    """Inspect the private work directory before the first frontend proof."""
+    check = runpy.run_path(str(checker / "rust_search_check.py"))
+    names = check["plan_for"](True)["bundle"]
+    expected = set(names) if hit else set()
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "surface.json").write_bytes(graph)
+        (work / "selection").write_bytes(model.encode())
+        require(check["stage_family"](work, names) == expected, "wrong family route")
+        require({f.name for f in work.iterdir()} ==
+                {"surface.json", "selection", *(n + ".olean" for n in expected)},
+                "unexpected files staged for production")
+        for name in expected:
+            obj = name + ".olean"
+            src = checker / "bundle/modules" / obj
+            require((work / obj).read_bytes() == src.read_bytes() and
+                    not (work / obj).samefile(src), f"expected private copy of {obj}")
 
 
 def bundle_controls(directory: Path) -> None:
@@ -85,6 +114,16 @@ def bundle_controls(directory: Path) -> None:
             and all(stage["digest"](root / k) == hashes["bundle/" + k] for k in leaves),
             "unsealed family artifact")
     print(f"family seal: {model}, {len(names)} objects, {len(imports)} project modules")
+    staging(checker, graph, model, True)
+    staging(checker, graph, "one_proc", False)
+    changed = CASES["parse"](graph)
+    entry, = changed["inventory"]
+    require(entry["model"] == model and entry["invariant"] == [MODELS[model][3]],
+            "wrong inventory control input")
+    entry["invariant"] = []
+    staging(checker, json.dumps(changed, sort_keys=True, separators=(",", ":"),
+                                ensure_ascii=False).encode(), model, False)
+    print("family staging: matched exact graph, missed changed selection and inventory")
     for leaf in ("surface.json", "selection", "imports.json", "modules/FamilyAcceptedFull.olean"):
         missing(directory, "bundle/" + leaf, model)
 
@@ -164,15 +203,16 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
-def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
-    models = ("three_rms",) if repeat else tuple(MODELS)
+def readiness(directory: Path, reports: Path | None = None, repeat: bool = False,
+              shifted: Path | None = None) -> None:
+    models = ("three_rms",) if repeat or shifted else tuple(MODELS)
     runs = set()
     receipts = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
     for model in models:
         source, code, entries, invariant = MODELS[model]
         start = monotonic()
-        result = invoke(directory, model)
+        result = invoke(directory, model, shifted)
         elapsed = monotonic() - start
         strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
         require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
@@ -219,13 +259,21 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                     claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
                                            slot=0, traceStates=5), "uncertified named replay")
         if reports is not None:
-            if repeat:
+            if repeat or shifted:
                 prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
                 require(prior["claim"]["run"] != claim["run"] and
                         prior["claim"]["input"] != claim["input"] and
                         prior["evidence"]["identity"]["tools"]["checker"] == seal,
                         "expected a fresh search on the same installation")
-            path = reports / (model + (".repeat.json" if repeat else ".json"))
+                if shifted:
+                    old, = prior["evidence"]["claims"]
+                    prior_key = old["key"]
+                    site = prior_key["origin"]["setting"]["site"]
+                    site["lo"] += 1
+                    site["hi"] += 1
+                    require(key == prior_key, "receipt did not bind shifted request")
+            suffix = ".shifted" if shifted else ".repeat" if repeat else ""
+            path = reports / (model + suffix + ".json")
             with path.open("x") as output:
                 json.dump(result, output)
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
@@ -237,9 +285,26 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
             "missing or repeated invocation or receipt")
 
 
+def shifted_model(directory: Path, reports: Path) -> None:
+    model = "three_rms"
+    source = MODELS[model][0]
+    checker = directory / "checker"
+    export = runpy.run_path(str(HERE / "rust_family_bundle.py"))["export"]
+    with TemporaryDirectory(dir=reports) as tmp:
+        shifted = Path(tmp).resolve() / source.name
+        shifted.write_bytes(b"\n" + source.read_bytes())
+        graph = export((directory / "surface_ast_dump").resolve(), shifted, model)
+        require(graph != (checker / "bundle/surface.json").read_bytes(), "expected changed graph")
+        staging(checker, graph, model, False)
+        readiness(directory, reports, shifted=shifted)
+        print("shifted spans: fresh production proof, 34 states, shifted request")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[2] == "--bundle":
         bundle_controls(Path(sys.argv[1]))
+    elif len(sys.argv) == 4 and sys.argv[2] == "--shifted":
+        shifted_model(Path(sys.argv[1]), Path(sys.argv[3]))
     elif len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
         readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
     elif len(sys.argv) == 3:
@@ -247,4 +312,4 @@ if __name__ == "__main__":
     elif len(sys.argv) == 2:
         readiness(Path(sys.argv[1]))
     else:
-        sys.exit("expected installation and optional captures or --reports/--repeat directory")
+        sys.exit("expected installation and optional captures or --reports/--repeat/--shifted directory")
