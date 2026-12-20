@@ -10,8 +10,11 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemEval` | Pure expressions (`eval`) and action bodies (`run`), on explicit fuel |
 | `SemSystem` | Load order, initialization, steps, predicate slots, diagnosis, `Safe`, `Violation` |
 | `SemCheck` | Checks with soundness proofs that turn a closed state list or a trace into `Safe` or `Violation` |
+| `SemVerdict` | Source verdicts (#581): `Diagnosis` explains each failure case by case, `Closure` and `closure_safe` for a finite certificate, `Replay` and `checkReplay` for a reported trace start first, `replay_violation` back to `Violation` |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
+| `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
 | `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
+| `SemOutcome` | Closure and replay for a receipt bound by the classifier (`Scope.Bound`, #581), tied to the premises of `finite_claim`. Built by `experimental-semantics-domain` |
 | `SemJoint` | Joint regression: the semantics and the classifier's inventory agree on occurrences and physical slots |
 
 Run `PYTHON=python3.12 just experimental-semantics RUNNER OUT` (any Python 3.10 or later) with the lane runner and an empty or absent scratch directory; the recipe refuses a used one. `firewall.py` reads every `import` of the core modules, indented, modified or quoted, and runs its own controls first (`--self-test`). `just experimental-semantics-fixtures DUMP` regenerates `SemFixtures.lean` from `fixtures/*.spock` and `specs/lost_update.spock`.
@@ -25,6 +28,35 @@ Not read yet, each a gap: set intersection and difference, `++`, `xor`, shifts, 
 ## Domain
 
 Verdicts are claimed only for graphs and models the plain, non-recording checker accepts (`Check.checkModel g m false = .ok _`) and the scope classifier admits (`Scope.InScope`). `Safe`, `Violation` and every gap are defined on any graph, but outside that domain they mean nothing: a `Safe` result on a graph the checker rejects or the classifier refuses certifies no program. `finite_claim` in `SemDomain` states the claim with the domain as named hypotheses, `plainCheckerAccepts`, `classifierAdmits` and `semanticsSafe`, and concludes the joint `FiniteClaim`, including that no source witness puts the invocation out of scope. Run it with `just experimental-semantics-domain RUNNER OUT` on a scratch path where the classifier's `experimental-scope` and `experimental-scope-joint` recipes have run; the core recipe and its firewall do not change.
+
+## Source verdicts
+
+Two statements cover a finite safety outcome (#581). Both are checked against this semantics alone.
+
+- **Closure.** `checkSafe g m S` accepts a state list `S` when it holds every start, every successor of a member is a member, and every member diagnoses clean. `closure_safe` turns that into `Safe g m`. `closure_checks` spells out what clean means at every reachable state: the step has no fault, every predicate slot holds, and the state is not an enabled deadlock.
+- **Replay.** `checkReplay g m tr f` takes the trace start first, as the engine reports it. It accepts when the first state is a start, each state is clean and steps legally to the next, and the last state's first failure is `f`. `checkReplay_sound` gives `Replay g m tr f`. `replay_violation` gives the #531 `Violation` of the reversed trace, and `replay_explained` gives the `Diagnosis` case of the failure. A step fault, the lowest faulting slot, the lowest false slot and an enabled deadlock are separate constructors, in that priority. `namesSlot` names the failing slot by its shared identity, which separates the generated range check (`.generated`) from an invariant request (`.request i`).
+
+A replay settles one slot at one state. Every other request is neither proved nor refuted by it, and stays open.
+
+`SemOutcome` states both for a receipt whose binding is the one the classifier admitted (`Scope.Bound` from `ScopeReceipt`). `source_closure` concludes a `FiniteClaim`. `source_replay` concludes a `FiniteViolation`, which carries the same domain premises and the source failure the binding reads. `receipt_sound` does the same for a receipt that `Scope.Receipt.accepts` with `evidence` as the semantics' check. `toPhysical` and `ofPhysical` show that the receipt's `Physical` failure mirrors `Failure` exactly.
+
+The first instances are the lost update, matching the bridge tests of #585.
+
+- `one_proc`: three explicit states close. Removing any one of them is rejected, and so is presenting them for `two_procs`.
+- `two_procs`: the engine's five-state trace replays to `State::no_lost_update`, which is invariant occurrence 0 in slot 0.
+
+The controls reject the following, each changing one thing:
+- a dropped state;
+- swapped steps;
+- a trace stopped before the failure;
+- a substituted failure kind or slot;
+- a wrong slot identity;
+- the other model;
+- a changed write guard (`fixtures/lost_update_guard.spock`). It reaches the same 12 states the engine reports for the original run, so a state count does not tell the two apart.
+
+Remaining trusted steps:
+- In `one_proc_claim` and `two_procs_claim`, the plain checker's acceptance and the receipt binding are hypotheses. The kernel does not reduce the string splitting in `Check.checkModel` or in the classifier, so those facts are only evaluated (the classifier's `#guard`), not proved.
+- A deadlock reading uses the binding's deadlock policy, and the semantics uses the frame's. Their agreement is not proved here.
 
 ## Which failure is named
 

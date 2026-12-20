@@ -29,7 +29,7 @@ experimental-semantics runner out:
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     # Firewall: the semantics reads Surface syntax and the shared vocabulary only.
-    core="SemObservation SemValue SemFrame SemEval SemSystem SemCheck"
+    core="SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict"
     "$py" -B firewall.py --self-test
     "$py" -B firewall.py $core
     version=$(cat ../../Surface/lean-toolchain)
@@ -45,22 +45,24 @@ experimental-semantics runner out:
     done
     (cd ../../Surface && check_module Surface/Json)
     (cd ../scope && for m in ScopeSyntax ScopeInventory; do check_module "$m" -DwarningAsError=true; done)
-    for module in SemQuote SemFixtures SemControls SemJoint; do
+    for module in SemQuote SemFixtures SemControls SemVerdictControls SemJoint; do
         check_module "$module" -DwarningAsError=true
     done
 
-# The composed domain theorem (#531, #580): a `Safe` result is a finite claim only for
-# graphs the plain checker accepts and the classifier admits. It imports the checker and
-# the classifier, so it is not part of the core recipe above. Supply the absolute lane
-# runner path and the scratch path on which the classifier's `experimental-scope` and then
-# `experimental-scope-joint` (with this directory as its semantics) have run.
+# The composed domain theorems (#531, #580, #581): a `Safe` result is a finite claim, and a
+# replay a finite violation, only for graphs the plain checker accepts and the classifier
+# admits, and a receipt only under the binding the classifier admitted. They import the
+# checker and the classifier, so they are not part of the core recipe above. Supply the
+# absolute lane runner path and the scratch path on which the classifier's
+# `experimental-scope` and then `experimental-scope-joint` (with this directory as its
+# semantics) have run.
 experimental-semantics-domain runner out:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
-    for m in ScopeDomain ScopeJoint SemSystem; do
+    for m in ScopeDomain ScopeReceipt ScopeJoint SemSystem; do
         [[ -f "$out/$m.olean" ]] || { echo "experimental-semantics-domain: run the scope joint recipe on $out first" >&2; exit 1; }
     done
     py="${PYTHON:-}"
@@ -72,12 +74,23 @@ experimental-semantics-domain runner out:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
-    "$py" -B firewall.py --domain SemDomain
+    "$py" -B firewall.py --domain SemDomain SemOutcome
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/SemDomain.olean" -DwarningAsError=true SemDomain.lean > "$out/domain.txt"
+    check_module() {
+        "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    for m in SemCheck SemVerdict SemFixtures SemVerdictControls; do
+        check_module "$m" > /dev/null
+    done
+    : > "$out/domain.txt"
+    for m in SemDomain SemOutcome; do
+        check_module "$m" >> "$out/domain.txt"
+    done
     cat "$out/domain.txt"
-    grep -q "finite_claim' depends on axioms" "$out/domain.txt"
+    for t in finite_claim source_closure source_replay receipt_sound one_proc_claim two_procs_claim; do
+        grep -q "\.$t' depends on axioms" "$out/domain.txt"
+    done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
         | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
         echo "axiom audit: unexpected axiom" >&2; exit 1

@@ -1,11 +1,12 @@
 """Check that the core semantics modules import only the source vocabulary.
 
 Usage: python3 -B firewall.py MODULE...
-       python3 -B firewall.py --domain MODULE
+       python3 -B firewall.py --domain MODULE...
        python3 -B firewall.py --self-test
 
-`--domain` checks the composed domain module instead, which may import only the semantics'
-`SemSystem` and the classifier's `ScopeDomain`.
+`--domain` checks the composed domain modules instead, which may import only the semantics'
+`SemSystem`, `SemDomain`, `SemVerdict` and `SemVerdictControls`, and the classifier's
+`ScopeDomain` and `ScopeReceipt`.
 
 Comments are removed (block comments nest), then every `import` keyword anywhere in the
 file, indented or not and with or without `public` or `meta` before it, contributes the
@@ -24,8 +25,9 @@ ALLOWED = {
     "SemFrame",
     "SemEval",
     "SemSystem",
+    "SemCheck",
 }
-DOMAIN_ALLOWED = {"SemSystem", "ScopeDomain"}
+DOMAIN_ALLOWED = {"SemSystem", "SemDomain", "SemVerdict", "SemVerdictControls", "ScopeDomain", "ScopeReceipt"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}
