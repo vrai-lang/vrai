@@ -71,10 +71,12 @@ reader, resolution, finite and fixed proofs. The original integer
 rules now discharge `Completed` in [InstanceSegments](../../formal/experimental/f0029/InstanceSegments.lean).
 Their first failure on tcommit was the initializer's map comprehension.
 [InstanceAnchor](../../formal/experimental/f0029/InstanceAnchor.lean)
-instead instantiates `FamilyChecked.checkerAcceptance` at the number of
-labels in the export. `ParametricInput.original` identifies the original
-graph. Kernel equalities check the selected file, model, request header
-and source method list before using that result. This step reuses
+originally instantiated `FamilyChecked.checkerAcceptance` at the number
+of labels in the export. It now uses the same segment replay and
+`acceptAt` directly to keep the last recording log. `ParametricInput.original`
+identifies the original graph. Kernel equalities check the selected file,
+model, request header, source method list, declaration tables and
+state ID before using that result. This step reuses
 every-N **checker acceptance**. The safety claims remain fixed-size.
 
 | Unchanged G2 selection | Joint finite result | Joint fixed result | Family proof seconds | Peak bytes |
@@ -841,15 +843,57 @@ A separate executable check ran the nonrecording checker and actual
 production `Tr.accept` on all seven inputs. It checked success, owner,
 names including the generated prefix, count, policy and absence of
 ignored entries and property errors. No result of this computation
-is used as a proof. The equations leave successful translation of
-the individual computations to prove. The numeric gate already
-supplies the layout for Lost Update. Agreement of the translated
+is used as a proof. The equations alone leave successful translation of
+the individual computations to prove. Agreement of the translated
 semantics with the experimental certificate remains open.
 
 Run `experimental-instance-assembly` with the same arguments as
 `experimental-instance-numeric` and a fresh output directory. It
 rebuilds that gate first. The combined run with fresh installed CLI
 outputs and independent review are pending.
+
+## Production layout and generated invariant
+
+The three derivations of [`Completed`](../../formal/experimental/f0029/InstanceInput.lean)
+now retain the declaration tables, the actual log of body writes
+and the production model-reference writes. Previously the three
+intermediate states were existentially quantified. The new statement
+fixes their construction and quantifies only over the log. The reader
+can still reason about an abstract accepted state. This matters for
+cost. Letting the reader unfold the final tables on tcommit exhausted
+four million heartbeats at `proof.resolution.reference` after 214.50
+wall seconds. Applying the reader proof to abstract tables before
+supplying the recorded state took 1.74 wall seconds under the same
+limit.
+
+[InstanceState](../../formal/experimental/f0029/InstanceState.lean)
+identifies the result of `Front.run` by determinism. On this state
+`Tr.stateOf` returns the selected nominal ID and the core type in the
+experimental plan. `Tr.typeOkOf` succeeds with no generated test, and
+the experimental plan independently has no generated test. Replacing
+just the selected record kind by an abstract declaration preserves
+the state ID but makes production layout fail.
+
+For each possible successful output, `remaining` gives an equivalence
+between production acceptance with that output and successful
+translation of init, next and the ordered predicate bodies with those
+terms assembled into that output. Success of these three computations
+is still open. The seven inputs do not exercise a nonempty generated
+prefix. The general `bodies_iff` lemma allows one.
+
+All seven selections passed the expanded `experimental-instance-assembly`
+proofs in direct guarded runs. With the previous dependencies, exported
+inputs and verification modules cached, 56 successful Lean invocations
+took 95.43 summed wall seconds and peaked at 1,262,583,808 bytes RSS.
+The seven `InstanceState` checks accounted for 11.98 seconds with a
+maximum of 1,240,743,936 bytes. Both new axiom reports on every input
+listed only `propext`, `Classical.choice` and `Quot.sound`. The kernel
+still rejected tcommit paired with two_phase at the graph equality.
+The change adds seven theorem declarations including the extracted
+reader proof and edits four existing proof bodies (three derivations
+of `completed` and `agreement`). No model-specific Lean was added.
+The isolated gate with fresh CLI outputs and independent review
+remain pending.
 
 ## Boundary of the full checker proofs
 

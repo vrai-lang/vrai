@@ -55,8 +55,8 @@ theorem recorded : ∃ l,
     (congrArg _ entryNotes)
 
 theorem completed : Completed := by
-  obtain ⟨_,ok,_⟩ := recorded
-  exact ⟨_,_,_,ok⟩
+  obtain ⟨l,ok,_⟩ := recorded
+  exact ⟨l,ok⟩
 
 theorem behavior {u v} (ok : Accepted methods header initial declared u v) :
     Tr.behaviorOf (clearEffects v) = .ok (selectedBehavior header.init header.next initDecl next) := by

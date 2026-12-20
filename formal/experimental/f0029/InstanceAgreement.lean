@@ -20,8 +20,10 @@ def Agrees : Prop :=
       ¬linked (corrupt st p "") p ∧ ¬linked (missing st p) p ∧
       (Pipeline.Surface.Tr.refFn (missing st p) p.expr).toOption = none
 
-theorem agreement : Agrees := by
-  obtain ⟨_,_,s,proof⟩ := completed
+-- Keep the final tables abstract for the reader proof. Only the layout
+-- proof needs their representation.
+private theorem readAccepted {t u s} (proof : Accepted methods header initial t u s) :
+    Agrees := by
   let st := {s with effects := []}
   refine ⟨reader.matches_iff,st,?_,?_,?_⟩
   · rw [checker,show frame.invs = header.invs by kernel_rfl,
@@ -41,6 +43,10 @@ theorem agreement : Agrees := by
     have len := congrArg String.length eq
     simp [key,show "::".length = 2 by decide] at len
     omega
+
+theorem agreement : Agrees := by
+  obtain ⟨_,proof⟩ := completed
+  exact readAccepted proof
 
 #print axioms agreement
 run_cmd Induction.audit ``agreement

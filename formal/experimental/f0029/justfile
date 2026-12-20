@@ -1551,8 +1551,10 @@ experimental-instance-assembly installation family numeric_family current pinned
         modules="$out/shared/modules"
         if [[ "$name" == proof-* ]]; then modules="$out/numeric"; fi
         dir="$out/$name"
-        python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
-            -o "$dir/InstanceAssemblyCase.olean" InstanceAssemblyCase.lean
+        for leaf in InstanceAssemblyCase InstanceState; do
+            python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$dir/$leaf.olean" "$leaf.lean"
+        done
     done
 
 # Check the production selection prefix for both retained G2 snapshots.

@@ -336,8 +336,11 @@ now reduces `Tr.accept` on all seven paired finite examples to state
 layout, init, next, the generated type test and the ordered user
 predicates. The equations preserve errors and each request position,
 including duplicates. Production translation succeeded in executable
-checks on the seven graphs. The kernel proof of success for all the
-individual computations and the link to execution remain open.
+checks on the seven graphs. The [layout proof](research/f0029-instance-agreement.md#production-layout-and-generated-invariant)
+establishes the selected nominal ID, the core state type and the
+absence of a generated test in both paths. The remaining production
+translation obligations are init, next and the ordered user predicates.
+The link to execution also remains open.
 The next shared work concerns
 range and alias definitions, body checking, translation and execution
 agreement, and user strengthening.

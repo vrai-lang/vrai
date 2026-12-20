@@ -107,7 +107,7 @@ theorem completed : Completed := by
     contradiction
   have proof := accept tables start targets (by kernel_rfl) (by kernel_rfl) named
     visits _ edges methods.length (of_decide_eq_true (by kernel_rfl)) (by kernel_rfl)
-  exact ⟨_,_,_,proof⟩
+  exact ⟨last,proof⟩
 
 run_cmd Induction.audit ``completed
 end F0029.Instance.Run
