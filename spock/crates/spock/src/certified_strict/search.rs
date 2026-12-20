@@ -67,6 +67,16 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         invocation = Some(capture.frozen.run.clone());
         files.extend(capture.frozen.inputs.files.keys().cloned());
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
+        if capture.frozen.inputs.program.model.deadlock
+            && !matches!(capture.observed.report.outcome, spock_engine::Outcome::Ok)
+        {
+            capture.frozen.recheck()?;
+            return Ok(incomplete(
+                &capture.frozen.run,
+                engine.clone(),
+                "deadlock-enabled certification currently supports safe closures only",
+            ));
+        }
         let staged = capture.stage()?;
         let input = staged.check(&capture)?;
         let reply = capture
@@ -90,19 +100,23 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
 
 fn report(result: Result<&str, &anyhow::Error>, engine: Option<Value>) -> (u8, Value) {
     match result {
-        Ok(run) => {
-            let out = json!({
-                "verdict": "incomplete", "exit": 15, "evidence": null,
-                "invocation": run,
-                "engine": engine,
-                "error": "experimental Rust capture only: source and lowering verification unavailable"
-            });
-            (15, out)
-        }
+        Ok(run) => incomplete(
+            run,
+            engine,
+            "experimental Rust capture only: source and lowering verification unavailable",
+        ),
         Err(err) => {
             let out = json!({"verdict": "evidence_failure", "exit": 150,
                 "evidence": null, "engine": engine, "error": format!("{err:#}")});
             (150, out)
         }
     }
+}
+
+fn incomplete(run: &str, engine: Option<Value>, reason: &str) -> (u8, Value) {
+    let out = json!({
+        "verdict": "incomplete", "exit": 15, "evidence": null,
+        "invocation": run, "engine": engine, "error": reason,
+    });
+    (15, out)
 }

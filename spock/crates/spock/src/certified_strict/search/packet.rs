@@ -93,7 +93,7 @@ impl Captured {
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
             Outcome::Ok => (Kind::Ok, "", vec![], None),
-            Outcome::InvariantViolated { name, trace } => {
+            Outcome::InvariantViolated { name, trace } if !i.program.model.deadlock => {
                 let rows = trace
                     .iter()
                     .map(|step| Row::Struct(i.program.state, step.fields.clone()))

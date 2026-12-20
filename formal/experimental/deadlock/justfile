@@ -18,3 +18,16 @@ stage install out:
     just inventory {{quote(install)}} {{quote(out)}}
     just capture {{quote(install)}} {{quote(out)}}
     just gate {{quote(out)}}
+
+# Capture only. A previously sealed child may supply search events, never a new verdict.
+closure-capture guard install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL={{quote(install)}} VRAI_B3_SCRATCH={{quote(out)}}
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    unset VRAI_CAPTURE
+    mkdir -m 700 "$VRAI_B3_SCRATCH"
+    python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock-cli \
+        --bin spock --features experimental-rust-evidence certified_strict::search:: \
+        -- --include-ignored --test-threads=1 --nocapture
