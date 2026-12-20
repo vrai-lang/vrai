@@ -1,6 +1,10 @@
 default:
     @just --list
 
+# Experimental observation only. No receipt, admission or lowering claim.
+experimental-effects-rust-capture spock out:
+    python3 -IB capture_effects.py {{quote(spock)}} {{quote(out)}}
+
 # Stage a fresh source-only build. No imports from a sibling checkout or installation.
 experimental-effects-stage exporter out:
     python3 -IB stage_effects.py {{quote(exporter)}} {{quote(out)}}
