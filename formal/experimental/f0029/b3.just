@@ -6,7 +6,7 @@ b3-negative:
 b3-row-stage packet sha out:
     python3 -IB ../../../ci/experimental/f0029/row_cost.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
 
-# Isolated B0 source contract. Reuse the exporter and shared parents only.
+# Isolated B0 contract and structural proofs. Reuse the exporter and shared parents only.
 b0-stage install out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -16,7 +16,10 @@ b0-stage install out:
     out=$(cd {{quote(out)}} && pwd -P)
     [[ "$out" != *:* && "$install" != *:* ]]
     (cd ../../../spock/crates/spock/tests/fixtures && "$install/surface_ast_dump" --inventory b0_swap.spock) > "$out/b0.json"
-    for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission B0Guarantee B0Fixture B0Controls; do
+    for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission \
+        B0Guarantee B0Fixture B0Controls B0Projection B0Resolve B0Facts B0Declarations \
+        B0Frame B0Layout B0Assignments B0Actions B0Schedule B0Input B0Requests B0Evidence \
+        B0Order B0EvidenceControls; do
         cp "$leaf.lean" "$out/"
         echo "$leaf" >> "$out/modules.list"
     done
