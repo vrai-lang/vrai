@@ -318,7 +318,10 @@ shows proof reuse, not speed, and it is hand-scoped. Generating it would need:
 `SemEffectTransfer.transfer_safe` is the reachability argument of `tail_source_safe` with the
 handler, the box and the property taken out. `tail_source_safe` is now one application of it
 (spec `tailSpec`, `dom := box`, `enc := enc tailV`, `P w := w.1.got = w.1.want`). The only
-hypothesis about Rust-side evidence is the Composed guarantee `hP`. The theorem names no
+hypothesis about Rust-side evidence is the Composed guarantee `hP`. That guarantee comes from
+the Composed side, not from the source semantics: `mem_reads_back` carries the read-back
+property for the reference handler, and `obs_subst_safety` transports it to `tail` through
+`tail_sim`. The theorem names no
 handler and no model, so a different handler or model changes the arguments, not the proof.
 
 The interface through which checked F0029 Rust capture coverage could later replace the
@@ -329,7 +332,7 @@ handwritten box is exactly the premises of `transfer_safe`:
 | `dom : List σ` | `box`, 256 worlds written by hand (`range4`) | the reachable rows Rust captured, decoded into worlds |
 | `enc : σ → Val` | `enc tailV`, written by hand | the encoder of the typed model F0029 emits |
 | `hinit` (coverage of starts) | `tailCorresponds` start check, by `decide` | the receipt that the captured initial rows are the encoded initial worlds |
-| `hclosed` (closure) | `boxClosed`, by `decide +kernel` | the receipt's closure certificate over the captured rows (`checkReported` style) |
+| `hclosed` (closure) | `boxClosed`, by `decide +kernel` | the receipt's closure certificate over the captured rows, from a `checkSafe`-style check (`checkReported` only verifies a failure replay, so it does not establish closure); the F0029 capture interface for `hclosed`, `hsucc` and `hdiag` needs the latter |
 | `hsucc` (correspondence) | `tailCorresponds` successor check over `box` | a check of each captured row's source successors against the typed model's steps |
 | `hdiag` (diagnosis) | `tailCorresponds` biconditional on `diagnose` | the same check, over the captured rows and the property's predicate |
 | `hP` (guarantee on `spec`) | `tail_reads_back`, from `mem_reads_back` and `tail_sim` | unchanged: proved on the Composed side |
@@ -350,8 +353,11 @@ Obligations that stay handwritten and per-handler or per-model:
 - whether the captured rows are complete: coverage of Rust's exploration is only as good as
   the capture, and nothing here proves the capture is the full reachable set.
 
-The control is unchanged in meaning: `zero_no_sim` shows no simulation exists from `Zero` to
-`Mem`, so `transfer_safe` has no `spec` and `P` to take for `Zero`. Dropping `hsucc` or `hinit`
+The control is unchanged in meaning. `Zero` has its own valid specification and source
+correspondence, but it cannot supply the read-back guarantee `hP`: `zero_no_sim` shows no
+simulation exists from `Zero` to `Mem`, so `transfer_safe` has no `spec` and `P` to take for
+`Zero`. The failure is specific to `hP`; it is not evidence that correspondence fails in
+general. Dropping `hsucc` or `hinit`
 from `transfer_safe` fails to compile (checked in detached scratch worktrees: an unknown
 identifier where the proof uses it), and a `tailCorresponds` check with `zero` in place of
 `tail` evaluates to `false`. This section does not generalize any of these checks.
