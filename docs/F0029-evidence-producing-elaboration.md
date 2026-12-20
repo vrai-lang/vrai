@@ -362,6 +362,15 @@ range endpoints and general top-level functions remain deferred.
 Reassess marginal proof cost after 12 checkpoints. These additions
 leave the compatibility and graduation gates in force.
 
+The [range checkpoint](research/f0029-instance-agreement.md#literal-range-aliases)
+proves production type definition, alias caching and state layout
+on both selections. For the literal models observed at the output
+of production translation, the kernel checks all 36 states of the
+guarded closure and the exposed one-state step fault. It compares
+ordered successors, faults and predicate results at every certificate
+state. The graph-to-output link still relies on running `Tr.accept`.
+A proof of that link remains necessary for production correspondence.
+
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.
 Anonymous range binders accept signed literal endpoints. Fixed induction

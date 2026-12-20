@@ -975,6 +975,91 @@ lemma and the export equality. It edits no earlier proof bodies
 and adds no protocol-specific Lean. Independent review and the
 combined gate with fresh installed CLI reports are pending.
 
+## Literal range aliases
+
+The two selections of [guarded.spock](../../formal/experimental/f0029/fixtures/guarded.spock)
+have the same graph, keys and requested invariant. Only the selected
+value of `LIMIT` changes. This example has no atom domain. The map
+key uses `type Slot = 0..2`. Its value and the scalar field each
+use `0..=3`. The action and predicate both index a neighbor and
+depend on short-circuit evaluation.
+
+| Selection | Experimental result | Recheck on the quoted production model |
+| --- | --- | --- |
+| guarded, 2 | 36-state closure and fixed induction | `checkTree` and `Safe`. Dropping the first state fails. |
+| exposed, 3 | `stepFault` on the initial state | `IsTrace`, fault in `next`, `replayErr` and `¬ Safe`. Initialization is clean and both predicates return true. |
+
+**Kernel results from the graph.** The original type allocation proof
+already records an alias with its declaring unit. The field reader
+previously refused that entry. [InstanceRangeBounds](../../formal/experimental/f0029/InstanceRangeBounds.lean)
+proves the production endpoint check including the predecessor rule
+for an exclusive upper bound. Both the literal and its predecessor
+must fit signed 64 bits to use that key. The controls exercise both
+ends of the signed interval. [InstanceRangeAlias](../../formal/experimental/f0029/InstanceRangeAlias.lean)
+proves the first lookup and a subsequent cache hit.
+[InstanceRangeFields](../../formal/experimental/f0029/InstanceRangeFields.lean)
+and [InstanceRangeLayout](../../formal/experimental/f0029/InstanceRangeLayout.lean)
+allow any list of literal range columns or maps from that alias
+to a literal range. [InstanceRangeDefine](../../formal/experimental/f0029/InstanceRangeDefine.lean)
+handles one root unit with one such alias preceding one record.
+This scope excludes alias chains and computed endpoints.
+
+[InstanceRangeCache](../../formal/experimental/f0029/InstanceRangeCache.lean)
+proves that subsequent writes retain the original expression at an
+occupied key. For the two inputs the key is `1` and the expression
+is still the literal `2`, at its original span in unit zero, with
+the predecessor flag set. [InstanceRangeCase](../../formal/experimental/f0029/InstanceRangeCase.lean)
+connects the selected checker continuation, source field order, type
+ID, unit, alias memo and core layout to the exact experimental witness
+and finite certificate. Pairing the exposed replay with the guarded
+selection fails the kernel equality in `sameSelection`.
+[InstanceRangeFixed](../../formal/experimental/f0029/InstanceRangeFixed.lean)
+also checks that the fixed guarded proof has that same target with
+no auxiliary assertions.
+
+**Output comparison.** [InstanceRangeOutput](../../formal/experimental/f0029/InstanceRangeOutput.lean)
+runs production `Tr.accept`, quotes its complete `Pipeline.Model`
+and compares the literal back to that output. This executable check
+requires the expected owner and invariant order, generated range test
+first, no ignored settings or property errors and the original deadlock
+policy. The kernel establishes the table above on the literal with
+checked 64-bit arithmetic. It also proves equality with the experimental
+source evaluator for the initial results, assumptions, deadlock policy
+and, at every state in the packet, the ordered successor list with
+duplicates, step fault bit and all predicate results. The exposed
+packet contains only the initial state.
+
+**Remaining proof.** Neither a successful executable comparison nor
+the proof about the literal establishes `Tr.accept` in the kernel.
+Closed reduction stalls at production string-keyed lookups. The proof
+now crosses that boundary through `defineTypes`. The continuation
+still needs callable and constant checking with the alias in scope,
+body checking, translation of the generated predicate and the three
+bodies, and the final model equality. The existing no-range lemma
+cannot discharge a positive generated test. This is a separate gap
+from independent source semantics and the scope classification.
+
+Run `experimental-instance-ranges` with the same installation, the
+completed output of `experimental-instance-transfer` and a fresh
+directory, all absolute paths. The gate compares every installed
+module with the shared dependency tree before reuse. It captures
+new installed packets, requests explicit replay, rejects replay
+under the sibling selection, rebuilds the instance modules and checks
+the swapped selector control. The fixed proof only enters the final
+guarded check. No installed code, strategy or receipt format changes.
+
+**Cost at this checkpoint.** A direct rebuild using both saved
+packets, the 149 matching installed modules and cached production and
+family imports took 149.22 summed wall seconds for 34 guarded Lean
+invocations. The 11 invocations of new modules took 39.59 s of that.
+Peak RSS was 1,601,699,840 bytes. The separate swapped-selection check
+failed as expected in 2.38 s. The three rebuilt certificate summaries
+matched the saved summaries byte for byte. The new proofs reported
+only standard axioms. This adds 30 named theorems including private
+lemmas, one anonymous boundary control and no edits to earlier proof
+bodies. Both selections use the same finite proof template. The
+isolated installed CLI run and independent review remain pending.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.

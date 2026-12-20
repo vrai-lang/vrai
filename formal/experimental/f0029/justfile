@@ -1632,6 +1632,72 @@ experimental-instance-transfer installation numeric_family out:
         grep -F 'raw = (graph, selection)' rejected.log
     )
 
+# Reuse only the common imports of a completed experimental-instance-transfer.
+# All instance proofs and the two packets are built afresh.
+experimental-instance-ranges installation transfer out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    installation={{quote(installation)}}
+    tools="$installation/proof-only"
+    transfer={{quote(transfer)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$transfer" = /* && "$out" = /* && "$out$transfer" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test -f "$transfer/publish/InstanceClosure.olean"
+    test -f "$transfer/tcommit/InstanceInductive.olean"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_ranges.py "$installation" "$transfer" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out/modules"
+    modules="$out/modules:$transfer/shared/modules"
+    for leaf in InstanceReaders InstanceSelection InstanceNames InstanceAllocate InstanceDeclared \
+        InstanceConstants InstanceColumns InstanceDefinitions InstanceFields \
+        InstanceRangeBounds InstanceRangeAlias InstanceRangeFields InstanceRangeLayout \
+        InstanceRangeDefine InstanceRangeCache; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$out/modules/$leaf.olean" "$leaf.lean"
+    done
+    for name in guarded exposed; do
+        dir="$out/$name"
+        cp Instance{ReadCase,TypeCase,ConstantCase,RangeCase,RangeOutput}.lean "$tools/FiniteVerify.lean" "$dir/"
+        if [[ "$name" == guarded ]]; then
+            cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+            cp InstanceRangeFixed.lean "$tools"/{InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        fi
+        (
+            cd "$dir"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in InstanceReadCase InstanceTypeCase InstanceConstantCase FiniteVerify InstanceRangeCase InstanceRangeOutput; do
+                build_leaf "$leaf"
+            done
+            mv claim.json finite-claim.json
+            if [[ "$name" == guarded ]]; then
+                for leaf in InductionSelect InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceRangeFixed; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # One graph, different selections. Even a valid packet for its sibling must fail.
+    mkdir "$out/swapped"
+    cp InstanceRangeCase.lean "$out/exposed/FiniteVerify.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/guarded:$modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true InstanceRangeCase.lean > rejected.log 2>&1; then
+            echo "paired a valid replay with the wrong selector" >&2
+            exit 1
+        fi
+        grep -F "(kernel) declaration type mismatch, 'F0029.Instance.Case.sameSelection'" rejected.log
+        grep -F 'subject = (Finite.Run.graph, Finite.Run.selection)' rejected.log
+    )
+
 # Check the production selection prefix for both retained G2 snapshots.
 # The two report directories are read-only. No new driver verdicts.
 experimental-instance-readers installation family current pinned out:
