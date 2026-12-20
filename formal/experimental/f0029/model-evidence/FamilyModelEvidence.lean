@@ -50,6 +50,31 @@ theorem evidenceModel (n : Nat) (pos : 0 < n) :
   · rw [same]
     exact c.safe_iff
 
+/-- Specialize the same theorem to the graph and model name received
+from the exporter, with every original request and source span intact. -/
+theorem evidenceModelAnchor :
+    ∃ c : Checked raw.1 raw.2, produce raw.1 raw.2 = some c ∧
+      c.source.size = header.labels.length ∧
+      c.source.frame.header = checked.source.frame.header ∧
+      ModelAgreement c (emittedModel header.labels.length) := by
+  obtain ⟨_,anchor,pos⟩ := evidenceAnchor
+  obtain ⟨accepted,size,selected,_,agreement⟩ := evidenceModel _ pos
+  rw [← anchor]
+  refine ⟨_,accepted,size,selected.trans ?_,agreement⟩
+  kernel_rfl
+
+-- Observe the emitted model at the anchor. The counts include duplicates.
+#eval show String × Nat × Nat × Nat × Bool × List (Nat × Bool) from
+  let n := header.labels.length
+  let m := emittedModel n
+  let outcomes := m.evA (fun _ => none) m.init
+  (raw.2,n,m.assumes.length,m.invs.length,m.deadlock,
+    outcomes.1.map fun v =>
+      let successors := m.evA (Model.env v) m.next
+      (successors.1.length,successors.2))
+
+#print axioms evidenceModelAnchor
+run_cmd audit ``evidenceModelAnchor
 #print axioms evidenceModel
 run_cmd audit ``evidenceModel
 end F0029.Induction.Run
