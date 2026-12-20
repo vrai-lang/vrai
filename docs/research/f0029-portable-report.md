@@ -64,9 +64,16 @@ definition-closure audit under #577 is a separate obligation.
 ## Experimental recipes
 
 Use the [portable justfile](../../formal/experimental/f0029/portable/justfile).
+For a checkout with no prior installation, `demo` takes an absent
+directory and stages the verifier, `publish.spock` and
+[`publish.json`](../../formal/experimental/f0029/portable/examples/publish.json).
+The example is the 12,054-byte projection of the M8.2 host acceptance
+capture at `60f366d42`. The reader has no dependency on the example
+file or its digest. It treats the supplied report as untrusted data.
+
 On the producer, `issue` takes an M8 replay directory containing
 `report.json` and `packet.json` and a new output file. `issue-test`
-checks the producer against that capture. Separately, a verifier
+checks the producer against that capture and the example. Separately, a verifier
 distributor runs `package` on the trusted checkout with an absent
 output directory. Neither Python program is part of the reader.
 

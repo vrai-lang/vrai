@@ -12,6 +12,8 @@ def cases(saved: Path) -> None:
     row = json.loads((saved / "report.json").read_bytes())
     packet = (saved / "packet.json").read_bytes()
     original = project(canonical(row), packet)
+    if original != (Path(__file__).parent / "examples/publish.json").read_bytes():
+        raise ValueError("accepted capture no longer reproduces the portable publish example")
     artifact = json.loads(original)
     if digest(canonical(artifact["claim"])) != artifact["seal"]:
         raise ValueError("bad portable seal")

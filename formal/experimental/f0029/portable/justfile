@@ -2,6 +2,12 @@
 package out:
     python3 -B package.py {{quote(out)}}
 
+# Distributor-side example. The detached reader needs only these three inputs.
+demo dir:
+    mkdir -m 700 {{quote(dir)}}
+    python3 -B package.py {{quote(dir + "/verifier")}}
+    cp ../fixtures/publish.spock examples/publish.json {{quote(dir)}}
+
 # Project an accepted M8 saved report and packet. This step runs on the producer.
 issue saved report:
     python3 -B issue.py {{quote(saved)}} {{quote(report)}}
