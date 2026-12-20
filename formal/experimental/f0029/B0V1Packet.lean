@@ -61,6 +61,12 @@ def Attached (tag : String) (p : Packet) (r : RustSearch.Result) : Prop :=
     ∃ a : Inputs p c.model, a.core = c ∧ RowEvidence p a p.answer r ∧
       ∃ s, project p a.binding r = some s ∧ Certifies tag p.graph p.call (sites p) (summary r) s
 
+/-- The receipt meaning is unchanged. Eligibility of the actual program
+    is an additional condition on use of that receipt at the gate. -/
+structure CheckedPacket (tag : String) (p : Packet) (r : RustSearch.Result) : Prop where
+  eligible : CertifiedRun.continuationFree p.program = true
+  source : Attached tag p r
+
 private def select (p : Packet) :
     Except String {q : Reading // SpecB0 p.graph p.id.model q ∧ Within installed q} :=
   match h : classify installed p.graph p.id.model with
@@ -70,7 +76,9 @@ private def select (p : Packet) :
 /-- Ordinary acceptance is checked separately, so that the kernel can
     reduce packet evidence without normalizing checker hash tables. -/
 def components (p : Packet) : Except String
-    {r : RustSearch.Result // ordinary p.graph p.id.model → Attached contract p r} := do
+    {r : RustSearch.Result // ordinary p.graph p.id.model → CheckedPacket contract p r} := do
+  let ⟨order⟩ ← requireFact "unsupported: nested action continuation (#608)"
+    (CertifiedRun.continuationFree p.program = true)
   let ⟨observed⟩ ← requireFact "wrong observed invocation or result" (Observed p)
   let ⟨q,spec⟩ ← select p
   let ⟨alignment⟩ ← requireFact "B0 IR inventory" (aligned p q = true)
@@ -86,7 +94,7 @@ def components (p : Packet) : Except String
       obtain ⟨c',h⟩ := derive plain spec.1 spec.2
       cases Option.some.inj (produced.symm.trans h.produced)
       exact h
-    exact ⟨q,c,d,alignment,a,Option.some.inj (a.produced.symm.trans produced),
+    exact ⟨order,q,c,d,alignment,a,Option.some.inj (a.produced.symm.trans produced),
       rows,s,mapped,certify d ok⟩⟩
 
 def confirms (p : Packet) (r : RustSearch.Result) : Bool :=
@@ -94,9 +102,9 @@ def confirms (p : Packet) (r : RustSearch.Result) : Bool :=
   | .ok actual => decide (actual.val = r)
   | .error _ => false
 
-theorem attach {p : Packet} {r : RustSearch.Result}
+theorem checkedPacket {p : Packet} {r : RustSearch.Result}
     (plain : ordinary p.graph p.id.model) (ok : confirms p r = true) :
-    Attached contract p r := by
+    CheckedPacket contract p r := by
   unfold confirms at ok
   cases h : components p with
   | error => rw [h] at ok; cases ok
@@ -104,6 +112,10 @@ theorem attach {p : Packet} {r : RustSearch.Result}
     rw [h] at ok
     have same : actual.val = r := of_decide_eq_true ok
     exact same ▸ actual.property plain
+
+theorem attach {p : Packet} {r : RustSearch.Result}
+    (plain : ordinary p.graph p.id.model) (ok : confirms p r = true) :
+    Attached contract p r := (checkedPacket plain ok).source
 
 run_cmd Induction.audit ``attach
 #print axioms attach

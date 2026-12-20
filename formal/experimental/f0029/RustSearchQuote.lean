@@ -3,15 +3,12 @@ import RustSearchQuotation
 import Lean.Util.CollectAxioms
 
 namespace F0029.RustSearch
-open Lean (Json toExpr)
-
 /-- Quote one private input. Evaluation proposes the result. The
     consumer must still prove it on the same quoted packet. -/
-elab "rustCapture%" : term => do
-  let raw ← IO.FS.readFile "rust-run.json"
-  let p ← IO.ofExcept (Json.parse raw >>= decode)
-  let result ← IO.ofExcept (inspect p)
-  return toExpr (p,result)
+elab "rustCapture%" : term => quoteCapture inspect
+
+-- Expand to the original statement head, including in the statement audit.
+scoped notation "packetContract%" => Established
 
 def matchesResult (p : Packet) (r : Result) : Bool :=
   match inspect p with

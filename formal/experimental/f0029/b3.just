@@ -38,12 +38,22 @@ b0-v1-stage packet out:
     out=$(cd {{quote(out)}} && pwd -P)
     [[ "$out" != *:* ]]
     cp {{quote(packet)}} "$out/rust-run.json"
-    for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission \
+    mkdir "$out/CertifiedRun"
+    for leaf in Cover Order Transport; do
+        cp "../certified/CertifiedRun/$leaf.lean" "$out/CertifiedRun/"
+        echo "CertifiedRun/$leaf" >> "$out/modules.list"
+    done
+    # Change only the provider import, as in the family and legacy B0 plans.
+    [[ "$(head -1 RustSearchVerify.lean)" == "import InstanceRustInventory" ]]
+    { echo "import B0V1Kernel"; tail -n +2 RustSearchVerify.lean; } > "$out/RustSearchVerify.lean"
+    for leaf in RustSearchPacket RustSearchRows RustSearchIR RustSearchInputs RustSearchValidation RustSearchQuotation \
+        B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission \
         B0Projection B0Resolve B0Facts B0Declarations B0Frame B0Layout B0Assignments \
         B0Actions B0Schedule B0Input B0Requests B0Evidence B0V1Translation B0V1Statement \
-        B0V1Source B0V1Plain B0V1Packet B0V1PacketControls B0V1Inventory B0V1Probe \
+        B0V1Source B0V1Plain B0V1Packet B0V1Kernel RustSearchVerify \
+        B0V1PacketControls B0V1Inventory B0V1Probe \
         B0V1CopyControl B0V1LegacyControl B0V1InventoryControls; do
-        cp "$leaf.lean" "$out/"
+        if [[ "$leaf" != RustSearchVerify ]]; then cp "$leaf.lean" "$out/"; fi
         echo "$leaf" >> "$out/modules.list"
     done
 

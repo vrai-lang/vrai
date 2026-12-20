@@ -37,7 +37,7 @@ run_cmd do
   unless used.contains ref do throwError "missed legacy dependency through proof and body"
   let hits ← copiesOf env ``Control.copied ref
   unless hits == #[``Control.renamed] do throwError "missed copied body: {hits}"
-  let suspect ← copiesOf env ``Control.attached ref
+  let suspect ← copiesOf env ``RustSearch.Run.verified ref
   unless suspect.isEmpty do throwError "copied legacy body in packet proof: {suspect}"
   logInfo m!"copied body detected in proof closure: {hits}"
 end F0029.B0.V1.Inventory

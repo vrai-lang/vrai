@@ -52,4 +52,12 @@ deriving instance Lean.ToExpr for Observation
 deriving instance Lean.ToExpr for Packet
 deriving instance Lean.ToExpr for Result
 
+/-- Both providers re-read the packet at the gate. A proposed result
+    becomes usable only after the kernel checks the quoted pair. -/
+def quoteCapture (propose : Packet → Except String Result) : Lean.Elab.Term.TermElabM Lean.Expr := do
+  let raw ← IO.FS.readFile "rust-run.json"
+  let p ← IO.ofExcept (Json.parse raw >>= decode)
+  let result ← IO.ofExcept (propose p)
+  return toExpr (p,result)
+
 end F0029.RustSearch
