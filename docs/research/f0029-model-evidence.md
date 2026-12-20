@@ -35,8 +35,24 @@ translator comparison stays under #549. No new receipt or safety claim is issued
   `Exact` contract holds precisely when assumptions are absent.
 
 The templates consume the graph and model name. No expected target terms
-or family-specific proofs enter generation. The existing driver pins include
-`ParametricInput.lean`, so installed comparisons need tools from the same head.
+or family-specific proofs enter generation.
+
+## Checkpoint 8 integration warning
+
+Independent review accepted `bc388a9b3` on [#587](https://github.com/vrai-lang/vrai/issues/587).
+The shared `ParametricInput.lean` changed at `b437df4ed` to support
+assumptions. Its Git blob changed from `3b6d5d767` to `0b5bcae72`.
+This invalidates two existing sets of pins. Both checks must continue
+to reject mismatched inputs.
+
+* The [#579 audit](f0029-action-evidence.md#blind-trial-freeze-checkpoints-1316)
+  stays tied to the implementation frozen at `1099415a4`. The accepted
+  report at `9930af741` uses the same original template. Keep its pins
+  and single-trial record unchanged.
+* The M8 production template maps need independent revalidation against
+  the proposed integration head before updating pins or integrating this
+  change. Rebuilding the tools alone does not establish that the revised
+  template satisfies the production contract.
 
 ## Checkpoint 8 observations
 
