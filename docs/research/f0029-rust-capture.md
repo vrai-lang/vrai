@@ -93,8 +93,9 @@ capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or
 slot. `RustSearchStatements.lean` checks the unconditional endpoint and
-the CI gate compares all eight statement module inventories to a fixed
-digest. These inventory checks cannot freeze definitions by themselves.
+the CI gate compares all eight statement module inventories with the
+[foundation policy](../../ci/experimental/f0029/statements.json).
+These inventory checks cannot freeze definitions by themselves.
 Extra reading dependencies stay outside the installed manifest.
 A separate test removes the terminal successor with `x = 1` from the genuine
 cover, adjusts its count and requires the installed checker to refuse with

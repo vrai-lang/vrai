@@ -1,7 +1,6 @@
 """CI only. Consume the installed verifier's theorem for both retained Rust captures."""
 from __future__ import annotations
 
-from hashlib import sha256
 import json
 from pathlib import Path
 import runpy
@@ -10,9 +9,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-# Ordered module closures of the eight test-only theorem statements.
-# Definition contents are bound separately by the installer source map.
-STATEMENTS = "513321084c57e896072e83fb046a829b5b58dc9eb4a84057ea67506dfdf27ce4"
 HERE = Path(__file__).resolve().parent
 require = runpy.run_path(str(HERE / "rust_search_stage.py"))["require"]
 
@@ -59,6 +55,7 @@ def reading_sources(modules: Path) -> dict[str, Path]:
 
 
 def receipts(checker: Path, captures: Path, work: Path) -> None:
+    audit = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/gate.py"))
     verify = runpy.run_path(str(checker / "rust_search_check.py"))["verify"]
     lean, = (checker / "tools").read_text().splitlines()
     shared = work / "reading"
@@ -89,8 +86,7 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
             subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true",
                             "-o", leaf + ".olean", src], cwd=folder,
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)
-        require(sha256((folder / "statements.json").read_bytes()).hexdigest() == STATEMENTS,
-                f"{model}: unexpected statement dependencies")
+        audit["check_statements"](folder / "statements.json")
         print(f"{model}: derived ReceiptFor from Run.verified", flush=True)
 
 
