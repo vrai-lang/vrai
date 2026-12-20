@@ -79,6 +79,32 @@ cannot close this gate. Kernel reduction of the whole production pass
 and its cost are open questions. An opaque operation or exhausted
 budget leaves the input uncertified.
 
+## Fixture boundary
+
+The original #581 firewall covered the staged sources only. At
+`78cf29791` the Rust consumer also loaded a Lost Update fixture through
+`CertifiedRun.Request`, `Pipeline.Witness` and `Pipeline.WitnessInput`.
+The IR path via `Cert.Spock` imported the `SpockIR` umbrella, including
+`SpockIR.SymExample`. Those builds cannot establish fixture independence.
+
+[`Pipeline.WitnessCore`](../../formal/Pipeline/Pipeline/WitnessCore.lean)
+now contains the unchanged `clean`, `replayNamedInvC` and
+`replayNamedInvC_sound`. The Lost Update adapter imports this core.
+`CertifiedRun.Request` imports only the core for named replay.
+`Cert.Spock` imports the general IR modules directly.
+
+The [consumer firewall](../../formal/experimental/f0029/rust_imports.py)
+walks every project import from `RustSearchQuote`, including shared
+parents. It requires exact agreement with the [239-module inventory](../../formal/experimental/f0029/rust-search.modules).
+Only `Init`, `Lean` and `Std` are treated as toolchain libraries.
+The probe module is allowed separately for controls and the import audit.
+The source test plants a Lost Update import in `CertifiedRun.Request` in
+memory and requires rejection at that edge. The [compiled audit](../../formal/experimental/f0029/RustSearchImportAudit.lean)
+reads Lean's loaded import graph and compares every project edge with
+the source graph before running either capture. This detects stale
+parents with different imports. It does not attest to the bytes or
+semantics of a cached module with unchanged imports.
+
 ## Guarded build
 
 The requested build of `43994f8e6` with the split source API failed
@@ -112,12 +138,15 @@ stages the 17 generic scope and semantics modules from
 It runs the source firewall on the core and on `SemVerdict`, `SemEngine`,
 `SemDomain` and `SemOutcome`. The generic firewall rejected the previous API at
 `3ca4e5b4a`, including both fixture imports. It accepts the split API.
-No Lost Update proof module enters the staged sources.
+It then checks the full consumer source closure and the planted import.
 
 `experimental-rust-search-modules` takes the lane runner, shared
 dependencies including `CertifiedRun.Driver`, `FiniteVerdict`,
 `SurfaceQuote` and `Surface.Check.Model`, and a fresh output directory.
-It includes the staging step and rebuilds #581 before the consumer.
+Rebuild shared parents from this revision, including `Cert.Spock`,
+`Pipeline.WitnessCore` and the `CertifiedRun.Driver` dependency chain.
+The recipe includes staging, rebuilding #581 and the consumer, and
+checking the compiled import graph.
 The repository must have the pinned Git object locally.
 
 `experimental-rust-search-controls` includes the module build and takes
