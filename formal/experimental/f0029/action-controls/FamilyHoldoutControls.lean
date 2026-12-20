@@ -34,6 +34,64 @@ theorem guardCases :
     run checked.model.next (row waiting) = ([row sent],true) :=
   ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
 
+-- Compare each corruption with the independent interpreter, using the
+-- same full list-and-fault equality as the semantic clause of evidenceStep.
+private def Agrees (f : Val → List Val × Bool) : Prop := ∀ v, f v = checked.source.successors v
+
+private theorem reject (f : Val → List Val × Bool) (v : Val)
+    (different : f v ≠ run checked.model.next v) : ¬ Agrees f :=
+  fun h => different ((h v).trans (checked.successors v).symm)
+
+-- Preserve the emitted worker choice and both call bindings.
+private def atGuard (change : Expr → Action → Action) : Action → Action
+  | .oneOf x d a => .oneOf x d (atGuard change a)
+  | .letAct x e a => .letAct x e (atGuard change a)
+  | .req p a => change p a
+  | a => a
+
+private def loseNegation : Expr → Expr
+  | .or (.and p (.not member)) q => .or (.and p member) q
+  | p => p
+
+theorem rejectGuard :
+    ¬ Agrees (run (atGuard (fun _ a => a) checked.model.next)) ∧
+    ¬ Agrees (run (atGuard (fun p a => .req (loseNegation p) a) checked.model.next)) := by
+  exact ⟨reject _ (state sent waiting [.atom 1]) (by decide +kernel),
+    reject _ start (by decide +kernel)⟩
+
+-- Suppressing the write still returns two results at the initial state.
+private def noWrite := atGuard (fun p _ => .req p (.ret (.var "self"))) checked.model.next
+
+theorem rejectWrite :
+    run noWrite start = ([start,start],false) ∧ ¬ Agrees (run noWrite) :=
+  ⟨by kernel_rfl, reject _ start (by decide +kernel)⟩
+
+theorem rejectOrder :
+    ¬ Agrees (fun v => let r := run checked.model.next v; (r.1.reverse,r.2)) :=
+  reject _ start (by decide +kernel)
+
+theorem rejectMultiplicity :
+    ¬ Agrees (fun v => let r := run checked.model.next v; (r.1.eraseDups,r.2)) ∧
+    ¬ Agrees (run (.any [checked.model.next, checked.model.next])) :=
+  ⟨reject _ done (by decide +kernel), reject _ start (by decide +kernel)⟩
+
+-- Dropping worker 1 loses just the fault at the partial input.
+theorem rejectCarrier :
+    run (checked.proof.next.emit 1) (row waiting) = ([row sent],false) ∧
+    ¬ Agrees (run (checked.proof.next.emit 1)) :=
+  ⟨by kernel_rfl, reject _ (row waiting) (by decide +kernel)⟩
+
+#print axioms rejectGuard
+#print axioms rejectWrite
+#print axioms rejectOrder
+#print axioms rejectMultiplicity
+#print axioms rejectCarrier
+run_cmd audit ``rejectGuard
+run_cmd audit ``rejectWrite
+run_cmd audit ``rejectOrder
+run_cmd audit ``rejectMultiplicity
+run_cmd audit ``rejectCarrier
+
 #print axioms anchor
 #print axioms guardCases
 run_cmd audit ``anchor
