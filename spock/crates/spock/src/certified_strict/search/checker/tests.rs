@@ -180,11 +180,33 @@ pub(in crate::certified_strict::search) fn blocked(c: &mut Captured) -> Result<(
         malformed["result"][field] = json!(0);
         transport(c, &serde_json::to_vec(&malformed)?, "reseal", field, "unknown field")?;
     }
-    if let Some(checker) = &mut c.frozen.checker {
-        if checker.deadlock_replay {
-            contradict(c, answer(), "mandatory without process", "source claim rejected")?;
+    for field in ["input", "model", "run"] {
+        let mut changed = claim(c, answer())?;
+        match field {
+            "input" => changed.input = sha256(b"foreign packet").map_err(failure)?,
+            "model" => changed.model = "mc".into(),
+            _ => changed.run = "0".repeat(64),
         }
-        c.frozen.checker.as_mut().unwrap().deadlock_replay = false;
+        transport(
+            c,
+            &serde_json::to_vec(&changed)?,
+            "reseal",
+            &format!("resealed mandatory {field}"),
+            "reply identity differs",
+        )?;
+    }
+    if let Some(checker) = &mut c.frozen.checker {
+        // Exercise rejection past the selection guard even on the old install.
+        // Neither call has a successful process for this input.
+        checker.deadlock_replay = true;
+        contradict(c, answer(), "mandatory without process", "source claim rejected: Missing")?;
+        let other = sha256(b"foreign receipt").map_err(failure)?;
+        let process = CheckerVerdict::from_process(other, Some(0), b"certified\n");
+        let err = c.accepted(claim(c, answer())?, process).expect_err("foreign receipt");
+        refused(c, "foreign mandatory receipt", err, "Rejected(Receipt");
+    }
+    if let Some(checker) = &mut c.frozen.checker {
+        checker.deadlock_replay = false;
     }
     contradict(c, answer(), "closure-only installation", "unapproved mandatory replay")
 }
