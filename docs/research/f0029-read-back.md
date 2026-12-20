@@ -4,7 +4,7 @@
 
 The existing Rust collector, production checker, typed translation and F0020
 validator represent both selections. **No general lowering work is needed for
-this pair.** Neither packet can currently issue a receipt. The CP1–4 results
+this pair.** At CP4 neither packet could issue a receipt. The CP1–4 results
 are executable observations. CP11–14 add the production checker proofs.
 
 The [fixture](../../formal/experimental/semantics/fixtures/write_read.spock)
@@ -535,7 +535,7 @@ isolated classifier and admission sources at `29c384707`. It checks the
 quoted graph and transfer module against CL-531 at `1cf3f9ca1`, including
 byte equality of the transfer module at `4908d68d4`. It extracts pinned
 definitions and proofs without importing fixture exploration. The
-[partition](../../formal/experimental/readback/ReadBackSubstitute.lean) of
+[partition](../../formal/experimental/readback/ReadBackSubstitute.lean.in) of
 `tailCorresponds_true` proves the original conjunction in four equal
 pieces. This changed the substitution module from 21.46 s and 5.77 GiB
 to 31.40 s and 2.29 GiB on the same inputs.
@@ -686,7 +686,8 @@ The audit-only copy of [StatementAudit](../../formal/experimental/f0029/Statemen
 is byte-identical to `816ce333aaa1cdb0216a75dbce94114b789cee10`.
 [ReadBackStatementAudit](../../formal/experimental/readback/ReadBackStatementAudit.lean)
 compares the two instances and ten shared endpoints to
-[separate reference types](../../formal/experimental/readback/ReadBackExpected.lean)
+[shared reference types](../../formal/experimental/readback/ReadBackReferences.lean)
+and [packet references](../../formal/experimental/readback/ReadBackExpected.lean)
 with `referenceOK`. It rejects a changed slot in the replay reference.
 The read-back justfile's `cp29` recipe emits `keyed-inventory.tsv` for
 [#577](https://github.com/vrai-lang/vrai/issues/577). The local inventory
@@ -713,16 +714,135 @@ per-process peak was 2,450,620,416 bytes. The largest object remained
 63,532,048 bytes. These are incremental verification figures. A separate
 cold replay from a detached checkout is the host gate.
 
-## Remaining proof and integration work
+OPS-46 reproduced the CP29 retained baseline at `d8424e0cd` from a
+clean checkout, with 365 modules, 204 audits and 2.28 GiB peak RSS.
 
-* Keep keyed issuance disabled through CP29 reassessment. Keep
-  `Run.verified` the only issuance gate.
-* Bind the extra sites and request
-  identity in installed quotation, custody and rendering. Exclude test
-  fixtures, control imports and second searches from the verifier.
-* Extend the import firewall, source pins and statement and axiom audits.
-  Review the revised gate, route, both projections, source and production
-  readings, result uniqueness and refusals under
-  [#577](https://github.com/vrai-lang/vrai/issues/577). Require human
-  statement approval before graduation. Replay fresh installed inputs and
-  corruptions, preserving all three previous plain receipts.
+## CP30–32, isolated installation
+
+Only the read-back justfile's `install32` profile stages the keyed
+dispatcher. Ordinary B3 installation keeps its plain routes. Each installed
+run starts with a fresh Rust search under the existing experimental flags.
+There is one private packet, one selection and one claim writer. No kernel
+process starts another search. The five old packets used by the research
+suite are outside the installation.
+
+* `ReadBackSelect` reads the original graph. A positive plain selection
+  continues to the existing Lost Update or three-manager proof of
+  `Established`, including `Links.restrictions`. Keyed inputs must pass
+  the independent admission check. An ambiguous route, mismatched handler,
+  unsupported shape or proof failure withholds the answer.
+* For keyed inputs, `rustCapture%[keyedReadBack]` parses the same private
+  packet via `decode`, preserving the extra declaration sites via
+  `withSites`. As with the plain path, compiled JSON decoding, quotation
+  and rendering are trusted, alongside Rust custody, the sealed build
+  and the Lean kernel. The decoder now includes the model, type, field
+  and local sites. The kernel rechecks equality of the quoted pair
+  with the earlier proof input. The executable proposal supplies no
+  proof of the result.
+* The selected proof shares the declaration, body, translation, F0020
+  and publication rules with the retained proofs. It instantiates the
+  existing `Verified` statement using `some sites`. Tail supplies both a
+  13-row closure and CL-531 substitution against the same graph and
+  handler. Zero supplies a two-state chronological replay, with the
+  reverse order used only by the core witness checker. The diagnosis
+  is `State::read_back`, occurrence 0, physical slot 0. No failure of
+  substitution can discharge that obligation.
+* `ReadBackLiveAudit` imports the verification theorem. Dependencies
+  go in that direction only. The audit checks the ten common reference
+  types, `Run.verified` and the concrete result derived from it. A changed
+  slot for zero or a changed count for tail must fail reference comparison.
+  The parent checks the compiled import graphs and axiom inventory,
+  rechecks the original bytes and compares the rendered proved result with
+  the proposal before returning the same B3 claim schema.
+* The builder pins the ordinary verifier inputs and then the complete
+  isolated extension, including its route graph, proof plans and local
+  sources. The CLI seal covers the installed bytes, including compiled
+  objects. There are 374 shared modules. Each transaction checks its
+  selector and compiles only the chosen packet modules, 14 for tail or
+  13 for zero. Both exclude the independent input fixture, test proofs,
+  other selection and corruption controls. Compiler and object limits
+  are unchanged.
+
+### CP32 local evidence and acceptance gate
+
+The guarded Rust custody test `capture_read_back` collected two fresh
+packets from the unchanged fixture. The local runs checked the isolated
+profile's actual selector and proof sources with stock Lean. The table
+sums the successful guarded compiler calls for the selector and chosen
+packet modules. Peak RSS is the largest individual process. Shared builds,
+Rust search, queueing and CLI overhead are excluded.
+
+| Selection | Kernel result | Calls | Wall | Peak RSS | Largest object |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `tail` | Closure of 13 states and handler substitution | 15 | 157.68 s | 2.75 GiB | 63,522,576 B |
+| `zero` | `State::read_back`, occurrence 0, slot 0, two states | 14 | 131.67 s | 1.83 GiB | 63,529,552 B |
+
+The packet digests were
+`9eebfb10c6888f29d0537fe02d8ca41526544d175c2b9ee49992274a71b2ed57`
+and `2e1e7398be904c1785327358f6f7c38532fed8cf0ce91b035b2029acf4fa542e`,
+respectively. The second trace writes 1 at key `a`, reads 0 and expects 1.
+Each audit checked 12 statements in 4,763 inventory rows. The compiled
+import graphs matched the source plans, with 335 and 334 audited parents.
+Both `Run.verified` proofs used only `propext`, `Classical.choice` and
+`Quot.sound`.
+
+All five retained inputs selected their intended routes. Thirteen distinct
+corruptions failed at the selector, covering handler substitution, a
+missing binding with no plain fallback, three altered sites, request
+position and physical slot, the append body, a missing successor, reversed
+trace, false diagnosis, duplicate row and invalid schema.
+
+Plain readiness also reproduced the three-state closure proposal,
+five-state named replay proposal and 34-state closure proposal. Each
+loaded the expected 240 parents. The retained suite rechecked 49 modules
+after extracting common rules, reusing only unchanged transitive inputs.
+All 204 audits across the resulting 370 modules passed. The retained
+statement inventory remained byte-identical to CP29. The build-free
+`preflight32` recipe checked the import firewall, 133 existing refusal
+controls and the isolated source pin
+`23ac8124dffd20f9fd30ef437a40b4b414eb6a05357b00fd1bd489a59a9ca3d1`.
+
+The separate cold CLI gate is `cp32` in the [read-back justfile](../../formal/experimental/readback/justfile).
+It takes an independently pinned packet directory for controls, a new
+absolute output path and the build guard directory. It requires five
+fresh searches with distinct receipt digests, all thirteen checker
+refusals and three pre-search failures on damaged installations. Those
+remove and reseal the dispatcher, replace a verifier source or replace a
+compiled parent. Only this gate exercises issued CLI receipts.
+
+### Before integration
+
+The isolated profile still uses `SemFrame` from `29c384707`. The comparison
+here targets si05's `codex/effects-admission` at `4ac3ef48e`. Its `SemEval`
+and `SemSystem` are byte-identical to the snapshot. Reconcile the following
+with the admission owner before landing.
+
+1. Bring in `SemActionTypes` and the corresponding `SemFrame` together.
+   Require the corrected declaration scopes and unique lookup, action
+   signatures and receiver, owner and fixed-width result resolution,
+   supported storage and handler selection. Check types, argument and
+   result positions, fields and guard contexts of all concrete bodies,
+   including Mem and the non-selected handler. Preserve exclusion of
+   templates from concrete lookup.
+2. Use the original declaration-site `bodyInventory` and `concreteBodies`
+   coverage. Preserve the effect pass followed by the common binder
+   pass in `actionIssue`. Recheck constants, finite domains, tuple
+   dependencies and shadowing, choices and quantified positions under
+   the declaring owner. Run the binder controls on plain models too.
+   Keep the generated `SemAdmission` and fixture controls outside the
+   issuer closure.
+3. Reprove the selected source frame, original binding and load,
+   projection agreement, substitution correspondence and reported
+   replay against that reader. Keep the independent nominal and flow
+   checks. Reconcile source and compiled import inventories, allowlists
+   and both source pins. Repeat the admission differential, retained
+   controls, all five fresh installed outcomes and statement and axiom
+   checks before integration. Refusal by the new reader blocks that
+   input until reconciled.
+4. Route the installed statements, decoder and rendering to human
+   review under [#577](https://github.com/vrai-lang/vrai/issues/577).
+   Graduation remains separate. The literal constructor and guarded
+   write/read producer are specialized. The history invariant, simulation,
+   two-key encoding, box and correspondence still require handwritten
+   arguments for a new workload. There is no general fault-ordering
+   result for non-tail calls.

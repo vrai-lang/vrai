@@ -52,17 +52,18 @@ whole cover for membership. The final proof covers all remaining rows,
 even when the schedule is empty. The issuance theorem, replay checks
 and trusted quotation and rendering boundaries stay the same.
 
-The [keyed read-back experiment](research/f0029-read-back.md) checks
-two retained Rust packets from the same model, with production checking,
-translation, F0020 and the original request. The proposed keyed statement
-requires nominal handler identity before erasure, placement, key
-correspondence and operation discipline. Tail requires both checked
-closure and handler substitution. Zero requires direct chronological
-replay of the named violation. Neither can fall back to plain.
-The plain theorem is preserved. The new statement has a
-[#577](https://github.com/vrai-lang/vrai/issues/577) review inventory.
-Human approval is required before graduation. The installed
-`Run.verified` gate remains unchanged and keyed issuance is disabled.
+The [keyed read-back experiment](research/f0029-read-back.md)
+adds an isolated installation profile behind the existing experimental
+Rust evidence flag. The ordinary installation stays plain. Each fresh
+search supplies one packet. Only `Run.verified` can authorize an answer.
+For keyed inputs it binds declaration sites, nominal handler identity
+before erasure, instance placement, keys, operations and the original
+request. Tail requires checked closure and handler substitution. Zero
+requires direct chronological replay of the named violation. A refusal
+cannot fall back to plain. Integration awaits reconciliation with the
+newer admission checks. Graduation requires human approval of the
+[#577](https://github.com/vrai-lang/vrai/issues/577) statements and
+the installed quotation and rendering boundary.
 
 ## Conditions for graduation
 
