@@ -43,6 +43,21 @@ separated receiver lookup, exposed contextual observations and corrected
 the [folded range count](https://github.com/vrai-lang/vrai/blob/f7fce1bb/formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60-L152).
 The scan had predicted fallback where 1,000 keys exhausted 998 fuel.
 
+## B1 scope and proof obligations
+
+[B1](https://github.com/vrai-lang/vrai/issues/602) extends B0 while keeping
+state Boolean. It adds integer literals, division and comparisons
+in guards and predicates, expressions that can fail, guarded actions and
+nondeterministic alternatives.
+
+Prove translation succeeds and preserves semantics for every program in
+the independently defined B1 fragment. Preserve
+faults, short-circuit evaluation, disabled branches, duplicate successors
+and resource exhaustion. Nested-call ordering remains a separate obligation
+under [#581](https://github.com/vrai-lang/vrai/issues/581).
+[F0029](F0029-evidence-producing-elaboration.md#b1-acceptance) sets the
+implementation and acceptance criteria.
+
 ## The #248 statement
 
 **Domain.** Classify every graph passing the ordinary non-recording check,

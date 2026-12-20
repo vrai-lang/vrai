@@ -17,6 +17,19 @@ the producer and the translation. Existing proofs supply semantic requirements,
 reusable results and regression tests. Retire a recovery proof only after
 all callers and the claim it supports have been accounted for.
 
+## B1 acceptance
+
+B1 is the next architectural milestone. [#602](https://github.com/vrai-lang/vrai/issues/602)
+tracks it under [milestone 2](https://github.com/vrai-lang/vrai/milestone/2).
+Implementation starts only after acceptance of B0's universal theorem,
+installed integration and independent challenge.
+
+Require the [F0028 translation and preservation proofs](F0028-translation-completeness-plan.md#b1-scope-and-proof-obligations).
+Freeze the implementation, then demonstrate installed certification on
+independently authored B1 programs with no program-specific proofs. Measure
+how much B0 machinery is reused unchanged and the marginal proof cost of
+each new construct.
+
 ## Finite Rust evidence
 
 The [#585 foundation](research/f0029-rust-consumer.md) verifies two captured
