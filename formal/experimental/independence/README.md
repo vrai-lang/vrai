@@ -1,6 +1,6 @@
 # Experimental specialization independence (#551, SI-05)
 
-## What Lean proves
+## General pass contracts
 
 [Independence.independent and observations](SpecializationProfile.lean)
 quantify over a request type, an initial checker state, a request map and
@@ -33,15 +33,24 @@ projecting away arbitrary sibling writes preserves the target's reads.
 The write interpreter uses the production suffix recorder. It projects
 declaration, resolution and conversion writes onto the relevant tables.
 
-[Family.stable](SpecializationCases.lean) proves the result for the actual
-translator on replayed writes for Nat/Int, Bool/Int, Seq and Set pairs.
-`Family.production` reduces the real checker obligations for each pair to
-four orders, the two singletons and both permutations. The guards inspect
-allocation, signature, recording and translation in those orders and two
-repeated orders per pair. These executions do **not** discharge the general
-checker contract in Lean. In particular, they do not prove equality of
-entire checker states or syntax trees. Unrestricted generic bodies,
-user-defined layouts and a proof of whole-model elaboration remain open.
+## Production proof for four signatures
+
+[Body.Well.recorded](SpecializationGeneral.lean) derives successful production
+checking and the required records for the Nat/Int, Bool/Int, Seq and Set
+pairs. For both type arguments, the source rules must type the selector
+within the checker depth limit and predict the first writes at its inferred
+sites. [Induction on the selector](SpecializationTree.lean) covers paths,
+Boolean literals, empty statement blocks and conditionals with one or two
+guards per flattened chain. Groups can nest inside blocks.
+
+The [queue proof](SpecializationSource.lean) compares cache hits up to the
+diagnostic typing log, including when a miss follows a hit. `Well.resources`
+proves that each distinct argument queues one body, leaving room for the
+final empty poll. `Well.observations` proves agreement for any two finite
+lists of the pair's requests containing the target. [Body.originals](SpecializationInstances.lean)
+applies this result to the original selector in all four families without
+assuming checker success or a recording trace. Unrestricted generic
+declarations, user-defined layouts and whole-model elaboration remain open.
 
 [Provider.independent](SpecializationProvider.lean) proves separately that
 the F0029 scalar provider returns the same code and execution result,
@@ -78,17 +87,23 @@ control must preserve standalone observations and provider results.
 
 ## Reproduction
 
-On the delivery host, `just experimental-specialization-plan` takes a
-fresh absolute directory under `/private/tmp`, then an optional starting
-seed and additional family count. Save its standard output as a script
-and run it separately with Bash so each guard runs directly. The script
-builds the two single-crate Rust targets with the shared guarded Cargo
-cache, copies the binaries, runs `just fuzz-test`, prepares the matrix,
-and compiles the Lean imports from source into a fresh library. Each
-driver runs in its own directory. `just experimental-specialization-check`
-can repeat the comparison on the output's `matrix` directory.
+For the full delivery-host audit, run
+`just --justfile formal/experimental/independence/SpecializationAudit.just plan /private/tmp/si05-audit`
+from the checkout root. Choose a fresh absolute output path under
+`/private/tmp`. Save standard output as a script outside that directory
+and run it separately with Bash so each guard runs directly.
 
-Gate uses `just experimental-specialization-hosted` in the verdicts job
-with prebuilt pipeline imports and release binaries. Nightly fuzzing adds
-16 generated families. Failure artifacts contain source programs,
-exported input graphs and observations.
+The script runs `just fuzz-test`, builds the two Rust targets one crate
+at a time, compiles Lean imports from source and runs the matrix and three
+controls in separate directories. It then runs the [structural audit](SpecializationStructuralGate.lean)
+before compiling the per-family reduction tables and the [source audit](SpecializationAudit.lean).
+
+For the matrix and original gate alone, `just experimental-specialization-plan`
+takes a fresh output path, then an optional starting seed and additional
+family count. Run its output the same way. `just experimental-specialization-check`
+can repeat the comparison on either plan's `matrix` directory.
+
+CI uses `just experimental-specialization-hosted` in the verdicts job
+for the matrix and original gate with prebuilt pipeline imports and release
+binaries. Nightly fuzzing adds 16 generated families. Failure artifacts
+contain source programs, exported input graphs and observations.
