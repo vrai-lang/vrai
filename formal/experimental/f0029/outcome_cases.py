@@ -230,6 +230,14 @@ def reader_cross_checks(result: dict) -> None:
                                                    limit_ms=5, observed_ms=1)
 
     report_for(json.dumps(result).encode(), 15, LOST.name, "one_proc", FINITE_ONLY)
+    refusal = dict(status="unsupported", reason="unsupported construct", affected=[])
+    rejected(edited(result, relabel(refusal, dict(status="unsupported", diagnostic=refusal["reason"],
+                                                  cap=None))),
+             LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion", "a relabeled cap")
+    load = dict(status="load_failure", failure=dict(kind="init_fault"))
+    rejected(edited(result, relabel(load, dict(status="load_failure", diagnostic=None, cap=None))),
+             LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion",
+             "a cap relabeled as a load failure")
     for edit_report in (stop_values, stage, time):
         bad = json.loads(json.dumps(result))
         edit_report(bad)
@@ -296,6 +304,52 @@ def load_failures(cli: Path, out: Path) -> None:
         require(evidence["receipt"] is None and result["artifact"] is None, f"{kind} carries evidence")
         require(all(row["status"] == "unchecked" for row in evidence["claims"] + evidence["mandatory"]),
                 f"{kind} claims a result")
+        if kind in ("assumption_rejected", "constant_fault"):
+            load_value_checks(result, model)
+        if kind == "assumption_rejected":
+            relabel_checks(result, source.name, model)
+
+
+def rejected(result: dict, entry: str, model: str, exit_code: int, reason: str, what: str) -> None:
+    from driver_report import report_for
+
+    try:
+        report_for(json.dumps(result).encode(), exit_code, entry, model, FINITE_ONLY)
+    except ValueError as error:
+        expect(str(error), reason, what)
+    else:
+        raise RuntimeError(f"the reader accepted {what}")
+
+
+def edited(result: dict, change) -> dict:
+    copy = json.loads(json.dumps(result))
+    change(copy)
+    return copy
+
+
+def load_value_checks(result: dict, model: str) -> None:
+    """Load-failure fields carry the values the Rust decoder accepts, not only the keys."""
+    entry = result["evidence"]["identity"]["model"]["entry"]
+    field = "index" if "index" in result["evidence"]["conclusion"]["failure"] else "key"
+    bad = ("zero", -3, True, None) if field == "index" else (None, "", 3)
+    for value in bad:
+        def change(r: dict, value=value) -> None:
+            r["evidence"]["conclusion"]["failure"][field] = value
+        rejected(edited(result, change), entry, model, 15, "malformed load failure", f"{field}={value!r}")
+
+
+def relabel(status: dict, row: dict):
+    """Rewrite only the conclusion and the attempt row, as a relabeling attack would."""
+    def change(r: dict) -> None:
+        r["evidence"]["conclusion"] = dict(status)
+        r["attempts"][0].update(row)
+    return change
+
+
+def relabel_checks(result: dict, entry: str, model: str) -> None:
+    refusal = dict(status="unsupported", reason="unsupported construct", affected=[])
+    rejected(edited(result, relabel(refusal, dict(status="unsupported", diagnostic=refusal["reason"]))),
+             entry, model, 15, "finite-only rows disagree with the conclusion", "a relabeled load failure")
 
 
 def replayed_faults(cli: Path, out: Path) -> None:
@@ -311,6 +365,13 @@ def replayed_faults(cli: Path, out: Path) -> None:
     expect(conclusion["status"], "violation", "invariant replay")
     safe = run(cli, LOST, "one_proc", 0)
     expect(safe["evidence"]["method"], "finite_closure", "finite-only safety")
+    # A decisive conclusion carries only its own fields.
+    violation = run(cli, LOST, "two_procs", 1)
+    for row, code in ((safe, 0), (violation, 1)):
+        def change(r: dict) -> None:
+            r["evidence"]["conclusion"]["stop"] = dict(kind="open_goal")
+        rejected(edited(row, change), LOST.name, row["evidence"]["identity"]["model"]["binding"]["model"],
+                 code, "unexpected conclusion fields", f"a stop on exit {code}")
 
 
 def refusals_and_configuration(installation: Path, cli: Path, out: Path) -> None:

@@ -6,7 +6,11 @@ use crate::certified_strict::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use spock_report::evidence::{Digest, EvidenceError, ToolIdentity, proof_only::Conclusion};
+use spock_report::evidence::{
+    Digest, EvidenceError, ToolIdentity,
+    outcome::{Exhaustion, Phase, Stop},
+    proof_only::Conclusion,
+};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -53,6 +57,21 @@ pub(super) struct Proposal {
     pub(super) artifact: Value,
     pub(super) cap: Option<Cap>,
     pub(super) peak_bytes: u64,
+}
+
+/// Whether a typed stop and the attempt's cap describe the same stop. Only a states stop
+/// in the search has a cap, and it must carry the cap's stage, limit and admitted count.
+pub(super) fn stop_matches_cap(conclusion: &Conclusion, cap: Option<Cap>) -> bool {
+    let Conclusion::Inconclusive { stop: Some(stop), .. } = conclusion else {
+        return true;
+    };
+    let typed = match stop {
+        Stop::Exhausted(Exhaustion::States { phase: Phase::Search, stage, limit, observed }) => {
+            Some((*stage, *limit, *observed))
+        }
+        _ => None,
+    };
+    typed == cap.map(|cap| (cap.stage.typed(), cap.limit, cap.admitted))
 }
 
 pub(super) fn io_error(e: std::io::Error) -> Failure {
@@ -172,5 +191,58 @@ impl Bundle {
 
     pub(super) fn verify(&self, packet: &[u8], end: Option<Instant>) -> Result<Output, Failure> {
         invoke(&self.directory, "verify", packet, end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spock_report::evidence::{Text, outcome::Stage as Typed};
+
+    fn obligation() -> Text {
+        serde_json::from_value(json!("stopped")).unwrap()
+    }
+
+    fn states(stage: Typed, limit: u64, observed: u64) -> Conclusion {
+        Conclusion::Inconclusive {
+            obligation: obligation(),
+            stop: Some(Stop::Exhausted(Exhaustion::States {
+                phase: Phase::Search,
+                stage,
+                limit,
+                observed,
+            })),
+        }
+    }
+
+    fn cap(stage: Stage, limit: u64) -> Option<Cap> {
+        Some(Cap { stage, limit, admitted: limit })
+    }
+
+    #[test]
+    fn a_states_stop_matches_only_its_own_cap() {
+        assert!(stop_matches_cap(&states(Typed::Successor, 1, 1), cap(Stage::Successor, 1)));
+        assert!(stop_matches_cap(&states(Typed::Initial, 1, 1), cap(Stage::Initial, 1)));
+        // A flipped stage, a different limit, or no cap at all.
+        assert!(!stop_matches_cap(&states(Typed::Initial, 1, 1), cap(Stage::Successor, 1)));
+        assert!(!stop_matches_cap(&states(Typed::Successor, 2, 2), cap(Stage::Successor, 1)));
+        assert!(!stop_matches_cap(&states(Typed::Successor, 1, 1), None));
+    }
+
+    #[test]
+    fn only_a_states_stop_has_a_cap() {
+        let time = Conclusion::Inconclusive {
+            obligation: obligation(),
+            stop: Some(Stop::Exhausted(Exhaustion::Time {
+                phase: Phase::Search,
+                limit_ms: 5,
+                observed_ms: 6,
+            })),
+        };
+        assert!(stop_matches_cap(&time, None));
+        assert!(!stop_matches_cap(&time, cap(Stage::Successor, 1)));
+        // Untyped experimental stops are compared elsewhere.
+        let untyped = Conclusion::Inconclusive { obligation: obligation(), stop: None };
+        assert!(stop_matches_cap(&untyped, cap(Stage::Successor, 1)));
     }
 }

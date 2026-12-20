@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use spock_report::evidence::{
     CertificationSetup, ClaimKind, EXIT_EVIDENCE, EvidenceError, ExecutionProfile, Mandatory, Name,
     RequestInventory, RunIdentity, ToolIdentity,
-    outcome::{EffectiveLimits, Exhaustion, Mode, Phase, Stop},
+    outcome::{EffectiveLimits, Mode},
     proof_only::{
         Candidate, Conclusion, Domain, Policy, Process, Report, Schema, Scope, assess_in,
     },
@@ -389,21 +389,8 @@ fn execute(
                 return malformed("inconsistent finite state cap");
             }
         }
-        // The typed stop and the attempt's cap must describe the same stop.
-        if let Conclusion::Inconclusive { stop: Some(stop), .. } = &proposal.conclusion {
-            let typed = match stop {
-                Stop::Exhausted(Exhaustion::States {
-                    phase: Phase::Search,
-                    stage,
-                    limit,
-                    observed,
-                }) => Some((*stage, *limit, *observed)),
-                _ => None,
-            };
-            let attempt = proposal.cap.map(|cap| (cap.stage.typed(), cap.limit, cap.admitted));
-            if typed != attempt {
-                return malformed("typed stop and finite state cap disagree");
-            }
+        if !bundle::stop_matches_cap(&proposal.conclusion, proposal.cap) {
+            return malformed("typed stop and finite state cap disagree");
         }
         let mut peak = proposal.peak_bytes;
         let mut verification = None;

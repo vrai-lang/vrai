@@ -100,10 +100,39 @@ def validate_attempts(result: dict) -> None:
                 "verification exceeds attempt peak")
 
 
+DECISIVE = {"safe": {"status", "covered", "mandatory", "obligations"},
+            "violation": {"status", "key", "origin", "trace", "slot"},
+            "required_violation": {"status", "origin", "trace", "failure"}}
 LOAD_FAILURES = {"constant_fault": {"key"}, "assumption_fault": {"index"},
                  "assumption_rejected": {"index"}, "init_fault": set(), "no_initial_state": set()}
 EXHAUSTION = {"states": {"phase", "stage", "limit", "observed"},
               "time": {"phase", "limit_ms", "observed_ms"}}
+
+
+def load_failure_values(failure: dict) -> bool:
+    index, key = failure.get("index", 0), failure.get("key", "key")
+    return type(index) is int and index >= 0 and type(key) is str and key != ""
+
+
+def rows_v3(conclusion: dict, report: dict) -> None:
+    """Contract 3.3: every claim and mandatory row carries the conclusion's own status."""
+    status = conclusion["status"]
+    rows = report["claims"] + report["mandatory"]
+    subjects = {row["subject"] for row in report["mandatory"]}
+    # Only a refusal before search can carry the constraints row.
+    require(status == "unsupported" or "constraints" not in subjects, "constraints row without refusal")
+    if status == "unsupported":
+        if conclusion["affected"]:
+            return
+        expected = ("unsupported", "refused")
+    elif status == "load_failure":
+        expected = ("unchecked", "prerequisite_unavailable")
+    else:
+        expected = ("unknown", "budget")
+    require(all((row["status"], row["why"]["reason"]) == expected for row in rows)
+            and (status != "inconclusive"
+                 or all(row["why"]["resource"] == conclusion["stop"]["resource"] for row in rows)),
+            "finite-only rows disagree with the conclusion")
 
 
 def incomplete_v3(conclusion: dict, result: dict) -> None:
@@ -121,7 +150,7 @@ def incomplete_v3(conclusion: dict, result: dict) -> None:
         failure = conclusion["failure"]
         require(set(conclusion) == {"status", "failure"}
                 and set(failure) - {"kind"} == LOAD_FAILURES.get(failure["kind"])
-                and cap is None, "malformed load failure")
+                and load_failure_values(failure) and cap is None, "malformed load failure")
     else:
         stop = conclusion["stop"]
         require(status == "inconclusive" and set(conclusion) == {"status", "obligation", "stop"}
@@ -139,6 +168,7 @@ def incomplete_v3(conclusion: dict, result: dict) -> None:
             require(stop["limit_ms"] == limits["wall_ms"] and type(stop["observed_ms"]) is int
                     and stop["observed_ms"] >= stop["limit_ms"] and cap is None,
                     "finite-only stop disagrees with its limits or cap")
+    rows_v3(conclusion, result["evidence"])
 
 
 def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested: str) -> dict:
@@ -182,6 +212,9 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
                 "incomplete report carries certification evidence")
         return result
 
+    # Decisive conclusions carry exactly their variant's fields, in every version.
+    optional = {"size"} if status in ("violation", "required_violation") else set()
+    require(set(conclusion) - optional == DECISIVE.get(status), "unexpected conclusion fields")
     if exit_code == 0:
         require(status == "safe" and report["method"] == {
             "finite": "finite_closure", "finite_only": "finite_closure", "inductive": "induction",
