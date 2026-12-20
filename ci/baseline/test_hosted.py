@@ -81,3 +81,51 @@ class Custody(unittest.TestCase):
             lean.write_bytes(b"changed")
             with self.assertRaisesRegex(InventoryError, "checker file set or digest"):
                 verify(copy, revision, lean)
+
+
+def example():
+    from inventory import Identity
+    from test_strict import ENTRY, MODEL, REQ, fixture, PINS
+
+    setup = fixture("safe")[0]["evidence"]["identity"]["certification"]
+    return (Identity(ENTRY, MODEL, (), (), REQ, (), "b" * 64),
+            {"pins": PINS, "build_txt_sha256": setup["toolchain"]})
+
+
+def attempt(identity, path, fixture_name="safe"):
+    from test_strict import fixture
+    from hosted_shard import LIMITS, commands
+    from inventory import canonical, sha256
+
+    envelope, code = fixture(fixture_name)
+    data = canonical(envelope if path == "strict" else envelope["engine"]["report"])
+    return {"command": commands(identity)[path], "limit_s": LIMITS[path], "exit": code,
+            "timed_out": False, "wall_s": 3, "peak_bytes": 123, "stdout": data.decode(),
+            "stdout_sha256": sha256(data), "stderr": "", "stderr_sha256": sha256(b"")}
+
+
+class Evidence(unittest.TestCase):
+    def test_safe_fixture_replays_against_both_installed_paths(self):
+        from hosted_shard import replay
+        from rows import Verdict
+
+        identity, build = example()
+        for path in ["strict", "rust"]:
+            a = attempt(identity, path)
+            self.assertEqual(replay(identity, path, a, build).verdict, Verdict.SAFE)
+            for change in [dict(peak_bytes=-1), dict(wall_s=float("nan")), dict(exit=None),
+                           dict(command=[]), dict(stderr="other"), dict(stdout="other")]:
+                with self.assertRaises(InventoryError):
+                    replay(identity, path, dict(a, **change), build)
+        with self.assertRaisesRegex(InventoryError, "toolchain"):
+            replay(identity, "strict", attempt(identity, "strict"), dict(build, build_txt_sha256="x"))
+
+    def test_sanitized_streams_or_no_publication(self):
+        from hosted_shard import sanitize
+        from pathlib import Path
+
+        work = Path("/home/runner/work/_temp/strict")
+        self.assertEqual(sanitize(f"{work}/x /tmp/abc/a.lean", work), "$WORK/x $TMP/a.lean")
+        for unsafe in ["/Users/person/x", "/home/runner/other", "password=fixture", "Bearer fixture"]:
+            with self.assertRaisesRegex(InventoryError, "unsafe evidence"):
+                sanitize(unsafe, work)
