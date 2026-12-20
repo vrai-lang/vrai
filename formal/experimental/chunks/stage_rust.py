@@ -38,6 +38,14 @@ def stage(observed: Path, out: Path) -> None:
     (out / "CaptureIRQuote.lean").write_text(
         "import SpockIR.ValueJson\nimport Lean.Elab.Deriving.ToExpr\nnamespace EffectsQuote\n" +
         block + "end EffectsQuote\n")
+    # Structural equality, including the nominal ids ignored by Val.cmp.
+    # Compile the definitions and proofs without the refinement checker.
+    equality = (FORMAL / "Cert/Cert/Spock.lean").read_bytes()
+    if hashlib.sha256(equality).hexdigest() != "bbdd2e6aaf3dac44b1e9e34e4ca73ec07b865bf7bef324cc658a469edd43fd3a":
+        raise ValueError("review changed IR equality before reusing it")
+    body = equality.decode()
+    block = body[body.index("namespace SpockIR\n"):body.index("\nnamespace SpockCert\n")]
+    (out / "CaptureIREq.lean").write_text("import SpockIR.Value\n" + block)
     for path in (HERE / "rust").glob("*.lean"):
         if path.name != "RustRowProbe.lean":
             with (out / path.name).open("xb") as dest:
