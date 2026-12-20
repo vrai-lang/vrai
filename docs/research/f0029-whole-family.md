@@ -40,6 +40,15 @@ is established. Specialization independence under #551 remains separate.
 
 ## Trial boundary
 
+At checkpoint 4 freeze the [independent author sheet](f0029-whole-family-author.md)
+at `6f9660564`, SHA-256
+`df6aa31b329e4a994baeb0b9b3e1f65a00cc3f80701a35f1c164eac6ba5d262e`.
+Only that sheet goes to the author. The coordinator keeps the selection,
+carrier, original files and scoring notes private through the implementation
+freeze and independent review. Seal both file digests before reveal.
+The supplied instructions define the test population. A failure within
+that fragment counts even if the solver cannot discharge a valid obligation.
+
 The safe file requests a family. The mutant requests its concrete anchor,
 so the same automatic selector can search for and verify a reachable
 violation. There is one installed invocation per sealed file. A failed
