@@ -1,0 +1,134 @@
+"""Controls for the B0 dependency audit: each fixture under Fixtures/ is built
+against a build that has the legacy modules, audited, and its verdict
+checked. Run with `dep_audit.py controls RUNNER LEGACY_PATH OUT`."""
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+import dep_audit as da
+
+FIX = da.HERE / "Fixtures"
+FORBID = ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"]
+LEGACY_IMPORTS = ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Verify"]
+
+
+@dataclass
+class Control:
+    name: str
+    module: str
+    root: str
+    # Each must appear in some failure line; none means the run must pass.
+    expect: list[str]
+
+
+CONTROLS = [
+    Control("direct use in the statement", "B0Fix.Direct", "B0Fix.Direct.direct",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (kernel)"]),
+    Control("legacy use only in a proof", "B0Fix.ProofOnly", "B0Fix.ProofOnly.proofOnly",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (kernel): "
+             "B0Fix.ProofOnly.proofOnly -> Pipeline.Surface.Tr.accept"]),
+    Control("re-export", "B0Fix.ReExport", "B0Fix.ReExportUse.reExport",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (kernel)"]),
+    Control("abbrev wrapper", "B0Fix.Abbrev", "B0Fix.Abbrev.wrapped",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (kernel): "
+             "B0Fix.Abbrev.wrapped -> B0Fix.Abbrev.translate -> Pipeline.Surface.Tr.accept"]),
+    Control("instance field", "B0Fix.Instance", "B0Fix.Instance.viaInstance",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (kernel)"]),
+    Control("implemented_by a legacy-using function", "B0Fix.Compiled", "B0Fix.Compiled.checked",
+            ["forbidden Pipeline.Surface.Tr.accept from Pipeline.Surface.Tr.Accept (compiled): "
+             "B0Fix.Compiled.checked -> B0Fix.Compiled.check -> B0Fix.Compiled.viaLegacy -> "
+             "Pipeline.Surface.Tr.accept"]),
+    Control("unused legacy import", "B0Fix.ImportOnly", "B0Fix.ImportOnly.importOnly",
+            ["forbidden import Pipeline.Surface.Verify of B0Fix.ImportOnly.importOnly (import-only)"]),
+    Control("copied and renamed legacy definition", "B0Fix.Copy", "B0Fix.Copy.copied",
+            ["copy B0Fix.Copy.Tm.and of legacy Pipeline.Surface.Tr.Tm.and",
+             "copy B0Fix.Copy.Tm of legacy Pipeline.Surface.Tr.Tm"]),
+]
+
+# Variants of B0Fix.Contract, each audited against the base variant's
+# reviewed inventory. Each keeps a receipt that says `ok`.
+VARIANTS = {
+    "or_true": ["~ root\tB0Fix.Contract.contract"],
+    "false_premise": ["~ root\tB0Fix.Contract.contract"],
+    "def_weakened": ["~ root\tB0Fix.Contract.contract", "~ const\tB0Fix.Contract.Good"],
+    "axiom": ["axiom B0Fix.Contract.contract is not allowed"],
+    "sorry": ["axiom sorryAx is not allowed"],
+    "copied": ["+ const\tB0Fix.Contract.Tm.and\tB0Fix.Contract", "copy B0Fix.Contract.Tm.and of legacy"],
+}
+
+
+def build(runner: Path, legacy_path: str, src: Path, dest: Path, strict: bool = True) -> list[str]:
+    """Copy src (a directory with B0Fix/*.lean) to dest and compile every module."""
+    shutil.copytree(src, dest)
+    modules = []
+    for f in sorted((dest / "B0Fix").glob("*.lean")):
+        rel = f.relative_to(dest)
+        da.run_lean(runner, f"{dest}:{legacy_path}", dest, str(rel), str(rel.with_suffix(".olean")),
+                    strict=strict)
+        modules.append(".".join(rel.with_suffix("").parts))
+    return modules
+
+
+def config(module: str, root: str, inventory: Path | None, legacy: bool = True) -> da.Config:
+    return da.Config(imports=[module, *(LEGACY_IMPORTS if legacy else [])], roots=[root],
+                     forbid=FORBID, legacy=FORBID if legacy else [],
+                     axioms=list(da.DEFAULT_AXIOMS), inventory=inventory)
+
+
+def verdict(name: str, result: da.Result, expect: list[str]) -> bool:
+    lines = result.failures + result.changes
+    missing = [e for e in expect if not any(e in line for line in lines)]
+    ok = (result.ok if not expect else not result.ok) and not missing
+    print(f"{'ok  ' if ok else 'BAD '} {name}: {len(result.failures)} failures, "
+          f"{len(result.changes)} changes" + (f"; missing {missing}" if missing else ""), flush=True)
+    if not ok:
+        for line in lines[:40]:
+            print(f"      {line}")
+    return ok
+
+
+def run(runner: Path, legacy_path: str, out: Path) -> int:
+    da.require(not out.exists(), f"{out} exists")
+    out.mkdir(parents=True)
+    build(runner, legacy_path, FIX, out / "fixtures")
+    lp = f"{out / 'fixtures'}:{legacy_path}"
+    good = True
+    # The clean contract passes against its own inventory, written by a first run.
+    inv = out / "clean.inventory"
+    first = da.audit(runner, lp, config("B0Fix.Clean", "B0Fix.Clean.clean", inv), out / "clean0", True)
+    good &= verdict("clean: inventory written", first, [])
+    good &= verdict("clean: matches its inventory",
+                    da.audit(runner, lp, config("B0Fix.Clean", "B0Fix.Clean.clean", inv), out / "clean1",
+                             False), [])
+    for i, c in enumerate(CONTROLS):
+        r = da.audit(runner, lp, config(c.module, c.root, None), out / f"control{i}", False)
+        good &= verdict(c.name, r, c.expect)
+    # Weakenings beside a successful receipt.
+    base = out / "contract_base"
+    build(runner, legacy_path, FIX / "contract/base", base)
+    inv = out / "contract.inventory"
+    first = da.audit(runner, f"{base}:{legacy_path}",
+                     config("B0Fix.Contract", "B0Fix.Contract.contract", inv), out / "contract0", True)
+    good &= verdict("contract base: inventory written", first, [])
+    good &= verdict("contract base: matches its inventory",
+                    da.audit(runner, f"{base}:{legacy_path}",
+                             config("B0Fix.Contract", "B0Fix.Contract.contract", inv),
+                             out / "contract1", False), [])
+    for name, expect in VARIANTS.items():
+        d = out / f"contract_{name}"
+        build(runner, legacy_path, FIX / f"contract/{name}", d, strict=name != "sorry")
+        r = da.audit(runner, f"{d}:{legacy_path}",
+                     config("B0Fix.Contract", "B0Fix.Contract.contract", inv), out / f"variant_{name}",
+                     False)
+        good &= verdict(f"contract {name}", r, expect)
+    # Without legacy fingerprints the copy is still refused, by the inventory diff alone.
+    d = out / "contract_copied"
+    r = da.audit(runner, f"{d}:{legacy_path}",
+                 config("B0Fix.Contract", "B0Fix.Contract.contract", inv, legacy=False),
+                 out / "variant_copied_nolegacy", False)
+    good &= verdict("contract copied, no legacy fingerprints", r,
+                    ["+ const\tB0Fix.Contract.Tm.and\tB0Fix.Contract"])
+    print("CONTROLS PASS" if good else "CONTROLS FAIL")
+    return 0 if good else 1

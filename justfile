@@ -991,3 +991,19 @@ experimental-refines-keying mode spock:
 # The four inline temporal requests on installed strict and proof-only builds.
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
+
+# B0 dependency audit (#605): the inventory and verdict logic.
+experimental-b0-dep-test:
+    cd formal/experimental/b0dep && python3 -B -m unittest dep_audit_test -v
+
+# B0 dependency audit (#605): build the fixtures against a build that has the legacy modules and check every verdict.
+experimental-b0-dep-controls runner legacy out:
+    cd formal/experimental/b0dep && python3 -B dep_audit.py controls {{quote(runner)}} {{quote(legacy)}} {{quote(out)}}
+
+# B0 dependency audit (#605): audit a config's roots on a build; compare with its reviewed inventory.
+experimental-b0-dep-audit runner leanpath config out:
+    cd formal/experimental/b0dep && python3 -B dep_audit.py audit {{quote(runner)}} {{quote(leanpath)}} {{quote(config)}} {{quote(out)}}
+
+# B0 dependency audit (#605): rewrite the config's reviewed inventory from this build. Review every change.
+experimental-b0-dep-inventory runner leanpath config out:
+    cd formal/experimental/b0dep && python3 -B dep_audit.py audit {{quote(runner)}} {{quote(leanpath)}} {{quote(config)}} {{quote(out)}} --inventory
