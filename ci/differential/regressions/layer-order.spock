@@ -1,0 +1,31 @@
+// Hand-minimized from directed seed 312. From the initial state, split reaches phase 1 and
+// phase 3. Phase 1 steps to phase 2, which breaks phase_ok (a three-state trace); phase 3
+// faults on its step (Nat 0 - 1, a two-state trace). Rust expands phase 1 first and reports
+// the violation it discovers. F0029 reports the fault, the failure with the shorter trace.
+// With the arms swapped Rust meets the fault first and both agree (layer-order-swapped).
+// expect rust~f0029 disagree:failure
+// expect rust~production agree
+struct S { credit: Nat, phase: 0..=3 }
+impl S {
+    action init() -> S { S { credit: 5, phase: 0 } }
+    action split(self) -> S {
+        require self.phase == 0;
+        any { S { credit: 5, phase: 1 }, S { credit: 0, phase: 3 } }
+    }
+    action bad(self) -> S {
+        require self.phase == 1;
+        S { ..self, phase: 2 }
+    }
+    action spend(self) -> S {
+        require self.phase == 3;
+        S { ..self, credit: self.credit - 1 }
+    }
+    action next(self) -> S { any { self.split(), self.bad(), self.spend() } }
+    fn phase_ok(self) -> Bool { self.phase != 2 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::phase_ok];
+    deadlock = false;
+}

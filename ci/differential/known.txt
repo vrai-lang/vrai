@@ -2,3 +2,6 @@
 # longer occurs fails the run, so the list cannot go stale.
 gen.00122.m rust~f0029 disagree:failure first-failure order across initial states; regressions/first-failure-order.spock
 gen.00122.m2 rust~f0029 disagree:failure same program at three atoms; regressions/first-failure-order.spock
+gen.00297.m rust~f0029 disagree:failure violation and step fault at one state; regressions/fault-before-invariant.spock
+gen.00312.m rust~f0029 disagree:failure violation found first by Rust, shorter step-fault trace by F0029; regressions/layer-order.spock
+gen.00312.m2 rust~f0029 disagree:failure same program at three atoms; regressions/layer-order.spock

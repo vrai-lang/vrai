@@ -348,7 +348,7 @@ def canonical_f0029(value) -> list:
         # Rust prints each entry as a two-element list.
         return [("coll", len(entries))] + [leaf for k, v in entries for leaf in
                                            [("coll", 2)] + canonical_f0029(k) + canonical_f0029(v)]
-    if tag == "set":
+    if tag in ("set", "seq"):
         items = body["items"]
         return [("coll", len(items))] + [leaf for v in items for leaf in canonical_f0029(v)]
     raise Opaque(tag)

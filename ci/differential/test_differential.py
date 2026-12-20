@@ -79,7 +79,7 @@ class Cells(unittest.TestCase):
         rust = {"mode": "Done", "seen": ["p2"], "log": [], "first": "Fresh", "mid": "Used"}
         f = {"pair": {"left": {"inr": {"v": {"inr": {"v": unit}}}},
                       "right": {"pair": {"left": {"set": {"items": [{"atom": {"id": 1}}]}},
-                                         "right": {"pair": {"left": {"set": {"items": []}},
+                                         "right": {"pair": {"left": {"seq": {"items": []}},
                                                             "right": {"pair": {"left": {"inl": {"v": unit}},
                                                                                "right": {"inr": {"v": {"inl": {"v": unit}}}}}}}}}}}}
         self.assertEqual(backends.canonical_rust(rust, ATOMS), backends.canonical_f0029(f))
