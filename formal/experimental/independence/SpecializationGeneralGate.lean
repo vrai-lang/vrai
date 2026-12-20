@@ -13,6 +13,7 @@ import SpecializationGeneralAgreement
 import SpecializationGeneralDerive
 import SpecializationGeneralValidate
 import SpecializationGeneralCapacity
+import SpecializationGeneralFresh
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -76,7 +77,9 @@ run_cmd do
                ``Infer.certify,
                ``Accepted.room,
                ``Accepted.records,
-               ``Accepted.observations] do
+               ``Accepted.observations,
+               ``Fresh.accepted,
+               ``Fresh.counts] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -138,5 +141,7 @@ run_cmd do
 #print axioms Accepted.room
 #print axioms Accepted.records
 #print axioms Accepted.observations
+#print axioms Fresh.accepted
+#print axioms Fresh.counts
 
 end Independence.General
