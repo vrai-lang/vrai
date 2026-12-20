@@ -1,4 +1,4 @@
-import Lean
+import PortableDigest
 
 /- The verifier imports no proposition or proof from the target. As in
 SpecFreeze, inspect it in a second environment, with separate traversals
@@ -42,29 +42,45 @@ private def commonModules : List Name := [
   `Pipeline.Surface.Tr.Model, `Pipeline.Surface.Tr.Pattern, `Pipeline.Surface.Tr.Props,
   `Pipeline.Surface.Tr.Reading, `Pipeline.Surface.Tr.Refine, `Pipeline.Surface.Tr.Sym]
 
+-- Frozen separately from the target environment. Preserve numeric components
+-- and namespace boundaries. Names alone cannot freeze definition bodies:
+-- PortableBase, ReviewedInput and the graph check pin those inputs separately.
+private def componentName (n : Name) : Json :=
+  toJson (n.components.map fun
+    | .num _ k => toJson k
+    | .str _ s => toJson s
+    | .anonymous => Json.null)
+
+def checkDependencies (trusted : Kernel.Environment) (env : Environment)
+    (reached : NameSet) (family : Bool) : IO Unit := do
+  let modules := commonModules ++ if family then [`ParametricInput, `DriverInput, `Frame] else []
+  let mut owners : NameSet := {}
+  let mut records := #[]
+  for n in reached.toList.toArray.qsort Name.lt do
+    if (trusted.find? n).isSome then continue
+    let some idx := env.getModuleIdxFor? n | throw (IO.userError s!"missing owner {n}")
+    let owner := env.header.moduleNames[idx.toNat]!
+    unless modules.contains owner do
+      throw (IO.userError s!"forbidden statement dependency {n} from {owner}")
+    owners := owners.insert owner
+    records := records.push (Json.arr #[componentName owner, componentName n])
+  for m in modules do
+    unless owners.contains m do throw (IO.userError s!"missing statement module {m}")
+  let pin := if family then "09ce97b2a55d11dc2f82ec872b27028088eff8b084cdc67e65866a2a79984429"
+             else "09da251ff9fab00ec952e464ca8e541836cfdeb152a558cb888b66cab1eee2c8"
+  unless sha256 (Json.arr records).compress.toUTF8 == pin do
+    throw (IO.userError "unreviewed statement declarations")
+
 def statement (trusted : Kernel.Environment) (env : Environment)
     (root expected : Name) (family : Bool) : IO Unit := do
   let some (.thmInfo thm) := env.find? root | throw (IO.userError s!"expected theorem {root}")
   let some (.defnInfo spec) := env.find? expected | throw (IO.userError s!"missing spec {expected}")
-  let modules := commonModules ++ if family then [`ParametricInput, `DriverInput, `Frame] else []
-  let entries := [`Pipeline.Surface.ElabSafe, `Pipeline.Surface.Tr.Frontend.tr,
-    `F0029.Induction.Run.raw] ++ if family then [`F0029.Induction.Run.graphAt] else []
-  let permitted ← closure env entries false
   let reached ← closure env thm.type.getUsedConstants.toList false
-  let mut owners : NameSet := {}
-  for n in reached do
-    if (trusted.find? n).isSome then continue
-    let some idx := env.getModuleIdxFor? n | throw (IO.userError s!"missing owner {n}")
-    let owner := env.header.moduleNames[idx.toNat]!
-    unless modules.contains owner && permitted.contains n do
-      throw (IO.userError s!"forbidden statement dependency {n} from {owner}")
-    owners := owners.insert owner
-  for m in modules do
-    unless owners.contains m do throw (IO.userError s!"missing statement module {m}")
+  checkDependencies trusted env reached family
   unless thm.levelParams.isEmpty && spec.levelParams.isEmpty &&
       (⟨thm.type⟩ : ExprStructEq) == ⟨spec.value⟩ do
     throw (IO.userError s!"wrong kernel statement {root}")
-  IO.println s!"checked {root} across {modules.length} project modules"
+  IO.println s!"checked {root} against pinned statement dependencies"
 
 -- Only declarations already present, unchanged, in the independent Lean
 -- environment can be reused. Replay includes auxiliary proofs and the

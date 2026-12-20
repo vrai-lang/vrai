@@ -17,6 +17,7 @@ structure Policy where
   generated : List String
   deadlock : Bool
   familyRoot : String
+  additionalRoots : List Name
   sourceHash : String
   exportHash : String
   templatesHash : String

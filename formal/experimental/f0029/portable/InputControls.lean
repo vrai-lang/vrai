@@ -1,4 +1,4 @@
-import PublishInput
+import ReviewedInput
 
 -- Test only. The gate gives these controls their own private input directory.
 namespace Portable.Controls
@@ -10,7 +10,7 @@ def reject (label path changed expected : String) : IO Unit := do
   try
     IO.FS.writeFile path changed
     try
-      prepare publish
+      prepare policy
     catch e =>
       unless e.toString == expected do throw e
       IO.println s!"rejected {label}"
@@ -29,8 +29,8 @@ def encode (claim surface : Json) : String :=
   let claim ← IO.ofExcept (parsed.getObjVal? "claim")
   let surface ← IO.ofExcept (parsed.getObjVal? "surface")
   unless encode claim surface == report do throw (IO.userError "bad control encoder")
-  reject "imports-only proof" "FamilyPublishSafe.lean" "import Lean\n" "stale proof templates"
-  reject "imports-only endpoint" "ProductionEndpoints.lean" "import Lean\n" "stale endpoint checker"
+  reject "imports-only proof" "FamilyElabSafe.lean" "import Lean\n" "stale proof templates"
+  reject "imports-only endpoint" (policy.checker ++ ".lean") "import Lean\n" "stale endpoint checker"
   reject "source newline" "source.spock" ((← IO.FS.readFile "source.spock") ++ "\n") "unreviewed source"
   reject "trailing report byte" "report.json" (report ++ "\n") "wrong portable claim or seal"
   reject "duplicate key" "report.json" (report.replace "{\"claim\":{" "{\"claim\":null,\"claim\":{")
@@ -40,13 +40,15 @@ def encode (claim surface : Json) : String :=
   reject "wrong graph" "report.json" (encode claim .null) "unreviewed Surface graph"
   let subject ← IO.ofExcept (claim.getObjVal? "subject")
   let weakened := "True"
-  let forged := Json.mkObj [("name", .str "F0029.Induction.Run.checkedPublish"),
+  let forged := Json.mkObj [("name", .str ("F0029.Induction.Run." ++ policy.familyRoot)),
     ("type", .str weakened), ("sha256", .str (sha256 weakened.toUTF8))]
   let statements ← IO.ofExcept ((← IO.ofExcept (claim.getObjVal? "statements")).getArr?)
   let stale := Json.str (sha256 ByteArray.empty)
   let mutations : List (String × Json) := [
     ("verdict", .str "violation"), ("requests", .arr #[]), ("cached", .bool true),
-    ("mandatory", toJson ["initialization", "type_checks"]), ("generated", toJson ["fake"]),
+    ("mandatory", toJson (["initialization", "type_checks"] ++
+      if policy.deadlock then [] else ["deadlock"])),
+    ("generated", toJson (if policy.generated.isEmpty then ["fake"] else [])),
     ("statements", .arr #[statements[0]!, forged]), ("axioms", toJson ["sorryAx"]),
     ("trust", .arr #[]), ("limits", .null), ("selected", .str "finite"),
     ("reductions", toJson ["symmetry"]), ("claim", .str "instance"),
@@ -58,11 +60,11 @@ def encode (claim surface : Json) : String :=
     let resealed := encode changed (if field == "export" then .null else surface)
     reject ("resealed " ++ field) "report.json" resealed "wrong portable claim or seal"
   let settings : List (String × Json) := [("selection", .str "other"), ("carrier", .str "Other"),
-    ("anchor", .num 3), ("deadlock", .bool false), ("stem", .str "other"),
-    ("invariants", .arr #[]), ("generated", .num 1)]
+    ("anchor", toJson (policy.anchor + 1)), ("deadlock", .bool (!policy.deadlock)), ("stem", .str "other"),
+    ("invariants", .arr #[]), ("generated", toJson (if policy.generated.isEmpty then 1 else 0))]
   for (key, value) in settings do
     let changed := claim.setObjVal! "subject" (subject.setObjVal! key value)
     reject ("resealed subject " ++ key) "report.json" (encode changed surface) "wrong portable claim or seal"
-  prepare publish
+  prepare policy
 
 end Portable.Controls

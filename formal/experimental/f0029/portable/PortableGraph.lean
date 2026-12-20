@@ -1,4 +1,7 @@
-import PortableInput
+import ReviewedInput
+import PortableBase
+import Pipeline.Surface.Verify
+import Pipeline.Surface.Tr.Reading
 import DriverUniversal
 
 namespace Portable
@@ -21,3 +24,23 @@ def checkGraph (p : Policy) (env : Environment) (decl : Name) : IO Unit := do
     throw (IO.userError "reconstructed family subject disagrees with verifier")
 
 end Portable
+
+namespace F0029.Induction.Run
+open Pipeline.Surface Portable
+
+set_option Elab.async false
+
+def expectedExport : Prop := ElabSafe (Tr.Frontend.tr raw.1) raw.2
+
+theorem portableAnchor :
+    graphAt policy.anchor = raw.1 ∧ raw.2 = policy.model ∧ requestedFamily = policy.carrier := by
+  have anchor : header.labels.length = policy.anchor := by kernel_rfl
+  have same := original
+  rw [anchor, inputExact] at same
+  exact ⟨same, by kernel_rfl, by kernel_rfl⟩
+
+run_cmd do
+  checkGraph policy (← Lean.getEnv) ``raw
+  audit ``portableAnchor
+
+end F0029.Induction.Run

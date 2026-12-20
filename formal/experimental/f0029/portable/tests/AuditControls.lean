@@ -24,8 +24,13 @@ private def reject (label reason : String) (action : IO Unit) : IO Unit := do
     (literal `AuditFixtures.conditional)
   reject "additional premise" "wrong kernel statement" (literal `AuditFixtures.extra)
   reject "restricted family" "wrong kernel statement"
-    (statement trusted env `AuditFixtures.restricted `F0029.Induction.Run.expectedPublish true)
+    (statement trusted env `AuditFixtures.restricted `F0029.Induction.Run.expectedFamily true)
   -- The statement is identical. Only a transitive proof check can reject this.
   literal `AuditFixtures.hidden
+  -- Simulate a new edge inside an already permitted module (InductionSelect).
+  let some c := env.find? `AuditFixtures.hidden | throwError "missing control"
+  let reached ← closure env c.type.getUsedConstants.toList false
+  reject "extra declaration in allowed module" "unreviewed statement declarations"
+    (checkDependencies trusted env (reached.insert `F0029.Induction.Run.selected) false)
   reject "transitive axiom" "unapproved axiom AuditFixtures.planted"
     (replay trusted env [`AuditFixtures.hidden])

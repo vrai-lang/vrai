@@ -2,9 +2,9 @@ import PortableDigest
 
 namespace Portable
 
--- Ordered SHA-256 manifest of the 272 shared source modules in the
--- publish verifier. This inventory comes from the trusted distribution.
-def basePin := "e1922429dd2068c8af347b29425309b353f063fef49245cc035cf4b4526c44ca"
+-- Ordered SHA-256 manifest of the 278 shared source modules in the
+-- family verifier. This inventory comes from the trusted distribution.
+def basePin := "7a7aa88a2f9b027d8431ce3e5f71d680e6f802bec094e4dad16c200534d4c2ff"
 
 def checkBase : IO Unit := do
   let inventory ← IO.FS.readFile "base"

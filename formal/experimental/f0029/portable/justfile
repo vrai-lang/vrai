@@ -1,12 +1,21 @@
 # Author-side packaging only. The verifier receives sources, never Python or oleans.
-package out:
-    python3 -B package.py {{quote(out)}}
+package out family="publish":
+    python3 -B package.py {{quote(out)}} {{quote(family)}}
 
 # Distributor-side example. The detached reader needs only these three inputs.
-demo dir:
-    mkdir -m 700 {{quote(dir)}}
-    python3 -B package.py {{quote(dir + "/verifier")}}
-    cp ../fixtures/publish.spock examples/publish.json {{quote(dir)}}
+demo dir family="publish":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(dir)}}
+    family={{quote(family)}}
+    case "$family" in
+        publish|bounded_publish) source="../fixtures/$family.spock" ;;
+        tcommit) source="../../../../spock/specs/tcommit.spock" ;;
+        *) exit 1 ;;
+    esac
+    mkdir -m 700 "$out"
+    python3 -B package.py "$out/verifier" "$family"
+    cp "$source" "examples/$family.json" "$out/"
 
 # Project an accepted M8 saved report and packet. This step runs on the producer.
 issue saved report:
@@ -64,7 +73,7 @@ preflight runner bundle source report work:
         [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
         cp "$bundle/$name.lean" "$name.lean"
     done < proof
-    for name in PortableDigest PortableInput PublishInput; do
+    for name in PortableDigest PortableInput ReviewedInput; do
         cp "$bundle/$name.lean" "$name.lean"
         python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     done
@@ -79,10 +88,12 @@ input-test runner bundle source report work: (preflight runner bundle source rep
     work={{quote(work)}}
     bundle={{quote(bundle)}}
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
-    cp PublishControls.lean "$work/"
+    cp InputControls.lean tests/CohortControls.lean examples/*.json "$work/"
+    cp ../fixtures/{publish,bounded_publish}.spock ../../../../spock/specs/tcommit.spock "$work/"
     origin="$PWD"
     cd "$work"
-    python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PublishControls.olean PublishControls.lean
+    python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o InputControls.olean InputControls.lean
+    python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o CohortControls.olean CohortControls.lean
     cp "$bundle/PortableBase.lean" "$bundle/Frame.lean" .
     printf '%s\n' Frame > base
     if python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PortableBase.olean PortableBase.lean > negative.log 2>&1; then
@@ -122,11 +133,10 @@ finish runner bundle base source report work: (preflight runner bundle source re
         python3 -B "$runner" --lean-path "$work:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     }
     while IFS= read -r name; do check_leaf "$name"; done < proof
-    for name in PortableGraph PortablePublish PortableAudit PublishAudit; do
+    for name in PortableGraph ReviewedEndpoints PortableAudit Verify; do
         cp "$bundle/$name.lean" "$name.lean"
         check_leaf "$name"
     done
-    printf '%s\n' 'verified publish.spock workers Worker every positive N'
 
 # Full clean recheck. Supply two absent directories for the base and proof builds.
 recheck runner bundle source report base work: (bootstrap runner bundle base) (finish runner bundle base source report work)

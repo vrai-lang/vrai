@@ -1,4 +1,4 @@
-import PortablePublish
+import ReviewedEndpoints
 
 namespace GraphControls
 open Lean Portable
@@ -16,7 +16,7 @@ def wrongModel : Surface.Graph × String := changedModel%
 
 private def reject (env : Environment) (decl : Name) (expected : String) : IO Unit := do
   try
-    checkGraph publish env decl
+    checkGraph policy env decl
   catch e =>
     unless e.toString == expected do throw e
     return
@@ -25,7 +25,7 @@ private def reject (env : Environment) (decl : Name) (expected : String) : IO Un
 #eval show CoreM Unit from do
   let env ← getEnv
   let raw := ``F0029.Induction.Run.raw
-  checkGraph publish env raw
+  checkGraph policy env raw
   for name in [``wrongGraph, ``wrongModel] do
     reject env name "compiled graph or selection disagrees with reviewed export"
     IO.println s!"rejected {name}"
@@ -41,6 +41,6 @@ private def reject (env : Environment) (decl : Name) (expected : String) : IO Un
       IO.println s!"rejected changed {path}"
     finally
       IO.FS.writeBinFile path original
-  checkGraph publish env raw
+  checkGraph policy env raw
 
 end GraphControls

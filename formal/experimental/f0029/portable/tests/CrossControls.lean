@@ -1,4 +1,4 @@
-import PublishControls
+import InputControls
 
 namespace Portable.Controls
 open Lean
@@ -32,6 +32,6 @@ open Lean
     reject "resealed bounded_publish pair" "report.json" (encode changed surface) "unreviewed source"
   finally
     IO.FS.writeBinFile "source.spock" literal
-  prepare publish
+  prepare policy
 
 end Portable.Controls

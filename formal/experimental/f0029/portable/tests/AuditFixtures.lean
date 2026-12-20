@@ -1,4 +1,4 @@
-import PortablePublish
+import ReviewedEndpoints
 
 -- Deliberately invalid inputs. Compiled only by audit-test, never packaged.
 namespace AuditFixtures
@@ -11,9 +11,10 @@ example : ElabSafe (Tr.Frontend.tr raw.1) raw.2 := disguised
 
 theorem conditional (_ : proofSide) : ElabSafe (Tr.Frontend.tr raw.1) raw.2 := checkedExport
 theorem extra (_ : True) : ElabSafe (Tr.Frontend.tr raw.1) raw.2 := checkedExport
+elab "reviewedModel%" : term => return Lean.toExpr Portable.policy.model
 theorem restricted (n : Nat) (h : 1 < n) :
-    ElabSafe (Tr.Frontend.tr (graphAt n)) "workers" :=
-  checkedPublish n (Nat.lt_trans Nat.zero_lt_one h)
+    ElabSafe (Tr.Frontend.tr (graphAt n)) reviewedModel% :=
+  reviewedFamily n (Nat.lt_trans Nat.zero_lt_one h)
 
 axiom planted : True
 theorem intermediate : True := planted
