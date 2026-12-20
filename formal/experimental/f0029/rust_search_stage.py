@@ -12,13 +12,14 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-CONSUMER = "b577d6d5307708d9165f5bb936b211aa97da9e92"
+CONSUMER = "2214fe8807a6c36f5be8c324e68c65a8547c60df"
+NUMERIC = "14b5359816e0e69c4e06a11c91357fd952af8559"
 SOURCE = "410e3dfee0046c8acf743ef3fde315e20a55596e"
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "leanprover--lean4---v4.37.0"
-PIN = "b9738feb65adb37c0c7d12c61ce445e77e8a4cb8cfc4301fee9dd9481fee6f81"
+PIN = "fdf5fb642c857e4479808efd82cf8cf97afc826435b682bed20c5b198e044cda"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
-CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json")
+CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
 
 def require(ok: bool, message: str) -> None:
@@ -33,7 +34,8 @@ def digest(path: Path) -> str:
 
 def reviewed(out: Path) -> None:
     inputs = [out / name for name in CHECKER]
-    inputs.extend(p for p in (out / "src").rglob("*") if p.is_file())
+    for folder in ("src", "front"):
+        inputs.extend(p for p in (out / folder).rglob("*") if p.is_file())
     files = {str(p.relative_to(out)): digest(p) for p in inputs}
     actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     require(actual == PIN, f"reviewed consumer sources differ: {actual}")
@@ -42,6 +44,52 @@ def reviewed(out: Path) -> None:
 def archive(rev: str, dest: Path, *paths: str) -> None:
     data = subprocess.check_output(["git", "archive", "--format=tar", rev, *paths], cwd=ROOT)
     subprocess.run(["tar", "-xf", "-", "-C", dest], input=data, check=True)
+
+
+def front_sources(tmp: Path, out: Path, core: dict[str, list[str]], audit: dict,
+                  parser: dict, generic: Path) -> dict[str, list[str]]:
+    """Separate the capture-specific production proof from its shared parents."""
+    numeric = tmp / "numeric"
+    numeric.mkdir()
+    archive(NUMERIC, numeric, "formal/experimental/f0029")
+    edges: dict[str, list[str]] = {}
+    paths: dict[str, Path] = {}
+
+    def visit(name: str) -> None:
+        if name in core or name in edges:
+            return
+        if name.startswith("Family"):
+            src = numeric / "formal/experimental/f0029" / (name + ".lean")
+        else:
+            module = "InstanceProgram" if name == "InstanceDerivation" else name
+            src = audit["source"](module, generic)
+        paths[name] = src
+        edges[name] = sorted(audit["project"](parser["imports"](src.read_text())))
+        for dep in edges[name]:
+            visit(dep)
+
+    visit("InstanceRustReaders")
+    shared: dict[str, list[str]] = {}
+    local: dict[str, list[str]] = {}
+    (out / "front").mkdir()
+    for name in TopologicalSorter(edges).static_order():
+        if name in core:
+            continue
+        deps = edges[name]
+        if name in ("RustSearchKernel", "InstanceInput") or any(dep in local for dep in deps):
+            local[name] = deps
+            if name == "RustSearchKernel":
+                continue
+            dest = out / "front" / (name + ".lean")
+        else:
+            shared[name] = deps
+            dest = out / "src" / (name.replace(".", "/") + ".lean")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(paths[name], dest)
+    require((len(shared), len(local)) == (58, 16), "unexpected production proof inventory")
+    # Preserve dependency order for the per-capture compiler.
+    (out / "front.json").write_text(json.dumps(dict(shared=shared, local=local)))
+    return shared
 
 
 def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
@@ -77,8 +125,9 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     for name in ("RustSearchReadiness.lean", "rust_search_check.py"):
         shutil.copyfile(Path(__file__).with_name(name), out / name)
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
+    shared = front_sources(tmp, out, edges, audit, parser, generic)
     reviewed(out)
-    return edges
+    return {**edges, **shared}
 
 
 def stage(delivery: Path, out: Path) -> None:
@@ -112,7 +161,9 @@ def seal(delivery: Path, work: Path, out: Path) -> None:
     out.mkdir(mode=0o700)
     for name in CHECKER:
         shutil.copyfile(work / name, out / name)
-    for module in json.loads((out / "edges.json").read_text()):
+    shutil.copytree(work / "front", out / "front")
+    shared = json.loads((out / "front.json").read_text())["shared"]
+    for module in [*json.loads((out / "edges.json").read_text()), *shared]:
         obj = Path("modules") / (module.replace(".", "/") + ".olean")
         require(not (work / obj).is_symlink(), "indirect module")
         (out / obj).parent.mkdir(exist_ok=True, parents=True)

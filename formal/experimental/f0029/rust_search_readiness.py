@@ -1,4 +1,4 @@
-"""#585. Require the row proof and the specific outstanding production refusal."""
+"""#585. Require the row and checker proofs before the full production refusal."""
 from __future__ import annotations
 
 from hashlib import sha256
@@ -31,6 +31,7 @@ def failed(directory: Path, model: str) -> dict:
 def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
     for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+                 "front/InstanceRustReaders.lean", "modules/FamilyLookups.olean", "front.json",
                  "RustSearchKernel.lean", "RustSearchVerify.lean", "rust_search_check.py",
                  "manifest.json"):
         with TemporaryDirectory(dir="/private/tmp") as root:
@@ -116,11 +117,12 @@ def readiness(directory: Path) -> None:
         # not count as evidence that the kernel withheld this specific proof.
         for fragment in ("executable premises passed, kernel check pending",
                          "row theorem checked, production proof pending",
+                         "both production checker passes proved, translation pending",
                          "RustSearchVerify exit 1", "Tactic `decide` failed to reduce",
                          "match inspect capture.fst", "sorryAx",
                          "unapproved dependency in Rust search verification"):
             require(fragment in message, f"{model}: unexpected refusal: {message}")
-        print(f"{model}: engine {code}, row theorem checked, production proof refused, strict 150")
+        print(f"{model}: engine {code}, rows and checker passes proved, full proof refused, strict 150")
     require(len(runs) == 2 and None not in runs, "missing or repeated invocation")
 
 

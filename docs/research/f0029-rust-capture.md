@@ -214,10 +214,12 @@ The [readiness recipe](../../formal/experimental/f0029/justfile)
 `experimental-rust-search-readiness` takes the delivery directory and
 a fresh absolute output path under `/private/tmp`. It generates `host.sh`
 for execution outside just. The checkout must have the Git objects for
-the [B1/B2 consumer](https://github.com/vrai-lang/vrai/tree/b577d6d5307708d9165f5bb936b211aa97da9e92)
+the [B1/B2 consumer](https://github.com/vrai-lang/vrai/tree/2214fe8807a6c36f5be8c324e68c65a8547c60df),
+the [numeric family](https://github.com/vrai-lang/vrai/tree/14b5359816e0e69c4e06a11c91357fd952af8559)
 and [#581](https://github.com/vrai-lang/vrai/tree/410e3dfee0046c8acf743ef3fde315e20a55596e).
 The plan stages their sources, checks the import firewall and builds
-239 generic modules sequentially with the lane guard. It installs the
+239 generic modules and 58 shared checker dependencies sequentially with
+the lane guard. It installs the
 opt-in binary, runs capture controls and checks both selections through
 the installed CLI. Keep the captures private and remove the output
 directory after diagnosis.
@@ -235,13 +237,13 @@ pin and cannot certify. Removing a required module from a sealed build
 fails before search.
 
 The [checker](../../formal/experimental/f0029/rust_search_check.py)
-runs three guarded processes as of checkpoint 21. First it evaluates
-the complete consumer on the staged bytes. Second it checks the concrete
-row theorem described below. Third it requires the quoted pair's theorem
+runs the guarded steps in sequence. It evaluates the complete consumer
+on the staged bytes, checks the concrete row theorem and proves both
+checker passes on the same input. Finally it requires the quoted pair's theorem
 `F0029.RustSearch.Run.verified`, its exact type, the dependency audit,
 the same result as the first process and the expected import closures.
 Lean can evaluate later commands after an elaboration error. Intermediate
-JSON has no authority. Only successful completion of all three processes can
+JSON has no authority. Only successful completion of every step can
 write the claim and emit the acceptance marker. The parent requires the
 reply digest from that process, checks the closed reply schema and
 revalidates custody before source-tier report assembly.
@@ -319,8 +321,9 @@ byte for byte with the first process's proposal.
 
 `Components.establish` requires both production passes, accepted translation,
 equality to the proposed model and alignment of the request inventory.
-The separately reviewed body sweep is a partial result toward those
-premises. Its diagnostic imports stay outside the installed consumer.
+At checkpoint 21 the separately reviewed body sweep was a partial
+result toward those premises. Its imports stayed outside the generic
+consumer.
 The final process still has to prove `Established` independently. The
 readiness gate requires the row check to succeed before it accepts the
 known production reduction error as a refusal. No intermediate result
@@ -372,3 +375,29 @@ processes. These capture measurements exclude Lean. On fresh sealed
 captures the direct guarded row theorem took 2.422 s and 2.769 s
 respectively, with peaks of 1,520,254,976 and 1,648,607,232 bytes.
 The full production proof still refused both captures.
+
+## 23. Production checker and translation readers
+
+At `2214fe880` the upstream proof reaches both production checker
+passes. The installer pins the additional dependency graph, sources
+and compilation order. It builds the 58 shared dependencies once and
+compiles 16 modules, including the previously described row theorem,
+in a fresh private directory per capture. The family modules come from
+`14b535981`. The instance proof uses the upstream mapping from
+`InstanceProgram.lean` to `InstanceDerivation`.
+
+The finite reader receives a projection of the packet's graph and model.
+`Kernel.sameInput` checks their equality to the quoted packet, including
+the entry path. `Kernel.accepted` proves success of the actual
+`Surface.Check.checkModel` in both modes. `Kernel.readyForTranslation`
+retains the recording state and `Kernel.requestRead` checks the reader.
+The installed wrapper reasserts the checker type and compares the
+projected result and packet bytes again. Only this step admits the
+additional imports. The final theorem still uses the original generic
+import inventory.
+
+These statements concern the actual `lost_update.spock` entry in the
+packet. They do not rename it to the separate #581 fixture at
+`specs/lost_update.spock`. Full translation, discipline, equality to
+the candidate and exact request alignment still have to be established
+before a claim can be issued.

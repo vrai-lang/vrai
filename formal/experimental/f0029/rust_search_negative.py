@@ -6,6 +6,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import runpy
+import shutil
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from typing import Iterator
@@ -30,7 +31,8 @@ def source_cases(work: Path) -> None:
     reviewed = STAGE["reviewed"]
     reviewed(work)
     for leaf in ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustSearchReadiness.lean",
-                 "rust_search_check.py",
+                 "rust_search_check.py", "front.json", "front/InstanceRustReaders.lean",
+                 "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
                  "src/RustSearchLinks.lean", "src/SemOutcome.lean",
                  "src/Pipeline/Lowering/Check.lean", "edges.json"):
         file = work / leaf
@@ -48,11 +50,17 @@ def import_cases(work: Path) -> None:
     audit = runpy.run_path(str(work / "rust_search_check.py"))["imports"]
     edges = json.loads((work / "edges.json").read_bytes())
     fixture = "Pipeline.Surface.GenG.LostUpdate"
-    for filename in ("loaded.json", "rows-imports.json", "verified-imports.json"):
+    for filename in ("loaded.json", "rows-imports.json", "front-imports.json", "verified-imports.json"):
         path = work / filename
         rows = list(edges.items())
         if filename != "loaded.json":
             rows.append(("RustSearchReadiness", ["RustSearchQuote"]))
+        if filename == "front-imports.json":
+            plan = json.loads((work / "front.json").read_bytes())
+            rows.extend(plan["shared"].items())
+            rows.extend((name, deps) for name, deps in plan["local"].items()
+                        if name not in ("RustSearchKernel", "InstanceRustReaders"))
+            rows.append(("RustSearchKernel", ["RustSearchReadiness", "RustSearchQuote"]))
         path.write_text(json.dumps(rows))
         audit(work, filename)
         for label, changed in [
@@ -60,6 +68,7 @@ def import_cases(work: Path) -> None:
             ("fixture module", [*rows, (fixture, [])]),
             ("probe edge", [(rows[0][0], ["RustSearchProbes"]), *rows[1:]]),
             ("shadowed edge", [(rows[0][0], [fixture]), *rows]),
+            ("unexpected instance", [*rows, ("InstanceInput", [])]),
         ]:
             path.write_text(json.dumps(changed))
             with rejected(f"{path.name} {label}", "compiled consumer import"):
@@ -67,15 +76,19 @@ def import_cases(work: Path) -> None:
         path.write_text(json.dumps(rows))
 
 
-def conclusion_cases(work: Path) -> None:
-    read = runpy.run_path(str(work / "rust_search_check.py"))["conclusion"]
+def conclusion_cases(installation: Path) -> None:
+    read = runpy.run_path(str(installation / "rust_search_check.py"))["conclusion"]
+    work = installation / "output"
+    work.mkdir()
     data = b"retained input"
     packet = work / "rust-run.json"
     result = dict(kind="invariant", occurrence=0, slot=0, traceStates=5,
                   name="State::no_lost_update")
     proposal = dict(model="two_procs", run="fresh", result=result)
     expected = json.dumps(proposal).encode()
-    for stage in ("rows", "verified"):
+    for stage in ("rows", "front", "verified"):
+        imports = stage + "-imports.json"
+        shutil.copyfile(installation / imports, work / imports)
         output = work / (stage + ".json")
         packet.write_bytes(data)
         output.write_bytes(expected)
@@ -121,6 +134,18 @@ def process_cases(work: Path) -> None:
         read(0, both)
     with rejected("untrusted row proof", "unexpected endpoint"):
         read(0, both.replace("propext", "other", 1), "RustSearchKernel")
+    for leaf, names in [
+        ("InstanceRustInit", ["sameInput"]),
+        ("InstanceRustGraph", ["accepted"]),
+        ("InstanceRustReaders", ["readyForTranslation", "requestRead"]),
+    ]:
+        lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
+        read(0, "\n".join(lines), leaf)
+        for name, missing in zip(names, lines):
+            with rejected(f"missing {name}", "missing or repeated"):
+                read(0, "\n".join([both, *(item for item in lines if item != missing)]), leaf)
+        with rejected(f"{leaf} without full production proof", "missing or repeated"):
+            read(0, "\n".join(lines))
     for label, code, output, reason in [
         ("killed proof", -9, line, "exit -9"),
         ("failed proof", 1, line, "exit 1"),

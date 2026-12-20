@@ -13,6 +13,9 @@ HERE = Path(__file__).resolve().parent
 ENDPOINTS = {
     "RustSearchReadiness": (),
     "RustSearchKernel": ("Kernel.checked", "Kernel.Components.establish"),
+    "InstanceRustInit": ("Kernel.sameInput",),
+    "InstanceRustGraph": ("Kernel.accepted",),
+    "InstanceRustReaders": ("Kernel.requestRead", "Kernel.readyForTranslation"),
     "RustSearchVerify": ("Run.verified",),
 }
 # The candidate model is quoted by the consumer. This theorem proves the
@@ -23,6 +26,15 @@ example : Components capture.1 capture.2.1 capture.2.2 := checked
 run_cmd do
   IO.FS.writeFile "rows-imports.json" (importGraph (← Lean.getEnv)).compress
 #eval IO.FS.writeFile "rows.json" (response capture.1 capture.2.2).compress
+end F0029.RustSearch.Kernel
+"""
+FRONT = """
+namespace F0029.RustSearch.Kernel
+example (r : Bool) : ∃ s, _root_.Surface.Check.checkModel
+    capture.1.graph capture.1.id.model r = .ok s := accepted r
+run_cmd do
+  IO.FS.writeFile "front-imports.json" (importGraph (← Lean.getEnv)).compress
+#eval IO.FS.writeFile "front.json" (response capture.1 capture.2.2).compress
 end F0029.RustSearch.Kernel
 """
 # The reviewed target remains intact. Reassert its precise type before
@@ -46,6 +58,14 @@ def imports(work: Path, filename: str) -> None:
     expected = json.loads((HERE / "edges.json").read_bytes())
     if filename != "loaded.json":
         expected["RustSearchReadiness"] = ["RustSearchQuote"]
+    if filename == "front-imports.json":
+        plan = json.loads((HERE / "front.json").read_bytes())
+        expected.update(plan["shared"])
+        expected.update(plan["local"])
+        # The main file is absent from its own import graph. The installed
+        # kernel wrapper also imports the projection and import audit helpers.
+        del expected["InstanceRustReaders"]
+        expected["RustSearchKernel"] = ["RustSearchQuote", "RustSearchReadiness"]
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
     path = work / filename
@@ -61,7 +81,7 @@ def check(work: Path, leaf: str) -> None:
     runner, lean = (HERE / "tools").read_text().splitlines()
     cmd = [sys.executable, "-B", runner, "--lean-path", f"{work}:{HERE / 'modules'}",
            lean, "-j1", "-M16384", "-DwarningAsError=true"]
-    if leaf == "RustSearchReadiness":
+    if leaf not in ("RustSearchVerify", "InstanceRustReaders"):
         cmd.extend(["-o", leaf + ".olean"])
     proc = subprocess.run([*cmd, leaf + ".lean"], cwd=work, capture_output=True)
     audit_process(proc, leaf)
@@ -77,7 +97,7 @@ def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str) -> None:
             "guard did not complete")
     print(f"{leaf}: {status['wall']:.3f}s, {status['peak_bytes']} bytes", file=sys.stderr)
     require(b"sorryAx" not in proc.stdout, "unchecked declaration")
-    for name in ENDPOINTS[leaf]:
+    for name in ENDPOINTS.get(leaf, ()):
         endpoint = f"'F0029.RustSearch.{name}'"
         lines = [line for line in proc.stdout.decode().splitlines() if endpoint in line]
         require(len(lines) == 1, "missing or repeated endpoint audit")
@@ -102,6 +122,25 @@ def proof(work: Path, leaf: str, after: str, output: str, data: bytes, proposed:
     return conclusion(work, output, data, proposed)
 
 
+def production(work: Path, data: bytes, proposed: bytes) -> None:
+    # InstanceInput reads the finite projection. Kernel.sameInput proves
+    # equality of the quoted graph and selector with the packet's own pair.
+    packet = json.loads(data)
+    (work / "surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False,
+                                                 separators=(",", ":")), encoding="utf-8")
+    (work / "selection").write_text(packet["requested"]["model"], encoding="utf-8")
+    plan = json.loads((HERE / "front.json").read_bytes())["local"]
+    require(list(plan)[-1] == "InstanceRustReaders", "missing production endpoint")
+    for leaf in plan:
+        if leaf == "RustSearchKernel":
+            continue  # The already checked, capture-specific row theorem.
+        path = leaf + ".lean"
+        src = (HERE / "front" / path).read_text()
+        (work / path).write_text(src + (FRONT if leaf == "InstanceRustReaders" else ""))
+        check(work, leaf)
+    conclusion(work, "front", data, proposed)
+
+
 def verify(work: Path, data: bytes) -> dict:
     packet = work / "rust-run.json"
     packet.write_bytes(data)
@@ -114,6 +153,8 @@ def verify(work: Path, data: bytes) -> dict:
     print("executable premises passed, kernel check pending", file=sys.stderr)
     proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
     print("row theorem checked, production proof pending", file=sys.stderr)
+    production(work, data, proposed)
+    print("both production checker passes proved, translation pending", file=sys.stderr)
     return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed))
 
 
