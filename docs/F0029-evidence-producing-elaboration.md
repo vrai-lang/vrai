@@ -263,8 +263,13 @@ kernel checks the domain substitution at every size. This removes the
 family-specific evaluation proofs. Production translation still uses
 handwritten terms and derivations. The [#579 action experiment](research/f0029-action-evidence.md)
 derives typing and exact successor semantics directly from structural
-evidence for publish and bounded publish. Only the separate publish
-comparison imports the current recording checker and translator.
+evidence for publish, bounded publish, withdraw and an independently
+authored [blind worker action](research/f0029-action-evidence.md#blind-result).
+The blind action needed no handwritten target, hint or proof edit.
+At two workers it violates the harness invariant in one step. Only the
+separate publish comparison imports the current recording checker and
+translator. [#576](https://github.com/vrai-lang/vrai/issues/576) still
+requires an independent whole family through production `ElabSafe`.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 

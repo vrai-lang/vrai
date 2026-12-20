@@ -225,3 +225,105 @@ corruption controls separately. The existing publish comparison tests
 semantic agreement where available. No syntax equality is required.
 Independent full-family certification through the installed driver (#576),
 the Rust evidence bridge and signed claims remain separate.
+
+## Blind result
+
+The [independently authored declaration](https://github.com/vrai-lang/vrai/issues/579)
+passed on the first and only trial. Its guard tests both ways in which
+Sent status and set membership can agree. It writes Sent and leaves
+the set unchanged. Publish grows the set. Withdraw writes Waiting.
+The combination of inequality, negated membership and the second
+conjunctive branch was new. The frozen implementation took **zero**
+handwritten target terms, proof edits, hints or retries for this action.
+
+The first export selected `workers` with labels `w1` and `w2`, methods
+`State::init` and `State::next`, and sole request `State::recorded`.
+`evidenceAnchor` and `evidenceStep` establish the original selection
+and typed action with exact successor and fault agreement for every
+positive worker count, on every input. The theorem begins at the exported
+graph. The coordinator recorded the seal before disclosure. All eight
+local fingerprints matched before execution.
+
+| First-run artifact | SHA-256 |
+|---|---|
+| Declaration | `314e712ab9a7bd7a686e5652151d1f3047c1798e17bb7ab20291814771fc6b54` |
+| Assembled source | `035cce477d43a6bd781cb90fb73456b4350f79b6c7c2e6e5240900778fa883eb` |
+| Surface graph | `9c943b3436273d1554d6815deb45d73050d275f90b517dfe6a36014e7f11c545` |
+| Combined log | `c39b4148b6469764dfa0d8ef76c483bba562943641ae4950473be21338b6e735` |
+
+Input preparation and each leaf exited 0. The disk checks reported
+17,840,000 KiB free on both paths before each leaf. Times below sum
+sequential wrapper measurements, excluding export, installation and
+building cached dependencies. Peak is the largest individual process.
+
+| Run | Wall seconds | CPU seconds | Peak bytes |
+|---|---:|---:|---:|
+| Trial, InductionSelect | 1.066190 | 0.925937 | 1,062,060,032 |
+| Trial, ParametricInput | 1.064137 | 0.975219 | 1,095,483,392 |
+| Trial, FamilyActionEvidence | 0.763365 | 0.692299 | 1,035,468,800 |
+| **Trial total** | **2.893692** | **2.593455** | **1,095,483,392** |
+| Separate selector and anchor controls | 3.228689 | 3.097387 | 1,107,345,408 |
+| Separate dependency audit | 0.558621 | 0.430452 | 954,630,144 |
+
+### Separate controls and audit
+
+The [control recipes](../../formal/experimental/f0029/action-controls/justfile)
+use new directories. The `test` recipe takes absolute paths to the lane
+runner, modules, exporter, original declaration and fresh output. It
+requires all three input hashes above, then compiles only the selector
+and [anchor controls](../../formal/experimental/f0029/action-controls/FamilyHoldoutControls.lean).
+The development declaration was rejected before export. There is no
+dependency on the first trial directory.
+
+At two workers the unchanged action has two distinct ordered successors
+from the initial state. Two Sent members instead give two identical
+stutters. If each worker's phase disagrees with membership, both block.
+An absent second map row retains the first result alongside a fault.
+Lean proves seven corruptions disagree with the independent source
+interpreter. Removing the guard enables blocked workers. Removing the
+membership negation suppresses initial moves. Returning the input keeps
+the initial count but loses the write. Reversing the list, deduplicating
+stutters and duplicating the action change order or multiplicity.
+Emitting for one worker loses just the fault on the partial map.
+
+**The harness is unsafe at two workers.** `oneStepViolation` proves
+the first worker moves from Waiting to Sent with the set still empty.
+The sole request changes from true to false on a reachable transition,
+giving `¬ Safe checked.model` for the structural model. The author was
+asked for an action without a safety property. This counterexample
+illustrates why the blind pass cannot issue a safety receipt.
+
+The `audit` recipe takes the lane runner, frozen local modules and fresh
+output. [AuditImports](../../formal/experimental/f0029/action-controls/AuditImports.lean)
+loads the three templates' external imports without a model. Lean's
+environment yielded 100 project dependencies. The 100-object and
+103-source hashes matched the freeze. Neither recording declaration
+was present. A separately rebuilt cache may have different object bytes.
+The two trial reports, eight anchor-control reports and four reports
+for `Body.typed`, `Body.preserves`, `Checked.typed` and `Checked.successors`
+all contained only `propext`, `Classical.choice` and `Quot.sound`.
+
+## What remains for #576
+
+The pilot removes per-action proof authoring within one fixed layout.
+The [tcommit baseline](f0029-family-tcommit.md#marginal-cost) counted 11
+family-specific modules, 55 theorem declarations and 12.79 seconds
+for production translation, evaluation and endpoint checks. A comparison
+of those costs with 2.89 seconds for one structural action would conflate
+different guarantees. The full-family marginal cost remains unmeasured.
+
+1. Extend evidence generation to initialization and invariant predicates.
+   Check the full initial list, faults and nonemptiness on safe inputs,
+   generated checks, ordered request occurrences and predicate faults.
+2. Establish the production connection under [#549](https://github.com/vrai-lang/vrai/issues/549).
+   Only publish has the separate handwritten semantic comparison here.
+   The blind run supplies no checker-success or `Frontend.tr` theorem.
+   Preserve selection, policy, domains and semantics without depending
+   on recovery of recording tables.
+3. For [#576](https://github.com/vrai-lang/vrai/issues/576), take a fresh
+   independently authored protocol through automatic installed-driver
+   selection and production `ElabSafe` for every positive size with no
+   family-specific Lean. Measure full proof cost against tcommit, check
+   corruptions and a reachable mutant violation, and measure the ordinary
+   uncached Rust path. Neither the protocol nor the Rust benchmark was
+   part of this trial.
