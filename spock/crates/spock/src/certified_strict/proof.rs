@@ -1,6 +1,6 @@
 //! Experimental proof-only entry point. Never dispatches an engine or v1 collector.
 mod bundle;
-mod deadline;
+pub(super) mod deadline;
 
 use crate::certified_strict::proof::bundle::{Bundle, Stage};
 use crate::certified_strict::{

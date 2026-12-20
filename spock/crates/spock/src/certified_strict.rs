@@ -17,6 +17,8 @@
 //! tool failure, timeout).
 
 pub(crate) mod proof;
+#[cfg(feature = "experimental-rust-evidence")]
+pub(crate) mod search;
 
 use std::{
     collections::BTreeMap,

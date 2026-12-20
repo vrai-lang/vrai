@@ -1,0 +1,78 @@
+//! #585. A strict run owns one search. At this stage the installation can only
+//! collect evidence. No observation, including an engine pass, earns a certificate.
+mod input;
+mod observe;
+
+use crate::certified_strict::search::input::{Call, Frozen};
+use crate::certified_strict::{Failure, Selection, nonce, proof::deadline, tool_directory};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Output},
+    time::{Duration, Instant},
+};
+
+fn failure(error: Failure) -> anyhow::Error {
+    anyhow!(error.detail)
+}
+
+fn invoke(command: &mut Command) -> Result<Output> {
+    deadline::output(command, &[], Instant::now() + Duration::from_secs(600)).map_err(failure)
+}
+
+fn decode(bytes: &[u8]) -> Result<Value> {
+    let text = std::str::from_utf8(bytes)?;
+    let value = serde_json::from_str(text)?;
+    spock_types::check_no_duplicate_json_keys(text).map_err(anyhow::Error::msg)?;
+    Ok(value)
+}
+
+struct Captured {
+    frozen: Frozen,
+    output: Output,
+    public: Value,
+    observed: observe::Observation,
+}
+
+impl Captured {
+    fn search(frozen: Frozen) -> Result<Self> {
+        let mut child = Command::new(frozen.directory.join("spock"));
+        child.current_dir(frozen.snapshot.path()).env_clear().envs(&frozen.env).args(&frozen.argv);
+        let output = invoke(&mut child).context("explicit search")?;
+        let public = decode(&output.stdout).context("public report")?;
+        let observed = observe::observe(&frozen, &output, &public)?;
+        frozen.recheck()?;
+        Ok(Self { frozen, output, public, observed })
+    }
+}
+
+fn collect(directory: &Path, call: Call) -> Result<Captured> {
+    let selection = call.selection()?;
+    let frozen = Frozen::new(directory, call, selection, nonce().map_err(failure)?)?;
+    Captured::search(frozen)
+}
+
+pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -> ExitCode {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let call = Call::read(&args, paths, model, root);
+    let result = call.and_then(|call| collect(&tool_directory().map_err(failure)?, call));
+    match result {
+        Ok(capture) => {
+            let out = json!({
+                "verdict": "incomplete", "exit": 15, "evidence": null,
+                "invocation": capture.frozen.run,
+                "engine": {"exit": capture.output.status.code(), "report": capture.public},
+                "error": "experimental Rust capture only: source and lowering verification unavailable"
+            });
+            println!("{out}");
+            ExitCode::from(15)
+        }
+        Err(err) => {
+            let out = json!({"verdict": "evidence_failure", "exit": 150,
+                "evidence": null, "engine": null, "error": format!("{err:#}")});
+            println!("{out}");
+            ExitCode::from(150)
+        }
+    }
+}

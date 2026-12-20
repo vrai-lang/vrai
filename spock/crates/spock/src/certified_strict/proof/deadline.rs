@@ -54,7 +54,11 @@ pub(super) fn read<T: Send + 'static>(
 }
 
 #[cfg(unix)]
-pub(super) fn output(cmd: &mut Command, input: &[u8], end: Instant) -> Result<Output, Failure> {
+pub(in crate::certified_strict) fn output(
+    cmd: &mut Command,
+    input: &[u8],
+    end: Instant,
+) -> Result<Output, Failure> {
     use crate::certified_strict::malformed;
     use crate::certified_strict::proof::bundle::io_error;
     use std::io::{Read, Write};
@@ -130,7 +134,11 @@ pub(super) fn output(cmd: &mut Command, input: &[u8], end: Instant) -> Result<Ou
 }
 
 #[cfg(not(unix))]
-pub(super) fn output(_: &mut Command, _: &[u8], _: Instant) -> Result<Output, Failure> {
+pub(in crate::certified_strict) fn output(
+    _: &mut Command,
+    _: &[u8],
+    _: Instant,
+) -> Result<Output, Failure> {
     fail(EvidenceError::TimedOut, "automatic induction requires process groups")
 }
 
