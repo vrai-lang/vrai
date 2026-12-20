@@ -406,11 +406,29 @@ Still trusted for SI-05:
      the check, which is how the mutation runs above reach the walker. Still
      unverified: the manifest itself is tied to no reviewed source revision, and
      its host paths (toolchain, runner) are not checked.
-   - **M8.2 build (unverified).** The build directory records no source
-     revision and no module hashes; `acceptance/report.json` holds request and
-     verdict data only.
+   - **M8.2 build (recorded, not checked).** `acceptance/report.json` records,
+     under `artifact.production`, the SHA-256 of the endpoint *source*
+     (`endpoint_sha256`, which equals `endpoints/publish/ProductionEndpoints.lean`),
+     of the Lean binary (`lean`), and of the request, source, graph and export.
+     The audit reads the compiled `.olean` files under `endpoints/`, `family/`
+     and `family/modules`, which nothing records, and it checks none of the
+     recorded hashes. No source revision is recorded.
    - **SI-05 (unverified).** The source tree is a git checkout (26314a8c at the
      CP7 runs), but nothing ties the compiled `si05-build/lib` to it.
 5. **The policies are implementation-derived.** Review them against the intended
    claims. The minimality check makes each entry list a greedy generating set, so
    the entries that remain are what the walk needs, not what the claim names.
+   Besides the policy entries and modules listed above, the audit makes these
+   exceptions, each by name in code:
+   - **External extras.** `Independence.Discovery.independence` is audited in the
+     SI-05 case though the build's own audit list does not name it
+     (`EXTERNAL`, `extra`).
+   - **Spliced request data.** In both installed Rust cases the values of
+     `F0029.Instance.Run.subject`, `F0029.RustSearch.Kernel.{capture,
+     predicateFns, startFn, stateTy, stepFn}` and `F0029.RustSearch.Run.capture`
+     are left out of every digest; only their types are pinned, and
+     `splicedErrors` requires each to be a data definition (a Meta check).
+   - **Derived `ctorIdx`.** A toolchain-generated `I.ctorIdx` with its
+     `I.ctorIdx._impl` is not reported as `implemented_by` (`generated`).
+   - **Withheld policy items.** `unneeded.txt` records any listed module or entry
+     a case does not need. It was empty for all 14 cases in the CP7 runs.
