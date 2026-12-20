@@ -30,17 +30,21 @@ For every endpoint the audit checks, in Lean:
    **obligations**. An obligation is a leaf of the guarantee that the walk does
    not open further, such as an equation or `True`, wherever it sits: a conjunct,
    a disjunct, an implication's conclusion, a quantified or existential body, or a
-   constructor or structure field. Its key is its occurrence and head
+   constructor or structure field. Every implication antecedent (`if`) and every
+   term the walk cannot open (`stuck`, such as recursion on a variable) is also an
+   obligation, beside its conditional. Its key is its occurrence and head
    (`⊢>…Established∃|…Evidence.closure#7∀→ Membership.mem`), and its digest is its
-   own. Obligations replace the CP13 premises, which covered constructor fields
-   only and were deduplicated by field.
+   own, not mixed with the closure digest. Obligations replace the CP13 premises,
+   which covered constructor fields only and were deduplicated by field.
 3. Every obligation row must also be pinned, by case, endpoint, key and digest,
    in the reviewed table `statement_expected/obligations.tsv`, with its printed
    leaf. Regenerating the ledger (`--ledger`) refuses any obligation the table
    does not pin: a new key, a moved digest under the same key, or a pinned row no
    longer stated. Only `just experimental-statement-obligations` rewrites the
-   table, and it prints each change. **Sign the table's diff.** A weakening is
-   then either refused or shown to the reviewer by name, before and after.
+   table, and it prints each change. **Sign the table's diff.** Every strict audit
+   also requires the ledger's obligation rows to equal the table's. A weakening
+   *of a pinned leaf* is then refused, or shown by name before and after.
+   Weakenings that move no obligation are listed in residual gap 1.
 4. Opaque, axiom, extern and `implemented_by` code is searched in the
    field-precise form of the statement. In that form predicate definitions are
    unfolded, and each projection of a constructed value is reduced to the field it
@@ -171,8 +175,8 @@ Discharges:
   deadlock check, so the claim says nothing about deadlock. This is stated, not
   hidden, but it is a scope limit for sign-off.
 - `commitPolicy`'s `Typed.*` conditionals: each listed member is well typed.
-- Three typing-rule premises (`HasTypeM.var#4`, `sub#6`, `call#6`): side conditions
-  of the typing derivation.
+- Three typing-rule side conditions (`HasTypeM.var#4`, `sub#6`, `call#6`), now
+  obligations of the typing derivation.
 
 ### M8.2 bounded publish (`BoundedEndpoints`, model `workers`)
 
@@ -231,8 +235,9 @@ Assumptions and exceptional discharges:
 Weakening example: `p.Present s` changed to `True` inside `Recorded` (mutated
 `SpecializationSelector.olean`).
 
-- Rejected in the detached audit: the premise rows `Profile.Present.source Eq` and
-  `.signature Eq` and the `Present.writes` conditional are stale.
+- Rejected in the detached audit (at e59668dae): the CP13 premise rows
+  `Profile.Present.source Eq` and `.signature Eq` and the `Present.writes`
+  conditional are stale.
 - Regenerating the ledger from that inventory also fails, because the
   `Present.writes` rule then matches nothing.
 - Evidence is under `/private/tmp/vrai-577-a2/si05mutinv` and
@@ -259,7 +264,7 @@ Still trusted for SI-05:
      to `True`, regenerated with 12 digests moved.
 
    Every leaf is now an obligation with an occurrence key and its own digest,
-   pinned by the reviewed table (items 2 and 3): 2840 rows over the 14 cases.
+   pinned by the reviewed table (items 2 and 3): 3608 rows over the 14 cases.
    Regenerating from mutant inventories (mutation runs, not acceptance, under
    `/private/tmp/vrai-577-a3/mut/`) is refused for:
    - `closure#7`: `new …closure#7∀→ True`, `dropped …closure#7∀→ Membership.mem`;
@@ -267,12 +272,19 @@ Still trusted for SI-05:
    - the same-head mutant `M.plain = false`: `moved …ElabSafe∃∧2∧1 Eq
      6f0205ef -> 4aec9992`, under an unchanged key.
 
-   The unchanged inventories regenerate. Lean controls cover the same shapes in
-   every leaf position (`StatementAuditControls.lean`), and `statement_audit_test.py`
-   covers the pin itself. What remains:
+   The unchanged inventories regenerate. The e59668dae tool regenerates its
+   ledger from the same `M.plain = false` inventory: exit 0, 46 rows moved, no key
+   changed. Lean controls cover the same shapes in every leaf position, an
+   antecedent and a stuck recursion (`StatementAuditControls.lean`).
+   `statement_audit_test.py` covers the pin and the ledger-table binding. What
+   remains:
    - A definition a leaf only mentions, such as `SourceSem.checkSafe` in
      `closure#13 … = true`, is pinned by the closure digest alone. A change to its
-     body moves the regenerable non-obligation digests and no obligation.
+     body moves the regenerable non-obligation digests and no obligation. The same
+     holds for the Prop fields of binder types (`field` findings) and for
+     hypotheses that unfold a definition, whose digests are closure-mixed and
+     classified by key. The endpoint's own binders are pinned by the reference
+     statement.
    - Digests are the 32-bit structural `Expr.hash` (shown as 64 bits), not
      collision-resistant. A deliberate same-key, same-digest weakening is
      conceivable.
