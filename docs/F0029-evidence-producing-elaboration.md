@@ -387,7 +387,7 @@ The [receipt bridge](research/f0029-receipt-bridge.md) derives this endpoint
 on two development families by combining generated outcomes with existing
 G4 translation proofs. A #585 receipt applies only to its finite anchor.
 The first whole-family challenge failed and remains closed to retries.
-The disclosed barrier is now a development regression in
+The [disclosed barrier](research/f0029-record-generator.md) is now a development regression in
 `formal/experimental/f0029/fixtures/barrier`. The experimental record
 generator proves membership in nullary enums at initialization and
 after every return, separately from the requested invariants. Progress
