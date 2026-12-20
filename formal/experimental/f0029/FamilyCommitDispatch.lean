@@ -1,5 +1,5 @@
 import FamilyCommitInit
-import FamilyAlternatives
+import FamilyCalls
 
 namespace F0029.Induction.Run
 open _root_.Surface Family.Decl Pipeline.Surface Pipeline.Surface.Tr
@@ -8,14 +8,8 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 450000
 set_option Elab.async false
 
-def branch? (e : SExpr) (i : Nat) :=
-  match e with
-  | .mk (.any [] (.arms es)) _ => es[i]?
-  | _ => none
-
 def prepCall := (branch? actor.tail 0 >>= invocation?).get (by kernel_rfl)
 def decideCall := (branch? actor.tail 1 >>= invocation?).get (by kernel_rfl)
-def refOf (a : Invocation) := {header.next with member := a.method}
 def prepFn := ((source methods (refOf prepCall)).get (by kernel_rfl)).2
 def decideFn := ((source methods (refOf decideCall)).get (by kernel_rfl)).2
 def prep := (guarded? prepFn).get (by kernel_rfl)
@@ -39,23 +33,6 @@ def prepEnv := actorEnv.extend prepVar .atom
 def decideEnv := actorEnv.extend decideVar .atom
 
 variable {s : Check.St} {xs : List Ident}
-
-theorem actionFound (r : Recorded (callerCx s) (declared xs) (annotations xs))
-    (a : Invocation) (f : _root_.Surface.FnItem)
-    (sig : signature schema.names stateId methods (refOf a) =
-      some (.action [.def_ stateId,.def_ carrierId] (.def_ stateId)))
-    (res : (annotations xs).res (slot a.method.span) = some (.fn (key (refOf a))))
-    (defn : (source methods (refOf a)).map (fun h => (h.2,0)) = some (f,0))
-    (kind : f.kind = .action) (self : f.selfParam.isSome = true)
-    (stack : (callerCx s).stack.contains (key (refOf a)) = false) :
-    ActionLookup (callerCx s) a (key (refOf a)) f stateId carrierId stateShape := by
-  have hits := (tablesAt xs).hit sig
-  refine ⟨r.use res,?_,kind,?_,self,?_,stack,same_layout r.tables (layoutAt xs),
-    same_layout r.tables (carrierLayout xs)⟩
-  · rw [r.tables.definitions,hits.2,defn]
-  · rw [r.tables.calls,hits.1]
-  · rw [r.tables.ops,noOps]
-    rfl
 
 theorem dispatch (r : Recorded (callerCx s) (declared xs) (annotations xs))
     {a : Ta .empty prepEnv stateShape} {b c : Ta .empty decideEnv stateShape}

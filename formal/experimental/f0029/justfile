@@ -1278,7 +1278,7 @@ experimental-family-passes runner modules dump out:
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues \
-        FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyLogic \
+        FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyDispatchTr FamilyLogic \
         FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
@@ -1294,7 +1294,8 @@ experimental-family-passes runner modules dump out:
             managers=true
             cp FamilyPreparedInit.lean "$dir/FamilyInitialTr.lean"
             current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout FamilyPreparedValues
-                FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges)
+                FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges FamilyCalls
+                FamilyPreparedSites FamilyPreparedDispatch)
         fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
@@ -1302,7 +1303,7 @@ experimental-family-passes runner modules dump out:
             current+=(FamilyBoundLookups)
         fi
         if [[ $name = tcommit ]]; then
-            current+=(FamilyManagerMap FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
+            current+=(FamilyManagerMap FamilyCommitInit FamilyCalls FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
                 FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)
             cp FamilyCommitStep.lean "$dir/FamilyTail.lean"
             cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
