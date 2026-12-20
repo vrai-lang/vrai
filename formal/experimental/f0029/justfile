@@ -1207,6 +1207,46 @@ experimental-driver-modules runner modules:
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
 
+# #579. Prepare the same single-entry export used by the installed driver.
+experimental-action-input dump source model out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}} <<'PY'
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    dump, source, model, out = sys.argv[1:]
+    path = Path(source).resolve(strict=True)
+    dest = Path(out)
+    dest.mkdir(mode=0o700)
+    graph = subprocess.check_output([Path(dump).resolve(strict=True), path.name],
+                                    cwd=path.parent, env=dict(os.environ, VRAI_CAPTURE="1"))
+    (dest / "surface.json").write_bytes(graph)
+    (dest / "selection").write_text(model)
+    PY
+    cp DriverSelect.lean {{quote(out)}}/InductionSelect.lean
+    cp ParametricInput.lean {{quote(out)}}/
+
+# Standalone evidence gate. Needs experimental-driver-modules only.
+experimental-action-evidence runner modules dump source model out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /* && "$modules$out" != *:* ]]
+    test -f "$modules/DriverInput.olean"
+    just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
+    cp FamilyActionEvidence.lean "$out/"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in InductionSelect ParametricInput FamilyActionEvidence; do
+        (cd "$out" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done
+
 # G4 research gate. Keep the extra production imports out of the installed driver.
 # Supply completed experimental-driver-modules, the dump binary and a fresh output path.
 experimental-family-passes runner modules dump out:
@@ -1358,7 +1398,8 @@ experimental-family-passes runner modules dump out:
         if [[ $name = bad_stamp ]]; then current+=(FamilyStampUnsafe); fi
         if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe FamilyCommitControls); fi
         if [[ $name = publish ]]; then
-            current+=(FamilyEffect FamilySamples FamilyMutants FamilyBadCall
+            current+=(FamilyActionEvidence FamilyActionComparison
+                FamilyEffect FamilySamples FamilyMutants FamilyBadCall
                 FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
         for leaf in "${current[@]}"; do

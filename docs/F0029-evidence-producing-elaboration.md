@@ -261,7 +261,10 @@ All four families use [the same evaluation proof](research/f0029-family-evaluati
 for initialization, ordered choices and the full predicate list. The
 kernel checks the domain substitution at every size. This removes the
 family-specific evaluation proofs. Production translation still uses
-handwritten terms and derivations.
+handwritten terms and derivations. The [#579 action experiment](research/f0029-action-evidence.md)
+derives typing and exact successor semantics directly from structural
+evidence for publish and bounded publish. Only the separate publish
+comparison imports the current recording checker and translator.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 
