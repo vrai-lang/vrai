@@ -431,9 +431,10 @@ in EWD840 this includes the root `N` and excludes the imported
 
 The loop starts from the declared state too. Production first runs
 `defineTypes`, `declareCallables`, `declareDerived` and `declareSpecs`.
-We still need to show that the relevant freshness and lookup facts
-survive those passes, compose writes across multiple declarations and
-connect the full translation context. There is no new claim of complete
+The next section carries freshness and lookup through those passes for
+two other selections. The six singleton schedules still need that step.
+Composing writes across multiple declarations and connecting the full
+translation context remain open. There is no new claim of complete
 checker acceptance, arithmetic operator agreement or driver coverage.
 
 On both EWD840 exports the [control](../../formal/experimental/f0029/InstanceValueControl.lean)
@@ -456,6 +457,75 @@ Lean and no edits to previous proof bodies.
 Use `experimental-instance-values` with the same five arguments as
 `experimental-instance-constants` and a fresh output directory. The
 combined host run, including the entire prerequisite gate, is pending.
+
+## Callable tables and requested declarations
+
+The production prefix through `declareSpecs` covers **12/42 on each G2
+snapshot**, up from four with the original every-N signature reader.
+These are exactly the [field cases](#state-fields-and-constructor-definitions).
+Counting each selection separately gives 105 callable headers and 49
+requested references per snapshot. The proof includes unused declarations
+and requires a successful signature read for every header.
+
+* [InstanceSignatures](../../formal/experimental/f0029/InstanceSignatures.lean)
+  uses the field type reader for parameters and results under the
+  production receiver scope. It handles the snapshot store's
+  `empty_store() -> Map<Key, Option<Val>>`, the `Option<Val>` parameter
+  of `write` and the key-value store's `lookup` returning `Ret`.
+  Actions must return the selected state. A separate branch handles
+  parameterless formulas, including Consensus's unused `success`.
+* [InstanceMethods](../../formal/experimental/f0029/InstanceMethods.lean)
+  adapts the every-N declaration loops to these signatures and to files
+  containing constants and specifications. The proof uses the production
+  header extraction, receiver lookup and record scope lemmas.
+  [InstanceSpecs](../../formal/experimental/f0029/InstanceSpecs.lean)
+  proves registration in source order, including `spec main` in Consensus.
+  This step covers one root unit, ordinary state implementations and
+  free functions, with distinct keys and no generic callables or traits.
+* [InstanceCallTables](../../formal/experimental/f0029/InstanceCallTables.lean)
+  proves that `declareCallables`, `declareDerived` and `declareSpecs` run
+  from the actual field result. Only the three declaration tables can
+  change. For any key, both the signature and the entire source function
+  with its origin agree with the header search, including missing keys.
+  [InstanceTargets](../../formal/experimental/f0029/InstanceTargets.lean)
+  keeps the production reader result and checks each occurrence of init,
+  next, assumptions, invariants and any filters against these tables.
+  None of these twelve selections exercises a filter. For instance,
+  Consensus requests `State::init_inv` even though the spec names
+  `State::init`. This is an agreement on table entries. Actual calls
+  within bodies and the later `lowerModel` pass remain separate goals.
+
+For 07, 14, 15, 18, 19, 25 and 26 the constant schedule is empty.
+[InstanceBodyEntry](../../formal/experimental/f0029/InstanceBodyEntry.lean)
+therefore reaches the start of production body checking. For 28 and 29
+[InstanceLive](../../formal/experimental/f0029/InstanceLive.lean) proves
+the two local checks for `GOAL = 4` in the actual state at entry to
+`defineConsts`, including recording and literal agreement. It does
+not run the other constants or account for their intervening writes.
+The full checker result paired with a certificate remains at 2/42.
+
+The [control](../../formal/experimental/f0029/InstanceCallControl.lean)
+replaces only the body of the snapshot store's `add` with the body of
+`update`. Both have the same present signature. The first guard changes
+from equality to a conjunction. The kernel rules out this production
+pass result even though every signature, name and origin stays the same.
+Proving the lookup facts for an arbitrary state satisfying the table
+relation reduced the control from 62.53 to 1.50 s.
+
+The guarded run used the isolated modules from `e3d8995d0`, cached
+dependencies and the same exports as the field run. The 13 distinct
+[cases](../../formal/experimental/f0029/InstanceCallCase.lean) took
+17.41 summed wall seconds, peaking at 1,899,855,872 bytes RSS on Echo.
+The eight body entry proofs took 5.70 s, including both Consensus exports.
+The two literal cases took 2.65 s to rebuild and another 1.41 s to check
+at production entry. All axiom reports contained only `propext`,
+`Classical.choice` and `Quot.sound`. There are 30 new theorem declarations,
+including the control and private lemmas, zero prior proof edits and
+zero model-specific Lean for the positive cases.
+
+Use `experimental-instance-calls` with the same five arguments as
+`experimental-instance-fields` and a fresh output directory. The combined
+host run rebuilds the field gate first and remains pending.
 
 ## Boundary of the full checker proofs
 

@@ -1643,3 +1643,36 @@ experimental-instance-values installation family current pinned out:
             *-08|*-10|*-11|*-22|*-23|*-24) check_case InstanceScheduleCase ;;
         esac
     done
+
+# Continue every field case through the production callable and spec passes.
+experimental-instance-calls installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-fields {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSignatures InstanceMethods InstanceSpecs InstanceCallTables InstanceTargets \
+        InstanceLiteral InstanceValues InstanceLive; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{07,14,15,18,19,20,25,26,27,28,29,30} pinned-07; do
+        dir="$out/proof-$slot"
+        echo "Calls $slot"
+        check_case InstanceCallCase
+        case "$slot" in
+            *-07|*-14|*-15|*-18|*-19|*-25|*-26) check_case InstanceBodyEntry ;;
+            *-28|*-29) check_case InstanceValueCase; check_case InstanceLiveCase ;;
+        esac
+        if [[ "$slot" = current-14 ]]; then check_case InstanceCallControl; fi
+    done

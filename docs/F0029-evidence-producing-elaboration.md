@@ -299,16 +299,22 @@ The [constant value check](research/f0029-instance-agreement.md#literal-constant
 connects 53 of 104 declarations across 27/42 selections per snapshot to
 production checking, translation and checked 64-bit literal evaluation.
 Six single-declaration selections also run both production constant
-loops from the declared state. Composing these checks with the
-intervening definition passes and handling other expressions remain open.
+loops from the declared state. They still need the intervening
+definition passes. Other constant expressions remain open.
 The [field definition check](research/f0029-instance-agreement.md#state-fields-and-constructor-definitions)
 reaches 12/42 per snapshot. It checks the production state after
 `defineTypes`, including declaration IDs, source field order and the
 nominal and erased layouts. Swapping equal-typed fields or changing
 an atom domain preserves the erased type and fails agreement.
-The proof reaches callable tables for 4/42, including both
-`lost_update` selections. Full production checker acceptance paired
-with a certificate remains at 2/42 G2 selections. The installed receipt
+The [callable table proof](research/f0029-instance-agreement.md#callable-tables-and-requested-declarations)
+reaches the same 12/42. It checks all 105 headers and links all 49
+requested references per snapshot to the production signatures and
+source declarations. Seven selections with empty constant schedules
+reach the start of body checking. In two others the literal subchecks
+now start at the actual entry to `defineConsts`. The order of writes
+across multiple constants still needs a proof.
+Full production checker acceptance paired with a certificate remains
+at 2/42 G2 selections. The installed receipt
 still covers the experimental semantics. The next shared work concerns
 range and alias definitions, body checking, translation and execution
 agreement, and user strengthening.
