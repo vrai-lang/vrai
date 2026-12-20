@@ -208,17 +208,26 @@ two checks.
     deferred.
   - Bounded table keys are still a gap.
 
-**Admission repair (after the checkpoint 12 review).** Six shapes Rust rejects were admitted.
-Each is now refused (`probe_refusals`):
-- rebinding an instance name;
-- rebinding the key an instance was taken at;
-- `self` as a value;
-- binding an action's state;
-- `I::new()` in a step;
-- an operation in a function.
+**Admission repair (after the checkpoint 12 reviews).** Two review rounds found shapes that
+Rust rejects and load admitted: 6, then 16. Admission is now an allowlist of instance shapes
+(`blockHandles`), and every other shape is refused.
 
-`SemAdmission` ties every effect model's admission to Rust's, and `counters_branch` is its one
-listed exception. The substitution theorem is unchanged.
+The 23 review probes and variants, and seven more controls, are fixtures. Each is refused at load
+(two of them by the record-literal check, the rest by the handle discipline):
+- the 7 from the first round (`probe_refusals`);
+- the 16 from the second round and 7 more (`variant_refusals`): a field copy, a copy through a
+  bound state record, a handler record in an instance field, a key's name reused for its
+  instance, a handler parameter, a rebound key parameter, and an unused function with a state
+  parameter.
+
+`SemAdmission` covers every fixture and corpus effect model: `load` refuses exactly when Rust
+rejects, except for eight listed exceptions, each refused on purpose. Two are shapes Rust admits
+and the allowlist refuses: a key parameter rebound to a constant, and an unused function with a
+state parameter. The substitution theorem
+and `SemEffectLink` are unchanged.
+
+What is proved about admission is agreement on these fixtures. It is not a proof that the
+allowlist implies Rust's discipline in general.
 
 **Generating the correspondence from F0029 evidence** (not started). The 256-world check
 shows proof reuse, not speed, and it is hand-scoped. Generating it would need:

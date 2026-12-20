@@ -108,25 +108,45 @@ second operation on an instance already consumed. Aliased: `self.left` moved to 
 theorem handle_refusals :
     frameGap (load countersConfused "confused") = some "handle discipline: instance put in the wrong place" ∧
     frameGap (load countersCrossed "crossed") = some "handle discipline: instance put in the wrong place" ∧
-    frameGap (load countersDropped "dropped") = some "handle discipline: instance not put back" ∧
+    frameGap (load countersDropped "dropped") = some "handle discipline: instance not put back exactly once" ∧
     frameGap (load countersTwice "twice") = some "handle discipline: instance used twice: p" ∧
     frameGap (load countersAliased "aliased") = some "handle discipline: unsupported use of an instance" := by
   decide +kernel
 
-/-- **Six more shapes Rust rejects, refused at load.** A name rebound over a live instance
-(`shadow`) or over the key an instance was taken at (`key_rebind`); `self` bound as a value
-and its field reused (`selfalias_dup`, `selfalias_twice`); an action's resulting state bound
-and its instance reused (`action_dup`); an instance made in a step (`fresh_drop`); and an
-operation in a function (`fn_op`). `SemAdmission` ties every effect fixture's admission to
-Rust's. -/
+/-- **Seven more shapes Rust rejects, refused at load.** A name rebound over a live instance
+(`shadow`); an instance taken at a key that is not a parameter (`key_rebind`); `self` bound as a
+value and its field reused (`selfalias_dup`, `selfalias_twice`); an action's resulting state
+bound and its instance reused (`action_dup`); an instance made in a step (`fresh_drop`); and an
+operation in a function (`fn_op`). `SemAdmission` ties every fixture's admission to Rust's. -/
 theorem probe_refusals :
     frameGap (load probeShadow "good") = some "handle discipline: instance name rebound" ∧
-    frameGap (load probeKeyRebind "good") = some "handle discipline: instance name rebound" ∧
+    frameGap (load probeKeyRebind "good") = some "handle discipline: unsupported use of an instance" ∧
     frameGap (load probeSelfaliasDup "good") = some "handle discipline: unsupported use of an instance" ∧
     frameGap (load probeSelfaliasTwice "good") = some "handle discipline: unsupported use of an instance" ∧
     frameGap (load probeActionDup "good") = some "handle discipline: unsupported use of an instance" ∧
     frameGap (load probeFreshDrop "good") = some "handle discipline: instance made outside init" ∧
     frameGap (load probeFnOp "good") = some "handle discipline: instance in a function" := by
+  decide +kernel
+
+/-- **The admitted fragment is an allowlist.** The 16 second-round variants Rust rejects are
+each refused at load with the handle discipline: fresh instances in a step or placed twice or
+dropped, rebinding through tuple patterns or nested blocks, constant keys, operations in nested
+branches, and `self` reached through blocks, branches, tuples and function arguments. So are a
+field copy (`right: self.left`), a field of a bound state record copied, a key's name reused for
+the instance taken at it, and two shapes Rust admits (listed exceptions in `SemAdmission`): a
+key parameter rebound to a constant, and an unused function with a state parameter. A handler
+record in an instance field, and a handler parameter given a handler record, are refused
+earlier, by the record-literal check. -/
+theorem variant_refusals :
+    [varFieldFreshInStep, varFreshWholeRecord, varInitFreshDroppedTuple, varInitFreshTuple,
+      varInitFreshTwice, varInstRebindTuplepat, varKeyAliasTwoTakes, varKeyRebindInnerQuant,
+      varKeyTupleRebind, varNestedBlockRebind, varNestedIf, varSelfBlockalias, varSelfFnarg,
+      varSelfIfalias, varSelfTuple, varSelfTupleNested, countersCopy, varKeyParamRebound,
+      varSelfRecordLocal, varKeyPatternReuse, varFnStateUnused].all
+      (fun g => (frameGap (load g "good")).any (·.startsWith "handle discipline: ")) = true ∧
+    [varHandlerLiteral, varFnHandlerParam].all
+      (fun g => match load g "good" with | .gap (.construct "record type" _) => true | _ => false) =
+      true := by
   decide +kernel
 
 /-- **The boundary refuses, it does not skip.** An operation inside an `if` branch is outside
@@ -191,5 +211,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.handle_refusals
 #print axioms SourceSem.EffectControls.handle_boundary
 #print axioms SourceSem.EffectControls.probe_refusals
+#print axioms SourceSem.EffectControls.variant_refusals
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation
