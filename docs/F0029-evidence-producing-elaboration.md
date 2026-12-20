@@ -20,10 +20,40 @@ all callers and the claim it supports have been accounted for.
 ## Experimental Boolean records
 
 The [B0 contract](research/f0029-b0.md) fixes the source language, operational
-observations, bounds and first refusals for #543. A single structural proof
-must cover every eligible, ordinarily accepted graph. Its intended consumer
-is the installed Rust search verifier through `Components.establish`. Source
-admission is proved. Production correspondence and installation remain open.
+observations, bounds and first refusals for #543.
+[`produce_complete_of_source`](../formal/experimental/f0029/B0Evidence.lean)
+proves that every reading satisfying `SpecB0` and `Within language` yields a
+checked result from `Machine.produce`. It requires no ordinary checker result.
+`OriginAgreement` identifies the fields, frame, packed actions and method
+bodies. `RequestAgreement` retains every written reference in order, including
+duplicates, and identifies its resolved Boolean term at the same physical slot.
+
+The proof follows the source structure. [Field positions](../formal/experimental/f0029/B0Projection.lean)
+select typed paths through the packed state, including the singleton case.
+[Expression resolution](../formal/experimental/f0029/B0Resolve.lean) takes
+its expected type from the enclosing context or the sibling operand.
+[Assignments](../formal/experimental/f0029/B0Assignments.lean) read a shared
+receiver and pack in field declaration order. The [method traversal](../formal/experimental/f0029/B0Schedule.lean)
+works for any prefix of resolved methods and checks unrequested bodies too.
+[Input resolution](../formal/experimental/f0029/B0Input.lean) connects those
+passes to the existing resolver for all six top-level orders.
+
+The order discrepancy recorded at the contract freeze is resolved.
+The [finite classifier](../formal/experimental/scope/ScopeClassify.lean)
+checks the three independent declarations at phase zero in source order
+when the unit consists of one nonempty Boolean record, its matching plain
+monomorphic implementation and one model. This rule concerns declaration
+shape. Other site tests still apply. [`declaration_pass`](../formal/experimental/f0029/B0Order.lean)
+covers all B0 declaration sites. The experimental `b0-contract` recipe in
+[b3.just](../formal/experimental/f0029/b3.just) now checks 24 modules.
+Its [controls](../formal/experimental/f0029/B0EvidenceControls.lean) check
+engine-linked binding on the original and reversed orders and rejection of
+a duplicate implementation and an invalid member.
+
+The next consumer is the installed Rust search verifier through
+`Components.establish`. Production translation, semantic correspondence,
+full finite binding and installed B0 issuance remain open. Ordinary checker
+completeness is a separate question under [F0028](F0028-translation-completeness-plan.md).
 
 ## Finite Rust evidence
 
