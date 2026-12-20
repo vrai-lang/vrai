@@ -1,0 +1,11 @@
+# Research only. Produce data for a separate stock Lean invocation.
+inventory install out:
+    python3 -IB inventory.py {{quote(install)}} {{quote(out)}}
+
+gate out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    test -d "$out"
+    cp Deadlock.lean "$out/"
+    printf '%s\n' 'import Deadlock' '#eval Deadlock.inventory "inventory.json"' > "$out/Gate.lean"
