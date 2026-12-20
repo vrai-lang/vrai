@@ -117,6 +117,14 @@ A failed experiment leaves the proof roadmap unchanged.
 Treat fairness translation, machine closure and antecedent reachability
 as separate obligations. Failure to establish closure is inconclusive.
 
+**[Milestone 7](https://github.com/vrai-lang/vrai/milestone/7) · Fair liveness and temporal preservation.**
+[#599](https://github.com/vrai-lang/vrai/issues/599) targets Lasso as the
+canonical Lean temporal certification backend. Rust `spock check` remains
+the fast checker. Start with a finite-model adapter for state predicates.
+Retire the seven-shape coverage restriction only after the
+[F0029 removal gates](../F0029-evidence-producing-elaboration.md#temporal-certification)
+are met.
+
 **Later.** Resume #158 against a pinned integration branch. Establish exact
 CLI defaults, raw AST coverage and explicit release exclusions first.
 Then add patterns, guards, closures and subsequent feature families in
