@@ -214,8 +214,8 @@ The [readiness recipe](../../formal/experimental/f0029/justfile)
 `experimental-rust-search-readiness` takes the delivery directory and
 a fresh absolute output path under `/private/tmp`. It generates `host.sh`
 for execution outside just. The checkout must have the Git objects for
-the [B1/B2 consumer](https://github.com/vrai-lang/vrai/tree/c5cf356588c559f8941cec2e58ac6a1e95d60dc9)
-and [#581](https://github.com/vrai-lang/vrai/tree/36d3795fad5bb2d26221f67d5f74cfec8208754e).
+the [B1/B2 consumer](https://github.com/vrai-lang/vrai/tree/b577d6d5307708d9165f5bb936b211aa97da9e92)
+and [#581](https://github.com/vrai-lang/vrai/tree/410e3dfee0046c8acf743ef3fde315e20a55596e).
 The plan stages their sources, checks the import firewall and builds
 239 generic modules sequentially with the lane guard. It installs the
 opt-in binary, runs capture controls and checks both selections through
@@ -225,7 +225,7 @@ directory after diagnosis.
 The trusted builder must use fresh outputs from this guarded build.
 The [stager](../../formal/experimental/f0029/rust_search_stage.py)
 checks an independent digest of the source closure, its edges and the
-unchanged concrete proof template. The CLI embeds a digest of the
+unchanged concrete proof templates. The CLI embeds a digest of the
 installation manifest at compile time. That manifest binds the checker,
 compiled modules, proof inputs, interpreter, guard and stock Lean binary.
 This assumes a trusted compiler, toolchain libraries and build environment.
@@ -235,12 +235,13 @@ pin and cannot certify. Removing a required module from a sealed build
 fails before search.
 
 The [checker](../../formal/experimental/f0029/rust_search_check.py)
-runs two guarded processes. First it evaluates the complete consumer on
-the staged bytes. Then it requires the quoted pair's concrete theorem
+runs three guarded processes as of checkpoint 21. First it evaluates
+the complete consumer on the staged bytes. Second it checks the concrete
+row theorem described below. Third it requires the quoted pair's theorem
 `F0029.RustSearch.Run.verified`, its exact type, the dependency audit,
 the same result as the first process and the expected import closures.
 Lean can evaluate later commands after an elaboration error. Intermediate
-JSON has no authority. Only successful completion of both processes can
+JSON has no authority. Only successful completion of all three processes can
 write the claim and emit the acceptance marker. The parent requires the
 reply digest from that process, checks the closed reply schema and
 revalidates custody before source-tier report assembly.
@@ -302,3 +303,25 @@ The exact generated slot and source occurrence still require the checked
 consumer. Rust checks agreement with the retained request and rules out
 impossible offsets. A transport rejection cannot establish that the
 consumer rejects a semantically wrong but internally consistent input.
+
+## 21. Concrete row theorem
+
+The installed verifier checks the upstream
+[`RustSearchKernel.lean`](https://github.com/vrai-lang/vrai/blob/b577d6d5307708d9165f5bb936b211aa97da9e92/formal/experimental/f0029/RustSearchKernel.lean)
+on the same private packet. The executable proposes a model. The kernel
+establishes `Components` for that model, packet and result. This covers
+the IR rows and lowering check, the finite certificate, the source verdict
+and, for a violation, the named replay with the checked occurrence and
+physical slot. The wrapper checks the type of `Kernel.checked`, audits
+the axioms of that theorem and `Kernel.Components.establish`, checks the
+loaded imports, rereads the input and compares the projected result
+byte for byte with the first process's proposal.
+
+`Components.establish` requires both production passes, accepted translation,
+equality to the proposed model and alignment of the request inventory.
+The separately reviewed body sweep is a partial result toward those
+premises. Its diagnostic imports stay outside the installed consumer.
+The final process still has to prove `Established` independently. The
+readiness gate requires the row check to succeed before it accepts the
+known production reduction error as a refusal. No intermediate result
+can trigger a second search, a fallback or a claim.

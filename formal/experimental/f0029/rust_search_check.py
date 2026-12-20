@@ -10,6 +10,21 @@ import sys
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
+ENDPOINTS = {
+    "RustSearchReadiness": (),
+    "RustSearchKernel": ("Kernel.checked", "Kernel.Components.establish"),
+    "RustSearchVerify": ("Run.verified",),
+}
+# The candidate model is quoted by the consumer. This theorem proves the
+# component facts for it. Only Run.verified can discharge Established.
+ROWS = """
+namespace F0029.RustSearch.Kernel
+example : Components capture.1 capture.2.1 capture.2.2 := checked
+run_cmd do
+  IO.FS.writeFile "rows-imports.json" (importGraph (← Lean.getEnv)).compress
+#eval IO.FS.writeFile "rows.json" (response capture.1 capture.2.2).compress
+end F0029.RustSearch.Kernel
+"""
 # The reviewed target remains intact. Reassert its precise type before
 # projecting the very pair used in that theorem, never the proposed result.
 AFTER = """
@@ -27,13 +42,13 @@ def require(ok: bool, reason: str) -> None:
         raise ValueError(reason)
 
 
-def imports(work: Path, verified: bool) -> None:
+def imports(work: Path, filename: str) -> None:
     expected = json.loads((HERE / "edges.json").read_bytes())
-    if verified:
+    if filename != "loaded.json":
         expected["RustSearchReadiness"] = ["RustSearchQuote"]
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
-    path = work / ("verified-imports.json" if verified else "loaded.json")
+    path = work / filename
     loaded = {}
     for name, deps in json.loads(path.read_bytes()):
         if project(name):
@@ -42,17 +57,17 @@ def imports(work: Path, verified: bool) -> None:
     require(loaded == expected, "compiled consumer import closure mismatch")
 
 
-def check(work: Path, leaf: str, compile_module: bool) -> None:
+def check(work: Path, leaf: str) -> None:
     runner, lean = (HERE / "tools").read_text().splitlines()
     cmd = [sys.executable, "-B", runner, "--lean-path", f"{work}:{HERE / 'modules'}",
            lean, "-j1", "-M16384", "-DwarningAsError=true"]
-    if compile_module:
+    if leaf == "RustSearchReadiness":
         cmd.extend(["-o", leaf + ".olean"])
     proc = subprocess.run([*cmd, leaf + ".lean"], cwd=work, capture_output=True)
-    audit_process(proc, leaf, compile_module)
+    audit_process(proc, leaf)
 
 
-def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str, compile_module: bool) -> None:
+def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str) -> None:
     if proc.returncode:
         detail = (proc.stdout + proc.stderr)[-3000:].decode(errors="replace")
         raise ValueError(f"{leaf} exit {proc.returncode}: {detail}")
@@ -62,8 +77,8 @@ def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str, compile_m
             "guard did not complete")
     print(f"{leaf}: {status['wall']:.3f}s, {status['peak_bytes']} bytes", file=sys.stderr)
     require(b"sorryAx" not in proc.stdout, "unchecked declaration")
-    if not compile_module:
-        endpoint = "'F0029.RustSearch.Run.verified'"
+    for name in ENDPOINTS[leaf]:
+        endpoint = f"'F0029.RustSearch.{name}'"
         lines = [line for line in proc.stdout.decode().splitlines() if endpoint in line]
         require(len(lines) == 1, "missing or repeated endpoint audit")
         report = re.fullmatch(re.escape(endpoint) + r" depends on axioms: \[([^\]]+)\]", lines[0])
@@ -72,25 +87,34 @@ def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str, compile_m
         }, "unexpected endpoint audit")
 
 
+def conclusion(work: Path, output: str, data: bytes, proposed: bytes) -> bytes:
+    imports(work, output + "-imports.json")
+    require((work / "rust-run.json").read_bytes() == data, f"input changed during {output}")
+    result = (work / (output + ".json")).read_bytes()
+    require(result == proposed, f"{output} and proposed result disagree")
+    return result
+
+
+def proof(work: Path, leaf: str, after: str, output: str, data: bytes, proposed: bytes) -> bytes:
+    template = (HERE / (leaf + ".lean")).read_text()
+    (work / (leaf + ".lean")).write_text("import RustSearchReadiness\n" + template + after)
+    check(work, leaf)
+    return conclusion(work, output, data, proposed)
+
+
 def verify(work: Path, data: bytes) -> dict:
     packet = work / "rust-run.json"
     packet.write_bytes(data)
     first = "RustSearchReadiness"
-    target = "RustSearchVerify"
     (work / (first + ".lean")).write_bytes((HERE / (first + ".lean")).read_bytes())
-    check(work, first, True)
-    imports(work, False)
+    check(work, first)
+    imports(work, "loaded.json")
     require(packet.read_bytes() == data, "input changed during readiness")
     proposed = (work / "proposal.json").read_bytes()
     print("executable premises passed, kernel check pending", file=sys.stderr)
-    template = (HERE / (target + ".lean")).read_text()
-    (work / (target + ".lean")).write_text("import RustSearchReadiness\n" + template + AFTER)
-    check(work, target, False)
-    imports(work, True)
-    require(packet.read_bytes() == data, "input changed during verification")
-    result = (work / "verified.json").read_bytes()
-    require(result == proposed, "theorem and proposed result disagree")
-    return json.loads(result)
+    proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
+    print("row theorem checked, production proof pending", file=sys.stderr)
+    return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed))
 
 
 def main() -> None:

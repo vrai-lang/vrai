@@ -12,12 +12,13 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-CONSUMER = "c5cf356588c559f8941cec2e58ac6a1e95d60dc9"
-SOURCE = "36d3795fad5bb2d26221f67d5f74cfec8208754e"
+CONSUMER = "b577d6d5307708d9165f5bb936b211aa97da9e92"
+SOURCE = "410e3dfee0046c8acf743ef3fde315e20a55596e"
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "leanprover--lean4---v4.37.0"
-PIN = "45726c0b57e4d7af16f98e67ef3195fb5dffe5703c9dd63f41bdb581aacfbe59"
-CHECKER = ("RustSearchVerify.lean", "RustSearchReadiness.lean", "rust_search_check.py", "edges.json")
+PIN = "b9738feb65adb37c0c7d12c61ce445e77e8a4cb8cfc4301fee9dd9481fee6f81"
+TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
+CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json")
 
 
 def require(ok: bool, message: str) -> None:
@@ -55,7 +56,8 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
             shutil.copyfile(path, generic / path.name)
     shutil.copyfile(formal / "experimental/semantics/firewall.py", generic / "firewall.py")
     for args in (["--self-test"], "SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict".split(),
-                 "--generic SemVerdict SemEngine SemDomain SemOutcome SemCorrupt".split()):
+                 "--generic SemVerdict SemEngine SemDomain SemOutcome".split(),
+                 ["--consumer", "SemCorrupt"]):
         subprocess.run([sys.executable, "-IB", "firewall.py", *args], cwd=generic, check=True)
     audit = runpy.run_path(str(here / "rust_imports.py"))
     audit["main"](generic)
@@ -70,7 +72,8 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
         dst = out / "src" / (name.replace(".", "/") + ".lean")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
-    shutil.copyfile(here / "RustSearchVerify.lean", out / "RustSearchVerify.lean")
+    for name in TARGETS:
+        shutil.copyfile(here / name, out / name)
     for name in ("RustSearchReadiness.lean", "rust_search_check.py"):
         shutil.copyfile(Path(__file__).with_name(name), out / name)
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
