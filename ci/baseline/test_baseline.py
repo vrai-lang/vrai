@@ -225,9 +225,9 @@ class RustScoring(unittest.TestCase):
     IDENTITY = ident("x.spock", "m", "1" * 64,
                      ("assumptions[0]:enough", "invariants[0]:S::a", "properties[0]:S::live"))
 
-    def score(self, outcome: dict, timed_out: bool = False, **report) -> tuple:
+    def score(self, outcome: dict, timed_out: bool = False, code: int = 0, **report) -> tuple:
         line = json.dumps({"model": "m", "outcome": outcome, **report}).encode()
-        return run.score_rust(self.IDENTITY, {"timed_out": timed_out, "exit": 0}, b"noise\n" + line)
+        return run.score_rust(self.IDENTITY, {"timed_out": timed_out, "exit": code}, line)
 
     def test_safe_establishes_all_but_unchecked(self):
         outcome, verdict, failing, requests, _ = self.score({"kind": "ok"}, unchecked=["S::live"], distinct=3)
@@ -252,7 +252,7 @@ class RustScoring(unittest.TestCase):
             self.score({"kind": "ok"}, unchecked=["S::elsewhere"])
 
     def test_violation_refutes_its_request_and_leaves_the_rest_open(self):
-        _, verdict, failing, requests, _ = self.score({"kind": "invariant", "name": "S::a"})
+        _, verdict, failing, requests, _ = self.score({"kind": "invariant", "name": "S::a"}, code=12)
         self.assertEqual((verdict, failing), (Verdict.VIOLATION, "invariants[0]:S::a"))
         self.assertEqual(requests["assumptions[0]:enough"], Status.OPEN)
 
@@ -260,37 +260,37 @@ class RustScoring(unittest.TestCase):
         identity = ident("x.spock", "m", "1" * 64, ("refines[0]:spec::main via S::as_spec",))
         line = json.dumps({"model": "m", "outcome": {"kind": "step_property",
                                                      "name": "refines spec::main via S::as_spec"}}).encode()
-        scored = run.score_rust(identity, {"timed_out": False, "exit": 12}, line)
+        scored = run.score_rust(identity, {"timed_out": False, "exit": 13}, line)
         self.assertEqual(scored[2], "refines[0]:spec::main via S::as_spec")
 
     def test_typing_deadlock_and_fault_are_mandatory_failures(self):
-        self.assertEqual(self.score({"kind": "invariant", "name": "S.f: 0..=1"})[2], "mandatory:typing:S.f: 0..=1")
-        self.assertEqual(self.score({"kind": "deadlock"})[2], "mandatory:deadlock")
-        self.assertEqual(self.score({"kind": "error", "cause": "undefined", "message": "x"})[2], "mandatory:fault")
+        self.assertEqual(self.score({"kind": "invariant", "name": "S.f: 0..=1"}, code=12)[2], "mandatory:typing:S.f: 0..=1")
+        self.assertEqual(self.score({"kind": "deadlock"}, code=11)[2], "mandatory:deadlock")
+        self.assertEqual(self.score({"kind": "error", "cause": "undefined", "message": "x"}, code=150)[2], "mandatory:fault")
 
     def test_an_unmatched_named_request_fails_scoring(self):
         with self.assertRaisesRegex(InventoryError, "not a request"):
-            self.score({"kind": "property", "name": "S::other"})
+            self.score({"kind": "property", "name": "S::other"}, code=13)
 
     def test_budget_stops_are_resource_exhaustion(self):
         self.assertEqual(self.score({"kind": "ok"}, timed_out=True)[0], Outcome.RESOURCE_EXHAUSTED)
-        limit = self.score({"kind": "error", "cause": "limit", "message": "more than 5000000 states"})
+        limit = self.score({"kind": "error", "cause": "limit", "message": "more than 5000000 states"}, code=150)
         self.assertEqual(limit[0], Outcome.RESOURCE_EXHAUSTED)
         budget = self.score({"kind": "error", "cause": "budget",
-                             "message": "stopped after 5096929 distinct states (limit 5000000)"})
+                             "message": "stopped after 5096929 distinct states (limit 5000000)"}, code=20)
         self.assertEqual(budget[0], Outcome.RESOURCE_EXHAUSTED)
 
     def test_an_unbounded_proof_is_safe_only_when_proved(self):
         self.assertEqual(self.score({"kind": "proved"}, obligations=3)[1], Verdict.SAFE)
-        failed = self.score({"kind": "failed"}, obligations=3, failed=1,
+        failed = self.score({"kind": "failed"}, code=12, obligations=3, failed=1,
                             failures=[{"kind": "well_defined", "label": "x", "reachability": None}])
         self.assertEqual(failed[0], Outcome.OPEN_OBLIGATION)
         with self.assertRaisesRegex(InventoryError, "reachable proof failure"):
-            self.score({"kind": "failed"}, obligations=1,
+            self.score({"kind": "failed"}, code=12, obligations=1,
                        failures=[{"kind": "invariant", "label": "x", "reachability": {"kind": "reachable", "steps": 1}}])
 
     def test_no_report_is_a_load_failure(self):
-        outcome = run.score_rust(self.IDENTITY, {"timed_out": False, "exit": 2}, b"error: parse")[0]
+        outcome = run.score_rust(self.IDENTITY, {"timed_out": False, "exit": 2}, b"")[0]
         self.assertEqual(outcome, Outcome.LOAD_FAILURE)
 
 

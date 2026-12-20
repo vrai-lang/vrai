@@ -11,8 +11,8 @@ import re
 
 from hosted_install import hosted, lean_binary, receipt, unpack, verify
 from hosted_plan import cohorts
-from inventory import Identity, ROOT, canonical, require, sha256
-from rows import Outcome, Verdict
+from inventory import Identity, ROOT, canonical, git, require, sha256
+from rows import Outcome, Status, Verdict
 from run import RUST_MAX_DISTINCT, RUST_WALL, check_sources, extract, run_one, score_rust
 from strict import score_strict
 from strict_run import COMMAND, STRICT_WALL, installation
@@ -29,8 +29,9 @@ def public(text: str) -> str:
 
 
 def sanitize(raw: str, work: Path) -> str:
-    for old, replacement in [(work, "$WORK"), (ROOT, "$REPO"), (Path.home(), "$HOME")]:
-        raw = raw.replace(str(old), replacement)
+    # HOME varies between runners and must never expand the allowed roots.
+    for old, replacement in [(work, "$WORK"), (ROOT, "$REPO")]:
+        raw = re.sub(re.escape(str(old)) + r"""(?=/|$|[\s"'\\])""", replacement, raw)
     raw = re.sub(r"""/tmp/[^/\s"'\\]+""", "$TMP", raw)
     return public(raw)
 
@@ -44,13 +45,44 @@ class Answer:
     detail: str
 
 
-def score(identity: Identity, path: str, attempt: dict, data: bytes, build: dict) -> Answer:
+def subject(identity: Identity, revision: str) -> tuple[str, list[str], str]:
+    """Reconstruct Selection::of and the B3 graph from the assigned Git blobs.
+
+    The two frozen inventories have only simple module imports, optionally
+    aliased or parameterized. Reject unsupported import syntax instead of
+    guessing its resolution or accepting a digest supplied by the process.
+    """
+    entry = Path(identity.entry)
+    root = next((p for p in entry.parents if p.name == "spec"), entry.parent)
+    relative = entry.relative_to(root).as_posix()
+    files: dict[str, str] = {}
+    edges = []
+    for file in identity.graph:
+        name = Path(file.path).relative_to(root).as_posix()
+        data = git("show", f"{revision}:spock/{file.path}")
+        require(sha256(data) == file.sha256 and name not in files, "source differs from assigned graph")
+        files[name] = data.decode()
+        # Span offsets in spock_syntax are bytes, including the final ; or }.
+        uses = list(re.finditer(rb"(?m)^[ \t]*(use\s+(\w+)(?:\s+as\s+\w+)?\s*(?:;|\{[^{}]*\}))", data))
+        require(tuple(m[2].decode() for m in uses) == file.imports, "unsupported frozen import syntax")
+        edges.extend([name, m.start(1), m.end(1), m[2].decode() + ".spock", None] for m in uses)
+    require(relative in files and all(e[3] in files for e in edges), "incomplete source graph")
+    return relative, sorted(files), sha256(canonical([relative, files, sorted(edges)]))
+
+
+def score(identity: Identity, path: str, attempt: dict, data: bytes, build: dict, revision: str) -> Answer:
     if path == "rust":
         return Answer(*score_rust(identity, attempt, data))
     result = score_strict(identity.requests, identity.entry, identity.model, attempt["exit"],
                           attempt["timed_out"], data, STRICT_WALL, build["pins"])
     if result.verdict is not None:
-        setup = json.loads(data)["evidence"]["identity"]["certification"]
+        envelope = json.loads(data)
+        emitted = envelope["evidence"]["identity"]
+        if (emitted["model"]["entry"], envelope["files"], emitted.get("graph")) != subject(identity, revision):
+            return Answer(Outcome.VERIFIER_FAILURE, None, None,
+                          {r: Status.NOT_CHECKED for r in identity.requests},
+                          "report contract, strict source identity mismatch")
+        setup = emitted["certification"]
         require(isinstance(setup, dict) and setup.get("toolchain") == build["build_txt_sha256"],
                 "certificate from another toolchain")
     return Answer(result.outcome, result.verdict, result.failing, result.requests, result.detail)
@@ -68,7 +100,7 @@ def measured(wall: float, peak: int) -> None:
             "invalid measurement")
 
 
-def replay(identity: Identity, path: str, attempt: dict, build: dict) -> Answer:
+def replay(identity: Identity, path: str, attempt: dict, build: dict, revision: str) -> Answer:
     require(set(attempt) == {"command", "exit", "timed_out", "wall_s", "peak_bytes", "stdout", "stderr",
                              "stdout_sha256", "stderr_sha256", "limit_s"}, "unexpected attempt fields")
     require(attempt["command"] == commands(identity)[path] and attempt["limit_s"] == LIMITS[path],
@@ -79,10 +111,10 @@ def replay(identity: Identity, path: str, attempt: dict, build: dict) -> Answer:
             "invalid exit or timeout")
     for stream in ("stdout", "stderr"):
         require(sha256(public(attempt[stream]).encode()) == attempt[stream + "_sha256"], "stream digest mismatch")
-    return score(identity, path, attempt, attempt["stdout"].encode(), build)
+    return score(identity, path, attempt, attempt["stdout"].encode(), build, revision)
 
 
-def capture(identity: Identity, path: str, source: Path, work: Path, build: dict) -> dict:
+def capture(identity: Identity, path: str, source: Path, work: Path, build: dict, revision: str) -> dict:
     hosted()
     root = work / "install"
     args = commands(identity)[path]
@@ -95,12 +127,12 @@ def capture(identity: Identity, path: str, source: Path, work: Path, build: dict
     attempt = {"command": args, "exit": code, "timed_out": timed_out, "wall_s": round(wall, 3),
                "peak_bytes": peak, "limit_s": LIMITS[path]}
     raw = (work / f"{path}.stdout").read_bytes()
-    before = score(identity, path, attempt, raw, build)
+    before = score(identity, path, attempt, raw, build, revision)
     for stream in ("stdout", "stderr"):
         text = (work / f"{path}.{stream}").read_bytes().decode()
         attempt[stream] = sanitize(text, work)
         attempt[stream + "_sha256"] = sha256(attempt[stream].encode())
-    after = replay(identity, path, attempt, build)
+    after = replay(identity, path, attempt, build, revision)
     require((before.outcome, before.verdict, before.failing, before.requests) ==
             (after.outcome, after.verdict, after.failing, after.requests), "sanitization changed a result")
     return attempt
@@ -127,7 +159,7 @@ def shard(work: Path, slot: int, expected: str) -> None:
         if name not in sources:
             sources[name] = extract(inv, work / name)
         identity = next(i for i in inv.identities if i.key == key)
-        attempts = {p: capture(identity, p, sources[name], work, build["installation"]) for p in LIMITS}
+        attempts = {p: capture(identity, p, sources[name], work, build["installation"], inv.revision) for p in LIMITS}
         rows.append({"snapshot": name, "identity": key, "source": identity.source_sha256, **attempts})
         print(f"shard {slot}: {len(rows)}/{len(layout[slot])}", flush=True)
     check()

@@ -31,7 +31,7 @@ from typing import Any
 
 from inventory import CORPUS, Identity, Inventory, InventoryError, git, load, require, sha256
 from rows import ANSWERS, MANDATORY, Outcome, Row, RowError, RunPath, Stage, Status, Verdict
-from strict import score_strict
+from strict import Contract, parse as parse_report, score_strict
 
 HERE = Path(__file__).resolve().parent
 READER = HERE / "proof_only_v2"
@@ -199,22 +199,40 @@ RUST_KINDS = {"invariant": ("invariants", "inductive"), "step_property": ("step_
               "property": ("properties",), "assumption": ("assumptions",)}
 
 
+def rust_exit(report: dict[str, Any]) -> int | None:
+    """Raw --ignore-expect exits from Outcome and ProveOutcome, independent of the verdict."""
+    outcome = report["outcome"]
+    kind = outcome["kind"]
+    if "obligations" in report:
+        if kind == "failed":
+            failures = {f["kind"] for f in report["failures"]}
+            if not failures:
+                return None
+            if failures & {"vacuity", "init_nonempty"}:
+                return 10
+            return 13 if failures <= {"init_property", "step_property"} else 12
+        return {"proved": 0, "unknown": 15, "error": 150}.get(kind)
+    if kind == "error":
+        return 20 if outcome.get("cause") == "budget" else 150
+    return {"ok": 0, "assumption": 10, "deadlock": 11, "invariant": 12,
+            "step_property": 13, "property": 13}.get(kind)
+
+
 def score_rust(identity: Identity, a: dict[str, Any], stdout: bytes) -> tuple[Outcome, Verdict | None, str | None,
                                                                              dict[str, Status], str]:
     requests = {r: Status.OPEN for r in identity.requests}
     if a["timed_out"]:
         return Outcome.RESOURCE_EXHAUSTED, None, None, requests, f"over {RUST_WALL} s"
-    model = identity.model
-    report = {}
-    for line in stdout.decode(errors="replace").splitlines():
-        try:
-            j = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(j, dict) and j.get("model") == model and "outcome" in j:
-            report = j
-    if not report:
+    if not stdout.strip() and a["exit"] == 2:
         return Outcome.LOAD_FAILURE, None, None, requests, f"no report, exit {a['exit']}"
+    try:
+        # A single selected model produces one JSON object. Reject concatenation,
+        # duplicate keys and contradictory process status before interpreting it.
+        report = parse_report(stdout)
+        if report["model"] != identity.model or type(a["exit"]) is not int or rust_exit(report) != a["exit"]:
+            raise Contract("model or exit mismatch")
+    except (Contract, KeyError, TypeError, AttributeError):
+        return Outcome.VERIFIER_FAILURE, None, None, requests, f"invalid Rust evidence, exit {a['exit']}"
     o = report["outcome"]
     kind = o["kind"]
     index = request_index(identity)

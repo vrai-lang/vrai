@@ -68,7 +68,8 @@ def reconcile(build: dict, expected: str, groups: dict[str, Cohort], parts: dict
             identity = lookup[name, key]
             require(set(entry) == {"snapshot", "identity", "source", *LIMITS} and
                     entry["source"] == identity.source_sha256 and key not in rows[name], "duplicate or wrong source")
-            answers = {p: replay(identity, p, entry[p], build["installation"]) for p in LIMITS}
+            answers = {p: replay(identity, p, entry[p], build["installation"], groups[name].inventory.revision)
+                       for p in LIMITS}
             rows[name][key] = {"identity": key, "source_sha256": identity.source_sha256, "slot": slot,
                                **compare(groups[name].baseline[key], answers["strict"], answers["rust"]),
                                **{p: facts(answers[p], entry[p]) for p in LIMITS}}
@@ -82,6 +83,8 @@ def summary(rows: dict[str, dict]) -> dict:
     return {"identities": len(rows), "outcomes": {c: counts[c] for c in CLASSES},
             "gains": sorted(k for k, r in rows.items() if r["change"] == "gain"),
             "regressions": sorted(k for k, r in rows.items() if r["change"] == "regression"),
+            "rust_invalid_evidence": sorted(k for k, r in rows.items()
+                                            if r["rust"]["outcome"] == Outcome.VERIFIER_FAILURE),
             "installation_failures": sorted(k for k, r in rows.items()
                                             if r["strict"]["outcome"] == Outcome.UNAVAILABLE or
                                             r["strict"]["detail"].startswith("report contract,")),
@@ -146,7 +149,7 @@ def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[s
         lines.extend(f"| {label} | {n} |" for label, n in totals["outcomes"].items())
         lines.extend(f"| {key} | {len(totals[key])} |" for key in
                      ("gains", "regressions", "disagreement", "rust_missing", "strict_missing",
-                      "installation_failures"))
+                      "rust_invalid_evidence", "installation_failures"))
         lines.append("")
         for path, cost in totals["warm"].items():
             lines.append(f"Warm {path} {cost['wall_s']} s summed, peak {cost['peak_bytes']} bytes.\n")
@@ -160,6 +163,7 @@ def main(args: list[str]) -> None:
         for name in cohorts():
             totals = json.loads((reports / f"{name}.json").read_bytes())["summary"]
             require(not totals["installation_failures"], f"{name}: unavailable or invalid strict installation")
+            require(not totals["rust_invalid_evidence"], f"{name}: invalid Rust evidence")
         return
     evidence, out, expected = Path(args[0]), Path(args[1]), args[2]
     groups = cohorts()

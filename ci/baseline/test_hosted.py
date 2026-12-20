@@ -2,7 +2,7 @@
 
 import unittest
 
-from hosted_plan import cohorts, plan, schedule
+from hosted_plan import SNAPSHOTS, cohorts, plan, schedule
 from inventory import InventoryError
 
 
@@ -84,12 +84,14 @@ class Custody(unittest.TestCase):
 
 
 def example():
-    from inventory import Identity
-    from test_strict import ENTRY, MODEL, REQ, fixture, PINS
+    from hosted_plan import HERE
+    from inventory import load
+    from test_strict import ENTRY, MODEL, fixture, PINS
 
     setup = fixture("safe")[0]["evidence"]["identity"]["certification"]
-    return (Identity(ENTRY, MODEL, (), (), REQ, (), "b" * 64),
-            {"pins": PINS, "build_txt_sha256": setup["toolchain"]})
+    inv = load(HERE / "snapshots/current.json")
+    identity = next(i for i in inv.identities if (i.entry, i.model) == (ENTRY, MODEL))
+    return identity, {"pins": PINS, "build_txt_sha256": setup["toolchain"]}
 
 
 def attempt(identity, path, fixture_name="safe"):
@@ -105,6 +107,44 @@ def attempt(identity, path, fixture_name="safe"):
 
 
 class Evidence(unittest.TestCase):
+    def test_imported_subject_includes_byte_span_and_verified_module_contents(self):
+        from hosted_shard import subject
+        from inventory import canonical, git, sha256
+
+        current = cohorts()["current"].inventory
+        identity = next(i for i in current.identities if i.entry == "specs/increment_racy.spock")
+        entry, target = "increment_racy.spock", "increment_abstract.spock"
+        files = {name: git("show", f"{current.revision}:spock/specs/{name}").decode()
+                 for name in [entry, target]}
+        span = files[entry].encode().index(b"use increment_abstract;")
+        edges = [[entry, span, span + len(b"use increment_abstract;"), target, None]]
+        self.assertEqual(subject(identity, current.revision),
+                         (entry, sorted(files), sha256(canonical([entry, files, edges]))))
+
+    def test_rehashed_wrong_subject_is_never_certified(self):
+        import json
+        from hosted_shard import replay
+        from inventory import canonical, sha256
+        from rows import Outcome
+
+        identity, build = example()
+        for field in ("graph", "entry", "files"):
+            with self.subTest(field=field):
+                a = attempt(identity, "strict")
+                obj = json.loads(a["stdout"])
+                subject = obj["evidence"]["identity"]
+                if field == "graph":
+                    subject["graph"] = "0" * 64
+                elif field == "entry":
+                    subject["model"]["entry"] = "other/lost_update.spock"
+                else:
+                    obj["files"] = []
+                data = canonical(obj)
+                a.update(stdout=data.decode(), stdout_sha256=sha256(data))
+                result = replay(identity, "strict", a, build, SNAPSHOTS["current"][0])
+                self.assertIsNone(result.verdict)
+                self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE)
+
     def test_safe_fixture_replays_against_both_installed_paths(self):
         from hosted_shard import replay
         from rows import Verdict
@@ -112,26 +152,50 @@ class Evidence(unittest.TestCase):
         identity, build = example()
         for path in ["strict", "rust"]:
             a = attempt(identity, path)
-            self.assertEqual(replay(identity, path, a, build).verdict, Verdict.SAFE)
+            self.assertEqual(replay(identity, path, a, build, SNAPSHOTS["current"][0]).verdict, Verdict.SAFE)
             for change in [dict(peak_bytes=-1), dict(wall_s=float("nan")), dict(exit=None),
                            dict(command=[]), dict(stderr="other"), dict(stdout="other")]:
                 with self.assertRaises(InventoryError):
-                    replay(identity, path, dict(a, **change), build)
+                    replay(identity, path, dict(a, **change), build, SNAPSHOTS["current"][0])
         with self.assertRaisesRegex(InventoryError, "toolchain"):
-            replay(identity, "strict", attempt(identity, "strict"), dict(build, build_txt_sha256="x"))
+            replay(identity, "strict", attempt(identity, "strict"), dict(build, build_txt_sha256="x"),
+                   SNAPSHOTS["current"][0])
 
     def test_sanitized_streams_or_no_publication(self):
         from hosted_shard import sanitize
         from pathlib import Path
+        from unittest.mock import patch
+        import os
 
         work = Path("/home/runner/work/_temp/strict")
         self.assertEqual(sanitize(f"{work}/x /tmp/abc/a.lean", work), "$WORK/x $TMP/a.lean")
-        for unsafe in ["/Users/person/x", "/home/runner/other", "password=fixture", "Bearer fixture"]:
-            with self.assertRaisesRegex(InventoryError, "unsafe evidence"):
-                sanitize(unsafe, work)
+        for home in ["/home/runner", "/Users/person"]:
+            with self.subTest(home=home), patch.dict(os.environ, HOME=home):
+                for unsafe in ["/Users/person/x", "/home/runner/other", "password=fixture", "Bearer fixture"]:
+                    with self.assertRaisesRegex(InventoryError, "unsafe evidence"):
+                        sanitize(unsafe, work)
 
 
 class Reporting(unittest.TestCase):
+    def test_failed_and_ambiguous_rust_are_invalid_evidence_without_agreement(self):
+        from hosted_report import reconcile, summary
+        from inventory import sha256
+        from rows import Outcome
+
+        row = self.parts[0]["rows"][0]
+        original = row["rust"]
+        other = attempt(example()[0], "rust", "violation")["stdout"].replace("two_procs", "one_proc")
+        for code, output in [(150, original["stdout"]), (-9, original["stdout"]),
+                             (0, other + "\n" + original["stdout"]), (0, original["stdout"] + "\n" + other),
+                             (0, original["stdout"] + "\n" + original["stdout"]), (0, ""), (150, ""),
+                             (0, original["stdout"].replace('"kind":"ok"', '"kind":"invariant","kind":"ok"'))]:
+            with self.subTest(exit=code, length=len(output)):
+                row["rust"] = dict(original, exit=code, stdout=output, stdout_sha256=sha256(output.encode()))
+                current = reconcile(self.build, "expected", self.groups, self.parts)["current"]
+                self.assertIsNone(current[self.key]["disagreement"])
+                self.assertEqual(current[self.key]["rust"]["outcome"], Outcome.VERIFIER_FAILURE)
+                self.assertEqual(summary(current)["rust_invalid_evidence"], [self.key])
+
     def setUp(self):
         from hosted_plan import Cohort
         from inventory import Inventory
@@ -142,7 +206,7 @@ class Reporting(unittest.TestCase):
         self.parts, self.groups = {}, {}
         layout = []
         for slot, name in enumerate(("current", "pinned")):
-            inv = Inventory(name, "a" * 40, "", (), (identity,))
+            inv = Inventory(name, SNAPSHOTS[name][0], "", (), (identity,))
             old = Row(name, inv.revision, inv.digest(), self.key, identity.source_sha256, RunPath.CERTIFIED_RUN,
                       Outcome.UNSUPPORTED, None, None, {}, (), "refused")
             self.groups[name] = Cohort(inv, inv.digest(), {self.key: old}, "abc")
