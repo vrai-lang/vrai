@@ -1,4 +1,4 @@
-# Experimental record generator, checkpoint 8
+# Experimental record generator
 
 The [#576 challenge](https://github.com/vrai-lang/vrai/issues/576) remains
 **FAIL**. The disclosed inputs are development regressions. Their original
@@ -80,7 +80,9 @@ Refusal, a missing certificate or an incorrect trace fails the gate.
 
 ## Installed pair at d55cfdc06
 
-Checkpoint 8 passed independent structural review. The fresh installation
+Checkpoint 8 passed independent structural review. The isolated gate took
+408 s with a reported peak of 1.7 GB, including builds, installation and
+the separate kernel replays. The fresh installation
 selected parametric induction for the safe family (exit 0) and finite
 replay for the mutant anchor (exit 1). Each command made one attempt.
 The retained command and verification times measure different work.
@@ -97,3 +99,64 @@ launching the installations. With a second results directory it compares
 the same source bytes, graph, domain, mandatory and declared outcomes,
 certification assumptions, conclusions and artifacts across invocations.
 Production correspondence and any new blind trial remain separate decisions.
+
+## Distinguishing deadlock from an invariant violation
+
+The `deadlock` recipe changes only the guard on `start`. Every peer must
+be booted and still Cold. Booting changes the peer's seat to Run, so
+the last boot disables all moves. The two original requests and the
+deadlock policy stay in place.
+
+In a direct guarded run the seven preservation obligations closed and
+the only open goal in `ParametricStep` was `live`. The finite search
+returned the three states from initialization through the two boots.
+`Blocked.reached` checks that exact candidate and proves the final
+successor list is empty and fault-free with deadlock checking enabled.
+`Blocked.predicatesHold` closes a set of four states, including both
+orders of booting. At every reachable two-peer state both observations
+are true and evaluating the step does not fault. The deadlock therefore
+refutes the mandatory progress check even though the predicates hold.
+This diagnosis applies at the anchor. An open family goal alone cannot
+establish it.
+
+The direct search and finite verification took 3.16 s combined, with
+877.9 MiB peak. The row definitions and additional proof took 3.60 s
+with 815.3 MiB peak. The three axiom reports used the same standard
+axioms. The installed gate separately requires an incomplete family
+result without a certificate and a certified deadlock at the anchor.
+
+## Checking whether the actor must vary
+
+The `variation` recipe takes the host directory, author file, SHA-256,
+model and carrier. It checks the bytes and installed automatic family
+certificate before looking for two reachable states whose enabled actor
+sets are nonempty and disjoint. `ProgressWitness` restricts the outer
+primary choice in each alternative to a single index. A global move
+counts for every index. Search proposes paths from the first 1,024
+states. The kernel checks both paths and the disjointness calculation
+against the selected source. Failure to find a pair gives no evidence
+of changing actors.
+
+As a development control the barrier yields singleton sets {0} and {1}
+after one boot each. Checking the witness took 2.55 s with 1203.0 MiB
+peak and one standard axiom report. Publish fails the witness test
+because every worker can move. These controls do not supply an
+independently authored case.
+
+## Handwritten obligations
+
+The installed path consumes the model, carrier and user requests. On the
+barrier the author supplies the protocol invariant and a strengthening
+relating the booted set, seats and phase. The generator supplies the enum
+restrictions, representation, initialization, checks, preservation and
+progress proofs. There is no handwritten actor index, target expression
+or per-family Lean proof in that path. The exact trace expectations and
+four-state closure above are handwritten test oracles only.
+
+The proof still depends on the supported record layout, expressible
+guards and updates, and an inductive collection of supplied predicates.
+It does not infer arbitrary relationships between sets and tables.
+The installed proof establishes structural safety with production request
+agreement. Production translation and outcome agreement for a new family
+remain separate proof obligations. The existing production theorems for
+the development families are outside this gate.
