@@ -1,8 +1,7 @@
-import SpecializationChallenge
+import SpecializationChallengeCorrupt
 
 open Independence.Discovery.Challenge
 
 #eval show IO Unit from do
-  match ← IO.FS.readFile "case.txt" with
-  | "budgets" => budgets
-  | other => throw (IO.userError s!"unknown challenge {other}")
+  let some test := (← IO.currentDir).fileName | throw (IO.userError "missing control name")
+  if test == "budgets" then budgets else corrupt test

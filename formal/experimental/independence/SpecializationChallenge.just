@@ -25,9 +25,11 @@ focused baseline out:
     cmd = ["python3", "-B", DELIVERY / "lane_lean.py", "--lean-path", f"{out}/lib:{baseline}/lib",
            LEAN, "-j1", "-M16384", "-DwarningAsError=true", "-R", HERE]
     emit("cd", out)
-    emit(*cmd, "-o", out / "lib/SpecializationChallenge.olean", HERE / "SpecializationChallenge.lean")
-    for case in ["budgets"]:
+    for module in ["SpecializationChallenge", "SpecializationChallengeCorrupt"]:
+        emit(*cmd, "-o", out / "lib" / (module + ".olean"), HERE / (module + ".lean"))
+    for case in ["budgets", "references", "allocations", "shared", "drop", "extra", "move", "fallback"]:
         emit("echo", "Control", case)
+        emit("mkdir", out / case)
         emit("cd", out / case)
         emit(*cmd, HERE / "SpecializationChallengeRun.lean")
     PY
@@ -43,8 +45,6 @@ inputs dump out:
     dump, out = map(Path, sys.argv[1:])
     out.mkdir()
     (out / "lib").mkdir()
-    (out / "budgets").mkdir()
-    (out / "budgets/case.txt").write_text("budgets")
 
     declarations = """struct Offset<T> { stored: T }
     impl<T> Offset<T> {
