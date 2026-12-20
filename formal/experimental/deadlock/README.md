@@ -37,6 +37,13 @@ and rejects a count of three. Capture decoding and quotation, compiled
 response rendering, process custody and the build of installed objects
 remain trusted. A diagnostic reconstruction cannot attest to Rust custody.
 
+The isolated candidate checks every spec referenced by the capture and
+refusal harnesses before creating the installation or resolving Lean.
+After applying the candidate installer patch, run `closure-specs` to
+omit handshake, Lost Update, tcommit and the halt control one at a time
+in fresh staging directories. Each invocation of the installer must
+identify the missing path and leave no installation directory.
+
 The closure-capture recipe uses an installed child for the Rust parent
 tests. Run `closure-schema captures` with that capture directory to check
 the [private wire schema](../../../docs/research/f0029-rust-evidence.md)

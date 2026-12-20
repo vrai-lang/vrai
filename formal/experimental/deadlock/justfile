@@ -48,6 +48,10 @@ closure-controls captures out:
 closure-refusals install:
     python3 -IB refusals.py {{quote(install)}}
 
+# Run against the isolated installation candidate after applying its patch.
+closure-specs:
+    python3 -IB installation_specs.py
+
 # Draft 2020-12 validation only. Use the private packets retained by closure-capture.
 closure-schema captures:
     uv run --no-project --with jsonschema==4.26.0 python -IB packet_schema.py {{quote(captures)}}
