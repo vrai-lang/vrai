@@ -678,15 +678,15 @@ bindings (24), access to a state field through a typed argument (one), and
 a declared result type for an empty set (one). The existing cases now exercise
 each of those paths. No recorded exception was added.
 
-The gate now covers **919 selections in 839 files**, including 723 effect
+At CP6 the gate covered **919 selections in 839 files**, including 723 effect
 selections. The 466 historical comparisons retain 0 READY, 71 GAP, 338
 REFUSE, 55 PASS and two PARSE. The four pilot selections keep their prior
 outcomes and `Frame.bound` is unchanged.
 
 **Scope at CP6.** Coverage proves that the common check ran. Equivalence of
-its verdict with unrestricted Rust typing is still open. There is no new
-typing claim for units without an effect. A plain state method with an
-unused wildcard quantifier still illustrates that boundary. The evaluator's
+its verdict with unrestricted Rust typing is still open. CP6 left unused
+wildcard quantifiers in plain state methods unchecked. CP12 closes this
+gap for binders in both categories of unit. The evaluator's
 limits on tuple binders and computed ranges remain. Unused declarations
 outside the resolver's type grammar can conservatively refuse, including
 an alias of a fixed-width type. A top-level alias referring to a separate
@@ -722,6 +722,105 @@ experimental.
 | Unbound effect | [bool](../../../formal/experimental/semantics/fixtures/var7_site_unbound_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_unbound_wild.spock) |
 | Unused free functions | [bool](../../../formal/experimental/semantics/fixtures/var7_site_unused_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_unused_wild.spock) |
 | Variants | [bool](../../../formal/experimental/semantics/fixtures/var7_site_variant_bool.spock), [bool field](../../../formal/experimental/semantics/fixtures/var7_site_variant_bool_field.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_variant_self.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_variant_wild.spock) |
+
+</details>
+
+### Shared binder admission at consolidation CP12 (F0012, F0014)
+
+[The frame reader](../../../formal/experimental/semantics/SemFrame.lean)
+visits the CP6 inventory in plain and effect units. It checks patterns,
+finite type domains and dependencies between binders at each quantifier,
+action choice and comprehension. It descends through statements, branches,
+nested value domains, signatures, local types and selected constants.
+A tuple part can occur in the body, but cannot supply a later domain of
+the same list. A new binding can shadow it. An ordinary `let _` can
+discard a value.
+
+[Pattern binding and type resolution](../../../formal/experimental/semantics/SemActionTypes.lean)
+are shared. The ordinary walk recognizes finite options and wider tuples
+and does not require range endpoints to fit the effect expression grammar.
+It allows sequence domains for sums and sequence comprehensions. It uses
+available type facts to reject a known scalar or an inappropriate sequence
+in an `in` domain. An expression whose type the fragment cannot infer is
+still traversed for binder errors. This is a structural check. Typing all
+value domains, proving tuple component types beyond the pair fragment and
+evaluating arbitrary ranges remain outside its claim.
+
+[The coverage argument](../../../formal/experimental/semantics/SemEffectControls.lean)
+uses `inventory_exact` to relate the shared traversal to source declarations.
+`admitted_passes` separates the two checks on a successful read.
+`source_binder_admission` covers every concrete occurrence, including unused
+free functions, actions, methods and derived fields, without any effect,
+reachability or checker-success premise. `plain_binder_only` reduces the
+combined check on a plain unit to binder validation alone. The effect pass
+retains priority for diagnostics. Its bans on result and action shapes do
+not become ordinary admission requirements.
+
+**Deferred templates.** The CP6 definition of a concrete impl is unchanged.
+The source inventory retains deferred methods. The frame does not check
+template instantiations, and the coverage theorem makes no claim about them.
+
+**Conservative type refusals.** The resolver can still refuse aliases outside
+its grammar, including aliases of full fixed-width integer types and an
+ownerless alias targeting a declaration spelled `Self`. It does not resolve
+arbitrary generic type applications. Effect-only checks on unused type
+declarations remain local to the pilot.
+
+**Abstract atoms.** An initial trial refused 11 ordinary selections across
+ten files. All used an abstract atom type and had invariant requests. The
+concrete dump reports missing atoms, but the [Rust suite](../../../spock/crates/spock/src/suite/run.rs#L259-L268)
+uses [proof obligations](../../../spock/crates/spock/src/suite/assess.rs#L235-L248)
+to select the proof engine in this situation. Checking those eleven selected
+models gave nine failed proofs, one unknown and one proved. The shared pass
+preserves these admissions, following the [finite domain rule](../../../spock/crates/spock_ir/src/lib.rs#L1516-L1552).
+The ordinary grammar reads invariants as obligations. No enumeration values
+are fabricated. An [abstract model without obligations](../../../formal/experimental/semantics/fixtures/var7_shared_plain_abstract.spock)
+refuses the domain, while its [proof](../../../formal/experimental/semantics/fixtures/var7_shared_plain_proof.spock)
+and [concrete](../../../formal/experimental/semantics/fixtures/var7_shared_plain_instance.spock)
+neighbors load. The pilot's existing concrete storage restrictions remain.
+
+#### CP12 checks
+
+The [case generator](../../../formal/experimental/semantics/callable_cases.py)
+adds 36 pairs differing only by the effect declaration and 19 ordinary
+controls. The existing callable, Rust, domain and audit recipes exercise
+these selections. On `4a6d71953`, all 24 invalid ordinary cases passed
+frame admission. Of those, 23 loaded and one failed when evaluating a
+constant. All 24 now refuse at the frame. All 17 invalid effect controls
+still refuse and all 50 positive controls load. The gate covers **1,010
+selections in 930 files**, including 759 effect selections. No exception
+was added.
+
+* All 919 earlier selections kept their frame and load results, including
+  diagnostics. The 466 historical comparisons are unchanged.
+* A separate scan compared frame decisions and diagnostics on 2,864
+  selections from tracked sources outside the semantics fixtures. All
+  matched, including 1,060 frames admitted before the change. The 1,537
+  candidate files included 39 with no exported graph and 28 with no models.
+  The broad comparison stops at the frame. An attempt to evaluate all
+  initializers reached the 900-second CPU limit.
+* The [B0 swap source](https://github.com/vrai-lang/vrai/blob/5d042b0b9/spock/crates/spock/tests/fixtures/b0_swap.spock)
+  and twelve Boolean record variants (one, two, eight and thirty fields in
+  three declaration orders) all kept their ready loads. This exercises
+  admission of B0 source forms. It does not establish full production
+  correspondence or change the B0 eligibility predicate.
+
+<details>
+<summary>All 91 shared binder controls</summary>
+
+| Site | Plain unit | Unit declaring an effect |
+|---|---|---|
+| action | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_action_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_action_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_action_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_action_ok.spock) |
+| alias | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_alias_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_alias_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_alias_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_alias_ok.spock) |
+| choice | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_choice_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_choice_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_choice_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_choice_ok.spock) |
+| constant | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_constant_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_constant_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_constant_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_constant_ok.spock) |
+| derived | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_derived_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_derived_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_derived_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_derived_ok.spock) |
+| free | [block](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_block.spock), [bool](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_bool.spock), [collection](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_collection.spock), [deep](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_deep.spock), [finite](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_finite.spock), [int](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_int.spock), [later](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_later.spock), [let](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_let.spock), [litpair](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_litpair.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_nested.spock), [parts](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_parts.spock), [scalar](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_scalar.spock), [seq](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_seq.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_shadow.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_tuple.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_wild.spock), [wrong](../../../formal/experimental/semantics/fixtures/var7_shared_plain_free_wrong.spock) | [block](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_block.spock), [bool](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_bool.spock), [collection](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_collection.spock), [deep](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_deep.spock), [finite](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_finite.spock), [int](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_int.spock), [later](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_later.spock), [let](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_let.spock), [litpair](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_litpair.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_nested.spock), [parts](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_parts.spock), [scalar](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_scalar.spock), [seq](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_seq.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_shadow.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_tuple.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_wild.spock), [wrong](../../../formal/experimental/semantics/fixtures/var7_shared_effect_free_wrong.spock) |
+| map | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_map_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_map_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_map_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_map_ok.spock) |
+| ordinary only | [badchoice](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badchoice.spock), [badnested](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badnested.spock), [badoption](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badoption.spock), [badseq](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badseq.spock), [badset](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badset.spock), [badsum](../../../formal/experimental/semantics/fixtures/var7_shared_plain_badsum.spock), [choice](../../../formal/experimental/semantics/fixtures/var7_shared_plain_choice.spock), [conditional](../../../formal/experimental/semantics/fixtures/var7_shared_plain_conditional.spock), [option](../../../formal/experimental/semantics/fixtures/var7_shared_plain_option.spock), [range](../../../formal/experimental/semantics/fixtures/var7_shared_plain_range.spock), [seq](../../../formal/experimental/semantics/fixtures/var7_shared_plain_seq.spock), [set](../../../formal/experimental/semantics/fixtures/var7_shared_plain_set.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_shared_plain_shadow.spock), [sum](../../../formal/experimental/semantics/fixtures/var7_shared_plain_sum.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_shared_plain_tuple.spock), [tupletype](../../../formal/experimental/semantics/fixtures/var7_shared_plain_tupletype.spock), [abstract](../../../formal/experimental/semantics/fixtures/var7_shared_plain_abstract.spock), [instance](../../../formal/experimental/semantics/fixtures/var7_shared_plain_instance.spock), [proof](../../../formal/experimental/semantics/fixtures/var7_shared_plain_proof.spock) | Outside the paired set |
+| other | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_other_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_other_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_other_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_other_ok.spock) |
+| owner | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_owner_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_owner_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_owner_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_owner_ok.spock) |
+| state | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_state_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_state_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_state_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_state_ok.spock) |
 
 </details>
 

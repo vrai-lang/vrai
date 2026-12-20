@@ -1338,15 +1338,23 @@ def storedInterfaces (g : Graph) : List String :=
       | .struct s => s.fields.filterMap (EffectTypes.fieldIface names ·.ty)
       | _ => []
 
+def hasEffects (items : List Item) : Bool :=
+  items.any fun | .trait t => t.keyword == .effect | _ => false
+
 def admissionTypes (items : List Item) (fr : Frame) : ActionTypes.Types :=
+  let ordinary := !hasEffects items
+  -- Rust's suite tries proof for an abstract model with obligations.
+  -- In the frame grammar those are invariant requests. Abstract atoms
+  -- are finite in Program.finite, but this supplies no evaluation values.
+  let abstractAtoms := ordinary && !fr.requests.isEmpty
   let definitions := items.filterMap fun
     | .struct s => if s.typeParams.isEmpty then some (s.name.text, s.fields.map (·.ty)) else none
     | .type ⟨x, [], .atoms, _⟩ =>
-      if (fr.domains.lookup x.text).isSome then some (x.text, []) else none
+      if abstractAtoms || (fr.domains.lookup x.text).isSome then some (x.text, []) else none
     | .type ⟨_, _, .alias _, _⟩ => none
     | .type ⟨x, [], d, _⟩ => some (x.text, EffectTypes.payloads d)
     | _ => none
-  ActionTypes.typesFor fr.aliases fr.constTys definitions
+  ActionTypes.typesFor fr.aliases fr.constTys definitions ordinary
 
 /-- The only impls omitted by the concrete pass are templates. As in
 `fn_items` and `monoImpl`, an inherent impl on an alias or built-in waits
@@ -1441,15 +1449,165 @@ def BodyChecks.declarationIssue (a : BodyChecks) : Item → Option String
     else some ("unsupported type declaration " ++ n.text)
   | _ => none
 
-def hasEffects (items : List Item) : Bool :=
-  items.any fun | .trait t => t.keyword == .effect | _ => false
+/-! ## Binder admission (F0012, F0014)
 
-def actionIssue (items : List Item) (fr : Frame) : Option String :=
+Walk original source bodies, including unreachable expressions. This pass
+has no action, result, or placement rules. Only expressions that supply a
+domain need type information. An ordinary expression outside the small
+inference fragment still gets traversed for binders and tuple dependencies.
+-/
+namespace BinderAdmission
+open ActionTypes
+
+/-- Names hidden from later domains of this list. Track lexical shadowing
+separately from missing type information. A nested binder list starts with
+the surrounding scope, not with a fresh list of visible names. -/
+structure Scope where
+  env : Env := []
+  hidden : List String := []
+
+def Scope.push (s : Scope) (x : String) (t : Option Ty) : Scope :=
+  ⟨(x, t) :: s.env, s.hidden.filter (· != x)⟩
+
+mutual
+  /-- Only for lexical shadowing. Matches and ordinary lets have a
+  larger pattern grammar than binders. -/
+  def names : Pattern → List String
+    | .mk (.path ⟨[x], _⟩) _ => [x.text]
+    | .mk (.tuple ps) _ | .mk (.positional _ ps) _ | .mk (.or ps) _ => parts ps
+    | .mk (.named _ fs _) _ => fields fs
+    | _ => []
+  def parts : List Pattern → List String
+    | [] => []
+    | p :: ps => names p ++ parts ps
+  def fields : List (Ident × Option Pattern) → List String
+    | [] => []
+    | (_, some p) :: fs => names p ++ fields fs
+    | (x, none) :: fs => x.text :: fields fs
+end
+
+def Scope.shadow (s : Scope) (p : Pattern) : Scope :=
+  (names p).foldl (fun acc x => acc.push x none) s
+
+def Scope.extend (s : Scope) (entries : Env) : Scope :=
+  ⟨entries ++ s.env, s.hidden.filter fun x => !(entries.any (·.1 == x))⟩
+
+/-- Reuse the known expression type when available. A sequence can
+supply a sum or sequence comprehension, never an ordinary quantifier.
+Failure to infer a general expression supplies no type fact. -/
+def element (c : Context) (s : Scope) (seq : Bool) (e : Expr) : Option (Option Ty) :=
+  match e with
+  | .mk (.range ..) _ => some (some .integer)
+  | _ => match infer c 256 .value s.env e with
+    | some (.set t) => some (some t)
+    | some (.seq t) => if seq then some (some t) else none
+    | some _ => none
+    | none => match e with
+      | .mk (.seq _) _ | .mk (.seqOf ..) _ => if seq then some none else none
+      | .mk (.map _) _ | .mk (.mapOf ..) _ | .mk (.tuple _) _ => none
+      | _ => some none
+
+abbrev Visit := Scope → Expr → Bool
+
+/-- A binder is visible in the body. In the following domains only a
+whole name is visible, unless a later binding introduces it anew. -/
+def group (c : Context) (visit : Visit) (s : Scope) (seq : Bool) (bs : List Binder) :
+    Option Scope := do
+  let mut body := s
+  let mut domains := s
+  for .mk p d _ in bs do
+    let ty ← match d with
+      | .type a => (c.domain a).map some
+      | .in_ e => do
+        guard (visit domains e)
+        element c domains seq e
+    let entries ← binderEntries p ty
+    body := body.extend entries
+    domains := domains.extend entries
+    if let .mk (.tuple _) _ := p then
+      domains := { domains with hidden := entries.map Prod.fst ++ domains.hidden }
+  return body
+
+def block (c : Context) (visit : Visit) (s : Scope) : Block → Bool
+  | .mk ss tail _ => Id.run do
+    let mut here := s
+    for stmt in ss do
+      unless (stmtExprs stmt).all (visit here) do return false
+      match stmt with
+      | .let_ p t v _ =>
+        let fact := match t with
+          | some a => c.ty a
+          | none => infer c 256 .value here.env v
+        here := ((bindPattern [] p fact).map here.extend).getD (here.shadow p)
+      | .requireLet p _ _ => here := here.shadow p
+      | .require .. => pure ()
+    return visit here tail
+
+def bounds (visit : Visit) (ts : List TypeExpr) : Bool :=
+  ts.all fun t => (EffectTypes.boundsIssue (fun e => if visit {} e then none else some "binder") 64 t).isNone
+
+def check (c : Context) : Nat → Visit
+  | 0 => fun _ _ => false
+  | n + 1 => fun s (.mk k _) =>
+    let visit := check c n
+    let go := visit s
+    let binders := group c visit s
+    let blk := block c visit
+    bounds visit (EffectTypes.exprTypes k) &&
+    match k with
+    | .path ⟨[x], _⟩ => x.text ∉ s.hidden
+    | .struct _ _ fields _ =>
+      fields.all (fun (x,v) => v.isSome || x.text ∉ s.hidden) && (children k).all go
+    | .quant q bs b => (binders (q == .sum) bs).any (blk · b)
+    | .any bs a => (binders false bs).any fun inner => match a with
+      | .block b => blk inner b
+      | .arms xs => xs.all (visit inner)
+    | .mapOf key value bs =>
+      (binders false bs).any fun inner => visit inner key && visit inner value
+    | .setOf v bs f => (binders false bs).any fun inner => visit inner v && f.all (visit inner)
+    | .seqOf v bs f => (binders true bs).any fun inner => visit inner v && f.all (visit inner)
+    | .block b | .within _ b => blk s b
+    | .if_ e b alt => go e && blk s b && alt.all go
+    | .random x e b => go e && blk (s.push x.text none) b
+    | .match_ e arms => go e && arms.all fun | .mk p b _ => visit (s.shadow p) b
+    | .guardedMatch e arms => go e && arms.all fun
+      | (.mk p b _, g) =>
+        let inner := s.shadow p
+        g.all (visit inner) && visit inner b
+    | .closure ps v => visit (ps.foldl (fun acc (.mk x t _) => acc.push x.text (c.ty t)) s) v
+    | .lambda _ ps _ v => visit (ps.foldl (fun acc (.mk p _ _) => acc.shadow p) s) v
+    | _ => (children k).all go
+
+def accepts (c : Context) (f : FnItem) : Bool :=
+  let params := f.params.map fun | .mk x t _ => (x.text, c.ty t)
+  bounds (check c 256) (f.ret :: EffectTypes.params f) &&
+    block c (check c 255) { env := params } f.body
+
+end BinderAdmission
+
+/-- The common pass depends on source binder sites only. It never asks
+for an action result, a placement decision or an effect signature. -/
+def BodyChecks.binderIssue (a : BodyChecks) (fr : Frame) : Option String :=
+  let body (b : CallableBody) :=
+    if BinderAdmission.accepts (a.forBody b) b.fn then none else
+      some ("invalid binder in " ++ (b.site.owner.map (· ++ "::")).getD "" ++ b.fn.name.text)
+  let root := a.context none false
+  (a.bodies.findSome? body).orElse fun _ =>
+    fr.consts.findSome? fun (name, _, e) =>
+      if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
+
+/-- Keep the effect pass and its diagnostic order independent of the
+binder check. In particular a plain unit never runs action inference on
+its results, declarations or model predicates. -/
+def BodyChecks.effectIssue (a : BodyChecks) (items : List Item) (fr : Frame) : Option String :=
   if !hasEffects items then none else
-  let a := admission items fr
   match a.bodies.findSome? a.bodyIssue with
   | some w => some w
   | none => (items.findSome? a.declarationIssue).orElse fun _ => a.modelIssue fr
+
+def actionIssue (items : List Item) (fr : Frame) : Option String :=
+  let a := admission items fr
+  (a.effectIssue items fr).orElse fun _ => a.binderIssue fr
 
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with
@@ -1461,7 +1619,8 @@ def readFrame (g : Graph) (m : String) : Res Frame :=
     | some i => .gap (.frame ("handle discipline: no handler for " ++ i))
     | none =>
       match g.files.findSome? (fun file => actionIssue file.ast.items fr) with
-      | some w => .gap (.frame ("handle discipline: " ++ w))
+      | some w =>
+        .gap (.frame (if g.files.any (hasEffects ·.ast.items) then "handle discipline: " ++ w else w))
       | none => .ok fr
   | .gap w => .gap w
   | .fault => .fault

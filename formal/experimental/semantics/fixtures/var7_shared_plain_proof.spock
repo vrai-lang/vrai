@@ -1,0 +1,8 @@
+type Node;
+fn unused() -> Bool { all x: Node { true } }
+struct S { n: Int }
+impl S { fn same(self) -> Bool { self.n == self.n }
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { invariants = [S::same]; init = S::start; next = S::go; deadlock = false; }

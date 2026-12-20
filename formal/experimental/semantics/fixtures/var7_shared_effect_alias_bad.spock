@@ -1,0 +1,10 @@
+effect E { action new() -> Self; }
+type A = Int;
+type B = Set<A>;
+fn unused() -> Bool { all x: B { true } }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

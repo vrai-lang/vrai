@@ -962,6 +962,46 @@ theorem callable_context (a : BodyChecks) (b : CallableBody) :
       have eq : s.name.text = name := beq_iff_eq.mp matched
       simp [BodyChecks.forBody, BodyChecks.context, h, hs, ActionTypes.Owner.ty, eq]
 
+/-- The same two passes guard every file. Only the effect pass can opt
+out on a plain unit. No premise about the presence of effects is needed. -/
+theorem admitted_passes {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
+    let a := admission file.ast.items fr
+    a.effectIssue file.ast.items fr = none ∧ a.binderIssue fr = none := by
+  have h := admitted_actions ok file unit
+  dsimp only [actionIssue] at h
+  dsimp only
+  cases he : (admission file.ast.items fr).effectIssue file.ast.items fr with
+  | none => rw [he] at h; exact ⟨rfl, h⟩
+  | some v => rw [he] at h; contradiction
+
+/-- A unit without an effect has no return-type, declaration or predicate
+checks from the effect pass. -/
+theorem plain_binder_only (items : List Surface.Item) (fr : Frame)
+    (plain : hasEffects items = false) :
+    actionIssue items fr = (admission items fr).binderIssue fr := by
+  simp [actionIssue, BodyChecks.effectIssue, plain]
+
+/-- Every concrete source occurrence, including unused functions, private
+methods and derived fields, satisfies the same structural binder check.
+Both the scope and the occurrence come from the source declarations. -/
+theorem source_binder_admission {g : Surface.Graph} {m : String} {fr : Frame}
+    {file : Surface.SourceFile} {b : CallableBody}
+    (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
+    (src : Declared file.ast.items b) (concrete : b.site.concrete file.ast.items = true) :
+    BinderAdmission.accepts ((admission file.ast.items fr).forBody b) b.fn = true := by
+  let a := admission file.ast.items fr
+  have checked : a.binderIssue fr = none := (admitted_passes ok file unit).2
+  have mem : b ∈ a.bodies := List.mem_filter.mpr ⟨inventory_exact.mpr src, concrete⟩
+  unfold BodyChecks.binderIssue at checked
+  dsimp only at checked
+  generalize h : a.bodies.findSome? _ = res at checked
+  cases res with
+  | some => contradiction
+  | none =>
+    have pass := List.findSome?_eq_none_iff.mp h b mem
+    split at pass <;> first | assumption | contradiction
+
 /-- No reachability, selected-owner or checker-success premise. Every source
 body of an effect unit passes the common check, apart from deferred impls.
 This covers free functions and actions, methods, and derived fields. -/
@@ -974,8 +1014,8 @@ theorem source_body_admission {g : Surface.Graph} {m : String} {fr : Frame}
       ∃ i, b.site = .method i ∧ concreteMethod file.ast.items i = false := by
   have active : hasEffects file.ast.items = true :=
     List.any_eq_true.mpr ⟨_, decl, by simp [effect]; rfl⟩
-  have h := admitted_actions ok file unit
-  simp only [actionIssue, active, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  have h := (admitted_passes ok file unit).1
+  simp only [BodyChecks.effectIssue, active, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   split at h <;> try contradiction
   rename_i clean
   by_cases concrete : b.site.concrete file.ast.items = true
@@ -1033,6 +1073,21 @@ theorem source_method_admission {g : Surface.Graph} {m : String} {fr : Frame}
     have known : (localInterfaces file.ast.items).any (·.name.text == x.text) = true :=
       List.any_eq_true.mpr ⟨_, lifted, by simp [name]⟩
     simp [impl, known]
+
+/-- The original unused wildcard and infinite domain both refuse in
+a plain unit, with accepted finite and lexical neighbors. Comprehensions
+and sums remain available without importing the effect grammar. -/
+theorem shared_binder_controls :
+    frameGap (load var7SharedPlainStateBad "m") = some "invalid binder in S::unused" ∧
+    [var7SharedPlainFreeWild, var7SharedPlainFreeParts, var7SharedPlainAbstract,
+     var7SharedPlainFreeInt, var7SharedPlainBadnested].all (fun g =>
+      frameGap (load g "m") == some "invalid binder in unused") = true ∧
+    [var7SharedPlainProof, var7SharedPlainInstance, var7SharedPlainStateOk,
+     var7SharedPlainFreeBool, var7SharedPlainFreeShadow,
+     var7SharedPlainSum, var7SharedPlainSeq, var7SharedPlainTupletype,
+     var7SharedEffectStateOk, var7SharedEffectFreeBool].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
 
 /-- The two original bypasses now fail at their own declarations.
 The entire generated matrix also enters `admission_agrees`. -/
@@ -1098,7 +1153,7 @@ theorem pair_shadows_left (env : ActionTypes.Env) (x : String) (a b : ActionType
     let name := fun p => Surface.Pattern.mk (.path ⟨[⟨x, p⟩], p⟩) p
     (ActionTypes.bind env (.mk (.tuple [name l, name r]) s) (.pair a b) >>=
       fun bound => bound.lookup x) = some (some b) := by
-  simp [ActionTypes.bind, List.lookup]
+  simp [ActionTypes.bind, ActionTypes.bindPattern, List.lookup]
 
 /-- The last tuple binding wins in either order. Action calls belong in
 steps and direct bindings, while ordinary functions may also appear in values. -/
@@ -1173,7 +1228,7 @@ theorem wildcard_not_binder (c : ActionTypes.Context) (go : ActionTypes.Infer)
     (scope : ActionTypes.BinderScope) (d : Surface.Domain) (s t : Surface.Span) :
     ActionTypes.binder c go scope (.mk (.mk .wild s) d t) = none := by
   unfold ActionTypes.binder
-  cases d <;> simp [ActionTypes.bind, Option.bind_eq_bind]
+  cases d <;> simp [ActionTypes.binderEntries, Option.bind_eq_bind]
   intro a _
   cases a <;> rfl
 
@@ -1293,6 +1348,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.action_results
 #print axioms SourceSem.EffectControls.admitted_actions
 #print axioms SourceSem.EffectControls.inventory_exact
+#print axioms SourceSem.EffectControls.admitted_passes
+#print axioms SourceSem.EffectControls.plain_binder_only
+#print axioms SourceSem.EffectControls.source_binder_admission
+#print axioms SourceSem.EffectControls.shared_binder_controls
 #print axioms SourceSem.EffectControls.callable_context
 #print axioms SourceSem.EffectControls.source_body_admission
 #print axioms SourceSem.EffectControls.source_method_admission

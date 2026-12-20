@@ -4180,6 +4180,642 @@
    "message": "S::take takes 1 arguments, not 0"
   }
  },
+ "var7_shared_effect_action_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_action_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_alias_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_choice_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_choice_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_constant_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_constant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_derived_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_derived_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_block.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_collection.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_deep.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_free_finite.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_free_later.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_let.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_litpair.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this pattern is a tuple, and the value is a `Int`"
+  }
+ },
+ "var7_shared_effect_free_nested.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_parts.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_shared_effect_free_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`in` takes a set, not a `Bool`"
+  }
+ },
+ "var7_shared_effect_free_seq.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`in` takes a set here, not a `Seq<Int>`; only `sum` and `[.. for ..]` go through a sequence's elements (use `s.elements()` for its set). To quantify by index use `i in 0..seq.len()` and `seq[i]`"
+  }
+ },
+ "var7_shared_effect_free_shadow.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_tuple.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_free_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_effect_free_wrong.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this pattern is a tuple, and the value is a `Bool`"
+  }
+ },
+ "var7_shared_effect_map_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_map_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_other_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_other_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_owner_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<T>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_owner_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_effect_state_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_effect_state_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_abstract.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m needs atoms for Node: `type Node = {a, b};`"
+  }
+ },
+ "var7_shared_plain_action_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_action_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_alias_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_badchoice.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_badnested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_shared_plain_badoption.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_badseq.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_badset.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_badsum.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_choice.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_choice_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_choice_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_conditional.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_constant_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_constant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_derived_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_derived_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_block.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_collection.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_deep.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_free_finite.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_free_later.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_let.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_litpair.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this pattern is a tuple, and the value is a `Int`"
+  }
+ },
+ "var7_shared_plain_free_nested.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_parts.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_shared_plain_free_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`in` takes a set, not a `Bool`"
+  }
+ },
+ "var7_shared_plain_free_seq.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`in` takes a set here, not a `Seq<Int>`; only `sum` and `[.. for ..]` go through a sequence's elements (use `s.elements()` for its set). To quantify by index use `i in 0..seq.len()` and `seq[i]`"
+  }
+ },
+ "var7_shared_plain_free_shadow.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_tuple.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_free_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_plain_free_wrong.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this pattern is a tuple, and the value is a `Bool`"
+  }
+ },
+ "var7_shared_plain_instance.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_map_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_map_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_option.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_other_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_other_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_owner_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<T>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_owner_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_proof.spock": {
+  "exit": 0,
+  "m": {
+   "kind": "proved"
+  }
+ },
+ "var7_shared_plain_range.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_seq.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_set.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_shadow.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_state_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_plain_state_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_sum.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_tuple.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_plain_tupletype.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_sibling_handler.spock": {
   "b": {
    "kind": "error",

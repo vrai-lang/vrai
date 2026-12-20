@@ -142,13 +142,93 @@ def cases() -> Iterator[tuple[str, str]]:
     yield "builtin", "impl Int { fn spare(self) -> Bool { true } }\n" + BOUND
 
 
+def paired_binders() -> Iterator[tuple[str, str]]:
+    """The effect declaration is the only change in each pair."""
+    plain = UNBOUND.split("\n", 1)[1]
+    for name, body in (
+        ("wild", "all _: Bool { true }"),
+        ("bool", "all x: Bool { true }"),
+        ("int", "all x: Int { true }"),
+        ("finite", "all x: 0..=2 { true }"),
+        ("parts", "all (x,y) in {(1,2)}, z in {x} { true }"),
+        ("whole", "all xy in {(1,2)}, z in {xy} { true }"),
+        ("shadow", "all (x,y) in {(1,2)}, z in { { let x = 1; x } } { true }"),
+        ("nested", "all (x,y) in {(1,2)} { all z in {x} { true } }"),
+        ("deep", "if true { true } else { all x: Set<Int> { true } }"),
+        ("tuple", "all (x,_) in {(1,2)} { true }"),
+        ("scalar", "all x in true { true }"),
+        ("seq", "all x in [1,2] { true }"),
+        ("wrong", "all (x,y): Bool { true }"),
+        ("collection", "all x in {1,2} { true }"),
+        ("litpair", "all (x, y) in {1, 2} { true }"),
+        ("block", "all x in { { let y = 1; y } } { true }"),
+        ("let", "let _ = true; true"),
+        ("later", "all x: Bool, y in {x} { true }"),
+    ):
+        yield "free_" + name, "fn unused() -> Bool { " + body + " }\n" + plain
+    for name, domain in (("bad", "Int"), ("ok", "Bool")):
+        pred = "all x: " + domain + " { true }"
+        member = "fn unused(self) -> Bool { " + pred + " }"
+        yield "state_" + name, plain.replace("impl S {", "impl S { " + member)
+        yield "action_" + name, "action unused() -> Bool { let p = " + pred + "; p }\n" + plain
+        yield "derived_" + name, "struct T { b: Bool = { let n = 0; " + pred + " } }\n" + plain
+        yield "other_" + name, "struct T { n: Int }\nimpl T { " + member + " }\n" + plain
+        yield "map_" + name, ("fn unused() -> Map<" + domain + ", Bool> { { x -> true for x: " +
+                              domain + " } }\n" + plain)
+        yield "choice_" + name, "action unused() -> Bool { any x: " + domain + " { true } }\n" + plain
+        yield "alias_" + name, ("type A = " + domain + ";\ntype B = Set<A>;\n"
+                                "fn unused() -> Bool { all x: B { true } }\n" + plain)
+        yield "owner_" + name, ("type Self = Bool;\nstruct T { n: " + domain + " }\n"
+                                "impl T { fn unused(self) -> Bool { all x: Set<Self> { true } } }\n" + plain)
+        yield "constant_" + name, ("const C: Bool;\n" +
+                                   plain.replace("model m {", "model m { const C = " + pred + ";"))
+
+
+def shared_cases() -> Iterator[tuple[str, str]]:
+    for name, source in paired_binders():
+        yield "plain_" + name, source
+        yield "effect_" + name, UNBOUND.split("\n", 1)[0] + "\n" + source
+
+    # Without an invariant the ordinary suite needs concrete atoms.
+    plain = UNBOUND.split("\n", 1)[1]
+    abstract = "type Node;\nfn unused() -> Bool { all x: Node { true } }\n" + plain
+    yield "plain_abstract", abstract
+    yield "plain_instance", abstract.replace("model m {", "model m { type Node = {a,b};")
+    yield "plain_proof", (abstract.replace("impl S {", "impl S { fn same(self) -> Bool { self.n == self.n }")
+                          .replace("model m {", "model m { invariants = [S::same];"))
+
+    # These are ordinary programs. No effect-specific expression or
+    # action restrictions should be imposed on the surrounding syntax.
+    for name, body in (
+        ("sum", "sum x in [1,2] { x } == 3"),
+        ("seq", "let xs = [x for x in [1,2]]; true"),
+        ("range", "all i in 0..3 { true }"),
+        ("tuple", "all (a,b,c) in {(1,2,3)} { true }"),
+        ("set", "let xs = {x for x: Bool}; true"),
+        ("choice", "let x = choose i: Bool { true }; true"),
+        ("conditional", "all x in (if true { {true} } else { {false} }) { true }"),
+        ("tupletype", "all (a,b,c): (Bool,Bool,Bool) { true }"),
+        ("badset", "let xs = {x for x: Int}; true"),
+        ("badseq", "let xs = [x for x: Int]; true"),
+        ("badsum", "sum x: Int { x } == 0"),
+        ("badoption", "all x: Option<Int> { true }"),
+        ("badchoice", "let x = choose i: Int { true }; true"),
+        ("shadow", "all (x,y) in {(1,2)}, x in {3}, z in {x} { true }"),
+        ("badnested", "all (x,y) in {(1,2)}, z in {all i in {x} { true }} { true }"),
+        ("option", "all x: Option<Bool> { true }"),
+    ):
+        yield "plain_" + name, "fn unused() -> Bool { " + body + " }\n" + UNBOUND.split("\n", 1)[1]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     expected = set()
-    for name, source in cases():
-        path = FIXTURES / (PREFIX + name + ".spock")
+    sources = [(PREFIX + name, src) for name, src in cases()]
+    sources.extend(("var7_shared_" + name, src) for name, src in shared_cases())
+    for name, source in sources:
+        path = FIXTURES / (name + ".spock")
         if path in expected:
             raise SystemExit(f"duplicate case {name}")
         expected.add(path)
@@ -156,7 +236,8 @@ def main() -> None:
             path.write_text(source)
         elif not path.is_file() or path.read_text() != source:
             raise SystemExit(f"{path.name} differs from its generated source")
-    extra = set(FIXTURES.glob(PREFIX + "*.spock")) - expected
+    extra = (set(FIXTURES.glob(PREFIX + "*.spock")) |
+             set(FIXTURES.glob("var7_shared_*.spock"))) - expected
     if extra:
         raise SystemExit(f"stale callable cases {sorted(extra)}")
     print(f"{len(expected)} callable cases")

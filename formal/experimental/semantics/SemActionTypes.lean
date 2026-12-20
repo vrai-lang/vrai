@@ -5,8 +5,9 @@ import Surface.Syntax
 
 Check source expressions against signatures before evaluation, including dead
 branches and uncalled handler methods. This is a small fragment. Integer ranges
-share the integer class (bounds are checked by evaluation). No inference failure,
-including depth exhaustion, can serve as a successful check.
+share the integer class (bounds are checked by evaluation). Effect validation
+requires a successful inference. The shared binder walk also uses positive
+type facts, without requiring action inference for ordinary programs.
 -/
 
 namespace SourceSem
@@ -26,6 +27,9 @@ inductive Ty where
   | named (name : String)
   | handle (iface : String)
   | pair (first second : Ty)
+  /-- Domain shapes outside the effect expression fragment. -/
+  | product (arity : Nat)
+  | option (elem : Ty)
   | seq (elem : Ty)
   | set (elem : Ty)
   | map (key value : Ty)
@@ -45,6 +49,8 @@ structure Types where
   aliases : List (String × TypeExpr)
   nominal : List (String × Bool)
   integerConsts : List String
+  /-- Ordinary domains need no effect expression grammar for bounds or tuples. -/
+  ordinary : Bool := false
 
 /-- Type domains keep the distinction between a range and the unbounded
 integer types that expression comparison erases. Bounds use a constant
@@ -73,18 +79,26 @@ def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option
     let go := ts.resolve owner n
     match k with
     | .range lo hi _ =>
-      guard (integerBound ts.integerConsts 64 lo && integerBound ts.integerConsts 64 hi)
+      guard (ts.ordinary || (integerBound ts.integerConsts 64 lo && integerBound ts.integerConsts 64 hi))
       return ⟨.integer, true⟩
     | .tuple [x, y] =>
       let a ← go x
       let b ← go y
       return ⟨.pair a.ty b.ty, a.finite && b.finite⟩
+    | .tuple ts' =>
+      guard ts.ordinary
+      let fields ← ts'.mapM go
+      return ⟨.product fields.length, fields.all (·.finite)⟩
     | .anyTrait ⟨[x], _⟩ [] => return ⟨.handle x.text, false⟩
     | .path ⟨[x], _⟩ args =>
       match x.text, args with
       | "Self", [] => return ts.ofOwner (← owner)
       | "Bool", [] => return ⟨.boolean, true⟩
       | "Int", [] | "Nat", [] => return ⟨.integer, false⟩
+      | "Option", [t] =>
+        guard ts.ordinary
+        let a ← go t
+        return ⟨.option a.ty, a.finite⟩
       | "Seq", [t] => return ⟨.seq (← go t).ty, false⟩
       | "Set", [t] =>
         let a ← go t
@@ -109,8 +123,8 @@ def Types.ty (ts : Types) (owner : Option Ty) (t : TypeExpr) :=
 cannot justify their own finiteness. Aliases are expanded by the same
 resolver used at every use site and never contribute a nominal identity. -/
 def typesFor (aliases consts : List (String × TypeExpr))
-    (defs : List (String × List TypeExpr)) : Types :=
-  let initial : Types := ⟨aliases, defs.map (·.1, false), []⟩
+    (defs : List (String × List TypeExpr)) (ordinary := false) : Types :=
+  let initial : Types := ⟨aliases, defs.map (·.1, false), [], ordinary⟩
   let ints := consts.filterMap fun (x, t) =>
     if initial.ty none t == some .integer then some x else none
   let pass := fun (ts : Types) =>
@@ -178,14 +192,36 @@ def fits (infer : Expr → Option Ty) (ty : Ty) (e : Expr) : Bool :=
   | .set _, .mk (.set []) _ | .seq _, .mk (.seq []) _ => true
   | _, _ => infer e == some ty
 
-/-- Bind left to right as in SemEval.bindPair. Lookup takes the newest name. -/
-def bind : Env → Pattern → Ty → Option Env
-  | env, .mk (.path ⟨[x], _⟩) _, t => some ((x.text, some t) :: env)
-  | env, .mk .wild _, _ => some env
-  | env, .mk (.tuple [x, y]) _, .pair a b => do
-    bind (← bind env x a) y b
-  | _, _, _ => none
-termination_by structural _ _ t => t
+mutual
+  /-- Left to right, as in SemEval.bindPair. A missing type occurs only
+  when walking ordinary syntax outside the effect inference fragment. -/
+  def bindPattern (env : Env) (p : Pattern) (t : Option Ty) : Option Env :=
+    match p with
+    | .mk (.path ⟨[x], _⟩) _ => some ((x.text, t) :: env)
+    | .mk .wild _ => some env
+    | .mk (.tuple ps) _ =>
+      match t with
+      | some (.pair a b) => match ps with
+        | [x, y] => do bindPattern (← bindPattern env x (some a)) y (some b)
+        | _ => none
+      | shape => do
+        guard (shape.isNone || shape == some (.product ps.length))
+        bindParts env ps
+    | _ => none
+  termination_by structural p
+
+  def bindParts (env : Env) : List Pattern → Option Env
+    | [] => some env
+    | p :: ps => do bindParts (← bindPattern env p none) ps
+  termination_by structural ps => ps
+end
+
+def bind (env : Env) (p : Pattern) (t : Ty) := bindPattern env p (some t)
+
+def binderEntries (p : Pattern) (t : Option Ty) : Option Env :=
+  match p with
+  | .mk (.path ⟨[_], _⟩) _ | .mk (.tuple _) _ => bindPattern [] p t
+  | _ => none
 
 def statement (c : Context) (pos : Position) (go : Position → Infer) (env : Env) : Stmt → Option Env
   | .let_ p annotation e _ => do
@@ -216,11 +252,10 @@ def binder (c : Context) (go : Infer) (scope : BinderScope) : Binder → Option 
       | .in_ e => do
         let .set a ← go scope.domains e | none
         pure a
-    let entries ← bind [] p t
-    let visible ← match p with
-      | .mk (.path ⟨[_], _⟩) _ => some entries
-      | .mk (.tuple _) _ => some (entries.map fun (x, _) => (x, none))
-      | _ => none
+    let entries ← binderEntries p (some t)
+    let visible := match p with
+      | .mk (.tuple _) _ => entries.map fun (x, _) => (x, none)
+      | _ => entries
     return ⟨entries ++ scope.body, visible ++ scope.domains⟩
 
 /-- Map comprehension keys are the binder itself or the tuple of bound
