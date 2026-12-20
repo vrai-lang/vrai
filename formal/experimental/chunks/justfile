@@ -1,0 +1,41 @@
+default:
+    @just --list
+
+# Stage exact sources. No worktree or existing .olean from another lane.
+experimental-source-stage out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
+    mkdir -m 700 "$out"
+    mkdir "$out/Surface"
+    rev=4aed37b034d184d691723fc284d95d122cd454aa
+    cp ../../Surface/Surface/{Syntax,Json}.lean "$out/Surface/"
+    git show "$rev:formal/experimental/scope/ScopeIdentity.lean" > "$out/ScopeIdentity.lean"
+    core=(SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict)
+    for leaf in "${core[@]}" SemQuote SemFixtures; do
+        git show "$rev:formal/experimental/semantics/$leaf.lean" > "$out/$leaf.lean"
+    done
+    git show "$rev:formal/experimental/semantics/firewall.py" > "$out/firewall.py"
+    cp SemChunks.lean Chunk{Plan,Pilot,Whole,Split,Missing,Probe}.lean "$out/"
+    cd "$out"
+    python3 -IB firewall.py --self-test
+    python3 -IB firewall.py "${core[@]}" SemChunks
+
+# Compare the identical quoted cover in separate guarded stock Lean processes.
+experimental-source-chunks runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    just experimental-source-stage "$out"
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cd "$out"
+    for leaf in Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem \
+        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote SemFixtures \
+        ChunkPilot ChunkWhole ChunkSplit ChunkMissing ChunkProbe; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$leaf.olean" "$leaf.lean"
+    done
