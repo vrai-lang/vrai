@@ -169,7 +169,8 @@ definitions are opened. Every Prop antecedent met on the way is a
 conditional finding. A head that cannot be opened, such as a match or
 recursion stuck on a variable, is a `stuck` conditional, so it needs a
 ledger entry too. Its digest records a match's discriminants and branches,
-and each branch is then opened under its own fields as well. -/
+and each branch is then opened under its own fields as well. A disjunction
+is such a split too: it is a finding, and both sides are opened. -/
 partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
     MetaM (Array Finding) := do
   if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
@@ -200,7 +201,10 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
           (← isClass? (← inferType a)).isSome then hides := true
   if atomic.contains head && !hides then return #[]
   if head == ``And || head == ``Or then
-    return (← conclusion path args[0]! (fuel - 1) seen) ++
+    -- A disjunction guarantees only one side, like a match, so the split is a
+    -- finding and a trivial side such as `True` cannot hide the other.
+    let split ← if head == ``Or then pure #[← finding .conditional s!"{path} Or" e] else pure #[]
+    return split ++ (← conclusion path args[0]! (fuel - 1) seen) ++
       (← conclusion path args[1]! (fuel - 1) seen)
   if head == ``Exists then
     return ← lambdaTelescope args[1]! fun xs body => do

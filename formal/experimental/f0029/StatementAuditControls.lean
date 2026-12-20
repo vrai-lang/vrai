@@ -62,6 +62,11 @@ def Gate (c : Checked g name) (candidate : Candidate) : Bool → Prop
   | true => Certified c candidate
   | false => True
 
+/-- The same split as a disjunction with a trivial side. -/
+theorem orTrue (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) : Certified c candidate ∨ True :=
+  .inl (certify c candidate hr h)
+
 theorem gated (c : Checked g name) (candidate : Candidate) (h : accepts c candidate = true) :
     Gate c candidate (ready c) := by
   cases hr : ready c
@@ -275,6 +280,8 @@ run_cmd liftTermElabM do
     "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch stuck F0029.StatementAudit.Controls.Branch.match_1"
   expect "stuck branch" (← audit ``stuckConclusion)
     "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch|F0029.StatementAudit.Controls.Branch.match_1#0 Eq"
+  expect "disjunction with a True side" (← audit ``orTrue)
+    "unclassified conditional\t⊢ Or"
   expect "gate with a True branch" (← audit ``gated)
     "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Gate stuck F0029.StatementAudit.Controls.Gate.match_1"
   expect "opaque" (← audit ``viaOpaque)
