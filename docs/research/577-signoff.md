@@ -81,6 +81,30 @@ For every endpoint the audit checks, in Lean:
    - Constants are admitted by walking the meaning of the policy's entries, within
      its modules. That walk follows definition values, constructors, mutual
      families, structure fields and recursor rules.
+   - **Field-precise admission (CP9, proposed).** The endpoint walk starts from
+     the kernel-checked field-precise form of item 4, not the statement, so a
+     field of a constructed value the statement never reads is not reached.
+     Where the kernel refuses the form, the walk starts from the statement and
+     nothing counts as consumed. Each head the reduction consumed (an unfolded
+     predicate, a projection, a constructed value) must be core, admitted by
+     the entries, a subject's, or listed in the policy's `consumed` list, whose
+     names are admitted as heads only: their own meaning is not walked. Every
+     `consumed` name must be used, and withholding one is a policy mutant.
+     Dependencies are unchanged: the digests and the `⊢ definitions` row still
+     hash the closure of the statement itself, so a change to any part of a
+     consumed definition, read or not, moves them. Consumed heads are still
+     searched for compiled replacements. Lean controls: a statement that reads one
+     field of a constructed value whose other field reaches `Pipeline.Exact`
+     passes the `Safe` policy; the read field widened to `Pipeline.Exact` is
+     refused; the same value outside a subject is refused as an unadmitted
+     consumed head; an unused `consumed` name is refused and its mutant
+     accepted; a compiled replacement of a consumed head is reported; a form
+     the kernel refuses consumes nothing; and a read field swapped for another
+     admitted definition passes the allowlist while `⊢ definitions` moves.
+     Single mutants of the rule (the precise roots replaced by the
+     statement's, the kernel check skipped, consumed heads admitted freely,
+     consumed mutants not run, opaque search without consumed heads, the
+     closure taken over the reduced form) each turn a control red.
    - The request's own generated modules are subjects: followed, never admitted.
 7. The policy is minimal for its cases, and adding a loaded module is rejected.
    Every policy mutant that withholds one listed module or entry is run, and
@@ -104,16 +128,25 @@ implementation-derived allowlist is a starting inventory, not its own
 justification.** Each module group below needs a reason from the intended claim,
 and a reviewer should challenge every group that the claim does not need.
 
-## Shared M8.2 policy (`m82Entries`, `m82Modules`)
+## Shared M8.2 policy (`m82Entries`, `m82Consumed`, `m82Modules`)
 
-All three families use the same policy. The policy-mutant controls pass for each
-family separately: every one of the 16 entries and 75 modules is needed by every
-family.
+All three families use the same policy. Under the field-precise admission rule
+(item 6, proposed at CP9) it has 18 entries, 4 consumed names and 63 modules.
+A probe of each family's real endpoints on the detached build found no
+allowlist error and no accepted policy mutant: every entry, consumed name and
+module is needed by every family, and listing one more module fails. The CP9
+inventory runs of all fourteen cases print the same findings as at CP8, and
+every `unneeded.txt` is empty. The generated `Audit.lean` of each external
+and installed case, rerun with its strict flag on, passes the allowlist and
+refuses the extra module. These are inventory and mutation runs under
+`/private/tmp/vrai-577-a3/` (`inv9`, `strict9`, `derive`), not acceptance;
+Ops runs the strict modes.
 
 Entries (the smallest accepted set):
 
-- `ElabSafe`
-- `Tr.Frontend.tr`
+- `Pipeline.Safe`, `Pipeline.Model.plain`: what `ElabSafe` says of the model.
+- `Tr.accept`, `Tr.TFull.meaning`: the model `Frontend.tr`'s `meaning` field
+  returns.
 - `Machine.Source.index`, `Source.bind`, `Term.eval`, `produce`, `Shape.core`
 - `Family.Decl.selectedBehavior`, `source`, `variableAt`, `actorSet`, `arm?`,
   `guarded?`, `invocation?`
@@ -124,11 +157,54 @@ Module groups and their justification:
 
 | Group | Modules | Why the claim needs it |
 | --- | --- | --- |
-| Source language and checker | `Surface.Syntax`, `Pure`, `Effects`, `Check.*`, `Pipeline.Surface.{Ast, Entries, Erase, Front, Handles, Hoist, Limits, Meaning, Verify}` | `ElabSafe` is a statement about what the checked source means. |
-| Typed translator | `Pipeline.Surface.Tr.{Accept, Base, Cx, Expr, FragmentSignatures, Full, Fx, Model, Pattern, Props, Reading}` | `Frontend.tr`'s `meaning` field is `Tr.accept`. |
-| **Exceptional: unread front-end fields** | `Tr.{FxRefine, IRDiff, Refine, Sym}`, `Pipeline.Surface.Diff`, `Pipeline.IR.RefineSymVerify`, `Pipeline.SymModel`, `Pipeline.{Fx, FxLink, FxModel, FxTyping}` | `ElabSafe` reads only `meaning`. These modules are reached because the allowlist walk follows the whole `Frontend.tr` structure literal. The opaque check is field-precise (item 3) and no longer reaches `Tr.retype` through them. The allowlist walk is not, so they are listed. **Open finding: should be removed by a field-precise allowlist walk.** |
-| Model semantics | `Pipeline.{Model, FreeVars, Temp, Typing}`, `TypedTLA.{Syntax, Actions, Eval, Inductive, Mode, Order, TypingM}` | `Safe` quantifies over `Reachable` states of the elaborated model. |
+| Source language and checker | `Surface.Syntax`, `Pure`, `Effects`, `Check.*`, `Pipeline.Surface.{Ast, Entries, Erase, Front, Handles, Limits, Meaning, Verify}` | `ElabSafe` is a statement about what the checked source means. |
+| Typed translator | `Pipeline.Surface.Tr.{Accept, Base, Cx, Expr, FragmentSignatures, Full, Fx, Model, Pattern, Props, Reading}` | `Frontend.tr`'s `meaning` field is `Tr.accept`. `Tr.Reading` holds `Frontend.tr` itself. |
+| Model semantics | `Pipeline.{Model, Fx, Temp, Typing}`, `TypedTLA.{Syntax, Actions, Eval, Inductive, Mode, Order, TypingM}` | `Safe` quantifies over `Reachable` states of the elaborated model. Plain action translation reaches `Pipeline.Fx` (the requirement 3 control). |
 | Family plan | `Frame`, `Source`, `Raw`, `Producer`, `Provider`, `Callable`, `Specialization`, `DriverInput`, `Model*`, `Family*` | `slotAgreement` states the plan's slot layout over the family declarations. |
+
+Consumed, not entries: `ElabSafe`, `OfElab`, `Tr.Frontend.tr` and
+`Frontend.meaning`. The statements unfold the first two and project `meaning`
+out of the third. Their meaning is not walked, so the fields they do not read
+are not admitted.
+
+### Old and proposed M8.2 policy
+
+The CP8 policy had `ElabSafe` and `Tr.Frontend.tr` as entries. Walking an
+entry walks its whole meaning, so every field of the `Frontend.tr` structure
+literal was admitted and its modules were required, though `ElabSafe` reads
+only `meaning`. The proposed policy drops those two entries, lists them and
+the two heads between them as consumed, and adds as entries what the reduced
+statement reaches through `meaning`: `Pipeline.Safe`, `Pipeline.Model.plain`,
+`Tr.accept` and `Tr.TFull.meaning`. All other entries are unchanged.
+
+Twelve modules are removed. For each, the path by which the old entries
+reached it (the first constant met in it, then back to the entry). Every path
+starts at `Tr.Frontend.tr` and goes through a field other than `meaning`. The
+proposed policy reaches none of them, and the probe found no error without them.
+
+| Removed module | First constant reached | Through the field |
+| --- | --- | --- |
+| `Pipeline.Surface.Hoist` | `Surface.Consts` ← `Tr.trModelSym` | `symModel` |
+| `Pipeline.Surface.Tr.Sym` | `Tr.trModelSym` | `symModel` |
+| `Pipeline.SymModel` | `Pipeline.SymModel` | `symModel` |
+| `Pipeline.IR.RefineSymVerify` | `Pipeline.IR.SymRefine` | `symRefined` |
+| `Pipeline.Surface.Tr.Refine` | `Tr.TRefined` | `refined` |
+| `Pipeline.Surface.Tr.FxRefine` | `Tr.TFxRefined` | `fxRefined` |
+| `Pipeline.Surface.Tr.IRDiff` | `Tr.reading` ← `Tr.trReading` | `reading` |
+| `Pipeline.Surface.Diff` | `Surface.splitV` ← `Tr.Reading.ofTrFx` ← `Tr.trReading` | `reading` |
+| `Pipeline.FxModel` | `Pipeline.FxModel` ← `Tr.trFx` | `fxMeaning` |
+| `Pipeline.FxTyping` | `Pipeline.OpTys` ← `Tr.trFx` | `fxMeaning` |
+| `Pipeline.FxLink` | `Pipeline.Ops.hidden` ← `Tr.trFx` | `fxMeaning` |
+| `Pipeline.FreeVars` | `Pipeline.freeA` ← `Ops.okB` ← `FxModel.wfB` ← `Tr.checkSubstitution` ← `Tr.trFx` | `fxMeaning` |
+
+`Pipeline.Fx` was in the old exceptional group but stays: the model semantics
+need it without `Frontend.tr`. No module is added.
+
+What a reviewer signs changes with the rule: under (d), an entry is reviewed
+as meaning, and a consumed name only as a head the statement passes through.
+A consumed definition's unread fields are no longer constrained by the policy.
+They stay pinned by the `⊢ definitions` digest, which moves when any of them
+changes.
 
 The weakening examples run against the detached builds, under
 `/private/tmp/vrai-577-a2/extmut/`:
@@ -336,13 +412,27 @@ Still trusted for SI-05:
      nothing. Closing this needs a collision-resistant hash of each definition.
    - Which binders the field-precise form treats as predicates is decided by
      Meta; the kernel then checks the form itself (item 4). The spliced-name
-     check (`spliced … is a Prop`) also runs in Meta.
+     check (`spliced … is a Prop`, `… is a type`) classifies in Meta and
+     requires the kernel to agree, both on the sort the definition returns
+     and on whether its type is a proposition (CP9).
+   - **Heartbeat budget.** The controls audit block in
+     `StatementAuditControls.lean` runs under `set_option maxHeartbeats
+     1000000`, five times the default. Hashing the closure of every
+     definition an obligation mentions raised one `findings` call there from
+     about 3,400 to 7,500 (in `maxHeartbeats` units), and the block makes
+     enough calls to pass the default 200,000. The raise is local to that
+     block; no generated `Audit.lean` and no shipped module raises the
+     budget.
    - Leaf rows are review burden. A change to a widely used definition moves
      the reach of every leaf that mentions it.
-2. **The allowlist walk is not field-precise.** The opaque check now is, but the
-   M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
-   field-precise statement with projections reduced, without unfolding the entry
-   predicates.
+2. **The allowlist walk is not field-precise (rule proposed at CP9, pending
+   review and Ops acceptance).** The CP9 admission rule (item 6) walks the
+   kernel-checked field-precise form, and the M8.2 policy drops the twelve
+   unread-field modules (see the old and proposed policy above). The rest of
+   this item is the CP7 history. Before the rule the opaque check was
+   field-precise, but the M8.2 policy listed the unread `Frontend` field
+   modules. Proposed repair: walk the field-precise statement with
+   projections reduced, without unfolding the entry predicates.
    CP7 assessment, not done: the endpoint walk is not what keeps those modules.
    `admitted` walks each entry's whole meaning and refuses any unlisted module,
    so while `Tr.Frontend.tr` is an entry, every module its fields reach stays

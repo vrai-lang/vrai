@@ -474,7 +474,7 @@ run_cmd do
   -- case does not need is recorded, since another case of the policy may
   -- need it. Listing one more module must fail here.
   let accepted ← liftTermElabM <| acceptedPolicyMutants endpoints [{modules}]
-    F0029.StatementAudit.Allowlist.{case.allowlist}
+    F0029.StatementAudit.Allowlist.{case.allowlist} spliced
   IO.FS.writeFile "unneeded.txt" ("".intercalate (accepted.filter (·.startsWith "without")
     |>.map (· ++ "\\n")).toList)
   let extra := accepted.filter (·.startsWith "with module")
@@ -628,12 +628,14 @@ def rejected(lane: Lane, dump: Path, out: Path, name: str, template: str, text: 
 
 def mutation_controls(lane: Lane, dump: Path, out: Path) -> None:
     """Required red: a template mutation the old digest accepted, and a
-    proof-side premise the allowlist must name."""
+    proof-side premise the allowlist must name. The field-precise form
+    unfolds that premise, so it is named as a head the policy does not admit."""
     rejected(lane, dump, out, "parametric", "ParametricStep.lean", narrowed_domain(),
              ["statement audit failed for parametric", "everySize"])
     print("narrowed domain rejected", flush=True)
     rejected(lane, dump, out, "finite_closure", "FiniteVerify.lean", proof_side(),
-             ["F0029.Finite.Run.verified: forbidden Pipeline.Exact from Pipeline.Model"])
+             ["F0029.Finite.Run.verified: consumed Pipeline.Exact from Pipeline.Model"
+              " is not admitted"])
     print("proof-side premise rejected", flush=True)
     # The harness fails closed on a case without a policy or a wrong subject.
     case = next(c for c in CASES if c.name == "finite_closure")

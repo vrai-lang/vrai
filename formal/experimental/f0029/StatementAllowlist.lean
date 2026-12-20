@@ -125,12 +125,14 @@ def rust : Allowlist where
 /-! M8.2 production endpoints, audited on a detached build at 60f366d42. The
 family modules each request builds are subjects: followed, never admitted. -/
 
-/-- The claim's vocabulary: `ElabSafe` of the typed front end over the
-request graph, and the family source plan the slot contract is stated over.
-It is the smallest set the audit accepts, derived from the implementation:
-a starting inventory for review, not its own justification. -/
+/-- The claim's vocabulary: safety and plainness of the model the typed
+translator accepts for the request graph, and the family source plan the
+slot contract is stated over. It is the smallest set the audit accepts,
+derived from the implementation: a starting inventory for review, not its
+own justification. -/
 def m82Entries : List Name := [
-  `Pipeline.Surface.ElabSafe, `Pipeline.Surface.Tr.Frontend.tr,
+  `Pipeline.Safe, `Pipeline.Model.plain, `Pipeline.Surface.Tr.accept,
+  `Pipeline.Surface.Tr.TFull.meaning,
   `F0029.Machine.Source.index, `F0029.Machine.Source.bind, `F0029.Machine.Term.eval,
   `F0029.Machine.produce, `F0029.Machine.Shape.core,
   `F0029.Family.Decl.selectedBehavior, `F0029.Family.Decl.source,
@@ -138,25 +140,27 @@ def m82Entries : List Name := [
   `F0029.Family.Decl.guarded?, `F0029.Family.Decl.invocation?,
   `F0029.Driver.views, `Pipeline.Surface.Tr.Fragment.headers]
 
+/-- What the statements reach through without reading all of it. `ElabSafe`
+and `OfElab` unfold to the safety of the model `Frontend.meaning` returns,
+and `Frontend.tr` is a structure value of which they read only `meaning`.
+Its other fields (the effect form, the diff reading, refinement and the
+symmetric model) are not reached, so their modules are not listed. -/
+def m82Consumed : List Name := [
+  `Pipeline.Surface.ElabSafe, `Pipeline.Surface.OfElab, `Pipeline.Surface.Tr.Frontend.tr,
+  `Pipeline.Surface.Frontend.meaning]
+
 def m82Modules : List Name := [
   -- The source syntax, its checker and the typed translator.
   `Surface.Syntax, `Surface.Pure, `Surface.Effects, `Surface.Check.Base, `Surface.Check.Expr,
   `Surface.Check.Model, `Pipeline.Surface.Ast, `Pipeline.Surface.Entries,
   `Pipeline.Surface.Erase, `Pipeline.Surface.Front, `Pipeline.Surface.Handles,
-  `Pipeline.Surface.Hoist, `Pipeline.Surface.Limits, `Pipeline.Surface.Meaning,
+  `Pipeline.Surface.Limits, `Pipeline.Surface.Meaning,
   `Pipeline.Surface.Verify, `Pipeline.Surface.Tr.Accept, `Pipeline.Surface.Tr.Base,
   `Pipeline.Surface.Tr.Cx, `Pipeline.Surface.Tr.Expr, `Pipeline.Surface.Tr.FragmentSignatures,
   `Pipeline.Surface.Tr.Full, `Pipeline.Surface.Tr.Fx, `Pipeline.Surface.Tr.Model,
   `Pipeline.Surface.Tr.Pattern, `Pipeline.Surface.Tr.Props, `Pipeline.Surface.Tr.Reading,
-  -- Fields of Frontend.tr that ElabSafe does not read: the effect form, the
-  -- diff reading, refinement and the symmetric model. The opaque check
-  -- reduces the projection and no longer reaches them, but this walk does
-  -- not, so they are listed (#577 open finding).
-  `Pipeline.Surface.Tr.FxRefine, `Pipeline.Surface.Tr.IRDiff, `Pipeline.Surface.Tr.Refine,
-  `Pipeline.Surface.Tr.Sym, `Pipeline.Surface.Diff, `Pipeline.IR.RefineSymVerify,
-  `Pipeline.SymModel, `Pipeline.Fx, `Pipeline.FxLink, `Pipeline.FxModel, `Pipeline.FxTyping,
   -- The model and its semantics.
-  `Pipeline.Model, `Pipeline.FreeVars, `Pipeline.Temp, `Pipeline.Typing,
+  `Pipeline.Model, `Pipeline.Fx, `Pipeline.Temp, `Pipeline.Typing,
   `TypedTLA.Syntax, `TypedTLA.Actions, `TypedTLA.Eval, `TypedTLA.Inductive, `TypedTLA.Mode,
   `TypedTLA.Order, `TypedTLA.TypingM,
   -- The family source plan and the declarations it is produced from.
@@ -166,9 +170,12 @@ def m82Modules : List Name := [
   `FamilyBehavior, `FamilyChoiceTr, `FamilyDomain, `FamilyGuard, `FamilyInline, `FamilyLinks,
   `FamilyRefs, `FamilyVariables]
 
-def m82_publish : Allowlist := ⟨m82Entries, m82Modules⟩
-def m82_tcommit : Allowlist := ⟨m82Entries, m82Modules⟩
-def m82_bounded_publish : Allowlist := ⟨m82Entries, m82Modules⟩
+def m82_publish : Allowlist :=
+  { entries := m82Entries, modules := m82Modules, consumed := m82Consumed }
+def m82_tcommit : Allowlist :=
+  { entries := m82Entries, modules := m82Modules, consumed := m82Consumed }
+def m82_bounded_publish : Allowlist :=
+  { entries := m82Entries, modules := m82Modules, consumed := m82Consumed }
 /-! SI-05 gate at 26314a8c1: the original SpecializationAudit inventory and
 Discovery.independence. The entries are the smallest set of the statements'
 vocabulary the audit accepts, derived from the implementation for review. -/

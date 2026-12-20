@@ -729,10 +729,15 @@ def referenceOK (endpoint reference : Name) : MetaM (Option String) := do
 reviews as the meaning of a claim. `modules` are the only non-core modules
 that meaning may come from. A statement may depend on a declaration only if
 the walk from `entries` reaches it inside `modules`, so a proof-side helper
-that shares a module with the semantics stays out. -/
+that shares a module with the semantics stays out. `entries` are admitted
+with their whole meaning. A `consumed` name is admitted only as a head the
+field-precise reduction consumes: the statement may unfold it or project
+it, and what it then reads is walked from the reduced statement, but its
+own meaning is not. -/
 structure Allowlist where
   entries : List Name
   modules : List Name
+  consumed : List Name := []
   deriving Inhabited
 
 /-- The module that declares `n`. A declaration of the file being checked
@@ -788,25 +793,51 @@ duplicated entry, a core, unloaded or unused module, or an entry whose
 meaning leaves the listed modules is an error, never a narrower policy. -/
 def admitted (env : Environment) (p : Allowlist) : Except String NameSet := do
   if p.entries.isEmpty || p.modules.isEmpty then throw "empty allowlist"
-  unless p.entries.eraseDups == p.entries && p.modules.eraseDups == p.modules do
+  unless p.entries.eraseDups == p.entries && p.modules.eraseDups == p.modules &&
+      p.consumed.eraseDups == p.consumed && p.consumed.all (!p.entries.contains ·) do
     throw "duplicate allowlist entries"
   for m in p.modules do
     if core m then throw s!"core module {m} in the allowlist"
     unless env.header.moduleNames.contains m do throw s!"allowlist module {m} is not loaded"
-  for e in p.entries do
+  for e in p.entries ++ p.consumed do
     unless env.contains e do throw s!"unknown allowlist entry {e}"
+  for c in p.consumed do
+    unless p.modules.contains (ownerOf env c) do
+      throw s!"consumed {c} is from unlisted {ownerOf env c}"
   let names ← walkMeaning env p.entries fun owner n =>
     if p.modules.contains owner then none
     else some s!"allowlist entry reaches {n} from unlisted {owner}"
-  let unused := p.modules.filter fun m => !names.any (ownerOf env · == m)
+  let unused := p.modules.filter fun m =>
+    !names.any (ownerOf env · == m) && !p.consumed.any (ownerOf env · == m)
   unless unused.isEmpty do throw s!"unused allowlist modules: {unused}"
   return names.foldl (·.insert ·) {}
 
+/-- What the allowlist walks for one endpoint: the constants of its
+field-precise statement, and the heads the reduction consumed. Where the
+kernel rejects the reduction, the statement itself, with no consumed head. -/
+structure Reduced where
+  endpoint : Name
+  roots : Array Name
+  consumed : Array Name
+
+def reduced (endpoints : List Name) (spliced : List Name) :
+    MetaM (Except String (Array Reduced)) := do
+  let mut out := #[]
+  for ep in endpoints do
+    let some info := (← getEnv).find? ep | return .error s!"missing endpoint {ep}"
+    let (form, heads) ← fieldPrecise info.type spliced
+    out := out.push { endpoint := ep, roots := form.getUsedConstants, consumed := heads }
+  return .ok out
+
 /-- Check every endpoint's statement against the allowlist. `subjects` are
 the modules the driver built for this one request. Their declarations are
-followed, not admitted: what they depend on must itself be admitted. Every
-entry must be used by some endpoint. -/
-def allowlistErrors (endpoints subjects : List Name) (p : Allowlist) : MetaM (Array String) := do
+followed, not admitted: what they depend on must itself be admitted. The
+walk starts from the field-precise statement, so a field of a constructed
+value that the statement never reads is not reached. Each head that
+reduction consumed must itself be core, admitted, listed as consumed, or
+a subject's. Every entry and consumed name must be used by some endpoint. -/
+def allowlistErrorsWith (forms : Array Reduced) (subjects : List Name) (p : Allowlist) :
+    MetaM (Array String) := do
   let env ← getEnv
   let names ← match admitted env p with
     | .ok s => pure s
@@ -818,18 +849,29 @@ def allowlistErrors (endpoints subjects : List Name) (p : Allowlist) : MetaM (Ar
     if p.modules.contains s then errors := errors.push s!"subject module {s} is in the allowlist"
   unless errors.isEmpty do return errors
   let mut used : NameSet := {}
-  for ep in endpoints do
-    let some info := env.find? ep | return #[s!"missing endpoint {ep}"]
-    match walkMeaning env info.type.getUsedConstants.toList fun owner n =>
+  for r in forms do
+    match walkMeaning env r.roots.toList fun owner n =>
         if subjects.contains owner || names.contains n then none
-        else some s!"{ep}: forbidden {n} from {owner}" with
+        else some s!"{r.endpoint}: forbidden {n} from {owner}" with
     | .ok xs => used := xs.foldl (·.insert ·) used
     | .error why => errors := errors.push why
+    for h in r.consumed do
+      let owner := ownerOf env h
+      if core owner || names.contains h || p.consumed.contains h || subjects.contains owner then
+        used := used.insert h
+      else
+        errors := errors.push s!"{r.endpoint}: consumed {h} from {ownerOf env h} is not admitted"
   unless errors.isEmpty do return errors
   -- Every module is then used too: the entries reach each one.
-  for e in p.entries do
+  for e in p.entries ++ p.consumed do
     unless used.contains e do errors := errors.push s!"allowlist: unused entry {e}"
   return errors
+
+def allowlistErrors (endpoints subjects : List Name) (p : Allowlist) (spliced : List Name := []) :
+    MetaM (Array String) := do
+  match ← reduced endpoints spliced with
+  | .ok forms => allowlistErrorsWith forms subjects p
+  | .error why => return #[why]
 
 /-- A spliced name keeps only its type in the digests, so it must be a
 definition of data that exists. A proof, a predicate, a type or a theorem
@@ -859,20 +901,27 @@ def splicedErrors (spliced : List Name) : MetaM (Array String) := do
 withholding any one listed module or entry, or listing one more loaded
 module. An accepted one means the policy lists something the statements
 do not need. -/
-def acceptedPolicyMutants (endpoints subjects : List Name) (p : Allowlist) :
-    MetaM (Array String) := do
+def acceptedPolicyMutants (endpoints subjects : List Name) (p : Allowlist)
+    (spliced : List Name := []) : MetaM (Array String) := do
   let env ← getEnv
+  let forms ← match ← reduced endpoints spliced with
+    | .ok forms => pure forms
+    | .error why => throwError "no policy mutants: {why}"
+  let accepts := fun (q : Allowlist) => return (← allowlistErrorsWith forms subjects q).isEmpty
   let mut out := #[]
   for m in p.modules do
-    if (← allowlistErrors endpoints subjects { p with modules := p.modules.erase m }).isEmpty then
+    if ← accepts { p with modules := p.modules.erase m } then
       out := out.push s!"without module {m}"
   for e in p.entries do
-    if (← allowlistErrors endpoints subjects { p with entries := p.entries.erase e }).isEmpty then
+    if ← accepts { p with entries := p.entries.erase e } then
       out := out.push s!"without entry {e}"
+  for c in p.consumed do
+    if ← accepts { p with consumed := p.consumed.erase c } then
+      out := out.push s!"without consumed {c}"
   let extra := env.header.moduleNames.find? fun m =>
     !core m && !p.modules.contains m && !subjects.contains m
   if let some m := extra then
-    if (← allowlistErrors endpoints subjects { p with modules := p.modules ++ [m] }).isEmpty then
+    if ← accepts { p with modules := p.modules ++ [m] } then
       out := out.push s!"with module {m}"
   return out
 
@@ -913,7 +962,7 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
       unless fs.any (fun f => f.kind == e.kind && f.key == e.key && f.digest == e.digest) do
         errors := errors.push s!"{ep}: stale ledger entry {e.kind.tag} {e.key} {e.digest}"
   if let some (policy, subjects) := allowlist then
-    errors := errors ++ (← allowlistErrors endpoints subjects policy)
+    errors := errors ++ (← allowlistErrors endpoints subjects policy spliced)
   return errors
 
 /-- Print every finding of an endpoint, for review of a ledger change. -/

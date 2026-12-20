@@ -325,6 +325,32 @@ theorem fieldOnly (M : Pipeline.Model) : M.invs = M.invs := rfl
 /-- Requirement 2: safety needs `Reachable` from `TypedTLA.Inductive`. -/
 theorem safeOnly (M : Pipeline.Model) (h : Pipeline.Safe M) : Pipeline.Safe M := h
 
+/-- A constructed value with a field the statement reads and one it does
+not. The unread field reaches `Pipeline.Exact`, which the `Safe` policy
+keeps out though it lists its module. -/
+structure Pair where
+  safe : Pipeline.Model → Prop
+  unread : Prop
+
+def pair : Pair :=
+  { safe := Pipeline.Safe, unread := Pipeline.Exact (compare : Nat → Nat → Ordering) }
+
+theorem readsPair (M : Pipeline.Model) (h : pair.safe M) : pair.safe M := h
+
+/-- The read field changed to reach `Pipeline.Exact`. -/
+def pairWide : Pair :=
+  { safe := fun M => Pipeline.Safe M ∧ Pipeline.Exact (compare : Nat → Nat → Ordering),
+    unread := True }
+
+theorem readsPairWide (M : Pipeline.Model) (h : pairWide.safe M) : pairWide.safe M := h
+
+/-- The same value, run as compiled code that the audit cannot see. -/
+def pairImpl : Pair := { safe := fun _ => True, unread := True }
+
+@[implemented_by pairImpl] def pairCompiled : Pair := { safe := Pipeline.Safe, unread := True }
+
+theorem readsPairCompiled (M : Pipeline.Model) (h : pairCompiled.safe M) : pairCompiled.safe M := h
+
 /-- Requirement 3: the plain action algebra reaches `Pipeline.OpName`. -/
 theorem plainActions (Φ : TypedTLA.FnTyEnv) (τ : TypedTLA.Ty) :
     Pipeline.Surface.Tr.Alg.act Φ τ = Pipeline.Surface.Tr.Alg.act Φ τ := rfl
@@ -475,8 +501,10 @@ run_cmd liftTermElabM do
   for (control, helper, m) in [(``proofSideExact, ``Pipeline.Exact, `Pipeline.Model),
       (``proofSideDead, ``TypedTLA.FnEnv.Dead, `TypedTLA.Mode)] do
     unless certifyPolicy.modules.contains m do throwError "control module {m} is not listed"
+    -- The reduction unfolds the helper, so it is a consumed head the
+    -- policy does not admit.
     expect s!"proof-side {helper}" (← allows control certifyPolicy)
-      s!"{control}: forbidden {helper} from {m}"
+      s!"{control}: consumed {helper} from {m} is not admitted"
   -- A mutual family is one declaration, so its other half is walked too.
   expect "mutual family" (← allows ``mutualFamily certifyPolicy [(← getEnv).mainModule])
     "forbidden Pipeline.Exact from Pipeline.Model"
@@ -489,18 +517,52 @@ run_cmd liftTermElabM do
     throwError "read opaque field missed: {← opaques ``readsHidden}"
   -- A policy with an entry its statements never use accepts the mutant
   -- that withholds it.
-  let padded : Allowlist := ⟨[``Pipeline.Safe, ``Pipeline.Exact], ← modulesOf [``Pipeline.Safe]⟩
+  let padded : Allowlist :=
+    { entries := [``Pipeline.Safe, ``Pipeline.Exact], modules := ← modulesOf [``Pipeline.Safe] }
   unless (← acceptedPolicyMutants [``safeOnly] [] padded).contains "without entry Pipeline.Exact" do
     throwError "policy mutants missed an unused entry"
   -- A structure's meaning includes its fields, so an entry admits them.
-  let fields ← allows ``fieldOnly ⟨[``Pipeline.Model], ← modulesOf [``Pipeline.Model]⟩
+  let fields ← allows ``fieldOnly
+    { entries := [``Pipeline.Model], modules := ← modulesOf [``Pipeline.Model] }
   unless fields.isEmpty do throwError "allowlist rejected a field of a listed structure: {fields}"
+  -- The field-precise admission rule. The statement reads only `pair.safe`,
+  -- so the unread field's `Pipeline.Exact` is not reached, though `pair`
+  -- is consumed.
+  let main := (← getEnv).mainModule
+  let safePolicy : Allowlist :=
+    { entries := [``Pipeline.Safe], modules := ← modulesOf [``Pipeline.Safe] }
+  let ok ← allows ``readsPair safePolicy [main]
+  unless ok.isEmpty do throwError "control unread field was not excluded: {ok}"
+  -- A change to the field it reads is still checked.
+  expect "read field widened" (← allows ``readsPairWide safePolicy [main])
+    "Pipeline.Exact from Pipeline.Model"
+  -- A consumed head is admitted only by the policy or as a subject's.
+  expect "consumed head outside the policy" (← allows ``readsPair safePolicy)
+    "consumed F0029.StatementAudit.Controls.pair from"
+  -- A consumed name the statements never consume is unused, and its mutant
+  -- is accepted.
+  let padded := { safePolicy with consumed := [``Pipeline.Exact] }
+  expect "unused consumed name" (← allows ``readsPair padded [main]) "unused entry Pipeline.Exact"
+  let mutants ← acceptedPolicyMutants [``readsPair] [main] padded
+  unless mutants.contains "without consumed Pipeline.Exact" do
+    throwError "policy mutants missed an unused consumed name"
+  -- The compiled replacement of a consumed head is still reported.
+  unless (← opaques ``readsPairCompiled).contains
+      ("implemented_by F0029.StatementAudit.Controls.pairImpl " ++
+        "F0029.StatementAudit.Controls.pairCompiled") do
+    throwError "control consumed compiled replacement was dropped: {← opaques ``readsPairCompiled}"
+  -- Where the kernel rejects the reduction, the allowlist walks the
+  -- statement itself and consumes nothing.
+  let .ok #[lies] ← reduced [``viaLies] [] | throwError "control: no reduction of viaLies"
+  unless lies.consumed.isEmpty && lies.roots.contains ``Lies do
+    throwError "control smart-unfolded reduction was admitted: {lies.roots} {lies.consumed}"
   -- Requirement 2. The shipped policies list TypedTLA.Inductive, and Safe
   -- fails without it.
   for p in [Allowlist.finite, Allowlist.filtered, Allowlist.fixedInduction, Allowlist.parametric,
       Allowlist.replay, Allowlist.rust] do
     unless p.modules.contains `TypedTLA.Inductive do throwError "a policy drops TypedTLA.Inductive"
-  let safety : Allowlist := ⟨[``Pipeline.Safe], ← modulesOf [``Pipeline.Safe]⟩
+  let safety : Allowlist :=
+    { entries := [``Pipeline.Safe], modules := ← modulesOf [``Pipeline.Safe] }
   let ok ← allows ``safeOnly safety
   unless ok.isEmpty do throwError "allowlist rejected Safe under its own modules: {ok}"
   expect "Safe without Reachable"
@@ -510,7 +572,8 @@ run_cmd liftTermElabM do
   -- Rust policy lists it and a policy without it fails.
   unless Allowlist.rust.modules.contains `Pipeline.Fx do throwError "the Rust policy drops Pipeline.Fx"
   let plain : Allowlist :=
-    ⟨[``Pipeline.Surface.Tr.Alg.act], ← modulesOf [``Pipeline.Surface.Tr.Alg.act]⟩
+    { entries := [``Pipeline.Surface.Tr.Alg.act],
+      modules := ← modulesOf [``Pipeline.Surface.Tr.Alg.act] }
   unless plain.modules.contains `Pipeline.Fx do throwError "plain actions no longer reach Pipeline.Fx"
   let ok ← allows ``plainActions plain
   unless ok.isEmpty do throwError "allowlist rejected plain actions under their own modules: {ok}"
@@ -669,6 +732,25 @@ run_cmd do
   unless s.hash == w.hash && s.detail == w.detail do
     throwError "control mentioned definition: the leaf itself changed, {s.detail} to {w.detail}"
   expectUnpinned "mentioned definition body" strong weak key true
+
+-- A consumed value whose read field changes to another admitted definition
+-- passes the allowlist both times, and the definitions digest still moves.
+set_option hygiene false in
+run_cmd do
+  let ep := `F0029.StatementAudit.Controls.readsSwapped
+  let run := fun (body : TSyntax `term) => withoutModifyingEnv do
+    for c in #[← `(command| def swapped : Pair := { safe := $body, unread := True }),
+        ← `(command| axiom readsSwapped (M : Pipeline.Model) : swapped.safe M)] do
+      elabCommand c
+    liftTermElabM do
+      let p : Allowlist :=
+        { entries := [``Pipeline.Safe], modules := ← modulesOf [``Pipeline.Safe] }
+      let errors ← allowlistErrors [ep] [(← getEnv).mainModule] p
+      unless errors.isEmpty do throwError "control swapped read field was refused: {errors}"
+      findings ep
+  let base ← run (← `(term| Pipeline.Safe))
+  let swapped ← run (← `(term| fun M => Pipeline.Safe M ∧ Pipeline.Safe M))
+  expectUnpinned "consumed read field swapped" base swapped "⊢ definitions" false
 
 -- A false premise is vacuous though Meta's unfolding of it is not `False`.
 run_cmd liftTermElabM do
