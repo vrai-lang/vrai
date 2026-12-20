@@ -10,7 +10,7 @@ plan out:
     from plan import DELIVERY, HERE, LEAN, emit
 
     lib = Path(sys.argv[1]) / "lib"
-    for suffix in ("Scan", "Arms", "Join", "Checker", "Rules", "Lowering", "Independence", "Gate"):
+    for suffix in ("Scan", "Arms", "Join", "Checker", "Rules", "Lowering", "Independence", "Regression", "Gate"):
         name = "SpecializationChain" + suffix
         emit("python3", "-B", DELIVERY / "lane_lean.py", "--lean-path", lib,
              LEAN, "-j1", "-M16384", "-DwarningAsError=true", "-R", HERE,
