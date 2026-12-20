@@ -84,3 +84,52 @@ and a list with the same declaration in positions zero and two.
 For each substitution keep the original parent record and recompute
 all sender-controlled hashes. Compare the underlying objects as well
 as their digests.
+
+## 7. Observe one explicit search
+
+Retain the exact [collector child arguments and environment](../../spock/crates/spock/src/certified_run.py#L106-L113)
+in the parent. Start the pinned executable in the private snapshot with
+a cleared environment plus that allowlist and fresh `VRAI_CAPTURE`.
+Capture both streams concurrently and keep the actual process status.
+On timeout or interruption terminate and reap the child. Never infer
+the process exit from JSON. Preserve the streams until final comparison.
+
+Reuse the #273 event stream. Check event multiplicity and order by
+producer, including each group of import reads ending in `edges`.
+Reject malformed, unknown or duplicate singleton events, trailing
+data, duplicate JSON keys and lossy conversions. Keep ordinary diagnostics
+as bytes in the capture digest.
+
+| Observation | Independent comparison |
+| --- | --- |
+| One [input](../../spock/crates/spock/src/suite/run.rs#L250-L257) | Match entry, root, model and exact source to the parent. Check all graph reads as in section 6. |
+| One new private execution event | At [`search::run`](../../spock/crates/spock_engine/src/search.rs#L1773-L1838), before compilation, observe the post-lowering program, its `total_actions`, mode, backend and effective search options. Require plain check on the VM with the frozen options. |
+| Zero or more [frontier rows](../../spock/crates/spock_engine/src/search.rs#L2115-L2130) | On success require a nonempty duplicate-free cover of size `distinct` in capture order. On violation require zero cover rows. No extra retention or instrumentation inside expansion. |
+| One [result and IR](../../spock/crates/spock/src/suite/run.rs#L333-L352) | Match nonce, file table, selected model and full settings including cache and GPU. Require fresh execution. Decode `spock_engine::Report` and `spock_ir::Program` with exact serialized field checks. |
+| One public report | Reconcile the [CLI projection](../../spock/crates/spock/src/suite/report.rs#L329-L365) with the typed outcome, exit, counters, plain seen set, depth series, unchecked list, predicate and entire rendered trace. Public timing is a measurement. No floating-point value enters the packet. |
+
+The [suite event](../../spock/crates/spock/src/suite/run.rs#L347-L350)
+serializes the **loaded** program after search returns. The engine
+can [transform it](../../spock/crates/spock_engine/src/search.rs#L859-L874)
+and [lower properties](../../spock/crates/spock_engine/src/properties.rs#L336-L361)
+before compilation. Check the actual compiler input against both the
+loaded and independently lowered program. [Serde skips the total
+action list](../../spock/crates/spock_ir/src/lib.rs#L104-L110), so compare
+the observed list to both the parent's list and `compute_total_actions`
+on the decoded IR. Fail closed on disagreement. Keep this event inside
+the opt-in collector and its raw stream digest. The wire program stays
+unchanged. Compilation and process observation remain trusted.
+
+Only `Ok` with exit 0 or `InvariantViolated` with exit 12 can produce
+a packet. For the latter, retain the observed identity together with
+the qualified name and raw trace. Form each tagged row from the program's
+state type and the corresponding trace fields. Keep order and repeats.
+Never rebuild a row from displayed JSON. Keep labels and arguments as
+observations outside the state-path theorem.
+
+For checkpoint 12 compare the retained streams from each unchanged
+selection with the [existing collector reader](../../spock/crates/spock/src/certified_run.py#L172-L219)
+on the same invocation. Supply its expected inputs from the pre-search
+snapshot. This is a cross-check without another search. Test missing
+and doubled execution events, a changed total action list, a cache hit,
+a forged exit and a changed public trace even with a fresh stream digest.
