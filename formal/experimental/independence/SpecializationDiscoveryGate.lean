@@ -1,3 +1,4 @@
+import SpecializationDiscoveryTraversal
 import SpecializationDiscoveryOccurrence
 import SpecializationDiscoveryDeclarations
 import SpecializationDiscoverySource
@@ -10,7 +11,8 @@ open Lean Elab Command in
 run_cmd do
   for decl in [``read_origin, ``reader,
                ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin,
-               ``select_origin, ``occurrence_origin, ``selected_method] do
+               ``select_origin, ``occurrence_origin, ``selected_method,
+               ``call_first, ``visit_nonempty, ``unit_origin] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -25,4 +27,7 @@ run_cmd do
 #print axioms select_origin
 #print axioms occurrence_origin
 #print axioms selected_method
+#print axioms call_first
+#print axioms visit_nonempty
+#print axioms unit_origin
 end Independence.Discovery
