@@ -16,7 +16,8 @@ CONSUMER = "c5cf356588c559f8941cec2e58ac6a1e95d60dc9"
 SOURCE = "36d3795fad5bb2d26221f67d5f74cfec8208754e"
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "leanprover--lean4---v4.37.0"
-PIN = "34f5616648397e314988fe11bec1f04c5b4f6ddc7c850ecb315718b282f7d919"
+PIN = "45726c0b57e4d7af16f98e67ef3195fb5dffe5703c9dd63f41bdb581aacfbe59"
+CHECKER = ("RustSearchVerify.lean", "RustSearchReadiness.lean", "rust_search_check.py", "edges.json")
 
 
 def require(ok: bool, message: str) -> None:
@@ -30,7 +31,7 @@ def digest(path: Path) -> str:
 
 
 def reviewed(out: Path) -> None:
-    inputs = [out / "RustSearchVerify.lean", out / "edges.json"]
+    inputs = [out / name for name in CHECKER]
     inputs.extend(p for p in (out / "src").rglob("*") if p.is_file())
     files = {str(p.relative_to(out)): digest(p) for p in inputs}
     actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
@@ -70,6 +71,8 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
     shutil.copyfile(here / "RustSearchVerify.lean", out / "RustSearchVerify.lean")
+    for name in ("RustSearchReadiness.lean", "rust_search_check.py"):
+        shutil.copyfile(Path(__file__).with_name(name), out / name)
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
     reviewed(out)
     return edges
@@ -104,10 +107,7 @@ def seal(delivery: Path, work: Path, out: Path) -> None:
     require(out.is_relative_to("/private/tmp") and out.resolve() == out and ":" not in str(out),
             "expected a fresh canonical /private/tmp directory")
     out.mkdir(mode=0o700)
-    here = Path(__file__).resolve().parent
-    for name in ["rust_search_check.py", "RustSearchReadiness.lean"]:
-        shutil.copyfile(here / name, out / name)
-    for name in ["RustSearchVerify.lean", "edges.json"]:
+    for name in CHECKER:
         shutil.copyfile(work / name, out / name)
     for module in json.loads((out / "edges.json").read_text()):
         obj = Path("modules") / (module.replace(".", "/") + ".olean")

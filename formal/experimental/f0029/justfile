@@ -1676,6 +1676,10 @@ experimental-production-accept runner base out gate="family": \
 experimental-rust-search-stage delivery out:
     python3 -IB rust_search_stage.py {{quote(delivery)}} {{quote(out)}}
 
+# Source, import and process-output mutations. No toolchain or build directory needed.
+experimental-rust-search-negative:
+    python3 -IB rust_search_negative.py
+
 # A new installed binary pins the outputs of this fresh, guarded module build.
 experimental-rust-search-package delivery work out:
     #!/usr/bin/env bash
@@ -1719,7 +1723,7 @@ experimental-rust-search-captures delivery install scratch:
     python3 -IB rust_search_readiness.py "$install" "$scratch"
 
 # Run the resulting host.sh outside just. No Lean process is launched by a recipe.
-experimental-rust-search-readiness delivery out:
+experimental-rust-search-readiness delivery out: experimental-rust-search-negative
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}

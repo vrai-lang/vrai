@@ -4,6 +4,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -33,8 +34,11 @@ def imports(work: Path, verified: bool) -> None:
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
     path = work / ("verified-imports.json" if verified else "loaded.json")
-    loaded = {name: sorted(set(filter(project, deps)))
-              for name, deps in json.loads(path.read_bytes()) if project(name)}
+    loaded = {}
+    for name, deps in json.loads(path.read_bytes()):
+        if project(name):
+            require(name not in loaded, "duplicate compiled consumer import record")
+            loaded[name] = sorted(set(filter(project, deps)))
     require(loaded == expected, "compiled consumer import closure mismatch")
 
 
@@ -45,16 +49,27 @@ def check(work: Path, leaf: str, compile_module: bool) -> None:
     if compile_module:
         cmd.extend(["-o", leaf + ".olean"])
     proc = subprocess.run([*cmd, leaf + ".lean"], cwd=work, capture_output=True)
+    audit_process(proc, leaf, compile_module)
+
+
+def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str, compile_module: bool) -> None:
     if proc.returncode:
         detail = (proc.stdout + proc.stderr)[-3000:].decode(errors="replace")
         raise ValueError(f"{leaf} exit {proc.returncode}: {detail}")
     status = json.loads(proc.stderr.splitlines()[-1])
-    require(status["mode"] == "direct" and status["exit"] == 0 and status["stop_reason"] is None,
+    require(status["mode"] == "direct" and type(status["exit"]) is int and status["exit"] == 0
+            and status["stop_reason"] is None,
             "guard did not complete")
     print(f"{leaf}: {status['wall']:.3f}s, {status['peak_bytes']} bytes", file=sys.stderr)
     require(b"sorryAx" not in proc.stdout, "unchecked declaration")
     if not compile_module:
-        require(b"F0029.RustSearch.Run.verified" in proc.stdout, "missing endpoint audit")
+        endpoint = "'F0029.RustSearch.Run.verified'"
+        lines = [line for line in proc.stdout.decode().splitlines() if endpoint in line]
+        require(len(lines) == 1, "missing or repeated endpoint audit")
+        report = re.fullmatch(re.escape(endpoint) + r" depends on axioms: \[([^\]]+)\]", lines[0])
+        require(report is not None and set(report[1].split(", ")) <= {
+            "propext", "Classical.choice", "Quot.sound"
+        }, "unexpected endpoint audit")
 
 
 def verify(work: Path, data: bytes) -> dict:
