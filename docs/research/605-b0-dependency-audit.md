@@ -1,0 +1,177 @@
+# #605 B0 dependency audit: checker design (frozen)
+
+Status: design frozen at the commit that adds this file. I wrote it without
+reading the b0 lane's checker. The checker and its controls follow it.
+Changes to the design after the freeze are listed at the end with their
+reasons.
+
+## Purpose
+
+The B0 replacement contract must not depend on `Pipeline.Surface.Tr` or
+`Pipeline.Surface.Verify`. This audit decides that question for named
+theorems, independently of how the contract is built. It reports:
+
+- every constant the theorem depends on;
+- every module those constants live in;
+- every module its own module imports;
+- every compiled or opaque trust it takes on.
+
+It compares all of this with a reviewed inventory. It fails on any
+forbidden dependency, on any unreviewed change, and on any copy of a
+forbidden definition under another name.
+
+## Inputs
+
+A config file with one directive per line:
+
+```
+root <theorem>                 # repeatable; the endpoints being certified
+forbid <module prefix>         # repeatable; e.g. Pipeline.Surface.Tr
+legacy <module prefix>         # imported by the audit so copies can be recognised
+axiom <name>                   # repeatable; allowed axioms (default: propext, Classical.choice, Quot.sound)
+inventory <path>               # the reviewed inventory to compare with
+```
+
+The checker is a Lean file generated per run. It imports the roots'
+modules and the `legacy` modules, then runs the walk. It runs through
+`lane_lean.py` on the pinned toolchain against the build directory under
+audit.
+
+## (a) Dependency walk
+
+- **Constants.** This is the transitive closure from each root over the
+  kernel environment. The successors of a constant are:
+  - every constant used in its type;
+  - for definitions, theorems and opaques, every constant used in its
+    value, which includes proof terms;
+  - for an inductive, its constructors and its whole mutual family;
+  - for a constructor, its inductive;
+  - for a recursor, its inductives and every constant in its rules;
+  - for a quotient constant, its type only.
+
+  The walk stops at nothing except the pinned core library (`Init`, `Std`,
+  `Lean`). Core constants are recorded by name, but their own successors
+  are not followed. Each reached constant keeps one parent edge, so every
+  finding prints a shortest path from its root.
+- **Compiled successors.** The walk records every `implemented_by` target
+  and every `extern`. It then follows the `implemented_by` target's closure
+  as a separate compiled closure, recording the edge kind. A forbidden
+  module reached only through compiled code still fails, but its findings
+  are labelled `compiled`.
+- **Module closure.** This is the set of modules that own the reached
+  constants, from both the kernel closure and the compiled closure.
+- **Import closure.** This is the transitive import graph of each root's
+  module, read from the environment header. It catches a forbidden import
+  that no reached constant uses. An unused forbidden import is reported as
+  `import-only`. It fails, because the contract forbids it.
+
+## (b) Re-exports, indirection and copies
+
+- **Re-exports and aliases** (`export`, `open … renaming`, notation and
+  macros) are resolved at elaboration time to the original constant. The
+  walk therefore reaches the original name and its module, and fails on it.
+- **Indirect definitions** (an `abbrev`, a wrapper `def`, an instance
+  field, a structure literal, a proof that uses a legacy lemma) are reached
+  through values and proofs.
+- **Copies.** A definition copied out of a forbidden module and renamed
+  passes every name and module check. Two mechanisms catch it:
+  1. **Architectural inventory diff.** The reviewed inventory lists every
+     non-core constant reached, with its module and a structural
+     fingerprint. Any new constant, removed constant, or changed
+     fingerprint is a diff, and the strict mode refuses an unreviewed diff.
+     A copy appears there as a new constant in a contract module. A
+     reviewer must then accept it.
+  2. **Legacy fingerprint match.** The structural fingerprint is computed
+     without names. A constant reference contributes the referenced
+     constant's own fingerprint, a self or mutual reference contributes a
+     placeholder, a core reference contributes the core name, and the
+     fingerprint includes universe parameters by position. The audit
+     computes the fingerprint of every constant in the `legacy` modules. A
+     reached constant outside them that has the same fingerprint is
+     reported as `copy of <legacy name>` and fails. This label is a
+     courtesy on top of mechanism 1, which is the gate. An edited copy
+     differs in fingerprint and is caught only by the diff.
+
+  The fingerprint is a 64-bit Merkle hash, computed in Lean over the
+  strongly connected components of the reached graph, with Lean's own
+  `Expr.hash` applied to each body after its references have been
+  replaced. A body changed to a colliding 64-bit value would not move it.
+  The inventory still lists constants by name, so this collision gap
+  affects only changed bodies under an unchanged name. It is stated in the
+  inventory header.
+
+## (c) Trust reporting
+
+For every reached constant, the audit reports each of the following and
+checks it against the inventory:
+
+- `axiom`, with axioms outside the allowed list failing (`sorryAx`,
+  `Lean.ofReduceBool` and `Lean.trustCompiler` always fail);
+- `opaque`, including `partial` definitions;
+- `implemented_by <target>`;
+- `extern`;
+- `unsafe` (fails).
+
+Core-library compiled code is trusted and not reported. This is the same
+trust as the #577 audit's T2, and it is stated in the inventory header.
+
+## (d) Reviewed inventory format
+
+The inventory is a UTF-8 text file. Its lines are sorted within each
+section, with tab-separated fields, so that a diff is reviewable:
+
+```
+# b0-dep-audit inventory v1
+toolchain <lean version>
+root <name> <statement fingerprint> <sha256 of the statement's pp.all print>
+module <name> <kernel|compiled|import-only>
+const <name> <module> <kind> <fingerprint> <via: kernel|compiled>
+trust <name> <axiom|opaque|implemented_by T|extern>
+copy <name> <legacy name>
+forbidden <name> <module> <path root -> ... -> name>
+```
+
+`--inventory` writes it, and the default mode compares with it. The
+comparison prints `+`, `-` and `~` lines per section and exits 1 on any
+difference, or on any `forbidden`, `copy`, disallowed `trust` or `unsafe`
+line, even when that line is in the reviewed file.
+
+## (e) Weakened statements behind a successful receipt
+
+A receipt (a runtime record that says the check passed, or a theorem that
+still compiles) does not bind what was proved. The inventory therefore
+pins each root's statement twice:
+
+- by its structural fingerprint, which moves when the statement or any
+  definition it mentions changes;
+- by the SHA-256 of its full print.
+
+A root whose type changes fails the comparison even if every receipt
+still says `ok`. Controls:
+
+- a conclusion weakened to `P ∨ True`;
+- a premise strengthened to `False`, which is the vacuous form;
+- a definition the statement mentions, weakened under the same name;
+- a root replaced by an `axiom` of the same type;
+- a proof closed with `sorry`.
+
+Each sits beside a receipt value that reports success, and each must fail.
+
+## Controls
+
+These are fixture modules under `formal/experimental/b0dep/Fixtures`,
+built against an M8.2 build that has the legacy modules. Each control
+states the verdict it expects:
+
+| Control | Expected |
+| --- | --- |
+| clean theorem with no legacy use | pass, inventory matches |
+| direct use of `Tr.accept` in the statement | forbidden |
+| legacy use only in a proof | forbidden |
+| re-export through `export` | forbidden |
+| `abbrev` wrapper | forbidden |
+| instance field | forbidden |
+| `implemented_by` a legacy-using function | forbidden (compiled) |
+| unused legacy import | forbidden (import-only) |
+| copied-and-renamed legacy definition | not forbidden by name; inventory diff and `copy of` |
+| the weakening controls in (e) | fail |
