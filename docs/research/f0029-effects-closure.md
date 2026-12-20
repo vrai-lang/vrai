@@ -357,3 +357,63 @@ decoding, and quotation identify the inputs outside the kernel.
 The experiment leaves production issuance untouched. Effects admission,
 handler substitution and a proof that Rust executes the source transition
 relation remain outside these results.
+
+## Transition agreement on the captured covers (#553)
+
+The next experiment compares the reference evaluator of the captured
+IR program with the independent source evaluator on the ordered cover.
+The Rust observer supplies the executed program and state inventory.
+It supplies no trace of emitted edges. The theorem therefore concerns
+these two evaluators on these inputs. It leaves Rust binary correctness,
+handler substitution, effects admission and receipt issuance open.
+
+`TransitionAgreement` includes the earlier `CapturedClosure`, so the
+generated range check, initial row and complete independent source
+closure are still required. The raw source initializer must return
+exactly that singleton without a fault, even before deduplication.
+The IR initializer must succeed with its paired singleton. The gate
+excludes IR assumptions, symmetry, views, state and step constraints.
+The theorem uses `SpockIR.Constraint` to establish that every state
+and transition passes both filters.
+
+For every recorded origin, `AgreedStep` requires the IR evaluator to
+return the complete candidate list and the source to return a list
+with the fault bit clear. An IR error drops partial results in the
+reference semantics. A source run can retain candidates beside a
+fault. Either case, a source gap or an evaluator limit prevents
+agreement. There is no inference about which errors correspond on
+other models.
+
+The source value proposes a common row index for each pair of
+candidates. Both full values must match the proposed rows, including
+nominal ids in the IR. The kernel checks the entire list in order
+with multiplicity. `SameRows.pair` and the equal cover lengths rule
+out losing an origin at a zip boundary. Distinct source rows make
+projection injective on this cover. Thus first-occurrence filtering
+of the IR list corresponds to source `successors`, and an IR target
+is enabled if and only if its paired source state satisfies `Follows`.
+Splitting only the conjunction over origins allows destinations
+anywhere in the original cover, including earlier and later chunks.
+
+### CP8, two_counters
+
+`two_transitions` proves agreement at all 625 origins, each with
+six ordered candidates and five first occurrences. That gives
+3,750 emitted candidates and 3,125 distinct directed edges. The
+79 chunks include a final singleton. At the initial state the
+ordered target indices are `[0, 1, 0, 2, 3, 4]` in the executable
+probe. The kernel control `two_refusals` drops only the second
+stutter, verifies that the shortened list equals the original first
+occurrences and rejects it. It also rejects reversed order, a source
+fault alongside the successful candidates, a source gap and each
+IR error class.
+
+Use `just experimental-effects-transitions-two RUNNER EXPORTER OBSERVED OUT`
+in `formal/experimental/chunks` for a fresh 38-module replay. The
+author run reused byte-matched inputs and compiled dependencies
+from the earlier closure gate. The seven added module checks took
+199.36 s wall in total. `TwoStepChecks` took 196 s in kernel type
+checking, 196.48 s wall and 1,639.5 MiB peak RSS. `TwoTransitions`
+took 0.45 s and 557.0 MiB. The endpoints used only `propext`,
+`Classical.choice` and `Quot.sound`. Staging rejected a planted
+`TwoRustClosure` import in the generic agreement module.

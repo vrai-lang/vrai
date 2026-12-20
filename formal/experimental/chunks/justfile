@@ -39,6 +39,10 @@ experimental-effects-rust-rows runner exporter observed out:
 experimental-effects-rust-cohort runner exporter observed out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-cohort {{quote(observed)}}
 
+# Compare executed IR and independent source steps on every captured origin.
+experimental-effects-transitions-two runner exporter observed out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-steps-two {{quote(observed)}}
+
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
@@ -78,11 +82,15 @@ _effects runner exporter out target observed="":
         two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
         cohort) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure OrderCover OrderClosure
             ControlGraphs EffectControls) ;;
-        rust-rows|rust-cohort) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
+        rust-rows|rust-cohort|rust-steps-two) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
             SpockIR/Json SpockIR/ValueJson SpockIR/Eval CaptureIREq CaptureIRQuote
             EffectLayout EffectCapture EffectRows EffectFrontiers EffectRowControls)
             if [[ {{quote(target)}} = rust-cohort ]]; then
                 leaves+=(CapturedClosure TwoRustClosure OrderRustClosure RustClosureControls)
+            fi
+            if [[ {{quote(target)}} = rust-steps-two ]]; then
+                leaves+=(CapturedClosure SpockIR/Constraint TransitionCheck TransitionRows
+                    TransitionAgreement TwoRustClosure TwoStepChecks TwoTransitions StepControls)
             fi ;;
         *) exit 2 ;;
     esac
