@@ -15,7 +15,7 @@ one `State` record, which the finite driver refuses. This harness closes that ga
 | Checker | Invocation | What it reports |
 | --- | --- | --- |
 | Rust engine | `spock check --json --no-cache --ignore-expect --workers 1 --max-distinct 20000` | outcome kind, violated invariant, trace values, distinct, generated, depth |
-| Production Lean | [`ProductionVerdict.lean`](../../formal/experimental/differential/ProductionVerdict.lean), evaluating `pipeline verdict`'s `verdictLine` over `Tr.accept` in one stock-Lean batch | safe or unsafe, empty init, rejection reason, and for safe distinct, generated, depth |
+| Production Lean | [`ProductionVerdict.lean`](../../formal/experimental/differential/ProductionVerdict.lean), evaluating `pipeline verdict`'s `verdictLine` over `Tr.accept`, one guarded stock-Lean process per case (default 120 s, over it the cell is refused) | safe or unsafe, empty init, rejection reason, and for safe distinct, generated, depth |
 | F0029 driver | `spock check --experimental-certify` from an `experimental-driver-install` | certified safe or violation (kind, invariant, trace), unsupported, inconclusive, evidence failure |
 
 The installed driver already carries the production checker and translator up to
@@ -35,7 +35,8 @@ A contract failure is a `protocol` cell.
   `formal/experimental/f0029/fixtures`, and five specs the driver tests certify
   (`lost_update` both models, `channel`, `hanoi`, `fifo`).
 * **Regressions.** [`ci/differential/regressions`](../../ci/differential/regressions), the
-  minimized programs of earlier disagreements, every model.
+  minimized programs of earlier disagreements, every model. Each file's `// expect PAIR CLASS`
+  header lines pin the class of its cells, and the run fails when one changes.
 * **Directed generation.** [`directed.py`](../../ci/differential/directed.py), one program
   per seed, deterministic. It combines an atom carrier bound by the model, actor choices with
   bound multi-arm calls, helper actions holding the choice, generic helpers on writes and
@@ -43,8 +44,10 @@ A contract failure is a `protocol` cell.
   overflows, mixed Int/Nat predicates), range types and range binders (inclusive and
   exclusive), maps keyed by atoms or ranges with comprehensions and update chains, sets with
   union, difference and membership, enums, initial choices (set binders and `any` arms),
-  spread, `Self` and full record literals in shuffled field order, `if`/`else`, quantified
-  invariants, state constraints and both deadlock policies. State spaces stay far below the
+  spread, `Self` and full record literals in shuffled field order, `if`/`else`, `let`,
+  sequences, a plain function, quantified invariants, explicit `inductive` strengthening,
+  state constraints (always the final model entry, the only position the driver reads), both
+  deadlock policies and a second model at another carrier size. State spaces stay far below the
   driver's 1,024-state cap. Missing guards, debits and tight invariants produce violations,
   range violations, faults and deadlocks on purpose.
 
@@ -59,10 +62,14 @@ See [`compare.py`](../../ci/differential/compare.py).
   safe search (and generated and depth for Rust against production, as in
   `ci/elabdiff.py verdicts`).
 * **disagree:FIELD.** The first differing field.
-* **notes, not failures.** Two shortest counterexamples visiting different states. Traces whose
-  value encodings this harness does not relate (enums, sets and sequences). Trace values are
-  compared through a canonical flattening of records, maps, atoms, integers and Booleans.
+* **notes, not failures.** Two equal-length counterexamples visiting different states (either
+  checker may pick any shortest path), and traces whose value encodings this harness does not
+  relate (variants with payloads). Trace values are compared through a canonical flattening
+  of records, maps, sets, sequences, atoms, payload-free variants, integers and Booleans.
 * **refused, both_rejected.** Counted, never agreement.
+* **out_of_scope.** Rust reports a violated `inductive` strengthening (spock checks those
+  predicates on every reachable state) and production, whose verdict lists `inductive` under
+  `ignored`, reports safe. Counted, never agreement.
 * **accepts_rejected, protocol.** Fail the run like a disagreement.
 
 An always-refusing F0029 fails the run through floors on certified safe and certified
@@ -75,12 +82,14 @@ length) and fails if any planted change is classified as agreement.
 `--shrink` minimizes each new disagreement against only the two disagreeing checkers, with a
 predicate-parametric loop in [`shrink.py`](../../ci/differential/shrink.py): impl members and
 items, then lines, then choice arms, list entries and `ci/fuzz`'s expression candidates. The
-budget counts checker calls (default 40). The result lands in `WORK/disagreements/KEY/`.
+budget counts checker calls (default 40). A candidate is first checked to load and to keep
+Rust's outcome, which costs milliseconds and is not charged. The result lands in
+`WORK/disagreements/KEY/`.
 Commit it under `ci/differential/regressions/` with a `known.txt` line only after review.
 
 ## Coverage accounting
 
-[`coverage.py`](../../ci/differential/coverage.py) reads 44 constructs off the exporter's
+[`coverage.py`](../../ci/differential/coverage.py) reads 48 constructs off the exporter's
 source graph of each case. A construct is reached by a case only when F0029 decided there and
 was compared with Rust. The table prints presence and reach for every construct, split into
 generated and corpus, and marks zero reach. `just static SEEDS DUMP` prints what the generator
@@ -110,5 +119,40 @@ Not applied: the coordinator gates workflow changes. The driver's runner must be
 
 ## Results
 
-See the lane log for the runs at each checkpoint. Numbers below are filled from the latest
-committed run.
+Runs on the shared host with driver pins `3c456940eadb7899`. Seeds 1:320 give 397 generated
+cases (a seed with a second model gives two).
+
+| Run | Cases | rust~f0029 | rust~production | Counterexamples compared |
+| --- | --- | --- | --- | --- |
+| `pr` at 238a2dec1: corpus, regressions, seeds 1:40 | 99 (44 corpus, 4 regression, 51 generated) | 82 agree, 15 refused, 2 expected `disagree:failure` | 96 agree, 1 `out_of_scope`, 2 refused | 42, all equal state by state |
+| seeds 41:160, reclassified at 41429ad0e | 152 generated | 112 agree, 38 refused, 2 `disagree:failure` | 145 agree, 3 `out_of_scope`, 4 refused | 75, all equal |
+| corpus, regressions, seeds 161:320 at 41429ad0e | 244 (44 corpus, 6 regression, 194 generated) | 181 agree, 57 refused, 6 known or expected `disagree:failure` | 239 agree, 2 `out_of_scope`, 3 refused | 109, all equal |
+
+The last run certified 72 safe and 109 violating cells in agreement with Rust, caught all 200
+planted changes and reached 48 of 48 constructs. The PR run reached 47 (Int products appear
+only in refused corpus cases there).
+
+### Disagreements
+
+1. **Which failure is reported** (`disagree:failure`, rust~f0029; seeds 122, 297, 312).
+   When a program both violates an invariant and faults on a step, Rust reports the failure
+   it meets first in expansion order (it checks invariants as states are discovered), and
+   F0029 reports the step fault, which has the shorter trace. Verdicts agree, and both
+   answers are real failures of the program. Swapping choice arms makes the two agree.
+   Regressions: `fault-before-invariant`, `first-failure-order` (and `-swapped`),
+   `layer-order` (and `-swapped`).
+2. **Explicit `inductive` strengthening** (`out_of_scope`, rust~production; seeds 97, 120,
+   264). spock reports the reachable violation of an `inductive` predicate. Production's
+   verdict lists `inductive` under `ignored` and reports safe. F0029 tries the strengthening
+   and stops inconclusive with a counterexample to induction marked "reachability unknown"
+   that is reachable. Regression: `inductive-scope`.
+
+No verdict disagreement between Rust and F0029, and no Rust and production verdict
+disagreement inside production's scope, has been found.
+
+### Refusals
+
+F0029 refused 57 of 244 cells in the last run: `F0029.Machine.Stop.declarations` (most often
+with a bare `self` arm in `next`'s choice, or with a plain function), induction inconclusive
+on Int arithmetic, `sequence column`, `Stop.action "init"`, and the 1,024-state cap.
+Production refuses only past its 120 s interpreted search.
