@@ -19,6 +19,7 @@ serial and wait for the five-minute load average to drop under LOAD_LIMIT.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 from pathlib import Path
@@ -251,9 +252,20 @@ def publish(out: Path, published: Path, dest: Path) -> None:
         report(stage, published, dest / "rows.jsonl", dest / "report.json")
         for name in ("manifest.json", "attempts.jsonl"):
             (dest / name).write_bytes((stage / name).read_bytes())
-        with tarfile.open(dest / "output.tgz", "w:gz") as archive:
+        # Build headers from scratch so neither layer records the publishing host.
+        with (
+            (dest / "output.tgz").open("wb") as raw,
+            gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed,
+            tarfile.open(fileobj=compressed, mode="w") as archive,
+        ):
             for path in sorted((stage / "output").iterdir()):
-                archive.add(path, arcname=f"output/{path.name}", filter=lambda t: (setattr(t, "mtime", 0), t)[1])
+                member = tarfile.TarInfo(f"output/{path.name}")
+                member.uid = member.gid = member.mtime = 0
+                member.uname = member.gname = ""
+                member.mode = 0o644
+                member.size = path.stat().st_size
+                with path.open("rb") as stream:
+                    archive.addfile(member, stream)
 
 
 def main(argv: list[str]) -> None:

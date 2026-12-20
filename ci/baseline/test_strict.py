@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 
@@ -294,6 +295,36 @@ class Baseline(unittest.TestCase):
     def test_the_same_output_under_the_wrong_model_is_not_an_answer(self):
         (row,) = self.scored("safe", "specs/lost_update.spock two_procs")
         self.assertEqual((row.outcome, row.verdict), (Outcome.VERIFIER_FAILURE, None))
+
+
+class Publication(unittest.TestCase):
+    def test_strict_publish_omits_host_metadata(self):
+        import strict_run
+
+        results = Path(__file__).resolve().parent / "results"
+        source = results / "strict/current"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve()
+            (out / "output").mkdir()
+            (out / "manifest.json").write_bytes((source / "manifest.json").read_bytes())
+            attempt = (source / "attempts.jsonl").read_text().splitlines()[0]
+            (out / "attempts.jsonl").write_text(attempt + "\n")
+            stdout = Path("output") / json.loads(attempt)["stdout"]
+            with tarfile.open(source / "output.tgz") as recorded:
+                for path in (stdout, stdout.with_suffix(".stderr")):
+                    (out / path).write_bytes(recorded.extractfile(str(path)).read())
+
+            strict_run.publish(out, results / "current", out / "published")
+            archive = out / "published/output.tgz"
+            with tarfile.open(archive) as published:
+                self.assertCountEqual(published.getnames(), [str(stdout), str(stdout.with_suffix(".stderr"))])
+                for member in published:
+                    with self.subTest(name=member.name):
+                        self.assertEqual((member.uid, member.gid, member.uname, member.gname), (0, 0, "", ""))
+                        self.assertEqual((member.mtime, member.mode, member.pax_headers), (0, 0o644, {}))
+                        self.assertEqual(published.extractfile(member).read(), (out / member.name).read_bytes())
+            # The gzip wrapper must omit the original filename and timestamp too.
+            self.assertEqual(archive.read_bytes()[3:8], bytes(5))
 
 
 class Legacy(unittest.TestCase):
