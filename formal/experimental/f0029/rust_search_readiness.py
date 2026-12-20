@@ -16,6 +16,8 @@ from time import monotonic
 CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
 SOURCE = CASES["SOURCE"]
 require = CASES["require"]
+HEADER = "front/family/ParametricInput.lean"
+HEADER_ATTACKS = ("header", "resealed header")
 MODELS = {
     "three_rms": (SOURCE.with_name("tcommit.spock"), 0, 34, "State::consistent"),
     "one_proc": (SOURCE, 0, 3, "State::no_lost_update"),
@@ -61,7 +63,7 @@ def damaged(directory: Path) -> None:
 
 def substitute(copy: Path, original: Path, attack: str) -> None:
     checker = copy / "checker"
-    leaf = "RustSearchVerify.lean"
+    leaf = HEADER if attack in HEADER_ATTACKS else "RustSearchVerify.lean"
     target = checker / leaf
     if attack == "extra module":
         module = checker / "modules/RustSearchReadiness.olean"
@@ -73,9 +75,13 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
     if attack == "same bytes via symlink":
         target.symlink_to(original / "checker" / leaf)
         return
-    require(attack in ("imports only", "resealed imports only"), "unknown control")
-    target.write_bytes(b"import RustSearchQuote\n")
-    if attack == "resealed imports only":
+    if leaf == HEADER:
+        # A semantically inert edit still invalidates the reviewed bytes.
+        target.write_bytes((original / "checker" / leaf).read_bytes() + b"\n")
+    else:
+        require(attack in ("imports only", "resealed imports only"), "unknown control")
+        target.write_bytes(b"import RustSearchQuote\n")
+    if attack in ("resealed imports only", "resealed header"):
         manifest = checker / "manifest.json"
         data = CASES["parse"](manifest.read_bytes())
         data["hashes"][leaf] = sha256(target.read_bytes()).hexdigest()
@@ -88,8 +94,10 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
 
 def substitutions(directory: Path) -> None:
     pinned = {name: (directory / name).read_bytes() for name in
-              ("checker/RustSearchVerify.lean", "checker/manifest.json", "seal")}
+              ("checker/RustSearchVerify.lean", "checker/" + HEADER, "checker/manifest.json", "seal")}
     for attack, diagnostic in [
+        ("header", f"checker input changed: {HEADER}"),
+        ("resealed header", "checker manifest differs from installed CLI"),
         ("imports only", "checker input changed: RustSearchVerify.lean"),
         ("resealed imports only", "checker manifest differs from installed CLI"),
         ("same bytes via symlink", "checker input changed: RustSearchVerify.lean"),
@@ -101,7 +109,7 @@ def substitutions(directory: Path) -> None:
             substitute(copy, directory, attack)
             require(all((directory / name).read_bytes() == data for name, data in pinned.items()),
                     "control changed original installation")
-            result = failed(copy, "two_procs")
+            result = failed(copy, "three_rms" if attack in HEADER_ATTACKS else "two_procs")
             require(result["engine"] is None and diagnostic in result["error"],
                     f"{attack}: unexpected refusal {result}")
             print(f"rejected {attack} before search")
