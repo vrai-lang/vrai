@@ -1,8 +1,6 @@
 import SemDomain
 import SemVerdict
 import ScopeReceipt
-import SemVerdictControls
-import ScopeReceiptJoint
 
 /-!
 # Source outcomes of a bound finite receipt (#581)
@@ -16,6 +14,9 @@ admits the invocation. A missing premise withholds the claim.
 * Replay gives a `FiniteViolation`: the same domain premises, a replay of the reported
   trace start first, and the receipt's source reading of the failure. It settles the one
   failing slot at the last state. Every other request stays open.
+
+This module imports no fixture or control module; the lost update instances are in
+`SemOutcomeLostUpdate`.
 
 The receipt's `Physical` failure is the semantics' `Failure` under another name; the
 mirror is a bijection, proved below.
@@ -125,7 +126,7 @@ theorem source_replay {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
   have admits := Scope.bound_inScope bound
   ⟨{ inCheckerDomain := ⟨p, plainCheckerAccepts⟩
      admitted := admits
-     unwitnessed := (Scope.classify_checked lim call.options plainCheckerAccepts).1.mp admits
+     unwitnessed := (Scope.scope_classify lim g call).1.mp admits
      replay := checkReplay_sound replayChecked }, agrees_sound agreed, reads⟩
 
 /-- An accepted receipt, read through the semantics' evidence check, is a source claim:
@@ -152,43 +153,6 @@ theorem receipt_sound {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
       (by rw [to_of]; exact hw) he.2
     exact ⟨this.1, this.2.1, hw⟩
 
-/-! ## The lost update
-
-The engine-linked bindings `bindingOne` and `bindingTwo` are the classifier's, and `Bound`
-holds for them by kernel decision (`Scope.ReceiptJoint`). Agreement with the semantics'
-slots and deadlock policy is decided here, and the semantic premises in
-`SemVerdictControls`. The plain checker's acceptance stays a hypothesis, evaluated by the
-`#guard`s below on the same graph term. -/
-
-open SourceSem.Fixtures Scope.ReceiptJoint
-
-theorem one_proc_agrees : agrees lostUpdate "one_proc" bindingOne = true := by decide +kernel
-
-theorem two_procs_agrees : agrees lostUpdate "two_procs" bindingTwo = true := by decide +kernel
-
-theorem two_procs_reads :
-    bindingTwo.reads (.predicateFalse 0) = some (.invariant lostOcc) := by decide +kernel
-
-#guard (Check.checkModel lostUpdate "one_proc" false).toOption.isSome
-#guard (Check.checkModel lostUpdate "two_procs" false).toOption.isSome
-
-open SourceSem.VerdictControls in
-theorem one_proc_claim {p : Check.St}
-    (plainCheckerAccepts : Check.checkModel lostUpdate "one_proc" false = .ok p) :
-    FiniteClaim lim lostUpdate "one_proc" (engine "one_proc").options ∧
-      Agrees lostUpdate "one_proc" bindingOne :=
-  source_closure (call := engine "one_proc") plainCheckerAccepts one_proc_bound one_proc_agrees
-    one_proc_closure
-
-open SourceSem.VerdictControls in
-theorem two_procs_claim {p : Check.St}
-    (plainCheckerAccepts : Check.checkModel lostUpdate "two_procs" false = .ok p) :
-    FiniteViolation lim lostUpdate "two_procs" (engine "two_procs").options twoProcs lost ∧
-      Agrees lostUpdate "two_procs" bindingTwo ∧
-      bindingTwo.reads (.predicateFalse 0) = some (.invariant lostOcc) :=
-  source_replay (call := engine "two_procs") plainCheckerAccepts two_procs_bound two_procs_agrees
-    two_procs_reads two_procs_replay_checked
-
 end SourceSem.Outcome
 
 #print axioms SourceSem.Outcome.of_to
@@ -198,8 +162,3 @@ end SourceSem.Outcome
 #print axioms SourceSem.Outcome.source_closure
 #print axioms SourceSem.Outcome.source_replay
 #print axioms SourceSem.Outcome.receipt_sound
-#print axioms SourceSem.Outcome.one_proc_agrees
-#print axioms SourceSem.Outcome.two_procs_agrees
-#print axioms SourceSem.Outcome.two_procs_reads
-#print axioms SourceSem.Outcome.one_proc_claim
-#print axioms SourceSem.Outcome.two_procs_claim

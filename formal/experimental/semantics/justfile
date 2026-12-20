@@ -62,7 +62,7 @@ experimental-semantics-domain runner out:
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
-    for m in ScopeDomain ScopeReceipt ScopeJoint ScopeReceiptJoint SemSystem; do
+    for m in ScopeClassify ScopeReceipt ScopeJoint ScopeReceiptJoint SemSystem; do
         [[ -f "$out/$m.olean" ]] || { echo "experimental-semantics-domain: run the scope joint recipe on $out first" >&2; exit 1; }
     done
     py="${PYTHON:-}"
@@ -74,7 +74,8 @@ experimental-semantics-domain runner out:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
-    "$py" -B firewall.py --domain SemDomain SemOutcome
+    "$py" -B firewall.py --generic SemVerdict SemDomain SemOutcome
+    "$py" -B firewall.py --domain SemOutcomeLostUpdate
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     check_module() {
@@ -84,7 +85,7 @@ experimental-semantics-domain runner out:
         check_module "$m" > /dev/null
     done
     : > "$out/domain.txt"
-    for m in SemDomain SemOutcome; do
+    for m in SemDomain SemOutcome SemOutcomeLostUpdate; do
         check_module "$m" >> "$out/domain.txt"
     done
     cat "$out/domain.txt"
@@ -105,7 +106,7 @@ experimental-semantics-audit runner out:
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
-    [[ -f "$out/SemOutcome.olean" ]] || { echo "experimental-semantics-audit: run the domain recipe on $out first" >&2; exit 1; }
+    [[ -f "$out/SemOutcomeLostUpdate.olean" ]] || { echo "experimental-semantics-audit: run the domain recipe on $out first" >&2; exit 1; }
     py="${PYTHON:-}"
     if [[ -z "$py" ]]; then
         for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do

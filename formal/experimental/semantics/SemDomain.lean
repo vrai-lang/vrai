@@ -1,5 +1,6 @@
 import SemSystem
-import ScopeDomain
+import ScopeClassify
+import Surface.Check.Model
 
 /-!
 # The domain of a certified finite claim (#531, #580)
@@ -13,7 +14,7 @@ premise.
 
 It imports the checker and the classifier, so it sits outside the semantics' firewalled core
 and is built only on a scratch path where the classifier and the semantics are already
-built.
+built. It imports no fixture or control module.
 -/
 
 namespace SourceSem.Domain
@@ -39,7 +40,7 @@ theorem finite_claim {g : Graph} {m : String} {p : Check.St} (lim : Scope.Limits
     FiniteClaim lim g m opts :=
   { inCheckerDomain := ⟨p, plainCheckerAccepts⟩
     admitted := classifierAdmits
-    unwitnessed := (Scope.classify_checked lim opts plainCheckerAccepts).1.mp classifierAdmits
+    unwitnessed := (Scope.scope_classify lim g ⟨m, opts⟩).1.mp classifierAdmits
     safe := semanticsSafe }
 
 end SourceSem.Domain

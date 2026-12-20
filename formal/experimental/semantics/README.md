@@ -13,8 +13,9 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemVerdict` | Source verdicts (#581): `Diagnosis` explains each failure case by case, `Closure` and `closure_safe` for a finite certificate, `Replay` and `checkReplay` for a reported trace start first, `replay_violation` back to `Violation` |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
 | `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
-| `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
-| `SemOutcome` | Closure and replay for a receipt bound by the classifier (`Scope.Bound`, #581), tied to the premises of `finite_claim`. Built by `experimental-semantics-domain` |
+| `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Imports no fixture or control module. Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
+| `SemOutcome` | Closure and replay for a receipt bound by the classifier (`Scope.Bound`, #581), tied to the premises of `finite_claim`. Imports no fixture or control module, so consumers of the API do not either. Built by `experimental-semantics-domain` |
+| `SemOutcomeLostUpdate` | The lost update instances of `SemOutcome`, on the classifier's engine-linked bindings |
 | `SemJoint` | Joint regression: the semantics and the classifier's inventory agree on occurrences and physical slots |
 
 Run `PYTHON=python3.12 just experimental-semantics RUNNER OUT` (any Python 3.10 or later) with the lane runner and an empty or absent scratch directory; the recipe refuses a used one. `firewall.py` reads every `import` of the core modules, indented, modified or quoted, and runs its own controls first (`--self-test`). `just experimental-semantics-fixtures DUMP` regenerates `SemFixtures.lean` from `fixtures/*.spock` and `specs/lost_update.spock`.
