@@ -325,3 +325,50 @@ The final process still has to prove `Established` independently. The
 readiness gate requires the row check to succeed before it accepts the
 known production reduction error as a refusal. No intermediate result
 can trigger a second search, a fallback or a claim.
+
+## 22. Ordinary Rust and collection cost
+
+The local `experimental-rust-search-perf` recipe takes the delivery
+directory and a nonexistent absolute output path under `/private/tmp`.
+Run it in a clean detached checkout. It checks out the pre-B3 baseline
+`44a44b5c5` separately, compares the lockfile and input bytes, builds
+one crate at a time with the guard and runs `experimental-rust-search-measure`.
+The local run used the recipe's individual guarded commands on detached
+checkouts of that baseline and `dc9abae8c` with Rust 1.97.1, debug profile.
+
+Each of the three binaries ran each case 18 times after warmup, cycling
+through all six orders three times. Each run had one worker and no
+verdict cache. The baseline, ordinary B3 build and opt-in build with
+capture idle returned identical JSON except for `seconds`, including
+the witness, counters and seen-set implementation. The table gives
+median wall milliseconds with median absolute deviation in parentheses.
+
+| Model | Exit | Distinct / generated | Baseline | Ordinary B3 | Opt-in idle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `one_proc` | 0 | 3 / 3 | 16.298 (0.381) | 16.756 (0.592) | 16.615 (0.477) |
+| `two_procs` | 12 | 12 / 13 | 19.365 (0.618) | 19.776 (0.868) | 21.477 (0.788) |
+| `three_keys` | 0 | 2,641 / 28,585 | 67.193 (2.501) | 66.820 (2.388) | 66.757 (1.309) |
+
+The feature-off differences were +0.458, +0.411 and −0.373 ms. The
+idle feature build took 2.112 ms longer than baseline on `two_procs`.
+These local observations cannot establish performance equivalence or
+replace the hosted paired performance gate.
+
+The capture profile forces the #273 plain VM settings. In particular,
+`two_procs` normally uses a packed seen set. The measurement checks
+the plain report independently on each binary and compares capture
+against that exact report. Six timed runs per mode alternated order.
+Each capture preserved the engine exit and returned strict 15.
+
+| Model | Plain median wall ms | Capture median wall ms | Capture median engine ms | Capture peak RSS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `one_proc` | 18.880 | 1,662.255 | 4.398 | 204,242,944 |
+| `two_procs` | 17.668 | 1,483.837 | 3.944 | 204,423,168 |
+
+Wall time includes process startup, input and tool hashing, graph
+export and all custody checks. Peak RSS is the maximum reported by
+`wait4` for the invoked CLI across those runs, without summing child
+processes. These capture measurements exclude Lean. On fresh sealed
+captures the direct guarded row theorem took 2.422 s and 2.769 s
+respectively, with peaks of 1,520,254,976 and 1,648,607,232 bytes.
+The full production proof still refused both captures.

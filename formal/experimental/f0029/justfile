@@ -1741,6 +1741,38 @@ experimental-rust-search-readiness delivery out: experimental-rust-search-negati
         printf 'python3 -IB rust_search_readiness.py %q\n' "$out/install"
     } > "$out/host.sh"
 
+# #585 local paired smoke gate. Run from a clean detached candidate.
+experimental-rust-search-perf delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    root=$(git rev-parse --show-toplevel)
+    base=44a44b5c5a7699c28a5148262b1dcbd0d79cc378
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    [[ $(git rev-parse --abbrev-ref HEAD) = HEAD && -z "$(git status --porcelain)" ]]
+    unset VRAI_CAPTURE VRAI_B3_SEAL
+    mkdir -m 700 "$out"
+    git worktree add --quiet --detach "$out/before" "$base"
+    trap 'git worktree remove "$out/before"' EXIT
+    for path in Cargo.lock specs/lost_update.spock specs/kvstore.spock; do
+        cmp "$out/before/spock/$path" "$root/spock/$path"
+    done
+    build_ordinary() {
+        python3 -B "$delivery/cargo_guard.py" "$1/spock" -- build --locked -p spock-cli --bin spock
+        cp "$HOME/Library/Caches/vrai-fleet-cargo-target/debug/spock" "$out/$2"
+    }
+    build_ordinary "$out/before" base
+    build_ordinary "$root" head
+    just experimental-rust-evidence-tools "$delivery" "$out/capture"
+    printf 'base %s head %s\n' "$base" "$(git rev-parse HEAD)"
+    rustc +1.97 -V
+    shasum -a 256 "$out/base" "$out/head" "$out/capture/spock"
+    just experimental-rust-search-measure "$out"
+
+experimental-rust-search-measure out:
+    python3 -IB -OO rust_search_perf.py {{quote(out)}}
+
 # #585. Only the staged B3 CLI asks the engine for its compiler input.
 experimental-rust-evidence-tools delivery out:
     #!/usr/bin/env bash
