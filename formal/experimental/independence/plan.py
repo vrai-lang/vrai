@@ -26,6 +26,7 @@ def plan(out: Path, modules: str | None, start: int, count: int) -> None:
     elif not out.resolve().is_relative_to("/private/tmp"):
         raise SystemExit("use a fresh directory under /private/tmp")
     lib = out / "lib"
+    matrix = out if modules is not None else out / "matrix"
     seen: set[str] = set()
     print("set -euo pipefail")
     emit("cd", ROOT)
@@ -39,14 +40,13 @@ def plan(out: Path, modules: str | None, start: int, count: int) -> None:
                  "build", "-p", crate, "--locked", kind, name)
             emit("cp", (target if kind == "--bin" else target / "examples") / name, out / name)
         spock, dump = out / "spock", out / "ast_dump"
-        out = out / "matrix"
     else:
         spock, dump = ROOT / "spock/target/release/spock", ROOT / "spock/target/release/examples/ast_dump"
-    emit("just", "experimental-specialization-prepare", out, spock, dump, str(start), str(count))
+    emit("just", "experimental-specialization-prepare", matrix, spock, dump, str(start), str(count))
     emit("mkdir", lib)
 
     def compile_module(base: Path, source: Path, target: Path) -> None:
-        flags = ["-DwarningAsError=true"] if base == HERE or base.parent == out else []
+        flags = ["-DwarningAsError=true"] if base == HERE or base.parent == matrix else []
         args = [LEAN, "-j1", "-M16384", *flags, "-R", base, "-o", target, source]
         if modules is None:
             emit("python3", "-B", DELIVERY / "lane_lean.py", "--lean-path", lib, *args)
@@ -59,7 +59,7 @@ def plan(out: Path, modules: str | None, start: int, count: int) -> None:
             return
         seen.add(name)
         rel = Path(*name.split(".")).with_suffix(".lean")
-        if modules is not None and "." in name:
+        if modules is not None and package in ("Pipeline", "Surface", "TypedTLA"):
             return  # Hosted callers have already built the production imports.
         base = next(d for d in (HERE, HERE.parent / "f0029", FORMAL / package)
                     if (d / rel).is_file())
@@ -73,14 +73,14 @@ def plan(out: Path, modules: str | None, start: int, count: int) -> None:
     build("Suffix")
     build("Observe")
     for side in ("Original", "Shared", "Drop", "Move"):
-        directory = out / side
+        directory = matrix / side
         source = directory / f"{side}.lean"
         emit("mkdir", directory)
         emit("cp", HERE / source.name, source)
         emit("cd", directory)
         compile_module(directory, source, source.with_suffix(".olean"))
     emit("cd", ROOT)
-    emit("just", "experimental-specialization-check", out)
+    emit("just", "experimental-specialization-check", matrix)
 
 
 if __name__ == "__main__":
