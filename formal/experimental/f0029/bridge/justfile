@@ -24,7 +24,7 @@ stage family receipt verifier shared out:
     (IFS=:; printf '%s:%s\n' "$out" "${paths[*]}") > "$out/path"
 
 # Emit the guarded command for direct execution from this directory.
-leaf out module:
+leaf out module verified="":
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
@@ -34,7 +34,55 @@ leaf out module:
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    printf '%q ' python3 -B "$runner" --lean-path "$(cat "$out/path")" "$lean" -j1 -M16384 \
+    verified={{quote(verified)}}
+    if [[ -n "$verified" ]]; then
+        [[ "$verified" = /* && "$verified" != *:* && -f "$verified/RustSearchVerify.olean" ]]
+    fi
+    printf '%q ' python3 -B "$runner" --lean-path "${verified:+$verified:}$(cat "$out/path")" "$lean" -j1 -M16384 \
         -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
     printf '\n'
+
+# Collect an original packet through B3's own test-only capture helper.
+# No installed checker changes, fabricated observations or claim issuance.
+capture install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    install={{quote(install)}}
+    out={{quote(out)}}
+    [[ "$install" = /private/tmp/* && "$out" = /private/tmp/* && ! -e "$out" ]]
+    seal=$(cat "$install/seal")
+    [[ "$seal" =~ ^[a-f0-9]{64}$ ]]
+    mkdir -m 700 "$out"
+    cd "$(git rev-parse --show-toplevel)"
+    git archive eaf9880e8db90a9609b1385e4f6eab9b69958908 spock | tar -xf - -C "$out"
+    cmp spock/specs/tcommit.spock "$out/spock/specs/tcommit.spock"
+    cat >> "$out/spock/crates/spock/src/certified_strict/search/packet/tests.rs" <<'RS'
+
+    #[test]
+    #[ignore = "bridge capture gate supplies the isolated B3 installation"]
+    fn retain_three_rms() -> Result<()> {
+        let install = std::env::var("VRAI_B3_INSTALL")?;
+        let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../specs/tcommit.spock")
+            .canonicalize()?;
+        let c = capture(Path::new(&install), &source, "three_rms")?;
+        let folder = Path::new(&scratch).join(&c.frozen.selection.model);
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("stdout"), &c.output.stdout)?;
+        fs::write(folder.join("stderr"), &c.output.stderr)?;
+        fs::write(folder.join("rust-run.json"), &c.stage()?.bytes)?;
+        assert_eq!(c.output.status.code(), Some(0));
+        assert!(!c.observed.cover.is_empty());
+        Ok(())
+    }
+    RS
+    /Users/vera/.local/share/mise/installs/python/3.14.7/bin/python3 -B \
+        /Users/vera/github/vrai/.codex-fleet/delivery-v2/cargo_guard.py "$out/spock" -- test --locked -p spock-cli \
+        --bin spock --features experimental-rust-evidence --config "env.VRAI_B3_SEAL=\"$seal\"" \
+        --config "env.VRAI_B3_INSTALL=\"$install\"" --config "env.VRAI_B3_SCRATCH=\"$out\"" \
+        certified_strict::search::packet::tests::retain_three_rms -- --ignored --exact --test-threads=1
+    test -s "$out/three_rms/rust-run.json"
+    shasum -a 256 "$out/three_rms/rust-run.json"
 
