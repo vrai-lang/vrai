@@ -231,3 +231,6 @@ cp21 install retained plain out guards: (cp20 install retained plain out guards 
 
 cp22 install retained plain out guards: (cp21 install retained plain out guards) \
     (verify install out guards "ReadBackObserved" "11" "ReadBackObserve" "ReadBackObserved")
+
+cp23 install retained plain out guards: (cp22 install retained plain out guards) \
+    (verify install out guards "ReadBackPaths" "18" "ReadBackReach" "ReadBackPaths")

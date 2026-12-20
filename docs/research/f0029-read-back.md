@@ -382,22 +382,121 @@ instantiations. Zero required no new handler proof rules. The recorded
 checker objects and the 64 MiB limit are unchanged. The new audit found
 only standard axioms. These measurements exclude installation and search.
 
+## CP21–23, keyed scope and transition correspondence
+
+**Reassessment.** The two captured packets need no new classifier framework,
+change to the observation types or additional handler-specific proof rules.
+The producer still specializes a literal constructor, a single integer
+payload per key, and a guarded write followed by a read and replacement at
+the same key. It does not support selecting the sequence-backed handler.
+These are packet theorems. Issuance remains disabled.
+
+### Original binding and projected request
+
+The unchanged CP20 classifier refused both original inputs. It rejects the
+effect declaration and the model type binding even when the inventory is
+right. The [cp23 recipe](../../formal/experimental/readback/justfile)
+applies a [source patch](../../formal/experimental/readback/keyed-scope.patch)
+to a hash-checked copy of `ScopeClassify` in a separate build. Its new
+[syntax checks](../../formal/experimental/readback/ScopeKeyed.lean) inspect
+the selected model, declaration order, interface, handler layouts,
+signatures and additional body forms. A binding outside that shape or
+outside engine-linked mode fails. The ordinary catalog still visits the
+implementation bodies and checks cuts. The recipe rebuilds the unchanged
+coverage, binding and receipt definitions and their consumers. The installed
+classifier still refuses these inputs.
+
+[BoundProjection](../../formal/experimental/readback/ReadBackBound.lean)
+requires `Scope.Bound` on the **original** graph and invocation, with the
+binding used by the inventory. It proves uniqueness and rules out a source
+refusal. Classifying the projection with the same options is a separate
+comparison, never evidence that Rust ran it. Restoring the removed entry 1
+shifts the projected invariant from entry 3 to 4 and the explicit deadlock
+setting from 4 to 5. The equality covers the entire binding. Predicate slot
+0 still reads occurrence 0 of `State::read_back` with the original written
+span for that selection. Swapping the bindings, duplicating a binding,
+dropping an operation, selecting `Mem`, changing mode or exhausting the
+syntax depth all fail their checks. The three retained plain invocations
+still classify. This does not reissue their receipts.
+
+### What the kernel compared
+
+[Anchored](../../formal/experimental/readback/ReadBackPaths.lean) ties
+the checked views to the independently quoted graph, the selected packet,
+admission, typed production of the projection, both production checker
+modes, translation, F0020 lowering and inventory. Nominal identity and
+operation discipline remain independent premises. At initialization and
+each supplied row, [the comparison](../../formal/experimental/readback/ReadBackObserve.lean)
+uses the original independent semantics, the F0029 projected source and
+its core, the production candidate and the evaluator of the executed IR.
+It compares ordered candidates before deduplication, tagged row images,
+constraint decisions, fault status, the single predicate result and both
+source diagnosis orders. An IR error or failed mapping cannot pass as an
+empty list. A successful collection inverts to exactly the ordered list
+of successful outer yields. All observed candidate lists are duplicate-free.
+Switching just the production candidate passes initialization and fails
+the first step. Reversing the first pair of yields preserves membership
+and fails the ordered comparison.
+
+* **Tail.** [Complete](../../formal/experimental/readback/ReadBackReach.lean)
+  checks both projections of each zip, every successor and an earlier
+  parent for every row after initialization. Every supplied row is
+  reachable in all five presentations. Conversely every reachable state
+  in each presentation has a matching row. The 13 distinct rows comprise
+  seven with two ordered successors each and six with none, giving 14
+  transitions. Deadlock checking is off. Every predicate holds.
+* **Zero.** The retained answer names `State::read_back`. Its second
+  chronological row is the first raw yield from the start in all five
+  presentations. The predicate holds initially and fails at the second
+  row. The two source diagnoses agree on false slot 0. `zeroTrace` uses
+  the final-state-first order of `IsTrace`. Checking both outgoing lists
+  (two yields each) is Lean evaluation, including at the failing row.
+  The packet does not attest that Rust expanded that row. This witness
+  has no closure requirement.
+
+### Fault ordering for lit-research
+
+Both selections use non-tail binds. `init` binds `new`, and `write_read`
+binds `append` then `last`. The IR shape check requires a single yield
+expression in each of those callees. The key choice is outside the calls.
+Each successful outer run here is fault-free. The packet contains state
+rows, without a callback log. No theorem here equates the engine's general
+per-yield continuation order with the IR evaluator's collection of the
+callee before continuing.
+
+`orderLoss` exhibits the distinction. Move a fault from after a yield to
+before it. `SourceSem.Run.join` retains the same candidate and fault bit.
+IR `collect` returns the error in both orders and loses the prefix.
+`firstOk` returns true in the first order and the error in the second.
+Separately, source diagnosis prioritizes step faults while engine diagnosis
+examines physical predicate slots first. Neither issue can be resolved in
+general by matching final state sets. These proofs check the successful
+ordered runs and both diagnoses on the actual evidence only.
+
+### Guarded replay
+
+OPS-26 passed CP20 at `1bf0dd08b` with 57 modules, 94 standard-only audits
+and a 1.83 GiB peak. The local CP23 build from retained packets checked
+67 modules and 136 standard-only audits. The successful guarded processes
+totalled 299.90 s wall time, including 30.25 s for the ten additional
+modules. Peak process RSS was 2,076,999,680 bytes (1.93 GiB). The largest
+object remained 63,532,048 bytes under the 64 MiB limit. These sums exclude
+load waits, installation, capture and development attempts. There was no
+new Rust search. Clean host replay and independent review of this increment
+are separate gates.
+
 ## Remaining proof and integration work
 
 * Carry the accepted translations and their F0020 proofs into the keyed
   receipt boundary. Keep the independent operation discipline and
   handler identity checks beyond `Tr.carrierOf`.
 * Reconcile one sealed source snapshot. Bind the extra sites in the
-  installed quotation and obtain genuine keyed classifier admission.
-  Connect the typed projection to the original behavior on the evidence.
+  installed quotation and review the isolated classifier extension
+  before using the CP21 binding in any installed receipt.
   `listed_effect_ready_iff` covers listed inputs against recorded admission
   bits. Discharge the positive transfer premises with CL-531. Keep
   exploration and control imports out of the verifier.
-* Use the CP10 alignment of the tagged rows. Adapt the transition
-  relation at `4a97792f6` for mixed fields, atom keys, variable fan-out
-  including terminal rows, faults, repetitions and predicate results.
-  Use the captured rows only.
-* For `tail`, check initialization, full successor closure, safety, and
+* For `tail`, use CP23 to finish checked closure, substitution, safety and
   the finite and independent source verdicts. For `zero`, follow the actual
   trace from initialization, check the first false slot, named production
   failure, finite replay and source `checkReported` including engine order.
