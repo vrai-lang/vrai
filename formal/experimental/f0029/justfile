@@ -1270,6 +1270,7 @@ experimental-family-passes runner modules dump out:
             -o "$modules/$module.olean" "$module.lean")
     done
     just experimental-bounded-export {{quote(dump)}} "$out/bounded_publish"
+    just experimental-bounded-mutant {{quote(dump)}} "$out/bad_stamp"
     for leaf in FamilyFields FamilyBounds FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
         FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion FamilyFinish FamilyBodyEntry \
         FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes FamilySteps FamilyChoices FamilySegments \
@@ -1284,13 +1285,17 @@ experimental-family-passes runner modules dump out:
     done
     templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked
         FamilyRoute FamilyAnnotations)
-    for name in tcommit prepared publish bounded_publish; do
+    for name in tcommit prepared publish bounded_publish bad_stamp; do
         dir="$out/$name"
         current=("${templates[@]}")
         # Only prepared starts with coordinator arms before its nested choice.
         # All three production targets start with a single actor binder.
         if [[ $name != prepared ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
-        if [[ $name = bounded_publish ]]; then current+=(FamilyBoundLookups); fi
+        stamp=false
+        if [[ $name = bounded_publish || $name = bad_stamp ]]; then
+            stamp=true
+            current+=(FamilyBoundLookups)
+        fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
                 FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)
@@ -1299,7 +1304,7 @@ experimental-family-passes runner modules dump out:
             cp Parametric{Base,Step}.lean "$dir/"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
-        if [[ $name = publish || $name = bounded_publish ]]; then
+        if [[ $name = publish || $stamp = true ]]; then
             current+=(FamilyUpdate FamilyColumn FamilyTestTr FamilyCondition FamilyValueTr FamilyTail
                 FamilyTranslated FamilyAgreement FamilyInitialTr FamilyInitialOutcome
                 FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
@@ -1313,16 +1318,20 @@ experimental-family-passes runner modules dump out:
                 cp FamilyPairRanges.lean "$dir/FamilyInstance.lean"
                 cp FamilyStampRange.lean "$dir/FamilyChecks.lean"
             fi
-            cp RecordBase.lean "$dir/ParametricBase.lean"
-            cp RecordStep.lean "$dir/ParametricStep.lean"
+            if [[ $name != bad_stamp ]]; then
+                cp RecordBase.lean "$dir/ParametricBase.lean"
+                cp RecordStep.lean "$dir/ParametricStep.lean"
+            fi
         fi
         if [[ $name != prepared ]]; then
-            if [[ $name != bounded_publish ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
+            if [[ $stamp = false ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
             current+=(FamilyInstance FamilyChecks FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
-                ParametricBase ParametricStep FamilyElabSafe)
+                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
+            if [[ $name != bad_stamp ]]; then current+=(ParametricBase ParametricStep FamilyElabSafe); fi
         fi
-        if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe); fi
+        if [[ $stamp = true ]]; then current+=(FamilyStampCases); fi
+        if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe FamilyStampControls); fi
+        if [[ $name = bad_stamp ]]; then current+=(FamilyStampUnsafe); fi
         if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe FamilyCommitControls); fi
         if [[ $name = publish ]]; then
             current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
@@ -1503,6 +1512,9 @@ experimental-bounded-export dump out:
     (cd fixtures && VRAI_CAPTURE=1 {{quote(dump)}} bounded_publish.spock) >{{quote(out)}}/surface.json
     printf %s workers >{{quote(out)}}/selection
 
+experimental-bounded-mutant dump out:
+    python3 -B bounded_family_cases.py export-mutant {{quote(dump)}} {{quote(out)}}
+
 experimental-bounded-driver out case:
     {{quote(out)}}/proof-only/python -B -OO bounded_family_cases.py {{quote(out)}}/spock {{quote(case)}}
 
@@ -1569,6 +1581,24 @@ experimental-tcommit-test out gate: (experimental-publish-test out gate)
                           SPECS / "tcommit.spock", graph)
     print("tcommit.three_rms matches the production proof input and rejects the mutant path")
     PY
+
+experimental-bounded-test out gate: (experimental-tcommit-test out gate)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(out)}}/proof-only
+    safe={{quote(gate)}}/bounded_publish
+    bad={{quote(gate)}}/bad_stamp
+    for dir in "$safe" "$bad"; do
+        test -f "$dir/FamilySlots.olean"
+        cmp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        cmp "$tools/ParametricInput.lean" "$dir/ParametricInput.lean"
+    done
+    test -f "$safe/FamilyStampSafe.olean"
+    test -f "$safe/FamilyStampControls.olean"
+    test -f "$bad/FamilyStampUnsafe.olean"
+    cmp "$tools/RecordBase.lean" "$safe/ParametricBase.lean"
+    cmp "$tools/RecordStep.lean" "$safe/ParametricStep.lean"
+    "$tools/python" -B -OO bounded_family_cases.py {{quote(out)}}/spock "$safe" "$bad"
 
 experimental-record-observe cli:
     python3 -B record_family_cases.py observe {{quote(cli)}}

@@ -14,7 +14,24 @@ from record_family_cases import PUBLISH
 SOURCE = PUBLISH.with_name("bounded_publish.spock")
 
 
-def installed(cli: Path, case: Path) -> None:
+def mutant_source(root: Path) -> Path:
+    mutant = root.resolve(strict=True) / SOURCE.name
+    original = SOURCE.read_text()
+    expect(original.count("stamp: 0 }"), 1)
+    mutant.write_text(original.replace("stamp: 0 }", "stamp: 2 }"))
+    return mutant
+
+
+def export_mutant(dump: Path, case: Path) -> None:
+    case.mkdir(mode=0o700)
+    source = mutant_source(case)
+    graph = subprocess.check_output([dump, source.name], cwd=source.parent,
+                                    env=dict(os.environ, VRAI_CAPTURE="1"))
+    (case / "surface.json").write_bytes(graph)
+    (case / "selection").write_text("workers")
+
+
+def installed(cli: Path, case: Path, negative: Path | None = None) -> None:
     dump = cli.parent / "proof-only/surface_ast_dump"
     export = subprocess.check_output([dump, SOURCE.name], cwd=SOURCE.parent,
                                      env=dict(os.environ, VRAI_CAPTURE="1"))
@@ -35,13 +52,13 @@ def installed(cli: Path, case: Path) -> None:
     print(evidence["receipt"], answer["verification"])
 
     with TemporaryDirectory() as root:
-        mutant = Path(root).resolve(strict=True) / SOURCE.name
-        original = SOURCE.read_text()
-        expect(original.count("stamp: 0 }"), 1)
-        mutant.write_text(original.replace("stamp: 0 }", "stamp: 2 }"))
+        mutant = mutant_source(Path(root))
         family = check(cli, mutant, "workers", 15, "--family", "Worker")
         expect(family["evidence"]["conclusion"]["status"], "inconclusive")
         witness = check(cli, mutant, "workers", 1, strategy="finite")
+        if negative is not None:
+            expect((negative / "selection").read_text(), "workers")
+            expect(witness["artifact"]["surface"], json.loads((negative / "surface.json").read_bytes()))
         expect(witness["evidence"]["conclusion"]["failure"], "generated")
         expect(len(witness["artifact"]["evidence"]["failure"]["trace"]), 1)
         expect(any(row["status"] == "refuted" for row in witness["evidence"]["claims"]), False)
@@ -49,4 +66,8 @@ def installed(cli: Path, case: Path) -> None:
 
 
 if __name__ == "__main__":
-    installed(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]))
+    if sys.argv[1] == "export-mutant":
+        export_mutant(Path(sys.argv[2]).resolve(strict=True), Path(sys.argv[3]))
+    else:
+        installed(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]),
+                  Path(sys.argv[3]) if len(sys.argv) > 3 else None)

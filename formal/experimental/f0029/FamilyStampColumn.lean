@@ -18,8 +18,13 @@ def columnTest {Γ} (_w : Tm .empty Γ .atom) (v : Tm .empty Γ extraShape) :=
 def columnWrite {Γ} (_w : Tm .empty Γ .atom) (_v : Tm .empty Γ extraShape) : Tm .empty Γ extraShape :=
   Tm.intLit 1
 
-def initialColumn : Tm .empty (fun _ => none) extraShape := Tm.intLit 0
-def columnValue := TypedTLA.Val.int 0
+def initialStamp : Int :=
+  (match startField 1 with
+   | some (_, .mk (.int i) _) => some i
+   | _ => none).get (by kernel_rfl)
+
+def initialColumn : Tm .empty (fun _ => none) extraShape := Tm.intLit initialStamp
+def columnValue := TypedTLA.Val.int initialStamp
 
 theorem stampSelf : Pipeline.Model.selfTy stateShape "self" =
     some (.pair (.map .atom (.sum .bool .bool)) .int) := by kernel_rfl
