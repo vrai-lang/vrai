@@ -1,0 +1,343 @@
+# G4 shared production checker experiment
+
+The [G4 decision](../F0029-evidence-producing-elaboration.md) puts finite,
+fixed and every-N safety on one migration path. For one fixed graph, the
+size, names and spans come directly from the export. No numbered-label
+generator or size substitution is needed. The proof consumer is the
+experimental installed driver, via automatic finite certification and
+explicit fixed induction on the same selection.
+
+## What transfers from every-N
+
+| Existing component at [59405c495](https://github.com/vrai-lang/vrai/commit/59405c49593d8d820f047655367b410ea31d5206) | Reuse on a single graph |
+| --- | --- |
+| FamilyReaders | `agree`, `Plain.checker`, `matches_iff` and `readFrame` connect direct selection, exact ordered occurrences, init, next and deadlock policy to the production readers. Retain the one-domain and freshness checks. |
+| FamilyDefine | The existing type pass uses `define_types` for declaration edits and scope preservation. Reuse the actual labels, declaration IDs and field layout. |
+| FamilyPasses | Its all-size statements depend on `ParametricInput`. [InstanceInput](../../formal/experimental/f0029/InstanceInput.lean) applies the underlying `type_passes` and `table_passes` lemmas once, then constructs the starting state and targets from that file. Cross-size identity and specialization independence remain separate. |
+| FamilyLinks | Use `Targets`, `Resolved.reference` and the mutation controls on the final state. Every init, next and invariant path resolves at its own span to the source declaration, including both copies of a repeated predicate. |
+| FamilySegments and the dispatcher | Reuse actor choice, calls, fresh recording sites, body visits, bounded recursion and `accept`. [InstanceBodies](../../formal/experimental/f0029/InstanceBodies.lean) adds two rules from the existing production `FragmentBlocks` proofs, integer record construction and a field compared with an integer literal. |
+
+[InstanceSegments](../../formal/experimental/f0029/InstanceSegments.lean)
+constructs evidence for every method in declaration order, including
+methods absent from the selected request. The kernel checks the combined
+site list, call graph and correspondence to the source method list.
+[InstanceAgreement](../../formal/experimental/f0029/InstanceAgreement.lean)
+proves that `Surface.Check.checkModelInfo graph selection true false`
+returns success with the stated invariant names and deadlock policy,
+and that the production translator reads the same entries and references
+from the resulting state. Changing a resolution slot or dropping its
+function definition breaks the link. Dropping the definition also
+prevents a successful production `refFn` lookup.
+
+[InstanceFinite](../../formal/experimental/f0029/InstanceFinite.lean) and
+[InstanceFixed](../../formal/experimental/f0029/InstanceFixed.lean)
+pair that result with `Finite.Certified` or `Induction.Result` at the
+same `Machine.Checked` index. A changed failure reason, including an
+altered occurrence, cannot pass on the certified trace. Only
+`propext`, `Classical.choice` and `Quot.sound` occur in the joint proofs.
+
+## Evidence
+
+Direct guarded runs used the installation's exporter and verification
+templates, pinned Lean, one thread and the 16 GiB limit. Times and peak
+RSS below cover the `InstanceAgreement` invocation alone. Shared builds,
+the two input and segment leaves and certification are separate.
+
+| Selection | Finite proof | Fixed induction | Agreement seconds | Peak bytes |
+| --- | --- | --- | ---: | ---: |
+| [dial](../../formal/experimental/f0029/fixtures/dial.spock) · stable | Two states, duplicate `bounded`, default deadlock policy | Proved | 16.69 | 1,146,699,776 |
+| dial · broken | Two-state replay, `low` at occurrence and slot 1, deadlock disabled | Open `InductionAdvance` | 16.87 | 1,149,009,920 |
+| [reading](../../formal/experimental/f0029/fixtures/reading.spock) · routine | Two states, explicit deadlock check | Proved | 8.60 | 1,131,429,888 |
+
+Reading changes the record and field names, values, bound, carrier,
+declaration order and method count with no Lean edits. The broken
+selection has a real counterexample from finite replay. Its open
+induction proof alone makes no violation claim. In two separate negative
+runs the finite verifier refused a candidate from the other selection
+and failed verification after changing occurrence 1 to 0.
+
+Host acceptance of `b280f0ff6` passed with exit 0 and the standard
+axioms. The recipe checked six installed CLI results on the three
+selections and rebuilt five joint proofs. Review-soundness marked that
+revision READY for those examples. This run used the every-N
+revision in the table above.
+
+## Two G2 selections at the original size
+
+[InstanceInput.Completed](../../formal/experimental/f0029/InstanceInput.lean)
+requires the production checker passes to accept the exact source
+methods, header and starting state. Both derivations feed the same
+reader, resolution, finite and fixed proofs. The original integer
+rules now discharge `Completed` in [InstanceSegments](../../formal/experimental/f0029/InstanceSegments.lean).
+Their first failure on tcommit was the initializer's map comprehension.
+[InstanceAnchor](../../formal/experimental/f0029/InstanceAnchor.lean)
+instead instantiates `FamilyChecked.checkerAcceptance` at the number of
+labels in the export. `ParametricInput.original` identifies the original
+graph. Kernel equalities check the selected file, model, request header
+and source method list before using that result. This step reuses
+every-N **checker acceptance**. The safety claims remain fixed-size.
+
+| Unchanged G2 selection | Joint finite result | Joint fixed result | Family proof seconds | Peak bytes |
+| --- | --- | --- | ---: | ---: |
+| 25 · tcommit, three_rms | 34-state closure | Proved | 13.20 | 1,354,514,432 |
+| 26 · two_phase, three_rms | 288-state closure | Open | 24.81 | 1,624,817,664 |
+
+The measurements cover the eight guarded leaves from `InductionSelect`
+through `FamilyChecked`, with shared imports cached. The additional
+instance input, anchor and reader proofs took 2.48 and 3.05 seconds.
+The largest single verification was the 288-state finite proof at
+2,344,206,336 bytes. Both direct finite artifacts matched the retained
+G2 current reports exactly, including the exported AST, selection and
+closure. Rebuilding against the new dependency also passed all five
+original joint proofs. No model-specific Lean or changed invariants
+were needed. Both G2 models select `three_rms` with three labels.
+Pairing tcommit's instance input with two_phase's family proof failed
+the kernel check of `request.fst = subject.fst` at the graph equality.
+
+The separate fixed attempt on unstrengthened `two_phase.spock`,
+`three_rms`, passes initialization. At `InductionSafety.lean:86`,
+`seek_progress` tries to construct a draw witness for a disjunction.
+Lean reports invalid tuple notation. This is a tactic error, with no
+fixed safety proof or violation. Reproduce with the experimental
+driver's explicit inductive strategy on that selection. The finite
+proof checks deadlock freedom. The stronger prepared variant is a
+different request and supplies no credit here.
+
+Use `experimental-instance-agreement` in `formal/experimental/f0029`
+with an absolute installation path, a clean detached every-N checkout
+at [989b0adf6](https://github.com/vrai-lang/vrai/commit/989b0adf69d7ceb04fc25ceaabcfd51fe81fded2)
+and a fresh absolute output directory. The expanded gate requests nine
+installed CLI results, including finite only for two_phase. It reconstructs
+the packets and verifies their receipts where present, builds the shared
+production modules with `experimental-family-passes` and rechecks the
+finite artifacts and fixed proof subjects alongside production acceptance.
+The recipe stages either derivation as `InstanceDerivation`. Both lanes
+and the installation remain unchanged. Review-soundness marked the
+expanded gate ready at `34b7b5ebc`. Host acceptance is pending.
+
+## Selection across both G2 snapshots
+
+For each G2 input, does production select the model whose properties
+the experimental driver was asked to certify? The answer through
+selection is yes for all 42 on both snapshots. There are two separate
+proof boundaries.
+
+| Checked fact | Current | Pinned |
+| --- | ---: | ---: |
+| Successful experimental evidence production on the original graph, production selection and agreement on the request inventory | 42/42 | 42/42 |
+| Invariant occurrences in order | 70 | 70 |
+| Assumption occurrences in order | 41 | 41 |
+| Selections with imports / with a constraint / with deadlock enabled | 4 / 1 / 31 | 4 / 1 / 31 |
+
+[InstanceSelection](../../formal/experimental/f0029/InstanceSelection.lean)
+reuses `Family.resolve` and the every-N checker continuation. It takes
+the actual `Check.mkUnits` result, including imported units. It proves
+that `Check.checkModelInfo g name true false` equals that continuation
+on the selected model, just before `declareTypes`. The continuation
+can still fail. The proof requires successful `Machine.produce` or
+`produceConstrained`. For FIFO it retains the final constraint in the
+production model, even though the experimental checker also uses a
+base graph internally.
+
+[InstanceReaders](../../formal/experimental/f0029/InstanceReaders.lean)
+proves that expansion succeeds with the exact entries and zero spec
+expansions, so the production fallback on failed expansion cannot
+explain a match. For **any** checker state with this resolved model
+(including the actual starting state), the production readers return
+the same init and next paths, ordered assumption, invariant and
+constraint expressions, and deadlock policy. The theorem includes
+expression spans. Applying it to the final state still requires proof
+that a successful checker run retained that model. Production method
+resolution and full checker acceptance paired with finite or fixed
+proofs remain established on the two G2 selections above.
+
+[InstanceReadCase](../../formal/experimental/f0029/InstanceReadCase.lean)
+checks the exported input against a separately quoted inventory.
+[The adapter](../../formal/experimental/f0029/instance_readers.py)
+checks the G2 report, source graph digest with resolution edges,
+exporter identity, ordered requests and mandatory checks. It reconstructs
+assumption names from the source, since the CLI reports a mandatory
+assumptions check. For a verdict it also compares the artifact surface.
+Every cap stop gets the same selection test. This is a check on retained
+inputs and requests. It confers no new verdict or receipt.
+
+Use `experimental-instance-readers` with absolute paths to the
+installation, the same clean every-N dependency, the current and pinned
+G2 captures, and a fresh output directory. The gate uses the installed
+exporter and cached verifier dependencies. The original capture checker
+and the research build may differ. The input index records both source
+revisions and the report and surface digests. A proof is reused only for
+byte-identical canonical exports, selector strings and inventories.
+
+The direct guarded run used source `34b7b5ebc` and pin `8fa28feb6`,
+retained G2 reports from the `9dcb1f1f3` installation and the matching
+exporter from the `941a9c1c7` installation. Only consensus, dining
+philosophers and EWD840 needed separate pinned proofs. All 45 positive
+leaves passed in 105.00 summed wall seconds, with peak per-process RSS
+3,303,358,464 bytes. Shared builds and export time are excluded. Each
+axiom audit reported only `propext`, `Classical.choice` and `Quot.sound`.
+Deleting the last invariant or assumption, dropping the constraint
+check and flipping deadlock each failed in the kernel at
+`inventory_eq`. Pairing each of the three changed pinned sources with
+its current report failed the source graph check. Ten new theorem
+declarations, zero prior proof edits, zero model-specific Lean. The
+combined host recipe remains to run.
+
+On `lost_update` / `one_proc`, `kernel_rfl` alone could not establish
+that `(Check.declareTypes.run initial).toOption.isSome = true`.
+This failed reduction gives no evidence of a checker refusal. The
+following pass establishes success by a separate derivation.
+
+## Production type declarations
+
+The installed driver's finite and fixed requests now have a common
+check through `Surface.Check.declareTypes`. This first pass installs
+names, type IDs, unit origins and atom tables. Struct and variant
+entries are still placeholders. Field layout comes later, in
+`defineTypes`.
+
+[InstanceNames](../../formal/experimental/f0029/InstanceNames.lean)
+retains the actual production name map and proves that every lookup
+agrees with a list of qualified entries. That lets the kernel test
+freshness without reducing a hash operation. The lookup result includes
+an alias's target expression and its interpretation unit.
+[InstanceAllocate](../../formal/experimental/f0029/InstanceAllocate.lean)
+reuses the every-N atom loop and generalizes its single pending atom
+binding to a list consumed by name. One induction rule checks the
+production loops over units and over items. Unused atom settings,
+missing bindings, duplicate type names and generic type declarations
+cannot supply this witness.
+
+[InstanceDeclared](../../formal/experimental/f0029/InstanceDeclared.lean)
+proves that the first pass returns the constructed production state,
+with unchanged model and units. The remaining checker starts at
+`declareConsts false`. [The common case](../../formal/experimental/f0029/InstanceTypeCase.lean)
+connects the owner of the program selected by the evidence checker to a
+root struct ID and every selected atom domain to its root ID and exact
+ordered labels. The reader facts hold again in this actual output
+state. Each snapshot has 19 selections without atom settings, 14 with
+one, three with two and six with three.
+
+[InstanceAlias](../../formal/experimental/f0029/InstanceAlias.lean)
+tests a qualified alias with a same-spelled root name. In Voucher the
+target of the given `Voucher` resolves in the parent unit. In EWD840
+the imported file declares its own `Node` alias, so its target resolves
+in the child. The control holds the name and target expression fixed
+and proves lookup cannot return the other unit.
+
+[InstanceTables](../../formal/experimental/f0029/InstanceTables.lean)
+also joins the unchanged `InstanceInput` declaration proof on the two
+`lost_update` selections and the two `three_rms` selections. It checks
+the same starting state and state ID, proves table installation and
+request signatures, and reduces the remaining production run to
+checking bodies. These four examples count as declaration coverage.
+The new pair still needs body proofs to count for full acceptance.
+
+The guarded direct checks used the same 45 distinct exports and
+inventories as `23b400702`, with the shared every-N imports cached.
+All 45 first-pass proofs passed in 58.40 summed wall seconds with peak
+RSS 3,215,540,224 bytes. The five alias controls (two EWD840 exports
+and three Voucher selections) and four table joins took another
+5.98 seconds, plus 4.87 seconds to rebuild their four `InstanceInput`
+dependencies. The 54 new case checks reported only `propext`,
+`Classical.choice` and `Quot.sound`. This batch adds 18 theorem
+declarations with no prior proof edits and no model-specific Lean.
+Use `experimental-instance-types` with the same five arguments as
+`experimental-instance-readers` and a new output path. It rebuilds
+the reader gate and the every-N dependencies. The host reran this gate
+in a clean detached checkout of `173035cc6`. It exited 0 with 136
+reports containing only the standard axioms.
+
+For host acceptance, use a clean detached checkout of the pushed
+revision and a fresh output directory for each run. Keep the family
+checkout pinned and clean. The gate builds the shared modules in its
+own output directory so edits in an active worktree cannot change the
+sources used partway through a run.
+
+Attempts to apply the older single-carrier table proof directly to
+AsynchInterface and Channel stopped at the declaration plan. The
+existing field reader does not cover their interval types. Consensus
+stopped at the older frame selection because `assumptions = [value_nonempty]`
+precedes its invariant list. These are limits of those
+proofs, with no evidence of a production refusal.
+
+## Constant declarations and use bindings
+
+The same 42 selections on each snapshot pass the ordinary production
+`declareConsts false` and `checkGivens`. Nine selections have no constants.
+The other 33 have 104 declarations per snapshot when counted by
+selection. Of those, 82 take values from a model, 21 have inline values
+and one takes a value from a parent unit through `use`.
+
+[InstanceConstants](../../formal/experimental/f0029/InstanceConstants.lean)
+reads declarations from the selected units and model bindings from the
+evidence header. It constructs the expected production table, including
+each source item, value expression, declaration and value units, and
+model-origin flag. A lookup theorem covers every key, including misses.
+[The common template](../../formal/experimental/f0029/InstanceConstantCase.lean)
+checks the actual production state after declaration against that table
+and proves that checking the givens leaves it unchanged. The unique
+qualified key list in production order equals the constant keys in the
+evidence program, for ordinary and constrained selections alike.
+
+At each position every constant named by the production dependency
+scan occurs earlier in the list. This uses `Check.namesIn` and the
+prefix of the **value** unit, exactly as in the ordinary checker. It
+does not assert that the syntactic scan finds every semantic dependency,
+or that the ordinary schedule always works for forward references.
+The result is checked separately for each export. The theorem reduces
+`checkModelInfo` to the remaining production passes starting with
+`defineTypes`. Type checking constant values, evaluation agreement and
+type checking imported aliases in their interpretation units remain open.
+
+Two controls keep the source fixed.
+
+* [Scope](../../formal/experimental/f0029/InstanceConstantScope.lean)
+  keeps the entire key order but moves each supplied value into its
+  declaration unit. Both EWD840 exports reject this table. The imported
+  `sync_termination_detection::N` is declared in unit 1 and refers to
+  `N` in unit 0. The child's inline `NODES` stays in unit 1.
+* [Order](../../formal/experimental/f0029/InstanceConstantOrder.lean)
+  preserves the whole table and reverses only the schedule. Both EWD840
+  exports, Bosco and four StaleShrink selections reject the resulting
+  state. Each reversal also breaks a named dependency. For example,
+  StaleShrink's `HORIZON` uses `SPAN`.
+
+The direct guarded run reused cached shared imports and the driver
+modules at `80c9b5d78`. Re-exporting all 84 retained attempts reproduced
+the exact 45 distinct inputs. Their constant proofs took 96.34 summed
+wall seconds, excluding prerequisites and controls. B-tree was the
+largest at 7.90 s and 3,222,470,656 bytes peak RSS. All 45 proofs
+reported only `propext`, `Classical.choice` and `Quot.sound`. All nine
+scope and order controls passed their axiom audits. The prior four
+inventory mutations were rejected, and the type, alias and callable
+table checks passed again. The combined host gate remains pending.
+
+As an isolation check, a clean detached build of the 33 affected
+driver modules at `80c9b5d78` matched the installed modules byte for
+byte. The sealed `tfw6qz` source reproduced the same candidate and
+four-state kernel replay. A separate detached check at `00f3e9606`
+reproduced the shared declaration and constant modules and all five
+current EWD840 case modules byte for byte, including both controls.
+These checks used fresh output directories and cached dependencies.
+
+Use `experimental-instance-constants` with the same five arguments as
+`experimental-instance-types` and a fresh output directory. It rebuilds
+the earlier gates first. The new proofs share one case template, with
+seven new theorem declarations and zero edits to existing proof bodies.
+The previous continuation now names the suffix after `checkGivens`.
+No production code, certificates or installed selection policy changed.
+
+## Boundary of the full checker proofs
+
+All five full checker examples use one file, direct selectors and one nonempty atom domain.
+The original three exercise integer fields, literal record returns,
+an actor dispatch and field comparisons. The G2 pair adds maps, variants,
+sets, guards, quantifiers, helper calls and payloads via the every-N
+proofs. There are no auxiliary invariant projections,
+imports, generic specializations or constraint filters here. This is
+one-way production acceptance for the checked examples. It establishes
+neither checker equivalence on arbitrary input nor semantic equivalence
+of the two lowerings. The installed proof format and strategy selection
+are unchanged. All ten finite outcomes and corruption controls, SI-05,
+full compatibility and human review remain graduation gates.
