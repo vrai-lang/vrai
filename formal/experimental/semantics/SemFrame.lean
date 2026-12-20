@@ -1347,18 +1347,33 @@ def admissionTypes (items : List Item) (fr : Frame) : ActionTypes.Types :=
   -- In the frame grammar those are invariant requests. Abstract atoms
   -- are finite in Program.finite, but this supplies no evaluation values.
   let abstractAtoms := ordinary && !fr.requests.isEmpty
+  -- Record every declared arity, even when there is no domain fact.
+  -- An ordinary generic with closed storage needs no type substitution.
+  -- Refuse to derive such a fact if a parameter may occur or the scan ends
+  -- early. Use the same nominal fixed point as for non-generic storage.
+  let arities := items.filterMap fun
+    | .struct s => some (s.name.text, s.typeParams.length)
+    | .type t => some (t.name.text, t.typeParams.length)
+    | _ => none
+  let closed := fun (params : List Ident) (fields : List TypeExpr) =>
+    params.isEmpty || (ordinary && fields.all fun t =>
+      let names := EffectTypes.typeNames 64 t
+      "" ∉ names && params.all (·.text ∉ names))
+  let extraAliases := items.filterMap fun
+    | .type ⟨x, ps@(_ :: _), .alias t, _⟩ =>
+      if closed ps [t] then some (x.text, t) else none
+    | _ => none
   let definitions := items.filterMap fun
-    | .struct s => if s.typeParams.isEmpty then some (s.name.text, s.fields.map (·.ty)) else none
+    | .struct s =>
+      let fields := s.fields.map (·.ty)
+      if closed s.typeParams fields then some (s.name.text, fields) else none
     | .type ⟨x, [], .atoms, _⟩ =>
       if abstractAtoms || (fr.domains.lookup x.text).isSome then some (x.text, []) else none
-    | .type ⟨_, _, .alias _, _⟩ => none
-    | .type ⟨x, [], d, _⟩ => some (x.text, EffectTypes.payloads d)
+    | .type ⟨x, ps, d@(.variant _), _⟩ =>
+      let fields := EffectTypes.payloads d
+      if closed ps fields then some (x.text, fields) else none
     | _ => none
-  let resultDeclared := items.any fun
-    | .struct s => s.name.text == "Result"
-    | .type t => t.name.text == "Result"
-    | _ => false
-  ActionTypes.typesFor fr.aliases fr.constTys definitions ordinary resultDeclared
+  ActionTypes.typesFor (fr.aliases ++ extraAliases) fr.constTys definitions ordinary arities
 
 /-- The only impls omitted by the concrete pass are templates. As in
 `fn_items` and `monoImpl`, an inherent impl on an alias or built-in waits
@@ -1389,7 +1404,7 @@ signatures. Impl arguments belong to deferred blocks, and model handler
 bindings are bare names. Follow references to generic storage using the
 existing conservative name traversal, without instantiating templates. -/
 def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBody) :
-    List TypeExpr :=
+    Option (List TypeExpr) :=
   let (templates, concrete) := items.partition fun
     | .struct s => !s.typeParams.isEmpty
     | .type t => !t.typeParams.isEmpty
@@ -1397,16 +1412,19 @@ def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBod
   let operations := fr.bound.flatMap fun (_, b) => b.iface.items.flatMap fun m =>
     m.ret :: m.params.map fun | .mk _ t _ => t
   let roots := EffectTypes.storageTypes concrete ++ fr.constTys.map Prod.snd ++ operations
-  if templates.isEmpty then roots else
+  if templates.isEmpty then some roots else
   let uses := roots.flatMap (EffectTypes.typeNames 64) ++
     bodies.flatMap (EffectTypes.fnNames ·.fn) ++
     fr.consts.flatMap fun (_, _, e) => EffectTypes.exprNames 256 e
   let deps := templates.flatMap EffectTypes.edges
   let seen := EffectTypes.follow deps.length deps uses
-  roots ++ EffectTypes.storageTypes (templates.filter fun
+  -- The empty name signals exhaustion in either a root or a followed
+  -- declaration. Never filter templates against an incomplete list.
+  if "" ∈ seen then none else
+  some (roots ++ EffectTypes.storageTypes (templates.filter fun
     | .struct s => s.name.text ∈ seen
     | .type t => t.name.text ∈ seen
-    | _ => false)
+    | _ => false))
 
 /-- Every concrete body gets the same checks, independently of model
 reachability. Only the owner, receiver and visible methods vary by site. -/
@@ -1417,7 +1435,7 @@ structure BodyChecks where
   effects : List TraitItem
   structs : List StructItem
   bodies : List CallableBody
-  declarations : List TypeExpr
+  declarations : Option (List TypeExpr)
 
 def admission (items : List Item) (fr : Frame) : BodyChecks :=
   let bodies := concreteBodies items
@@ -1626,10 +1644,13 @@ def BodyChecks.binderIssue (a : BodyChecks) (fr : Frame) : Option String :=
       some ("invalid binder in " ++ (b.site.owner.map (· ++ "::")).getD "" ++ b.fn.name.text)
   let root := a.context none false
   (a.bodies.findSome? body).orElse fun _ =>
-    if !BinderAdmission.bounds (BinderAdmission.check root 256) a.declarations then
-      some "invalid binder in a declared type"
-    else fr.consts.findSome? fun (name, _, e) =>
-      if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
+    match a.declarations with
+    | none => some "template reference depth exhausted"
+    | some declarations =>
+      if !BinderAdmission.bounds (BinderAdmission.check root 256) declarations then
+        some "invalid binder in a declared type"
+      else fr.consts.findSome? fun (name, _, e) =>
+        if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
 
 /-- Keep the effect pass and its diagnostic order independent of the
 binder check. In particular a plain unit never runs action inference on

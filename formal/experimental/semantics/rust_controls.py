@@ -63,6 +63,8 @@ EXCEPTIONS = {
     ("var7_stored_one.spock", "m"): "stored generic instance with one implementation",
     ("var7_stored_after.spock", "m"): "stored generic instance with a later implementation",
     ("var7_stored_generic.spock", "m"): "generic storage in an uninstantiated struct",
+    # Discovery must refuse an incomplete reference list even for valid source.
+    ("var7_shared_template_depth64_ok.spock", "m"): "template reference depth exhausted",
 }
 
 

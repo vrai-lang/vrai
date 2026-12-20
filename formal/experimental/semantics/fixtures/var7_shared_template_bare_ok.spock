@@ -1,0 +1,8 @@
+struct Other<A> { n: Int }
+fn unused() -> Int { let p = all b: Bool { true }; 0 }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

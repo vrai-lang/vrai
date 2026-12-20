@@ -1008,22 +1008,25 @@ of any referenced storage templates in the source inventory. -/
 theorem source_declaration_bounds {g : Surface.Graph} {m : String} {fr : Frame}
     (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
     let a := admission file.ast.items fr
-    BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
-      (declarationTypes file.ast.items fr (concreteBodies file.ast.items)) = true := by
+    ∃ ts, declarationTypes file.ast.items fr (concreteBodies file.ast.items) = some ts ∧
+      BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts = true := by
   let a := admission file.ast.items fr
   have checked : a.binderIssue fr = none := (admitted_passes ok file unit).2
-  change BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
-    a.declarations = true
+  change ∃ ts, a.declarations = some ts ∧
+    BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts = true
   unfold BodyChecks.binderIssue at checked
   dsimp only at checked
   generalize h : a.bodies.findSome? _ = res at checked
   cases res with
   | some => contradiction
   | none =>
-    cases hb : BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
-        a.declarations with
-    | true => rfl
-    | false => simp [hb] at checked
+    cases hd : a.declarations with
+    | none => simp [hd] at checked
+    | some ts =>
+      refine ⟨ts, rfl, ?_⟩
+      cases hb : BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256) ts with
+      | true => rfl
+      | false => simp [hd, hb] at checked
 
 /-- No reachability, selected-owner or checker-success premise. Every source
 body of an effect unit passes the common check, apart from deferred impls.
@@ -1144,6 +1147,27 @@ theorem type_and_key_controls :
      var7SharedSweepShadowOk, var7SharedSweepStateOk, var7SharedSweepSuccessOk,
      var7SharedSweepSumOk, var7SharedSweepTupleOk, var7SharedSweepValueOk,
      var7SharedSweepVariantOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- A shadowing declaration supplies the storage shape. A truncated
+reference list cannot justify acceptance, even for a finite template
+with valid binders. The shallow pair separates those two refusals. -/
+theorem template_domain_controls :
+    [var7SharedTemplateOptionBad, var7SharedTemplateSetBad, var7SharedTemplateMapBad,
+     var7SharedTemplateResultBad, var7SharedTemplateSeqBad, var7SharedTemplateAliasBad,
+     var7SharedTemplateVariantBad, var7SharedTemplateIndirectBad,
+     var7SharedTemplateDependentBad, var7SharedTemplateArityBad,
+     var7SharedTemplateBareBad].all (fun g =>
+       frameGap (load g "m") == some "invalid binder in unused") = true ∧
+    frameGap (load var7SharedTemplateDepth4Bad "m") = some "invalid binder in a declared type" ∧
+    [var7SharedTemplateDepth64Bad, var7SharedTemplateDepth64Ok].all (fun g =>
+       frameGap (load g "m") == some "template reference depth exhausted") = true ∧
+    [var7SharedTemplateOptionOk, var7SharedTemplateSetOk, var7SharedTemplateMapOk,
+     var7SharedTemplateResultOk, var7SharedTemplateSeqOk, var7SharedTemplateAliasOk,
+     var7SharedTemplateVariantOk, var7SharedTemplateIndirectOk,
+     var7SharedTemplateDependentOk, var7SharedTemplateArityOk,
+     var7SharedTemplateBareOk, var7SharedTemplateDepth4Ok].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -1412,6 +1436,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.shared_binder_controls
 #print axioms SourceSem.EffectControls.source_declaration_bounds
 #print axioms SourceSem.EffectControls.type_and_key_controls
+#print axioms SourceSem.EffectControls.template_domain_controls
 #print axioms SourceSem.EffectControls.callable_context
 #print axioms SourceSem.EffectControls.source_body_admission
 #print axioms SourceSem.EffectControls.source_method_admission

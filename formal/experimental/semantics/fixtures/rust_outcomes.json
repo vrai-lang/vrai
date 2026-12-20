@@ -5614,6 +5614,188 @@
    "kind": "ok"
   }
  },
+ "var7_shared_template_alias_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_arity_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Set takes 2 type arguments, not 1"
+  }
+ },
+ "var7_shared_template_arity_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_bare_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Bool takes 1 type arguments, not 0"
+  }
+ },
+ "var7_shared_template_bare_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_dependent_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_dependent_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_depth4_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_template_depth4_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_depth64_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_template_depth64_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_indirect_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`R` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_indirect_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_map_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Map<Bool, Bool>, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_map_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_option_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Option<Bool>, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_option_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_result_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Result<Bool, Bool>, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_result_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_seq_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Seq<Bool>, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_seq_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_set_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Set<Bool>, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_set_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_template_variant_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_template_variant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_sibling_handler.spock": {
   "b": {
    "kind": "error",

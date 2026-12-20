@@ -1,0 +1,8 @@
+struct Result<A,B> { n: Bool }
+fn unused() -> Bool { all x: Result<Result<Bool,Bool>, Bool> { true } }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

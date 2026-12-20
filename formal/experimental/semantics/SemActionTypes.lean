@@ -52,9 +52,9 @@ structure Types where
   integerConsts : List String
   /-- Ordinary domains need no effect expression grammar for bounds or tuples. -/
   ordinary : Bool := false
-  /-- Unlike Option, Result is a built-in only in the absence of a
-  local type declaration, including a deferred generic declaration. -/
-  resultDeclared : Bool := false
+  /-- Include deferred declarations. A failed lookup of their storage
+  must never fall through to the built-in of the same name. -/
+  arities : List (String × Nat) := []
 
 /-- Type domains keep the distinction between a range and the unbounded
 integer types that expression comparison erases. Bounds use a constant
@@ -94,9 +94,19 @@ def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option
       let fields ← ts'.mapM go
       return ⟨.product fields.length, fields.all (·.finite)⟩
     | .anyTrait ⟨[x], _⟩ [] => return ⟨.handle x.text, false⟩
+    | .path ⟨[⟨"Self", _⟩], _⟩ [] => return ts.ofOwner (← owner)
     | .path ⟨[x], _⟩ args =>
+      -- Rust resolves local generic declarations before every built-in
+      -- (lower.rs, ty). Only parameter-independent storage is available.
+      if let some arity := ts.arities.lookup x.text then
+        guard (arity == args.length)
+        if arity != 0 then
+          guard ts.ordinary
+          let _ ← args.mapM go
+          match ts.aliases.lookup x.text with
+          | some target => return ← ts.resolve none n target
+          | none => return ⟨.named x.text, ← ts.nominal.lookup x.text⟩
       match x.text, args with
-      | "Self", [] => return ts.ofOwner (← owner)
       | "Bool", [] => return ⟨.boolean, true⟩
       | "Int", [] | "Nat", [] => return ⟨.integer, false⟩
       | "Option", [t] =>
@@ -104,7 +114,7 @@ def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option
         let a ← go t
         return ⟨.option a.ty, a.finite⟩
       | "Result", [ok, err] =>
-        guard (ts.ordinary && !ts.resultDeclared)
+        guard ts.ordinary
         let a ← go ok
         let b ← go err
         return ⟨.result a.ty b.ty, a.finite && b.finite⟩
@@ -132,8 +142,9 @@ def Types.ty (ts : Types) (owner : Option Ty) (t : TypeExpr) :=
 cannot justify their own finiteness. Aliases are expanded by the same
 resolver used at every use site and never contribute a nominal identity. -/
 def typesFor (aliases consts : List (String × TypeExpr))
-    (defs : List (String × List TypeExpr)) (ordinary resultDeclared : Bool) : Types :=
-  let initial : Types := ⟨aliases, defs.map (·.1, false), [], ordinary, resultDeclared⟩
+    (defs : List (String × List TypeExpr)) (ordinary : Bool)
+    (arities : List (String × Nat)) : Types :=
+  let initial : Types := ⟨aliases, defs.map (·.1, false), [], ordinary, arities⟩
   let ints := consts.filterMap fun (x, t) =>
     if initial.ty none t == some .integer then some x else none
   let pass := fun (ts : Types) =>

@@ -292,7 +292,55 @@ def type_and_key_cases() -> Iterator[tuple[str, str]]:
         yield "deferred_" + name, decl.replace("@", bound) + "\n" + plain
 
 
+def template_cases() -> Iterator[tuple[str, str]]:
+    """Generic shadows, and storage references at the name walk's depth limit."""
+    plain = UNBOUND.split("\n", 1)[1]
+    for suffix, field, name in (("bad", "Int", "_"), ("ok", "Bool", "x")):
+        for head, params, args in (
+            ("Option", "A", "Bool"),
+            ("Set", "A", "Bool"),
+            ("Map", "A,B", "Bool,Bool"),
+            ("Result", "A,B", "Bool,Bool"),
+            ("Seq", "A", "Bool"),
+        ):
+            decl = "struct " + head + "<" + params + "> { n: " + field + " }\n"
+            domain = head + "<" + args + ">"
+            yield head.lower() + "_" + suffix, (decl + "fn unused() -> Bool { all x: Result<" +
+                                                 domain + ", Bool> { true } }\n" + plain)
+        for case, decl in (
+            ("alias", "type Set<A> = " + field + ";"),
+            ("variant", "type Option<A> = SomeValue(" + field + ") | Missing;"),
+        ):
+            domain = "Set<Bool>" if case == "alias" else "Option<Bool>"
+            yield case + "_" + suffix, (decl + "\nfn unused() -> Bool { all x: " +
+                                        domain + " { true } }\n" + plain)
+        yield "indirect_" + suffix, (
+            "struct Set<A> { n: " + field + " }\ntype T = Set<Bool>;\n"
+            "struct R { t: T }\nfn unused() -> Bool { all x: R { true } }\n" + plain)
+        # A declaration using its parameter needs substitution. Moving it
+        # to a different name leaves the ordinary Option domain available.
+        shadow = "Option" if suffix == "bad" else "Other"
+        yield "dependent_" + suffix, (
+            "struct " + shadow + "<A> { n: A, extra: Int }\n"
+            "fn unused() -> Bool { all x: Option<Bool> { true } }\n" + plain)
+        params = "A,B" if suffix == "bad" else "A"
+        yield "arity_" + suffix, (
+            "struct Set<" + params + "> { n: Bool }\n"
+            "fn unused() -> Bool { all x: Set<Bool> { true } }\n" + plain)
+        shadow = "Bool" if suffix == "bad" else "Other"
+        yield "bare_" + suffix, (
+            "struct " + shadow + "<A> { n: Int }\n"
+            "fn unused() -> Int { let p = all b: Bool { true }; 0 }\n" + plain)
+        for levels in (4, 64):
+            bound = "0..=(if all " + name + ": Bool { true } { 1 } else { 0 })"
+            expr = "Box::<Bool> { n: 0 }.n" + " + 0" * levels
+            yield "depth" + str(levels) + "_" + suffix, (
+                "struct Box<A> { n: " + bound + " }\nstruct R { f: 0..=(" + expr + ") }\n" + plain)
+
+
 def shared_cases() -> Iterator[tuple[str, str]]:
+    for name, source in template_cases():
+        yield "template_" + name, source
     for name, source in type_and_key_cases():
         yield "sweep_" + name, source
 

@@ -1,0 +1,10 @@
+struct Set<A> { n: Bool }
+type T = Set<Bool>;
+struct R { t: T }
+fn unused() -> Bool { all x: R { true } }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

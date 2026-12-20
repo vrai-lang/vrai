@@ -848,7 +848,7 @@ The regression set adds 55 pairs and four deferred cases. Rust accepted
 59 programs with exit 0. **All 59 load as ready** in
 [`type_and_key_controls`](../../../formal/experimental/semantics/SemEffectControls.lean).
 Rust rejected 55 programs with exit 150. All 55 now refuse at the frame.
-The Rust record and Lean admission gate cover **1,124 selections in 1,044
+At `9ced1de73` the Rust record and Lean gate covered **1,124 selections in 1,044
 files**, including 762 effect selections. No exception was added.
 
 * At `4ac3ef48e` 15 invalid sources loaded. They cover outer and nested
@@ -891,6 +891,57 @@ The four additional Rust successes and ready loads cover deferred
 declarations ([impl](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_impl.spock), [operation](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_operation.spock), [record](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_record.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_variant.spock)).
 
 </details>
+
+#### Generic names and discovery depth (CP12)
+
+[Rust looks up generic structs and types](../../../spock/crates/spock_types/src/lower.rs#L2131-L2136)
+before interpreting built-in type names. The
+[domain resolver](../../../formal/experimental/semantics/SemActionTypes.lean)
+checks the declared arity at every occurrence, including bare names and
+applications inside another domain. Bare `Self` still uses the current
+owner. A generic declaration with the right arity shadows a built-in even
+when its storage cannot be resolved.
+
+The ordinary pass can reuse the nominal finiteness calculation for a generic
+record or variant whose stored types do not mention its parameters. It can
+likewise follow an alias with a parameter-independent target. The actual
+arguments must resolve. The scan is conservative about name collisions and
+depth. Domains requiring substitution remain unsupported. The effect pass
+does not gain generic instantiation.
+
+[Declaration discovery](../../../formal/experimental/semantics/SemFrame.lean)
+now returns no list if a root or a followed declaration reaches the name
+walk's limit. `source_declaration_bounds` requires successful discovery and
+validated bounds on every accepted frame. Both 64-addition controls refuse
+with `template reference depth exhausted`. Rust accepts the named-binder
+twin. Its single [recorded exception](../../../formal/experimental/semantics/rust_controls.py)
+keeps the load gap visible. With four additions the named twin loads and the
+wildcard fails the binder check.
+
+On `9ced1de73`, ten Rust rejections reached ready and the finite generic
+`Result` and `Seq` cases refused. All 13 Rust rejections now refuse.
+Of 13 Rust successes, 12 now reach ready and one hits the discovery limit.
+[`template_domain_controls`](../../../formal/experimental/semantics/SemEffectControls.lean)
+checks each full load, including both depth diagnostics. The gate covers
+**1,150 selections in 1,070 files**, including 762 effect selections.
+All 1,124 prior frame and load results and diagnostics, 13 B0 loads,
+466 historical probes and 2,864 tracked corpus frame results were unchanged.
+
+| Case | Rust accepts, Lean outcome | Rust rejects, Lean outcome |
+| --- | --- | --- |
+| Option | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_option_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_option_bad.spock) |
+| Set | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_set_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_set_bad.spock) |
+| Map | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_map_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_map_bad.spock) |
+| Result | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_result_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_result_bad.spock) |
+| Seq | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_seq_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_seq_bad.spock) |
+| Alias | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_alias_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_alias_bad.spock) |
+| Variant | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_variant_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_variant_bad.spock) |
+| Through an alias and a field | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_indirect_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_indirect_bad.spock) |
+| Unresolved parameter or unshadowed built-in | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_dependent_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_dependent_bad.spock) |
+| Applied arity | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_arity_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_arity_bad.spock) |
+| Bare Bool arity | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_bare_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_bare_bad.spock) |
+| Shallow reference | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_bad.spock) |
+| Exhausted reference | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_ok.spock) | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_bad.spock) |
 
 ### Exposure of the four pilot selections
 
