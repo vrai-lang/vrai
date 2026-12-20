@@ -1,9 +1,8 @@
-import ReadBackIndependent
 import SemEffectTransfer
 import Composed.EffectSubst
 import Composed.EffectKeyed
 namespace SourceSem.EffectLink
-open Composed SourceSem SourceSem.Fixtures
+open Composed SourceSem
 def node (i : Nat) : Val := .atom "Node" i
 /-- The `Log` interface. `new` is the initial instance; `append` returns only the next
 instance, so it is an operation with no result. -/

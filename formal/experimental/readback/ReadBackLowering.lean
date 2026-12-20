@@ -1,3 +1,4 @@
+import ReadBackChecked
 import ReadBackTranslateTail
 import ReadBackTranslateZero
 
@@ -31,16 +32,6 @@ macro "replayLowering " n:term : tactic => `(tactic| (
   simp only [checkLowering, modelEq, Alias.aeqRight, ($n).init.property, ($n).next.property]
   decide +kernel))
 
-/-- Exact candidate identity is stronger than the comparison used by
-    F0020. Both are required, on the same admission and same Rust IR. -/
-structure Translated {p : Packet} (a : Admission p) (m : Model) where
-  agreement : Agreement a
-  full : Tr.TFull
-  produced : Tr.trFull agreement.recorded.st = .ok full
-  accepted : Tr.accept p.graph p.id.model = .ok full
-  same : full.model.M = m
-  lowered : checkLowering a.ir m = true
-
 def tailTranslated : Translated tailInput.admitted TailTranslation.candidate where
   agreement := tailAgreement
   full := TailTranslation.full.val
@@ -56,16 +47,5 @@ def zeroTranslated : Translated zeroInput.admitted ZeroTranslation.candidate whe
   accepted := ZeroTranslation.accepted
   same := ZeroTranslation.same
   lowered := by replayLowering zeroNormal
-
-theorem Translated.fromIR {p : Packet} {a : Admission p} {m}
-    (t : Translated a m) :
-    SpockIR.Ctx.load p.program = .ok a.ir ∧ m.Typed t.full.model.S ∧
-      checkLowering a.ir t.full.model.M = true ∧ (IRSafe a.ir → SafeC m) := by
-  refine ⟨a.loadedIR, ?_, ?_, checkLowering_sound t.lowered⟩
-  · have typed := Tr.accept_typed t.accepted
-    rw [t.same] at typed
-    exact typed
-  · rw [t.same]
-    exact t.lowered
 
 end F0029.RustSearch.ReadBack.Tests

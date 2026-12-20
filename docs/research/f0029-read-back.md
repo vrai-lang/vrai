@@ -618,13 +618,52 @@ for the new domain. Derive or check them against the same captured graph,
 handler, keys, initialization, transitions and diagnoses. The handwritten
 two-key proof supplies none of those facts for another workload.
 
+The local cold build at `722741aaa` checked 352 modules and 172 axiom
+inventories (170 standard-only, two axiom-free) in 655.64 s of summed
+guarded wall time. Maximum per-process RSS was 2,458,386,432 bytes.
+The largest object was 63,532,048 bytes (`ReadBackSweepZeroRecorded`).
+A Git-free source export reproduced the staged manifest. A one-line
+change to the exported `SemEval` caused staging to refuse it.
+
+## CP28, proposed read-back receipt
+
+The [receipt interface](../../formal/experimental/readback/ReadBackReceipt.lean)
+takes one packet, optional declaration sites from that packet and a result.
+`Verified.receipt` yields a receipt over the original graph, selection,
+invocation and source rows. Its [production reading](../../formal/experimental/readback/ReadBackReading.lean)
+uses the accepted frontend translation on the original input.
+
+* Without sites the path requires an independent plain selection. On it,
+  `verified_plain` is an equivalence with `Established`.
+  `verified_restrictions` retains the empty recorded effects table and
+  the prior `ReceiptFor`. Neither `Links.restrictions` nor the installed
+  gate has changed.
+* With sites, [Linked](../../formal/experimental/readback/ReadBackContract.lean)
+  requires keyed admission, checked nominal identity before erasure, exact
+  placement, key and operation checks, both checker modes, the recorded
+  table, exact translation and F0020 lowering, produced evidence, original
+  catalog and projection binding. An effectful checker table excludes plain
+  links. The translated core's `Model.plain` concerns constraints, step
+  properties and terminal settings only.
+* Tail safety requires the checked cover, all reachable row and transition
+  agreements, the projected and production results, and CL-531 transfer
+  on this graph and handler. `KeyedReceipt.both` exposes the source check
+  and the safety proof derived from substitution independently.
+* Zero requires a named chronological two-state replay with first yield,
+  a clean production trace, physical slot and occurrence agreement and
+  the independent engine diagnosis. A failed simulation cannot supply it.
+  The CP23 restriction on fault ordering still applies.
+
+The standalone statement imports 278 project modules. The static check
+rejects a planted edge to `ReadBackIndependent` through `ReadBackChecked`.
+Lean also checks the [module list](../../formal/experimental/readback/receipt.modules)
+against the loaded environment before any packet or negative control
+is introduced. The 19 new axiom checks cover the shared endpoints.
+
 ## Remaining proof and integration work
 
-* Keep issuance disabled through CP29 reassessment.
-  Package the packet proofs into a keyed result with the full production,
-  F0020, request, placement, operation and source obligations. Keep
-  `Run.verified` the only issuance gate, preserve `Links.restrictions`
-  and recover the existing plain `Established` theorem exactly.
+* Keep keyed issuance disabled through CP29 reassessment. Keep
+  `Run.verified` the only issuance gate.
 * Bind the extra sites and request
   identity in installed quotation, custody and rendering. Exclude test
   fixtures, control imports and second searches from the verifier.

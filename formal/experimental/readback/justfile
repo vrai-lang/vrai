@@ -40,22 +40,22 @@ stage packets out:
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
-    export LC_ALL=C.UTF-8
+    export LC_ALL=C
     out={{quote(out)}}
     python3 -IB snapshot.py "$out" {{quote(packets)}}
     cd "$out"
     shasum -a 256 --check sources.sha256 > sources.checked
-    shasum -a 256 sources.sha256 order audits */rust-run.json > inputs.sha256
+    shasum -a 256 sources.sha256 order audits receipt.modules */rust-run.json > inputs.sha256
 
 check out:
     #!/usr/bin/env bash
     set -euo pipefail
-    export LC_ALL=C.UTF-8
+    export LC_ALL=C
     cd {{quote(out)}}
     shasum -a 256 --check sources.sha256 > sources.checked
     shasum -a 256 --check inputs.sha256
     while read -r name count; do
-        test "$(grep -c '^audited ' "$name.log")" -eq "$count"
+        test "$(awk '/^audited / { n++ } END { print n+0 }' "$name.log")" -eq "$count"
         if [[ $name != ReadBackAudit ]]; then grep '^PASS ' "$name.log"; fi
     done < audits
     python3 -IB - <<'PY'
@@ -79,7 +79,7 @@ check out:
 cp27 packets out guards: (stage packets out)
     #!/usr/bin/env bash
     set -euo pipefail
-    export LC_ALL=C.UTF-8
+    export LC_ALL=C
     out={{quote(out)}}
     lean=$(ELAN_TOOLCHAIN="$(cat ../../Pipeline/lean-toolchain)" elan which lean)
     (
@@ -87,7 +87,7 @@ cp27 packets out guards: (stage packets out)
         while read -r mod; do
             echo "Checking $mod"
             python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out" \
-                "$lean" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
+                "$lean" -j1 -s65536 -o "$mod.olean" "$mod.lean" </dev/null 2>&1 | tee "$mod.log"
         done < order
     )
     just -f justfile check "$out"

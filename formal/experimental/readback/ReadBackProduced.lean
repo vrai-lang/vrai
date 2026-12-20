@@ -1,3 +1,4 @@
+import ReadBackChecked
 import ReadBackEvidence
 import ReadBackIdentity
 namespace F0029.RustSearch.ReadBack.Tests
@@ -8,12 +9,6 @@ set_option maxHeartbeats 12000000
 
 def tailCore := (Keyed.produce tail.graph tail.id.model).get (by decide +kernel)
 def zeroCore := (Keyed.produce zero.graph zero.id.model).get (by decide +kernel)
-
-/-- One source selection shared with the independent admission. Neither
-    the production translation nor the Rust IR is a projection input. -/
-def Produced {p : Packet} (a : Admission p) (e : Keyed.Evidence p.graph p.id.model) : Prop :=
-  Keyed.produce p.graph p.id.model = some e ∧ e.layout = a.layout ∧
-    e.core.model.Typed e.core.source.plan.state.core
 
 theorem produced {p : Packet} (a : Admission p) (e : Keyed.Evidence p.graph p.id.model) :
     Produced a e :=

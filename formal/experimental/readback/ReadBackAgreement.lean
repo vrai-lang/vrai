@@ -1,3 +1,4 @@
+import ReadBackChecked
 import ReadBackSweepTailPlain
 import ReadBackSweepTailRecorded
 import ReadBackSweepZeroPlain
@@ -9,15 +10,6 @@ open _root_.Surface.Check Pipeline.Surface
 set_option Elab.async false
 set_option maxRecDepth 32768
 set_option maxHeartbeats 6000000
-
-/-- Both modes run on the packet's actual graph and selector. The recorded
-    state is the full state produced by the checker, including the exact
-    operation table in the order required by the independent reader. -/
-structure Agreement {p : Packet} (a : Admission p) where
-  plain : St
-  unrecorded : checkModel p.graph p.id.model false = .ok plain
-  recorded : Recorded a
-  recording : checkModel p.graph p.id.model true = .ok recorded.st
 
 def agreement {p : Packet} (a : Admission p) {s t : St}
     (off : checkModel p.graph p.id.model false = .ok s)
@@ -37,12 +29,6 @@ def tailAgreement : Agreement tailInput.admitted :=
 
 def zeroAgreement : Agreement zeroInput.admitted :=
   agreement _ ZeroPlain.accepts ZeroRecorded.accepts zeroPlan.table
-
-theorem Agreement.determines {p : Packet} {a : Admission p} (h : Agreement a)
-    {st : St} (run : Front.run p.graph p.id.model = .ok st) :
-    st.effects = bindingOf a.layout := by
-  rw [Except.ok.inj (run.symm.trans h.recorded.produced)]
-  exact h.recorded.exactTable
 
 /-- Distinguish the actual recorded tables even though the two tagged
     initial states have equal erased values. -/

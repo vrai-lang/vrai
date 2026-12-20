@@ -16,8 +16,9 @@ ROLES = ("tail", "zero", "one_proc", "two_procs", "three_rms")
 # These roots include adversarial tests. They must never become issuer imports.
 CHECKS = {"ReadBackChecks": 19, "ReadBackAudit": 17, "ReadBackProductionChecks": 19,
           "ReadBackEvidenceChecks": 22, "ReadBackTranslationChecks": 17,
-          "ReadBackBound": 13, "ReadBackObserved": 11, "ReadBackPaths": 18,
-          "ReadBackTransfer": 20, "ReadBackReplay": 8, "ReadBackRefusals": 8}
+          "ReadBackBoundChecks": 13, "ReadBackObserved": 11, "ReadBackPaths": 18,
+          "ReadBackTransfer": 20, "ReadBackReplay": 8, "ReadBackRefusals": 8,
+          "ReadBackFirewall": 0, "ReadBackReceiptChecks": 19}
 
 
 def specializations() -> dict[str, str]:
@@ -63,8 +64,19 @@ def snapshot() -> tuple[dict[str, str], dict[str, list[str]]]:
         for dep in edges[name]:
             visit(dep)
 
-    for name in (*CHECKS, "RustSearchReading"):
+    for name in CHECKS:
         visit(name)
+    # The statement must remain independent of all input and control modules.
+    allowed = set((HERE / "receipt.modules").read_text().splitlines())
+    audit["check"]({"ReadBackReading"}, edges, allowed)
+    planted = {**edges, "ReadBackChecked": [*edges["ReadBackChecked"], "ReadBackIndependent"]}
+    try:
+        audit["check"]({"ReadBackReading"}, planted, allowed)
+    except ValueError as exc:
+        if "ReadBackIndependent" not in str(exc):
+            raise
+    else:
+        raise ValueError("fixture entered the generic statement closure")
     if templates.keys() - sources.keys():
         raise ValueError("unused proof template")
     return sources, edges
@@ -88,6 +100,7 @@ def stage(out: Path, packets: Path) -> None:
     for role in ROLES:
         (out / role).mkdir()
         shutil.copyfile(packets / role / "rust-run.json", out / role / "rust-run.json")
+    shutil.copyfile(HERE / "receipt.modules", out / "receipt.modules")
     shutil.copyfile(pins, out / "sources.sha256")
     (out / "order").write_text("".join(n.replace(".", "/") + "\n"
                                        for n in TopologicalSorter(edges).static_order()))
