@@ -9,16 +9,6 @@ set_option Elab.async false
 open Bridge.Generated
 variable {cx : Cx} {n d : Nat} {Γ : TyEnv}
 
-theorem fieldLayout {c τ} (xs : List Ident)
-    (eq : Front.lay (populatedTypes xs) Front.layDepth c = some τ) :
-    Front.lay (declared xs) Front.layDepth c = some τ := by
-  have same : (declared xs).types = (populatedTypes xs).types ∧
-      (declared xs).opaqueTys = (populatedTypes xs).opaqueTys := by
-    unfold declared
-    rw [Methods.frame]
-    exact ⟨rfl,rfl⟩
-  exact ((layout_eq same.1 same.2 Front.layDepth).1 c).trans eq
-
 theorem mapAt {x b : Ident} {p c sp q bp pat te z e} {τ : TypedTLA.Ty}
     {v : Tm .empty (Γ.extend (cx.name b.text) .atom) τ}
     (r : Ready cx (labels n))

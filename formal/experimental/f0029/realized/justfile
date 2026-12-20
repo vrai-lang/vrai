@@ -74,8 +74,11 @@ checker input generator shared:
         check "$family" "$m" "$family:$generator:$shared"
     done
     just stage "$family" "$generator" "$shared" "$out"
+    # Older shared caches have atom-only signatures for all four set rules.
+    # Stage the polymorphic production lemmas before their first consumers.
     for m in FamilyTemplate ReceiptPattern ReceiptGenerated FamilyPasses FamilyDispatcher FamilySetup \
         FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram \
+        FamilyOperators FamilyWrites FamilyInitialMap \
         FamilyDispatchTr FamilyVariantTr FamilyFieldValues FamilyFieldSteps DerivedLayout DerivedTerms \
         DerivedCalls DerivedMoves DerivedStep DerivedInit FamilyRequestList FamilyPlainRanges \
         DerivedPredicates DerivedGoals DerivedRanges FamilyGoals FamilyComponents FamilySettings \

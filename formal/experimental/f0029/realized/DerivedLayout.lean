@@ -45,15 +45,23 @@ theorem recordState : Front.tupTy columns = stateShape := by kernel_rfl
 
 variable {cx : Cx} {xs : List Ident} {n : Nat} {s : Check.St}
 
-theorem layTable (r : Ready cx xs) :
-    Front.lay cx.st Front.layDepth = Front.lay (populatedTypes xs) Front.layDepth := by
+theorem declaredLayout (xs : List Ident) :
+    Front.lay (declared xs) Front.layDepth = Front.lay (populatedTypes xs) Front.layDepth := by
   have same : (declared xs).types = (populatedTypes xs).types ∧
       (declared xs).opaqueTys = (populatedTypes xs).opaqueTys := by
     unfold declared
     rw [Methods.frame]
     exact ⟨rfl,rfl⟩
-  exact funext (layout_eq (r.tables.types.trans same.1)
-    (r.tables.opaqueEq.trans same.2) Front.layDepth).1
+  exact funext (layout_eq same.1 same.2 Front.layDepth).1
+
+theorem layTable (r : Ready cx xs) :
+    Front.lay cx.st Front.layDepth = Front.lay (populatedTypes xs) Front.layDepth :=
+  (funext (layout_eq r.tables.types r.tables.opaqueEq Front.layDepth).1).trans (declaredLayout xs)
+
+theorem fieldLayout {c τ} (xs : List Ident)
+    (eq : Front.lay (populatedTypes xs) Front.layDepth c = some τ) :
+    Front.lay (declared xs) Front.layDepth c = some τ :=
+  (congrFun (declaredLayout xs) c).trans eq
 
 theorem layoutFields (r : Ready cx xs) :
     stateFields.mapM (fun fd => cx.lay fd.ty) = .ok columns := by

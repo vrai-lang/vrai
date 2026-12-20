@@ -31,6 +31,20 @@ theorem tagAt {x : Ident} {i id p q τ} {v : Tm .empty Γ (Front.sumTy (payloads
   subst τ
   exact tag_value r res (payloadLayout r hit empty) inj
 
+-- Infer the element type from the recorded layout, including for an empty literal.
+theorem emptyAt {p c τ} (r : Ready cx (labels n))
+    (ty : (annotations (labels n)).ty (slot p) = some c)
+    (lay : Front.lay (populatedTypes (labels n)) Front.layDepth c = some (.set τ)) :
+    Family.Decl.Term cx (d+2) (.mk (.set []) p) (setLit (Φ := .empty) (Γ := Γ) τ []) :=
+  empty_term r ty (fieldLayout _ lay)
+
+theorem singletonAt {p c τ x} {v : Tm .empty Γ τ} (r : Ready cx (labels n))
+    (ty : (annotations (labels n)).ty (slot p) = some c)
+    (lay : Front.lay (populatedTypes (labels n)) Front.layDepth c = some (.set τ))
+    (ok : notBits τ = true) (arg : Family.Decl.Term cx d x v) :
+    Family.Decl.Term cx (d+3) (.mk (.set [x]) p) (setLit τ [v]) :=
+  singleton_term r ty (fieldLayout _ lay) ok arg
+
 theorem quantAt {q p te z e w b} {x : Ident}
     {v : Tm .empty (Γ.extend ((cx.quantVar x.text).name x.text) .atom) .bool}
     (r : Ready cx (labels n))
@@ -122,6 +136,10 @@ macro "synthTerm " r:ident : tactic => `(tactic| (
     | apply readColumn (reenter $r rfl rfl) (by kernel_rfl) (by kernel_rfl)
     | (apply local_term (reenter $r rfl rfl); readLeaf)
     | apply tagAt (reenter $r rfl rfl)
+    | apply member_term (reenter $r rfl rfl)
+    | apply union_term (reenter $r rfl rfl)
+    | apply singletonAt (reenter $r rfl rfl)
+    | apply emptyAt (reenter $r rfl rfl)
   ))
 
 
@@ -129,4 +147,6 @@ macro "synthTerm " r:ident : tactic => `(tactic| (
 #print axioms updateAt
 run_cmd audit ``requireUpdate
 run_cmd audit ``updateAt
+run_cmd audit ``singletonAt
+run_cmd audit ``emptyAt
 end F0029.Induction.Run
