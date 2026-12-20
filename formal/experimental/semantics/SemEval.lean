@@ -71,19 +71,27 @@ def typeName? : TypeExpr → Option String
   | .mk (.path ⟨[x], _⟩ []) _ => some x.text
   | _ => none
 
-/-- The canonical elements of a type used as a binder domain. -/
-def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
-  | t@(.mk (.path ⟨[x], _⟩ []) _) =>
-    match Ident.lookup x.text ctx.frame.domains, Ident.lookup x.text ctx.frame.variants with
-    | some ls, _ => .ok ((List.range ls.length).map (Val.atom x.text ·))
-    | none, some cs => .ok ((List.range cs.length).map (Val.ctor x.text ·))
-    | none, none =>
-      if x.text = "Bool" then .ok [.bool false, .bool true]
-      else .gap (.construct "binder type" (match t with | .mk _ s => s))
+/-- The integers of a literal range type, ascending. Computed endpoints are a gap. -/
+def rangeDomain : TypeExpr → Res (List Val)
   | .mk (.range lo hi inc) s =>
     match literalInt lo, literalInt hi with
     | some a, some b => .ok (ascending a b inc)
     | _, _ => .gap (.construct "range bounds" s)
+  | .mk _ s => .gap (.construct "alias target" s)
+
+/-- The canonical elements of a type used as a binder domain. A literal range alias
+denotes its range. -/
+def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
+  | t@(.mk (.path ⟨[x], _⟩ []) _) =>
+    match Ident.lookup x.text ctx.frame.domains, Ident.lookup x.text ctx.frame.variants,
+        Ident.lookup x.text ctx.frame.aliases with
+    | some ls, _, _ => .ok ((List.range ls.length).map (Val.atom x.text ·))
+    | none, some cs, _ => .ok ((List.range cs.length).map (Val.ctor x.text ·))
+    | none, none, some target => rangeDomain target
+    | none, none, none =>
+      if x.text = "Bool" then .ok [.bool false, .bool true]
+      else .gap (.construct "binder type" (match t with | .mk _ s => s))
+  | t@(.mk (.range _ _ _) _) => rangeDomain t
   | .mk _ s => .gap (.construct "binder type" s)
 
 /-- Storing into a `Nat` destination checks nonnegativity, also for `Map<K, Nat>` values. -/
@@ -230,13 +238,25 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       let x ← ev env a
       let y ← ev env b
       pure (.bool (decide (x ≠ y)))
+    | .binary .union a b => do
+      let x ← ev env a
+      let y ← ev env b
+      match x, y with
+      | .set xs, .set ys => match canon (xs.toList ++ ys.toList) with
+        | some c => pure (.set (.ofList c))
+        | none => .gap (.construct "set element" s)
+      | _, _ => .gap (.construct "union" s)
+    | .binary .intersect _ _ => .gap (.construct "set intersection" s)
     | .binary .in_ a b => do
       let x ← ev env a
       match ← ev env b with
       | .set xs => pure (.bool (decide (x ∈ xs.toList)))
       | _ => .gap (.construct "membership" s)
     | .binary op a b => do
-      let x ← intOf (← ev env a)
+      let x ← ev env a
+      if op == .sub && (match x with | .set _ => true | _ => false) then
+        .gap (.construct "set difference" s) else
+      let x ← intOf x
       let y ← intOf (← ev env b)
       arith op x y s
     | .if_ c t (some o) => do

@@ -145,7 +145,11 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
     | "Map", [k, v] => do
       if ← typeBound fr n k then .gap (.construct "bounded table key" s) else typeBound fr n v
     | "Set", [t] | "Seq", [t] => typeBound fr n t
-    | x, [] => if scalarType fr x then .ok false else .gap (.construct "field type" s)
+    | x, [] =>
+      if scalarType fr x then .ok false
+      else match Ident.lookup x fr.aliases with
+        | some t@(.mk (.range _ _ _) _) => typeBound fr n t
+        | _ => .gap (.construct "field type" s)
     | _, _ => .gap (.construct "field type" s)
   | _ + 1, .mk _ s => .gap (.construct "field type" s)
 
@@ -154,7 +158,7 @@ def allRes (f : Val → Res Bool) : List Val → Res Bool
   | v :: vs => do if ← f v then allRes f vs else pure false
 
 /-- Does a value satisfy every bound its declared type states? Endpoints are literals. -/
-def withinBound : Nat → TypeExpr → Val → Res Bool
+def withinBound (fr : Frame) : Nat → TypeExpr → Val → Res Bool
   | 0, _, _ => .gap .fuel
   | _ + 1, .mk (.range lo hi inc) s, v =>
     match literalInt lo, literalInt hi, v with
@@ -162,12 +166,16 @@ def withinBound : Nat → TypeExpr → Val → Res Bool
     | _, _, _ => .gap (.construct "bound" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) s, v =>
     match c.text, v with
-    | "Map", .map _ vs => allRes (withinBound n t) vs.toList
+    | "Map", .map _ vs => allRes (withinBound fr n t) vs.toList
     | _, _ => .gap (.construct "bounded value" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [t]) s, v =>
     match c.text, v with
-    | "Set", .set xs | "Seq", .seq xs => allRes (withinBound n t) xs.toList
+    | "Set", .set xs | "Seq", .seq xs => allRes (withinBound fr n t) xs.toList
     | _, _ => .gap (.construct "bounded value" s)
+  | n + 1, .mk (.path ⟨[x], _⟩ []) _, v =>
+    match Ident.lookup x.text fr.aliases with
+    | some t => withinBound fr n t v
+    | none => .ok true
   | _ + 1, _, _ => .ok true
 
 def bodyDepth : Nat := 16
@@ -180,7 +188,7 @@ def generated (fr : Frame) (v : Val) : Res (Option Pred) := do
   | .record _ ns vs =>
     let rows ← mapM' (fun ((d : FieldDecl), b) =>
         if b then match field d.name.text ns vs.toList with
-          | some w => withinBound bodyDepth d.ty w
+          | some w => withinBound fr bodyDepth d.ty w
           | none => .gap (.name d.name.text)
         else pure true)
       (fr.state.fields.zip marks)

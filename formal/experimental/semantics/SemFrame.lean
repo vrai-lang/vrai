@@ -16,6 +16,8 @@ structure Frame where
   unit : String
   domains : List (String × List String)
   variants : List (String × List String)
+  /-- Type aliases `type R = T;`, by name. Only range targets are read. -/
+  aliases : List (String × TypeExpr)
   /-- Top-level `const` items in declaration order, with the entry position and value of
   the model binding. -/
   consts : List (String × Nat × Expr)
@@ -107,6 +109,8 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | .atoms t xs _ => some (t.text, xs.map (·.text)) | _ => none
   let variants := items.filterMap fun
     | .type ⟨n, [], .variant cs, _⟩ => some (n.text, cs.map (·.name.text)) | _ => none
+  let aliases := items.filterMap fun
+    | .type ⟨n, [], .alias t, _⟩ => some (n.text, t) | _ => none
   let bindings := positioned.filterMap fun
     | (i, .const n v _) => some (n.text, i, v) | _ => none
   let consts ← mapM' (fun (c : ConstItem) =>
@@ -157,7 +161,7 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | none => pure .absent
     | some (j, .mk (.bool b) vs, _) => pure (.explicit j b vs)
     | some (_, e, _) => .gap (.construct "deadlock" (exprSpan e))
-  pure { unit, domains, variants, consts, state, methods, functions, init, next,
+  pure { unit, domains, variants, aliases, consts, state, methods, functions, init, next,
          assumptions, requests, deadlock }
 
 end SourceSem

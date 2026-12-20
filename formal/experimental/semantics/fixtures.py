@@ -21,6 +21,7 @@ SOURCES = [
     ("exprs", HERE / "fixtures", "exprs.spock"),
     ("nat", HERE / "fixtures", "nat.spock"),
     ("joint", HERE / "fixtures", "joint.spock"),
+    ("widen", HERE / "fixtures", "widen.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

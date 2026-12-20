@@ -193,6 +193,41 @@ def natSt (n : Int) : Val := .record "State" ["n"] (.ofList [.int n])
 theorem nat_store : observe Fixtures.nat "countdown" (natSt 1) = some (.done [natSt 0] false, []) := by decide +kernel
 theorem nat_negative : observe Fixtures.nat "countdown" (natSt 0) = some (.done [] true, []) := by decide +kernel
 
+/-! ## Literal range aliases and set union -/
+
+/-- The rule of the gap a diagnosis reports, if it is a construct gap. -/
+def gapRule : Option (Res (Option Failure)) → Option String
+  | some (.gap (.construct r _)) => some r
+  | _ => none
+
+/-- `type R = 1..3` is exclusive: a binder over `R` takes 1 and 2. Rules out reading the
+alias as inclusive (adds 4) or from 0 (adds 1). -/
+theorem alias_domain : observe widen "aliases" (st 2) =
+    some (.done [st 2, st 3] false, [H, H, H, H]) := by decide +kernel
+
+/-- The alias bound is the generated check: 3 is outside `1..3`, so slot 0 fails first. -/
+theorem alias_upper_bound :
+    diagnoseAt widen "aliases" (st 3) = some (.ok (some (.predicateFalse 0))) := by decide +kernel
+
+/-- Union deduplicates: `{0, 1} | {1, 2}` has 3 elements (slot 1 holds), and a faulting
+left or right operand faults (slots 2 and 3). -/
+theorem union_slots :
+    observe widen "aliases" (st 1) = some (.done [st 2, st 3] false, [H, H, X, X]) := by decide +kernel
+
+theorem union_fault : diagnoseAt widen "aliases" (st 1) = some (.ok (some (.predicateFault 2))) := by
+  decide +kernel
+
+theorem union_violation : Violation widen "aliases" [st 1] (.predicateFault 2) :=
+  checkViolation_sound (by decide +kernel)
+
+/-- Set intersection, set difference and a computed range endpoint are typed gaps. -/
+theorem intersection_gap : gapRule (diagnoseAt widen "intersect" (st 1)) = some "set intersection" := by
+  decide +kernel
+theorem difference_gap : gapRule (diagnoseAt widen "difference" (st 1)) = some "set difference" := by
+  decide +kernel
+theorem computed_endpoint_gap : gapRule (diagnoseAt widen "computed" (st 1)) = some "range bounds" := by
+  decide +kernel
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -236,5 +271,13 @@ theorem nat_negative : observe Fixtures.nat "countdown" (natSt 0) = some (.done 
 #print axioms block_negated_minimum
 #print axioms nat_store
 #print axioms nat_negative
+#print axioms alias_domain
+#print axioms alias_upper_bound
+#print axioms union_slots
+#print axioms union_fault
+#print axioms union_violation
+#print axioms intersection_gap
+#print axioms difference_gap
+#print axioms computed_endpoint_gap
 
 end SourceSem.Controls

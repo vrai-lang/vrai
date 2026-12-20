@@ -1,0 +1,77 @@
+// Literal range aliases and finite set union.
+
+type R = 1..3;
+
+const N: Int;
+
+type C = 0..=N;
+
+struct State {
+    x: R,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 1 }
+    }
+
+    action next(self) -> State {
+        any k: R { Self { ..self, x: k + 1 } }
+    }
+
+    fn union_size(self) -> Bool {
+        ({0, 1} | {1, 2}).len() == 3
+    }
+
+    fn union_fault_left(self) -> Bool {
+        ({1 / (self.x - 1)} | {1}).len() == 1
+    }
+
+    fn union_fault_right(self) -> Bool {
+        ({1} | {1 / (self.x - 1)}).len() == 1
+    }
+
+    fn intersect(self) -> Bool {
+        ({0, 1} & {1}).len() == 1
+    }
+
+    fn difference(self) -> Bool {
+        ({0, 1} - {1}).len() == 1
+    }
+
+    fn computed(self) -> Bool {
+        all k: C { k >= 0 }
+    }
+}
+
+model aliases {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::union_size, State::union_fault_left, State::union_fault_right];
+    deadlock = false;
+}
+
+model intersect {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::intersect];
+    deadlock = false;
+}
+
+model difference {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::difference];
+    deadlock = false;
+}
+
+model computed {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::computed];
+    deadlock = false;
+}
