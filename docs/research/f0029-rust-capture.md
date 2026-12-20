@@ -40,11 +40,21 @@ and an empty build directory. It restores no Lean or Rust build products.
   a temporary source copy. It requires a fresh production proof and
   checks both shifted endpoints of the reported request. The ordinary
   installation still builds the full production proof on every run.
+* `b3-reuse-pair out` builds both variants on fresh paths under one
+  absolute output directory. It records four isolated strict transactions
+  separately from the adversarial tests. Run the four gates above on
+  `out/bundle` using this same installation. Keep the reports and builds
+  private. `b3-reuse-report out` recomputes the paired measurements
+  without running a search. See the [measurement protocol](f0029-tcommit-scaling.md#checkpoints-9-to-12).
 * `b3-negative` checks source substitutions, compiled import records,
   process output and response substitutions without launching a search.
   The installed controls also change one byte of the transaction header
   template, then try the edit again with a recomputed manifest and seal.
   Both must fail before search with strict exit 150.
+  The bundle gate first requires the intact CLI to pass its embedded
+  manifest check and reach the expected scope refusal with deadlock
+  enabled. It checks missing files, substitutions and resealed objects
+  separately. A generic evidence failure earns no credit.
 
 The binary requires the opt-in Cargo feature `experimental-rust-evidence`.
 The strict invocation uses `check`, both `--experimental-certified-run` and

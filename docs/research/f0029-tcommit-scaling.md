@@ -274,3 +274,54 @@ and a miss. These checks used historical objects and reports. They
 measure routing only. The [installed gate](f0029-rust-capture.md#install-and-check)
 requires fresh kernel runs, both Lost Update outcomes, receipt audits,
 repeat issuance and the shifted request before reporting savings.
+
+### Checkpoints 9 to 12
+
+Review exposed a test error at `748acdc1f`. Replacing
+`FamilyAcceptedFull.olean` and rewriting both the manifest and its
+sidecar let the standalone comparison stage altered bytes. Each
+missing-file probe then credited the same unrelated CLI manifest
+refusal. The installed CLI withheld certification. This was reproduced
+and the corrected harness rejected the changed manifest before staging.
+
+The [installed gate](../../formal/experimental/f0029/rust_search_readiness.py)
+first exercises the original installation on a temporary copy with
+deadlock enabled. In `Frozen::new`, `Checker::load` validates the CLI's
+embedded pin and all members before `Inputs::load` can reject this
+unsupported setting. Only that specific scope refusal permits the
+harness to run installed Python. Each missing-file control requires
+`ENOENT`. Each altered file must fail its own hash check and each
+locally resealed copy must fail the embedded pin.
+
+| Control | Required observation |
+| --- | --- |
+| Supported graph with all spans shifted | Fresh production proof, 34 states, both ends of the request shifted |
+| Inventory or selection changed in isolation | No objects staged. A relabelled intact cover also fails packet validation |
+| Two workers with both identity digests recomputed | Rust custody rejects the substitute. Lean readiness refuses the changed settings |
+| Graph, selection, verifier script, source pin, family object or shared checker object replaced | Six substitutions and six resealed copies refused before search |
+| Prior receipt on the same installation, graph, settings and selection | The Rust checker transport refuses the actual earlier claim, its digest alone and its nonce alone |
+
+The [Rust control](../../spock/crates/spock/src/certified_strict/search/checker/tests.rs)
+uses the first strict report and a new engine capture. Only the test
+reply transport is substituted. It recomputes the reply hash so the
+failure must reach the invocation identity comparison. The control
+requires exit 150, a preserved engine result and no evidence or claim.
+
+The [paired runner](../../formal/experimental/f0029/rust_family_pair.py)
+builds `plain` and `bundle` sequentially with separate empty targets.
+Each job requires all three load averages below 14 and at least 16 GiB
+free disk at admission. First issuance runs plain then bundled. Repeat
+issuance reverses this order. Each sample starts its own harness and
+CLI. Cold means the first strict invocation on that installation. OS
+file caches stay in place. The runner requires matching graphs, settings,
+request keys and assumptions. The engine reports must agree on every
+field except elapsed time. All four runs and receipt digests must be
+distinct.
+
+Report total build time, the builder's own bundle time, logical installed
+and bundle bytes, first and repeat CLI wall time, child peak RSS and
+build plus first issuance. The repeat target is plain minus bundled
+wall time of at least 35,000 ms. RSS below 3 GiB is a separate target.
+Neither threshold changes a verification result. One pair gives an
+engineering observation on that host. Recomputing the comparison checks
+retained logs, reports and manifests and does not issue another receipt.

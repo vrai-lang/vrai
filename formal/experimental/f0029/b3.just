@@ -76,6 +76,14 @@ b3-bundle-fallback out:
     unset VRAI_CAPTURE
     python3 -IB rust_search_readiness.py "$out/install" --shifted "$out/reports"
 
+# Two fresh builds and four isolated strict transactions, run serially.
+b3-reuse-pair out:
+    python3 -IB rust_family_pair.py {{quote(out)}}
+
+# Recompute the measurements without another build or search.
+b3-reuse-report out:
+    python3 -IB rust_family_pair.py {{quote(out)}} --report
+
 # Run the same harness for both releases. The reference is a separate checkout.
 b3-perf before out:
     #!/usr/bin/env bash
