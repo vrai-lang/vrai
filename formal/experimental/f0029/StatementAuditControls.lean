@@ -351,6 +351,91 @@ def pairImpl : Pair := { safe := fun _ => True, unread := True }
 
 theorem readsPairCompiled (M : Pipeline.Model) (h : pairCompiled.safe M) : pairCompiled.safe M := h
 
+/-- A projection of a value that is not a constructor once unfolded is not
+reduced: the projection and its head stay in the form. -/
+def notCtor : Pair := id pair
+
+theorem readsNotCtor (M : Pipeline.Model) (h : notCtor.safe M) : notCtor.safe M := h
+
+/-- Structural recursion that selects its branch on a number. Smart
+unfolding reduces `selP M Pipeline.blockSize` to the branch it selects,
+which no longer mentions `Pipeline.blockSize`, a constant from a listed
+module that the `Safe` policy does not admit. The kernel agrees with that
+branch, so only the unfolding itself can keep the selector. -/
+def selP (M : Pipeline.Model) : Nat → Prop
+  | 0 => Pipeline.Safe M
+  | n + 1 => True ∨ selP M n
+
+def viaSel (M : Pipeline.Model) : Prop := selP M Pipeline.blockSize
+
+/-- The selector behind a predicate the reduction unfolds. -/
+theorem readsSelA (M : Pipeline.Model) (h : viaSel M) : viaSel M := h
+
+/-- The selector written in the statement itself. -/
+theorem readsSelA3 (M : Pipeline.Model) (h : selP M Pipeline.blockSize) :
+    selP M Pipeline.blockSize := h
+
+/-- A predicate whose smart-unfolding auxiliary, added below, replaces the
+selector by its value. -/
+def HidesSel (M : Pipeline.Model) : Prop := Pipeline.blockSize = 0 ∧ Pipeline.Safe M
+
+run_cmd liftTermElabM do
+  let model := mkConst ``Pipeline.Model
+  let nat := mkConst ``Nat
+  let some v := (← getConstInfo ``Pipeline.blockSize).value? | throwError "blockSize has no value"
+  let body := mkApp2 (mkConst ``And) (mkApp3 (mkConst ``Eq [1]) nat v (mkNatLit 0))
+    (mkApp (mkConst ``Pipeline.Safe) (.bvar 0))
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.HidesSel._sunfold []
+    (.forallE `M model (.sort 0) .default) (.lam `M model body .default) .abbrev .safe
+    [`F0029.StatementAudit.Controls.HidesSel._sunfold]
+
+theorem readsSelB (M : Pipeline.Model) (h : HidesSel M) : HidesSel M := h
+
+/-- A constructed value chosen by recursion on the selector. Smart unfolding
+reduces `pairRec Pipeline.blockSize` to a constructor whose field no longer
+mentions the selector. -/
+def pairRec : Nat → Pair
+  | 0 => { safe := Pipeline.Safe, unread := True }
+  | n + 1 => { safe := (pairRec n).safe, unread := True }
+
+theorem readsPairSel (M : Pipeline.Model) (h : (pairRec Pipeline.blockSize).safe M) :
+    (pairRec Pipeline.blockSize).safe M := h
+
+/-- A compiled replacement on a selector that smart unfolding evaluates away. -/
+def selImpl : Nat := 1
+
+@[implemented_by selImpl] def selCompiled : Nat := 0
+
+def viaCompiled (M : Pipeline.Model) : Prop := selP M selCompiled
+
+theorem readsSelCompiled (M : Pipeline.Model) (h : viaCompiled M) : viaCompiled M := h
+
+-- More predicate unfoldings than the budget allows: a balanced conjunction
+-- of 4100 predicates, each a read of `pair.safe`. The reduction gives up and
+-- the allowlist walks the statement.
+run_cmd liftTermElabM do
+  let model := mkConst ``Pipeline.Model
+  let name := fun (k : Nat) => (`F0029.StatementAudit.Controls.Wide).str s!"c{k}"
+  let leaf := mkApp2 (mkConst ``F0029.StatementAudit.Controls.Pair.safe)
+    (mkConst ``F0029.StatementAudit.Controls.pair) (.bvar 0)
+  let mut level : Array Expr := #[]
+  for k in [0:4100] do
+    addDecl <| .defnDecl <| mkDefinitionValEx (name k) []
+      (.forallE `M model (.sort 0) .default) (.lam `M model leaf .default) .abbrev .safe [name k]
+    level := level.push (mkApp (mkConst (name k)) (.bvar 0))
+  while level.size > 1 do
+    let mut next := #[]
+    for i in [0:(level.size + 1) / 2] do
+      next := next.push (match level[2 * i + 1]? with
+        | some r => mkApp2 (mkConst ``And) level[2 * i]! r
+        | none => level[2 * i]!)
+    level := next
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.Wide []
+    (.forallE `M model (.sort 0) .default) (.lam `M model level[0]! .default) .abbrev .safe
+    [`F0029.StatementAudit.Controls.Wide]
+
+theorem readsChain (M : Pipeline.Model) (h : Wide M) : Wide M := h
+
 /-- Requirement 3: the plain action algebra reaches `Pipeline.OpName`. -/
 theorem plainActions (Φ : TypedTLA.FnTyEnv) (τ : TypedTLA.Ty) :
     Pipeline.Surface.Tr.Alg.act Φ τ = Pipeline.Surface.Tr.Alg.act Φ τ := rfl
@@ -563,11 +648,31 @@ run_cmd liftTermElabM do
       ("implemented_by F0029.StatementAudit.Controls.pairImpl " ++
         "F0029.StatementAudit.Controls.pairCompiled") do
     throwError "control consumed compiled replacement was dropped: {← opaques ``readsPairCompiled}"
-  -- Where the kernel rejects the reduction, the allowlist walks the
-  -- statement itself and consumes nothing.
+  -- A projection whose value is not a constructor stays, and is walked.
+  expect "projection of a non-constructor" (← allows ``readsNotCtor safePolicy [main])
+    "F0029.StatementAudit.Controls.readsNotCtor: forbidden Pipeline.Exact from Pipeline.Model"
+  -- The reduction does not use Meta's smart-unfolding auxiliary of `Lies`:
+  -- it reads `oracleNat`, as the kernel does.
   let .ok #[lies] ← reduced [``viaLies] [] | throwError "control: no reduction of viaLies"
-  unless lies.consumed.isEmpty && lies.roots.contains ``Lies do
+  unless lies.consumed == #[``Lies] && lies.roots.contains ``oracleNat do
     throwError "control smart-unfolded reduction was admitted: {lies.roots} {lies.consumed}"
+  -- A selector that only smart unfolding would evaluate stays in the form,
+  -- behind a predicate, in the statement, and under a lying auxiliary.
+  for control in [``readsSelA, ``readsSelA3, ``readsSelB, ``readsPairSel] do
+    expect s!"smart-unfolded selector {control}" (← allows control safePolicy [main])
+      s!"{control}: forbidden Pipeline.blockSize from Pipeline.Model"
+  -- So does a compiled replacement on such a selector, for the opaque search.
+  unless (← opaques ``readsSelCompiled).contains
+      ("implemented_by F0029.StatementAudit.Controls.selImpl " ++
+        "F0029.StatementAudit.Controls.selCompiled") do
+    throwError "control smart-unfolded compiled selector was dropped: {← opaques ``readsSelCompiled}"
+  -- Past the budget the allowlist walks the statement and consumes nothing,
+  -- so the unread field the chain ends at is reached again.
+  let .ok #[chain] ← reduced [``readsChain] [] | throwError "control: no reduction of readsChain"
+  unless chain.consumed.isEmpty && chain.roots.contains ``Wide do
+    throwError "control reduction past the budget was admitted: {chain.consumed.size} consumed"
+  expect "reduction past the budget" (← allows ``readsChain safePolicy [main])
+    "F0029.StatementAudit.Controls.readsChain: forbidden Pipeline.Exact from Pipeline.Model"
   -- Requirement 2. The shipped policies list TypedTLA.Inductive, and Safe
   -- fails without it.
   for p in [Allowlist.finite, Allowlist.filtered, Allowlist.fixedInduction, Allowlist.parametric,

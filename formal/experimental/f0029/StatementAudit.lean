@@ -526,17 +526,26 @@ def closureHash (env : Environment) (deps : Array Name) (spliced : List Name) : 
 /-- The statement with its predicate definitions unfolded and each
 projection of a constructed value reduced to that field, and the heads that
 reduction consumed: the unfolded predicates, projections and constructed
-values. The kernel checks the form and its definitional equality with the
-statement, so Meta's own unfolding, such as a smart-unfolding auxiliary,
-cannot choose it. A constant the form no longer reaches, such as an unread
-field of a front end, then cannot change what the statement says. Past the
-unfolding budget, or if the kernel disagrees, it is the statement itself,
-whose closure reaches every constant. -/
+values. Each unfolding is one plain delta step: the definition's own value,
+applied to its arguments. Smart unfolding is never used, so no matcher or
+recursor is reduced and every constant that could select a branch, such as
+a matcher's discriminant, stays in the form. The kernel checks the form and
+its definitional equality with the statement. A constant the form no longer
+reaches, such as an unread field of a front end, then cannot change what the
+statement says. Past the unfolding budget, or if the kernel disagrees, it is
+the statement itself, whose closure reaches every constant. -/
 def fieldPrecise (e : Expr) (spliced : List Name) : MetaM (Expr × Array Name) := do
   let budget ← IO.mkRef (4096 : Nat)
   let consumed ← IO.mkRef (#[] : Array Name)
   let consume := fun (e : Expr) => do
     if let .const c _ := e.getAppFn then consumed.modify (·.push c)
+  -- The definition's value applied to the arguments, without smart
+  -- unfolding: what the step evaluates is all in the result.
+  let delta (e : Expr) : MetaM (Option Expr) := do
+    let .const c lvls := e.getAppFn | return none
+    let some (.defnInfo d) := (← getEnv).find? c | return none
+    unless d.levelParams.length == lvls.length do return none
+    return some (mkAppN (d.value.instantiateLevelParams d.levelParams lvls) e.getAppArgs).headBeta
   let field (s : Expr) (i : Nat) (rest : Array Expr) : MetaM (Option Expr) := do
     -- One unfolding of a definition whose value is a constructor, such as a
     -- structure literal. Nothing is evaluated.
@@ -544,14 +553,17 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM (Expr × Array Name) :
     let spliceHead := match s.getAppFn with
       | .const c _ => spliced.contains c
       | _ => false
-    let s ← if (s.isApp || s.isConst) && !spliceHead then
-        match ← unfoldDefinition? s with
-        | some s' => consume s; pure s'.headBeta
-        | none => pure s
-      else pure s
+    let (s, unfolded) ← if (s.isApp || s.isConst) && !spliceHead then
+        match ← delta s with
+        | some s' => pure (s', some s)
+        | none => pure (s, none)
+      else pure (s, none)
     let .const k _ := s.getAppFn | return none
     let some (.ctorInfo c) := (← getEnv).find? k | return none
     let some f := s.getAppArgs[c.numParams + i]? | return none
+    -- Consumed only once its value is known to be a constructor; otherwise
+    -- the projection and its head stay in the form.
+    if let some u := unfolded then consume u
     return some (mkAppN f rest).headBeta
   let out ← transform e (pre := fun e => do
     if let .proj _ i s := e then
@@ -572,9 +584,9 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM (Expr × Array Name) :
     unless ← forallTelescopeReducing d.type fun _ b => return b.isProp do return .continue
     if (← budget.get) == 0 then return .continue
     budget.modify (· - 1)
-    let some e' ← unfoldDefinition? e | return .continue
+    let some e' ← delta e | return .continue
     consume e
-    return .visit e'.headBeta)
+    return .visit e')
   if (← budget.get) == 0 then return (e, #[])
   let env ← getEnv
   let lctx ← getLCtx

@@ -59,10 +59,16 @@ For every endpoint the audit checks, in Lean:
 4. Opaque, axiom, extern and `implemented_by` code is searched in the
    field-precise form of the statement. In that form predicate definitions are
    unfolded, and each projection of a constructed value is reduced to the field it
-   reads. The form is used only if the kernel accepts it: `Kernel.check`
-   type-checks it, and `Kernel.isDefEq` confirms it equals the statement. The
-   kernel ignores Meta's smart-unfolding auxiliaries. Otherwise the statement
-   itself is searched. Which binders are predicates is still decided by Meta here
+   reads. **Each unfolding is one plain delta step (CP13):** the definition's own
+   value, instantiated and applied to its arguments. Meta's `unfoldDefinition?`
+   is not used, because its smart unfolding reduces matchers and recursors and
+   so evaluates constants, such as a matcher's discriminant, without leaving
+   them in the form. A matcher, `brecOn` or `ite` and all their arguments now
+   stay in the form and are walked. The form is used only if the kernel accepts
+   it: `Kernel.check` type-checks it, and `Kernel.isDefEq` confirms it equals
+   the statement. Past the unfolding budget (4096 predicate unfoldings) the
+   statement itself is searched; plain delta is definitionally exact, so the
+   kernel check is now a second line rather than the path a control exercises. Which binders are predicates is still decided by Meta here
    (`forallTelescopeReducing`); a wrong decision can change only the form, which
    the kernel then checks. Every head the reduction consumed (unfolded predicates,
    projections, constructed values such as a structure-literal function) is
@@ -217,14 +223,19 @@ mentions `Frontend` once `meaning` is projected out of the literal.
 `Pipeline.Fx` was in the old exceptional group but stays: the model semantics
 need it without `Frontend.tr`. No module is added.
 
-What a reviewer signs changes with the rule: under (d), an entry is reviewed
-as meaning, and a consumed name only as a head the statement passes through.
-A consumed definition's unread fields are no longer constrained by the policy.
-They stay pinned by the `⊢ definitions` digest, which moves when any of them
-changes. The rule applies to every policy, not only M8.2: in particular a
-subject's constructed value is no longer walked through the fields the
-statement does not read. No other policy changed, and every other case's
-inventory and policy check is as at CP8.
+What a reviewer signs changes with the rule, and less than "consumed" may
+suggest. `ElabSafe` and `OfElab` are unfolded, not skipped: their bodies are
+the reduced statement, so their logic is the claim, walked by the allowlist
+and pinned by the obligation leaf rows (`…ElabSafe∃∧1 Eq` and the rest). What
+a consumed name leaves unread is only (i) the fields of a structure value
+that the statement does not project, such as `Frontend.tr`'s `symModel`, and
+(ii) the types of a predicate's parameters, such as the `Frontend` type of
+`ElabSafe`'s `fe`. Those stay pinned by the `⊢ definitions` digest and by the
+reach of every leaf that mentions the consumed name, which move when any of
+them changes; the policy no longer constrains them. The rule applies to
+every policy, not only M8.2: in particular a subject's constructed value is
+no longer walked through the fields the statement does not read. No other
+policy changed.
 
 The weakening examples below ran before CP9, against the CP4 tool and the old
 policy, on the detached builds under `/private/tmp/vrai-577-a2/extmut/`. They
@@ -426,6 +437,12 @@ Still trusted for SI-05:
      must be read**. The format change at CP5 moved all 3608 digests (the
      reach was appended; no term hash changed) and added 54 `⊢ definitions`
      rows.
+   - **A moved `⊢ definitions` row does not say which definition changed.**
+     Its diff shows the closure hash and the constant count; the leaf rows
+     whose reach moved narrow it to the definitions those leaves mention.
+     Naming the changed definition needs a per-definition record of each
+     closure, about 5,000 constants per endpoint, which the table does not
+     keep.
    - Two terms that print identically, with colliding 32-bit hashes and equal
      reaches, would still pass.
    - **Definition bodies are pinned by 32 bits each.** The reach and the
@@ -450,7 +467,23 @@ Still trusted for SI-05:
 2. **The allowlist walk is not field-precise (rule proposed at CP9, pending
    review and Ops acceptance).** The CP9 admission rule (item 6) walks the
    kernel-checked field-precise form, and the M8.2 policy drops the twelve
-   unread-field modules (see the old and proposed policy above). The rest of
+   unread-field modules (see the old and proposed policy above). The review
+   of b3358e4b0 found that the reduction used Meta's smart unfolding, which
+   evaluates a matcher's discriminant without recording it: three probes
+   (a recursive predicate selected by an unadmitted constant behind a
+   predicate, the same in the statement, and a hand-written `_sunfold`) were
+   admitted, and the opaque search had the same blind spot since CP4. CP13
+   replaces it by plain delta (item 4) in both the predicate and the field
+   step, for both consumers. Controls `readsSelA`, `readsSelA3`, `readsSelB`,
+   `readsPairSel` (a structure value chosen by recursion on the selector) and
+   `readsSelCompiled` (an `implemented_by` on the selector, for the opaque
+   search) are each accepted or missed at b3358e4b0 and refused or reported at
+   CP13. Reverting only the predicate step makes `readsSelA`, `readsSelA3`,
+   `readsSelB` and `readsSelCompiled` red again; reverting only the field step
+   makes `readsPairSel` red. The review found that a plain `match` or `if`
+   on the selector, which has no smart-unfolding auxiliary, was already
+   refused; plain delta keeps such a matcher in the form too.
+   The rest of
    this item is the CP7 history. Before the rule the opaque check was
    field-precise, but the M8.2 policy listed the unread `Frontend` field
    modules. Proposed repair: walk the field-precise statement with
