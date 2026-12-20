@@ -1,4 +1,5 @@
 import FamilyPublishSafe
+import FamilySlots
 
 namespace F0029.Induction.Run
 open Machine Pipeline.Surface
@@ -16,5 +17,6 @@ theorem checkedPublish : ∀ n : Nat, 0 < n →
   publishElabSafe
 
 run_cmd audit ``checkedExport
+run_cmd audit ``slotAgreement
 run_cmd audit ``checkedPublish
 end F0029.Induction.Run

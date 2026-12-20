@@ -30,6 +30,8 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         if (cwd / "selection").read_text() == "three_rms":
             claim.update(entry="tcommit.spock", selection="three_rms", carrier="RM", anchor=3,
                          stem="r", deadlock=False, invariants=[["State", "consistent"]])
+        elif json.loads((cwd / "surface.json").read_bytes())["entry"] == "bounded_publish.spock":
+            claim.update(entry="bounded_publish.spock", generated=1)
         (cwd / "claim.json").write_text(json.dumps(claim))
     failed = Path("stop").exists() and leaf.stem == Path("stop").read_text()
     status = dict(exit=int(failed), stop_reason=None, mode="direct", peak_bytes=1234, wall=1.5)

@@ -15,12 +15,12 @@ FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked
 FamilyRoute FamilyAnnotations FamilyArm FamilyGoal FamilyMapField
 """.split()
 SUFFIX = """
-FamilyInstance FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilyElabSafe
+FamilyInstance FamilyChecks FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
+FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots FamilyElabSafe
 """.split()
 RECORD = """
-FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTail FamilyTranslated
-FamilyAgreement FamilyEffect FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody
+FamilyUpdate FamilyColumn FamilyTestTr FamilyCondition FamilyValueTr FamilyTail FamilyTranslated
+FamilyAgreement FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody
 FamilyRecordedTr FamilyRecordedEval
 """.split()
 WORK_NAMES = {"DriverSelect": "InductionSelect", "RecordBase": "ParametricBase", "RecordStep": "ParametricStep"}
@@ -85,16 +85,17 @@ class Family:
         self.templates(work, compiled=True)
 
 
-# SHA-256 pins come from the reviewed M4/M5 sources and the family gate at
-# ec41e3544. The map keys are the logical module names in each receipt.
+# SHA-256 pins come from the reviewed M4–M6 sources and the family gate at
+# 0af97cf6b. The map keys are the logical module names in each receipt.
 PUBLISH = Family(
     "fixtures/publish.spock", "workers", "Worker", "w", 2, ("State::recorded",), (), True,
-    "Record", PREFIX + RECORD + SUFFIX + ["FamilyPublishSafe"],
-    {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyNoTypeCheck"}, "ProductionEndpoints",
+    "Record", PREFIX + RECORD + ["FamilyPairRanges"] + SUFFIX + ["FamilyPublishSafe"],
+    {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyNoTypeCheck",
+     "FamilyColumn": "FamilySetColumn", "FamilyChecks": "FamilyAbsent"}, "ProductionEndpoints",
     source_sha="02a05c013f4586af22f0a21f0ced8958cb4248bb5687340c4cf3f911bc79553d",
     export_sha="bb6f9cd265024feb9a906ef482ddc5e999f5b5edec54f1ed47cc7248671e270b",
-    templates_sha="a6dfe1c7f6c62c3af2398ce9ba3d087b77758387ace3cd3a4ac2d7d60a3b4453",
-    checker_sha="d4cc1598c954be50ee57c852501d44a0ebf27020025e3bccf7e5051453ed6dec",
+    templates_sha="99f1bb2779a4efe106d31ab433b62e2ffd80635a552d42d77ee206fad7315bf1",
+    checker_sha="d6e761c97e7e9190488a526f1a68806403f8887b8fc79597eff00e461f2a731c",
 )
 TCOMMIT = Family(
     "../../../spock/specs/tcommit.spock", "three_rms", "RM", "r", 3, ("State::consistent",), (), False,
@@ -102,13 +103,25 @@ TCOMMIT = Family(
     FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
     FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations
     """.split() + SUFFIX + ["FamilyCommitSafe"],
-    {"FamilyTail": "FamilyCommitStep", "FamilyInstance": "FamilyCommitEval"}, "TcommitEndpoints",
+    {"FamilyTail": "FamilyCommitStep", "FamilyInstance": "FamilyCommitEval",
+     "FamilyChecks": "FamilyAbsent"}, "TcommitEndpoints",
     source_sha="24f339d4ea4cc69cc73d68e69d51a799c8ef520e22af381c583bfae10e08f831",
     export_sha="4535f85361fa4eee94dc7d26f432b7d2608626a2764984847cefa5065c62e71b",
-    templates_sha="f9d9391e75981a2808a1a6c1eacd31bfea5cdaddeb4e20a262306199a7534993",
-    checker_sha="13a5d2831eae20359d08191410f68145d7a178a99b6862e02184249ca3b306ce",
+    templates_sha="26c22a84a50a1bc73f04f7e6276626ae9003883c94f84107f90ef4fc0f55f402",
+    checker_sha="1eb9b7d4719d102045295e8874cb97a4f58e884d7b39aca606329abbc9ee7812",
 )
-FAMILIES = {f.entry: f for f in (PUBLISH, TCOMMIT)}
+BOUNDED = Family(
+    "fixtures/bounded_publish.spock", "workers", "Worker", "w", 2, ("State::recorded",),
+    ("(declared types)",), True,
+    "Record", PREFIX + ["FamilyBoundLookups"] + RECORD + SUFFIX + ["FamilyStampSafe"],
+    {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyPairRanges",
+     "FamilyColumn": "FamilyStampColumn", "FamilyChecks": "FamilyStampRange"}, "BoundedEndpoints",
+    source_sha="111c1937b8db87d75d499bd4c5562fc16a38370560569ebc10b73b7f54117935",
+    export_sha="fde4f055b4136032679dd4c2cb481c3e30755098b1e58753d53bc0dbcf9d464b",
+    templates_sha="af30bcffc394ace9a9c90f9305f3fe385d3634303e5ab1a11b9fc4897b3b0c29",
+    checker_sha="ad355394ac4a0bfc2ec4643c72224f30154b71831fda87a22ce4aea6784a6711",
+)
+FAMILIES = {f.entry: f for f in (PUBLISH, TCOMMIT, BOUNDED)}
 
 
 def checked_manifest(directory: Path) -> dict:

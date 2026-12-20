@@ -1,4 +1,5 @@
 import FamilyCommitSafe
+import FamilySlots
 
 namespace F0029.Induction.Run
 open Machine Pipeline.Surface
@@ -19,6 +20,7 @@ theorem checkedManagers : graphAt 3 = raw.1 ∧ raw.2 = "three_rms" ∧
   ⟨threeManagers.1, threeManagers.2.1, threeManagers.2.2.2⟩
 
 run_cmd audit ``checkedExport
+run_cmd audit ``slotAgreement
 run_cmd audit ``checkedCommit
 run_cmd audit ``checkedManagers
 run_cmd audit ``commitPolicy

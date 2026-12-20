@@ -12,6 +12,13 @@ Only the carrier labels vary.
 |---|---|---|---:|---|---|---|
 | [publish.spock](f0029-family-publish.md) | workers | Worker | 2 | State::recorded | none | enabled |
 | [tcommit.spock](f0029-family-tcommit.md) | three_rms | RM | 3 | State::consistent | none | disabled |
+| [bounded_publish.spock](f0029-family-generated.md) | workers | Worker | 2 | State::recorded | (declared types) | enabled |
+
+The generated list precedes the ordered user occurrences. Bounded
+publish checks the inclusive stamp range 0 through 1 in slot 0. Its
+user occurrence 0 is in slot 1. The two publish fixtures agree on the
+model name, family, anchor, user request and deadlock setting. Only
+the exact reviewed graph can select its generated predicate and proof.
 
 This means successful elaboration, plainness and safety. The theorem
 starts at the quoted graph. Source loading, export, quotation, CLI
@@ -30,16 +37,20 @@ Changing a pin requires reviewing the input alongside the proof.
 A missing or inconsistent manifest fails with 150 even if the caller
 would otherwise receive experimental evidence.
 
-The canonical map is keyed by logical module name. At `ec41e3544`,
-publish uses 40 templates and tcommit uses 36, including the five
-induction phases. Each compilation uses a fresh directory. The verifier
+The canonical map is keyed by logical module name. The maps use the
+accepted M6 gate at `0af97cf6b` plus `DriverUniversal`.
+Each compilation uses a fresh directory. The verifier
 checks both the installed templates and the inputs copied under the
 module names expected by that family. The separately pinned
-[publish](../../formal/experimental/f0029/ProductionEndpoints.lean) and
-[tcommit](../../formal/experimental/f0029/TcommitEndpoints.lean)
+[publish](../../formal/experimental/f0029/ProductionEndpoints.lean),
+[tcommit](../../formal/experimental/f0029/TcommitEndpoints.lean) and
+[bounded publish](../../formal/experimental/f0029/BoundedEndpoints.lean)
 checkers import the compiled results, require both named endpoints at
 the expected types and audit dependencies for only propext,
-Classical.choice and Quot.sound.
+Classical.choice and Quot.sound. All three check `slotAgreement`.
+Bounded publish also checks the two ordered production terms, the
+generated induction predicate, user index and deadlock policy via
+`stampSlots`.
 
 Version 2 records the entry, model, carrier, anchor, every-positive-N
 claim, ordered declared and generated predicates, deadlock policy,
@@ -72,13 +83,17 @@ absolute delivery-v2 directory and an unused absolute output under
 so the guard runs outside just. To reuse an accepted base, render
 `experimental-production-accept` with the absolute lane runner, the
 base containing `family` and `tools`, and a fresh output directory.
+For an M6 base containing `gate` and `tools`, supply `gate` as the fourth
+argument. Earlier module sets lack the generated stamp checks.
 Both paths import each checker in its own gate, install from
 `family/modules` and run `experimental-production-test`.
 
 Render `certify` with the installation directory, source, model and
 carrier. The defaults select `fixtures/publish.spock`, `workers` and
 `Worker`. For tcommit supply `../../../spock/specs/tcommit.spock`,
-`three_rms` and `RM`. Save the installed CLI's JSON stdout unchanged.
+`three_rms` and `RM`. For bounded publish supply
+`fixtures/bounded_publish.spock`, `workers` and `Worker`.
+Save the installed CLI's JSON stdout unchanged.
 No proof file or gate directory is needed at use time. Render
 `experimental-production-recheck` with that installation, the saved
 JSON and a fresh directory. It re-exports the reviewed file, reconstructs
@@ -100,3 +115,18 @@ same executable with and without its supervisor, ignoring elapsed
 time. Both runs use `--no-cache` and reject cached verdicts independently.
 `experimental-production-transport` substitutes only the guard
 in a disposable install and supplies no kernel evidence.
+
+## Marginal code
+
+Counts below use physical lines in the family registration in
+`production.py` and the corresponding endpoint file, including blank
+lines. They exclude shared machinery, test fixtures and the existing
+M4–M6 proofs. Count template reuse by identical SHA-256 in the installed
+maps, adding families in table order. The five induction templates are
+included. All three share 25 identical templates.
+
+| Family | Registration lines | Endpoint lines | Templates | Reused | Additional |
+|---|---:|---:|---:|---:|---:|
+| publish | 10 | 22 | 43 | 0 | 43 |
+| tcommit | 13 | 27 | 38 | 26 | 12 |
+| bounded_publish | 11 | 32 | 43 | 39 | 4 |

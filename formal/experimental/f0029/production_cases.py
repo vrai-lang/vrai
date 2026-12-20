@@ -13,6 +13,7 @@ from time import monotonic
 
 from blind_evidence import export, request, verify_proof, wire
 from blind_review import recheck, verify
+from bounded_family_cases import SOURCE as BOUNDED
 from cohort_induction import installed_tools
 from driver import LEAN, VERSION, digest, encode, require
 from driver_cases import check, expect
@@ -38,6 +39,7 @@ class Case:
 CASES = {case.path.name: case for case in (
     Case(PUBLISH, "workers", "Worker", 2, "w", True, "State::recorded", (), "ProductionEndpoints"),
     Case(SPECS / "tcommit.spock", "three_rms", "RM", 3, "r", False, "State::consistent", (), "TcommitEndpoints"),
+    Case(BOUNDED, "workers", "Worker", 2, "w", True, "State::recorded", ("(declared types)",), "BoundedEndpoints"),
 )}
 
 
@@ -139,6 +141,15 @@ def corruptions(tools: Path, packet: dict, out: Path) -> None:
     changed = deepcopy(packet)
     changed["artifact"]["subject"]["generated"] ^= 1
     reject("generated-count", changed, "wrong production subject")
+    if packet["artifact"]["production"]["generated"]:
+        changed = deepcopy(packet)
+        changed["artifact"]["production"]["generated"].clear()
+        changed["artifact"]["subject"]["generated"] = 0
+        reject("dropped-generated", changed)
+        changed = deepcopy(packet)
+        changed["artifact"]["production"]["generated"] = ["State::recorded"]
+        changed["artifact"]["production"]["invariants"] = ["(declared types)"]
+        reject("swapped-predicates", changed)
     for key in ("generated", "invariants", "endpoint_sha256"):
         changed = deepcopy(packet)
         del changed["artifact"]["production"][key]
@@ -323,6 +334,10 @@ def cases(installation: Path, out: Path) -> None:
             for field in ("templates", "endpoint", "endpoint_sha256"):
                 changed["artifact"]["production"][field] = foreign["artifact"]["production"][field]
             rejected(tools, out / (prefix + "-proof"), changed)
+            if packet["artifact"]["production"]["generated"] != foreign["artifact"]["production"]["generated"]:
+                changed = deepcopy(packet)
+                changed["artifact"]["production"]["generated"] = foreign["artifact"]["production"]["generated"]
+                rejected(tools, out / (prefix + "-generated"), changed)
 
 
 if __name__ == "__main__":

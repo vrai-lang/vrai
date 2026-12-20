@@ -1663,11 +1663,12 @@ experimental-production-endpoints runner family out:
     }
     check_endpoints publish ProductionEndpoints checkedPublish
     check_endpoints tcommit TcommitEndpoints checkedCommit
+    check_endpoints bounded_publish BoundedEndpoints checkedBounded
 
 # Reuse a completed gate's modules and binaries with a fresh installation.
-experimental-production-accept runner base out: \
-    (experimental-production-endpoints runner join(base, "family") join(out, "endpoints")) \
-    (experimental-driver-install runner join(base, "family/modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
+experimental-production-accept runner base out gate="family": \
+    (experimental-production-endpoints runner join(base, gate) join(out, "endpoints")) \
+    (experimental-driver-install runner join(base, gate, "modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
     (experimental-production-test join(out, "driver") join(out, "acceptance"))
 
 _production-scratch out:
