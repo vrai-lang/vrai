@@ -57,7 +57,13 @@ run_cmd audit ``acceptAt
 
 set_option maxHeartbeats 500000
 
-def nextHeader := (source methods header.next).get (by kernel_rfl)
+-- Expose the selected syntax to the introduction rules without making
+-- unification reduce the entire structural checker to read the header.
+def syntaxHeader := (Frame.selectInput request.1 request.2).get (by kernel_rfl)
+theorem syntaxSelection : syntaxHeader = checked.source.frame.header := by kernel_rfl
+run_cmd audit ``syntaxSelection
+
+def nextHeader := (source methods syntaxHeader.next).get (by kernel_rfl)
 def nextEntry (xs : List Ident) :=
   enterBody schema.names stateId nextHeader (declared xs)
 def carrierId := (schema.names.lookup header.carrier.text).get (by kernel_rfl)
@@ -172,8 +178,8 @@ run_cmd audit ``nextChecked
 
 open Pipeline.Surface.Tr.Fragment (headerKey)
 
-def beforeNext := methods.takeWhile (fun h => headerKey h != key header.next)
-def afterNext := (methods.dropWhile (fun h => headerKey h != key header.next)).tail
+def beforeNext := methods.takeWhile (fun h => headerKey h != key syntaxHeader.next)
+def afterNext := (methods.dropWhile (fun h => headerKey h != key syntaxHeader.next)).tail
 
 theorem order : beforeNext ++ ([nextHeader] ++ afterNext) = methods := by kernel_rfl
 

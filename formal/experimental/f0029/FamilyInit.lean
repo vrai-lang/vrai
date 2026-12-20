@@ -38,7 +38,7 @@ def asData {s k env d e t}
   generalize typeIndex t = v at *
   rw [eq]; exact h
 
-def initHeader := (source methods header.init).get (by kernel_rfl)
+def initHeader := (source methods syntaxHeader.init).get (by kernel_rfl)
 
 attribute [local irreducible] Check.stepAt Check.stepBlockAt Check.exprAt Check.exprBodyAt
 
