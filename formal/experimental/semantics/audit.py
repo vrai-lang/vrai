@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODULES = [
     "SemVerdict", "SemVerdictControls", "SemEngine", "SemEngineControls", "SemOutcome",
-    "SemOutcomeLostUpdate",
+    "SemOutcomeLostUpdate", "SemCorrupt", "SemCorruptControls",
 ]
 DEFINITIONS = [
     "SourceSem.Diagnosis", "SourceSem.Closure", "SourceSem.Checks", "SourceSem.closedSafe",
@@ -19,7 +19,9 @@ DEFINITIONS = [
     "SourceSem.checkReplay", "SourceSem.Failure.slot?", "SourceSem.namesSlot",
     "SourceSem.firstFailing", "SourceSem.pick", "SourceSem.enginePick",
     "SourceSem.engineDiagnose", "SourceSem.ordersAgree", "SourceSem.engineNames",
-    "SourceSem.EngineNames", "SourceSem.checkReported",
+    "SourceSem.EngineNames", "SourceSem.checkReported", "SourceSem.agreeAt",
+    "SourceSem.Outcome.Corrupt.mutants", "SourceSem.Outcome.Corrupt.acceptsWith",
+    "SourceSem.Outcome.Corrupt.refusals",
     "SourceSem.Safe", "SourceSem.Violation", "SourceSem.IsTrace",
     "SourceSem.Domain.FiniteClaim", "SourceSem.Outcome.FiniteViolation",
     "SourceSem.Outcome.toPhysical", "SourceSem.Outcome.ofPhysical",
@@ -35,7 +37,10 @@ def theorems(module: str) -> list[str]:
 
 
 def main() -> None:
-    lines = ["import SemOutcomeLostUpdate", "import SemEngineControls", "", "set_option pp.proofs false", ""]
+    lines = [
+        "import SemOutcomeLostUpdate", "import SemEngineControls", "import SemCorruptControls", "",
+        "set_option pp.proofs false", "",
+    ]
     lines += [f"#print {d}" for d in DEFINITIONS]
     for module in MODULES:
         for name in theorems(module):

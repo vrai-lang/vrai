@@ -33,11 +33,11 @@ ALLOWED = {
 # The generic domain modules: no fixture, control or joint module, directly or through
 # these imports.
 GENERIC_ALLOWED = {
-    "SemSystem", "SemCheck", "SemVerdict", "SemEngine", "SemDomain", "ScopeClassify", "ScopeReceipt",
-    "Surface.Check.Model",
+    "SemSystem", "SemCheck", "SemVerdict", "SemEngine", "SemDomain", "SemOutcome", "ScopeClassify",
+    "ScopeReceipt", "Surface.Check.Model",
 }
 # The instances and controls on top of them.
-DOMAIN_ALLOWED = GENERIC_ALLOWED | {"SemOutcome", "SemVerdictControls", "ScopeReceiptJoint"}
+DOMAIN_ALLOWED = GENERIC_ALLOWED | {"SemCorrupt", "SemVerdictControls", "ScopeReceiptJoint"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}
