@@ -1,0 +1,20 @@
+// Model constants and a closed assumption.
+type Proc;
+const LIMIT: Int;
+fn limit_ok() -> Bool { LIMIT >= 1 }
+struct State { count: Int }
+impl State {
+    action init() -> State { State { count: 0 } }
+    action next(self) -> State {
+        if self.count < LIMIT { State { count: self.count + 1 } } else { self }
+    }
+    fn within(self) -> Bool { self.count <= LIMIT }
+}
+model bounded {
+    type Proc = {a};
+    const LIMIT = 2;
+    init = State::init;
+    next = State::next;
+    assumptions = [limit_ok];
+    invariants = [State::within];
+}

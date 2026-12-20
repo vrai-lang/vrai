@@ -1,0 +1,20 @@
+// Defect D1: a local let in an action, with atom domains and no constants or assumptions.
+type Proc;
+struct State { count: Map<Proc, 0..=3> }
+impl State {
+    action init() -> State { State { count: { p -> 0 for p: Proc } } }
+    action bump(self, p: Proc) -> State {
+        let next = self.count[p] + 1;
+        require next <= 3;
+        State { count: self.count.update(p, next) }
+    }
+    action next(self) -> State { any p: Proc { self.bump(p) } }
+    fn bounded(self) -> Bool { all p: Proc { self.count[p] <= 3 } }
+}
+model counters {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded, State::bounded];
+    deadlock = false;
+}
