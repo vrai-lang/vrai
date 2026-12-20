@@ -121,8 +121,11 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
-def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+def readiness(directory: Path, reports: Path | None = None, repeat: bool = False,
+              *, versioned: bool = False) -> None:
     order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
+    require((directory / "checker/front/source/plan.json").is_file() == versioned,
+            "wrong installation profile")
     models = ("three_rms",) if repeat else tuple(MODELS)
     runs = set()
     receipts = set()
@@ -170,14 +173,21 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
             print(f"{model}: engine {code}, unsupported, strict 15, run {result['invocation']}, "
                   f"packet {packet}", flush=True)
             continue
-        require(observed["status"] == "eligible" and result["claim"]["input"] == packet,
-                f"{model}: claim does not identify eligible packet")
         strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
         require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
                 f"{model}: expected {verdict}, got {result.get('error') or result}")
         claim = result["claim"]
+        require(observed["status"] == "eligible" and claim["input"] == packet,
+                f"{model}: claim does not identify eligible packet")
         evidence = result["evidence"]
         identity = evidence["identity"]
+        if versioned:
+            require(claim["schema"] == "vrai.rust-search-claim/2" and
+                    claim["contract"] == identity["certification"]["strategy"] == "vrai.b0-source/1",
+                    f"{model}: missing or wrong source contract")
+        else:
+            require(claim["schema"] == "vrai.rust-search-claim/1" and "contract" not in claim,
+                    f"{model}: legacy profile changed")
         assumptions = identity["certification"]["assumptions"]
         require(isinstance(assumptions, list), f"{model}: missing declared assumptions")
         require("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr"
@@ -185,8 +195,7 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
                 in assumptions, f"{model}: missing compiled rendering assumption")
         cert = evidence["certification"]
-        require(claim["schema"] == "vrai.rust-search-claim/1" and
-                evidence["schema"] == "vrai.evidence-report/1" and
+        require(evidence["schema"] == "vrai.evidence-report/1" and
                 identity["tools"]["checker"] == seal and
                 identity["model"]["entry"] == source.name and
                 identity["model"]["binding"]["model"] == claim["model"] == model and
@@ -228,8 +237,9 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
-        readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--source-reports", "--repeat"):
+        readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat",
+                  versioned=sys.argv[2] == "--source-reports")
     elif sys.argv[2:] == ["--damage"]:
         damaged(Path(sys.argv[1]))
         substitutions(Path(sys.argv[1]))

@@ -7,6 +7,7 @@ use serde_json::json;
 fn claim(capture: &Captured, result: Answer) -> Result<Claim> {
     Ok(Claim {
         schema: "vrai.rust-search-claim/1".into(),
+        contract: None,
         input: capture.stage()?.check(capture)?,
         run: capture.frozen.run.clone(),
         model: capture.frozen.selection.model.clone(),
@@ -48,6 +49,8 @@ if mode == "indirect":
     reply.symlink_to(root / "payload")
 elif mode != "withhold":
     reply.write_bytes(data)
+if mode == "versioned":
+    print("issuing-contract vrai.b0-source/1", file=sys.stderr)
 if mode != "silent":
     print("claim-sha256", sha256(data).hexdigest(), file=sys.stderr)
 if mode == "rewrite":
@@ -66,6 +69,7 @@ sys.exit(1 if mode == "failed" else 0)
     let checker = Checker {
         root,
         python: PathBuf::from("/usr/bin/python3"),
+        versioned: mode == "versioned",
         seal: sha256(b"transport test").map_err(failure)?,
     };
     let err = checker.verify(c, &stage, input).err().expect(label);
@@ -103,6 +107,42 @@ pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Capture
     }
     let original = claim(two, replay(name, 0, 0, 5))?;
     let bytes = serde_json::to_vec(&original)?;
+    let mut issued = claim(two, replay(name, 0, 0, 5))?;
+    issued.schema = "vrai.rust-search-claim/2".into();
+    let presence = "wrong contract presence";
+    transport(two, &bytes, "versioned", "unversioned downgrade", presence)?;
+    transport(two, &serde_json::to_vec(&issued)?, "versioned", "missing contract", presence)?;
+    issued.contract = Some(Contract::Recording);
+    transport(
+        two,
+        &serde_json::to_vec(&issued)?,
+        "versioned",
+        "retagged reply",
+        "issuing contract differs from checker process",
+    )?;
+    issued.contract = Some(Contract::Source);
+    transport(two, &serde_json::to_vec(&issued)?, "reseal", "wrong installation", presence)?;
+    let mut unknown_tag = serde_json::to_value(&issued)?;
+    unknown_tag["contract"] = json!("vrai.b0-source/2");
+    transport(
+        two,
+        &serde_json::to_vec(&unknown_tag)?,
+        "versioned",
+        "unknown contract",
+        "unknown variant",
+    )?;
+    issued.schema = original.schema.clone();
+    transport(
+        two,
+        &serde_json::to_vec(&issued)?,
+        "versioned",
+        "old schema with tag",
+        "reply identity differs",
+    )?;
+    issued.schema = "vrai.rust-search-claim/2".into();
+    issued.result = replay(name, 0, 1, 5);
+    let err = two.accepted(issued, CheckerVerdict::not_run()).expect_err("source slot");
+    refused(two, "source prefix", err, "replay does not identify this request and trace");
     for (mode, reason) in [
         ("prior", "unexpected prior reply"),
         ("failed", "B1/B2 verifier Some(1)"),

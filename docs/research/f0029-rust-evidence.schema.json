@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Experimental F0029 Rust observation, version 1",
-  "description": "Input only. The checked reply is #/$defs/claim. External domain types and cross-field equality are specified in f0029-rust-evidence.md.",
+  "description": "Input only. See #/$defs/claim for the default reply and #/$defs/versionedClaim for the isolated source experiment. External domain types and cross-field equality are specified in f0029-rust-evidence.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -164,6 +164,19 @@
             "prefixItems": [{ "$ref": "#/$defs/index" }, { "type": "array" }]
           }
         }
+      }
+    },
+    "versionedClaim": {
+      "description": "Isolated installation only. The selected provider and contract are fixed before the proof. The digest covers the exact staged input.",
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "contract", "input", "run", "model", "result"],
+      "properties": {
+        "schema": { "const": "vrai.rust-search-claim/2" },
+        "contract": { "enum": ["vrai.b0-source/1", "vrai.recording/1"] },
+        "input": { "$ref": "#/$defs/digest" },
+        "run": { "$ref": "#/$defs/digest" },
+        "model": { "$ref": "#/$defs/text" },
+        "result": { "$ref": "#/$defs/claim/properties/result" }
       }
     },
     "claim": {

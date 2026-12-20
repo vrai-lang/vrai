@@ -29,6 +29,7 @@ struct Manifest {
 pub(super) struct Checker {
     root: PathBuf,
     python: PathBuf,
+    versioned: bool,
     pub seal: Digest,
 }
 
@@ -62,6 +63,9 @@ impl Checker {
             manifest.python.is_absolute() && manifest.hashes.contains_key(&manifest.python),
             "missing interpreter pin"
         );
+        // Only the sealed isolated installation contains the source plan.
+        // Neither the packet nor the reply selects the wire version.
+        let versioned = manifest.hashes.contains_key(Path::new("front/source/plan.json"));
         let mut expected = BTreeSet::from([path]);
         for (name, hash) in manifest.hashes {
             let file = root.join(&name);
@@ -78,7 +82,7 @@ impl Checker {
         let mut actual = BTreeSet::new();
         files(&root, &mut actual)?;
         ensure!(expected == actual, "verifier file set changed");
-        Ok(Some(Self { root, python: manifest.python, seal: digest }))
+        Ok(Some(Self { root, python: manifest.python, versioned, seal: digest }))
     }
 
     pub fn verify(
@@ -112,9 +116,21 @@ impl Checker {
             log.lines().last().and_then(|s| s.strip_prefix("claim-sha256 ")) == Some(hash.as_str()),
             "reply differs from checker process"
         );
-        let claim: Claim = serde_json::from_value(decode(&bytes)?)?;
+        let value = decode(&bytes)?;
+        ensure!(value.get("contract").is_some() == self.versioned, "wrong contract presence");
+        let claim: Claim = serde_json::from_value(value)?;
+        let schema = if self.versioned {
+            let issuer = log.lines().rev().nth(1).and_then(|s| s.strip_prefix("issuing-contract "));
+            ensure!(
+                claim.contract.is_some_and(|contract| Some(contract.id()) == issuer),
+                "issuing contract differs from checker process"
+            );
+            "vrai.rust-search-claim/2"
+        } else {
+            "vrai.rust-search-claim/1"
+        };
         ensure!(
-            claim.schema == "vrai.rust-search-claim/1"
+            claim.schema == schema
                 && claim.input == input
                 && claim.model == capture.frozen.selection.model
                 && claim.run == capture.frozen.run,
@@ -125,10 +141,29 @@ impl Checker {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, serde::Serialize)]
+pub(super) enum Contract {
+    #[serde(rename = "vrai.b0-source/1")]
+    Source,
+    #[serde(rename = "vrai.recording/1")]
+    Recording,
+}
+
+impl Contract {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Source => "vrai.b0-source/1",
+            Self::Recording => "vrai.recording/1",
+        }
+    }
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Claim {
     schema: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract: Option<Contract>,
     pub input: Digest,
     run: String,
     model: String,

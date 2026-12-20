@@ -1,7 +1,7 @@
 //! Assemble source evidence only after an accepted process and complete custody checks.
 use crate::certified_strict::search::{
     Captured,
-    checker::{Answer, Claim},
+    checker::{Answer, Claim, Contract},
     failure,
 };
 use crate::certified_strict::{engine_observations, text};
@@ -16,7 +16,7 @@ use spock_report::evidence::{
 };
 
 impl Captured {
-    fn identity(&self) -> Result<RunIdentity> {
+    fn identity(&self, contract: Option<Contract>) -> Result<RunIdentity> {
         let f = &self.frozen;
         let pin = |name: &str| {
             text(f.pins.get(name).context("missing installation pin")?.as_str()).map_err(failure)
@@ -33,7 +33,8 @@ impl Captured {
             },
             certification: Some(CertificationSetup {
                 toolchain: pin("build.txt")?,
-                strategy: text("F0029 Rust search closure or named replay").map_err(failure)?,
+                strategy: text(contract.map_or("F0029 Rust search closure or named replay", Contract::id))
+                    .map_err(failure)?,
                 assumptions: [
                     text("Rust process observation and input custody").map_err(failure)?,
                     text("source parsing, export, decoding and quotation").map_err(failure)?,
@@ -89,7 +90,8 @@ impl Captured {
                         && *trace_states == trace.len()
                         && key.occurrence == *occurrence
                         && matches!(&key.origin, Origin::Setting { position, .. } if position == occurrence)
-                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1)),
+                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1))
+                        && (reply.contract != Some(Contract::Source) || slot == occurrence),
                     "replay does not identify this request and trace"
                 );
                 let claim = CandidateClaim::Violation {
@@ -133,7 +135,7 @@ impl Captured {
             _ => bail!("checked conclusion contradicts the engine"),
         };
         ensure!(self.check_order(&reply.input)?, crate::certified_strict::order::UNSUPPORTED);
-        let identity = self.identity()?;
+        let identity = self.identity(reply.contract)?;
         let scope = CertifiedScope::SourceModel;
         let candidate = CertificationCandidate { identity: identity.clone(), scope, claim };
         let expected = Expected { identity: &identity, inventory, scope };

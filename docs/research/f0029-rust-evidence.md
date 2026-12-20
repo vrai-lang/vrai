@@ -15,6 +15,18 @@ public report version. This is data only. The pinned installation
 selects the consumer, proof roots and permitted dependencies. Neither
 file names executable code, imports, paths to proofs or a strategy.
 
+The isolated experiment in #605 instead requires `#/$defs/versionedClaim`
+(`vrai.rust-search-claim/2`). The sealed plan fixes the wire version.
+Its selector checks the executed program for nested continuations and
+classifies the source under the installed B0 bounds. A grammar exclusion
+selects the existing recording proof (`vrai.recording/1`). An eligible B0
+input requires the structural proof (`vrai.b0-source/1`), including ordinary
+acceptance, packet equality, and the source gate's dependency checks.
+Exhausted bounds or a failed proof withhold the receipt. Both providers
+use `Run.verified`. The parent checks the process commitment and records
+the contract in the claim and the evidence identity's certification strategy.
+This experiment has no default activation or statement approval.
+
 ### Custody and comparison by B3
 
 1. Before search, pin the CLI, exporter, verifier, proof inputs,
