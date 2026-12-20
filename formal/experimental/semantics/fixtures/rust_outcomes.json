@@ -1449,6 +1449,132 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_domains_atoms.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_chain.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_domain_const.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_domains_map_dep.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_map_pair.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_map_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_domains_map_wrong.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_domains_nested_dep.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_domains_range_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Int`, found `Bool`"
+  }
+ },
+ "var7_domains_range_bool.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Int`, found `Bool`"
+  }
+ },
+ "var7_domains_range_const.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_range_expr.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_range_local.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no n here"
+  }
+ },
+ "var7_domains_recursive.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`A` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_domains_typed_dep.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_domains_typed_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_domains_variant_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`A` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_domains_variant_field_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_feat_action.spock": {
   "exit": 150,
   "m": {
@@ -3068,6 +3194,342 @@
   "m": {
    "kind": "error",
    "message": "Self::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_quant_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_any_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_any_named.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_any_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_any_parts.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_any_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_quant_atom.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m needs atoms for A: `type A = {a, b};`"
+  }
+ },
+ "var7_quant_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_cycle.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`A` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_direct.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_quant_independent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_inner.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_inner_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_map.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Map<Bool, Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_map_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_map_finite.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_map_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_name.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_nat.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Nat` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Map<Bool, Nat>>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_nested_domain.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_nested_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_nested_pair.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_nested_quant.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_outer.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_pair.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`(Bool, Int)` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_pair_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_range.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_right.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`H` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_seq.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Seq<Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_set.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_set_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_shadow.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_struct.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`A` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_struct_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_through.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_quant_tuple_wild.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_unknown.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type Nope"
+  }
+ },
+ "var7_quant_values.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`A` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_quant_variant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_quant_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_quant_wild_set.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
   }
  },
  "var7_read_as_inst.spock": {

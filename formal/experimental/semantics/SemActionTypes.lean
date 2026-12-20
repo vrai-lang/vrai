@@ -31,7 +31,9 @@ inductive Ty where
   | map (key value : Ty)
   deriving BEq
 
-abbrev Env := List (String × Ty)
+/-- A tuple part is in scope but unavailable in subsequent domains of
+the same binder list. A masked name must also hide outer names and constants. -/
+abbrev Env := List (String × Option Ty)
 
 structure Context where
   owner : StructItem
@@ -40,6 +42,8 @@ structure Context where
   methods : List FnItem
   functions : List FnItem
   effects : List TraitItem
+  integerConsts : List String
+  finiteNames : List String
 
 def Context.selfTy (c : Context) : Ty := .named c.owner.name.text
 
@@ -72,8 +76,48 @@ def resolve (aliases : List (String × TypeExpr)) (self : Ty) : Nat → TypeExpr
 
 def Context.ty (c : Context) (t : TypeExpr) : Option Ty := resolve c.aliases c.selfTy 64 t
 
+/-- Type domains keep the distinction between a range and the unbounded
+integer types that expression comparison erases. Bounds use a constant
+scope, without any of the local binders. -/
+def integerBound (consts : List String) : Nat → Expr → Bool
+  | 0, _ => false
+  | n + 1, .mk k _ =>
+    let go := integerBound consts n
+    match k with
+    | .int _ => true
+    | .path ⟨[x], _⟩ => x.text ∈ consts
+    | .unary .neg e => go e
+    | .binary op a b => [BinaryOp.add, .sub, .mul, .div, .rem].contains op && go a && go b
+    | _ => false
+
+def finiteType (consts known : List String) : Nat → TypeExpr → Bool
+  | 0, _ => false
+  | n + 1, .mk k _ =>
+    let go := finiteType consts known n
+    match k with
+    | .range lo hi _ => integerBound consts 64 lo && integerBound consts 64 hi
+    | .tuple [a, b] => go a && go b
+    | .path ⟨[x], _⟩ args =>
+      match x.text, args with
+      | "Bool", [] => true
+      | "Set", [a] => go a
+      | "Map", [a, b] => go a && go b
+      | name, [] => !fixedWidthName name && name ∈ known
+      | _, _ => false
+    | _ => false
+
+/-- Add a name only after all of its components are finite. A pass per
+declaration suffices for any acyclic chain, without unfolding shared fields
+repeatedly or treating a recursive component as finite. -/
+def finiteClosure (consts : List String) (defs : List (String × List TypeExpr)) : List String :=
+  let pass := fun (known : List String) => defs.foldl (fun names (name, ts) =>
+    if name ∉ names && ts.all (finiteType consts names 64) then name :: names else names) known
+  (List.range defs.length).foldl (fun names _ => pass names) []
+
 def lookup (c : Context) (env : Env) (x : String) : Option Ty :=
-  (env.lookup x).orElse fun _ => c.consts.lookup x >>= c.ty
+  match env.lookup x with
+  | some t => t
+  | none => c.consts.lookup x >>= c.ty
 
 abbrev Infer := Env → Expr → Option Ty
 
@@ -100,14 +144,14 @@ def fits (infer : Expr → Option Ty) (ty : Ty) (e : Expr) : Bool :=
   | .set _, .mk (.set []) _ | .seq _, .mk (.seq []) _ => true
   | _, _ => infer e == some ty
 
-def bind (env : Env) (p : Pattern) (t : Ty) : Option Env :=
-  match p, t with
-  | .mk (.path ⟨[x], _⟩) _, _ => some ((x.text, t) :: env)
-  | .mk .wild _, _ => some env
-  | .mk (.tuple [.mk (.path ⟨[x], _⟩) _, .mk (.path ⟨[y], _⟩) _]) _, .pair a b =>
-    -- Bind left to right as in SemEval.bindPair. Lookup takes the newest name.
-    some ((y.text, b) :: (x.text, a) :: env)
-  | _, _ => none
+/-- Bind left to right as in SemEval.bindPair. Lookup takes the newest name. -/
+def bind : Env → Pattern → Ty → Option Env
+  | env, .mk (.path ⟨[x], _⟩) _, t => some ((x.text, some t) :: env)
+  | env, .mk .wild _, _ => some env
+  | env, .mk (.tuple [x, y]) _, .pair a b => do
+    bind (← bind env x a) y b
+  | _, _, _ => none
+termination_by structural _ _ t => t
 
 def statement (c : Context) (pos : Position) (go : Position → Infer) (env : Env) : Stmt → Option Env
   | .let_ p annotation e _ => do
@@ -125,14 +169,40 @@ def statement (c : Context) (pos : Position) (go : Position → Infer) (env : En
     return env
   | .requireLet .. => none
 
-def binder (c : Context) (go : Infer) (env : Env) : Binder → Option Env
+/-- A binder list exposes tuple parts to the body, including any nested
+binder list, but only whole names to subsequent domains (lower.rs, binders_over). -/
+structure BinderScope where
+  body : Env
+  domains : Env
+
+def binder (c : Context) (go : Infer) (scope : BinderScope) : Binder → Option BinderScope
   | .mk p dom _ => do
     let t ← match dom with
-      | .type a => c.ty a
+      | .type a => do
+        guard (finiteType c.integerConsts c.finiteNames 64 a)
+        c.ty a
       | .in_ e => do
-        let .set a ← go env e | none
+        let .set a ← go scope.domains e | none
         pure a
-    bind env p t
+    let entries ← bind [] p t
+    let visible ← match p with
+      | .mk (.path ⟨[_], _⟩) _ => some entries
+      | .mk (.tuple _) _ => some (entries.map fun (x, _) => (x, none))
+      | _ => none
+    return ⟨entries ++ scope.body, visible ++ scope.domains⟩
+
+/-- Map comprehension keys are the binder itself or the tuple of bound
+names in order. The environment stores them in reverse order. -/
+def mapKey (outer : Env) (scope : BinderScope) (bs : List Binder) (key : Expr) : Bool :=
+  match bs, key with
+  | [.mk (.mk (.path ⟨[p], _⟩) _) _ _], .mk (.path ⟨[x], _⟩) _ => x.text == p.text
+  | _, .mk (.tuple es) _ =>
+    let names := (scope.body.take (scope.body.length - outer.length)).reverse.map Prod.fst
+    let keyNames := es.mapM fun
+      | .mk (.path ⟨[x], _⟩) _ => some x.text
+      | _ => none
+    keyNames == some names
+  | _, _ => false
 
 def binary (op : BinaryOp) (a b : Ty) : Option Ty :=
   match op, a, b with
@@ -208,7 +278,7 @@ def infer (c : Context) : Nat → Position → Infer
     -- receiver, arguments, or a nested value-producing block or conditional.
     let branch := infer c n (if pos == .step then .step else .value)
     let block := fun xs b => branch xs (.mk (.block b) span)
-    let extend := fun bs => List.foldlM (binder c go) env bs
+    let extend := fun bs => List.foldlM (binder c go) (BinderScope.mk env env) bs
     match k with
     | .bool _ => return .boolean
     | .int _ => return .integer
@@ -230,7 +300,8 @@ def infer (c : Context) : Nat → Position → Infer
       | _ => none
     | .mapOf key value bs =>
       let scope ← extend bs
-      return .map (← go scope key) (← go scope value)
+      guard (mapKey env scope bs key)
+      return .map (← go scope.body key) (← go scope.body value)
     | .seq es => return .seq (← same ev es)
     | .set es => return .set (← same ev es)
     | .unary op e =>
@@ -250,12 +321,12 @@ def infer (c : Context) : Nat → Position → Infer
       guard (pos == .step)
       let scope ← extend bs
       match body with
-      | .arms es => same (branch scope) es
-      | .block b => block scope b
+      | .arms es => same (branch scope.body) es
+      | .block b => block scope.body b
     | .quant q bs b =>
       guard (pos != .step)
       guard (q == .all || q == .exists_)
-      guard ((← go (← extend bs) (.mk (.block b) span)) == .boolean)
+      guard ((← go (← extend bs).body (.mk (.block b) span)) == .boolean)
       return .boolean
     | .method r op args => method c ev pos (← ev r) op.text args
     | .call (.mk (.path ⟨[i, op], _⟩) _) args => operation c ev pos i.text op.text false args
@@ -272,7 +343,7 @@ def infer (c : Context) : Nat → Position → Infer
     | _ => none
 
 def parameters (c : Context) (f : FnItem) : Option Env :=
-  f.params.mapM fun | .mk x t _ => do return (x.text, ← c.ty t)
+  f.params.mapM fun | .mk x t _ => do return (x.text, some (← c.ty t))
 
 def accepts (c : Context) (f : FnItem) : Bool :=
   match parameters c f, c.ty f.ret with

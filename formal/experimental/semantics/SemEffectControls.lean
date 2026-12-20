@@ -970,7 +970,7 @@ theorem pair_shadows_left (env : ActionTypes.Env) (x : String) (a b : ActionType
     (s l r : Surface.Span) :
     let name := fun p => Surface.Pattern.mk (.path ⟨[⟨x, p⟩], p⟩) p
     (ActionTypes.bind env (.mk (.tuple [name l, name r]) s) (.pair a b) >>=
-      fun bound => bound.lookup x) = some b := by
+      fun bound => bound.lookup x) = some (some b) := by
   simp [ActionTypes.bind, List.lookup]
 
 /-- The last tuple binding wins in either order. Action calls belong in
@@ -1040,6 +1040,66 @@ theorem guard_position_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- A binder needs a name or a tuple pattern. A plain let remains
+free to discard its value. -/
+theorem wildcard_not_binder (c : ActionTypes.Context) (go : ActionTypes.Infer)
+    (scope : ActionTypes.BinderScope) (d : Surface.Domain) (s t : Surface.Span) :
+    ActionTypes.binder c go scope (.mk (.mk .wild s) d t) = none := by
+  unfold ActionTypes.binder
+  cases d <;> simp [ActionTypes.bind, Option.bind_eq_bind]
+  intro a _
+  cases a <;> rfl
+
+theorem admitted_type_domain {c : ActionTypes.Context} {go : ActionTypes.Infer}
+    {before after : ActionTypes.BinderScope} {p : Surface.Pattern}
+    {a : Surface.TypeExpr} {s : Surface.Span}
+    (ok : ActionTypes.binder c go before (.mk p (.type a) s) = some after) :
+    ActionTypes.finiteType c.integerConsts c.finiteNames 64 a = true := by
+  cases h : ActionTypes.finiteType c.integerConsts c.finiteNames 64 a with
+  | true => rfl
+  | false => simp [ActionTypes.binder, h, guard] at ok; contradiction
+
+/-- Every part of a destructured binder is unavailable to later domains.
+A repeated name also hides outer locals and model constants. -/
+theorem domain_part_hidden (c : ActionTypes.Context) (x : String) (env entries : ActionTypes.Env)
+    (part : x ∈ entries.map Prod.fst) :
+    ActionTypes.lookup c (entries.map (fun (y, _) => (y, none)) ++ env) x = none := by
+  induction entries with
+  | nil => contradiction
+  | cons entry rest ih =>
+    rcases entry with ⟨y, ty⟩
+    by_cases h : x = y
+    · subst y
+      simp [ActionTypes.lookup]
+    · have tail : x ∈ rest.map Prod.fst := by simpa [h] using part
+      simpa [ActionTypes.lookup, List.lookup, show (x == y) = false by simpa using h] using ih tail
+
+/-- Bindings in quantifiers, action choices and map comprehensions.
+The refusal belongs to the helper even when no transition calls it. -/
+theorem binder_admission :
+    [var7QuantAlias, var7QuantAnyInt, var7QuantAnyParts, var7QuantAnyWild, var7QuantAtom,
+     var7QuantCycle, var7QuantDirect, var7QuantFixed, var7QuantInnerBad, var7QuantInt,
+     var7QuantMap, var7QuantMapBad, var7QuantNat, var7QuantNested,
+     var7QuantNestedDomain, var7QuantOuter, var7QuantPair, var7QuantRight,
+     var7QuantSelf, var7QuantSeq, var7QuantSet, var7QuantStruct, var7QuantThrough,
+     var7QuantUnknown, var7QuantVariant, var7QuantWild, var7QuantWildSet,
+     var7DomainsDomainConst, var7DomainsMapWild, var7DomainsMapWrong,
+     var7DomainsNestedDep, var7DomainsRangeBad, var7DomainsRangeBool,
+     var7DomainsRangeLocal, var7DomainsRecursive, var7DomainsTypedDep,
+     var7DomainsVariantField].all
+      (fun g => frameGap (load g "m") =
+        some "handle discipline: unsupported action types in H::helper") = true ∧
+    [var7QuantAliasOk, var7QuantAnyNamed, var7QuantAnyOk, var7QuantBool,
+     var7QuantIndependent, var7QuantInner, var7QuantMapFinite, var7QuantMapOk,
+     var7QuantName, var7QuantNestedOk, var7QuantNestedPair, var7QuantNestedQuant,
+     var7QuantOrdinary, var7QuantPairOk, var7QuantRange, var7QuantSetOk,
+     var7QuantShadow, var7QuantStructOk, var7QuantTupleWild, var7QuantValues,
+     var7QuantVariantOk, var7DomainsAtoms, var7DomainsChain, var7DomainsMapDep,
+     var7DomainsMapPair, var7DomainsRangeConst, var7DomainsRangeExpr,
+     var7DomainsTypedIndependent, var7DomainsVariantFieldOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -1101,6 +1161,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.require_in_step
 #print axioms SourceSem.EffectControls.quantifier_not_step
 #print axioms SourceSem.EffectControls.guard_position_admission
+#print axioms SourceSem.EffectControls.wildcard_not_binder
+#print axioms SourceSem.EffectControls.admitted_type_domain
+#print axioms SourceSem.EffectControls.domain_part_hidden
+#print axioms SourceSem.EffectControls.binder_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

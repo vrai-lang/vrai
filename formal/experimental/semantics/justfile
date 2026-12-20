@@ -114,6 +114,7 @@ experimental-semantics-domain runner out:
         action_arguments action_results admitted_actions action_type_admission \
         value_call_is_function pair_shadows_left call_position_admission \
         choice_binds_name require_in_step quantifier_not_step guard_position_admission \
+        wildcard_not_binder admitted_type_domain domain_part_hidden binder_admission \
         admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"

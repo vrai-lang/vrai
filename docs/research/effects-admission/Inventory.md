@@ -549,8 +549,56 @@ the quantified value in a guard or local binding.
 
 At `b546fd832` all 14 new Rust rejections loaded in Lean. They now refuse,
 and all 16 positive controls still load. The original 466 comparisons and
-all 691 earlier admission decisions are unchanged. The gate now covers
+all 691 earlier admission decisions are unchanged. At `6ceb95801` the gate covered
 **721 selections in 641 files**, including 525 effect selections.
+
+### Finite binder domains and tuple dependencies (rows 143 and 144)
+
+The effect fragment checks [binder patterns and dependencies](../../../spock/crates/spock_types/src/lower.rs#L6073-L6114)
+on quantifiers, action choices and map comprehensions. A binder may be a single
+name or a matching tuple. A standalone wildcard remains valid in an ordinary
+`let`. In a tuple it discards just that component.
+
+[Type domains](../../../spock/crates/spock_types/src/lower.rs#L5990-L6035) require
+a finite type before expression inference erases ranges to integers.
+Following [the IR finiteness test](../../../spock/crates/spock_ir/src/lib.rs#L1516-L1553),
+the frame starts with Boolean and range types, bound atoms and empty products.
+It adds monomorphic aliases, records and variants once all their components
+are finite. This excludes cycles and infinite components inside pairs, sets
+and maps. Explicit set values can still enumerate integers. Integer bounds
+may use literals, integer constants and arithmetic in the supported fragment.
+Type and bound traversal refuse at depth 64.
+
+The body sees all bound names. In later domains of the same list, a tuple
+part hides even an outer local or a model constant of the same name. A new
+binding can shadow that part. A fresh quantifier in the body can reference
+it. [Map keys](../../../spock/crates/spock_types/src/lower.rs#L6116-L6166)
+must match the bound name or the tuple of bound names in order.
+
+`wildcard_not_binder`, `admitted_type_domain` and `domain_part_hidden` prove
+the pattern restriction, the finite-domain prerequisite and the effect of
+hiding a part during lookup. These are admission checks. The evaluator
+still expects a single name when it executes a binder. In a separate probe
+using `type A = 1..=N;` with a model-bound integer constant, Rust accepted
+and Lean stopped at `construct range bounds` before and after this change.
+
+| Case | Controls for `binder_admission` |
+|---|---|
+| Patterns | [wild](../../../formal/experimental/semantics/fixtures/var7_quant_wild.spock), [wild set](../../../formal/experimental/semantics/fixtures/var7_quant_wild_set.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_quant_ordinary.spock), [tuple wild](../../../formal/experimental/semantics/fixtures/var7_quant_tuple_wild.spock), [nested pair](../../../formal/experimental/semantics/fixtures/var7_quant_nested_pair.spock) |
+| Scalars and explicit sets | [int](../../../formal/experimental/semantics/fixtures/var7_quant_int.spock), [nat](../../../formal/experimental/semantics/fixtures/var7_quant_nat.spock), [bool](../../../formal/experimental/semantics/fixtures/var7_quant_bool.spock), [values](../../../formal/experimental/semantics/fixtures/var7_quant_values.spock), [seq](../../../formal/experimental/semantics/fixtures/var7_quant_seq.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_quant_fixed.spock), [self](../../../formal/experimental/semantics/fixtures/var7_quant_self.spock), [unknown](../../../formal/experimental/semantics/fixtures/var7_quant_unknown.spock), [range](../../../formal/experimental/semantics/fixtures/var7_quant_range.spock) |
+| Compound types | [set](../../../formal/experimental/semantics/fixtures/var7_quant_set.spock), [set ok](../../../formal/experimental/semantics/fixtures/var7_quant_set_ok.spock), [map](../../../formal/experimental/semantics/fixtures/var7_quant_map.spock), [map ok](../../../formal/experimental/semantics/fixtures/var7_quant_map_ok.spock), [pair](../../../formal/experimental/semantics/fixtures/var7_quant_pair.spock), [pair ok](../../../formal/experimental/semantics/fixtures/var7_quant_pair_ok.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_quant_nested.spock), [nested ok](../../../formal/experimental/semantics/fixtures/var7_quant_nested_ok.spock) |
+| Named types | [alias](../../../formal/experimental/semantics/fixtures/var7_quant_alias.spock), [alias ok](../../../formal/experimental/semantics/fixtures/var7_quant_alias_ok.spock), [struct](../../../formal/experimental/semantics/fixtures/var7_quant_struct.spock), [struct ok](../../../formal/experimental/semantics/fixtures/var7_quant_struct_ok.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_quant_variant.spock), [variant ok](../../../formal/experimental/semantics/fixtures/var7_quant_variant_ok.spock), [cycle](../../../formal/experimental/semantics/fixtures/var7_quant_cycle.spock), [atom](../../../formal/experimental/semantics/fixtures/var7_quant_atom.spock), [atoms](../../../formal/experimental/semantics/fixtures/var7_domains_atoms.spock), [chain](../../../formal/experimental/semantics/fixtures/var7_domains_chain.spock), [recursive](../../../formal/experimental/semantics/fixtures/var7_domains_recursive.spock), [variant field](../../../formal/experimental/semantics/fixtures/var7_domains_variant_field.spock), [variant field ok](../../../formal/experimental/semantics/fixtures/var7_domains_variant_field_ok.spock) |
+| Bound expressions | [range bad](../../../formal/experimental/semantics/fixtures/var7_domains_range_bad.spock), [range bool](../../../formal/experimental/semantics/fixtures/var7_domains_range_bool.spock), [range const](../../../formal/experimental/semantics/fixtures/var7_domains_range_const.spock), [range expr](../../../formal/experimental/semantics/fixtures/var7_domains_range_expr.spock), [range local](../../../formal/experimental/semantics/fixtures/var7_domains_range_local.spock) |
+| Parts and whole names | [direct](../../../formal/experimental/semantics/fixtures/var7_quant_direct.spock), [right](../../../formal/experimental/semantics/fixtures/var7_quant_right.spock), [through](../../../formal/experimental/semantics/fixtures/var7_quant_through.spock), [independent](../../../formal/experimental/semantics/fixtures/var7_quant_independent.spock), [name](../../../formal/experimental/semantics/fixtures/var7_quant_name.spock), [nested domain](../../../formal/experimental/semantics/fixtures/var7_quant_nested_domain.spock), [nested quant](../../../formal/experimental/semantics/fixtures/var7_quant_nested_quant.spock), [typed dep](../../../formal/experimental/semantics/fixtures/var7_domains_typed_dep.spock), [typed independent](../../../formal/experimental/semantics/fixtures/var7_domains_typed_independent.spock), [nested dep](../../../formal/experimental/semantics/fixtures/var7_domains_nested_dep.spock) |
+| Shadowing | [inner](../../../formal/experimental/semantics/fixtures/var7_quant_inner.spock), [inner bad](../../../formal/experimental/semantics/fixtures/var7_quant_inner_bad.spock), [outer](../../../formal/experimental/semantics/fixtures/var7_quant_outer.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_quant_shadow.spock), [domain const](../../../formal/experimental/semantics/fixtures/var7_domains_domain_const.spock) |
+| Action choices | [any int](../../../formal/experimental/semantics/fixtures/var7_quant_any_int.spock), [any named](../../../formal/experimental/semantics/fixtures/var7_quant_any_named.spock), [any ok](../../../formal/experimental/semantics/fixtures/var7_quant_any_ok.spock), [any parts](../../../formal/experimental/semantics/fixtures/var7_quant_any_parts.spock), [any wild](../../../formal/experimental/semantics/fixtures/var7_quant_any_wild.spock) |
+| Map comprehensions | [map bad](../../../formal/experimental/semantics/fixtures/var7_quant_map_bad.spock), [map finite](../../../formal/experimental/semantics/fixtures/var7_quant_map_finite.spock), [map wild](../../../formal/experimental/semantics/fixtures/var7_domains_map_wild.spock), [map wrong](../../../formal/experimental/semantics/fixtures/var7_domains_map_wrong.spock), [map dep](../../../formal/experimental/semantics/fixtures/var7_domains_map_dep.spock), [map pair](../../../formal/experimental/semantics/fixtures/var7_domains_map_pair.spock) |
+
+At `6ceb95801`, 35 of the 37 new Rust rejections loaded. The other two
+already refused. All 37 now refuse and all 29 valid selections load,
+including the previously refused nested pair and tuple wildcard.
+The 721 earlier decisions and 466 original comparisons are unchanged.
+The gate covers **787 selections in 707 files**, including 591 effect selections.
 
 ### Exposure of the four pilot selections
 
