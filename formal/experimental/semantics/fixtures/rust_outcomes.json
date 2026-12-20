@@ -122,6 +122,23 @@
    "kind": "ok"
   }
  },
+ "bounded_pairs.spock": {
+  "exit": 1,
+  "name_key": {
+   "kind": "invariant",
+   "name": "State.p: Map<(0..=1, 0..=1), Int>",
+   "trace": 2
+  },
+  "pattern_key": {
+   "kind": "invariant",
+   "name": "State.p: Map<(0..=1, 0..=1), Int>",
+   "trace": 2
+  },
+  "within": {
+   "distinct": 15,
+   "kind": "ok"
+  }
+ },
  "builtins.spock": {
   "concat": {
    "cause": "undefined",

@@ -155,6 +155,10 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
         | none, some t@(.mk (.range _ _ _) _) => typeBound fr n t
         | _, _ => .gap (.construct "field type" s)
     | _, _ => .gap (.construct "field type" s)
+  | n + 1, .mk (.tuple [a, b]) _ => do
+    let ba ← typeBound fr n a
+    let bb ← typeBound fr n b
+    pure (ba || bb)
   | n + 1, .mk (.anyTrait ⟨[i], _⟩ []) s =>
     match Ident.lookup i.text fr.bound with
     | some b => do

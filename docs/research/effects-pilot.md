@@ -349,8 +349,15 @@ Each `within` model is safe over the 3 states Rust reports, and key 2 fails the 
 Rust's trace in both. Rust names the field that holds the instance (`State.t: Marks`); the
 source semantics names slot 0, the generated check, which is how it names every type check.
 
-Still a gap: a table keyed by pairs. `typeBound` does not read tuple types, and a table
-comprehension over a pair binder (`{ (a, b) -> 0 for (a, b): (Node, Node) }`) is a gap at
-evaluation, so no such model reaches a verdict. So are the other type shapes `typeBound`
+`bounded_pair_keys` checks a table keyed by pairs (`bounded_pairs.spock`). Three pieces made
+it readable: `typeBound` reads a pair type's two parts; a binder domain may be a pair of
+scalar types, whose elements are the pairs in lexicographic order (Rust's order on tuples, and
+its slot order); and a table may be built over a pair pattern, `{ (a, b) -> e for (a, b): T }`,
+whose key expression names the pattern's two names in order. `within` is safe over the 15
+states Rust reports, and a key outside `(Node, Node)` fails the check on Rust's trace, over a
+name bound to pairs and over a pair pattern.
+
+Still gaps: a pair pattern in a quantifier binder (`any (a, b): ...`), tuples other than
+pairs, pairs of non-scalar types as binder domains, and the other type shapes `typeBound`
 does not read.
 

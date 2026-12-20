@@ -1,0 +1,44 @@
+// A table keyed by pairs of bounded values. Rust gives `p` a slot per key, (0, 0) to (1, 1)
+// in lexicographic order. The initial table is built over a pair pattern, `(a, b)`; a key
+// outside the key type fails the field's check, whether the table is built over a pair
+// pattern or a name bound to pairs.
+
+type Node = 0..2;
+type Wide = 0..=2;
+
+struct State {
+    round: Int,
+    p: Map<(Node, Node), Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, p: { (a, b) -> 0 for (a, b): (Node, Node) } }
+    }
+
+    action bump(self) -> State {
+        require self.round < 2;
+        any q: (Node, Node) {
+            Self { ..self, round: self.round + 1, p: self.p.update(q, self.p[q] + 1) }
+        }
+    }
+
+    action wide_name(self) -> State {
+        require self.round < 1;
+        Self { ..self, round: self.round + 1, p: { q -> 0 for q: (Wide, Node) } }
+    }
+
+    action wide_pattern(self) -> State {
+        require self.round < 1;
+        Self { ..self, round: self.round + 1, p: { (a, b) -> a + b for (a, b): (Node, Wide) } }
+    }
+}
+
+// Every key within its type: ok, 15 states.
+model within { init = State::init; next = State::bump; deadlock = false; }
+
+// Keys (2, 0) and (2, 1), over a name bound to pairs.
+model name_key { init = State::init; next = State::wide_name; deadlock = false; }
+
+// Keys (0, 2) and (1, 2), over a pair pattern.
+model pattern_key { init = State::init; next = State::wide_pattern; deadlock = false; }

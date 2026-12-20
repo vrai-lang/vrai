@@ -161,9 +161,9 @@ def rangeDomain : TypeExpr → Res (List Val)
     pure (ascending a b true)
   | .mk _ s => .gap (.construct "alias target" s)
 
-/-- The canonical elements of a type used as a binder domain. A literal range alias
+/-- The canonical elements of a scalar type used as a binder domain. A literal range alias
 denotes its range. -/
-def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
+def scalarDomain (ctx : Ctx) : TypeExpr → Res (List Val)
   | t@(.mk (.path ⟨[x], _⟩ []) _) =>
     match Ident.lookup x.text ctx.frame.domains, Ident.lookup x.text ctx.frame.variants,
         Ident.lookup x.text ctx.frame.aliases with
@@ -178,6 +178,15 @@ def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
       else .gap (.construct "binder type" (match t with | .mk _ s => s))
   | t@(.mk (.range _ _ _) _) => rangeDomain t
   | .mk _ s => .gap (.construct "binder type" s)
+
+/-- The canonical elements of a type used as a binder domain: a scalar type's, or the pairs
+of two scalar types' in lexicographic order, which is the Rust engine's order on tuples. -/
+def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
+  | .mk (.tuple [a, b]) _ => do
+    let xs ← scalarDomain ctx a
+    let ys ← scalarDomain ctx b
+    pure (xs.flatMap fun x => ys.map (pairVal x))
+  | t => scalarDomain ctx t
 
 /-- The type a declared type denotes. Unknown types, and ranges whose bounds do not
 evaluate, are `none`. -/
@@ -415,6 +424,17 @@ def argValue : Arg → Expr
 def binderParts : Binder → Option String × Domain
   | .mk p d _ => (patternName p, d)
 
+/-- A table binder that names both parts of a pair, `(a, b)`, with two distinct names. -/
+def pairBinder : Binder → Option (String × String × Domain)
+  | .mk (.mk (.tuple [.mk (.path ⟨[a], _⟩) _, .mk (.path ⟨[b], _⟩) _]) _) d _ =>
+    if a.text = b.text then none else some (a.text, b.text, d)
+  | _ => none
+
+/-- The parts of a pair-typed value's type. -/
+def VTy.parts : Option VTy → Option VTy × Option VTy
+  | some (.pair a b) => (some a, some b)
+  | _ => (none, none)
+
 /-- Nested binder environments, first binder outermost, each domain in canonical order. -/
 def bindersWith (dom : Env → Domain → Res (List Val)) (domTy : Env → Domain → Option VTy) (env : Env) :
     List Binder → Res (List Env)
@@ -553,7 +573,14 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option VTy) → Expr → Option V
         let kt ← domainTyWith ctx (tyOf ctx n te) d
         let vt ← tyOf ctx n ((y, some kt) :: te) v
         pure (.map kt vt)
-      | _ => none
+      | _ =>
+        match pairBinder b with
+        | some (x, y, d) => do
+          let kt ← domainTyWith ctx (tyOf ctx n te) d
+          let (ta, tb) := VTy.parts (some kt)
+          let vt ← tyOf ctx n ((y, tb) :: (x, ta) :: te) v
+          pure (.map kt vt)
+        | none => none
     | .set xs => match xs.map (tyOf ctx n te) with
       | some t :: ts => if ts.all (· == some t) then some (.set t) else none
       | _ => none
@@ -627,6 +654,10 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
       match binderParts b with
       | (some y, _) => if x.text = y then none else no "table key"
       | _ => no "table binder"
+    | .mapOf (.mk (.tuple [.mk (.path ⟨[x], _⟩) _, .mk (.path ⟨[y], _⟩) _]) _) _ [b] =>
+      match pairBinder b with
+      | some (a, c, _) => if x.text = a ∧ y.text = c then none else no "table key"
+      | none => no "table binder"
     | _ => no "expression"
 
 /-- The constructors `eval` has an arm for, written out by hand to match its arms;
@@ -646,6 +677,7 @@ def handled : Expr → Bool
     | .if_ _ _ (some _) | .field _ _ | .index _ _ | .struct _ _ _ _ | .method _ _ _ => true
     | .call (.mk (.path _) _) _ | .quant _ _ _ => true
     | .mapOf (.mk (.path ⟨[_], _⟩) _) _ [_] => true
+    | .mapOf (.mk (.tuple [.mk (.path ⟨[_], _⟩) _, .mk (.path ⟨[_], _⟩) _]) _) _ [_] => true
     | _ => false
 
 /-- `support` admits only constructors on the `handled` list, by cases over every expression
@@ -811,7 +843,18 @@ def eval : Nat → Ctx → Env → Expr → Res Val
         let ks ← domain n ctx env d
         let vs ← mapM' (fun k => ev (env.bind y k (domTy env d)) v) ks
         pure (.map (.ofList ks) (.ofList vs))
-      | _ => .gap (.construct "table binder" s)
+      | _ =>
+        match pairBinder b with
+        | some (x, y, d) => do
+          let ks ← domain n ctx env d
+          let (ta, tb) := VTy.parts (domTy env d)
+          let vs ← mapM' (fun k => match k with
+              | .record "" _ ps => match ps.toList with
+                | [p, q] => ev ((env.bind x p ta).bind y q tb) v
+                | _ => .gap (.construct "table binder" s)
+              | _ => .gap (.construct "table binder" s)) ks
+          pure (.map (.ofList ks) (.ofList vs))
+        | none => .gap (.construct "table binder" s)
     | _ => .gap (.construct "expression" s)
 
 def evalBlock : Nat → Ctx → Env → Block → Res Val

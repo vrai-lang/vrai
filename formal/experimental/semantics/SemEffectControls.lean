@@ -301,6 +301,29 @@ theorem bounded_nested_keys :
   ⟨checkSafe_sound (S := closureOf boundedNested "within" 32) (by decide +kernel), by decide +kernel,
     checkSafe_sound (S := closureOf boundedHandler "within" 32) (by decide +kernel), by decide +kernel⟩
 
+def pairMap (es : List ((Int × Int) × Int)) : Val :=
+  .map (.ofList (es.map fun ((a, b), _) => pairVal (.int a) (.int b))) (.ofList (es.map fun (_, v) => .int v))
+
+def bp (round : Int) (es : List ((Int × Int) × Int)) : Val :=
+  .record "State" ["round", "p"] (.ofList [.int round, pairMap es])
+
+def bp0 : Val := bp 0 [((0, 0), 0), ((0, 1), 0), ((1, 0), 0), ((1, 1), 0)]
+
+/-- **Tables keyed by pairs.** `bounded_pairs` keys a table by `(Node, Node)`, built over a pair
+pattern `(a, b)`. `within` is safe over the 15 states Rust reports; a step that builds the
+table over `(Wide, Node)` with a name bound to pairs (`name_key`), or over `(Node, Wide)` with
+a pair pattern (`pattern_key`), fails the check on Rust's trace. Pairs are in lexicographic
+order, as Rust lays them out. -/
+theorem bounded_pair_keys :
+    Safe boundedPairs "within" ∧ (closureOf boundedPairs "within" 64).length = 15 ∧
+    checkReported boundedPairs "name_key"
+      [bp0, bp 1 [((0, 0), 0), ((0, 1), 0), ((1, 0), 0), ((1, 1), 0), ((2, 0), 0), ((2, 1), 0)]]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedPairs "pattern_key"
+      [bp0, bp 1 [((0, 0), 0), ((0, 1), 1), ((0, 2), 2), ((1, 0), 1), ((1, 1), 2), ((1, 2), 3)]]
+      (.predicateFalse 0) = true :=
+  ⟨checkSafe_sound (S := closureOf boundedPairs "within" 64) (by decide +kernel), by decide +kernel⟩
+
 theorem keyed_log_mem_closed : checkSafe keyedLog "mem" (closureOf keyedLog "mem" 400) = true := by
   decide +kernel
 
@@ -404,5 +427,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.bounded_nested_keys
+#print axioms SourceSem.EffectControls.bounded_pair_keys
 #print axioms SourceSem.EffectControls.keyed_log_safe
 #print axioms SourceSem.EffectControls.keyed_isolation
