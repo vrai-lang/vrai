@@ -1,0 +1,101 @@
+"""Installed publish acceptance and independent replay of the exact CLI packet."""
+
+from copy import deepcopy
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+from blind_evidence import export, request, wire
+from blind_review import recheck, verify
+from cohort_induction import installed_tools
+from driver import LEAN, VERSION, digest, encode, require
+from driver_cases import check, expect
+from production import COMMON, LEAVES, templates
+from record_family_cases import PUBLISH
+
+
+def certify(installation: Path, source: Path, code: int = 0) -> dict:
+    return check(installation / "spock", source, "workers", code, "--family", "Worker")
+
+
+def replay(installation: Path, row: dict, out: Path) -> dict:
+    tools = installation / "proof-only"
+    report = row["evidence"]
+    body = PUBLISH.read_bytes()
+    case = dict(entry=PUBLISH.name, model="workers", carrier="Worker",
+                files={PUBLISH.name: digest(body)})
+    identity = report["identity"]
+    expect(identity["tools"], installed_tools(installation))
+    surface = export(installation, {PUBLISH.name: body}, case, identity["graph"])
+    q = request(row, surface, case)
+    artifact = row["artifact"]
+    expect(artifact["subject"], dict(entry=PUBLISH.name, selection="workers", carrier="Worker",
+                                     anchor=2, stem="w", generated=0, deadlock=True,
+                                     invariants=[["State", "recorded"]], assumptions=[], inductive=[]))
+    expect(artifact["production"], dict(
+        schema="vrai.production-elab-safe/1", model="workers", carrier="Worker",
+        anchor=2, claim="every_positive_n", source=digest(body), graph=identity["graph"],
+        export=digest(encode(surface)), request=digest(encode(q)), toolchain=VERSION,
+        lean=digest(LEAN.read_bytes()), templates=templates(tools)))
+    packet = dict(request=q, artifact=artifact)
+    expect(digest(wire(packet)), report["receipt"])
+    recheck(tools, wire(packet), report, out)
+    return packet
+
+
+def corruptions(tools: Path, packet: dict, out: Path) -> None:
+    def reject(name: str, changed: dict, reason: str = "wrong production binding") -> None:
+        result = verify(tools, wire(changed), out / name)
+        require(result.returncode != 0 and not result.stdout and
+                ("ValueError: " + reason).encode() in result.stderr,
+                f"{name} did not refuse at the expected boundary: {result.stderr[-500:]!r}")
+        print("rejected", name)
+
+    changed = deepcopy(packet)
+    changed["request"]["surface"]["files"][0]["ast"]["items"].pop()
+    reject("export", changed, "wrong production export")
+    changed = deepcopy(packet)
+    changed["request"]["identity"]["graph"] = "0" * 64
+    reject("source", changed)
+    changed = deepcopy(packet)
+    changed["request"]["identity"]["model"]["binding"]["model"] = "elsewhere"
+    reject("selection", changed, "selection")
+    changed = deepcopy(packet)
+    changed["request"]["requests"][0]["key"]["name"] = "State::replacement"
+    reject("invariant", changed)
+    changed = deepcopy(packet)
+    changed["request"]["mandatory"].remove("deadlock")
+    reject("deadlock", changed)
+    changed = deepcopy(packet)
+    changed["request"]["identity"]["invocation"] += "x"
+    reject("invocation", changed)
+    changed = deepcopy(packet)
+    changed["artifact"]["production"]["templates"]["FamilyElabSafe"] = "0" * 64
+    reject("template", changed)
+    changed = deepcopy(packet)
+    changed["artifact"]["production"]["anchor"] = 3
+    reject("anchor", changed)
+    changed = deepcopy(packet)
+    del changed["artifact"]["production"]
+    reject("downgrade", changed)
+
+
+def cases(installation: Path, out: Path) -> None:
+    tools = installation / "proof-only"
+    out.mkdir(mode=0o700)
+    row = certify(installation, PUBLISH)
+    packet = replay(installation, row, out)
+    print("rechecked", row["evidence"]["receipt"], len(COMMON + LEAVES), "templates")
+    corruptions(tools, packet, out)
+    # Even a byte-only change at the same path with the same AST is a different source.
+    with TemporaryDirectory(dir="/private/tmp") as folder:
+        other = Path(folder) / PUBLISH.name
+        other.write_bytes(PUBLISH.read_bytes() + b"\n")
+        fallback = certify(installation, other)
+        require("production" not in fallback["artifact"], "silently upgraded different source")
+        expect(fallback["evidence"]["method"], "parametric_induction")
+        expect(fallback["artifact"]["subject"], row["artifact"]["subject"])
+
+
+if __name__ == "__main__":
+    cases(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]))

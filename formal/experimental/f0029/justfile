@@ -1573,3 +1573,10 @@ experimental-record-check delivery out:
     just experimental-record-export "$out/tools/surface_ast_dump"
     just experimental-record-observe "$out/tools/spock"
     just experimental-record-test "$out/driver"
+
+# G4 M8. The transport double never supplies proof evidence.
+experimental-production-transport installation:
+    {{quote(installation)}}/proof-only/python -B -OO production_transport.py {{quote(installation)}}
+
+experimental-production-test installation out:
+    {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}}
