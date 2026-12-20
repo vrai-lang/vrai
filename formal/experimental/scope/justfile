@@ -163,7 +163,7 @@ experimental-scope-joint runner out semantics:
     if grep -E '^import ' ScopeJoint.lean | grep -vE '^import (ScopeControls|SemSystem)$'; then
         echo "firewall: ScopeJoint imports outside the two lanes" >&2; exit 1
     fi
-    if grep -E '^import ' ScopeReceiptJoint.lean | grep -vE '^import (ScopeReceipt|SemVerdictControls)$'; then
+    if grep -E '^import ' ScopeReceiptJoint.lean | grep -vE '^import (ScopeReceipt|SemEngineControls)$'; then
         echo "firewall: ScopeReceiptJoint imports outside the two lanes" >&2; exit 1
     fi
     if grep -E '^import ' ScopeReceiptJointAudit.lean | grep -vE '^import ScopeReceiptJoint$'; then
@@ -174,7 +174,7 @@ experimental-scope-joint runner out semantics:
     (
         cd "$semantics"
         for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict SemFixtures \
-            SemVerdictControls; do
+            SemVerdictControls SemEngine SemEngineControls; do
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" "$m.lean"
         done
     )

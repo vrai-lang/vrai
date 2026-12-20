@@ -1,5 +1,5 @@
 import ScopeReceipt
-import SemVerdictControls
+import SemEngineControls
 
 /-!
 # Receipts end to end against the independent semantics (#581)
@@ -38,10 +38,12 @@ def ofFailure : Failure → Physical
 theorem toFailure_surjective : ∀ f : Failure, ∃ p, toFailure p = f := by
   intro f; exact ⟨ofFailure f, by cases f <;> rfl⟩
 
-/-- The semantics' check of a claim's evidence, start-first traces as Rust reports them. -/
+/-- The semantics' check of a claim's evidence, start-first traces as Rust reports them. A
+failure is certified only when the trace replays to it and the engine's order of failures
+names it too (`checkReported`), so a trace on which the two orders disagree is refused. -/
 def evidence (g : Graph) (m : String) : Claim Val → Bool
   | .closure states => checkSafe g m states
-  | .failure f _ trace => checkReplay g m trace (toFailure f)
+  | .failure f _ trace => checkReported g m trace (toFailure f)
 
 /-- The engine-linked invocation of one model. -/
 def engine (m : String) : Invocation :=
@@ -95,7 +97,7 @@ theorem two_procs_source_violation :
     bindingTwo.reads (.predicateFalse 0) = some (.invariant lostOcc) ∧
     Violation lostUpdate "two_procs" twoProcs.reverse (.predicateFalse 0) := by
   obtain ⟨hb, he, hr⟩ := accepts_sound violation_accepted
-  exact ⟨hb, hr _ _ _ rfl, replay_violation (checkReplay_sound (by simpa [violationReceipt, evidence, toFailure] using he))⟩
+  exact ⟨hb, hr _ _ _ rfl, replay_violation (checkReported_sound (by simpa [violationReceipt, evidence, toFailure] using he)).1⟩
 
 /-- **Closure, end to end.** -/
 theorem one_proc_source_safe :
@@ -172,6 +174,21 @@ theorem substituted_model_evidence :
 theorem wrong_slot :
     accepts lostUpdate "two_procs" ⟨bindingTwo, .failure (.predicateFalse 1) (.invariant lostOcc) twoProcs⟩ = false ∧
     accepts lostUpdate "two_procs" ⟨bindingTwo, .failure (.predicateFault 0) (.fault (some (.request 0))) twoProcs⟩ = false := by
+  decide +kernel
+
+/-- A receipt for the disputed `false_then_fault` trace, bound to its own model and read
+through the binding, is refused whichever failure it reports: `diagnose` names the fault in
+slot 1, which replays, and the engine names the false invariant in slot 0. -/
+def disputed (f : Physical) : Bool :=
+  match admitted lim orders (engine "false_then_fault") with
+  | some b => match b.reads f with
+    | some why => !accepts orders "false_then_fault" ⟨b, .failure f why (EngineControls.trace [0, 1, 2])⟩
+    | none => false
+  | none => false
+
+theorem disputed_trace :
+    checkReplay orders "false_then_fault" (EngineControls.trace [0, 1, 2]) (.predicateFault 1) = true ∧
+    disputed (.predicateFault 1) = true ∧ disputed (.predicateFalse 0) = true := by
   decide +kernel
 
 /-- A proof-only binding does not stand in for the engine-linked run. -/

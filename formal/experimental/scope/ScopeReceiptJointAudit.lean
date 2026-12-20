@@ -211,6 +211,18 @@ As `ScopeReceiptAudit`, for the theorems decided by the kernel on the lost updat
 #guard_msgs in
 #print axioms Scope.ReceiptJoint.wrong_slot
 
+/-- info: Scope.ReceiptJoint.disputed_trace : SourceSem.checkReplay SourceSem.Fixtures.orders "false_then_fault"
+      (SourceSem.EngineControls.trace [0, 1, 2]) (SourceSem.Failure.predicateFault 1) =
+    true ∧
+  Scope.ReceiptJoint.disputed (Scope.Physical.predicateFault 1) = true ∧
+    Scope.ReceiptJoint.disputed (Scope.Physical.predicateFalse 0) = true -/
+#guard_msgs in
+#check @Scope.ReceiptJoint.disputed_trace
+
+/-- info: 'Scope.ReceiptJoint.disputed_trace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Scope.ReceiptJoint.disputed_trace
+
 /-- info: Scope.ReceiptJoint.proof_only_refused : Scope.ReceiptJoint.accepts SourceSem.Fixtures.lostUpdate "two_procs"
     {
       binding :=
