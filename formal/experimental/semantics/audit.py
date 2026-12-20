@@ -17,7 +17,8 @@ DEFINITIONS = [
     "SourceSem.Safe", "SourceSem.Violation", "SourceSem.IsTrace",
     "SourceSem.Domain.FiniteClaim", "SourceSem.Outcome.FiniteViolation",
     "SourceSem.Outcome.toPhysical", "SourceSem.Outcome.ofPhysical",
-    "SourceSem.Outcome.evidence",
+    "SourceSem.Outcome.evidence", "SourceSem.Outcome.Agrees", "SourceSem.Outcome.agrees",
+    "SourceSem.Outcome.boundSlot",
 ]
 
 

@@ -73,6 +73,14 @@ theorem two_procs_explained :
     | .ready ctx _ => ∃ w, twoProcs.getLast? = some w ∧ Diagnosis ctx w (some lost)
     | _ => False := replay_explained two_procs_replay
 
+/-- The other interleaving, where `b` reads first, replays too. Replay checks a trace against
+the source semantics; it does not pin which trace the engine reported. That binding is
+#585 B3. -/
+theorem other_interleaving :
+    checkReplay lostUpdate "two_procs"
+      [state 0 [0, 0] [0, 0], state 0 [0, 1] [0, 0], state 0 [1, 1] [0, 0],
+        state 1 [1, 2] [0, 0], state 1 [2, 2] [0, 0]] lost = true := by decide +kernel
+
 /-! ## Replay controls -/
 
 theorem dropped_state : checkReplay lostUpdate "two_procs" (twoProcs.eraseIdx 2) lost = false := by
@@ -140,6 +148,12 @@ theorem twice_replay : checkReplay dupRequests "twice" twice (.predicateFalse 0)
 theorem twice_first : namesSlot dupRequests "twice" (.predicateFalse 0) (.request 0) = true ∧
     namesSlot dupRequests "twice" (.predicateFalse 0) (.request 1) = false := by decide +kernel
 
+/-- A trace that runs past the first failure: its last state fails too, but the state before
+it is not clean, so the clean-prefix check rejects it. -/
+theorem twice_dirty_prefix :
+    checkReplay dupRequests "twice" (twice ++ [counter 3]) (.predicateFalse 0) = false := by
+  decide +kernel
+
 theorem twice_not_second :
     checkReplay dupRequests "twice" twice (.predicateFalse 1) = false := by decide +kernel
 
@@ -188,7 +202,9 @@ end SourceSem.VerdictControls
 #print axioms SourceSem.VerdictControls.twice_occurrences
 #print axioms SourceSem.VerdictControls.twice_replay
 #print axioms SourceSem.VerdictControls.twice_first
+#print axioms SourceSem.VerdictControls.twice_dirty_prefix
 #print axioms SourceSem.VerdictControls.twice_not_second
+#print axioms SourceSem.VerdictControls.other_interleaving
 #print axioms SourceSem.VerdictControls.past_bound_replay
 #print axioms SourceSem.VerdictControls.past_bound_generated
 #print axioms SourceSem.VerdictControls.past_bound_not_invariant

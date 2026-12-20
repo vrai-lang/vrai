@@ -6,7 +6,7 @@ Usage: python3 -B firewall.py MODULE...
 
 `--domain` checks the composed domain modules instead, which may import only the semantics'
 `SemSystem`, `SemDomain`, `SemVerdict` and `SemVerdictControls`, and the classifier's
-`ScopeDomain` and `ScopeReceipt`.
+`ScopeDomain`, `ScopeReceipt` and `ScopeReceiptJoint`.
 
 Comments are removed (block comments nest), then every `import` keyword anywhere in the
 file, indented or not and with or without `public` or `meta` before it, contributes the
@@ -27,7 +27,7 @@ ALLOWED = {
     "SemSystem",
     "SemCheck",
 }
-DOMAIN_ALLOWED = {"SemSystem", "SemDomain", "SemVerdict", "SemVerdictControls", "ScopeDomain", "ScopeReceipt"}
+DOMAIN_ALLOWED = {"SemSystem", "SemDomain", "SemVerdict", "SemVerdictControls", "ScopeDomain", "ScopeReceipt", "ScopeReceiptJoint"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}

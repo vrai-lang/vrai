@@ -45,9 +45,17 @@ Occurrences keep two spans apart: a request's written span, which `Scope.OccId` 
 
 `range_trace.spock` is a generated-check failure. Its counter steps from 2 to 4, past the declared `0..=3`, which the engine reports as `State.x: 0..=3`. The replay names slot 0 as `.generated`, while the invariant in slot 1 still holds.
 
+Replay checks a trace against the source semantics. It does not pin which trace the engine reported: the other `two_procs` interleaving, where `b` reads first, replays too (`other_interleaving`). Binding the replay to the engine's actual trace is #585 B3.
+
 A replay settles one slot at one state. Every other request is neither proved nor refuted by it, and stays open.
 
-`SemOutcome` states both for a receipt whose binding is the one the classifier admitted (`Scope.Bound` from `ScopeReceipt`). `source_closure` concludes a `FiniteClaim`. `source_replay` concludes a `FiniteViolation`, which carries the same domain premises and the source failure the binding reads. `receipt_sound` does the same for a receipt that `Scope.Receipt.accepts` with `evidence` as the semantics' check. `toPhysical` and `ofPhysical` show that the receipt's `Physical` failure mirrors `Failure` exactly.
+`SemOutcome` states both for a receipt whose binding is the one the classifier admitted (`Scope.Bound` from `ScopeReceipt`). The binding's physical slots and deadlock policy come from the classifier's inventory, and the semantics computes its own from the frame. Nothing proves for every graph that the two agree. So `agrees g m b` decides it for each receipt (`ctx.frame.slots = .ok b.slots` and the same deadlock enablement), and `evidence g m b` requires it next to the closure or replay check. Under `Agrees`, `agrees_names` shows the slot a failure names in the semantics is the binding's slot at the same index, and an enabled deadlock in the semantics is enabled in the binding.
+
+- `source_closure` concludes a `FiniteClaim` and `Agrees`.
+- `source_replay` concludes a `FiniteViolation`, `Agrees`, and the source failure the binding reads. A `FiniteViolation` carries the same domain premises as a `FiniteClaim`.
+- `receipt_sound` does the same for a receipt that `Scope.Receipt.accepts` with `evidence` as the semantics' check.
+
+`toPhysical` and `ofPhysical` show that the receipt's `Physical` failure mirrors `Failure` exactly.
 
 `just experimental-semantics-audit RUNNER OUT` runs after the domain recipe. It prints the exact statement and axioms of every theorem in `SemVerdict`, `SemVerdictControls` and `SemOutcome`, and the definitions they are written in. The theorem list comes from `audit.py`, which reads it from the modules. The recipe fails if any theorem is missing from the output or uses an axiom outside the standard three.
 
@@ -64,12 +72,12 @@ The controls reject the following, each changing one thing:
 - a wrong slot identity;
 - the other model;
 - a later occurrence of a duplicated request;
+- a trace whose prefix is not clean;
 - an invariant slot named where the generated check fails;
 - a changed write guard (`fixtures/lost_update_guard.spock`). It reaches the same 12 states the engine reports for the original run, so a state count does not tell the two apart.
 
 Remaining trusted steps:
-- In `one_proc_claim` and `two_procs_claim`, the plain checker's acceptance and the receipt binding are hypotheses. The kernel does not reduce the string splitting in `Check.checkModel` or in the classifier, so those facts are only evaluated (the classifier's `#guard`), not proved.
-- A deadlock reading uses the binding's deadlock policy, and the semantics uses the frame's. Their agreement is not proved here.
+- In `one_proc_claim` and `two_procs_claim`, the plain checker's acceptance is a hypothesis, evaluated by `#guard` on the same graph term. `Bound` for the engine-linked bindings, `Agrees`, and the source reading are kernel decisions.
 
 ## Which failure is named
 

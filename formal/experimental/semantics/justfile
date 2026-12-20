@@ -62,7 +62,7 @@ experimental-semantics-domain runner out:
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
-    for m in ScopeDomain ScopeReceipt ScopeJoint SemSystem; do
+    for m in ScopeDomain ScopeReceipt ScopeJoint ScopeReceiptJoint SemSystem; do
         [[ -f "$out/$m.olean" ]] || { echo "experimental-semantics-domain: run the scope joint recipe on $out first" >&2; exit 1; }
     done
     py="${PYTHON:-}"
