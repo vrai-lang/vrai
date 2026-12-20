@@ -1672,6 +1672,10 @@ experimental-production-accept runner base out gate="family": \
     (experimental-driver-install runner join(base, gate, "modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
     (experimental-production-test join(out, "driver") join(out, "acceptance"))
 
+# Generate direct, sequential lane_lean.py calls outside the recipe process.
+experimental-rust-search-stage delivery out:
+    python3 -IB rust_search_stage.py {{quote(delivery)}} {{quote(out)}}
+
 # #585. Only the staged B3 CLI asks the engine for its compiler input.
 experimental-rust-evidence-tools delivery out:
     #!/usr/bin/env bash

@@ -1,0 +1,95 @@
+"""Stage only the reviewed #585 generic Lean closure. No build or search here."""
+from __future__ import annotations
+
+from graphlib import TopologicalSorter
+from hashlib import sha256
+import json
+from pathlib import Path
+import runpy
+import shlex
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+CONSUMER = "c5cf356588c559f8941cec2e58ac6a1e95d60dc9"
+SOURCE = "36d3795fad5bb2d26221f67d5f74cfec8208754e"
+ROOT = Path(__file__).resolve().parents[3]
+VERSION = "leanprover--lean4---v4.37.0"
+PIN = "34f5616648397e314988fe11bec1f04c5b4f6ddc7c850ecb315718b282f7d919"
+
+
+def require(ok: bool, message: str) -> None:
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path: Path) -> str:
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def archive(rev: str, dest: Path, *paths: str) -> None:
+    data = subprocess.check_output(["git", "archive", "--format=tar", rev, *paths], cwd=ROOT)
+    subprocess.run(["tar", "-xf", "-", "-C", dest], input=data, check=True)
+
+
+def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
+    archive(CONSUMER, tmp, "formal")
+    archive(SOURCE, tmp, "formal/experimental/scope", "formal/experimental/semantics")
+    formal = tmp / "formal"
+    here = formal / "experimental/f0029"
+    generic = tmp / "generic"
+    generic.mkdir()
+    for name in ("scope", "semantics"):
+        for path in (formal / "experimental" / name).glob("*.lean"):
+            shutil.copyfile(path, generic / path.name)
+    shutil.copyfile(formal / "experimental/semantics/firewall.py", generic / "firewall.py")
+    for args in (["--self-test"], "SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict".split(),
+                 "--generic SemVerdict SemEngine SemDomain SemOutcome SemCorrupt".split()):
+        subprocess.run([sys.executable, "-IB", "firewall.py", *args], cwd=generic, check=True)
+    audit = runpy.run_path(str(here / "rust_imports.py"))
+    audit["main"](generic)
+    parser = runpy.run_path(str(generic / "firewall.py"))
+    parser["COMMANDS"].add("run_cmd")
+    modules = (here / "rust-search.modules").read_text().split()
+    require(len(set(modules)) == len(modules) == 239, "unexpected module inventory")
+    edges = {}
+    for name in modules:
+        src = audit["source"](name, generic)
+        edges[name] = sorted(audit["project"](parser["imports"](src.read_text())))
+        dst = out / "src" / (name.replace(".", "/") + ".lean")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+    shutil.copyfile(here / "RustSearchVerify.lean", out / "RustSearchVerify.lean")
+    (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
+    files = {str(p.relative_to(out)): digest(p) for p in out.rglob("*") if p.is_file()}
+    actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+    require(actual == PIN, f"reviewed consumer sources differ: {actual}")
+    return edges
+
+
+def stage(delivery: Path, out: Path) -> None:
+    runner = delivery / "lane_lean.py"
+    lean = Path.home() / ".elan/toolchains" / VERSION / "bin/lean"
+    require(delivery.is_absolute() and delivery.name == "delivery-v2" and runner.is_file()
+            and lean.is_file(), "expected delivery-v2 and the stock toolchain")
+    require(out.is_relative_to("/private/tmp") and out.resolve() == out and ":" not in str(out),
+            "expected a fresh canonical /private/tmp directory")
+    out.mkdir(mode=0o700)
+    with TemporaryDirectory() as tmp:
+        edges = sources(Path(tmp), out)
+    modules = out / "modules"
+    modules.mkdir()
+    lines = ["#!/usr/bin/env bash", "set -euo pipefail", "cd " + shlex.quote(str(out / "src"))]
+    for name in TopologicalSorter(edges).static_order():
+        stem = name.replace(".", "/")
+        obj = modules / (stem + ".olean")
+        obj.parent.mkdir(exist_ok=True, parents=True)
+        lines.append(shlex.join(["python3", "-B", str(runner), "--lean-path", str(modules),
+                                 str(lean), "-j1", "-M16384", "-o", str(obj), stem + ".lean"]))
+    (out / "guarded.sh").write_text("\n".join(lines) + "\n")
+    print(f"staged {len(edges)} reviewed inputs at {out}")
+
+
+if __name__ == "__main__":
+    stage(*map(Path, sys.argv[1:]))
