@@ -11,6 +11,7 @@ import backends  # noqa: E402
 import compare  # noqa: E402
 import directed  # noqa: E402
 import shrink  # noqa: E402
+import witness  # noqa: E402
 
 ATOMS = {"p1": ("a", 0), "p2": ("a", 1), "Fresh": ("v", 0), "Used": ("v", 1), "Done": ("v", 2)}
 
@@ -142,6 +143,72 @@ class Cells(unittest.TestCase):
         rust = o("rust", "safe", distinct=1, generated=1, depth=1, unchecked=[])
         for status in ("unsupported", "inconclusive", "unknown", "rejected", "error"):
             self.assertNotEqual(compare.cell(rust, o("f0029", status, detail=""), ATOMS)["class"], "agree")
+
+
+class Witness(unittest.TestCase):
+    SOURCE = """struct S { credit: Nat, phase: 0..=3 }
+impl S {
+    action init() -> S { S { credit: 5, phase: 0 } }
+    action next(self) -> S { any { S { credit: 0, phase: 1 }, S { ..self, credit: self.credit - 2 } } }
+    fn ok(self) -> Bool { self.phase != 1 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    inductive = [S::ok];
+}
+model m2 {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}
+"""
+
+    @staticmethod
+    def graph() -> dict:
+        def path(*names):
+            return {"kind": {"Path": {"segments": [{"text": n} for n in names]}}}
+
+        def ty(name):
+            return {"kind": {"Path": [{"segments": [{"text": name}]}, []]}}
+        entries = [{"Set": {"key": {"text": k}, "value": path("S", v)}} for k, v in (("init", "init"), ("next", "next"))]
+        fields = [{"name": {"text": "credit"}, "ty": ty("Nat")}, {"name": {"text": "phase"}, "ty": {"kind": {"Range": {}}}}]
+        return {"files": [{"ast": {"items": [
+            {"Struct": {"name": {"text": "S"}, "fields": fields}},
+            {"Model": {"name": {"text": "m"}, "entries": entries}}]}}]}
+
+    def test_derived_program_guards_the_step_and_keeps_one_model(self):
+        trace = [{"credit": 5, "phase": 0}, {"credit": 0, "phase": 1}]
+        text = witness.derive(self.SOURCE, self.graph(), "m", "S::ok", trace, set())
+        self.assertIn("fn witness_before(self) -> Bool { (self.credit == 5 && self.phase == 0) }", text)
+        self.assertIn("require self.witness_before();\n        any {", text)
+        self.assertIn("require !self.witness_before();", text)
+        model = text[text.index("model m {"):]
+        self.assertIn("next = S::witness_next;", model)
+        self.assertIn("invariants = [S::ok];", model)
+        self.assertIn("deadlock = false;", model)
+        self.assertNotIn("inductive", model)
+        self.assertNotIn("model m2", text)
+
+    def test_atom_values_are_unrenderable(self):
+        with self.assertRaises(witness.Unrenderable):
+            witness.derive(self.SOURCE, self.graph(), "m", "S::ok",
+                           [{"credit": "p1", "phase": 0}], {"p1"})
+
+    def test_negative_and_minimum_integers_render_without_overflow(self):
+        self.assertEqual(witness.scalar(-3, set()), "(0 - 2 - 1)")
+        self.assertEqual(witness.scalar(-2**63, set()), f"(0 - {2**63 - 1} - 1)")
+
+    def test_only_a_certified_rust_witness_downgrades_the_failure(self):
+        rust = {"backend": "rust", "status": "violation", "property": "S::ok", "trace": [{"n": 0}]}
+        f = {"backend": "f0029", "status": "fault", "trace": [{"number": {"i": 0}}]}
+        self.assertEqual(compare.cell(rust, f, {})["class"], "disagree:failure")
+        for status in ("unrenderable: atom", "not certified: fault"):
+            self.assertEqual(compare.cell({**rust, "witness": status}, f, {})["class"], "disagree:failure")
+        self.assertEqual(compare.cell({**rust, "witness": "validated"}, f, {})["class"], "witness_order")
+        prod = {"backend": "production", "status": "unsafe"}
+        self.assertEqual(compare.cell({**rust, "witness": "validated"}, prod, {})["class"], "agree")
 
 
 class Minimizer(unittest.TestCase):

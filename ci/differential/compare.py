@@ -13,6 +13,9 @@ A cell is one pair of checkers on one input. Its class is one of
   accepts_rejected one side decided a model the other rejects at load: a frontend difference
   refused          a side is unsupported, inconclusive or unknown (counted, never agreement)
   both_rejected    both reject the input (counted, never agreement)
+  witness_order    a different first failure (kind or invariant), where F0029's certified one
+                   stands and Rust's alternate witness was certified by F0029 on a derived
+                   program (witness.py); counted, never agreement and never a disagreement
   out_of_scope     Rust reports a violated `inductive` strengthening and production, whose
                    `SafeC` lists `inductive` as ignored, reports safe (counted, never agreement)
   protocol         a side erred, failed its own evidence check or broke its output contract
@@ -52,11 +55,17 @@ def cell(a: dict, b: dict, atoms: dict[str, int]) -> dict:
     if coarse(sa) != coarse(sb):
         return {"class": "disagree:verdict"}
     notes = []
+    first = None
     if "unsafe" not in (sa, sb) and sa != sb:
         lengths = [len(x["trace"]) if x.get("trace") is not None else None for x in (a, b)]
-        return {"class": "disagree:failure", "kinds": [sa, sb], "lengths": lengths}
-    if sa == sb == "violation" and a.get("property") != b.get("property"):
-        return {"class": "disagree:property", "values": [a.get("property"), b.get("property")]}
+        first = {"class": "disagree:failure", "kinds": [sa, sb], "lengths": lengths}
+    elif sa == sb == "violation" and a.get("property") != b.get("property"):
+        first = {"class": "disagree:property", "values": [a.get("property"), b.get("property")]}
+    if first is not None:
+        if any(x["backend"] == "rust" and x.get("witness") == "validated" for x in (a, b)) \
+                and {a["backend"], b["backend"]} == {"rust", "f0029"}:
+            return {"class": "witness_order", "notes": [f"{first['class']}; Rust witness certified by F0029"]}
+        return first
     ta, tb = a.get("trace"), b.get("trace")
     if ta is not None and tb is not None:
         if len(ta) != len(tb):

@@ -3,7 +3,7 @@
 // faults on its step (Nat 0 - 1, a two-state trace). Rust expands phase 1 first and reports
 // the violation it discovers. F0029 reports the fault, the failure with the shorter trace.
 // With the arms swapped Rust meets the fault first and both agree (layer-order-swapped).
-// expect rust~f0029 disagree:failure
+// expect rust~f0029 witness_order
 // expect rust~production agree
 struct S { credit: Nat, phase: 0..=3 }
 impl S {

@@ -40,7 +40,8 @@ import backends  # noqa: E402
 import compare  # noqa: E402
 import coverage  # noqa: E402
 import directed  # noqa: E402
-import shrink as shrinker  # noqa: E402
+import shrink as shrinker
+import witness  # noqa: E402
 from backends import ROOT, Tools  # noqa: E402
 
 SPECS = ROOT / "spock" / "specs"
@@ -142,7 +143,39 @@ def evaluate(tools: Tools, cases: list[Case], work: Path, jobs: int,
             print(f"[{n}/{len(cases)}] {key}: rust {results[key]['rust']['status']}, "
                   f"production {results[key]['production']['status']}, f0029 {o['status']}", flush=True)
     print(f"f0029: {len(cases)} cases in {time.time() - t0:.0f} s", flush=True)
+    for c in cases:
+        if needs_witness(results[c.key], c.graph, c.model):
+            results[c.key]["rust"] = validate_witness(tools, c.source, c.graph, c.model,
+                                                      results[c.key]["rust"], work / "witness" / c.key, cache)
+            print(f"  witness {c.key}: {results[c.key]['rust']['witness']}", flush=True)
     return results
+
+
+def needs_witness(got: dict, graph: dict, model: str) -> bool:
+    """Both unsafe with a different first failure, and Rust's is a user invariant."""
+    cls = compare.cell(got["rust"], got["f0029"], backends.atoms_of(graph, model))["class"]
+    return (cls in ("disagree:failure", "disagree:property") and got["rust"]["status"] == "violation"
+            and "::" in got["rust"].get("property", ""))
+
+
+def validate_witness(tools: Tools, source: Path, graph: dict, model: str, rust: dict,
+                     work: Path, cache: Path | None) -> dict:
+    """Rust's witness, marked validated only when F0029 certifies it on the derived program."""
+    names = backends.atoms_of(graph, model)
+    atoms = {k for k, (kind, _) in names.items() if kind == "a"}
+    try:
+        text = witness.derive(source.read_text(), graph, model, rust["property"], rust["trace"], atoms)
+    except witness.Unrenderable as why:
+        return {**rust, "witness": f"unrenderable: {why}"}
+    work.mkdir(parents=True, exist_ok=True)
+    derived = work / source.name
+    derived.write_text(text)
+    got = backends.f0029(tools, derived, model, cache)
+    same = (got["status"] == "violation" and got.get("property") == rust["property"]
+            and got.get("trace") is not None
+            and backends.canonical_trace(got, backends.atoms_of(backends.export(tools, derived), model))
+            == backends.canonical_trace(rust, names))
+    return {**rust, "witness": "validated" if same else f"not certified: {got['status']}"}
 
 
 def expectations(source: Path) -> dict[str, str]:
@@ -377,6 +410,8 @@ def one_cmd(a) -> int:
         got = {"rust": backends.annotate(backends.rust(tools, src, model), graph, model),
                "production": backends.production(tools, [("k", work / "graph.json", model)], work / model)["k"],
                "f0029": backends.f0029(tools, src, model)}
+        if needs_witness(got, graph, model):
+            got["rust"] = validate_witness(tools, src, graph, model, got["rust"], work / model / "witness", None)
         cells = compare.classify(got, backends.atoms_of(graph, model))
         print(json.dumps({"model": model, "outcomes": got, "cells": cells,
                           "constructs": sorted(coverage.constructs(graph, model))}, indent=1))

@@ -5,7 +5,7 @@
 // violation (first-failure-order-swapped.spock), and fault-before-invariant.spock shows that
 // at a state that both violates and faults, F0029 reports the fault. Both answers are real
 // failures of the program; they differ in which failure is reported first.
-// expect rust~f0029 disagree:failure
+// expect rust~f0029 witness_order
 // expect rust~production agree
 // expect production~f0029 agree
 struct S { credit: Nat }
