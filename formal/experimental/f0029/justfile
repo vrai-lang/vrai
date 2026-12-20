@@ -1672,6 +1672,24 @@ experimental-production-accept runner base out gate="family": \
     (experimental-driver-install runner join(base, gate, "modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
     (experimental-production-test join(out, "driver") join(out, "acceptance"))
 
+# #585. Only the staged B3 CLI asks the engine for its compiler input.
+experimental-rust-evidence-tools delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    target="$HOME/Library/Caches/vrai-fleet-cargo-target/debug"
+    guarded_build() {
+        python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked "$@"
+    }
+    guarded_build -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$target/examples/surface_ast_dump" "$out/"
+    guarded_build -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$target/spock" "$out/"
+    { git rev-parse HEAD; rustc +1.97 -Vv; shasum -a 256 ../../../spock/Cargo.lock "$delivery/cargo_guard.py"; } > "$out/build.txt"
+
 _production-scratch out:
     #!/usr/bin/env bash
     set -euo pipefail
