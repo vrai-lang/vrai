@@ -103,6 +103,7 @@
     "ScopeFirst",
     "ScopeIdentity",
     "ScopeInventory",
+    "ScopeKeyed",
     "ScopeReceipt",
     "ScopeSyntax",
     "SemCheck",

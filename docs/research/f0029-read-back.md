@@ -395,10 +395,10 @@ These are packet theorems. Issuance remains disabled.
 
 The unchanged CP20 classifier refused both original inputs. It rejects the
 effect declaration and the model type binding even when the inventory is
-right. The [cp23 recipe](../../formal/experimental/readback/justfile)
-applies a [source patch](../../formal/experimental/readback/keyed-scope.patch)
-to a hash-checked copy of `ScopeClassify` in a separate build. Its new
-[syntax checks](../../formal/experimental/readback/ScopeKeyed.lean) inspect
+right. CP23 applied a patch to a hash-checked copy of
+[ScopeClassify](../../formal/experimental/scope/ScopeClassify.lean) in a
+separate build. Its new
+[syntax checks](../../formal/experimental/scope/ScopeKeyed.lean) inspect
 the selected model, declaration order, interface, handler layouts,
 signatures and additional body forms. A binding outside that shape or
 outside engine-linked mode fails. The ordinary catalog still visits the
@@ -530,12 +530,12 @@ the selection transport. It adds no new domain, encoder or per-handler
 lowering rule. A new workload still needs its reference property and
 justified transfer premises.
 
-The [cp26 recipe](../../formal/experimental/readback/justfile) uses the CP23
+The CP26 recipe at `8f3e595fe` used the CP23
 isolated classifier and admission sources at `29c384707`. It checks the
 quoted graph and transfer module against CL-531 at `1cf3f9ca1`, including
 byte equality of the transfer module at `4908d68d4`. It extracts pinned
 definitions and proofs without importing fixture exploration. The
-[partition](../../formal/experimental/readback/ReadBackBox.lean.in) of
+[partition](../../formal/experimental/readback/ReadBackSubstitute.lean) of
 `tailCorresponds_true` proves the original conjunction in four equal
 pieces. This changed the substitution module from 21.46 s and 5.77 GiB
 to 31.40 s and 2.29 GiB on the same inputs.
@@ -581,16 +581,51 @@ attempts, load waits, capture and installation. Restaging reproduced the
 75 sources and five packets. Clean host replay and independent review
 of CP26 are separate gates.
 
+## CP27, a checkout-only source snapshot
+
+OPS-38 and OPS-39 passed at `0363e2e20` and `8f3e595fe` with the original
+input pins. Both increments passed independent review. Locale collation had
+reordered two IR module names in the first two host manifests. The replacement
+scripts verified identical bytes for all 72 and 80 inputs, respectively.
+Each replay now gets a new directory and bytewise manifest order.
+
+The [snapshot](../../formal/experimental/readback/snapshot.py) resolves every
+project import against this checkout. The [module manifest](../../formal/experimental/readback/snapshot.sha256)
+pins the resulting Lean sources including template instantiations. Only the
+five Rust inputs and stock compiler are external. The `stage` and `cp27`
+recipes in the read-back justfile use no Git history, patched copies,
+installed modules or alternate source directory.
+
+* `ScopeClassify` and `ScopeKeyed` are the reviewed CP23 files. `SemFrame`,
+  `SemEval` and `SemSystem` are the CP26 admission snapshot at `29c384707`.
+  `SemEffectTransfer` is byte-identical at `4908d68d4` and `1cf3f9ca1`.
+  The independent quoted input, keyed workload, simulation, partition
+  and proof are now ordinary source files. `Composed.EffectKeyed` is
+  imported under its original module name.
+* Later admission work through `1c357e94c` is outside these reviewed
+  bytes. In particular, this replay does not establish admission on
+  arbitrary binder domains, arguments, shadowing or unselected handlers.
+  Reconcile intervening changes with the admission owner before landing.
+* `RustSearchTraversal` shares the acyclicity proof with the plain family
+  without importing the edge proposal. The original checker source
+  seal is updated for the classifier, semantics and this split. The
+  installed binary and its plain issuance entry point remain untouched.
+
+**Generalization obligations.** A new workload needs a justified reference
+invariant over its own histories and a simulation for the selected handler.
+The box, encoding and correspondence to source operations must be justified
+for the new domain. Derive or check them against the same captured graph,
+handler, keys, initialization, transitions and diagnoses. The handwritten
+two-key proof supplies none of those facts for another workload.
+
 ## Remaining proof and integration work
 
-* Keep issuance disabled pending CP23 and CP26 host and review acceptance.
+* Keep issuance disabled through CP29 reassessment.
   Package the packet proofs into a keyed result with the full production,
   F0020, request, placement, operation and source obligations. Keep
   `Run.verified` the only issuance gate, preserve `Links.restrictions`
   and recover the existing plain `Established` theorem exactly.
-* Reconcile a single reviewed source snapshot including keyed admission
-  and the classifier. Replace research overlays and extraction from
-  separate Git objects before sealing. Bind the extra sites and request
+* Bind the extra sites and request
   identity in installed quotation, custody and rendering. Exclude test
   fixtures, control imports and second searches from the verifier.
 * Extend the import firewall, source pins and statement and axiom audits.

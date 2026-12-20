@@ -2,7 +2,7 @@ Assignment Base Callable CertificateChunks CertificateTree Elaboration Extension
 Frame ModelBlocks ModelCheck ModelDeclarations ModelEvidence ModelInputs ModelLink ModelLoad
 ModelLower ModelMeaning ModelPiece ModelResolve ModelScalar ModelSource ModelVerdicts Producer
 Production Provider Raw RowAccount Rows RustSearch RustSearchIR RustSearchLinks RustSearchPacket
-RustSearchQuote RustSearchRows ScopeClassify ScopeCoverage ScopeFirst ScopeIdentity ScopeInventory
+RustSearchQuote RustSearchRows ScopeClassify ScopeCoverage ScopeFirst ScopeIdentity ScopeInventory ScopeKeyed
 ScopeReceipt ScopeSyntax SemCheck SemDomain SemEngine SemEval SemFrame SemObservation SemOutcome
 SemSystem SemValue SemVerdict Slice SliceProof Source Specialization SurfaceQuote TypedTLA
 

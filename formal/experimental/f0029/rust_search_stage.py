@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "8bfedda0aee8442f1f4f2241936e4ddab5d7927a07a5eaeb05e900aed9190c77"
+PIN = "bb22008e35283f61c7b7cdaa04454256651ef3d3466e19757a042a7d09a0fe17"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -88,7 +88,7 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
     """Stage the fixed-size transaction proof, excluding the retained-packet test leaf."""
     anchor = runpy.run_path(str(FORMAL.parent / "ci/experimental/f0029/anchor.py"))
     paths, graph = anchor["proof_plan"](out, core.keys() | shared.keys(), audit, parser)
-    require(core.keys() <= graph.keys() and len(graph) == 359, "unexpected family closure")
+    require(core.keys() <= graph.keys() and len(graph) == 361, "unexpected family closure")
     front = out / "front/family"
     front.mkdir()
     parents = {k: v for k, v in shared.items() if k in graph}
@@ -106,7 +106,7 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
             static[name] = sorted(deps)
             dest = out / "src"
         shutil.copyfile(paths[name], dest / (name + ".lean"))
-    require((len(parents), len(static), len(local)) == (54, 26, 40),
+    require((len(parents), len(static), len(local)) == (54, 27, 40),
             "unexpected family proof inventory")
     (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **static}, local=local)))
     # Only the provider of Kernel.established changes. Pin both complete sources.
@@ -134,7 +134,7 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     parser = runpy.run_path(str(generic / "firewall.py"))
     parser["COMMANDS"].add("run_cmd")
     modules = (here / "rust-search.modules").read_text().split()
-    require(len(set(modules)) == len(modules) == 239, "unexpected module inventory")
+    require(len(set(modules)) == len(modules) == 240, "unexpected module inventory")
     edges = {}
     for name in modules:
         src = audit["source"](name, generic)

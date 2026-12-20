@@ -35,251 +35,59 @@ probe install out guards:
 
 cp4 install out guards: (capture install out guards) (probe install out guards)
 
-# Make an isolated overlay. Rebuild all imported descendants of SemFrame.
-# The installed dispatcher, checker tree and manifest stay read-only.
-stage install retained plain out scope="base":
+# Checkout-only proof graph. Retained packets and toolchain are the only external inputs.
+stage packets out:
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
-    install={{quote(install)}}
-    retained={{quote(retained)}}
-    plain={{quote(plain)}}
+    export LC_ALL=C.UTF-8
     out={{quote(out)}}
-    [[ "$install" = /* && "$retained" = /* && "$plain" = /* && "$out" = /* ]]
-    python3 -IB - "$install" <<'PY'
-    import hashlib, json, sys
-    from pathlib import Path
-    root = Path(sys.argv[1])
-    checker = root / "checker"
-    manifest = (checker / "manifest.json").read_bytes()
-    pin = "03184ecc614607ce750a5dc5bae4c946160d1743d20083caf6c033fb923591e9"
-    if hashlib.sha256(manifest).hexdigest() != pin or (root / "seal").read_text().strip() != pin:
-        raise SystemExit("expected the CP4 installation")
-    hashes = json.loads(manifest)["hashes"]
-    for path, expected in hashes.items():
-        if hashlib.sha256((checker / path).read_bytes()).hexdigest() != expected:
-            raise SystemExit(f"changed dependency {path}")
-    for obj in (checker / "modules").rglob("*.olean"):
-        if str(obj.relative_to(checker)) not in hashes:
-            raise SystemExit(f"unlisted module {obj}")
-    PY
-    mkdir "$out"
-    case {{quote(scope)}} in
-      base) ;;
-      keyed|substitution)
-        echo "11151bab25259ed902de6741ac79ff53a446981356835d3466ff33f00f6978ab  ../scope/ScopeClassify.lean" | shasum -a 256 --check
-        cp ../scope/Scope{Classify,Coverage,Receipt}.lean ScopeKeyed.lean ../f0029/RustSearchLinks.lean "$out/"
-        (cd "$out" && git apply --no-index -) < keyed-scope.patch
-        ;;
-      *) exit 1 ;;
-    esac
-    semantics=formal/experimental/semantics
-    admission=29c384707ac46b15c751c58d3a4626918a6370bc
-    transfer=4908d68d4b87825880bcb5dd12d6f1a7ec54ea47
-    for mod in SemFrame SemEval SemSystem; do
-        git show "$admission:$semantics/$mod.lean" > "$out/$mod.lean"
-    done
-    git show "$transfer:$semantics/SemEffectTransfer.lean" > "$out/SemEffectTransfer.lean"
-    for mod in SemObservation SemValue SemCheck SemVerdict SemEngine SemDomain SemOutcome; do
-        git show "$admission:$semantics/$mod.lean" | cmp - "../semantics/$mod.lean"
-    done
-    cp ../semantics/{SemCheck,SemVerdict,SemEngine,SemDomain,SemOutcome}.lean "$out/"
-    cp ../f0029/{RustSearch,RustSearchQuote,RustSearchReceipt}.lean ReadBack*.lean "$out/"
-    # Quote exactly one declaration. Do not import the fixture proofs.
-    for ref in "$admission" "$transfer"; do
-        git show "$ref:$semantics/SemQuote.lean" | cmp - ../semantics/SemQuote.lean
-        git show "$ref:$semantics/SemFixtures.lean" | grep '^def writeRead ' > "$out/$ref.graph"
-        test "$(wc -l < "$out/$ref.graph")" -eq 1
-    done
-    cmp "$out/$admission.graph" "$out/$transfer.graph"
-    if [[ {{quote(scope)}} == substitution ]]; then
-        # Keep the CL-531 model, codecs, simulation and transfer proof.
-        # Remove fixture exploration. Check the reference invariant symbolically.
-        cl=1cf3f9ca1a0070836e575282c5f99e37d0406fda
-        git show "$cl:$semantics/SemFixtures.lean" | grep '^def writeRead ' | cmp - "$out/$transfer.graph"
-        git show "$cl:$semantics/SemEffectTransfer.lean" | cmp - "$out/SemEffectTransfer.lean"
-        for mod in SemEffectLink SemEffectControls; do
-            git show "$cl:$semantics/$mod.lean" > "$out/$mod.pin"
-        done
-        git show "$cl:formal/Composed/Composed/EffectKeyed.lean" > "$out/ReadBackKeyed.lean"
-        cp ReadBackBox.lean.in "$out/"
-        (
-            cd "$out"
-            echo "d283df533d08151e5e38c8e046fb3cd4984ed155846ac1b1aab875c73ed3c874  SemEffectLink.pin" | shasum -a 256 --check
-            echo "6bb1a5cef6156873df4ef0d986798807b9aa0fc88e2163dd60feb89c0296196f  SemEffectControls.pin" | shasum -a 256 --check
-            echo "a6e53ffee95e907bcb2c7113b142a93d9766358fb2e5f361467477d34a10025b  ReadBackKeyed.lean" | shasum -a 256 --check
-            {
-                echo 'import ReadBackIndependent'
-                echo 'import SemEffectTransfer'
-                echo 'import Composed.EffectSubst'
-                echo 'import ReadBackKeyed'
-                echo 'namespace SourceSem.EffectLink'
-                echo 'open Composed SourceSem SourceSem.Fixtures'
-                sed -n '55p' SemEffectControls.pin
-                sed -n '36,140p;146,158p;184,189p;199,214p;270,273p' SemEffectLink.pin
-                echo 'end SourceSem.EffectLink'
-            } > ReadBackComposed.lean
-            {
-                echo 'import ReadBackReference'
-                echo 'namespace SourceSem.EffectLink'
-                echo 'open Composed SourceSem SourceSem.Fixtures'
-                sed -n '312,432p' SemEffectLink.pin
-                echo 'end SourceSem.EffectLink'
-            } | sed -e '/^theorem tailCorresponds_true /r ReadBackBox.lean.in' \
-                -e '/^theorem tailCorresponds_true /d' > ReadBackSubstitute.lean
-        )
-    fi
-    cp ../semantics/SemQuote.lean "$out/"
-    {
-        echo 'import SemQuote'
-        echo 'namespace SourceSem.Fixtures'
-        cat "$out/$admission.graph"
-        echo 'end SourceSem.Fixtures'
-    } > "$out/ReadBackIndependent.lean"
-    # Reuse the generic acyclicity lemma without importing the plain capture.
-    {
-        echo 'import FamilyRecursion'
-        sed -n '/^namespace F0029.RustSearch.Kernel.Plain/,$p' ../f0029/RustSearchEdges.lean | sed '/^\/-- The proposal/,$d'
-        echo 'end F0029.RustSearch.Kernel.Plain'
-    } > "$out/ReadBackEdges.lean"
-    for model in tail zero; do
-        if [[ "$model" == tail ]]; then role=Tail; else role=Zero; fi
-        for step in Translate Publish; do
-            sed -e "s/@MODEL@/$model/g" -e "s/@ROLE@/$role/g" \
-                "ReadBack$step.lean.in" > "$out/ReadBack$step$role.lean"
-        done
-        for mode in Plain Recorded; do
-            if [[ "$mode" == Plain ]]; then record=false; else record=true; fi
-            name="$role$mode"
-            for step in Decl Sweep; do
-                sed -e "s/@MODEL@/$model/g" -e "s/@RECORD@/$record/g" -e "s/@CASE@/$name/g" \
-                    "ReadBack$step.lean.in" > "$out/ReadBack$step$name.lean"
-            done
-        done
-    done
-    for model in tail zero one_proc two_procs three_rms; do
-        case "$model" in
-            tail|zero) src="$retained" ;;
-            *) src="$plain" ;;
-        esac
-        mkdir "$out/$model"
-        cp "$src/$model/rust-run.json" "$out/$model/"
-    done
+    python3 -IB snapshot.py "$out" {{quote(packets)}}
     cd "$out"
-    shasum -a 256 *.lean */rust-run.json > inputs.sha256
+    shasum -a 256 --check sources.sha256 > sources.checked
+    shasum -a 256 sources.sha256 order audits */rust-run.json > inputs.sha256
 
-# No second search, issuer or claim file. Requires the two pinned research refs.
-cp10 install retained plain out guards scope="base": (stage install retained plain out scope)
+check out:
     #!/usr/bin/env bash
     set -euo pipefail
-    checker={{quote(install)}}/checker
-    out={{quote(out)}}
-    cd "$out"
-    set --
-    if [[ {{quote(scope)}} != base ]]; then
-        set -- ScopeKeyed ScopeClassify ScopeCoverage ScopeReceipt RustSearchLinks
-    fi
-    for mod in "$@" SemFrame SemEval SemSystem SemEffectTransfer SemCheck SemVerdict SemEngine SemDomain SemOutcome \
-        RustSearch RustSearchQuote RustSearchReceipt ReadBackRoute ReadBackSource ReadBackIR ReadBackRows \
-        ReadBackBoundary ReadBackAudit ReadBackPackets ReadBackSourceControls ReadBackIRControls \
-        ReadBackFlowControls ReadBackRowControls ReadBackBoundaryControls ReadBackChecks; do
-        echo "Checking $mod"
-        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
-            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
-        test -s "$mod.olean"
-    done
-    shasum -a 256 --check inputs.sha256 > inputs.checked
-    test "$(grep -hc '^audited ' ReadBackAudit.log)" = 17
-    test "$(grep -hc '^audited ' ReadBackChecks.log)" = 19
-    grep -Fx 'PASS read-back admission only, no issuance' ReadBackChecks.log
-
-# Replay the admission gate first. Keep each checker proof in its own object.
-cp14 install retained plain out guards scope="base": (cp10 install retained plain out guards scope)
-    #!/usr/bin/env bash
-    set -euo pipefail
-    checker={{quote(install)}}/checker
-    out={{quote(out)}}
-    cd "$out"
-    modules=(SemQuote ReadBackIndependent ReadBackIdentity ReadBackEdges ReadBackProduction ReadBackPlan)
-    for name in TailPlain TailRecorded ZeroPlain ZeroRecorded; do
-        modules+=("ReadBackDecl$name" "ReadBackSweep$name")
-    done
-    modules+=(ReadBackAgreement ReadBackProductionChecks)
-    for mod in "${modules[@]}"; do
-        echo "Checking $mod"
-        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
-            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
-        test -s "$mod.olean"
-    done
-    shasum -a 256 --check inputs.sha256 > inputs.checked
-    test "$(grep -hc '^audited ' ReadBackProductionChecks.log)" = 19
-    grep -Fx 'PASS production checker agreement only, no issuance' ReadBackProductionChecks.log
-    python3 -IB - "${modules[@]}" <<'PY'
-    import json, sys
+    export LC_ALL=C.UTF-8
+    cd {{quote(out)}}
+    shasum -a 256 --check sources.sha256 > sources.checked
+    shasum -a 256 --check inputs.sha256
+    while read -r name count; do
+        test "$(grep -c '^audited ' "$name.log")" -eq "$count"
+        if [[ $name != ReadBackAudit ]]; then grep '^PASS ' "$name.log"; fi
+    done < audits
+    python3 -IB - <<'PY'
+    import json
     from pathlib import Path
-    def stats(stem):
-        path = Path(stem + ".log")
-        row, = (json.loads(line) for line in path.read_text().splitlines() if line.startswith('{"exit":'))
-        if row["exit"] != 0 or row["stop_reason"] is not None:
-            raise SystemExit(f"guard refused {stem}")
-        return row["wall"], row["peak_bytes"], Path(stem + ".olean").stat().st_size
-    def report(group, names):
-        times, peaks, sizes = zip(*(stats(name) for name in names))
-        print(f"{group}: {len(times)} modules, {sum(times):.2f} s, peak {max(peaks)} bytes, largest object {max(sizes)} bytes")
-    plans = sys.argv[1:]
-    for index in range(6, 14, 2):
-        report(plans[index].removeprefix("ReadBackDecl"), plans[index:index+2])
-    report("Production", plans)
-    report("Full replay", [p.stem for p in Path(".").glob("*.log")])
+    totals = []
+    for name in Path("order").read_text().splitlines():
+        obj = Path(name + ".olean")
+        rows = Path(name + ".log").read_text().splitlines()
+        rec, = (json.loads(row) for row in rows if row.startswith('{"exit":'))
+        if rec["exit"] or rec["stop_reason"] or not 0 < obj.stat().st_size < 2**26:
+            raise SystemExit(f"guard or object failed for {name}")
+        if any("sorryAx" in row or "declaration uses 'sorry'" in row for row in rows):
+            raise SystemExit(f"unproved declaration in {name}")
+        totals.append((rec["wall"], rec["peak_bytes"], obj.stat().st_size))
+    times, peaks, sizes = zip(*totals)
+    print(f"{len(times)} modules, {sum(times):.2f} s, peak {max(peaks)}, largest object {max(sizes)}")
     PY
 
-# Add proof modules to a fresh overlay, never to the installation.
-[private]
-verify install out guards audit count +modules:
+# Serial stock-kernel build. No installed modules in the search path.
+cp27 packets out guards: (stage packets out)
     #!/usr/bin/env bash
     set -euo pipefail
-    checker={{quote(install)}}/checker
+    export LC_ALL=C.UTF-8
     out={{quote(out)}}
-    cd "$out"
-    read -r -a modules <<< {{quote(modules)}}
-    for mod in "${modules[@]}"; do
-        echo "Checking $mod"
-        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
-            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
-        test -s "$mod.olean"
-    done
-    shasum -a 256 --check inputs.sha256 > inputs.checked
-    test "$(grep -hc '^audited ' {{quote(audit)}}.log)" = {{quote(count)}}
-    grep '^PASS ' {{quote(audit)}}.log
-
-cp17 install retained plain out guards scope="base": (cp14 install retained plain out guards scope) \
-    (verify install out guards "ReadBackTranslationChecks" "17" "ReadBackProposal" "ReadBackTranslateTail" "ReadBackTranslateZero" "ReadBackLowering" "ReadBackTranslationControls" "ReadBackTranslationChecks")
-
-# Keyed evidence, inventory and discriminators. No search or receipt issuance.
-cp20 install retained plain out guards scope="base": (cp17 install retained plain out guards scope) \
-    (verify install out guards "ReadBackEvidenceChecks" "22" \
-        "ReadBackProjection" "ReadBackEvidence" "ReadBackProduced" "ReadBackCatalog" \
-        "ReadBackInventory" "ReadBackSites" "ReadBackPublishTail" "ReadBackPublishZero" \
-        "ReadBackInventoryControls" "ReadBackEvidenceChecks")
-
-# Use only the isolated keyed scope variant. Recheck its transitive consumers.
-cp21 install retained plain out guards scope="keyed": (cp20 install retained plain out guards scope) \
-    (verify install out guards "ReadBackBound" "13" "ReadBackBound")
-
-cp22 install retained plain out guards scope="keyed": (cp21 install retained plain out guards scope) \
-    (verify install out guards "ReadBackObserved" "11" "ReadBackObserve" "ReadBackObserved")
-
-cp23 install retained plain out guards scope="keyed": (cp22 install retained plain out guards scope) \
-    (verify install out guards "ReadBackPaths" "18" "ReadBackReach" "ReadBackPaths")
-
-# Pin the CL-531 model and substitution, without its fixture searches.
-cp24 install retained plain out guards: (cp23 install retained plain out guards "substitution") \
-    (verify install out guards "ReadBackTransfer" "20" "ReadBackKeyed" "ReadBackComposed" \
-        "ReadBackReference" "ReadBackSubstitute" "ReadBackClosure" "ReadBackTransfer")
-
-cp25 install retained plain out guards: (cp24 install retained plain out guards) \
-    (verify install out guards "ReadBackReplay" "8" "ReadBackReplay")
-
-# Both outcomes and adversarial controls, without a keyed issuer.
-cp26 install retained plain out guards: (cp25 install retained plain out guards) \
-    (verify install out guards "ReadBackRefusals" "8" "ReadBackRefusals")
+    lean=$(ELAN_TOOLCHAIN="$(cat ../../Pipeline/lean-toolchain)" elan which lean)
+    (
+        cd "$out"
+        while read -r mod; do
+            echo "Checking $mod"
+            python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out" \
+                "$lean" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
+        done < order
+    )
+    just -f justfile check "$out"

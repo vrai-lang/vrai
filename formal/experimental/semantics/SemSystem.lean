@@ -131,14 +131,17 @@ def anyRes (f : TypeExpr → Res Bool) : List TypeExpr → Res Bool
 
 /-- Does a declared type state a bound anywhere, including in a variant's positional
 payloads and through a range alias? A type shape this slice does not read is a gap, so an
-unread bound can never drop slot 0. A bound on a table key is a gap. -/
+unread bound can never drop slot 0. A table states a bound if its key type or its value type
+does; both are read, so an unread value type is a gap beside a bounded key. -/
 def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
   | 0, _ => .gap .fuel
   | _ + 1, .mk (.range lo hi inc) _ => do let _ ← boundOf lo hi inc; pure true
   | n + 1, .mk (.path ⟨[c], _⟩ args) s =>
     match c.text, args with
     | "Map", [k, v] => do
-      if ← typeBound fr n k then .gap (.construct "bounded table key" s) else typeBound fr n v
+      let bk ← typeBound fr n k
+      let bv ← typeBound fr n v
+      pure (bk || bv)
     | "Set", [t] | "Seq", [t] => typeBound fr n t
     | x, [] =>
       if scalarType fr x then .ok false
@@ -152,6 +155,12 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
         | none, some t@(.mk (.range _ _ _) _) => typeBound fr n t
         | _, _ => .gap (.construct "field type" s)
     | _, _ => .gap (.construct "field type" s)
+  | n + 1, .mk (.anyTrait ⟨[i], _⟩ []) s =>
+    match Ident.lookup i.text fr.bound with
+    | some b => do
+      let marks ← mapM' (fun (d : FieldDecl) => typeBound fr n d.ty) b.struct.fields
+      pure (marks.any id)
+    | none => .gap (.construct "field type" s)
   | _ + 1, .mk _ s => .gap (.construct "field type" s)
 
 def bodyDepth : Nat := 16
@@ -179,7 +188,8 @@ def boundTypes (fr : Frame) : List TypeExpr :=
   fr.ctors.flatMap (fun (_, cs) => cs.flatMap fun c => match c.payload with
     | .positional tys => tys.flatMap (rangesIn 16)
     | _ => []) ++
-  fr.state.fields.flatMap (fun d => rangesIn 16 d.ty)
+  fr.state.fields.flatMap (fun d => rangesIn 16 d.ty) ++
+  fr.bound.flatMap (fun (_, b) => b.struct.fields.flatMap fun d => rangesIn 16 d.ty)
 
 def checkBounds : List TypeExpr → Option Loaded
   | [] => none
