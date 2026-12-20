@@ -1,5 +1,5 @@
-// Operators and built-in methods outside the slice are gaps before their operands run,
-// even where the Rust engine would fault inside an operand.
+// A built-in method outside the slice is a gap before its operands run, even where the Rust
+// engine would fault inside an operand. `++` on sequences is read, and faults as Rust does.
 
 struct State {
     x: Int,

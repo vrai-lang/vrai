@@ -142,7 +142,7 @@ experimental-semantics-effects runner out:
     "$py" -B "$runner" --lean-path "$out:$composed" "$lean" -j1 -M16384 -o "$out/SemEffectLink.olean" \
         -DwarningAsError=true SemEffectLink.lean > "$out/effects.txt"
     cat "$out/effects.txt"
-    for t in mem_agrees mem_reads_back tail_reads_back zero_no_sim; do
+    for t in mem_agrees tail_zero_agree step_frame mem_reads_back tail_reads_back zero_no_sim; do
         grep -q "\.$t' depends on axioms" "$out/effects.txt"
     done
     if grep -E "depends on axioms" "$out/effects.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \

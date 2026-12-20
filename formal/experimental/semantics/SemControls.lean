@@ -317,7 +317,7 @@ theorem int_first_branch : Safe natif "int_first" :=
 /-- A sequence `update` is a gap before its faulting operand runs. `++` on sequences is read
 (for the effects pilot's handlers): its faulting operand faults the slot and the clean one
 holds, as the Rust engine reports (`concat` faults, `concat_clean` is ok). -/
-theorem unread_operator_first :
+theorem sequence_operators :
     diagnoseAt builtins "concat" (st 0) = some (.ok (some (.predicateFault 0))) ∧
     diagnoseAt builtins "concat_clean" (st 0) = some (.ok none) ∧
     gapRule (diagnoseAt builtins "seq_update" (st 0)) = some "method" := by decide +kernel
@@ -460,7 +460,7 @@ theorem record_spread : Safe rec_spread "m" :=
 #print axioms nat_first_branch_violation
 #print axioms nat_first_let
 #print axioms int_first_branch
-#print axioms unread_operator_first
+#print axioms sequence_operators
 #print axioms constants_checked
 #print axioms constants_within
 #print axioms nat_positions_checked

@@ -117,27 +117,47 @@ protocol property, proved once, across a verified handler substitution.
 Done, in `formal/experimental/semantics`:
 
 - **Effect fragment** (`SemFrame`, `SemEval`, `SemSystem`): effect declarations, `type I = H`,
-  dispatch to the handler's implementation, instance values, pairs and pair patterns,
-  sequence `++`.
-- **Write-then-read** (`SemEffectControls`): `mem` safe over 15 states and `tail` over 13, as
+  dispatch to the handler's implementation, instance values, pairs and pair patterns, and
+  sequence `++`. Reading `++` changed one existing control (`sequence_operators`, formerly a
+  gap). It now faults and holds exactly as Rust reports.
+- **Write-then-read** (`SemEffectControls`): `mem` is safe over 15 states and `tail` over 13, as
   Rust reports. `zero` fails `read_back` on Rust's two-state trace (`checkReported`).
-- **The link** (`SemEffectLink`): `mem_agrees` checks the source successors equal the
-  Composed steps on all 15 states. `mem_reads_back` proves the property once.
-  `tail_reads_back` carries it to `Tail` by `obs_subst_safety`. `zero_no_sim` shows that no
-  relation makes `Zero` simulate `Mem`.
-- **Counters** (`counters_pilot.spock`, 70 states in Rust and Lean): instances start at 10, 20
-  and 0.
-  - An init swap fails `left_ok` in both.
-  - Wrong-path and crossed-key variants are rejected statically by Rust's handle discipline.
-    The source semantics, which has no such discipline, finds a reachable violation for each.
-  - Keyed isolation is checked over the closure and fails on the crossed model.
+- **The link** (`SemEffectLink`):
+  - `mem_agrees` and `tail_zero_agree` check that, for each handler, the source start is the
+    encoded initial world. On every source state (15, 13 and 10), the source successors equal
+    the steps of the hand-written Composed model.
+  - `mem_reads_back` proves the property once. `tail_reads_back` carries it to `Tail` by
+    `obs_subst_safety`. `zero_no_sim`: no relation makes `Zero` simulate `Mem`.
+  - `step_frame` applies `keyed_frame_prog`: a step at one key leaves every other key's
+    instance unchanged.
+- **Counters** (`counters_pilot.spock`, 70 states in Rust and Lean). Instances start at 10, 20
+  and 0, so an init swap fails `left_ok` in both, on the same trace.
+  - Wrong-path (`counters_confused.spock`) and crossed-key (`counters_crossed.spock`) variants
+    are rejected statically by Rust's handle discipline, so Rust reports no trace.
+  - The source semantics has no such discipline. It accepts them, and replays a hand-written
+    reachable violation for each.
+  - Keyed isolation is a finite check over the closure. It fails on the crossed model's
+    first step.
+
+Rust evidence: `spock check FILE --json` on each fixture.
+
+| Fixture | Model | Rust outcome |
+| --- | --- | --- |
+| `write_read` | `mem` | ok, 15 states |
+| `write_read` | `tail` | ok, 13 states |
+| `write_read` | `zero` | `State::read_back` fails, 2-state trace |
+| `counters_pilot` | `good` | ok, 70 states |
+| `counters_pilot` | `swapped` | `State::left_ok` fails, 2-state trace |
+| `counters_confused` | | handle discipline error |
+| `counters_crossed` | | handle discipline error |
 
 Not done:
 
 - The keyed-log observation control (item 4).
 - The 625-state closure. The corpus models gap at the bounded table key `Map<Node, ...>`.
-- A source-side statement linked to `keyed_frame`. The Composed model uses `Handler.keyed`,
-  so `keyed_frame` applies to it directly.
+- Receipts and the F0029 assembly on effect models. Only `checkSafe` and `checkReported` were
+  exercised.
+- A Composed model of the counters.
 
 ## Risks
 

@@ -9,10 +9,13 @@ import Composed.EffectKeyed
 module states it as a Composed `EModel` with one `Log` instance per key (`Handler.keyed`), binds
 the three handlers, and connects the two developments:
 
-* `mem_agrees`: on every state of the source closure of `mem`, the source successors are
-  exactly the encoded outcomes of the Composed actions bound to `Mem`, computed by `Act.eval`
-  and certified complete by `eval_exact`. The source semantics and the Composed model take the
-  same steps.
+* `mem_agrees`: the source start is the encoded initial world, and on every state of the
+  source closure of `mem` the source successors are exactly the encoded outcomes of the
+  Composed actions bound to `Mem`, computed by `Act.eval` and certified complete by
+  `eval_exact`. The source semantics and the Composed model take the same steps.
+  `tail_zero_agree` checks `Tail` and `Zero` against their source models the same way.
+* `step_frame`: under any handler, a step at one key leaves every other key's instance as it
+  was (`keyed_frame_prog`).
 * `mem_reads_back`: every behaviour of `M[Mem]` reads back what it wrote. The proof is an
   inductive invariant whose states are those of the source closure, decoded.
 * `tail_sim`, `tail_reads_back`: `Tail` simulates `Mem` (`HSim`), so `obs_subst_safety` carries
@@ -78,10 +81,15 @@ abbrev W (τ : Type) := Work × (Node → τ)
 
 def memV (l : List Int) : Val := .record "Mem" ["entries"] (.ofList [.seq (.ofList (l.map .int))])
 
-def encMem (w : W (List Int)) : Val :=
+def intV (t : String) (f : String) (z : Int) : Val := .record t [f] (.ofList [.int z])
+
+/-- A world as a source state, its instances encoded by `logV`. -/
+def enc {τ : Type} (logV : τ → Val) (w : W τ) : Val :=
   .record "State" ["round", "got", "want", "logs"]
     (.ofList [.int w.1.round, .int w.1.got, .int w.1.want,
-      .map (.ofList [node 0, node 1]) (.ofList [memV (w.2 0), memV (w.2 1)])])
+      .map (.ofList [node 0, node 1]) (.ofList [logV (w.2 0), logV (w.2 1)])])
+
+def encMem := enc memV
 
 def ints : List Val → Option (List Int)
   | [] => some []
@@ -94,7 +102,14 @@ def decLog : Val → Option (List Int)
     | _ => none
   | _ => none
 
-def decMem : Val → Option (W (List Int))
+def decInt (t f : String) : Val → Option Int
+  | .record t' [f'] vs => if t' = t ∧ f' = f then
+      match vs.toList with | [.int z] => some z | _ => none
+    else none
+  | _ => none
+
+/-- A source state as a world, its instances decoded by `decLog`. -/
+def dec {τ : Type} (decLog : Val → Option τ) : Val → Option (W τ)
   | .record "State" ["round", "got", "want", "logs"] vs => match vs.toList with
     | [.int r, .int g, .int x, .map ks ls] =>
       if ks.toList = [node 0, node 1] then
@@ -107,6 +122,8 @@ def decMem : Val → Option (W (List Int))
       else none
     | _ => none
   | _ => none
+
+def decMem := dec decLog
 
 /-- Two keyed worlds agree, compared at both keys. -/
 def weq {τ : Type} [DecidableEq τ] (a b : W τ) : Bool :=
@@ -142,21 +159,41 @@ def okState {σ : Type} (d : σ) : Option (Out σ Unit Unit) → σ
 
 /-- From each state of the source closure: it decodes and encodes back, the Composed search
 never gives up and never fails, and its outcomes, encoded, are the source successors. -/
-def agreeAt (ctx : Ctx) (v : Val) : Bool :=
-  match decMem v with
+def agreeAt {τ : Type} (h : Handler LogOp τ Unit) (e : τ → Val) (d : Val → Option τ) (ctx : Ctx)
+    (v : Val) : Bool :=
+  match dec d v with
   | none => false
   | some w =>
-    let os := model.labels.flatMap fun k => outs mem k w
-    decide (encMem w = v) && os.all isOk &&
-      (os.map fun o => encMem (okState w o)).all (· ∈ successors ctx v) &&
-      (successors ctx v).all (· ∈ os.map fun o => encMem (okState w o))
+    let os := model.labels.flatMap fun k => outs h k w
+    decide (enc e w = v) && os.all isOk &&
+      (os.map fun o => enc e (okState w o)).all (· ∈ successors ctx v) &&
+      (successors ctx v).all (· ∈ os.map fun o => enc e (okState w o))
 
-def agrees : Bool :=
-  match load writeRead "mem" with
-  | .ready ctx _ => S.all (agreeAt ctx)
+/-- The source model `m` and the Composed model bound to `h` take the same steps on the
+source closure, from the same start: the source's one start state is the encoded initial
+world `w0`. -/
+def agrees {τ : Type} (m : String) (h : Handler LogOp τ Unit) (e : τ → Val) (d : Val → Option τ)
+    (w0 : W τ) (n : Nat) : Bool :=
+  match load writeRead m with
+  | .ready ctx starts => decide (starts = [enc e w0]) && (closureOf writeRead m n).all (agreeAt h e d ctx)
   | _ => false
 
-theorem agrees_true : agrees = true := by decide +kernel
+def initMem : W (List Int) := (⟨0, 0, 0⟩, fun _ => [])
+
+def initTail : W Int := (⟨0, 0, 0⟩, fun _ => 0)
+
+def tailV := intV "Tail" "last"
+
+def zeroV := intV "Zero" "writes"
+
+theorem agrees_true : agrees "mem" mem memV decLog initMem 64 = true := by decide +kernel
+
+/-- `Tail` and `Zero` are checked against their source models the same way, over their 13
+and 10 source states. -/
+theorem tail_zero_agree :
+    agrees "tail" tail tailV (decInt "Tail" "last") initTail 64 = true ∧
+    agrees "zero" zero zeroV (decInt "Zero" "writes") initTail 64 = true := by
+  decide +kernel
 
 theorem mem_isOk {τ : Type} {h : Handler LogOp τ Unit} {k : Node} {w : W τ}
     (hk : (outs h k w).all isOk = true) {o : Out (W τ) Unit Unit} :
@@ -178,7 +215,7 @@ theorem mem_isOk {τ : Type} {h : Handler LogOp τ Unit} {k : Node} {w : W τ}
 the source closure: a step of `M[Mem]` from a decoded state is a source successor, encoded,
 and every source successor is one. -/
 theorem mem_agrees :
-    ∃ ctx starts, load writeRead "mem" = .ready ctx starts ∧
+    ∃ ctx starts, load writeRead "mem" = .ready ctx starts ∧ starts = [encMem initMem] ∧
       ∀ v ∈ S, ∃ w, decMem v = some w ∧ encMem w = v ∧
         (∀ w', model.toSpec (Handler.keyed mem) (fun _ => True) |>.next w w' →
           encMem w' ∈ successors ctx v) ∧
@@ -188,8 +225,9 @@ theorem mem_agrees :
   unfold agrees at h
   split at h
   · rename_i ctx starts e
-    refine ⟨ctx, starts, e, fun v hv => ?_⟩
-    have ha := List.all_eq_true.1 h v hv
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    refine ⟨ctx, starts, e, h.1, fun v hv => ?_⟩
+    have ha := List.all_eq_true.1 h.2 v hv
     unfold agreeAt at ha
     split at ha
     · cases ha
@@ -218,8 +256,6 @@ theorem mem_agrees :
   · cases h
 
 /-! ## The protocol proof, once -/
-
-def initMem : W (List Int) := (⟨0, 0, 0⟩, fun _ => [])
 
 /-- The decoded closure is an inductive invariant of `M[Mem]` on which `got = want`. -/
 def invCheck : Bool :=
@@ -258,6 +294,20 @@ theorem mem_reads_back (b : TypedTLA.Behavior (W (List Int)))
     hb
   exact fun i => (hT _ (hinv i)).1
 
+/-! ## The frame
+
+Every operation of `write_read(k)` names `k`, so under any handler, one instance per key, a
+step at `k` leaves every other key's instance as it was: `keyed_frame_prog`. -/
+
+theorem acts_opsIn (k : Node) : Prog.OpsIn (· = k) (model.acts k) :=
+  ⟨trivial, fun _ => ⟨trivial, fun _ => ⟨rfl, fun _ => ⟨rfl, fun _ => trivial⟩⟩⟩⟩
+
+theorem step_frame {τ : Type} (h : Handler LogOp τ Unit) {k j : Node} (hj : j ≠ k)
+    {w : W τ} {o : Out (W τ) Unit Unit} (hr : (model.bound (Handler.keyed h) k).Run w o) :
+    o.state.2 j = w.2 j := by
+  obtain ⟨tr, hl⟩ := (Prog.run_handle _ _ _ _).1 hr
+  exact Prog.keyed_frame_prog (acts_opsIn k) hl hj
+
 /-! ## Substitution -/
 
 /-- A `Tail` instance holds the last entry of the `Mem` instance it stands for. -/
@@ -288,7 +338,7 @@ theorem tail_reads_back (b : TypedTLA.Behavior (W Int))
 
 /-! ## The control: `Zero` -/
 
-def initZero : W Int := (⟨0, 0, 0⟩, fun _ => 0)
+def initZero : W Int := initTail
 
 def zeroNext : W Int := okState initZero ((outs zero 0 initZero).headD none)
 
@@ -340,6 +390,8 @@ theorem zero_no_sim :
 end SourceSem.EffectLink
 
 #print axioms SourceSem.EffectLink.mem_agrees
+#print axioms SourceSem.EffectLink.tail_zero_agree
+#print axioms SourceSem.EffectLink.step_frame
 #print axioms SourceSem.EffectLink.mem_reads_back
 #print axioms SourceSem.EffectLink.tail_reads_back
 #print axioms SourceSem.EffectLink.zero_no_sim

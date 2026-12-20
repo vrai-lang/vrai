@@ -113,7 +113,8 @@ theorem crossed_violation :
 
 Over every step of the closure, a key's instance changes only when its own count does: an
 operation at one key leaves every other key's instance unchanged. The crossed model breaks
-it, so the check discriminates. -/
+it, so the check discriminates: on the first step of `crossed_violation`, `b`'s instance
+changes while its count does not. -/
 
 def cellsOf (v : Val) : Option (List Val) := match v with
   | .record _ names vs => match field "cells" names vs.toList with
@@ -140,7 +141,9 @@ def isolatedOver (g : Surface.Graph) (m : String) (S : List Val) : Bool :=
 
 theorem keyed_isolation :
     isolatedOver countersPilot "good" (closureOf countersPilot "good" 256) = true ∧
-    isolatedOver countersCrossed "crossed" (closureOf countersCrossed "crossed" 256) = false := by
+    isolatedOver countersCrossed "crossed" (closureOf countersCrossed "crossed" 256) = false ∧
+    isolated (ct0 (cell 10) (cell 20)) (ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 0 (cell 0) (cell 1))
+      = false := by
   decide +kernel
 
 end SourceSem.EffectControls
