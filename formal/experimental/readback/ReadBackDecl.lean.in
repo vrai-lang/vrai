@@ -1,0 +1,19 @@
+import ReadBackPlan
+
+namespace F0029.RustSearch.ReadBack.Tests.@CASE@
+open _root_.Surface _root_.Surface.Check Production
+
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 6000000
+set_option cbv.maxSteps 850000
+attribute [local cbv_opaque] String.hash Std.HashMap.toList
+
+/-- The entire declaration state, witnessed by the result of production
+    checking. Splitting here keeps the next proof below the object limit. -/
+def declared : {s // declarations.run (start @MODEL@Data @RECORD@) = .ok ([],s)} := by
+  refine ⟨?_, ?_⟩
+  rotate_left
+  conv => lhs; cbv
+
+end F0029.RustSearch.ReadBack.Tests.@CASE@

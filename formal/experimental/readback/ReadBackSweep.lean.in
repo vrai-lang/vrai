@@ -1,0 +1,34 @@
+import ReadBackDecl@CASE@
+
+namespace F0029.RustSearch.ReadBack.Tests.@CASE@
+open _root_.Surface _root_.Surface.Check Production Kernel.Plain
+
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 9500000
+set_option cbv.maxSteps 1350000
+attribute [local cbv_opaque] String.hash Std.HashMap.toList
+theorem boolFn (body : Block) : fnBlock body .bool = block body (some .bool) := rfl
+attribute [local cbv_eval] boolFn exprBodyAt.eq_def binaryAt.eq_def defaultBinaryAt.eq_def
+  pairAt.eq_def pairRhsAt.eq_def binaryValuesAt.eq_def methodExprAt.eq_def
+  bindersAt.eq_def blockAt.eq_def stepAt.eq_def stepBranchAt.eq_def mapOfAt.eq_def
+  actionCallAt.eq_def callArgsAt.eq_def stepBlockAt.eq_def stepStmtAt.eq_def
+  ifExprAt.eq_def callExprAt.eq_def structExprAt.eq_def letPatternAt.eq_def
+
+/-- Both pending-work drains, model settings and all scheduled callables.
+    Keep the full result available to a later translation proof. -/
+def swept : {x // (remaining []).run declared.val = .ok x} := by
+  refine ⟨?_, ?_⟩
+  rotate_left
+  conv => lhs; cbv
+
+theorem references : swept.val.2.refs = @MODEL@Edges.foldl add {} := by cbv
+
+def state := @MODEL@Plan.choice.lastState @RECORD@ swept.val
+
+theorem accepts : checkModel @MODEL@.graph @MODEL@.id.model @RECORD@ = .ok state := by
+  rw [@MODEL@Input.exactGraph,@MODEL@Input.model]
+  exact @MODEL@Plan.choice.complete @MODEL@Plan.entry declared.property swept.property
+    references @MODEL@Plan.safe
+
+end F0029.RustSearch.ReadBack.Tests.@CASE@

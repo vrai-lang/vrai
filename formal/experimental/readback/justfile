@@ -96,6 +96,16 @@ stage install retained plain out:
         sed -n '/^namespace F0029.RustSearch.Kernel.Plain/,$p' ../f0029/RustSearchEdges.lean | sed '/^\/-- The proposal/,$d'
         echo 'end F0029.RustSearch.Kernel.Plain'
     } > "$out/ReadBackEdges.lean"
+    for model in tail zero; do
+        for mode in Plain Recorded; do
+            if [[ "$mode" == Plain ]]; then record=false; else record=true; fi
+            if [[ "$model" == tail ]]; then name="Tail$mode"; else name="Zero$mode"; fi
+            for step in Decl Sweep; do
+                sed -e "s/@MODEL@/$model/g" -e "s/@RECORD@/$record/g" -e "s/@CASE@/$name/g" \
+                    "ReadBack$step.lean.in" > "$out/ReadBack$step$name.lean"
+            done
+        done
+    done
     for model in tail zero one_proc two_procs three_rms; do
         case "$model" in
             tail|zero) src="$retained" ;;
