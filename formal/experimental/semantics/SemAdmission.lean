@@ -122,6 +122,11 @@ def table : List (Surface.Graph × String × Bool × Bool) := [
     (orders, "two_false", true, false),
     (orders, "two_faults", true, false),
     (ordersRange, "range_and_fault", true, false),
+    (pairKeyName, "m", false, false),
+    (pairKeyOrder, "m", false, false),
+  -- exception: a pair pattern that repeats a name is not read
+    (pairKeyRepeat, "m", false, false),
+    (pairQuant, "m", true, false),
     (plan, "field", true, false),
     (plan, "fine", true, false),
     (plan, "map_key", true, false),

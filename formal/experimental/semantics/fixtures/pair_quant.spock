@@ -1,0 +1,24 @@
+// A pair pattern in a quantifier binder, `any (a, b): ...`. The source semantics reads a pair
+// pattern only in a table's binder, so it gaps here whatever Rust does.
+
+type Node = 0..2;
+
+struct State {
+    round: Int,
+    p: Map<(Node, Node), Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, p: { (a, b) -> 0 for (a, b): (Node, Node) } }
+    }
+
+    action bump(self) -> State {
+        require self.round < 2;
+        any (a, b): (Node, Node) {
+            Self { ..self, round: self.round + 1, p: self.p.update((a, b), self.p[(a, b)] + 1) }
+        }
+    }
+}
+
+model m { init = State::init; next = State::bump; deadlock = false; }

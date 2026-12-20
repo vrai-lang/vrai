@@ -1,0 +1,22 @@
+// A pair table whose pattern repeats a name, `(a, a)`. Rust accepts it; the source semantics
+// refuses it on purpose (a conservative gap), since a repeated name has no single value to bind.
+
+type Node = 0..2;
+
+struct State {
+    round: Int,
+    p: Map<(Node, Node), Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, p: { (a, a) -> 0 for (a, a): (Node, Node) } }
+    }
+
+    action bump(self) -> State {
+        require self.round < 2;
+        Self { ..self, round: self.round + 1 }
+    }
+}
+
+model m { init = State::init; next = State::bump; deadlock = false; }

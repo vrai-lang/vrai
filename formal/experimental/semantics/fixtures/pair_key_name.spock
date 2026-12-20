@@ -1,0 +1,24 @@
+// A pair table whose key names a variable the binder pattern does not bind: `(a, c)` over
+// `(a, b)`. Rust rejects it, so the source semantics must not read the table (a gap).
+
+type Node = 0..2;
+
+struct State {
+    round: Int,
+    p: Map<(Node, Node), Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, p: { (a, c) -> 0 for (a, b): (Node, Node) } }
+    }
+
+    action bump(self) -> State {
+        require self.round < 2;
+        any q: (Node, Node) {
+            Self { ..self, round: self.round + 1, p: self.p.update(q, self.p[q] + 1) }
+        }
+    }
+}
+
+model m { init = State::init; next = State::bump; deadlock = false; }

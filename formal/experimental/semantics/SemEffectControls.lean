@@ -324,6 +324,55 @@ theorem bounded_pair_keys :
       (.predicateFalse 0) = true :=
   ⟨checkSafe_sound (S := closureOf boundedPairs "within" 64) (by decide +kernel), by decide +kernel⟩
 
+/-- The rule of the construct gap that `load` stops at, if there is one. -/
+def loadRule (g : Surface.Graph) (m : String) : Option String :=
+  match load g m with
+  | .gap (.construct r _) => some r
+  | _ => none
+
+/-- **Pair patterns are read only where Rust agrees.** A table over a pair pattern is read when
+its key names the pattern's two distinct names in order. Rust rejects a key in the other order
+(`pair_key_order`, `(b, a)` over `(a, b)`) and a key that names a variable the pattern does not
+bind (`pair_key_name`, `(a, c)`), so each is a gap at load, at the `support` guard on the key.
+A repeated name (`pair_key_repeat`, `(a, a)`) is accepted by Rust, and refused here on purpose:
+the pattern is not a pair binder, a conservative gap at the binder. -/
+theorem pair_pattern_refusals :
+    loadRule pairKeyOrder "m" = some "table key" ∧
+    loadRule pairKeyName "m" = some "table key" ∧
+    loadRule pairKeyRepeat "m" = some "table binder" := by
+  decide +kernel
+
+/-- A pair pattern in a quantifier binder is a gap, whether or not Rust accepts it (it does,
+`pair_quant`): the model loads, and its step is the gap. -/
+theorem pair_quant_gap :
+    (match load pairQuant "m" with | .ready _ starts => decide (bp0 ∈ starts) | _ => false) = true ∧
+    diagnoseAt pairQuant "m" bp0 = some (.gap (.frame "binder pattern")) := by
+  decide +kernel
+
+/-- **`checks_keys_in_range` on a real model.** In `bounded_keys`, `within` is safe, and the
+table `m` (`Map<Node, 0..=2>`, `Node = 0..2`) holds only keys 0 and 1 at every reachable state.
+The hypotheses of `checks_keys_in_range` are discharged on the loaded model: `m` is a declared
+state field, its type states a bound, and its type is a table keyed by the range `0..=1`; the
+checks at a reachable state come from `closure_mandatory` on the checked closure. -/
+theorem bounded_keys_in_range {ctx : Ctx} {starts : List Val}
+    (hl : load boundedKeys "within" = .ready ctx starts) {v : Val} (r : Reachable ctx starts v)
+    {nm : String} {ns : List String} {vs ks ws : Vals}
+    (hv : v = .record nm ns vs) (hw : field "m" ns vs.toList = some (.map ks ws)) :
+    ∀ k ∈ ks.toList, ∃ z, k = .int z ∧ 0 ≤ z ∧ z ≤ 1 := by
+  have hc : checkSafe boundedKeys "within" (closureOf boundedKeys "within" 32) = true := by
+    decide +kernel
+  have hf : (match load boundedKeys "within" with
+      | .ready ctx _ => decide (∃ d ∈ ctx.frame.state.fields, d.name.text = "m" ∧
+          typeBound ctx.frame bodyDepth d.ty = .ok true ∧
+          ofType ⟨ctx.frame, []⟩ d.ty = some (.map (.range 0 1) (.range 0 2)))
+      | _ => false) = true := by
+    decide +kernel
+  unfold checkSafe at hc
+  rw [hl] at hc hf
+  obtain ⟨d, hd, hn, hb, ht⟩ := of_decide_eq_true hf
+  have hw' : field d.name.text ns vs.toList = some (.map ks ws) := by rw [hn]; exact hw
+  exact checks_keys_in_range (closure_mandatory (closedSafe_closure hc) r) hd hb ht hv hw'
+
 theorem keyed_log_mem_closed : checkSafe keyedLog "mem" (closureOf keyedLog "mem" 400) = true := by
   decide +kernel
 
@@ -446,6 +495,9 @@ end SourceSem.EffectControls
 #print axioms SourceSem.checks_keys_in_range
 #print axioms SourceSem.EffectControls.bounded_nested_keys
 #print axioms SourceSem.EffectControls.bounded_pair_keys
+#print axioms SourceSem.EffectControls.pair_pattern_refusals
+#print axioms SourceSem.EffectControls.pair_quant_gap
+#print axioms SourceSem.EffectControls.bounded_keys_in_range
 #print axioms SourceSem.EffectControls.keyed_log_safe
 #print axioms SourceSem.EffectControls.corpus_bounded_keys
 #print axioms SourceSem.EffectControls.keyed_isolation

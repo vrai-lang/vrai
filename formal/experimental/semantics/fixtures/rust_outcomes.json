@@ -584,6 +584,34 @@
    "trace": 3
   }
  },
+ "pair_key_name.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "pair_key_order.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "pair_key_repeat.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 3,
+   "kind": "ok"
+  }
+ },
+ "pair_quant.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 15,
+   "kind": "ok"
+  }
+ },
  "plan.spock": {
   "exit": 150,
   "field": {

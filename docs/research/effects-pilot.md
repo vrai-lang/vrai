@@ -363,8 +363,23 @@ state field whose declared type is a table keyed by a range holds only integer k
 range. Its steps: `generated_present` (a field whose type states a bound makes the check
 present), `generated_within` (a passing check reads each such field with `withinType`), and
 `checkValue_map_keys` (a table passes the range check only if every key is in range). With
-`closure_mandatory`, it holds at every state of a closure that `checkSafe` accepts, so it
-applies to `keyed_log_safe` and each `within` model above.
+`closure_mandatory`, it holds at every state of a closure that `checkSafe` accepts. It needs a
+direct state field of type `Map<range, _>`, so it applies to `keyed_log` and to the
+`bounded_keys` `within` model, but not to `bounded_pairs` `within` (pair keys), `bounded_nested`
+(a sequence of tables) or `bounded_handler` (a table inside a handler instance's field).
+`bounded_keys_in_range` instantiates it on `bounded_keys` `within`: it discharges the field,
+bound and key-type hypotheses on the loaded model and takes the checks from `closure_mandatory`.
+
+The pair pattern is read only where Rust agrees. The key must name the pattern's two names in
+order, and the two names must differ. Rust rejects a key in the other order (`pair_key_order`,
+`{ (b, a) -> 0 for (a, b): ... }`) and a key naming a variable the pattern does not bind
+(`pair_key_name`, `(a, c)`); both are gaps at load (`pair_pattern_refusals`), and the
+admission table (`SemAdmission`) fails if either guard in `support` is removed, since load then
+reads a program Rust rejects. A repeated name (`pair_key_repeat`, `(a, a)`) is accepted by Rust
+and refused here on purpose (a conservative gap at the binder, an `EXCEPTIONS` entry in
+`rust_controls.py`); the admission table fails if the distinctness check goes. A pair pattern in
+a quantifier (`pair_quant`, `any (a, b): ...`) is accepted by Rust and loads; its step is a gap
+(`pair_quant_gap`).
 
 Still gaps: a pair pattern in a quantifier binder (`any (a, b): ...`), tuples other than
 pairs, pairs of non-scalar types as binder domains, and the other type shapes `typeBound`

@@ -47,6 +47,7 @@ EXCEPTIONS = {
     ("bits.spock", "shr"): "fixed-width integers are not read",
     ("computed.spock", "computed"): "range bounds that are not literals are not read",
     ("rec_other.spock", "m"): "records other than the state and handler structs are not read",
+    ("pair_key_repeat.spock", "m"): "a pair pattern that repeats a name is not read",
 }
 
 
