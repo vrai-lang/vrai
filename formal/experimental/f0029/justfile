@@ -1491,6 +1491,9 @@ experimental-bounded-export dump out:
     (cd fixtures && VRAI_CAPTURE=1 {{quote(dump)}} bounded_publish.spock) >{{quote(out)}}/surface.json
     printf %s workers >{{quote(out)}}/selection
 
+experimental-bounded-driver out case:
+    {{quote(out)}}/proof-only/python -B -OO bounded_family_cases.py {{quote(out)}}/spock {{quote(case)}}
+
 experimental-record-export dump:
     python3 -B record_family_cases.py export {{quote(dump)}}
 
