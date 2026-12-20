@@ -171,6 +171,23 @@ def twice (g : Graph) : Graph :=
   | .declaration "State" _ => true
   | _ => false
 
+-- A quantifier over a state collection is not over a fixed domain.
+def overState : List Item → List Item :=
+  List.map fun
+    | .impl i => .impl { i with items := i.items.map fun f =>
+        if f.name.text = "terminated" then
+          { f with body := .mk [] (.mk (.quant .all [.mk (.mk (.path ⟨[⟨"p", default⟩], default⟩) default)
+              (.in_ (.mk (.field (.mk .selfValue default) ⟨"pc", default⟩) default)) ⟨7, 9⟩]
+              (.mk [] (.mk (.bool true) default) default)) default) default }
+        else f }
+    | it => it
+
+#guard refused ((graph lostUpdate).map fun g => classifyInput lim
+    { g with files := g.files.map fun file => { file with ast := ⟨overState file.ast.items⟩ } }
+    ⟨"two_procs", []⟩) fun
+  | .expression "binder domain" ⟨7, 9⟩ => true
+  | _ => false
+
 /-! Both sides of the depth bound. -/
 
 def depthOf (s m : String) : Nat :=

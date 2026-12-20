@@ -412,6 +412,14 @@ def typeTest (key : String) (k : TypeExprKind) (s : Span) : Option Refusal :=
   | .tuple _ => some (.declaration key s)
   | .fnType .. | .anyTrait .. => some (.declaration key s)
 
+/-- A binder ranges over a fixed domain: a type (an atom domain or a literal range), a
+literal set, or a range with literal endpoints. A state collection is not fixed. -/
+def fixedDomain : Domain → Bool
+  | .type _ => true
+  | .in_ (.mk (.set _) _) => true
+  | .in_ (.mk (.range lo hi _) _) => lo.isLiteral && hi.isLiteral
+  | .in_ _ => false
+
 def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
   match c.body, n with
   | .constValue key, .expr (.mk k s) => constExprTest key k s
@@ -424,7 +432,9 @@ def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
   | _, .block _ | _, .arg _ | _, .stmt (.require ..) => none
   | _, .stmt (.let_ p _ _ s) => if p.isName then none else some (.expression "pattern" s)
   | _, .stmt (.requireLet _ _ s) => some (.expression "require let" s)
-  | _, .binder (.mk p _ s) => if p.isName then none else some (.expression "pattern" s)
+  | _, .binder (.mk p d s) =>
+    if !p.isName then some (.expression "pattern" s)
+    else if fixedDomain d then none else some (.expression "binder domain" s)
 
 def siteTest : Site → Option Refusal
   | .files n first => if n = 1 ∧ first then none else some (.units "files" default)
