@@ -21,17 +21,23 @@ count separately because concrete translation ignores refinement.
 
 ## Decision
 
-Use [#440's revised criterion](https://github.com/vrai-lang/vrai/issues/440#issuecomment-7782350144)
-as the body rule. Prove #248 for plain records, then extend one inventory
-and assembly. Write the source observations in step 4a now. Start the
-general #249 proof after constants, bounds and assumptions, so global
-safety accounts for failure before initialization from the outset.
+**Implementation update, 20 December 2026.**
+[F0029](F0029-evidence-producing-elaboration.md#connecting-spock-to-the-replacement-frontend)
+supersedes the recovery route in this plan. Derive structural evidence
+while checking the raw AST and consume it directly in lowering.
+Keep the completeness, independent source semantics, preservation,
+refusal, fault and control obligations below. In particular, account
+for failures before initialization. The old
+[#440 body criterion](https://github.com/vrai-lang/vrai/issues/440#issuecomment-7782350144)
+records what needed justification. Its recovery lanes remain parked.
+References below to finishing recorded-table proofs describe the
+historical implementation plan.
 
 **Decided by Josh on 2026-12-18.** #248 stays open as the umbrella until
 the agreed language and limits are covered. Step 1 establishes the base
 scope, which still excludes temporal and fairness requests.
 
-**Handoff condition.** At [f7fce1bb](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#statement-for-review)
+**Historical recovery handoff.** At [f7fce1bb](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#statement-for-review)
 `familySound` is conditional. Require `checkedCases` (coverage or a witnessed
 body limit after selection), disjointness, scanner agreement and
 `checkedSound`. Reuse any resulting `checkedComplete` at its actual scope.

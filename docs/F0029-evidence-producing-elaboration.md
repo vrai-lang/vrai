@@ -45,6 +45,71 @@ and the read or replay that necessitated them have gone, with evidence
 that their observable guarantee survives. No change to a reviewed
 claim or sign-off is made by this decision.
 
+### Connecting Spock to the replacement frontend
+
+**Decision, 20 December 2026.** The product goal is a trustworthy
+[Spock verdict](https://github.com/vrai-lang/vrai/issues/273) within
+its documented scope. Keep one evidence-producing Lean frontend for
+the opt-in strategies below. Ordinary Rust checking keeps its fast
+path. Users supply invariants and any strengthening. Vrai generates
+the proofs. The next integration milestone is the
+[Rust evidence bridge](https://github.com/vrai-lang/vrai/issues/585).
+
+| Request | Evidence to check | What success means |
+|---|---|---|
+| Certify a finite Rust search | Its retained states or its actual failure trace, linked to the executable IR and selected source | The reported safety result or the specific reported failure holds for this invocation. |
+| Prove a fixed instance by induction | Initialization, preservation, safety, applicable progress and fault obligations | The selected instance satisfies the requests. A failed proof leaves an open obligation. |
+| Prove a family by induction | The family domain, anchor and obligations for every admitted size | The result applies throughout the stated domain. One instance cannot establish it. |
+
+The [experimental proof-only driver](research/f0029-unified-driver.md)
+can also propose a finite closure or replay a supplied witness. It
+records `not_run` for the engine. Keep the execution policy explicit
+before search. A proof of the same property cannot attest to a Rust
+invocation whose evidence is missing. Never switch policies to hide a
+refusal or resource stop.
+
+**Reuse boundary.** Keep typed semantics, reachability, closure and
+replay theorems, effect and handle rules, the Rust collector and F0020
+validation wherever their premises hold. For example,
+[`Finite.certify`](../formal/experimental/f0029/FiniteVerdict.lean)
+already uses [`checkTree_sound`](../formal/Pipeline/Pipeline/Check.lean).
+[Fixed certificate transfer](research/f0029-instance-agreement.md#fixed-certificates-on-the-production-translation)
+reuses family agreement for tcommit and publish. Neither result binds
+the certificate to the Rust run. Replace table reads and the proofs
+needed solely to recover discarded decisions. Keep the old translator
+as a differential reference during migration. Resolve disagreements
+against independent semantics, including [#584](https://github.com/vrai-lang/vrai/issues/584).
+Preserve correct behavior and record reviewed corrections with regressions.
+
+**First installed bridge.** Use the two unchanged
+[Lost Update models](../spock/specs/lost_update.spock) and the
+[certified-run collection rules](certified-run.md#custody-and-execution).
+These are outstanding integration tests, even where the proof-only
+fixtures already pass.
+
+* **B1** checks the three-state cover from a fresh `one_proc` search.
+  Check all starts, successors, applicable mandatory checks and requests.
+  Reject removal of a required state.
+* **B2** replays the actual five-state `two_procs` witness from a legal
+  start through a clean prefix to the reported `State::no_lost_update`
+  occurrence and slot. Reject a skipped edge or relabelled property.
+* **B3** binds both answers to the invocation, source and imports,
+  selected graph, bindings, settings, ordered requests including
+  duplicates, executed IR and observed result. Require F0020 and the
+  [source verdict link](https://github.com/vrai-lang/vrai/issues/581).
+  Reject swapped models, changed guards, stale evidence and reordered
+  requests even after recomputing hashes. Withhold certification on any
+  missing link. A verifier failure stays distinct from a model failure.
+
+Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
+before and after integration. Report ordinary Rust, engine-linked and
+proof-only outcomes separately. Preserve the Rust performance gate.
+Land reviewed experimental slices incrementally. For
+[family automation](https://github.com/vrai-lang/vrai/issues/579),
+first show which generated terms and proofs survive replacement of the
+recording tables. Keep the independent holdout and driver graduation
+requirements. No signed claim changes at this milestone.
+
 ### Graduate proof capabilities through the driver
 
 Users supply models, properties and invariants. Vrai picks and runs a

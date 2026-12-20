@@ -14,6 +14,22 @@ must check the certification field, even for exit zero. Missing output,
 abnormal termination and unknown results are explicit collector failures.
 The parent reports the failure and withholds certification.
 
+## Planned F0029 integration
+
+The experiment below checks a fresh Rust search using compiled Lean.
+The [F0029 proof-only driver](research/f0029-unified-driver.md) can
+establish a result without running Rust search. Its report records
+`not_run` and cannot certify the answer from an earlier invocation.
+
+[Issue #585](https://github.com/vrai-lang/vrai/issues/585) connects the
+actual Rust collector to the replacement frontend. The first
+[acceptance tests B1 through B3](F0029-evidence-producing-elaboration.md#connecting-spock-to-the-replacement-frontend)
+check the retained cover for `lost_update.one_proc` and the reported
+trace for `lost_update.two_procs`. They require the same invocation,
+validated IR and selected source requests throughout. No second search
+may supply missing evidence. This integration remains experimental and
+pending. The existing commands and trust boundary below still apply.
+
 ## Running the experiment
 
 Use the [build recipe](../formal/experimental/certified/justfile) in
