@@ -23,6 +23,13 @@ assumption. Checking both digests does not prove that a parser produced
 the right graph. General correspondence under #273 remains open, so
 this experiment does not close #520.
 
+After elaboration the verifier reads the source and report again,
+decodes only the reviewed export and compares its quoted graph and
+selected model structurally with the compiled definition of `raw`.
+It checks the staged inputs and the reconstructed subject separately.
+For publish, `portableAnchor` ties size two to that literal graph,
+`workers` and the `Worker` carrier.
+
 ## Wire boundary with #582
 
 The portable artifact has its own schema, `vrai.portable-family/1`.
@@ -120,7 +127,8 @@ The literal claim reaches 48 project modules. The family additionally
 reaches `ParametricInput`, `DriverInput` and `Frame`. Each list is exact.
 These are proposed publish policies awaiting independent review.
 
-The proof traversal includes theorem bodies for both roots,
+The proof traversal includes theorem bodies for both roots, the anchor,
+label count and distinctness, family agreement, reported invariant keys,
 `slotAgreement` and `originalRequest`. Only `propext`, `Classical.choice`
 and `Quot.sound` are permitted axioms. The verifier compares every reused
 declaration with the trusted environment, then replays all additions

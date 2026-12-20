@@ -1,6 +1,6 @@
 import PublishInput
 import PortableBase
-import DriverUniversal
+import PortableGraph
 import ProductionEndpoints
 
 namespace F0029.Induction.Run
@@ -17,14 +17,20 @@ def expectedPublish : Prop := ∀ n : Nat, 0 < n →
 example : expectedExport := checkedExport
 example : expectedPublish := checkedPublish
 
+theorem portableAnchor :
+    graphAt 2 = raw.1 ∧ raw.2 = "workers" ∧ requestedFamily = "Worker" := by
+  have anchor : header.labels.length = 2 := by kernel_rfl
+  have same := original
+  rw [anchor, inputExact] at same
+  exact ⟨same, by kernel_rfl, by kernel_rfl⟩
+
 run_cmd do
+  Portable.checkGraph Portable.publish (← Lean.getEnv) ``raw
   audit ``checkedExport
   audit ``checkedPublish
   audit ``slotAgreement
   audit ``originalRequest
-  let actual ← IO.FS.readFile "claim.json"
-  unless actual == Portable.publish.subject.compress do
-    throwError "reconstructed family subject disagrees with verifier"
+  audit ``portableAnchor
 
 #print axioms checkedExport
 #print axioms checkedPublish

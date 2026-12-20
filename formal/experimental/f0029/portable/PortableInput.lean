@@ -96,7 +96,7 @@ private def verifyProofInputs (p : Policy) : IO Unit := do
 
 /-- Exact canonical encoding rejects duplicates, extra fields and trailing
 data. Only the reviewed graph ever reaches the Surface decoder. -/
-def prepare (p : Policy) : IO Unit := do
+def reviewedSurface (p : Policy) : IO ByteArray := do
   unless Lean.versionString == "4.37.0" do throw (IO.userError "wrong Lean version")
   let source ← readInput "source.spock"
   unless sha256 source == p.sourceHash do throw (IO.userError "unreviewed source")
@@ -110,6 +110,10 @@ def prepare (p : Policy) : IO Unit := do
     throw (IO.userError "wrong portable claim or seal")
   let surface := report.extract head.size (report.size - 1)
   unless sha256 surface == p.exportHash do throw (IO.userError "unreviewed Surface graph")
+  return surface
+
+def prepare (p : Policy) : IO Unit := do
+  let surface ← reviewedSurface p
   verifyProofInputs p
   IO.FS.writeBinFile "surface.json" surface
   IO.FS.writeFile "selection" p.model

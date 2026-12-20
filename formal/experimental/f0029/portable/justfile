@@ -108,7 +108,7 @@ finish runner bundle base source report work: (preflight runner bundle source re
         python3 -B "$runner" --lean-path "$work:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     }
     while IFS= read -r name; do check_leaf "$name"; done < proof
-    for name in PortablePublish PortableAudit PublishAudit; do
+    for name in PortableGraph PortablePublish PortableAudit PublishAudit; do
         cp "$bundle/$name.lean" "$name.lean"
         check_leaf "$name"
     done
@@ -129,8 +129,9 @@ audit-test runner base proof work:
     for dir in "$base" "$proof" "$work"; do [[ "$dir" = /private/tmp/* && "$dir" != *:* ]]; done
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
     mkdir -m 700 "$work"
-    cp tests/{AuditFixtures,AuditControls}.lean "$work/"
+    cp tests/{AuditFixtures,AuditControls,GraphControls}.lean "$work/"
+    cp "$proof"/{source.spock,report.json,surface.json,claim.json,family,selection} "$work/"
     cd "$work"
-    for name in AuditFixtures AuditControls; do
+    for name in AuditFixtures AuditControls GraphControls; do
         python3 -B "$runner" --lean-path "$work:$proof:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     done
