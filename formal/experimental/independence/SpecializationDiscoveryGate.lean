@@ -1,3 +1,4 @@
+import SpecializationDiscoveryOccurrence
 import SpecializationDiscoveryDeclarations
 import SpecializationDiscoverySource
 import Lean.Util.CollectAxioms
@@ -8,7 +9,8 @@ namespace Independence.Discovery
 open Lean Elab Command in
 run_cmd do
   for decl in [``read_origin, ``reader,
-               ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin] do
+               ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin,
+               ``select_origin, ``occurrence_origin, ``selected_method] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -20,4 +22,7 @@ run_cmd do
 #print axioms owner_at
 #print axioms method_origin
 #print axioms definition_origin
+#print axioms select_origin
+#print axioms occurrence_origin
+#print axioms selected_method
 end Independence.Discovery
