@@ -122,3 +122,56 @@ whole decision on the same preflight, `RustSearchKernel` runs the
 installed row code, and `CostBoundary` runs the separate suffix tests.
 The monolithic comparison and boundary probes remain outside the
 installation.
+
+## Checkpoints 10 to 12, guarded replay at `69f15a5f3`
+
+The complete transaction proof stayed below 3 GiB. The row check
+remained the largest process. This is a measurement on two fixed
+34-state observations, not a memory bound on larger packets.
+
+On the original packet, all 14 processes in the updated probe list
+passed. The whole decision used 7,403 MiB and 16.12 s. The installed
+row source used 2,171 MiB and 15.73 s. The row summaries retained
+the digest above. The separate boundary controls used 2,525 MiB
+and 6.00 s. The paired result supports a lower peak with similar
+wall time. No source, IR or F0029 obligation was removed.
+
+For a second measurement, we rebuilt the input-dependent proof from an
+empty packet directory on the retained Rust capture with SHA-256
+`1cac0cad155076de4b7a2f0cd1187778812ea6aabdde774f783563cd31b6cb75`.
+The following rows use the installed staging order, shared parents
+available, and sum wall time across sequential guarded Lean processes.
+The measurements here and in the preceding paragraph admitted each
+process with all three load averages below 14. RSS is the highest
+single-process reading in each group, rounded up to MiB.
+
+| Proof phase | Modules | Wall seconds | Peak RSS MiB |
+| --- | ---: | ---: | ---: |
+| Executable readiness | 1 | 0.59 | 994 |
+| Kernel rows and refusal controls | 1 | 15.93 | 2,172 |
+| Production checker, translation and alignment | 39 | 69.55 | 1,672 |
+| Final `Run.verified` | 1 | 0.73 | 1,033 |
+| Through the issuance theorem | 42 | 86.80 | 2,172 |
+| Separate receipt and statement tests | 2 | 3.64 | 1,096 |
+
+The Lost Update safety and violation packets also passed their full
+23-module plans. For all three packets the executable, row, frontend
+and final reports were byte-identical within each run. The compiled
+imports and endpoint axiom audits passed. `Run.verified` used only
+`propext`, `Classical.choice` and `Quot.sound`. The downstream proofs
+derived the engine-linked receipt, production and source readings,
+and passed the eight statement checks per packet. The generic compiled
+firewall checked 241 modules including the two probes.
+
+The controls rejected both missing successors with repaired counts,
+the changed occurrence, wrong family selection and 39 source receipt
+mutations. The different-selector proof passed. Substituting the
+two-process packet against the one-process derivation failed the
+kernel equality and axiom audit. None of these guarded runs wrote
+a claim.
+
+The [fresh installation gate](f0029-rust-capture.md#install-and-check)
+is separate. It checks the Rust parent, the sealed CLI, 25 installation
+damage cases and a second invocation with a different nonce and receipt.
+Those installed wall times and peaks cannot be inferred from the
+guarded proof measurements.
