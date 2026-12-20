@@ -44,8 +44,8 @@ def helperName? (g : Guarded) : Option Ident := do
   let .mk (.binary .and _ (.mk (.method _ m []) _)) _ := g.guard | none
   return m
 
-def canRef := {header.next with member := (helperName? commitArm).get (by kernel_rfl)}
-def noneRef := {header.next with member := (helperName? abortArm).get (by kernel_rfl)}
+def canRef := {syntaxHeader.next with member := (helperName? commitArm).get (by kernel_rfl)}
+def noneRef := {syntaxHeader.next with member := (helperName? abortArm).get (by kernel_rfl)}
 def canFn := ((source methods canRef).get (by kernel_rfl)).2
 def noneFn := ((source methods noneRef).get (by kernel_rfl)).2
 

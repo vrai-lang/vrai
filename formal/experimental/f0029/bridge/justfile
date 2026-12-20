@@ -42,6 +42,72 @@ leaf out module verified="":
         -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
     printf '\n'
 
+# Reuse the M5/M6 translation proofs without importing their evaluation
+# or safety suffix. The alias choices agree with experimental-family-passes.
+translation out family reuse="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && -f "$out/path" ]]
+    just --justfile ../challenge/justfile preflight
+    /Users/vera/.local/share/mise/installs/python/3.14.7/bin/python3 -B - "$out" {{quote(family)}} {{quote(reuse)}} <<'PY'
+    from pathlib import Path
+    import shutil
+    import sys
+    out, family = Path(sys.argv[1]), sys.argv[2]
+    reuse = Path(sys.argv[3]) if sys.argv[3] else None
+    if reuse and (reuse / "path").read_text().split(":")[2:] != (out / "path").read_text().split(":")[2:]:
+        raise SystemExit("shared module paths differ")
+    # Instance agreement can have older objects with the same module
+    # names. Rebuild the production proof dependencies from this tree.
+    common = {"Frame", "FamilyReaders", "FamilyResolution", "FamilySafetyTransfer"}
+    aliases = {
+        "tcommit": dict(Tail="CommitStep", Instance="CommitGoal", Checks="Absent"),
+        "publish": dict(Tail="PublishStep", Column="SetColumn", Instance="NoTypeCheck", Checks="Absent"),
+        "bounded_publish": dict(Tail="PublishStep", Column="StampColumn", Instance="PairRanges", Checks="StampRange"),
+    }[family] | dict(Goals="OneGoal")
+    order, shared = [], set()
+    def visit(name):
+        if name in shared or name in common or name.startswith("Pipeline."):
+            return True
+        if not name.startswith("Family") or name in order:
+            return False
+        src = Path("..") / ("Family" + aliases.get(name[6:], name[6:]) + ".lean")
+        fixed = True
+        for line in src.read_text().splitlines():
+            if line.startswith("import "):
+                fixed &= visit(line.split()[1])
+        shutil.copyfile(src, out / (name + ".lean"))
+        if reuse and fixed:
+            text = reuse / (name + ".lean")
+            obj = reuse / (name + ".olean")
+            if obj.is_file() and text.is_file() and text.read_bytes() == src.read_bytes():
+                shutil.copyfile(obj, out / obj.name)
+                shared.add(name)
+                return True
+        order.append(name)
+        return False
+    visit("FamilyFrontend")
+    visit("FamilyTemplate")
+    (out / "translation").write_text("".join(n + "\n" for n in order))
+    print(*order)
+    PY
+
+translation-leaf out module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$module" = Family* ]]
+    grep -Fxq "$module" "$out/translation"
+    just --justfile ../challenge/justfile preflight
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$(cat "$out/path")" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
+    printf '\n'
+
 # Stage a retained transport for separate, read-only inspection. Use a
 # different staging directory per packet. Run the emitted command there.
 packet out source sha directory:

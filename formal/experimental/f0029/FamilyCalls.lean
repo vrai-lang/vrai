@@ -13,7 +13,7 @@ def branch? (e : SExpr) (i : Nat) :=
   | .mk (.any [] (.arms es)) _ => es[i]?
   | _ => none
 
-def refOf (a : Invocation) := {header.next with member := a.method}
+def refOf (a : Invocation) := {syntaxHeader.next with member := a.method}
 
 variable {s : Check.St} {xs : List Ident}
 

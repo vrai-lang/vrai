@@ -8,7 +8,7 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def goalRef := header.invs.head (of_decide_eq_true (by kernel_rfl))
+def goalRef := syntaxHeader.invs.head (of_decide_eq_true (by kernel_rfl))
 def goalHeader := (source methods goalRef).get (by kernel_rfl)
 
 def goalCx (s : Check.St) := nextCx s (key goalRef) goalHeader.2.name.text
