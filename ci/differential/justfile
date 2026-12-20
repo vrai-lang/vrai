@@ -25,6 +25,8 @@ install delivery out:
     delivery={{quote(delivery)}}
     out={{quote(out)}}
     [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && "$out" != *:* ]]
+    # The guarded runner and the installed driver need Python 3.10+ as python3.
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'
     mkdir -m 700 "$out"
     mkdir "$out/modules"
     runner="$delivery/lane_lean.py"
