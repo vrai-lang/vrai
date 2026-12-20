@@ -1,0 +1,21 @@
+// A range whose endpoint is a model constant, not a literal, stays outside the first
+// graduation: F0029 must refuse it. A decided cell is listed under graduation.
+const TOP: Int;
+type Tier = 0..=TOP;
+struct S { tier: Tier }
+impl S {
+    action init() -> S { S { tier: 0 } }
+    action raise(self) -> S {
+        require self.tier < 2;
+        S { tier: self.tier + 1 }
+    }
+    action next(self) -> S { self.raise() }
+    fn ok(self) -> Bool { self.tier <= 2 }
+}
+model m {
+    const TOP = 2;
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    deadlock = false;
+}

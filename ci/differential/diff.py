@@ -47,6 +47,10 @@ from backends import ROOT, Tools  # noqa: E402
 SPECS = ROOT / "spock" / "specs"
 FIXTURES = backends.F0029 / "fixtures"
 REGRESSIONS = HERE / "regressions"
+# Controls outside the first graduation: F0029 must refuse each of them.
+GRADUATION = HERE / "graduation"
+# Constructs the first graduation leaves out; a decided F0029 cell on one is listed.
+OUTSIDE_GRADUATION = {"set_difference", "set_intersection", "computed_range"}
 # Specs the installed driver's own tests certify; small enough for every run.
 SPEC_MODELS = (("lost_update.spock", "one_proc"), ("lost_update.spock", "two_procs"),
                ("channel.spock", "three_data"), ("hanoi.spock", "three_disks"),
@@ -91,6 +95,8 @@ def collect(work: Path, seeds: range, corpus: bool) -> list[Case]:
             cases.append(Case(f"spec.{Path(name).stem}.{model}", SPECS / name, model, "corpus"))
     for path in sorted(REGRESSIONS.glob("*.spock")):
         cases.append(Case(f"reg.{path.stem}", path, "", "regression"))
+    for path in sorted(GRADUATION.glob("*.spock")):
+        cases.append(Case(f"grad.{path.stem}", path, "", "graduation"))
     gen = work / "inputs" / "generated"
     gen.mkdir(parents=True, exist_ok=True)
     for seed in seeds:
@@ -230,7 +236,7 @@ def provenance(tools: Tools) -> dict:
 def shrink_case(tools: Tools, case: Case, pair: str, cls: str, out: Path, budget: int) -> dict:
     """Minimize against the two checkers of the disagreeing pair only."""
     left, right = pair.split("~")
-    scratch = Path(tempfile.mkdtemp(dir="/private/tmp", prefix="cl-diff-shrink."))
+    scratch = Path(tempfile.mkdtemp(dir=backends.SCRATCH, prefix="cl-diff-shrink."))
 
     def run(text: str) -> tuple[dict, dict] | None:
         d = Path(tempfile.mkdtemp(dir=scratch))
@@ -319,6 +325,10 @@ def run_cmd(a) -> int:
     # A listed entry is stale when its case ran and no longer shows that difference.
     ran = {r["key"] for r in rows}
     stale = sorted(f"{k} {d}" for k, d in known if k in ran and (k, d) not in seen_known)
+    graduation = sorted(f"{r['key']} f0029 {r['outcomes']['f0029']['status']} on "
+                        + ",".join(sorted(OUTSIDE_GRADUATION & set(r["constructs"])))
+                        for r in rows if OUTSIDE_GRADUATION & set(r["constructs"])
+                        and r["outcomes"]["f0029"]["status"] in backends.DECIDED)
     by_class = {pair: dict(collections.Counter(r["cells"][pair]["class"] for r in rows))
                 for pair in ("rust~f0029", "rust~production", "production~f0029")}
     notes = collections.Counter(n for r in rows for c in r["cells"].values() for n in c.get("notes", []))
@@ -360,6 +370,7 @@ def run_cmd(a) -> int:
                "certified_agreeing": dict(certified), "floors": floors, "missed_floors": missed_floors,
                "plants": plants, "disagreements": new, "known": sorted(f"{k} {d}" for k, d in seen_known),
                "stale_known": stale, "regression_failures": regression_failures,
+               "graduation": graduation,
                "expected_regressions": sorted(f"{r['key']} {d}" for r in rows if r["origin"] == "regression"
                                               for d in r["disagreements"] if d not in r["new"]),
                "minimized": minimized, "coverage": table,
@@ -367,7 +378,8 @@ def run_cmd(a) -> int:
                "seconds": round(time.time() - started), "provenance": provenance(tools)}
     (work / "summary.json").write_text(json.dumps(summary, indent=1))
     print_summary(summary)
-    ok = not new and not stale and not missed_floors and not plants["missed"] and not regression_failures
+    ok = (not new and not stale and not missed_floors and not plants["missed"] and not regression_failures
+          and not (a.require_graduation and graduation))
     return 0 if ok else 1
 
 
@@ -389,6 +401,8 @@ def print_summary(s: dict) -> None:
         print(f"  EXPECTED {d}")
     for d in s["regression_failures"]:
         print(f"  REGRESSION {d}")
+    for d in s.get("graduation", []):
+        print(f"  GRADUATION {d}")
 
 
 def print_coverage(table: dict) -> None:
@@ -404,7 +418,7 @@ def one_cmd(a) -> int:
     tools = Tools.from_dirs(a.driver.resolve(), a.production.resolve())
     src = a.file.resolve()
     graph = backends.export(tools, src)
-    work = Path(tempfile.mkdtemp(dir="/private/tmp", prefix="cl-diff-one."))
+    work = Path(tempfile.mkdtemp(dir=backends.SCRATCH, prefix="cl-diff-one."))
     (work / "graph.json").write_text(json.dumps(graph))
     for model in [a.model] if a.model else graph["models"]:
         got = {"rust": backends.annotate(backends.rust(tools, src, model), graph, model),
@@ -421,7 +435,7 @@ def one_cmd(a) -> int:
 def static_cmd(a) -> int:
     lo, hi = (int(x) for x in a.seeds.split(":"))
     rows = []
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as d:
+    with tempfile.TemporaryDirectory(dir=backends.SCRATCH) as d:
         for seed in range(lo, hi + 1):
             p = directed.generate(seed)
             src = Path(d) / f"g{seed}.spock"
@@ -450,6 +464,8 @@ def main() -> int:
     r.add_argument("--seeds", default="")
     r.add_argument("--no-corpus", action="store_true")
     r.add_argument("--jobs", type=int, default=1)
+    r.add_argument("--require-graduation", action="store_true",
+                   help="fail when F0029 decides a case that uses a construct outside the first graduation")
     r.add_argument("--production-timeout", type=int, default=120,
                    help="seconds for one interpreted production verdict; over it the cell is refused")
     r.add_argument("--min-safe", type=int, default=0)

@@ -7,6 +7,7 @@ is printed, never dropped.
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 
 CONSTRUCTS = (
@@ -16,7 +17,8 @@ CONSTRUCTS = (
     "int_field", "nat_field", "bool_field", "range_field", "enum_field", "atom_field", "atom_start",
     "stutter_arm", "let_binding",
     "map_atom_key", "map_range_key", "set_field", "seq_field",
-    "map_comprehension", "map_update", "update_chain", "set_union", "set_difference", "membership",
+    "map_comprehension", "map_update", "update_chain", "set_union", "union_duplicates",
+    "set_difference", "set_intersection", "membership", "range_alias", "computed_range",
     "add", "sub", "mul", "extreme_literal", "negation",
     "require", "if_else", "spread", "self_constructor", "record_literal",
     "quant_all", "quant_exists",
@@ -47,6 +49,28 @@ def type_names(ty) -> Iterator[str]:
             yield "<range>"
 
 
+def _repeats(union: dict) -> bool:
+    """A union whose operands, flattened, name the same element or set twice."""
+    def operands(x: dict) -> list[str]:
+        k = x["kind"]
+        if "Binary" in k and k["Binary"]["op"] == "Union":
+            return operands(k["Binary"]["lhs"]) + operands(k["Binary"]["rhs"])
+        if "Set" in k:
+            return [json.dumps(_strip(e)) for e in k["Set"]]
+        return [json.dumps(_strip(x))]
+    seen = operands({"kind": {"Binary": union}})
+    return len(seen) != len(set(seen))
+
+
+def _strip(x):
+    """The node without source spans."""
+    if isinstance(x, dict):
+        return {k: _strip(v) for k, v in x.items() if k != "span"}
+    if isinstance(x, list):
+        return [_strip(v) for v in x]
+    return x
+
+
 def constructs(graph: dict, model: str) -> set[str]:
     found: set[str] = set()
     items = graph["files"][0]["ast"]["items"]
@@ -56,6 +80,10 @@ def constructs(graph: dict, model: str) -> set[str]:
             t = item["Type"]
             if t["def"] == "Atoms":
                 carriers.add(t["name"]["text"])
+            elif isinstance(t["def"], dict) and "Range" in t["def"].get("Alias", {}).get("kind", {}):
+                ends = t["def"]["Alias"]["kind"]["Range"]
+                literal = all("Int" in ends[e]["kind"] for e in ("lo", "hi"))
+                found.add("range_alias" if literal else "computed_range")
             elif "Variants" in t["def"] or isinstance(t["def"], dict):
                 enums.add(t["name"]["text"])
         if "Struct" in item:
@@ -147,9 +175,12 @@ def constructs(graph: dict, model: str) -> set[str]:
                 found.add("update_chain")
         elif name == "Binary":
             op = body["op"]
-            mapping = {"Add": "add", "Sub": "sub", "Mul": "mul", "Union": "set_union", "In": "membership"}
+            mapping = {"Add": "add", "Sub": "sub", "Mul": "mul", "Union": "set_union", "In": "membership",
+                       "Intersect": "set_intersection"}
             if op in mapping:
                 found.add(mapping[op])
+            if op == "Union" and _repeats(body):
+                found.add("union_duplicates")
             if op == "Sub" and "Set" in body["rhs"]["kind"]:
                 found.add("set_difference")
         elif name == "Unary" and body["op"] == "Not":

@@ -1,0 +1,19 @@
+// A range whose endpoint is an arithmetic expression stays outside the first graduation:
+// F0029 must refuse it. A decided cell is listed under graduation.
+type Tier = 0..=(1 + 1);
+struct S { tier: Tier }
+impl S {
+    action init() -> S { S { tier: 0 } }
+    action raise(self) -> S {
+        require self.tier < 2;
+        S { tier: self.tier + 1 }
+    }
+    action next(self) -> S { self.raise() }
+    fn ok(self) -> Bool { self.tier <= 2 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    deadlock = false;
+}

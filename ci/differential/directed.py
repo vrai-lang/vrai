@@ -196,13 +196,29 @@ class Gen:
                      {"range_type", "range_scalar"})
 
     def seen(self, fields: list[str]) -> Field:
+        # Finite union, sometimes with operands that repeat an element.
+        union = self.pick(("self.seen | {p}", "self.seen | {p} | {p}", "{p, p} | self.seen",
+                           "self.seen | self.seen | {p}"))
+        tags = {"set_field", "union_duplicates"} if union != "self.seen | {p}" else {"set_field"}
         actions = [("see", "p", "        require !(p in self.seen);\n        "
-                    + self.write("seen", "self.seen | {p}", fields))]
-        if self.chance(0.5):
+                    + self.write("seen", union, fields))]
+        # Difference stays outside the first graduation; F0029 is expected to refuse it.
+        if self.chance(0.25):
             actions.append(("forget", "p", "        require p in self.seen;\n        "
                             + self.write("seen", "self.seen - {p}", fields)))
         preds = [f"exists q: {CARRIER} {{ !(q in self.seen) }}", f"all q: {CARRIER} {{ q in self.seen || true }}"]
-        return Field("seen", f"Set<{CARRIER}>", ["{}"], actions, preds, {"set_field"}, atoms=True)
+        return Field("seen", f"Set<{CARRIER}>", ["{}"], actions, preds, tags, atoms=True)
+
+    def tier(self, fields: list[str]) -> Field:
+        """A field of the literal range alias `Tier = 0..=TOP`, used as a binder too."""
+        self.alias_top = top = self.pick((1, 2))
+        guard = f"        require self.tier < {top};\n" if self.chance(0.75) else ""
+        actions = [("raise", "", guard + "        " + self.write("tier", "self.tier + 1", fields))]
+        if self.chance(0.5):
+            actions.append(("settle", "t", "        require t < self.tier;\n        "
+                            + self.write("tier", "t", fields)))
+        preds = [f"self.tier <= {top}", f"self.tier < {top}", "all t: Tier { t <= self.tier || t > self.tier }"]
+        return Field("tier", "Tier", ["0", str(top)], actions, preds, {"range_alias"})
 
     def log(self, fields: list[str]) -> Field:
         cap = self.pick((1, 2))
@@ -219,12 +235,13 @@ class Gen:
 
     # -- program ------------------------------------------------------------------------------
     def program(self) -> Program:
-        kinds = ["counter", "credit", "flag", "fill", "level", "mode", "slot", "seen", "owner", "log"]
+        kinds = ["counter", "credit", "flag", "fill", "level", "mode", "slot", "seen", "owner", "log", "tier"]
         chosen = self.rng.sample(kinds, self.pick((1, 2, 2, 3)))
         if "fill" in chosen and "level" in chosen and len(chosen) == 3:
             chosen.remove("level")
         names = {"counter": "count", "credit": "credit", "flag": "flag", "fill": "fill",
-                 "level": "level", "mode": "mode", "slot": "slot", "seen": "seen", "owner": "owner", "log": "log"}
+                 "level": "level", "mode": "mode", "slot": "slot", "seen": "seen", "owner": "owner", "log": "log",
+                 "tier": "tier"}
         fields = [names[k] for k in chosen]
         built = [getattr(self, k)(fields) for k in chosen]
         for f in built:
@@ -269,6 +286,9 @@ class Gen:
                     hi_incl = int(hi) if "..=" in f.ranged else int(hi) - 1
                     sig, call = f"(self, i: {lo}..={hi_incl})", f"self.{name}(i)"
                     range_arms.append((call, f.ranged))
+                elif param == "t":
+                    sig, call = "(self, t: Tier)", f"self.{name}(t)"
+                    range_arms.append((call, "Tier"))
                 else:
                     sig, call = "(self)", f"self.{name}()"
                     plain_arms.append(call)
@@ -289,7 +309,8 @@ class Gen:
             plain_arms = [a for a in plain_arms if a not in arms]
         for call, binder in range_arms:
             self.tags.add("range_binder")
-            groups.append(f"any i: {binder} {{ {call} }}")
+            var = "t" if binder == "Tier" else "i"
+            groups.append(f"any {var}: {binder} {{ {call} }}")
         groups += plain_arms
         if self.chance(0.15):
             groups.append("self")
@@ -337,6 +358,8 @@ class Gen:
             self.tags.add("atom_carrier")
         if "mode" in names_:
             out.append("type Mode = | Fresh | Used | Done")
+        if "tier" in names_:
+            out.append(f"type Tier = 0..={self.alias_top};")
         uses_generic = "Choice::<" in "\n".join(lines) or "Choice::<" in nxt
         if uses_generic:
             out.append("struct Choice<T> { value: T }\nimpl<T> Choice<T> {\n"
