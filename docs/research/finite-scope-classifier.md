@@ -81,7 +81,7 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - `children_listed` covers `Node.children` for each of the six node kinds;
 - `item_roots_listed` covers `itemBodySites` for every item that is not skipped.
 
-`skipped_refused` proves that skipped trait, spec and interface items and trait impls are refused at their item sites. Test, use and model items are skipped for the reasons above. A field added to `Surface.Syntax` gets a marker that no traversal lists, so the theorem stops elaborating. The sampler fails closed: a field that holds syntax through any container but a list, an option, a pair or a Surface inductive is an error, and `Surface.ArrayProbe` is the control. An impl is checked on both of its branches, as written and with one type parameter.
+`skipped_refused` proves that skipped trait, spec and interface items and trait impls are refused at their item sites. Test, use and model items are skipped for the reasons above. A field added to `Surface.Syntax` gets a marker that no traversal lists, so the theorem stops elaborating. The sampler fails closed. It unfolds definitions first, then scans every other inductive's constructor fields. A field that reaches syntax through anything but a list, an option, a pair or a Surface inductive is an error. Four probes are the controls: an `Array`, an `abbrev` alias, a `def` alias, and a structure outside `Surface` that wraps an expression. An impl is checked on both of its branches, as written and with one type parameter.
 
 `Sub` and `Root` remain the vocabulary of `covered`. `children_complete` and `root_sites` tie them to the two checked traversals.
 

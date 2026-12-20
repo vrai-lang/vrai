@@ -32,12 +32,27 @@ def nodeTypes : List Name :=
 def mentionsNode (ty : Expr) : Bool :=
   (ty.find? fun e => e.constName?.any nodeTypes.contains).isSome
 
-/-- Whether a field type holds syntax. It fails closed: a type that mentions a node type
-through anything but `List`, `Option`, pairs and Surface inductives is an error, since the
-sampler could not put a marker in it. -/
+/-- Whether a type reaches a node type anywhere: after unfolding definitions, in its
+arguments or, for any inductive, in its constructors' field types. -/
+partial def reachesNode (visited : List Name) (ty : Expr) : MetaM Bool := do
+  let ty ← whnf ty
+  if mentionsNode ty then return true
+  let some n := ty.getAppFn.constName? | return false
+  if visited.contains n then return false
+  let some (.inductInfo info) := (← getEnv).find? n | return false
+  let params := ty.getAppArgs.extract 0 info.numParams
+  info.ctors.anyM fun c => do
+    let cty ← instantiateForall
+      ((← getConstInfo c).instantiateTypeLevelParams ty.getAppFn.constLevels!) params
+    forallTelescope cty fun xs _ => xs.anyM fun x => do reachesNode (n :: visited) (← inferType x)
+
+/-- Whether a field type holds syntax. It fails closed: definitions are unfolded first, and
+a type that reaches a node type through anything but `List`, `Option`, pairs and Surface
+inductives is an error, since the sampler could not put a marker in it. -/
 partial def holdsNode (visited : List Name) (ty : Expr) : MetaM Bool := do
+  let ty ← whnf ty
   let unknown : MetaM Bool := do
-    if mentionsNode ty then throwError "the sampler cannot reach syntax inside {ty}"
+    if ← reachesNode [] ty then throwError "the sampler cannot reach syntax inside {ty}"
     return false
   match ty.getAppFn.constName? with
   | none => unknown
@@ -218,17 +233,32 @@ elab "#check_syntax_traversals" : command => liftTermElabM do
 
 #check_syntax_traversals
 
-/-- A Surface type that holds syntax in an `Array`, which the sampler cannot reach. -/
+/-! Controls: Surface types whose syntax the sampler cannot reach. Each must be refused. -/
+
 structure _root_.Surface.ArrayProbe where
   guards : Array Surface.Expr
 
-/-- Control: the sampler refuses the probe instead of skipping its field. -/
+abbrev _root_.Surface.Guards := Array Surface.Expr
+structure _root_.Surface.AbbrevProbe where
+  guards : Surface.Guards
+
+def _root_.Surface.GuardList : Type := Array Surface.Expr
+structure _root_.Surface.DefProbe where
+  guards : Surface.GuardList
+
+structure Outside where
+  e : Surface.Expr
+structure _root_.Surface.OutsideProbe where
+  o : Outside
+
 elab "#check_sampler_fails_closed" : command => liftTermElabM do
-  let refused ← try
-      discard <| holdsNode [] (mkConst ``Surface.ArrayProbe)
-      pure false
-    catch _ => pure true
-  unless refused do throwError "the sampler skipped syntax inside an Array"
+  for probe in [``Surface.ArrayProbe, ``Surface.AbbrevProbe, ``Surface.DefProbe,
+      ``Surface.OutsideProbe] do
+    let refused ← try
+        discard <| holdsNode [] (mkConst probe)
+        pure false
+      catch _ => pure true
+    unless refused do throwError "the sampler skipped syntax inside {probe}"
 
 #check_sampler_fails_closed
 

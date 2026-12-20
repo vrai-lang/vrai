@@ -91,7 +91,7 @@ experimental-scope-mutants runner out:
          "    (i.tyArgs.flatMap fun t => visits ⟨d, .typeOf i.ty.text, []⟩ lim.depth (.ty t)) ++\n", "",
          check),
         ("S3 syntax check: fail closed", "ScopeSyntaxCheck.lean",
-         '    if mentionsNode ty then throwError "the sampler cannot reach syntax inside {ty}"\n', "",
+         '    if ← reachesNode [] ty then throwError "the sampler cannot reach syntax inside {ty}"\n', "",
          check),
         ("S4 syntax check: generic impl signatures", "ScopeClassify.lean",
          ".member f true :: sigSites lim d f ++", ".member f true ::", check),
