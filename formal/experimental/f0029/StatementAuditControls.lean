@@ -228,6 +228,15 @@ end
 
 theorem mutualFamily : Shown' := .shown
 
+/-- A guarantee whose constructor states a fact, and the same guarantee
+with that fact weakened to `True`. -/
+inductive Obliged : Prop
+  | mk (_ : innerBound = 5) : Obliged
+inductive Loose : Prop
+  | mk (_ : True) : Loose
+theorem obliged : Obliged := .mk rfl
+theorem loose : Loose := .mk trivial
+
 /-- A statement over a field of a structure the policy lists. -/
 theorem fieldOnly (M : Pipeline.Model) : M.invs = M.invs := rfl
 
@@ -387,6 +396,14 @@ run_cmd liftTermElabM do
   -- A mutual family is one declaration, so its other half is walked too.
   expect "mutual family" (← allows ``mutualFamily certifyPolicy [(← getEnv).mainModule])
     "forbidden Pipeline.Exact from Pipeline.Model"
+  -- A constructor's fact is keyed by its field and head, so weakening it
+  -- to `True` changes the key and not only a digest.
+  let premises := fun (n : Name) => do
+    return ((← findings n).filter (·.kind == .premise)).map (·.key)
+  unless (← premises ``obliged) == #["F0029.StatementAudit.Controls.Obliged.mk#0 Eq"] do
+    throwError "premise of obliged: {← premises ``obliged}"
+  unless (← premises ``loose) == #["F0029.StatementAudit.Controls.Loose.mk#0 True"] do
+    throwError "premise of loose: {← premises ``loose}"
   -- A structure's meaning includes its fields, so an entry admits them.
   let fields ← allows ``fieldOnly ⟨[``Pipeline.Model], ← modulesOf [``Pipeline.Model]⟩
   unless fields.isEmpty do throwError "allowlist rejected a field of a listed structure: {fields}"

@@ -20,6 +20,10 @@ inductive Kind where
   | opaque
   /-- The head of a `Decidable` instance reduced by `decide` in the proof. -/
   | decidable
+  /-- A Prop field of a constructor or structure the conclusion opens that
+  opens to no other finding, such as an equation: one obligation the
+  guarantee states, keyed by its constructor field and head. -/
+  | premise
   /-- A closed premise that is false, so the statement says nothing. -/
   | vacuous
   /-- The whole statement with its non-core definitions. One per endpoint. -/
@@ -32,6 +36,7 @@ def Kind.tag : Kind → String
   | .conditional => "conditional"
   | .opaque => "opaque"
   | .decidable => "decidable"
+  | .premise => "premise"
   | .vacuous => "vacuous"
   | .statement => "statement"
 
@@ -242,7 +247,15 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
           let ft ← inferType x
           let here := s!"{path}|{ctor}#{i}"
           if ← isProp ft then
-            acc := acc ++ (← conclusion here ft (fuel - 1) (seen.insert head))
+            let sub ← conclusion here ft (fuel - 1) (seen.insert head)
+            -- A closed fact opens to nothing, so it is keyed itself. A
+            -- recursive occurrence repeats the guarantees already listed.
+            let recursive := match ft.getAppFn with
+              | .const c _ => ind.all.contains c
+              | _ => false
+            if sub.isEmpty && !recursive then
+              acc := acc.push (← finding .premise s!"{ctor}#{i} {StatementAudit.head ft}" ft)
+            acc := acc ++ sub
           else
             acc := acc ++ (← witness here ft fuel)
           i := i + 1
@@ -281,7 +294,10 @@ where
       for x in fields, name in info.fieldNames do
         let ft ← inferType x
         if ← isProp ft then
-          out := out ++ (← conclusion s!"{path}.{s}.{name}" ft (fuel - 1))
+          let sub ← conclusion s!"{path}.{s}.{name}" ft (fuel - 1)
+          if sub.isEmpty then
+            out := out.push (← finding .premise s!"{s}.{name} {StatementAudit.head ft}" ft)
+          out := out ++ sub
         else
           out := out ++ (← witness s!"{path}.{s}.{name}" ft (fuel - 1))
       return out
@@ -436,15 +452,24 @@ def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Findin
       unless prop do
         out := out ++ (← structureFields s!"#{i}" t [])
     let concl ← conclusion "⊢" body 64
-    for f in concl do out := out.push f
+    -- A constructor field is one obligation wherever the conclusion meets
+    -- it, so its first occurrence names it.
+    let mut premises : Std.HashSet String := {}
+    for f in concl do
+      if f.kind == .premise then
+        if premises.contains f.key then continue
+        premises := premises.insert f.key
+      out := out.push f
     -- A false conditional is not vacuous: under a disabled deadlock check,
     -- for one, the guarantee simply makes no deadlock statement.
     return out
   let deps ← closure (#[endpoint] ++ info.type.getUsedConstants)
   -- The endpoint's own name is not part of what it states.
   let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) spliced
+  -- A premise digest is its own: a change to one obligation moves only its
+  -- entry, which a refreshed ledger then shows by name.
   out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
-    if f.hash == 0 then f else { f with hash := mixHash f.hash ch }
+    if f.hash == 0 || f.kind == .premise then f else { f with hash := mixHash f.hash ch }
   out := out ++ (← opaqueFindings (deps.filter (· != endpoint)))
   for h in ← decidableHeads endpoint deps do
     out := out.push { kind := .decidable, key := toString h }

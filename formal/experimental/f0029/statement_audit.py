@@ -671,6 +671,58 @@ DEADLOCK = ("align, through Links.inventory, pins deadlock off for the core, sou
 WITNESS = "a fact about the rows or trace the checker built, proved for that witness"
 FILTER = "the stated meaning excludes states the model constraints reject"
 
+# Every premise key the reviewed statements state, by the constructor or
+# structure it belongs to (#577 CP13). A premise is matched exactly, so a
+# field weakened to another head, such as `True`, enters no ledger.
+PREMISES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "CertifiedRun.CoverOK": ("the cover the checker built is closed under the IR step",
+        (".closed Eq",)),
+    "F0029.Finite.Certified": ("the certificate pins its input, loaded model and initial states",
+        (".initialized And", ".input Eq", ".loaded And")),
+    "F0029.Finite.Filtered.CertifiedFiltered": ("the certificate pins its input and loaded model",
+        (".input Eq", ".loaded And")),
+    "F0029.Frame.Selected": ("the selected frame records its origin",
+        (".origin Eq",)),
+    "F0029.Induction.Result": ("the result pins the selected, loaded and checked model",
+        (".checked Eq", ".loaded And", ".selected Eq")),
+    "F0029.Induction.Run.Exact": ("the instantiated family has exactly the reviewed shape",
+        (".body Eq", ".checks Eq", ".init Eq", ".next Eq", ".policy Eq", ".refs Eq", ".slot Eq", ".unconditional Eq")),
+    "F0029.Machine.Checked.Clean": ("a clean verdict starts from the model's initial states",
+        (".initial Eq",)),
+    "F0029.Machine.Checked.Violation": ("a violation verdict carries its replayed traces",
+        (".coreTrace Pipeline.IsTrace", ".failed Exists", ".replay Eq", ".sourceTrace F0029.Machine.Source.trace")),
+    "F0029.Machine.Source": ("the source plan's origins are the declarations it was built from",
+        (".closedOrigins Eq", ".declarations Eq", ".origins Eq")),
+    "F0029.RustSearch.Evidence.closure": ("an obligation of the closure evidence",
+        ("#11 List.Perm", "#13 Eq", "#3 Ne", "#4 List.Nodup", "#5 Eq")),
+    "F0029.RustSearch.Evidence.invariant": ("an obligation of the invariant evidence",
+        ("#10 Eq", "#11 Eq", "#12 Eq", "#18 Eq", "#19 Eq", "#20 Eq", "#8 Eq", "#9 Eq")),
+    "F0029.RustSearch.Links": ("the links pin each pipeline stage to the packet",
+        (".accepted Eq", ".bound Scope.Bound", ".engine Eq", ".front Eq", ".inventory Eq", ".loaded Eq", ".lowered Eq", ".plainOK Eq", ".produced Eq", ".ready Eq")),
+    "F0029.RustSearch.SameRows.cons": ("the core and source rows agree row by row",
+        ("#5 Eq",)),
+    "Independence.Profile.Present": ("the recorded profile is the declaration's own",
+        (".signature Eq", ".source Eq")),
+    "Independence.Profile": ("the recorded profile's body and output are fixed",
+        (".body Eq", ".output Independence.Ground")),
+    "SourceSem.Domain.FiniteClaim": ("the claim lies in the checker's domain",
+        (".inCheckerDomain Exists",)),
+    "SourceSem.Outcome.FiniteViolation": ("the violation lies in the checker's domain",
+        (".inCheckerDomain Exists",)),
+    "TypedTLA.HasType.sub": ("a typing rule's side condition",
+        ("#5 TypedTLA.Subtype",)),
+    "TypedTLA.HasType.var": ("a typing rule's side condition",
+        ("#3 Eq",)),
+    "TypedTLA.HasTypeM.call": ("a typing rule's side condition",
+        ("#6 Eq",)),
+    "TypedTLA.HasTypeM.sub": ("a typing rule's side condition",
+        ("#6 TypedTLA.Subtype",)),
+    "TypedTLA.HasTypeM.var": ("a typing rule's side condition",
+        ("#4 Eq",)),
+    "TypedTLA.Reachable.init": ("a reachable state starts from an initial state",
+        ("#1 F0029.Machine.Source.starts",)),
+}
+
 # (kind, key pattern, discharge). The first match wins. A finding that
 # matches no rule cannot enter the ledger, so the audit fails on it. A
 # pattern that starts with @cases@ applies only to the cases it matches.
@@ -828,6 +880,10 @@ RULES: list[tuple[str, str, str]] = [
 
 def classify(case: str, endpoint: str, kind: str, key: str,
              used: set[int] | None = None) -> str | None:
+    if kind == "premise":
+        found = [why for owner, (why, fields) in PREMISES.items()
+                 if any(key == owner + f for f in fields)]
+        return f".semantic {json.dumps(found[0])}" if found else None
     for i, (rule_kind, pattern, discharge) in enumerate(RULES):
         if pattern.startswith("@"):
             scope, pattern = pattern[1:].split("@", 1)
@@ -870,6 +926,10 @@ def write_ledger(runs: list[Path]) -> None:
     # A rule that classifies nothing would admit a future finding unreviewed.
     dead = [RULES[i][1] for i in range(len(RULES)) if i not in used]
     require(not dead, "rules that match no finding:\n" + "\n".join(dead))
+    stated = {row.split("\t")[2] for run in runs for f in run.glob("*/inventory.txt")
+              for row in f.read_text().splitlines() if row.split("\t")[1] == "premise"}
+    stale = sorted(o + f for o, (_, fs) in PREMISES.items() for f in fs if o + f not in stated)
+    require(not stale, "premises that no statement states:\n" + "\n".join(stale))
     path = HERE / "StatementAuditLedger.lean"
     text = path.read_text()
     head = text.split("-- generated\n", 1)[0]
