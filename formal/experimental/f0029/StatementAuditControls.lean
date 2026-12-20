@@ -665,6 +665,16 @@ run_cmd liftTermElabM do
   for control in [``readsSelA, ``readsSelA3, ``readsSelB, ``readsPairSel] do
     expect s!"smart-unfolded selector {control}" (← allows control safePolicy [main])
       s!"{control}: forbidden Pipeline.blockSize from Pipeline.Model"
+  -- The kernel gate on the reduced form: a definitionally equal form passes,
+  -- a well-typed form that is not the statement fails, and so does an
+  -- ill-typed one even where it reduces to the statement.
+  let truth := mkConst ``True
+  unless ← formAgrees (mkApp2 (mkConst ``id [1]) (.sort 0) truth) truth do
+    throwError "control formAgrees refused a definitionally equal form"
+  if ← formAgrees (mkConst ``False) truth then
+    throwError "control formAgrees accepted a form that is not the statement"
+  if ← formAgrees (mkApp2 (mkConst ``id [1]) (mkConst ``Nat) truth) truth then
+    throwError "control formAgrees accepted an ill-typed form"
   -- So does a compiled replacement on such a selector, for the opaque search,
   -- through a predicate and through a structure value.
   for control in [``readsSelCompiled, ``readsPairCompiledSel] do

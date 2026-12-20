@@ -68,7 +68,13 @@ For every endpoint the audit checks, in Lean:
    it: `Kernel.check` type-checks it, and `Kernel.isDefEq` confirms it equals
    the statement. Past the unfolding budget (4096 predicate unfoldings) the
    statement itself is searched; plain delta is definitionally exact, so the
-   kernel check is now a second line rather than the path a control exercises. Which binders are predicates is still decided by Meta here
+   kernel check (`formAgrees`, tested directly on an equal, an unequal and
+   an ill-typed form) is a second line. By design the search does not reach
+   constants the form discards: projecting a constructed value keeps only the
+   field read and drops the constructor's other fields, and beta reduction
+   drops arguments a function does not use. Compiled code in those positions
+   cannot change what the statement says; it stays pinned by the
+   `⊢ definitions` row, which hashes the statement's whole closure. Which binders are predicates is still decided by Meta here
    (`forallTelescopeReducing`); a wrong decision can change only the form, which
    the kernel then checks. Every head the reduction consumed (unfolded predicates,
    projections, constructed values such as a structure-literal function) is

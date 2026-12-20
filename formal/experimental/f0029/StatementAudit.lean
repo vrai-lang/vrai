@@ -523,6 +523,15 @@ def closureHashWith (find : Name → Option ConstantInfo) (deps : Array Name)
 def closureHash (env : Environment) (deps : Array Name) (spliced : List Name) : UInt64 :=
   closureHashWith env.find? deps spliced (implementation env)
 
+/-- Whether the kernel accepts `form` as a type-correct term definitionally
+equal to `statement`. -/
+def formAgrees (form statement : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let lctx ← getLCtx
+  return match Kernel.check env lctx form with
+    | .ok _ => Kernel.isDefEqGuarded env lctx form statement
+    | .error _ => false
+
 /-- The statement with its predicate definitions unfolded and each
 projection of a constructed value reduced to that field, and the heads that
 reduction consumed: the unfolded predicates, projections and constructed
@@ -588,12 +597,7 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM (Expr × Array Name) :
     consume e
     return .visit e')
   if (← budget.get) == 0 then return (e, #[])
-  let env ← getEnv
-  let lctx ← getLCtx
-  let checked := match Kernel.check env lctx out with
-    | .ok _ => Kernel.isDefEqGuarded env lctx out e
-    | .error _ => false
-  unless checked do return (e, #[])
+  unless ← formAgrees out e do return (e, #[])
   return (out, (← consumed.get).toList.eraseDups.toArray)
 
 def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Finding) := do
