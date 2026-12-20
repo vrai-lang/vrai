@@ -94,3 +94,35 @@ assumptions. The remaining work is to infer typed translation results
 from the recorded sites and production rules, preserve both requests in
 order and identify the accepted model with `candidate n`. There is no
 unconditional production safety theorem for this input yet.
+
+## Checkpoint 12, ordered production actions
+
+The same proof generator derived both the parameterized map update in
+`enter` and the global scalar update under a universal guard in `raise`.
+It also derived the other three calls in the same run.
+[`derivedStep`](../../formal/experimental/f0029/realized/DerivedMoves.lean)
+uses the length of the exported branch list and builds an ordered
+`Arms.cons` proof with one subproof per position. Each invocation
+discharges the actual recording, definition, parameter, signature and
+binding premises of the production call rules. The rules for expressions
+and writes infer their typed outputs. A local tactic reads missing constructor
+fields from leaf equations (including projections and injections) and the
+kernel rechecks the equations. The quoted destination layout has its own
+equality proof. Neither the model name nor the proposed action participates
+in this derivation.
+
+[`orderedStep`](../../formal/experimental/f0029/realized/DerivedStep.lean)
+proves production `stepActOf` success on the recorded program at every
+positive size. Only after synthesis does `nextShape` identify its action
+with the generated template. This equality retains all alternatives,
+including repetitions. The separate structural correspondence theorem
+covers evaluations and faults. Initialization, both ordered requests,
+type predicates and production acceptance remain open at this checkpoint.
+
+The nine additional guarded leaves took 110.71 s total, peaking at
+1591.3 MiB. Branch proof synthesis took 97.36 s. The expanded checker
+gate has 53 standard axiom reports. These are incremental compilation
+costs on cached dependencies, excluding development attempts and the CLI.
+A layout attempt timed out at 3 million heartbeats. Proving the two
+table projection identities first brought the layout leaf to 3.98 s
+under a 240,000 heartbeat limit.

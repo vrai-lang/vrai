@@ -74,7 +74,9 @@ checker input generator shared:
     done
     just stage "$family" "$generator" "$shared" "$out"
     for m in FamilyTemplate ReceiptPattern ReceiptGenerated FamilyPasses FamilyDispatcher FamilySetup \
-        FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram; do
+        FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram \
+        FamilyDispatchTr FamilyVariantTr FamilyFieldValues FamilyFieldSteps DerivedLayout DerivedTerms \
+        DerivedCalls DerivedMoves DerivedStep; do
         just _source "$out" "$m"
         check "$out" "$m" "$(cat "$out/path")"
     done
@@ -85,8 +87,9 @@ audit root:
     set -euo pipefail
     root={{quote(root)}}
     logs=("$root"/{family,production}/*.log)
-    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 42 ]]
+    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 53 ]]
     if grep -hF 'depends on axioms:' "${logs[@]}" | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
-    for name in 'Bridge.Generated.correspondence' 'Induction.Run.recordedProgram' 'Induction.Run.checkedMove'; do
+    for name in 'Bridge.Generated.correspondence' 'Induction.Run.recordedProgram' 'Induction.Run.checkedMove' \
+        'Induction.Run.derivedStep' 'Induction.Run.nextShape' 'Induction.Run.orderedStep'; do
         grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "${logs[@]}"
     done
