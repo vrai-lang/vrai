@@ -47,10 +47,4 @@ theorem inferred (f : Family) (a : Bool) :
     (original f).profile (args f a) = some (f.profiles a) := by
   cases f <;> cases a <;> rfl
 
-theorem originalRecorded (f : Family) : Recorded (original f) (args f) := by
-  intro xs _
-  rw [source]
-  obtain ⟨s,run,h⟩ := f.recorded xs
-  exact ⟨s,run,fun a m => ⟨_,inferred f a,h a m⟩⟩
-
 end Independence.Selector

@@ -11,8 +11,11 @@ plan out:
     out = Path(sys.argv[1])
     plan(out, None, 0, 0)
     lib = out / "lib"
-    for suffix in ("Source", "Reduction", "Numbers", "Layouts", "Sequences", "Sets",
-                   "Production", "Selector", "Derivation", "Holdout", "Alias", "Audit"):
+    # Compile the structural theorem first, without the closed family tables.
+    for suffix in ("Source", "Reduction", "Selector", "Derivation", "Body", "Tree",
+                   "Trace", "Execution", "Drain", "Projection", "Allocation", "Lowering",
+                   "General", "Instances", "StructuralGate", "Numbers", "Layouts",
+                   "Sequences", "Sets", "Production", "Holdout", "Alias", "Audit"):
         name = "Specialization" + suffix
         emit("python3", "-B", DELIVERY / "lane_lean.py", "--lean-path", lib,
              LEAN, "-j1", "-M16384", "-DwarningAsError=true", "-R", HERE,

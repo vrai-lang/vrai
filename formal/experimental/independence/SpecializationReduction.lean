@@ -43,4 +43,25 @@ def table (b : Batch Bool) (p : Bool → Profile) (log : Log) :=
 
 def Family.profiles (f : Family) (a : Bool) := (f.row a).profile
 
+private theorem cover {xs : List Bool} (nd : xs.Nodup) : xs ∈ [] :: orders := by
+  match xs with
+  | [] => exact .head _
+  | [x] => cases x <;> decide
+  | [x,y] => cases x <;> cases y <;> simp_all [orders]
+  | x :: y :: z :: _ => cases x <;> cases y <;> cases z <;> simp_all
+
+theorem rowsOfTable {b : Batch Bool} {p : Bool → Profile}
+    (h : ∀ log, table b p log) : Rows b p targets :=
+  fun _ nd _ _ log => every.get (h log) (cover nd)
+
+theorem inDomain (xs : List Bool) : xs ⊆ targets := by
+  intro a _
+  cases a <;> decide
+
+theorem fits (xs : List Bool) : Fits xs := by
+  have h := cover (spec xs).1
+  unfold Fits
+  simp only [orders,List.mem_cons,List.not_mem_nil,or_false] at h
+  rcases h with h|h|h|h|h <;> rw [h] <;> decide
+
 end Independence.Cases

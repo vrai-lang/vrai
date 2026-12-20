@@ -1,10 +1,17 @@
 import SpecializationAlias
+import SpecializationProduction
 import SpecializationGate
 
 /-! Source-based SI-05 gate. The transitive audit includes all the reduction
 proofs and the real checker, including both declaration passes. -/
 namespace Independence.Selector
 open Cases Source
+
+theorem originalRecorded (f : Family) : Recorded (original f) (args f) := by
+  intro xs _
+  rw [source]
+  obtain ⟨s,run,h⟩ := f.recorded xs
+  exact ⟨s,run,fun a m => ⟨_,inferred f a,h a m⟩⟩
 
 theorem heldObservations (flag : Bool) (span : Surface.Span)
     {xs ys : List Bool} {a : Bool} (l : a ∈ xs) (r : a ∈ ys) (fuel : Nat)

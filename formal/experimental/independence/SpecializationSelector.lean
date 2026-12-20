@@ -1,4 +1,4 @@
-import SpecializationProduction
+import SpecializationReduction
 
 /-! A source-side construction of the selector profile. The source supplies a
 generic method body, its parameters, and ground arguments. No keys, resolved
