@@ -87,8 +87,10 @@ def main() -> None:
         result = verify(Path(folder), data)
     require(packet.read_bytes() == data, "parent input changed")
     reply = dict(schema="vrai.rust-search-claim/1", input=sha256(data).hexdigest(), **result)
-    with claim.open("x") as f:
-        json.dump(reply, f, separators=(",", ":"))
+    encoded = json.dumps(reply, separators=(",", ":")).encode()
+    with claim.open("xb") as f:
+        f.write(encoded)
+    print("claim-sha256", sha256(encoded).hexdigest(), file=sys.stderr)
     print("certified")
 
 

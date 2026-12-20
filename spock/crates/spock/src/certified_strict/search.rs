@@ -1,5 +1,7 @@
-//! #585. A strict run owns one search. At this stage the installation can only
-//! collect evidence. No observation, including an engine pass, earns a certificate.
+//! #585. A strict run owns one search. Only a sealed installation can
+//! submit it to the source checker. An observation alone earns nothing.
+mod acceptance;
+mod checker;
 mod input;
 mod observe;
 mod packet;
@@ -57,17 +59,30 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let call = Call::read(&args, paths, model, root);
     let mut engine = None;
+    let mut invocation = None;
+    let mut files = Vec::new();
     let result = call.and_then(|call| {
         let capture = collect(&tool_directory().map_err(failure)?, call)?;
+        invocation = Some(capture.frozen.run.clone());
+        files.extend(capture.frozen.inputs.files.keys().cloned());
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
         let staged = capture.stage()?;
-        staged.check(&capture)?;
+        let input = staged.check(&capture)?;
+        let reply = capture
+            .frozen
+            .checker
+            .as_ref()
+            .map(|checker| checker.verify(&capture, &staged, input.clone()));
         capture.frozen.recheck()?;
-        // No consumer is installed at the capture milestone.
-        staged.check(&capture)?;
-        Ok(capture)
+        anyhow::ensure!(staged.check(&capture)? == input, "staged digest changed");
+        match reply.transpose()? {
+            Some((claim, process)) => capture.accepted(claim, process),
+            None => Ok(report(Ok(&capture.frozen.run), engine.clone())),
+        }
     });
-    let (exit, out) = report(result.as_ref().map(|capture| capture.frozen.run.as_str()), engine);
+    let (exit, mut out) = result.unwrap_or_else(|err| report(Err(&err), engine));
+    out["invocation"] = json!(invocation);
+    out["files"] = json!(files);
     println!("{out}");
     ExitCode::from(exit)
 }

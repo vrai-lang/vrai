@@ -19,8 +19,8 @@ pub(super) struct Identity {
     model: String,
     bindings: Digest,
     sources: Digest,
-    graph: Digest,
-    settings: Digest,
+    pub(super) graph: Digest,
+    pub(super) settings: Digest,
     tools: Digest,
     run: String,
 }
@@ -83,6 +83,10 @@ struct Packet<'a> {
 }
 
 impl Captured {
+    pub(super) fn trace_digest(&self) -> Result<Digest> {
+        digest(&serde_json::to_value(self.packet()?.rows)?)
+    }
+
     fn packet(&self) -> Result<Packet<'_>> {
         let f = &self.frozen;
         let s = &f.selection;

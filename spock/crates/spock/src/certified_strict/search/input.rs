@@ -1,5 +1,5 @@
 //! Parent-owned input. Rebuild this independently of the child and the staged bytes.
-use crate::certified_strict::search::{decode, failure, invoke, observe::events};
+use crate::certified_strict::search::{checker::Checker, decode, failure, invoke, observe::events};
 use crate::certified_strict::{FLAG, Local, Selection, request_keys, sha256};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
@@ -117,12 +117,15 @@ impl Call {
 
 type Pins = BTreeMap<String, Digest>;
 
-fn pins(directory: &Path) -> Result<Pins> {
+fn pins(directory: &Path, checker: Option<&Checker>) -> Result<Pins> {
     let mut pins = Pins::new();
     for name in ["spock", "surface_ast_dump", "build.txt"] {
         let path = directory.join(name);
         ensure!(path.symlink_metadata()?.is_file(), "invalid installed tool {name}");
         pins.insert(name.into(), sha256(&fs::read(path)?).map_err(failure)?);
+    }
+    if let Some(checker) = checker {
+        pins.insert("checker".into(), checker.seal.clone());
     }
     Ok(pins)
 }
@@ -256,11 +259,13 @@ pub(super) struct Frozen {
     pub env: BTreeMap<String, String>,
     pub argv: Vec<String>,
     pub pins: Pins,
+    pub checker: Option<Checker>,
 }
 
 impl Frozen {
     pub fn new(directory: &Path, call: Call, selection: Selection, run: String) -> Result<Self> {
-        let pins = pins(directory)?;
+        let checker = Checker::load(directory)?;
+        let pins = pins(directory, checker.as_ref())?;
         let env = BTreeMap::from([
             ("VRAI_CAPTURE".into(), run.clone()),
             ("SPOCK_VM".into(), "1".into()),
@@ -308,6 +313,7 @@ impl Frozen {
             env,
             argv,
             pins,
+            checker,
         };
         frozen.check_snapshot()?;
         Ok(frozen)
@@ -322,7 +328,10 @@ impl Frozen {
             model: self.selection.model.clone(),
         };
         ensure!(Inputs::load(&self.directory, &self.env, &s)? == self.inputs, "snapshot changed");
-        ensure!(pins(&self.directory)? == self.pins, "installation changed");
+        ensure!(
+            pins(&self.directory, Checker::load(&self.directory)?.as_ref())? == self.pins,
+            "installation changed"
+        );
         Ok(())
     }
 
