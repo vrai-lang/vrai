@@ -1,0 +1,93 @@
+# B1/B2 consumption of a Rust search
+
+Experimental draft for [#585](https://github.com/vrai-lang/vrai/issues/585).
+No build, positive case, corruption control or kernel result has been
+observed on this draft. The disk guard is still in force. No command
+here writes `claim.json` or changes strict reporting.
+
+## One input
+
+B3 owns the [frozen interface at b015b197f](https://github.com/vrai-lang/vrai/blob/b015b197f3c85753f8925c5fbe52e0f41db744ad/docs/research/f0029-rust-evidence.md).
+It independently records and rechecks the exact parent request, tool
+pins, nonce, graph, bindings, lowering, settings, execution events and
+public outcome. It validates the original JSON bytes, including duplicate
+keys, before staging a private `rust-run.json`. The consumer has no search
+entry point. Only B3 can distinguish the path actually observed from a
+different legal path to the same failure.
+
+[Packet](../../formal/experimental/f0029/RustSearchPacket.lean) reads
+the frozen wire fields, ordered options and resolved invariant keys.
+It retains the original IR declaration sites before decoding the program
+and uses `CertifiedRun.readRows` for lossless tagged values. The typed
+packet keeps the observed identity, witness origin, mandatory inventory,
+cache status, raw exit and unexamined requests. Quotation, parsing,
+serialization and transport are trusted. The digest must cover the exact
+input bytes, never a reserialization of the typed packet.
+
+[Links](../../formal/experimental/f0029/RustSearchLinks.lean) requires
+the plain checker, recording pass, production translation, executed
+program load, F0020 validation, F0029 producer and initialization, and
+an engine-linked `Scope.Bound` on the actual parent options. This slice
+admits atom declarations, init, next, an invariant list and disabled
+deadlock. It refuses additional obligations. In particular, the two
+mandatory entries remain initialization and type checks even with zero
+generated predicates.
+
+Each occurrence is aligned by position, before comparing names. Resolve
+the written path with the path span. Match the whole expression span and
+list entry against the classifier. Match the resolved function ID, file
+and declaration span against the Rust request and IR table. Check the
+generated prefix against production, F0029 and the source slots. Two
+positions may refer to the same unique declaration. The legacy
+single-name selector cannot express that case.
+
+## What the endpoint must establish
+
+[Rows](../../formal/experimental/f0029/RustSearchRows.lean) derives
+both state representations from the same IR values. F0020's `bk` maps
+to the tuple and sum layout. The independent source semantics receives
+nominal records, retaining field order, map entries, atom ordinals and
+nullary constructor tags. Other nested shapes are refused. `SameRows`
+relates all three lists position by position.
+
+| Case | Required by [Evidence](../../formal/experimental/f0029/RustSearch.lean) |
+| --- | --- |
+| B1 | Require a nonempty, duplicate-free cover with the observed count. Use `CertifiedRun.cover_ok` and `safe` for IR coverage and safety. Apply `checkLowering_sound` to obtain production safety. Sort only the F0029 lookup index, check its traversal is a permutation of the mapped cover and apply `Finite.certify` with `checkTree_sound`. Pass the original source order to `checkSafe` and `source_closure`. |
+| B2 | [Direct IR replay](../../formal/experimental/f0029/RustSearchIR.lean) checks initialization, each actual constrained edge, clean prefix expansions and the first false invariant with defined step and predicates. F0020 safety transfer cannot identify a trace. Reverse the core rows once for both production named replay and F0029 replay. Derive the occurrence and physical slot from checked evaluation, require `Binding.reads` and the reported name, then check the chronological source trace with `checkReplay` and `source_replay`. Other requests remain open. |
+
+The [quotation](../../formal/experimental/f0029/RustSearchQuote.lean)
+reads one packet and proposes a result by evaluation. The
+[concrete target](../../formal/experimental/f0029/RustSearchVerify.lean)
+asks the stock kernel to establish that result on the quoted packet.
+An executable success or a generic theorem with an unproved premise
+cannot close this gate. Kernel reduction of the whole production pass
+and its cost are open questions. An opaque operation or exhausted
+budget leaves the input uncertified.
+
+## Checks after disk recovery
+
+Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
+sequentially under the lane guard. `experimental-rust-search-modules`
+expects a fresh output directory, shared dependencies including
+`CertifiedRun.Driver`, `FiniteVerdict` and `SurfaceQuote`, and the
+compatible #581 modules. The design uses the classifier at
+`50e0c4d45` merged into the [source API at 3ca4e5b4a](https://github.com/vrai-lang/vrai/blob/3ca4e5b4ac567f132a97857d116561ab1463665a/formal/experimental/semantics/SemOutcome.lean).
+That module still imports fixture proofs. Require a clean generic
+dependency closure before installation.
+
+`experimental-rust-search-controls` includes the module build and takes
+a private B3 capture directory with `one_proc/rust-run.json` and
+`two_procs/rust-run.json`. The [controls](../../formal/experimental/f0029/RustSearchControls.lean)
+expect a three-state closure and a five-state replay of
+`State::no_lost_update` at occurrence and slot zero. Remove each cover
+row with the count adjusted and skip each interior trace row, testing
+individual checkers as well as the whole consumer. Mutate the origin,
+declaration, occurrence, position, slot, mandatory checks and outcome.
+Run both concrete kernel checks and audit the axioms independently of
+these executable controls.
+
+Still required for issuance are the duplicate and generated-offset
+fixtures, B3 custody and substitution tests, a reviewed dependency and
+endpoint audit, and the success-only reply bound to the input bytes,
+nonce and model. No claims about either search or production equivalence
+follow from this draft.

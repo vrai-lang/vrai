@@ -101,6 +101,10 @@ fixtures already pass.
   requests even after recomputing hashes. Withhold certification on any
   missing link. A verifier failure stays distinct from a model failure.
 
+The [B1/B2 consumer draft](research/f0029-rust-consumer.md) targets
+the frozen B3 interface. Its kernel check, negative controls and
+installed acceptance are pending. It cannot issue a receipt.
+
 Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
 before and after integration. Report ordinary Rust, engine-linked and
 proof-only outcomes separately. Preserve the Rust performance gate.

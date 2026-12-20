@@ -2023,3 +2023,57 @@ experimental-instance-references installation family current pinned out:
         (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
             -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
     done
+
+# #585 draft. Reuse compatible prebuilt dependencies. Never rebuild the installation.
+experimental-rust-search-modules runner shared source out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    source={{quote(source)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$shared" = /* && "$source" = /* ]]
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    for dep in CertifiedRun/Driver FiniteVerdict SurfaceQuote; do
+        test -f "$shared/$dep.olean"
+    done
+    for dep in ScopeReceipt SemValue SemOutcome; do
+        test -f "$source/$dep.olean"
+    done
+    mkdir -m 700 "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in RustSearchIR RustSearchPacket RustSearchRows RustSearchLinks RustSearch RustSearchQuote; do
+        python3 -B "$runner" --lean-path "$out:$shared:$source" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean"
+    done
+
+# Two prevalidated private B3 captures. No search, issuance or CLI dispatch.
+experimental-rust-search-controls runner shared source captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    source={{quote(source)}}
+    captures={{quote(captures)}}
+    out={{quote(out)}}
+    [[ "$captures" = /* ]]
+    for model in one_proc two_procs; do
+        test -f "$captures/$model/rust-run.json"
+    done
+    just experimental-rust-search-modules "$runner" "$shared" "$source" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    run_module() {
+        cp "$1.lean" "$2/"
+        (cd "$2" && python3 -B "$runner" --lean-path "$out:$shared:$source" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for model in one_proc two_procs; do
+        mkdir "$out/$model"
+        cp "$captures/$model/rust-run.json" "$out/$model/"
+    done
+    run_module RustSearchControls "$out"
+    for model in one_proc two_procs; do
+        run_module RustSearchVerify "$out/$model"
+    done
