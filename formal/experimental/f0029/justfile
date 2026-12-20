@@ -1295,7 +1295,8 @@ experimental-family-passes runner modules dump out:
             cp FamilyPreparedInit.lean "$dir/FamilyInitialTr.lean"
             current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout FamilyPreparedValues
                 FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges FamilyCalls
-                FamilyPreparedSites FamilyPreparedDispatch)
+                FamilyPreparedSites FamilyPreparedDispatch FamilyPreparedTerms FamilyPreparedGuards
+                FamilyPreparedWait)
         fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
