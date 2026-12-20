@@ -1,6 +1,6 @@
 import ReadBackProposal
 
-namespace F0029.RustSearch.ReadBack.Tests.@ROLE@Translation
+namespace F0029.RustSearch.ReadBack.@NAMESPACE@.@ROLE@Translation
 open Pipeline Pipeline.Surface
 
 set_option Elab.async false
@@ -47,4 +47,4 @@ def candidate : Pipeline.Model := translationCandidate% "@MODEL@"
 
 theorem same : full.val.model.M = candidate := by kernel_rfl
 
-end F0029.RustSearch.ReadBack.Tests.@ROLE@Translation
+end F0029.RustSearch.ReadBack.@NAMESPACE@.@ROLE@Translation

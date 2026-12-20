@@ -1,0 +1,46 @@
+import ReadBackProduction
+import ReadBackProposals
+
+namespace F0029.RustSearch.ReadBack.Live
+open _root_.Surface Production Kernel.Plain
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 8000000
+
+def @MODEL@Wire : Packet × Keyed.ExtraSites := currentWire%
+def @MODEL@ := @MODEL@Wire.1
+def writeRead := @MODEL@.graph
+
+structure InputProof where
+  model : @MODEL@.id.model = "@MODEL@"
+  admitted : Admission @MODEL@
+  checked : admit @MODEL@ = some admitted
+  handler : admitted.layout.handler = "@ROLE@"
+
+def @MODEL@Input : InputProof where
+  model := by kernel_rfl
+  admitted := (admit @MODEL@).get (by decide +kernel)
+  checked := by kernel_rfl
+  handler := by kernel_rfl
+
+def @MODEL@Data : Input := checkerInput% "@MODEL@"
+def @MODEL@Edges : List Edge := checkerEdges% "@MODEL@"
+
+structure Plan where
+  choice : Selected writeRead "@MODEL@"
+  entry : choice.data = @MODEL@Data
+  table : choice.table = bindingOf @MODEL@Input.admitted.layout
+  safe : traversal @MODEL@Edges 16 = true
+
+def @MODEL@Plan : Plan where
+  choice := (Production.select writeRead "@MODEL@").toOption.get (by decide +kernel)
+  entry := by kernel_rfl
+  table := by kernel_rfl
+  safe := by decide +kernel
+
+def @MODEL@Core := (Keyed.produce @MODEL@.graph @MODEL@.id.model).get (by decide +kernel)
+theorem @MODEL@Produced : Produced @MODEL@Input.admitted @MODEL@Core :=
+  ⟨@MODEL@Core.complete, Option.some.inj (@MODEL@Core.selected.symm.trans @MODEL@Input.admitted.selected),
+    @MODEL@Core.core.typed⟩
+
+end F0029.RustSearch.ReadBack.Live

@@ -1,8 +1,8 @@
 import ReadBackSimulation
-import ReadBackIndependent
+import @INPUT@
 
 namespace SourceSem.EffectLink
-open SourceSem SourceSem.Fixtures
+open SourceSem @ORIGIN@
 
 theorem boxClosed_true : boxClosed = true := by decide +kernel
 

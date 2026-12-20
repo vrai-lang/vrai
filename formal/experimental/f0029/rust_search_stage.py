@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "bb22008e35283f61c7b7cdaa04454256651ef3d3466e19757a042a7d09a0fe17"
+PIN = "51baaac64d0713df2aeb60233f9e6a1367c2e07dca91f7d919140604ad0215c0"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -30,13 +30,13 @@ def digest(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
 
 
-def reviewed(out: Path) -> None:
+def reviewed(out: Path, pin: str = PIN) -> None:
     inputs = [out / name for name in CHECKER]
     for folder in ("src", "front"):
         inputs.extend(p for p in (out / folder).rglob("*") if p.is_file())
     files = {str(p.relative_to(out)): digest(p) for p in inputs}
     actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    require(actual == PIN, f"reviewed consumer sources differ: {actual}")
+    require(actual == pin, f"reviewed consumer sources differ: {actual}")
 
 
 def front_sources(out: Path, core: dict[str, list[str]], audit: dict,
@@ -161,7 +161,8 @@ def toolchain() -> Path:
     return lean.resolve(strict=True)
 
 
-def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
+def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
+                 guard: Path | None = None) -> None:
     modules = work / "modules"
     modules.mkdir()
     start = monotonic()
@@ -169,12 +170,19 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
         stem = name.replace(".", "/")
         obj = modules / (stem + ".olean")
         obj.parent.mkdir(exist_ok=True, parents=True)
-        subprocess.run([lean, "-j1", "-M16384", "-o", obj, stem + ".lean"],
-                       cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        cmd = [lean, "-j1", "-M16384", "-o", obj, stem + ".lean"]
+        if guard is None:
+            subprocess.run(cmd, cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        else:
+            # Fleet resource accounting for the isolated build only. The
+            # installed compiler, approved inputs and CLI seal are unchanged.
+            subprocess.run([sys.executable, "-B", guard, "--lean-path", modules, *cmd],
+                           cwd=work / "src", check=True)
+            require(0 < obj.stat().st_size < 64 * 1024**2, f"object size for {name}")
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path) -> None:
+def install(out: Path, *, read_back_guard: Path | None = None) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
@@ -184,8 +192,14 @@ def install(out: Path) -> None:
     with TemporaryDirectory(dir=out) as folder:
         work = Path(folder)
         edges = sources(work, work)
-        compile_base(work, lean, edges)
-        reviewed(work)
+        pin = PIN
+        if read_back_guard is not None:
+            pilot = runpy.run_path(str(HERE.parent / "readback/installation.py"))
+            pilot["extend"](work, edges)
+            pin = pilot["PIN"]
+            reviewed(work, pin)
+        compile_base(work, lean, edges, read_back_guard)
+        reviewed(work, pin)
         require(digest(lean) == compiler, "compiler changed during installation")
         checker = out / "checker"
         checker.mkdir()
@@ -198,7 +212,7 @@ def install(out: Path) -> None:
             (checker / obj).parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(work / obj, checker / obj)
     (checker / "tools").write_text(str(lean) + "\n")
-    (checker / "sources.sha256").write_text(PIN + "\n")
+    (checker / "sources.sha256").write_text(pin + "\n")
     hashes = {str(p.relative_to(checker)): digest(p) for p in checker.rglob("*") if p.is_file()}
     python = Path(sys.executable).resolve()
     hashes.update({str(lean): compiler, str(python): digest(python)})

@@ -1,3 +1,4 @@
+import ReadBackRules
 import ReadBackChecked
 import ReadBackSweepTailPlain
 import ReadBackSweepTailRecorded
@@ -10,19 +11,6 @@ open _root_.Surface.Check Pipeline.Surface
 set_option Elab.async false
 set_option maxRecDepth 32768
 set_option maxHeartbeats 6000000
-
-def agreement {p : Packet} (a : Admission p) {s t : St}
-    (off : checkModel p.graph p.id.model false = .ok s)
-    (on : checkModel p.graph p.id.model true = .ok t)
-    (table : t.effects = bindingOf a.layout) : Agreement a where
-  plain := s
-  unrecorded := off
-  recorded := {
-    st := t
-    produced := by unfold Front.run; rw [on]; rfl
-    exactTable := table
-  }
-  recording := on
 
 def tailAgreement : Agreement tailInput.admitted :=
   agreement _ TailPlain.accepts TailRecorded.accepts tailPlan.table

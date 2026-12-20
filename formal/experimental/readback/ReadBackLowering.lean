@@ -1,3 +1,4 @@
+import ReadBackRules
 import ReadBackChecked
 import ReadBackTranslateTail
 import ReadBackTranslateZero
@@ -9,28 +10,10 @@ set_option Elab.async false
 set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 
-/-- The action normalizer needs its recursion equations for kernel replay.
-    Compute just these two subterms of F0020, leaving the entire lift,
-    including the alias-free alternative and every other comparison, intact. -/
-structure Normal (m : Model) where
-  init : {a // Alias.eliminate [] m.init = a}
-  next : {a // Alias.eliminate stateVars m.next = a}
-
 attribute [local cbv_eval] Alias.renameA.eq_def Alias.eliminate.eq_def Alias.eliminateList.eq_def
-
-macro "proveNormal" : tactic => `(tactic| (
-  constructor
-  all_goals
-    refine ⟨?_, ?_⟩
-    rotate_left
-    conv => lhs; cbv))
 
 def tailNormal : Normal TailTranslation.candidate := by proveNormal
 def zeroNormal : Normal ZeroTranslation.candidate := by proveNormal
-
-macro "replayLowering " n:term : tactic => `(tactic| (
-  simp only [checkLowering, modelEq, Alias.aeqRight, ($n).init.property, ($n).next.property]
-  decide +kernel))
 
 def tailTranslated : Translated tailInput.admitted TailTranslation.candidate where
   agreement := tailAgreement

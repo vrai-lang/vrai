@@ -1,0 +1,23 @@
+import ReadBackPublish@ROLE@
+import ReadBackReading
+
+namespace F0029.RustSearch.ReadBack.Live
+open Scope
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 14000000
+
+def view : Views @MODEL@ := ⟨@MODEL@Input.admitted,@MODEL@Core,@ROLE@Translation.candidate⟩
+def binding := @ROLE@Translation.src.1
+def rows := raw @MODEL@.answer
+def images := view.a.initial :: view.a.more
+
+theorem original : Bound limits @MODEL@.graph @MODEL@.call binding := by decide +kernel
+theorem projection : BoundProjection @MODEL@ @MODEL@Core binding := by
+  restoreRequest @MODEL@ @MODEL@Core @ROLE@Translation.ref original
+
+def linked : Linked view @MODEL@Wire.2 binding :=
+  ⟨@MODEL@Input.checked, @MODEL@Produced, @MODEL@Translated, by decide +kernel,
+   _, @ROLE@Translation.exactState, @ROLE@Translation.inventory, rfl, projection⟩
+
+end F0029.RustSearch.ReadBack.Live

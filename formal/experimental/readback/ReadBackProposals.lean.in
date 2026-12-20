@@ -1,0 +1,59 @@
+import ReadBackDecode
+import ReadBackProduction
+import ReadBackEvidence
+import @HEADER@
+
+namespace F0029.RustSearch.ReadBack.@NAMESPACE@
+open _root_.Surface _root_.Surface.Check Production Kernel.Plain
+open Pipeline Pipeline.Surface TypedTLA
+open Pipeline.Surface.Tr.Fragment (headerKey)
+
+private def readGraph : Lean.Elab.Term.TermElabM _root_.Surface.Graph := @GRAPH@
+
+deriving instance Lean.ToExpr for SrcUnit
+deriving instance Lean.ToExpr for ResolvedModel
+
+/-- Compact, untrusted proposals. The kernel checks the first against the
+    selected units, resolved model and substitution before declaration, and
+    the second against the full reference map after each body sweep. -/
+elab "checkerInput% " role:str : term => do
+  let .ok a := Production.select (← readGraph) role.getString | throwError "unknown selection"
+  return Lean.toExpr a.data
+
+elab "checkerEdges% " role:str : term => do
+  let .ok st := checkModel (← readGraph) role.getString false | throwError "checker refused"
+  let .ok (hs,_) := (inUnit 0 fnItems).run st | throwError "missing headers"
+  let events := hs.flatMap fun h =>
+    let name := headerKey (h.1,h.2.2)
+    (st.refs.getD name []).map (name, ·)
+  return Lean.toExpr events
+
+/- The executable makes two compact proposals from the selected
+   graph. Neither is used as evidence of acceptance. -/
+elab "effectTable% " role:str : term => do
+  let .ok s := Front.run (← readGraph) role.getString | throwError "checker refused"
+  return Lean.toExpr s.effects
+
+deriving instance Lean.ToExpr for ArithMode
+deriving instance Lean.ToExpr for BvArithOp
+deriving instance Lean.ToExpr for BvBitOp
+deriving instance Lean.ToExpr for TypedTLA.Expr
+deriving instance Lean.ToExpr for TypedTLA.Action
+deriving instance Lean.ToExpr for Pipeline.Fair
+deriving instance Lean.ToExpr for IntMode
+deriving instance Lean.ToExpr for Cfg
+deriving instance Lean.ToExpr for Pipeline.Model
+
+elab "translationCandidate% " role:str : term => do
+  let .ok t := Tr.accept (← readGraph) role.getString | throwError "translation refused"
+  return Lean.toExpr t.model.M
+
+deriving instance Lean.ToExpr for Frame.Ref
+
+elab "written% " role:str : term => do
+  let some e := Keyed.produce (← readGraph) role.getString
+    | throwError "evidence refused"
+  let [r] := e.core.source.frame.header.invs | throwError "not one request"
+  return Lean.toExpr r
+
+end F0029.RustSearch.ReadBack.@NAMESPACE@

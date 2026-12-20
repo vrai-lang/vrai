@@ -1,0 +1,24 @@
+import RustSearchVerify
+import ReadBackIntake
+
+namespace F0029.RustSearch.Run
+open ReadBack
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 48000000
+
+def reference : Prop := Verified capture.1.1 (some capture.1.2) capture.2
+theorem outcome : Verified capture.1.1 (some capture.1.2) @RESULT@ := verified
+def expected : Prop := Verified capture.1.1 (some capture.1.2) @RESULT@
+def wrong : Prop := Verified capture.1.1 (some capture.1.2) @WRONG@
+
+example : ∃ s, RoutedReceipt capture.1.1 (some capture.1.2) capture.2 s :=
+  Verified.receipt verified
+
+run_cmd do
+  intake [(``verified, ``reference), (``outcome, ``expected)] (``outcome, ``wrong)
+  IO.FS.writeFile "verified-imports.json" (importGraph (← Lean.getEnv)).compress
+
+#eval IO.FS.writeFile "verified.json" (response capture.1.1 capture.2).compress
+
+end F0029.RustSearch.Run

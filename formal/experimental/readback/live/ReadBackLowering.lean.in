@@ -1,0 +1,20 @@
+import ReadBackTranslate@ROLE@
+
+namespace F0029.RustSearch.ReadBack.Live
+open Pipeline Pipeline.Surface Pipeline.Lowering
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 8000000
+attribute [local cbv_eval] Alias.renameA.eq_def Alias.eliminate.eq_def Alias.eliminateList.eq_def
+
+def normal : Normal @ROLE@Translation.candidate := by proveNormal
+
+def @MODEL@Translated : Translated @MODEL@Input.admitted @ROLE@Translation.candidate where
+  agreement := @MODEL@Agreement
+  full := @ROLE@Translation.full.val
+  produced := by rw [@ROLE@Translation.exactState]; exact @ROLE@Translation.full.property
+  accepted := @ROLE@Translation.accepted
+  same := @ROLE@Translation.same
+  lowered := by replayLowering normal
+
+end F0029.RustSearch.ReadBack.Live

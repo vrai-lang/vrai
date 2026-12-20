@@ -1,6 +1,6 @@
 import ReadBackPlan
 
-namespace F0029.RustSearch.ReadBack.Tests.@CASE@
+namespace F0029.RustSearch.ReadBack.@NAMESPACE@.@CASE@
 open _root_.Surface _root_.Surface.Check Production
 
 set_option Elab.async false
@@ -16,4 +16,4 @@ def declared : {s // declarations.run (start @MODEL@Data @RECORD@) = .ok ([],s)}
   rotate_left
   conv => lhs; cbv
 
-end F0029.RustSearch.ReadBack.Tests.@CASE@
+end F0029.RustSearch.ReadBack.@NAMESPACE@.@CASE@

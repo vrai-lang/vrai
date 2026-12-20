@@ -1,7 +1,6 @@
 import ReadBackInventory
-import ReadBackSites
-import ReadBackLowering
-namespace F0029.RustSearch.ReadBack.Tests
+@SITES@import ReadBackLowering
+namespace F0029.RustSearch.ReadBack.@NAMESPACE@
 open Pipeline Pipeline.Surface
 
 set_option maxRecDepth 32768
@@ -67,4 +66,4 @@ theorem attached :
 
 end @ROLE@Translation
 
-end F0029.RustSearch.ReadBack.Tests
+end F0029.RustSearch.ReadBack.@NAMESPACE@

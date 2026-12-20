@@ -22,19 +22,44 @@ CHECKS = {"ReadBackChecks": 19, "ReadBackAudit": 17, "ReadBackProductionChecks":
           "ReadBackOutcomeChecks": 13, "ReadBackStatementAudit": 0}
 
 
-def specializations() -> dict[str, str]:
+def specialization(step: str, role: str, scope: str) -> str:
+    return ((HERE / f"ReadBack{step}.lean.in").read_text()
+            .replace("@MODEL@", role.lower()).replace("@ROLE@", role)
+            .replace("@NAMESPACE@", scope)
+            .replace("@EXACT_GRAPH@", role.lower() + "Input.exactGraph," if scope == "Tests" else "")
+            .replace("@SITES@", "import ReadBackSites\n" if scope == "Tests" else ""))
+
+
+def substitution(module: str, origin: str) -> str:
+    return ((HERE / "ReadBackSubstitute.lean.in").read_text()
+            .replace("@INPUT@", module).replace("@ORIGIN@", origin))
+
+
+def proposals(header: str, scope: str, graph: str) -> str:
+    return ((HERE / "ReadBackProposals.lean.in").read_text().replace("@HEADER@", header)
+            .replace("@NAMESPACE@", scope).replace("@GRAPH@", graph))
+
+
+def checker_modules(role: str, scope: str) -> dict[str, str]:
     result = {}
+    for step in ("Decl", "Sweep", "Publish", "Translate"):
+        text = specialization(step, role, scope)
+        if step in ("Publish", "Translate"):
+            result[f"ReadBack{step}{role}"] = text
+        else:
+            for mode in ("Plain", "Recorded"):
+                case = role + mode
+                result[f"ReadBack{step}{case}"] = text.replace("@CASE@", case).replace(
+                    "@RECORD@", str(mode == "Recorded").lower())
+    return result
+
+
+def specializations() -> dict[str, str]:
+    result = {"ReadBackSubstitute": substitution("ReadBackIndependent", "SourceSem.Fixtures")}
+    result["ReadBackProposals"] = proposals("ReadBackIndependent", "Tests",
+                                           "pure SourceSem.Fixtures.writeRead")
     for role in ("Tail", "Zero"):
-        for step in ("Decl", "Sweep", "Publish", "Translate"):
-            text = (HERE / f"ReadBack{step}.lean.in").read_text()
-            text = text.replace("@MODEL@", role.lower()).replace("@ROLE@", role)
-            if step in ("Publish", "Translate"):
-                result[f"ReadBack{step}{role}"] = text
-            else:
-                for mode in ("Plain", "Recorded"):
-                    case = role + mode
-                    result[f"ReadBack{step}{case}"] = text.replace("@CASE@", case).replace(
-                        "@RECORD@", str(mode == "Recorded").lower())
+        result.update(checker_modules(role, "Tests"))
     return result
 
 

@@ -1,0 +1,22 @@
+import ReadBack@ROLE@
+
+namespace F0029.RustSearch.Run
+open ReadBack ReadBack.Live
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 16000000
+
+/-- Re-read the actual private input at the sole issuance endpoint. -/
+elab "rustCapture%" "[" "keyedReadBack" "]" : term => do
+  let w ← readWire
+  return Lean.toExpr (w, propose w.1)
+
+def capture : (Packet × Keyed.ExtraSites) × Result := rustCapture%[keyedReadBack]
+
+theorem verified : Verified capture.1.1 (some capture.1.2) capture.2 := by
+  have same : capture = (@MODEL@Wire, propose @MODEL@) := by kernel_rfl
+  rw [same]
+  exact ⟨receipt, keyed⟩
+
+#print axioms verified
+end F0029.RustSearch.Run

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import resource
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -107,9 +108,12 @@ def imports(work: Path, filename: str, family: bool = False) -> None:
             for leaf in leaves:
                 del expected[leaf]
         expected["RustSearchKernel"] = ["RustSearchChunks", "RustSearchQuote", "RustSearchReadiness"]
+    compare_imports(work / filename, expected)
+
+
+def compare_imports(path: Path, expected: dict[str, list[str]]) -> None:
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
-    path = work / filename
     loaded = {}
     for name, deps in json.loads(path.read_bytes()):
         if project(name):
@@ -120,7 +124,7 @@ def imports(work: Path, filename: str, family: bool = False) -> None:
 
 def check(work: Path, leaf: str) -> None:
     lean, = (HERE / "tools").read_text().splitlines()
-    cmd = [lean, "-j1", "-M16384", "-DwarningAsError=true", "-o", leaf + ".olean", leaf + ".lean"]
+    cmd = [lean, "-j1", "-s65536", "-M16384", "-DwarningAsError=true", "-o", leaf + ".olean", leaf + ".lean"]
     start = monotonic()
     proc = subprocess.run(cmd, cwd=work, capture_output=True,
                           env={"LEAN_PATH": f"{work}:{HERE / 'modules'}"})
@@ -193,6 +197,13 @@ def production(work: Path, data: bytes, proposed: bytes) -> bool:
 def verify(work: Path, data: bytes) -> dict:
     packet = work / "rust-run.json"
     packet.write_bytes(data)
+    dispatch = HERE / "front/keyed/dispatch.py"
+    if dispatch.is_file():
+        # The CLI seal covers this profile and all its files. Only a positive
+        # plain selection continues here. A failed keyed check is terminal.
+        checked = runpy.run_path(str(dispatch))["try_keyed"](work, data, check, compare_imports)
+        if checked is not None:
+            return checked
     first = "RustSearchReadiness"
     (work / (first + ".lean")).write_bytes((HERE / (first + ".lean")).read_bytes())
     check(work, first)

@@ -1,0 +1,11 @@
+import ReadBackRules
+import ReadBackSweep@ROLE@Plain
+import ReadBackSweep@ROLE@Recorded
+
+namespace F0029.RustSearch.ReadBack.Live
+set_option maxRecDepth 32768
+
+def @MODEL@Agreement : Agreement @MODEL@Input.admitted :=
+  agreement _ @ROLE@Plain.accepts @ROLE@Recorded.accepts @MODEL@Plan.table
+
+end F0029.RustSearch.ReadBack.Live
