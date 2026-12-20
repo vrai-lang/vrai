@@ -544,6 +544,21 @@ mod finite_only {
     }
 
     #[test]
+    fn a_malformed_stop_is_reported_before_coverage() {
+        // assess_in validates the stop itself, before any later check can answer first.
+        let (run, _, mut candidate) = graduated();
+        let mut other = run.model.clone();
+        other.binding.model = serde_json::from_value(serde_json::json!("other")).unwrap();
+        let inventory = RequestInventory::new(other, vec![], mandatory()).unwrap();
+        candidate.conclusion = cap(512);
+        let result = graduated_assess(&run, &inventory, candidate.clone());
+        assert!(matches!(result, Err(EvidenceError::Malformed(_))), "{result:?}");
+        candidate.conclusion = cap(1024);
+        let result = graduated_assess(&run, &inventory, candidate);
+        assert!(matches!(result, Err(EvidenceError::Coverage(_))), "{result:?}");
+    }
+
+    #[test]
     fn the_versions_do_not_mix() {
         // A typed shape under an experimental strategy, and finite-only under the v2 rules.
         let (run, inventory, mut candidate) = fixture();

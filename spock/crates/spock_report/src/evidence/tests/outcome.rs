@@ -56,7 +56,7 @@ fn incomplete_cases() -> Vec<Incomplete> {
                 limit_bytes: 16384 << 20,
                 observed_bytes: None,
             },
-            Exhaustion::Time { phase: Phase::Search, limit_ms: 30_000, observed_ms: Some(30_001) },
+            Exhaustion::Time { phase: Phase::Search, limit_ms: 30_000, observed_ms: 30_001 },
         ]
         .map(|e| Incomplete::Inconclusive {
             obligation: text("stopped"),
@@ -146,7 +146,7 @@ fn decode(value: Value) -> Result<Incomplete, serde_json::Error> {
 #[test]
 fn a_verifier_stop_cannot_decode_as_exhaustion() {
     let stops = [
-        json!({"kind": "exhausted", "resource": "time", "limit_ms": 30_000}),
+        json!({"kind": "exhausted", "resource": "time", "limit_ms": 30_000, "observed_ms": 30_001}),
         json!({"kind": "exhausted", "resource": "memory", "limit_bytes": 16384u64 << 20}),
         json!({"kind": "exhausted", "resource": "depth", "limit": 64}),
         json!({"kind": "exhausted", "resource": "states", "stage": "successor",
@@ -172,6 +172,13 @@ fn malformed_outcome_wire_is_rejected() {
     );
     // A load failure is not an inconclusive with load text, and needs its typed failure.
     assert!(decode(json!({"status": "load_failure", "obligation": "load: rejected 1"})).is_err());
+    // A time stop always reports what it observed.
+    assert!(
+        decode(json!({"status": "inconclusive", "obligation": "stopped",
+                      "stop": {"kind": "exhausted", "resource": "time", "phase": "search",
+                               "limit_ms": 30_000}}))
+        .is_err()
+    );
     // Unknown resources and stray fields are refused.
     assert!(
         decode(json!({"status": "inconclusive", "obligation": "x",
@@ -227,8 +234,10 @@ fn exhaustion_that_disagrees_with_the_effective_limits_is_malformed() {
             limit_bytes: 16384 << 20,
             observed_bytes: Some(1),
         },
-        Exhaustion::Time { phase: Phase::Search, limit_ms: 30_000, observed_ms: Some(29_999) },
-        Exhaustion::Time { phase: Phase::Translation, limit_ms: 1, observed_ms: None },
+        Exhaustion::Time { phase: Phase::Search, limit_ms: 30_000, observed_ms: 29_999 },
+        Exhaustion::Time { phase: Phase::Search, limit_ms: 1, observed_ms: 1 },
+        // The search is the only time producer, as the report reader requires.
+        Exhaustion::Time { phase: Phase::Translation, limit_ms: 30_000, observed_ms: 30_001 },
     ];
     for exhaustion in bad {
         let result = exhaustion.validate(&limits());

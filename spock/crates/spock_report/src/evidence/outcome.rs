@@ -102,11 +102,12 @@ pub enum Exhaustion {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed_bytes: Option<u64>,
     },
+    /// The cooperative finite-only deadline. Its only producer is the search, which
+    /// always reports the elapsed time, so the report reader requires both.
     Time {
         phase: Phase,
         limit_ms: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        observed_ms: Option<u64>,
+        observed_ms: u64,
     },
 }
 
@@ -191,9 +192,12 @@ impl Exhaustion {
                     return malformed("memory stop below its limit");
                 }
             }
-            Exhaustion::Time { limit_ms, observed_ms, .. } => {
+            Exhaustion::Time { phase, limit_ms, observed_ms } => {
+                if phase != Phase::Search {
+                    return malformed("time stop outside search");
+                }
                 bound(limits.wall_ms, limit_ms, "time")?;
-                if observed_ms.is_some_and(|n| n < limit_ms) {
+                if observed_ms < limit_ms {
                     return malformed("time stop before its limit");
                 }
             }

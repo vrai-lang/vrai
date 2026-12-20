@@ -74,14 +74,14 @@ Exhaustion variants (the time example uses a test envelope, not a measurement):
 | `states` | `stage` (`initial` or `successor`), `limit`, `observed` | `search` | `DriverSearch.Stop.cap`, duplicated into the conclusion. The attempt row keeps its `cap` field unchanged, because the retry settings digest binds the first row and `driver.py`, `driver_report.py` and `blind_evidence.py` read `attempts[0]["cap"]` |
 | `depth` | `limit`, `observed` (optional) | `translation` | the resolver's visit budget on an input the classifier placed in scope. None today, see below |
 | `memory` | `limit_bytes`, `observed_bytes` (optional) | `translation` or `search` | none. A guard or host memory stop kills the process and exits 150 (decision 3), and finite-only puts no memory bound in its effective limits, so any memory stop it reports is malformed |
-| `time` | `limit_ms`, `observed_ms` (optional) | `translation` or `search` | the finite-only wall deadline in section 4, checked cooperatively by the search before each state it expands. That producer emits only `search`, and the driver's report reader accepts only `search` until a translation-phase producer exists |
+| `time` | `limit_ms`, `observed_ms` | `search` | the finite-only wall deadline in section 4, checked cooperatively by the search before it expands each remaining state. A search that has run out of states is finished, even past the deadline. The CLI and the report reader both require `search` and an observed time |
 
 **No verification phase exists.** `phase` has exactly two values, `translation` and `search`. A killed verifier, a verifier timeout, a failed audit or a stale packet has no inconclusive encoding and can only take the 150 path. A decoder rejects `"phase": "verification"` as an unknown variant.
 
 **Fields are validated against the CLI's own limits, never read from text.** `assess` receives the effective limits the CLI put in the settings digest and checks:
 
 - `states`: `limit` equals the effective state cap and `observed` equals `limit`, as the cap check in [`proof.rs`](https://github.com/vrai-lang/vrai/blob/60f366d42/spock/crates/spock/src/certified_strict/proof.rs#L338-L346) does today, and the strategy is finite.
-- `time`: `limit_ms` equals the effective wall limit, and `observed_ms`, when present, is at least `limit_ms`.
+- `time`: the phase is `search`, `limit_ms` equals the effective wall limit, and `observed_ms` is at least `limit_ms`.
 - `memory`: `limit_bytes` equals the effective memory guard, and `observed_bytes`, when present, is at least the guard.
 - `depth`: `limit` equals the frozen source depth bound, and `observed`, when present, exceeds it.
 
@@ -135,7 +135,7 @@ A new requested strategy `finite-only` selects graduated finite mode. It is the 
 
 - **No retry.** There is no automatic induction attempt. The report has exactly one attempt, `retry_budget` is `null` and `retry_skipped` is absent. A successor cap ends as `inconclusive` with `states` exhaustion.
 - **No open goals.** See 3.2.
-- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on the search leaf, counted from the leaf's own start, so it covers translation and search in that process. It comes from `finite-only.json` in the installed driver directory, written by the `experimental-finite-only-envelope` recipe with the value and the record of the measurement that fixed it, The value enters the settings digest of every finite-only run. The file is not part of the tool identity, so installing it leaves the identities, settings and saved receipts of the other strategies unchanged. No value ships in the repository and none is proposed here. Without the file, `finite-only` fails as an installation or configuration error (150), never as a source `unsupported`, and the check runs before any source refusal.
+- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on the search leaf, counted from the leaf's own start, so it covers translation and search in that process. It comes from `finite-only.json` in the installed driver directory, written by the `experimental-finite-only-envelope` recipe with the value and a `measurement` label naming the record that fixed it. The label is copied into the report as given. Nothing checks it against a measurement, so it is a pointer for reviewers, not evidence. The value enters the settings digest of every finite-only run. The file is not part of the tool identity, so installing it leaves the identities, settings and saved receipts of the other strategies unchanged. No value ships in the repository and none is proposed here. Without the file, `finite-only` fails as an installation or configuration error (150), never as a source `unsupported`, and the check runs before any source refusal.
 - **No constraints.** A model with state constraints is refused before search (`finite-only refuses state constraints`).
 - **Settings.** The strategy is `finite_only` in the settings, the identity and the report, and `wall_ms` enters the settings digest only for it. The settings, limits and attempt history of `auto`, `finite`, `inductive`, `parametric` and `replay` are unchanged, so saved production reports still replay (the settings rebuild in [`production.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/production.py#L159-L193) and the exact limit dictionaries in `cohort.py` and `driver_report.py`).
 
@@ -173,6 +173,7 @@ The `experimental-outcome-test` recipe runs these through the installed CLI, exp
 | cooperative exhaustion | successor cap, `--max-distinct 1` | 15 | `inconclusive`, `states`, `successor`, limit 1, one attempt, no retry |
 | | initial frontier above the cap | 15 | `states`, `initial` |
 | | 1 ms test envelope | 15 | `time`, `search`, `limit_ms` 1, `observed_ms` at least 1 |
+| | installed search with a deadline that counts its checks | | finished past the deadline: closure; deadline at the last state: `wall` |
 | load failures | false assumption | 15 | `load_failure`, `assumption_rejected` |
 | | faulting assumption | 15 | `assumption_fault` |
 | | unused faulting constant | 15 | `constant_fault` |
@@ -190,9 +191,12 @@ The `experimental-outcome-test` recipe runs these through the installed CLI, exp
 | killed verifier (double) | driver killed during verification | 150 | no evidence |
 | malformed exhaustion (double) | stop limit or attempt cap altered, `open_goal`, untyped stop, verification phase, a load-failure field on a stop | 150 | no evidence |
 | | typed stop under `finite` | 150 | no evidence |
+| | stage flipped, cap removed, or a time stop beside a cap | 150 | the CLI's stop and cap comparison decides |
 | | the same double passing proposals through | 15, 0 | typed `states` stop, then `safe` |
 | historical compatibility | base `/2` safe, cap and load reports | 0, 15 | rescored under `/2`; a historical load failure stays `inconclusive` |
-| | `/2` relabeled `/3`, `/2` with a typed stop, `/2` with `load_failure` | | rejected |
+| | `/2` relabeled `/3`, `/2` with a typed stop | | rejected |
+| | `/2` with `load_failure` and a consistent attempt row | | rejected by the `/2` conclusion rule |
+| report reader | the real `/3` cap report with its stop limit changed, its stage changed, or a time stop beside the states cap | | rejected: the stop disagrees with its limits or cap |
 | | base production receipt under the base installation | 0 | rechecked |
 | | the same receipt under the new installation | | refused; its tool identities differ |
 | | a new production receipt under the new installation | 0 | rechecked |

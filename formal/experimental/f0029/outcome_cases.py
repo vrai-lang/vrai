@@ -114,8 +114,11 @@ def double() -> None:
         with patch.object(subprocess, "run", stopped):
             runpy.run_path("worker.py", run_name="__main__")
         return
+    raw = sys.stdin.buffer.read()
+    if mode == "deadline" and phase == "propose":
+        deadline_probe(raw)
     proc = subprocess.run([sys.executable, "-I", "-B", "worker.py", phase],
-                          input=sys.stdin.buffer.read(), capture_output=True)
+                          input=raw, capture_output=True)
     sys.stderr.buffer.write(proc.stderr)
     if proc.returncode or phase != "propose" or not mode.startswith("stop-") or (
             reply_status(proc.stdout) != "inconclusive"):
@@ -137,15 +140,105 @@ def double() -> None:
         stop["phase"] = "verification"
     elif mode == "stop-hybrid":
         conclusion["failure"] = dict(kind="init_fault")
+    elif mode == "stop-stage":
+        stop["stage"] = "initial"
+    elif mode == "stop-nocap":
+        reply["cap"] = None
+    elif mode == "stop-timecap":
+        conclusion["stop"] = dict(kind="exhausted", resource="time", phase="search",
+                                  limit_ms=600000, observed_ms=600001)
     elif mode == "stop-inject":
         conclusion["stop"] = dict(kind="exhausted", resource="states", phase="search",
                                   stage="successor", limit=1, observed=1)
     sys.stdout.buffer.write(json.dumps(reply).encode())
 
 
+DEADLINE_CASE = """import DriverSearch
+open F0029.Finite.DriverSearch Lean
+
+/-- The search under a deadline that counts its own checks instead of milliseconds. -/
+def counted (limit : Option Nat) : IO String := do
+  let (_, g, name) ← F0029.Finite.input
+  let calls ← IO.mkRef 0
+  let clock := limit.map fun n => ({ limit := n, elapsed := do
+    calls.modify (· + 1); calls.get } : Deadline)
+  match ← (propose g name 1024 false clock).run with
+  | .ok (.closure states) => return s!"closure {states.length}"
+  | .ok _ => return "failure"
+  | .error stop => return stop.json.compress
+
+#eval show IO Unit from do
+  let free ← counted none
+  let some states := if free.startsWith "closure " then (free.drop 8).toNat? else none
+    | throw (IO.userError free)
+  let after ← counted (some (states + 1))
+  let at_ ← counted (some states)
+  IO.FS.writeFile "deadline.json"
+    (Json.mkObj [("states", toJson states), ("after", .str after), ("at", .str at_)]).compress
+"""
+
+
+def deadline_probe(raw: bytes) -> None:
+    """Run the installed search on this request with a counting deadline."""
+    sys.path.insert(0, str(Path.cwd()))
+    import tempfile
+    import worker
+
+    q = worker.decode(raw)["request"]
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        work = Path(directory)
+        worker.prepare(work, q)
+        (work / "DeadlineCase.lean").write_text(DEADLINE_CASE)
+        proc = subprocess.run([sys.executable, "-B", str(worker.runner()), "--lean-path",
+                               f"{work}:{worker.MODULES}", str(worker.LEAN), "-j1", "-M16384",
+                               "DeadlineCase.lean"], cwd=work, capture_output=True)
+        result = work / "deadline.json"
+        Path("deadline.json").write_bytes(result.read_bytes() if proc.returncode == 0 and result.exists()
+                                          else json.dumps(dict(error=(proc.stdout + proc.stderr)[-2000:]
+                                                               .decode(errors="replace"))).encode())
+
+
 # ---------------------------------------------------------------------------------------
 # Controls
 # ---------------------------------------------------------------------------------------
+
+def deadline_order(installation: Path, root: Path) -> None:
+    """A search that runs out of states is finished, even when its deadline has passed."""
+    cli = disposable(installation, root, 600000, "deadline")
+    run(cli, LOST, "one_proc", 0)
+    probe = json.loads((root / "proof-only" / "deadline.json").read_text())
+    require("error" not in probe, f"deadline probe failed: {probe.get('error')}")
+    states = probe["states"]
+    require(type(states) is int and states > 0, "deadline probe found no states")
+    expect(probe["after"], f"closure {states}", "finished search past its deadline")
+    expect(json.loads(probe["at"]).get("wall"), dict(limit_ms=states, observed_ms=states),
+           "deadline reached at the last state")
+
+
+def reader_cross_checks(result: dict) -> None:
+    """A saved /3 stop must agree with its limits and its attempt's cap, not only in shape."""
+    from driver_report import report_for
+
+    def stop_values(r: dict) -> None:
+        r["evidence"]["conclusion"]["stop"].update(limit=7, observed=7)
+
+    def stage(r: dict) -> None:
+        r["evidence"]["conclusion"]["stop"]["stage"] = "initial"
+
+    def time(r: dict) -> None:
+        r["evidence"]["conclusion"]["stop"] = dict(kind="exhausted", resource="time", phase="search",
+                                                   limit_ms=5, observed_ms=1)
+
+    report_for(json.dumps(result).encode(), 15, LOST.name, "one_proc", FINITE_ONLY)
+    for edit_report in (stop_values, stage, time):
+        bad = json.loads(json.dumps(result))
+        edit_report(bad)
+        try:
+            report_for(json.dumps(bad).encode(), 15, LOST.name, "one_proc", FINITE_ONLY)
+        except ValueError as error:
+            expect(str(error), "finite-only stop disagrees with its limits or cap", edit_report.__name__)
+        else:
+            raise RuntimeError(f"the reader accepted an edited stop: {edit_report.__name__}")
 
 def typed_stop(result: dict) -> dict:
     conclusion = result["evidence"]["conclusion"]
@@ -157,9 +250,11 @@ def typed_stop(result: dict) -> dict:
 
 
 def cooperative_exhaustion(cli: Path, quick: Path) -> None:
-    stop = typed_stop(run(cli, LOST, "one_proc", 15, "--max-distinct", "1"))
+    result = run(cli, LOST, "one_proc", 15, "--max-distinct", "1")
+    stop = typed_stop(result)
     expect(stop, dict(kind="exhausted", resource="states", phase="search", stage="successor",
                       limit=1, observed=1), "successor cap")
+    reader_cross_checks(result)
     stop = typed_stop(run(cli, INTERFACE, "three_data", 15, "--max-distinct", "1"))
     expect((stop["resource"], stop["stage"], stop["limit"]), ("states", "initial", 1), "initial cap")
     result = run(cli, LOST, "two_procs", 15, "--max-distinct", "1")
@@ -246,6 +341,12 @@ def failures(installation: Path, root: Path) -> None:
         require(result.get("evidence") is None and result.get("artifact") is None,
                 f"{case} produced evidence")
         reached(root / case, case)
+    # Only the CLI's comparison of the typed stop with the attempt's cap catches these.
+    for case in ("stop-stage", "stop-nocap", "stop-timecap"):
+        cli = disposable(installation, root / case, 600000, case)
+        result = run(cli, LOST, "one_proc", 150, "--max-distinct", "1")
+        require("typed stop and finite state cap disagree" in result["error"], f"{case}: {result['error']}")
+        reached(root / case, case)
     # A typed stop under an experimental strategy is malformed too.
     cli = disposable(installation, root / "experimental-stop", 600000, "stop-inject")
     run(cli, LOST, "one_proc", 150, "--max-distinct", "1", strategy="finite")
@@ -292,9 +393,17 @@ def historical(installation: Path, baseline: Path, out: Path) -> None:
             typed = json.loads(json.dumps(row))
             typed["evidence"]["conclusion"]["stop"] = dict(kind="open_goal")
             hybrids.append(typed)
+        if name == "load":
+            # A consistent attempt row, so only the /2 rule can refuse the typed load failure.
             loaded = json.loads(json.dumps(row))
             loaded["evidence"]["conclusion"] = dict(status="load_failure", failure=dict(kind="init_fault"))
-            hybrids.append(loaded)
+            loaded["attempts"][-1]["status"] = "load_failure"
+            try:
+                report_for(json.dumps(loaded).encode(), 15, source.name, model, strategy)
+            except ValueError as error:
+                expect(str(error), "missing refusal or open obligation", "/2 load failure hybrid")
+            else:
+                raise RuntimeError("accepted a /2 report with a typed load failure")
         for bad in hybrids:
             try:
                 report_for(json.dumps(bad).encode(), bad["exit"], source.name, model, strategy)
@@ -349,6 +458,7 @@ def main(installation: Path, baseline: Path, out: Path) -> None:
     refusals_and_configuration(installation, cli, out)
     envelope_is_not_a_tool(installation, out / "identity")
     failures(installation, out / "doubles")
+    deadline_order(installation, out / "deadline")
     historical(installation, baseline, out)
     print("outcome controls passed", flush=True)
 

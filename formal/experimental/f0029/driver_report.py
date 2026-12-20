@@ -106,16 +106,21 @@ EXHAUSTION = {"states": {"phase", "stage", "limit", "observed"},
               "time": {"phase", "limit_ms", "observed_ms"}}
 
 
-def incomplete_v3(conclusion: dict) -> None:
-    """A finite-only exit-15 conclusion. Its cause is typed, never read from text."""
+def incomplete_v3(conclusion: dict, result: dict) -> None:
+    """A finite-only exit-15 conclusion. Its cause is typed, never read from text, and its
+    values agree with the effective limits and the single attempt's cap."""
     status = conclusion["status"]
+    rows = result["attempts"]
+    require(len(rows) == 1, "finite-only has one attempt")
+    cap = rows[0]["cap"]
     if status == "unsupported":
         require(set(conclusion) == {"status", "reason", "affected"} and conclusion["reason"],
                 "malformed refusal")
     elif status == "load_failure":
         failure = conclusion["failure"]
         require(set(conclusion) == {"status", "failure"}
-                and set(failure) - {"kind"} == LOAD_FAILURES.get(failure["kind"]), "malformed load failure")
+                and set(failure) - {"kind"} == LOAD_FAILURES.get(failure["kind"])
+                and cap is None, "malformed load failure")
     else:
         stop = conclusion["stop"]
         require(status == "inconclusive" and set(conclusion) == {"status", "obligation", "stop"}
@@ -123,6 +128,16 @@ def incomplete_v3(conclusion: dict) -> None:
                 and stop["phase"] == "search"
                 and set(stop) - {"kind", "resource"} == EXHAUSTION.get(stop["resource"]),
                 "malformed finite-only stop")
+        limits = result["limits"]
+        if stop["resource"] == "states":
+            limit = limits["states"]
+            require(stop["limit"] == stop["observed"] == limit
+                    and cap == dict(stage=stop["stage"], admitted=limit, limit=limit),
+                    "finite-only stop disagrees with its limits or cap")
+        else:
+            require(stop["limit_ms"] == limits["wall_ms"] and type(stop["observed_ms"]) is int
+                    and stop["observed_ms"] >= stop["limit_ms"] and cap is None,
+                    "finite-only stop disagrees with its limits or cap")
 
 
 def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested: str) -> dict:
@@ -160,7 +175,7 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
                     conclusion.get("reason" if status == "unsupported" else "obligation"),
                     "missing refusal or open obligation")
         else:
-            incomplete_v3(conclusion)
+            incomplete_v3(conclusion, result)
         require(all(report[field] is None for field in ("receipt", "method", "verifier"))
                 and result.get("verification") is None and result["artifact"] is None,
                 "incomplete report carries certification evidence")

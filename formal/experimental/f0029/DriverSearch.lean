@@ -59,11 +59,18 @@ def Stop.json : Stop → Json
 
 abbrev Search := ExceptT Stop IO
 
-/-- The clock is the leaf's own start and the configured limit, both in ms. -/
-def overdue (clock : Option (Nat × Nat)) : Search Unit := do
-  let some (start, limit) := clock | return
-  let elapsed := (← IO.monoMsNow) - start
-  if elapsed ≥ limit then throw (.wall limit elapsed)
+/-- A wall limit in ms and how to read the time elapsed since the leaf started. -/
+structure Deadline where
+  limit : Nat
+  elapsed : IO Nat
+
+def Deadline.since (start limit : Nat) : Deadline :=
+  ⟨limit, do return (← IO.monoMsNow) - start⟩
+
+def overdue (clock : Option Deadline) : Search Unit := do
+  let some d := clock | return
+  let elapsed ← d.elapsed
+  if elapsed ≥ d.limit then throw (.wall d.limit elapsed)
 
 def encoded (x : Except String α) : Search α :=
   match x with
@@ -71,7 +78,7 @@ def encoded (x : Except String α) : Search α :=
   | .error why => throw (.internal s!"state encoding: {why}")
 
 def bounded (base : Checked g name) (m : Model) (filtered : Bool) (limit : Nat)
-    (clock : Option (Nat × Nat)) : Search Payload := do
+    (clock : Option Deadline) : Search Payload := do
   if filtered then
     unless ready base do throw (.openGoal "load or initialization failed")
   else if let some failure := LoadStop.of base.load then
@@ -96,8 +103,9 @@ def bounded (base : Checked g name) (m : Model) (filtered : Bool) (limit : Nat)
     unless checkGlobalC m (Tree.ofList seen.toList) do
       throw (.openGoal "invalid initial constraint or excluded initial invariant")
   for i in [:limit] do
-    overdue clock
+    -- A search that has run out of states is finished, even past the deadline.
     let some (v,tail) := queue[i]? | break
+    overdue clock
     if let some f := diagnose base v then
       return .failure f (← encoded ((v :: tail).mapM encode))
     let (vs,false) := m.evA (Model.env v) m.next | throw (.internal "unclassified step fault")
@@ -112,7 +120,7 @@ def bounded (base : Checked g name) (m : Model) (filtered : Bool) (limit : Nat)
   return .closure (← encoded (seen.toList.mapM encode))
 
 def propose (g : _root_.Surface.Graph) (name : String) (limit : Nat) (filtered : Bool)
-    (clock : Option (Nat × Nat)) : Search Payload := do
+    (clock : Option Deadline) : Search Payload := do
   if filtered then
     let some c := produceConstrained g name
       | throw (.refused "expected a final nonempty list of resolved state constraints on an inline model")
@@ -134,7 +142,7 @@ def generate (filtered : Bool) : IO Unit := do
   -- Only finite-only writes a wall limit. Its absence keeps the earlier search.
   let clock ← if (← System.FilePath.pathExists "wall_ms") then
       match (← IO.FS.readFile "wall_ms").trimAscii.toString.toNat? with
-      | some wall => pure (some (start, wall))
+      | some wall => pure (some (Deadline.since start wall))
       | none => throw (IO.userError "invalid wall limit")
     else pure none
   let result ← match ← (propose g name limit filtered clock).run with
