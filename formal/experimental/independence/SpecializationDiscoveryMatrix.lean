@@ -1,6 +1,6 @@
 import Observe
 import SpecializationDiscoveryEvidence
-import SpecializationDiscoveryReferences
+import SpecializationDiscoveryQueues
 
 /-! Executable differential evidence on unmodified parser exports. This
 driver gets only the graph and model name. The existing generator's row
@@ -44,24 +44,12 @@ def results (g : Graph) (s : St) (i : Inventory) (hit : Hit) :
     let v := TypedTLA.evalM F0029.cfg .empty (F0029.liftScope F0029.encode ρ) code
     return some (← body s key r.arg.text args, ← result r.arg.text v)
 
-def checkAllocations (i : Inventory) (st : St) : Except String Unit := do
-  let .ok (_,pre) := declare.run i.source.start | throw "lost declaration state"
-  let offset := pre.types.size
-  let planned := i.work.seen.map fun (k,t) =>
-    (k,match t with | .def_ n => Ty.def_ (offset+n) | t => t)
-  unless st.monoTypes == planned && st.types.size == offset + i.work.count &&
-      st.monoDone == (List.range' offset i.work.count).reverse && st.pending.isEmpty do
-    throw "allocation order, count or pending work differs"
-  for j in i.work.jobs do
-    unless st.fnDefs.contains j.key && st.callables.contains j.key do
-      throw s!"missing pending method {j.key}"
-
 def matrixRow (g : Graph) (model : String) : Except String Json := do
   let i ← (discover g model).mapError fun e => s!"discovery: {repr e}"
   let .ok run := execute checkDepth i.source.start | throw "production did not complete"
   unless referencesOK i run do throw s!"references: {repr (paths run.callersDone)} vs {repr i.records}, {repr (references run.callersDone)} vs {repr i.edges}"
   let st ← Pipeline.Surface.Front.run g model
-  checkAllocations i st
+  unless queuesOK g i run do throw "allocation or queue mismatch"
   let answers ← i.hits.mapM (results g st i)
   let (bodies,provider) := answers.filterMap id |>.unzip
   return Json.mkObj [("current",← current st),("bodies",toJson bodies),
