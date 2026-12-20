@@ -9,7 +9,7 @@ set_option maxHeartbeats 2000000
 set_option Elab.async false
 
 def invocation := (invocation? actor.tail).get (by kernel_rfl)
-def calleeRef := {header.next with member := invocation.method}
+def calleeRef := {syntaxHeader.next with member := invocation.method}
 def calleeHeader := (source methods calleeRef).get (by kernel_rfl)
 def guarded := (guarded? calleeHeader.2).get (by kernel_rfl)
 
