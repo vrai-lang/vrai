@@ -1279,7 +1279,7 @@ experimental-family-passes runner modules dump out:
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues FamilyFieldSteps \
         FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyDispatchTr FamilyLogic \
-        FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
+        FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyOrderedOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1296,7 +1296,10 @@ experimental-family-passes runner modules dump out:
             current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout FamilyPreparedValues
                 FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges FamilyCalls
                 FamilyPreparedSites FamilyPreparedDispatch FamilyPreparedTerms FamilyPreparedGuards
-                FamilyPreparedWait FamilyPreparedDecisions FamilyPreparedManagers FamilyPreparedStep)
+                FamilyPreparedWait FamilyPreparedDecisions FamilyPreparedManagers FamilyPreparedStep
+                FamilyPairGoal FamilyPreparedPair FamilyPreparedQuant FamilyPreparedDecision
+                FamilyPreparedObservations FamilyPreparedActors)
+            cp FamilyPreparedEval.lean "$dir/FamilyInstance.lean"
         fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
@@ -1305,7 +1308,7 @@ experimental-family-passes runner modules dump out:
         fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyManagerMap FamilyCommitInit FamilyCalls FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
-                FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)
+                FamilyCommitGuards FamilyTail FamilyTranslated FamilyPairGoal FamilyCommitGoal FamilyCommitObservations)
             cp FamilyCommitStep.lean "$dir/FamilyTail.lean"
             cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
             cp Parametric{Base,Step}.lean "$dir/"
@@ -1331,12 +1334,16 @@ experimental-family-passes runner modules dump out:
                 cp RecordStep.lean "$dir/ParametricStep.lean"
             fi
         fi
-        if [[ $managers = false ]]; then
-            if [[ $stamp = false ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
+        if [[ $stamp = false ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
+        if [[ $managers = true ]]; then
+            cp FamilyPreparedGoals.lean "$dir/FamilyGoals.lean"
+        else
             cp FamilyOneGoal.lean "$dir/FamilyGoals.lean"
-            current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-                FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
-            if [[ $name != bad_stamp ]]; then current+=(ParametricBase ParametricStep FamilyElabSafe); fi
+        fi
+        current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
+            FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
+        if [[ $managers = false && $name != bad_stamp ]]; then
+            current+=(ParametricBase ParametricStep FamilyElabSafe)
         fi
         if [[ $stamp = true ]]; then current+=(FamilyStampCases); fi
         if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe FamilyStampControls); fi
