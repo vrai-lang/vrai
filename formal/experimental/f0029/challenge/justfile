@@ -15,6 +15,50 @@ preflight:
 phase-test delivery: preflight
     "{{python_bin}}/python3" -B {{quote(delivery)}}/cargo_guard.py "$PWD/../../../../spock" -- test --locked -p spock-cli --features experimental-certified-run --bin spock family_verification_requires_the_complete_ordered_evidence
 
+preparation: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m unittest challenge.test_protocol
+
+request-test case: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ..
+    "{{python_bin}}/python3" -B -OO - {{quote(case)}} <<'PY'
+    from pathlib import Path
+    import sys
+    from challenge.trial import same_requests
+    from driver import decode
+
+    root = Path(sys.argv[1])
+    subject = decode((root / "claim.json").read_bytes())
+    graph = decode((root / "surface.json").read_bytes())
+    model = subject["selection"]
+    same_requests(subject, model, graph)
+    for wrong in (dict(carrier="Wrong"), dict(anchor=subject["anchor"] + 1),
+                  dict(deadlock=not subject["deadlock"]), dict(invariants=subject["invariants"] * 2)):
+        try:
+            same_requests(subject | wrong, model, graph)
+        except ValueError as error:
+            if str(error) != "mutant changes the anchor or requests":
+                raise
+        else:
+            raise SystemExit(f"accepted changed subject {wrong}")
+    print(subject["entry"], "anchor and requests matched, four mismatches rejected")
+    PY
+
+# Use only after host acceptance. Bind a specific installed directory.
+freeze installation driver_revision manifest: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.freeze create {{quote(installation)}} {{quote(driver_revision)}} {{quote(manifest)}}
+
+verify manifest fingerprint: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.freeze verify {{quote(manifest)}} {{quote(fingerprint)}}
+
+# Coordinator-disclosed inputs only. All paths absolute. No output override.
+trial manifest fingerprint model carrier safe safe_sha mutant mutant_sha: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.trial capture {{quote(manifest)}} {{quote(fingerprint)}} {{quote(model)}} {{quote(carrier)}} {{quote(safe)}} {{quote(safe_sha)}} {{quote(mutant)}} {{quote(mutant_sha)}}
+
+score manifest fingerprint capture_sha out: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.trial score {{quote(manifest)}} {{quote(fingerprint)}} {{quote(capture_sha)}} {{quote(out)}}
+
 # Host only. The installed driver launches guarded leaves in fresh directories.
 installed installation out: preflight
     #!/usr/bin/env bash

@@ -158,3 +158,44 @@ source graph, verifier phases and receipt binding. It requires a one-step
 refutation of `State::all_prepared` at occurrence and slot 1.
 The chosen input is the four-request `prepared.spock` from #574.
 The original one-request `tcommit.spock` is a separate regression.
+
+## Checkpoints 13–16 · Protocol preparation
+
+This is a proposed procedure. No installation or invocation is sealed
+by this text. Wait for host results before creating a manifest, then
+obtain independent review before source disclosure.
+
+* [The inventory](../../formal/experimental/f0029/challenge/freeze.py)
+  records the absolute installation, 24 installed Lean templates, the
+  supervisor, every project object and corresponding source, CLI and
+  exporter, toolchain, runner, guards, versioned Python, just, author
+  sheet, harness, driver and protocol revisions and both command shapes.
+  The installer flattens template paths. Check the installed bytes against
+  their original source locations. Hashing cached objects records their
+  identity without proving how they were built.
+* In the [challenge justfile](../../formal/experimental/f0029/challenge/justfile),
+  `preparation` checks commands and digest refusals with public data.
+  `request-test` takes one development proof directory. After host
+  acceptance, `freeze` takes the canonical installation directory, full
+  installed driver revision and a new external manifest path. Record the
+  manifest SHA-256 separately. `verify` takes the manifest and that digest.
+* The coordinator supplies the sealed SHA-256 of each original file,
+  model and carrier. The `trial` arguments in order are manifest, manifest
+  digest, model, carrier, canonical safe file, safe digest, canonical
+  mutant file and mutant digest. Use absolute paths. The
+  [capture](../../formal/experimental/f0029/challenge/trial.py)
+  checks both inputs before either run. It exclusively creates
+  `challenge576-first` beside the installed driver directory, invokes the
+  original files in order and retains source bytes, commands, stdout,
+  stderr, exit status, wall time and peak RSS. Record the printed capture
+  digest. An existing directory stops execution, even after interruption.
+  The public development continuation recipe has no role in this trial.
+* `score` takes manifest, manifest digest, capture digest and a fresh
+  separate output directory. It reconstructs the receipt packets from
+  the retained outputs and re-exported bytes. It does not invoke
+  certification. Require automatic family success, an automatic finite
+  counterexample at the same anchor with the same requests and policy,
+  and a changed state reaching a false user invariant. Report any other
+  result as observed. Separately compare the actual mutation and failed
+  occurrence with the author's sealed explanation. No retry or repair
+  changes the first result.
