@@ -42,6 +42,24 @@ leaf out module verified="":
         -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
     printf '\n'
 
+# Stage a retained transport for separate, read-only inspection. Use a
+# different staging directory per packet. Run the emitted command there.
+packet out source sha directory:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    dir={{quote(directory)}}
+    src={{quote(source)}}
+    sha={{quote(sha)}}
+    [[ "$dir" = /private/tmp/* && ! -e "$dir" && "$sha" =~ ^[a-f0-9]{64}$ ]]
+    [[ -f "$out/ReceiptControls.olean" ]]
+    mkdir -m 700 "$dir"
+    cp "$src" "$dir/rust-run.json"
+    echo "$sha  $dir/rust-run.json" | shasum -a 256 -s -c -
+    cp ReceiptPacket.lean "$dir"
+    printf '%s:%s\n' "$dir" "$(cat "$out/path")" > "$dir/path"
+    just leaf "$dir" ReceiptPacket
+
 # Collect an original packet through B3's own test-only capture helper.
 # No installed checker changes, fabricated observations or claim issuance.
 capture install out:
