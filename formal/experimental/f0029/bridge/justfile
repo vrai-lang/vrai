@@ -1,0 +1,40 @@
+# The family directory contains the guarded DriverUniversal build. The two
+# Rust directories contain the generic verifier and its downstream reader.
+stage family receipt verifier shared out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    just --justfile ../challenge/justfile preflight
+    paths=({{quote(family)}} {{quote(receipt)}} {{quote(verifier)}} {{quote(shared)}})
+    for dir in "${paths[@]}"; do [[ "$dir" = /* && "$dir" != *:* && -d "$dir" ]]; done
+    for leaf in DriverUniversal FamilyInductionEvidence ParametricInput; do
+        source="../$leaf.lean"
+        if [[ "$leaf" = FamilyInductionEvidence ]]; then source="../challenge/$leaf.lean"; fi
+        cmp "$source" "${paths[0]}/$leaf.lean"
+        test -f "${paths[0]}/$leaf.olean"
+    done
+    for leaf in RustSearchReceipt RustSearchReading; do
+        cmp "../$leaf.lean" "${paths[1]}/$leaf.lean"
+        test -f "${paths[1]}/$leaf.olean"
+    done
+    test -f "${paths[2]}/RustSearch.olean"
+    test -f "${paths[3]}/Pipeline/Surface/Verify.olean"
+    mkdir -m 700 "$out"
+    (IFS=:; printf '%s:%s\n' "$out" "${paths[*]}") > "$out/path"
+
+# Emit the guarded command for direct execution from this directory.
+leaf out module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$module" = Receipt* && -f "$module.lean" ]]
+    just --justfile ../challenge/justfile preflight
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$(cat "$out/path")" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
+    printf '\n'
+
