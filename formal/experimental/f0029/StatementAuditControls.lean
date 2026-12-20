@@ -83,6 +83,28 @@ theorem deepSucc (x : Nat) (_ : x = (((((((((((((x.succ)))))))))))) - 1 + 0 + 0 
 theorem deepPred (x : Nat) (_ : x = (((((((((((((x.pred)))))))))))) - 1 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0)) :
     True := trivial
 
+theorem leMkHides (a b : Bool) (h : a = true → b = true) :
+    @LE.le Bool ⟨fun x y => x = true → y = true⟩ a b := h
+
+/-! One literal changes the domain. -/
+
+theorem fromZero (n : Nat) (_ : 0 < n) : True := trivial
+theorem fromTwo (n : Nat) (_ : 2 < n) : True := trivial
+theorem saidSafe (s : String) (_ : s = "safe") : True := trivial
+theorem saidUnsafe (s : String) (_ : s = "unsafe") : True := trivial
+
+/-! A definition the statement reaches only through another one. -/
+
+def innerBound : Nat := 5
+def outerBound : Nat := innerBound
+def Bounded (n : Nat) : Prop := n < outerBound
+theorem viaBound (n : Nat) (_ : Bounded n) : True := trivial
+
+/-- The reviewed reference for `same`, written apart from it. -/
+def sameReference : Prop :=
+  ∀ {g : _root_.Surface.Graph} {name : String} (c : Checked g name) (candidate : Candidate),
+    ready c = true → accepts c candidate = true → Certified c candidate
+
 /-! A `decide` instance whose closure reaches opaque code, a summary that
 does, and a compiled `ctorIdx` lookalike that the toolchain did not derive. -/
 
@@ -225,6 +247,32 @@ run_cmd liftTermElabM do
     "unclassified hypothesis\t#1 prop Eq"
   expect "deep change" (← check [``deepPred] [] (← moved ``deepSucc ``deepPred))
     "unclassified hypothesis\t#1 prop Eq"
+  expect "anonymous instance" (← check [``leMkHides] [] []) "unclassified conditional\t⊢>LE.le Eq"
+  -- One literal moves the digest.
+  expect "literal" (← check [``fromTwo] [] (← moved ``fromZero ``fromTwo))
+    "unclassified hypothesis\t#1 prop LT.lt"
+  expect "string literal" (← check [``saidUnsafe] [] (← moved ``saidSafe ``saidUnsafe))
+    "unclassified hypothesis\t#1 prop Eq"
+  -- A changed value two definitions down moves the closure hash, which every
+  -- digest mixes in, unless that constant is spliced request data.
+  let env ← getEnv
+  let deps ← closure #[``viaBound]
+  unless deps.contains ``innerBound do throwError "closure misses a transitive definition"
+  let some (.defnInfo d) := env.find? ``innerBound | throwError "no innerBound"
+  let patched := fun n => if n == ``innerBound then
+    some (ConstantInfo.defnInfo { d with value := mkNatLit 3 }) else env.find? n
+  if closureHashWith patched deps [] == closureHash env deps [] then
+    throwError "control transitive definition was accepted"
+  unless closureHashWith patched deps [``innerBound] == closureHash env deps [``innerBound] do
+    throwError "a spliced value moved the closure hash"
+  -- The statement must equal its reviewed reference.
+  let refs := some [(``same, ``sameReference), (``extraHypothesis, ``sameReference)]
+  let ok ← check [``same] [] (entriesFor ``same) [] refs
+  unless ok.isEmpty do throwError "reference rejected the unchanged statement: {ok}"
+  expect "reference" (← check [``extraHypothesis] [] (entriesFor ``extraHypothesis) [] refs)
+    "statement differs from the reviewed reference"
+  expect "no reference" (← check [``same] [] (entriesFor ``same) [] (some []))
+    "no reviewed reference statement"
   -- The kernel discharge checks the instance closure, a summary has no
   -- opaque code, and a lookalike `ctorIdx` is reported.
   expect "opaque instance" (← check [``viaInstance] [] (← selfReviewed ``viaInstance .kernel))

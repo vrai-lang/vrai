@@ -108,19 +108,48 @@ PROPOSAL_ONLY = {
 def installed_leaves() -> set[str]:
     """The Lean leaves experimental-driver-install copies, braces expanded."""
     text = (HERE / "justfile").read_text()
-    recipe = text.split("\nexperimental-driver-install ", 1)[1].split("\n\n", 1)[0]
-    recipe = re.sub(r"\\\n\s*", " ", recipe)
+    # Every .lean token up to the next recipe header, wherever it appears.
+    body = text.split("\nexperimental-driver-install ", 1)[1]
+    recipe = re.split(r"\n[A-Za-z][\w-]*(?: [^\n]*)?:\n", body, maxsplit=1)[0]
     leaves = set()
-    for line in re.findall(r'^\s*cp ([^"$]+) "\$dir/"$', recipe, re.M):
-        for word in line.split():
-            if not word.endswith(".lean"):
-                continue
-            m = re.fullmatch(r"(\w*)(?:\{([\w,]+)\})?(\w*)\.lean", word)
-            require(m is not None, f"unparsed install entry {word}")
-            for part in (m[2] or "").split(","):
-                leaves.add(m[1] + part + m[3])
+    for word in re.findall(r"[^\s\"'/$]*\.lean\b", recipe):
+        m = re.fullmatch(r"(\w*)(?:\{([\w,]+)\})?(\w*)\.lean", word)
+        require(m is not None, f"unparsed install entry {word}")
+        for part in (m[2] or "").split(","):
+            leaves.add(m[1] + part + m[3])
     require(len(leaves) > 10, "install copy list not found")
     return leaves
+
+
+def reference_files(case: Case) -> list[str]:
+    """The hand-written reference statements for a case's endpoints."""
+    if case.name.startswith("rust_"):
+        return ["rust"]
+    if case.name.startswith("finite_"):
+        return ["finite"]
+    if case.name == "filtered_closure":
+        return ["filtered"]
+    if case.name == "fixed_induction":
+        return ["induction", "fixed_induction"]
+    if case.name in ("parametric", "record"):
+        return ["induction", "parametric"]
+    return [case.name]
+
+
+SPLICE = re.compile(r"^def (\w+)\b[^\n]*:= *\w+%$", re.M)
+
+
+def spliced_names(work: Path) -> list[str]:
+    """Definitions whose value an elaborator quotes from the private input,
+    such as `def capture : Packet × Result := rustCapture%`."""
+    names = []
+    for path in sorted(work.glob("*.lean")):
+        text = path.read_text()
+        for m in SPLICE.finditer(text):
+            opened = re.findall(r"^namespace ([\w.]+)$", text[:m.start()], re.M)
+            require(bool(opened), f"{path.name}: spliced definition outside a namespace")
+            names.append(f"{opened[-1]}.{m[1]}")
+    return names
 
 
 def check_coverage() -> None:
@@ -134,6 +163,14 @@ def check_coverage() -> None:
     missing = installed_leaves() - used - set(PROPOSAL_ONLY)
     require(not missing, f"installed leaves without an audit case: {sorted(missing)}")
     driver = (HERE / "driver.py").read_text()
+    # The phases verify() runs, directly or through induction().
+    phases = "".join(driver.split(f"\ndef {fn}(", 1)[1].split("\ndef ", 1)[0]
+                     for fn in ("verify", "induction"))
+    for leaf in PROPOSAL_ONLY:
+        source = (HERE / f"{leaf}.lean").read_text()
+        require("claim.json" not in source and "verified.json" not in source,
+                f"proposal-only {leaf} writes a claim")
+        require(f'"{leaf}"' not in phases, f"proposal-only {leaf} is a verify phase")
     for leaf in used:
         require(f'"{leaf}"' in driver or leaf.startswith("Record") or leaf == "DriverSelect",
                 f"{leaf} is not a driver phase")
@@ -217,36 +254,46 @@ def export(dump: Path, source: Path) -> bytes:
     return json.dumps(surface, sort_keys=True, separators=(",", ":")).encode()
 
 
-def audit_file(case: Case, leaf: str, strict: bool, request: list[str]) -> str:
-    """`request` names the modules compiled per request. Their definitions'
-    values are request data, so the digests leave them out."""
+def audit_file(case: Case, leaf: str, strict: bool, spliced: list[str]) -> str:
+    """`spliced` names definitions an elaborator quoted from one request's
+    private input. Only their values are left out of the digests. Every
+    endpoint must equal its hand-written reference in statement_expected."""
     endpoints = ", ".join(lean_name(e) for e in case.endpoints)
     summaries = ", ".join(lean_name(s) for s in case.summaries)
-    modules = ", ".join(f"`{m}" for m in sorted(request))
+    quoted = ", ".join(lean_name(m) for m in sorted(spliced))
+    references = ", ".join(
+        f"({lean_name(e)}, `StatementReference.«{e}»)" for e in case.endpoints)
+    texts = "\n".join((HERE / "statement_expected" / f"{r}.lean").read_text()
+                      for r in reference_files(case))
     return f"""import {leaf}
 import StatementAuditLedger
+
+{texts}
 
 open Lean Elab Command F0029.StatementAudit in
 run_cmd do
   let endpoints : List Name := [{endpoints}]
   let summaries : List Name := [{summaries}]
-  let request : List Name := [{modules}]
+  let spliced : List Name := [{quoted}]
   let lines ← liftTermElabM do
     let mut lines := #[]
     for e in endpoints do
-      for l in ← inventory e (request := request) do lines := lines.push s!"{{e}}\\t{{l}}"
+      for l in ← inventory e (spliced := spliced) do lines := lines.push s!"{{e}}\\t{{l}}"
     for s in summaries do
       for l in ← inventory s true do lines := lines.push s!"{{s}}\\t{{l}}"
     return lines
   IO.FS.writeFile "inventory.txt" ("\\n".intercalate lines.toList ++ "\\n")
-  let errors ← liftTermElabM <| check endpoints summaries F0029.StatementAudit.Ledger.{case.name} request
+  let errors ← liftTermElabM <| check endpoints summaries F0029.StatementAudit.Ledger.{case.name}
+    spliced (some [{references}])
   unless errors.isEmpty || !{str(strict).lower()} do
     throwError "statement audit failed for {case.name}:\\n{{"\\n".intercalate errors.toList}}"
 """
 
 
-def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Path:
-    work = out / case.name
+def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool,
+             patched: dict[str, str] | None = None, folder: str | None = None) -> Path:
+    """`patched` replaces template texts, for the mutation controls."""
+    work = out / (folder or case.name)
     work.mkdir()
     if case.library:
         (work / "Audit.lean").write_text(audit_file(case, case.library, strict, []))
@@ -281,11 +328,15 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Pat
         template = "DriverSelect.lean" if leaf == "InductionSelect" else f"{leaf}.lean"
         if case.record and leaf in ("ParametricBase", "ParametricStep"):
             template = template.replace("Parametric", "Record")
-        shutil.copyfile(HERE / template, work / f"{leaf}.lean")
+        if patched and template in patched:
+            (work / f"{leaf}.lean").write_text(patched[template])
+        else:
+            shutil.copyfile(HERE / template, work / f"{leaf}.lean")
         lane.run(work, f"{leaf}.lean", module=True)
     claim = json.loads((work / "claim.json").read_text())
     require(claim["selection"] == case.model, f"{case.name}: claim selection")
-    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict, case.leaves))
+    # The fixtures are fixed, so every definition value is pinned, spliced or not.
+    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict, []))
     lane.run(work, "Audit.lean", module=False)
     return work
 
@@ -308,13 +359,46 @@ def installed_case(lane: Lane, installation: Path, runs: Path, out: Path, case: 
             f"{case.name}: verified and proposed results disagree")
     shutil.copyfile(HERE / "RustSearchReceipt.lean", work / "RustSearchReceipt.lean")
     lane.run(work, "RustSearchReceipt.lean", module=True)
-    request = [f.stem for f in work.glob("*.lean") if f.stem not in ("RustSearchReceipt", "Audit")]
-    text = audit_file(case, "RustSearchVerify", strict, request).replace(
+    spliced = spliced_names(work)
+    require(f"F0029.RustSearch.Run.capture" in spliced, "the packet quotation was not found")
+    text = audit_file(case, "RustSearchVerify", strict, spliced).replace(
         "import StatementAuditLedger\n", "import RustSearchReceipt\nimport StatementAuditLedger\n"
         + RECEIPT, 1)
     (work / "Audit.lean").write_text(text)
     lane.run(work, "Audit.lean", module=False)
     return work
+
+
+def narrowed_domain() -> str:
+    """ParametricStep with `0 < n` narrowed to `2 < n`. Sizes 1 and 2 drop
+    out of the family claim, though every other text stays the same."""
+    text = (HERE / "ParametricStep.lean").read_text()
+    edits = [
+        ("theorem everySize (n : Nat) (pos : 0 < n) :", "theorem everySize (n : Nat) (big : 2 < n) :"),
+        ("  obtain ⟨preserve,localSafe⟩ := step n pos\n",
+         "  have pos : 0 < n := Nat.zero_lt_of_lt big\n  obtain ⟨preserve,localSafe⟩ := step n pos\n"),
+        ("theorem singleton : Result (instanceAtSize 1 (by decide)) := by\n"
+         "  obtain ⟨c,_,_,h⟩ := everySize 1 (by decide)\n"
+         "  rwa [Option.some.inj ((admitted 1 (by decide)).symm.trans h.checked)]\n", ""),
+    ]
+    for old, new in edits:
+        require(text.count(old) == 1, f"narrowed domain control: {old!r} not found")
+        text = text.replace(old, new)
+    return text
+
+
+def mutation_controls(lane: Lane, dump: Path, out: Path) -> None:
+    """Required red: a template mutation the old digest accepted."""
+    case = next(c for c in CASES if c.name == "parametric")
+    try:
+        run_case(lane, dump, out, case, True, {"ParametricStep.lean": narrowed_domain()},
+                 "narrowed_domain")
+    except SystemExit as failure:
+        require("statement audit failed for parametric" in str(failure)
+                and "everySize" in str(failure), f"narrowed domain failed otherwise: {failure}")
+        print("narrowed domain rejected", flush=True)
+        return
+    raise SystemExit("statement audit: narrowing 0 < n to 2 < n was accepted")
 
 
 def build_audit(lane: Lane, build: Path, controls: bool) -> None:
@@ -391,6 +475,15 @@ RULES: list[tuple[str, str, str]] = [
     ("conditional", RUST + r".* stuck (F0029\.Machine\.Source\.trace|"
      r"F0029\.RustSearch\.Replay\.match_1|Pipeline\.IsTraceC?|Pipeline\.Lowering\.InTy|"
      r"SourceSem\.Replay\.match_1|SourceSem\.engineNames\.match_1)$", "semantic:" + WITNESS),
+    # The packet stays folded, so a match on it is stuck. Each is a fact about
+    # that packet, stated by the definition named.
+    ("conditional", RUST + r".*>SourceSem\.Safe stuck SourceSem\.Safe\.match_1$",
+     "semantic:the quoted model is safe in the source semantics"),
+    ("conditional", RUST + r".*>SourceSem\.Outcome\.Agrees stuck SourceSem\.Outcome\.Agrees\.match_1$",
+     "semantic:the binding has the quoted model's slots and deadlock policy"),
+    ("conditional", RUST + r"∃\.F0029\.RustSearch\.Links\.observation>F0029\.RustSearch\.Observed "
+     r"stuck F0029\.RustSearch\.Observed\.match_1$",
+     "semantic:the engine observation is the quoted packet's own"),
     ("conditional", RUST + r".*unwitnessed>Not Exists$",
      "semantic:the claim states that no witness of a violation exists"),
     # A generic lemma's result matches on its candidate. Each consumer fixes
@@ -519,6 +612,7 @@ def main() -> None:
         check_runtime_names()
         if not only:
             check_coverage()
+            mutation_controls(lane, dump, out)
 
 
 if __name__ == "__main__":

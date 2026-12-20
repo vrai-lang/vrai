@@ -105,13 +105,11 @@ def pp (e : Expr) : MetaM String := do
     ppExpr e
   return (toString fmt).replace "\n" " " |>.splitOn " " |>.filter (· ≠ "") |> " ".intercalate
 
-/-- Literals are request data, such as a trace or a file name. Metadata
-and local names are not part of the statement. -/
+/-- Metadata and local names are not part of the statement. Literals are:
+`0 < n` and `2 < n` state different domains. -/
 partial def normalize (e : Expr) : Expr :=
   e.replace fun
     | .mdata _ b => some (normalize b)
-    | .lit (.natVal _) => some (.lit (.natVal 0))
-    | .lit (.strVal _) => some (.lit (.strVal ""))
     | _ => none
 
 /-- The printed premise and the hash of the whole expression, with the
@@ -195,7 +193,9 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
   for a in args do
     if ← isProp a then hides := true
     else if let .const c _ := a.getAppFn then
-      if !inCore env c && (← isClass? (← inferType a)).isSome then hides := true
+      -- A user instance, or an anonymous one built from a core constructor.
+      if (!inCore env c || (env.find? c matches some (.ctorInfo _))) &&
+          (← isClass? (← inferType a)).isSome then hides := true
   if atomic.contains head && !hides then return #[]
   if head == ``And || head == ``Or then
     return (← conclusion path args[0]! (fuel - 1) seen) ++
@@ -383,20 +383,26 @@ def distinguish (fs : Array Finding) : Array Finding := Id.run do
     out := out.push (if n == 0 then f else { f with key := s!"{f.key} #{n + 1}" })
   return out
 
-/-- Types of every non-core constant the statement reaches, and values
-except those of request modules, whose literals vary per request. -/
-def closureHash (env : Environment) (deps : Array Name) (request : List Name) : UInt64 :=
+/-- Types and definition values of every non-core constant the statement
+reaches, transitively. Only `spliced` constants, whose values an elaborator
+quoted from one request's private input, keep their type alone. -/
+def closureHashWith (find : Name → Option ConstantInfo) (deps : Array Name)
+    (spliced : List Name) : UInt64 :=
   deps.foldl (init := 7) fun acc n =>
-    match env.find? n with
+    match find n with
     | none => acc
     | some info =>
-      let fromRequest := (moduleOf env n).any request.contains
       let value := match info with
-        | .defnInfo d => if fromRequest then 0 else d.value.hash
+        | .defnInfo d => if spliced.contains n then 0 else d.value.hash
         | _ => 0
       mixHash acc (mixHash (hash n) (mixHash info.type.hash value))
 
-def findings (endpoint : Name) (request : List Name := []) : MetaM (Array Finding) := do
+def closureHash (env : Environment) (deps : Array Name) (spliced : List Name) : UInt64 :=
+  closureHashWith env.find? deps spliced
+
+def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Finding) :=
+  -- Spliced request data stays folded, so a finding names it, not its value.
+  withCanUnfoldPred (fun _ info => return !spliced.contains info.name) do
   let info ← getConstInfo endpoint
   let mut out ← forallTelescope info.type fun xs body => do
     let mut out := #[]
@@ -417,7 +423,7 @@ def findings (endpoint : Name) (request : List Name := []) : MetaM (Array Findin
     return out
   let deps ← closure (#[endpoint] ++ info.type.getUsedConstants)
   -- The endpoint's own name is not part of what it states.
-  let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) request
+  let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) spliced
   out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
     if f.hash == 0 then f else { f with hash := mixHash f.hash ch }
   out := out ++ (← opaqueFindings (deps.filter (· != endpoint)))
@@ -472,9 +478,29 @@ def dischargeOK (endpoints : List Name) (endpoint : Name) (e : Entry) :
     return none
   | _ => return none
 
+/-- The endpoint's type must be the reviewed reference, written by hand
+apart from the endpoint, up to local names. -/
+def referenceOK (endpoint reference : Name) : MetaM (Option String) := do
+  let some (.defnInfo r) := (← getEnv).find? reference
+    | return some s!"no reviewed reference {reference}"
+  -- Each declaration elaborates `match` into its own auxiliary matcher, so
+  -- compare matchers by their unfolded `casesOn` bodies.
+  let unmatch (e : Expr) : MetaM Expr := do
+    let e ← instantiateMVars e
+    let e ← Meta.transform e (post := fun e => do
+      if let .const fn us := e.getAppFn then
+        if ← isMatcher fn then
+          let v ← instantiateValueLevelParams (← getConstInfo fn) us
+          return .visit (v.beta e.getAppArgs)
+      return .done e)
+    return normalize e
+  let t ← unmatch (← getConstInfo endpoint).type
+  if t.eqv (← unmatch r.value) then return none
+  return some s!"statement differs from the reviewed reference {reference}: {← pp t}"
+
 /-- Fail unless the findings of every endpoint match the ledger exactly. -/
 def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
-    (request : List Name := []) :
+    (spliced : List Name := []) (references : Option (List (Name × Name)) := none) :
     MetaM (Array String) := do
   if endpoints.isEmpty then return #["no endpoints audited"]
   let mut errors := #[]
@@ -485,8 +511,13 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
     unless (endpoints ++ summaries).contains e.endpoint do
       errors := errors.push s!"ledger entry for unaudited endpoint {e.endpoint}"
   if !errors.isEmpty then return errors
+  if let some refs := references then
+    for ep in endpoints do
+      match refs.lookup ep with
+      | none => errors := errors.push s!"{ep}: no reviewed reference statement"
+      | some r => if let some why ← referenceOK ep r then errors := errors.push s!"{ep}: {why}"
   for ep in endpoints ++ summaries do
-    let fs ← if summaries.contains ep then summaryFindings ep else findings ep request
+    let fs ← if summaries.contains ep then summaryFindings ep else findings ep spliced
     let mine := ledger.filter (·.endpoint == ep)
     for f in fs do
       if f.kind == .vacuous then
@@ -503,9 +534,9 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
   return errors
 
 /-- Print every finding of an endpoint, for review of a ledger change. -/
-def inventory (endpoint : Name) (summary : Bool := false) (request : List Name := []) :
+def inventory (endpoint : Name) (summary : Bool := false) (spliced : List Name := []) :
     MetaM (Array String) := do
-  let fs ← if summary then summaryFindings endpoint else findings endpoint request
+  let fs ← if summary then summaryFindings endpoint else findings endpoint spliced
   return fs.map Finding.render
 
 end F0029.StatementAudit
