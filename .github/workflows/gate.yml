@@ -340,6 +340,7 @@ jobs:
               - "ci/verdicts_quick.txt"
               - "ci/fuzz/**"
               - "formal/experimental/independence/**"
+              - "formal/experimental/f0029/*.lean"
               - "justfile"
               - ".github/actions/specialization/**"
               - ".github/workflows/verdicts.yml"

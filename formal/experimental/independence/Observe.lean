@@ -1,11 +1,9 @@
 import Pipeline.Surface.Tr.Model
-import Pipeline.Constrained
 import Surface.Json
-import Specialization
-import CallableControls
+import SpecializationGate
 
 /-! Experimental #551 driver. Check each exported graph once. The current
-translator receives the recording state. The pinned F0029 provider receives
+translator receives the recording state. The F0029 provider receives
 only the parser's graph and explicit scalar requests, in source order. -/
 namespace Independence
 open Lean (Json toJson)
@@ -47,20 +45,13 @@ def result (name : String) : TypedTLA.EvalRes → Except String Json
 -- Inspect the body before inlineFn checks a Nat result a second time.
 -- Otherwise a dropped conversion in an arm is invisible to the model.
 def body (st : Check.St) (key name : String) (args : List F0029.Value) : Except String Json := do
-  let some (f, unit) := st.fnDefs.get? key | throw s!"missing definition {key}"
-  let some (.fn params ret) := st.callables.get? key | throw s!"missing signature {key}"
+  let some (f, _) := st.fnDefs.get? key | throw s!"missing definition {key}"
   let some values := Controls.arguments f.params args | throw "wrong arity"
-  let names := f.params.map fun (.mk x _ _) => x.text
-  let cx : Pipeline.Surface.Tr.Cx :=
-    { st, unit, key, fn := "pick_value", locals := names.map fun x => (x,x) }
-  let types := names.zip (← params.mapM cx.lay)
-  let Γ : TypedTLA.TyEnv := fun x => types.lookup x
-  let .mk stmts tail _ := f.body
-  let code ← match Pipeline.Surface.Tr.trBlockAt 1000 .empty Γ cx (← cx.lay ret) stmts tail with
+  let code ← match translate st key 1000 with
     | .ok t => pure t
     | .error msg => return Json.mkObj [("rejected", toJson msg)]
   result name (TypedTLA.evalM Pipeline.Surface.elabCfg .empty
-    (F0029.liftScope F0029.encode values) code.e)
+    (F0029.liftScope F0029.encode values) code)
 
 def request (g : Graph) (st : Check.St) (j : Json) : Except String (Json × Json) := do
   let owner ← (← fld j "owner").getStr?

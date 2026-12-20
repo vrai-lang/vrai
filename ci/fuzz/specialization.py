@@ -173,7 +173,6 @@ def prepare(out: Path, binary: Path, dump: Path, start: int, count: int) -> None
                             {"value": value, "verdict": "unsafe"} if value == -7 else
                             {"value": value, "verdict": "safe", "refused": value < 0})
                 rows[key] = dict(expected=expected, rust=observe(binary, path),
-                                 known=family.shape == "mixed" and b in order,
                                  requests=family.requests(order),
                                  provider=[1 if t == "other" else family.value(t)
                                            for t in order if "<" not in t])
@@ -209,8 +208,8 @@ def read_results(out: Path, side: str, rows: dict) -> dict:
     return data
 
 
-def differences(rows: dict, results: dict) -> tuple[set[str], list[str]]:
-    changed, known = set(), []
+def differences(rows: dict, results: dict) -> set[str]:
+    changed = set()
     for key, row in rows.items():
         result = results[key]
         family, target, _ = key.split("-")
@@ -218,18 +217,13 @@ def differences(rows: dict, results: dict) -> tuple[set[str], list[str]]:
         expected = row["expected"]
         if row["rust"] != rows[alone]["rust"] or row["rust"] != expected:
             changed.add(key)
-        # For #550, only the first instantiated type loses its suffix.
-        # Never exempt the sibling, a changed value or a different refusal.
         bodies = result["bodies"]
         provider = result["provider"]
         requests = row["requests"]
         if len(bodies) != len(requests) or provider != row["provider"]:
             changed.add(key)
             continue
-        refused = row["known"] and result["current"] == WRONG_LAYOUT
-        if refused:
-            known.append(key)
-        elif result["current"] != results[alone]["current"] or result["current"] != expected:
+        if result["current"] != results[alone]["current"] or result["current"] != expected:
             changed.add(key)
         for i, req in enumerate(requests):
             if req["owner"] == "Other":
@@ -239,22 +233,15 @@ def differences(rows: dict, results: dict) -> tuple[set[str], list[str]]:
             base = results[f"{family}-{req['ty']}-alone"]
             if provider[i] != base["provider"][0]:
                 changed.add(key)
-            if refused and req["ty"] == requests[0]["ty"]:
-                if bodies[i] != WRONG_LAYOUT:
-                    changed.add(key)
-            elif bodies[i] != base["bodies"][0] or bodies[i] != provider[i]:
+            if bodies[i] != base["bodies"][0] or bodies[i] != provider[i]:
                 changed.add(key)
-    return changed, known
+    return changed
 
 
-def check(out: Path, strict: bool) -> None:
+def check(out: Path) -> None:
     rows = json.loads((out / "expected.json").read_text())
     original = read_results(out, "Original", rows)
-    changed, known = differences(rows, original)
-    if known:
-        print(f"#550 translator refusal in {len(known)} models: {', '.join(known)}")
-    if strict:
-        changed.update(known)
+    changed = differences(rows, original)
     if changed:
         for key in sorted(changed)[:10]:
             print(key, rows[key], original[key])
@@ -263,18 +250,23 @@ def check(out: Path, strict: bool) -> None:
     counts = collections.Counter(
         "fault" if result.get("fault") else result["verdict"]
         for result in (r["rust"] for r in rows.values()))
-    print(f"{len(rows)} Rust models {dict(counts)}, {refusals} refused steps, {len(rows)-len(known)} translated, "
+    print(f"{len(rows)} Rust models {dict(counts)}, {refusals} refused steps, {len(rows)} translated, "
           f"{sum(len(r['provider']) for r in original.values())} F0029 scalar requests")
 
     for side, key, witness in [
-        ("Shared", "single-Bool-combined", [WRONG_LAYOUT, -1]),
+        ("Shared", "layout-Bool-combined", [WRONG_LAYOUT, -1]),
         ("Drop", "negative-Nat-combined", [-1, -1]),
         ("Move", "negative-Nat-combined", [-1, "fault"]),
     ]:
         mutant = read_results(out, side, rows)
-        hits, _ = differences(rows, mutant)
+        hits = differences(rows, mutant)
         if key not in hits or mutant[key]["bodies"] != witness:
             raise SystemExit(f"{side} missed its witness: {key} {mutant[key]}")
+        if side == "Shared":
+            binary = "single-Bool-combined"
+            if (mutant[key]["current"] != WRONG_LAYOUT or binary not in hits or
+                    mutant[binary]["bodies"] != witness):
+                raise SystemExit("Shared missed the nested model or the binary body")
         for k, r in mutant.items():
             if r["provider"] != original[k]["provider"] or (k.endswith("-alone") and r != original[k]):
                 raise SystemExit(f"{side} changed a control: {k}")
@@ -292,11 +284,11 @@ if __name__ == "__main__":
     make.add_argument("--count", type=int, default=0)
     compare = sub.add_parser("check")
     compare.add_argument("out", type=Path)
-    compare.add_argument("--strict", action="store_true", help="also fail on #550")
+    compare.add_argument("--strict", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.command == "prepare":
         if args.start < 0 or args.count < 0:
             parser.error("seeds and counts must be nonnegative")
         prepare(args.out, args.binary, args.dump, args.start, args.count)
     else:
-        check(args.out, args.strict)
+        check(args.out)

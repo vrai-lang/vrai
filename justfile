@@ -678,6 +678,7 @@ evidence-test:
     cd spock && cargo +1.97 test --locked -p spock_report --features experimental-evidence
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test proof_only
 
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
@@ -931,52 +932,17 @@ experimental-specialization-prepare out spock dump start="0" count="0":
 experimental-specialization-check out *flags:
     python3 -B ci/fuzz/specialization.py check {{quote(out)}} {{flags}}
 
-# Both hosted callers already have pipeline’s imports and the spock-bins exporter.
-experimental-specialization-hosted baseline out start="0" count="0":
+# Hosted callers already have the pipeline imports and release binaries.
+# The lane recipe prints a script to run separately, outside just.
+experimental-specialization-plan out start="0" count="0":
+    @python3 -B formal/experimental/independence/plan.py {{quote(out)}} --start {{quote(start)}} --count {{quote(count)}}
+
+experimental-specialization-hosted out start="0" count="0":
     #!/usr/bin/env bash
     set -euo pipefail
     test "${GITHUB_ACTIONS:-}" = true
-    just fuzz-test
     modules=$(cd formal/Pipeline && lake env python3 -c 'import os; print(os.pathsep.join(map(os.path.abspath, os.environ["LEAN_PATH"].split(os.pathsep))))')
-    just experimental-specialization-prepare {{quote(out)}} spock/target/release/spock spock/target/release/examples/ast_dump {{quote(start)}} {{quote(count)}}
-    just experimental-specialization-lean {{quote(baseline)}} {{quote(out)}} "$modules" hosted
-    just experimental-specialization-check {{quote(out)}}
-
-# Supply the pinned F0029 module sources, an absolute prepared directory,
-# the production Lean module path and the lane_lean.py path on a lane.
-experimental-specialization-lean baseline out modules runner:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    out={{quote(out)}}
-    runner={{quote(runner)}}
-    baseline={{quote(baseline)}}
-    [[ "$out" = /* && -s "$out/inputs.jsonl" ]]
-    src="$PWD/formal/experimental/independence"
-    version=$(cat formal/Pipeline/lean-toolchain)
-    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    lib="$out/lib"
-    mkdir "$lib"
-    path="$lib":{{quote(modules)}}
-    compile() {
-        if [[ "$runner" = hosted && "${GITHUB_ACTIONS:-}" = true ]]; then
-            LEAN_PATH="$path" "$lean" -j1 -M16384 "$@"
-        else
-            [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
-            python3 -B "$runner" --lean-path "$path" "$lean" -j1 -M16384 "$@"
-        fi
-    }
-    (
-        cd "$baseline"
-        for m in Source Assignment Elaboration Base Rows Extension Slice SliceProof Raw Producer Production Provider Callable CallableControls Specialization; do
-            compile -o "$lib/$m.olean" "$m.lean"
-        done
-    )
-    (cd "$src" && compile -DwarningAsError=true Suffix.lean && compile -DwarningAsError=true -o "$lib/Observe.olean" Observe.lean)
-    for side in Original Shared Drop Move; do
-        mkdir "$out/$side"
-        cp "$src/$side.lean" "$out/$side/"
-        (cd "$out/$side" && compile -DwarningAsError=true -o "$side.olean" "$side.lean")
-    done
+    python3 -B formal/experimental/independence/plan.py {{quote(out)}} --hosted-modules "$modules" --start {{quote(start)}} --count {{quote(count)}} | bash
 
 # Differential fuzzer unit tests (#440 support): generator determinism and coverage, shrinker. No Lean.
 fuzz-test:
