@@ -373,10 +373,13 @@ guarded closure and the exposed one-state step fault. It compares
 ordered successors, faults and predicate results at every certificate
 state. The [production settings pass](research/f0029-instance-agreement.md#production-settings-after-the-range-bodies)
 also succeeds on either declared table for any ordinary body recording
-log. We still need the production runs of init, next and positive,
-the generated range check and translation. The graph-to-output link
-still relies on running `Tr.accept`. A proof of that link remains
-necessary for production correspondence.
+log. The [generated range check](research/f0029-instance-agreement.md#generated-range-invariant)
+matches the quoted model's first invariant when the earlier integer
+recordings survive. The production runs of init, next and positive,
+preservation of those recordings and the three body translations
+remain open. The graph-to-output link still relies on running
+`Tr.accept`. A proof of that link remains necessary for production
+correspondence.
 
 **Six-checkpoint reassessment, counting from D1/D2.** D2 already
 worked. D1 required a reader change. The combined case now has

@@ -725,8 +725,9 @@ access to the guard lock. All nine checks ran individually through
 
 Run `experimental-instance-references` with the same five arguments
 as `experimental-instance-collections` and a fresh output directory.
-It rebuilds the collection gate first. Independent review and the
-combined isolated host gate are pending.
+It rebuilds the collection gate first. The isolated host gate passed
+at `a66299656` with exit 0, standard axioms and no `sorry`.
+Independent review is pending.
 
 ## Numeric bodies and production annotations
 
@@ -893,8 +894,8 @@ still rejected tcommit paired with two_phase at the graph equality.
 The change adds seven theorem declarations including the extracted
 reader proof and edits four existing proof bodies (three derivations
 of `completed` and `agreement`). No model-specific Lean was added.
-The isolated gate with fresh CLI outputs and independent review
-remain pending.
+The isolated host gate passed at `e2771f3c9` with exit 0, standard
+axioms and no `sorry`. Independent review is pending.
 
 ## Fixed certificates on the production translation
 
@@ -1034,9 +1035,9 @@ the proof about the literal establishes `Tr.accept` in the kernel.
 Closed reduction stalls at production string-keyed lookups. The first
 range checkpoint reached `defineTypes`. The [next checkpoint](#range-aliases-at-callable-body-entry)
 handles the callable declarations and constant checking with the alias
-in scope. Body checking, translation of the generated predicate and the
-three bodies, and the final model equality remain. The existing no-range lemma
-cannot discharge a positive generated test. This is a separate gap
+in scope. Body checking, translation of the three bodies and final
+model equality remain. The [generated test](#generated-range-invariant)
+requires preservation of the earlier integer sites. This is a separate gap
 from independent source semantics and the scope classification.
 
 Run `experimental-instance-ranges` with the same installation, the
@@ -1098,8 +1099,8 @@ The same `experimental-instance-ranges` gate checks both.
 nominal table, and `Start.plain`, which excludes a constant declaration.
 Its individual `single_loop` and `body_cons` lemmas need neither.
 Use those with the proved signature lookups and the actual recordings
-when checking the bodies. The positive generated range test still
-needs its own translation proof.
+when checking the bodies. The positive generated range test has a
+[separate translation proof](#generated-range-invariant).
 
 This checkpoint adds 14 named theorems, removes the private
 `intType` extraction and changes 12 existing declarations. Eight
@@ -1163,6 +1164,50 @@ of 1,438,679,040 bytes. All ten printed axiom reports listed only
 theorems including the receiver control and a private lemma. It
 changes no existing proof bodies or installed code. The isolated
 host gate and independent review are pending.
+
+## Generated range invariant
+
+Both selections now have a kernel proof for the **first invariant**
+of the quoted production model. It checks the key and corresponding
+value at every member of the actual map domain, then checks the scalar
+field. The map keys range from 0 through 1. Values and the scalar
+range from 0 through 3. The user predicate `positive` follows this
+test and has a separate translation obligation.
+
+[InstanceRangeKeys](../../formal/experimental/f0029/InstanceRangeKeys.lean)
+proves every bound lookup from the source-order sequence of writes,
+including duplicate keys and misses.
+[InstanceRangeDomain](../../formal/experimental/f0029/InstanceRangeDomain.lean)
+proves `trBound` and `tyDom` on recorded root literals with no conversion
+or specialization. [InstanceRangeTest](../../formal/experimental/f0029/InstanceRangeTest.lean)
+builds the open predicate for a record containing a ranged map and
+a scalar with the same range as its values.
+
+The [interval proof](../../formal/experimental/f0029/InstanceRangeIntervals.lean)
+and [generated test](../../formal/experimental/f0029/InstanceRangeGenerated.lean)
+use one template specialized to the two fields and endpoints of
+`guarded.spock`. Clearing just the exclusive flag at key `1` changes
+the translated upper endpoint from 1 to 2. Overwriting that endpoint's
+recorded type with `Bool` breaks the preservation premise.
+
+`testResult` proves the exact typed output of production `typeOkOf`
+for every ordinary log that retains the earlier integer recordings.
+`generatedSlot` proves that this term's expression is the first one in
+the literal model used by the packet recheck. The experimental plan
+has a generated test too. Expression equality with that other test is
+not asserted. `atStart` instantiates the production result with the
+actual declaration log. To connect it to `Front.run`,
+`prefixFromBodies` still requires the three body runs, no outgoing
+calls and preservation of the earlier integer sites. The full
+graph-to-output proof remains open.
+
+The extended `experimental-instance-range-settings` recipe runs
+these seven additional checks sequentially after the range gate.
+With the earlier imports cached, the new modules took 11.40 summed
+wall seconds with peak RSS of 1,231,470,592 bytes. All 20 axiom
+reports listed only `propext`, `Classical.choice` and `Quot.sound`.
+There are 21 new named theorems and no prior proof edits. The
+isolated gate and review are pending.
 
 ## Boundary of the full checker proofs
 
