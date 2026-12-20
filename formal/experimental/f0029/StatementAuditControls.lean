@@ -1,5 +1,7 @@
 import StatementAuditLedger
+import StatementAllowlist
 import FiniteFiles
+import Pipeline.Surface.Tr.Base
 
 /- Test only. Neither the audit nor any endpoint imports this module.
 Each control restates the reviewed `Finite.certify` with one weakening
@@ -46,7 +48,7 @@ theorem inductiveConclusion (c : Checked g name) (candidate : Candidate)
     (h : accepts c candidate = true) : Shown c candidate :=
   .shown fun hr => certify c candidate hr h
 
-/-- A conclusion stuck on a match over the candidate hides its branches. -/
+/-- A conclusion stuck on a match over the candidate must not hide its branches. -/
 def Branch (c : Checked g name) : Candidate → Prop
   | .closure _ => ready c = true → True
   | _ => True
@@ -99,6 +101,14 @@ def innerBound : Nat := 5
 def outerBound : Nat := innerBound
 def Bounded (n : Nat) : Prop := n < outerBound
 theorem viaBound (n : Nat) (_ : Bounded n) : True := trivial
+
+/- A definition whose value is a proof, so splicing it would hide a fact.
+The front end refuses such a `def`, but an elaborator can add one. -/
+run_cmd liftTermElabM do
+  let type ← mkEq (mkConst ``innerBound) (mkNatLit 5)
+  let value ← mkEqRefl (mkConst ``innerBound)
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.provedBound [] type
+    value .abbrev .safe [`F0029.StatementAudit.Controls.provedBound]
 
 /-- The reviewed reference for `same`, written apart from it. -/
 def sameReference : Prop :=
@@ -167,6 +177,53 @@ theorem vacuousClosed (c : Checked g name) (candidate : Candidate) (_ : ready c 
 /-- Native evaluation in place of the kernel. -/
 theorem native : (12345 : Nat) * 2 = 24690 := by native_decide
 
+/-! Module allowlist controls (#491 requirements 1 to 3). -/
+
+/-- Requirement 1: a proof-side relation from a module the finite
+allowlist lists, but that its entries never reach. -/
+theorem proofSideExact (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) (_ : Pipeline.Exact (compare : Nat → Nat → Ordering)) :
+    Certified c candidate :=
+  certify c candidate hr h
+
+theorem proofSideDead (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) (_ : TypedTLA.FnEnv.Dead TypedTLA.FnEnv.empty) :
+    Certified c candidate :=
+  certify c candidate hr h
+
+-- The proof-side helper sits in the other half of a mutual family.
+mutual
+inductive Shown' : Prop
+  | shown
+inductive Hidden : Prop
+  | hidden (_ : Pipeline.Exact (compare : Nat → Nat → Ordering))
+end
+
+theorem mutualFamily : Shown' := .shown
+
+/-- Requirement 2: safety needs `Reachable` from `TypedTLA.Inductive`. -/
+theorem safeOnly (M : Pipeline.Model) (h : Pipeline.Safe M) : Pipeline.Safe M := h
+
+/-- Requirement 3: the plain action algebra reaches `Pipeline.OpName`. -/
+theorem plainActions (Φ : TypedTLA.FnTyEnv) (τ : TypedTLA.Ty) :
+    Pipeline.Surface.Tr.Alg.act Φ τ = Pipeline.Surface.Tr.Alg.act Φ τ := rfl
+
+/-- The finite allowlist without the graph projection `same` does not state. -/
+def certifyPolicy : Allowlist :=
+  { Allowlist.finite with entries := Allowlist.finite.entries.erase `Surface.Graph.models }
+
+/-- Every module the meaning of `roots` reaches, for a policy built in a control. -/
+def modulesOf (roots : List Name) : MetaM (List Name) := do
+  let env ← getEnv
+  let names ← match walkMeaning env roots (fun _ _ => none) with
+    | .ok xs => pure xs
+    | .error why => throwError why
+  return (names.map (ownerOf env)).toList.eraseDups
+
+def allows (control : Name) (p : Allowlist) (subjects : List Name := []) :
+    MetaM (Array String) :=
+  allowlistErrors [control] subjects p
+
 /-- The reviewed entries of the original, moved onto a control. Its own
 proof uses no `decide`, and no consumer closes its premises. -/
 def entriesFor (control : Name) : List Entry :=
@@ -199,7 +256,7 @@ run_cmd liftTermElabM do
   expect "inductive conclusion" (← audit ``inductiveConclusion)
     "unclassified conditional\t⊢|F0029.StatementAudit.Controls.Shown.shown#0 Eq"
   expect "stuck conclusion" (← audit ``stuckConclusion)
-    "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch stuck F0029.StatementAudit.Controls.Branch.match_1"
+    "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch|F0029.StatementAudit.Controls.Branch.match_1#0 Eq"
   expect "opaque" (← audit ``viaOpaque)
     "unclassified opaque\topaque F0029.StatementAudit.Controls.oracle"
   expect "implemented_by" (← audit ``viaImplemented)
@@ -281,6 +338,73 @@ run_cmd liftTermElabM do
     "unclassified opaque\topaque F0029.StatementAudit.Controls.oracleNat"
   expect "ctorIdx lookalike" (← check [``viaFakeIndex] [] [])
     "implemented_by F0029.StatementAudit.Controls.Fake.ctorIdx._impl"
+  -- The module allowlist accepts the original under the reviewed finite policy.
+  let ok ← allows ``same certifyPolicy
+  unless ok.isEmpty do throwError "allowlist rejected the unchanged statement: {ok}"
+  -- Requirement 1. Each helper's module is listed, so only the walk from the
+  -- entries keeps it out.
+  for (control, helper, m) in [(``proofSideExact, ``Pipeline.Exact, `Pipeline.Model),
+      (``proofSideDead, ``TypedTLA.FnEnv.Dead, `TypedTLA.Mode)] do
+    unless certifyPolicy.modules.contains m do throwError "control module {m} is not listed"
+    expect s!"proof-side {helper}" (← allows control certifyPolicy)
+      s!"{control}: forbidden {helper} from {m}"
+  -- A mutual family is one declaration, so its other half is walked too.
+  expect "mutual family" (← allows ``mutualFamily certifyPolicy [(← getEnv).mainModule])
+    "forbidden Pipeline.Exact from Pipeline.Model"
+  -- Requirement 2. The shipped policies list TypedTLA.Inductive, and Safe
+  -- fails without it.
+  for p in [Allowlist.finite, Allowlist.filtered, Allowlist.fixedInduction, Allowlist.parametric,
+      Allowlist.replay, Allowlist.rust] do
+    unless p.modules.contains `TypedTLA.Inductive do throwError "a policy drops TypedTLA.Inductive"
+  let safety : Allowlist := ⟨[``Pipeline.Safe], ← modulesOf [``Pipeline.Safe]⟩
+  let ok ← allows ``safeOnly safety
+  unless ok.isEmpty do throwError "allowlist rejected Safe under its own modules: {ok}"
+  expect "Safe without Reachable"
+    (← allows ``safeOnly { safety with modules := safety.modules.erase `TypedTLA.Inductive })
+    "reaches TypedTLA.Reachable from unlisted TypedTLA.Inductive"
+  -- Requirement 3. Plain action translation pulls in Pipeline.Fx, so the
+  -- Rust policy lists it and a policy without it fails.
+  unless Allowlist.rust.modules.contains `Pipeline.Fx do throwError "the Rust policy drops Pipeline.Fx"
+  let plain : Allowlist :=
+    ⟨[``Pipeline.Surface.Tr.Alg.act], ← modulesOf [``Pipeline.Surface.Tr.Alg.act]⟩
+  unless plain.modules.contains `Pipeline.Fx do throwError "plain actions no longer reach Pipeline.Fx"
+  let ok ← allows ``plainActions plain
+  unless ok.isEmpty do throwError "allowlist rejected plain actions under their own modules: {ok}"
+  expect "plain actions without Pipeline.Fx"
+    (← allows ``plainActions { plain with modules := plain.modules.erase `Pipeline.Fx })
+    "from unlisted Pipeline.Fx"
+  -- Withholding any module of the reviewed policy names that module.
+  for m in certifyPolicy.modules do
+    expect s!"withheld {m}" (← allows ``same { certifyPolicy with modules := certifyPolicy.modules.erase m })
+      s!"from unlisted {m}"
+  -- The allowlist fails closed.
+  expect "empty allowlist" (← allows ``same { entries := [], modules := [] }) "empty allowlist"
+  expect "duplicate module" (← allows ``same
+    { certifyPolicy with modules := `Pipeline.Model :: certifyPolicy.modules }) "duplicate"
+  expect "unknown entry" (← allows ``same
+    { certifyPolicy with entries := `F0029.Missing.meaning :: certifyPolicy.entries })
+    "unknown allowlist entry"
+  expect "unloaded module" (← allows ``same
+    { certifyPolicy with modules := `Missing.Module :: certifyPolicy.modules }) "is not loaded"
+  expect "core module" (← allows ``same
+    { certifyPolicy with modules := `Init.Prelude :: certifyPolicy.modules }) "core module"
+  expect "module no entry reaches" (← allows ``same
+    { certifyPolicy with modules := `StatementAudit :: certifyPolicy.modules })
+    "unused allowlist modules: [StatementAudit]"
+  expect "entry the statement does not use" (← allows ``same
+    { certifyPolicy with entries := ``Pipeline.Exact :: certifyPolicy.entries })
+    "unused entry Pipeline.Exact"
+  expect "unknown subject" (← allows ``same certifyPolicy [`Missing.Leaf]) "unknown subject module"
+  expect "listed subject" (← allows ``same certifyPolicy [`FiniteVerdict]) "is in the allowlist"
+  -- A spliced name must be an existing definition of data.
+  expect "missing splice" (← check [``same] [] (entriesFor ``same) [`F0029.Missing.capture])
+    "spliced F0029.Missing.capture does not exist"
+  expect "theorem splice" (← check [``same] [] (entriesFor ``same) [``viaBound])
+    "is not a definition"
+  expect "predicate splice" (← check [``same] [] (entriesFor ``same) [``Bounded]) "is a Prop"
+  expect "proof splice" (← check [``same] [] (entriesFor ``same) [`F0029.StatementAudit.Controls.provedBound]) "is a Prop"
+  let ok ← check [``same] [] (entriesFor ``same) [``innerBound]
+  unless ok.isEmpty do throwError "a data splice was rejected: {ok}"
   logInfo "statement audit controls rejected every weakening"
 
 end F0029.StatementAudit.Controls

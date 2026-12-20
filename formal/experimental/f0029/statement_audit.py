@@ -2,8 +2,9 @@
 
 Each case rebuilds the leaves the installed driver runs for one strategy,
 in a fresh work directory, then audits the leaf endpoints against the
-reviewed ledger in StatementAuditLedger.lean. The controls module runs
-first and must reject every weakened endpoint.
+reviewed ledger in StatementAuditLedger.lean and the reviewed module
+allowlist in StatementAllowlist.lean. The controls module runs first and
+must reject every weakened endpoint.
 
 Declared gaps. The audit covers statements, not these:
 - Input binding. `rustCapture%` and the driver's quotations build the
@@ -13,7 +14,23 @@ Declared gaps. The audit covers statements, not these:
 - Rendering. claim.json and verified.json come from compiled evaluation
   of a summary on the theorem's own subject. The audit only shows that
   the summary's closure has no non-core opaque or compiled-only constant.
-- Module allowlists, #491 requirements 1 to 3 and the #520 wiring.
+- The #520 wiring.
+- Proofs inside definitions. The allowlist walks a definition's value
+  whole, including the types of proofs inside it. checkLowering builds
+  the simulation context Lowering.Cx, whose proof field is stated with
+  the proof-side VT and IInc, so the Rust policy lists Lowering.Sim and
+  Lowering.Back. The summaries, which are compiled rendering, are not
+  walked.
+- Splice tagging. The spliced names are read from the work directory's
+  source with a pattern. Lean requires each to be an existing definition
+  of data, but a match on some other data definition would still drop its
+  value from the digests. Tagging by the elaborator needs the installed
+  modules.
+- The Rust reference pins one level: `Established capture.1 capture.2`.
+  What Established means is pinned by the closure hash and the allowlist,
+  not by a hand-written reference.
+- Proposal-only leaves are checked lexically: their source names neither
+  claim.json nor verified.json, and no verify phase names the leaf.
 - Props inside data. A closed atom hides a direct Prop argument or a user
   or anonymous instance, but not a Prop nested in data, such as
   `[a → b] = [True]`. No shipped endpoint has one; the reference
@@ -26,7 +43,7 @@ import runpy
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from driver import encode
@@ -59,6 +76,8 @@ class Case:
     record: bool = False
     # Replay a family trace at a fixed size (DriverReplay).
     replay: bool = False
+    # The reviewed module allowlist in StatementAllowlist.lean.
+    allowlist: str = ""
 
 
 FINITE = ["F0029.Finite.Run.verified", "F0029.Finite.certify"]
@@ -71,31 +90,33 @@ INDUCTION = ["F0029.Induction.Run.certified", "F0029.Induction.Run.transfer",
 
 CASES = [
     Case("elaboration", "", "", [], library="Extension",
-         endpoints=["F0029.endToEnd", "F0029.Assignment.endToEnd"]),
+         endpoints=["F0029.endToEnd", "F0029.Assignment.endToEnd"], allowlist="elaboration"),
     Case("finite_closure", "lost_update.spock", "one_proc", ["FiniteVerify"], "DriverGenerate",
-         limit=1024, endpoints=FINITE, summaries=["F0029.Finite.Run.summary"]),
+         limit=1024, endpoints=FINITE, summaries=["F0029.Finite.Run.summary"],
+         allowlist="finite"),
     Case("finite_failure", "lost_update.spock", "two_procs", ["FiniteVerify"], "DriverGenerate",
-         limit=1024, endpoints=FINITE, summaries=["F0029.Finite.Run.summary"]),
+         limit=1024, endpoints=FINITE, summaries=["F0029.Finite.Run.summary"],
+         allowlist="finite"),
     Case("filtered_closure", "lost_update.spock", "one_proc", ["FilteredVerify"],
          "FilteredGenerate", limit=1024, constraint="self.x == 0",
          endpoints=["F0029.Finite.Filtered.Run.verified", "F0029.Finite.Filtered.certifyFiltered"],
-         summaries=["F0029.Finite.Filtered.Run.summary"]),
+         summaries=["F0029.Finite.Filtered.Run.summary"], allowlist="filtered"),
     Case("fixed_induction", "key_value_store.spock", "small", INDUCTIVE,
          endpoints=INDUCTION + ["F0029.Induction.Run.verdict"],
-         summaries=["F0029.Induction.Run.summary"]),
+         summaries=["F0029.Induction.Run.summary"], allowlist="fixedInduction"),
     Case("parametric", "tcommit.spock", "three_rms", PARAMETRIC, family="RM",
          endpoints=INDUCTION + ["F0029.Induction.Run.everySize", "F0029.Induction.Run.anchor",
                                 "F0029.Induction.Run.inputExact"],
-         summaries=["F0029.Induction.Run.summary"]),
+         summaries=["F0029.Induction.Run.summary"], allowlist="parametric"),
     # Deadlock is mandatory here, so the driver installs the record templates.
     Case("record", "", "three_rms", PARAMETRIC, family="RM", fixture="prepared", record=True,
          endpoints=INDUCTION + ["F0029.Induction.Run.everySize", "F0029.Induction.Run.anchor",
                                 "F0029.Induction.Run.inputExact"],
-         summaries=["F0029.Induction.Run.summary"]),
+         summaries=["F0029.Induction.Run.summary"], allowlist="parametric"),
     Case("replay", "", "three_rms", ["InductionSelect", "ParametricInput", "DriverReplay"],
          family="RM", fixture="mutant", replay=True,
          endpoints=["F0029.Induction.Run.verified", "F0029.Induction.Run.inputExact"],
-         summaries=["F0029.Induction.Run.familyClaim"]),
+         summaries=["F0029.Induction.Run.familyClaim"], allowlist="replay"),
 ]
 
 # Installed leaves that issue no claim. Each one only proposes or diagnoses.
@@ -182,7 +203,7 @@ def check_coverage() -> None:
 # endpoint the checker compiles for that packet, at its installation.
 INSTALLED = [
     Case(f"rust_{model}", "", model, [], endpoints=["F0029.RustSearch.Run.verified"],
-         summaries=["F0029.RustSearch.response"])
+         summaries=["F0029.RustSearch.response"], allowlist="rust")
     for model in ("one_proc", "two_procs")
 ]
 # The downstream receipt interface must accept the shipped statement as is.
@@ -272,6 +293,7 @@ def filtered_source(predicate: str) -> str:
 class Lane:
     def __init__(self, runner: Path, modules: Path, audit: Path):
         self.runner = runner
+        self.modules = modules
         self.path = f"{audit}:{modules}"
         self.lean = Path.home() / f".elan/toolchains/leanprover--lean4---{LEAN_VERSION}/bin/lean"
 
@@ -298,10 +320,25 @@ def export(dump: Path, source: Path) -> bytes:
     return json.dumps(surface, sort_keys=True, separators=(",", ":")).encode()
 
 
-def audit_file(case: Case, leaf: str, strict: bool, spliced: list[str]) -> str:
+def subject_modules(lane: Lane, work: Path, subjects: list[str]) -> list[str]:
+    """The modules the driver built for this request, which the allowlist
+    follows without admitting. Each must be built in the work directory and
+    must not shadow a library module."""
+    for s in subjects:
+        require(not (lane.modules / f"{s}.olean").exists(),
+                f"{work.name}: subject {s} is a library module")
+        require((work / f"{s}.olean").is_file(), f"{work.name}: subject {s} was not built here")
+    return subjects
+
+
+def audit_file(case: Case, leaf: str, strict: bool, spliced: list[str],
+               subjects: list[str]) -> str:
     """`spliced` names definitions an elaborator quoted from one request's
     private input. Only their values are left out of the digests. Every
-    endpoint must equal its hand-written reference in statement_expected."""
+    endpoint must equal its hand-written reference in statement_expected
+    and stay inside its reviewed allowlist."""
+    require(bool(case.allowlist), f"{case.name}: no reviewed allowlist")
+    modules = ", ".join(lean_name(m) for m in subjects)
     endpoints = ", ".join(lean_name(e) for e in case.endpoints)
     summaries = ", ".join(lean_name(s) for s in case.summaries)
     quoted = ", ".join(lean_name(m) for m in sorted(spliced))
@@ -311,6 +348,7 @@ def audit_file(case: Case, leaf: str, strict: bool, spliced: list[str]) -> str:
                       for r in reference_files(case))
     return f"""import {leaf}
 import StatementAuditLedger
+import StatementAllowlist
 
 {texts}
 
@@ -329,6 +367,7 @@ run_cmd do
   IO.FS.writeFile "inventory.txt" ("\\n".intercalate lines.toList ++ "\\n")
   let errors ← liftTermElabM <| check endpoints summaries F0029.StatementAudit.Ledger.{case.name}
     spliced (some [{references}])
+    (some (F0029.StatementAudit.Allowlist.{case.allowlist}, [{modules}]))
   unless errors.isEmpty || !{str(strict).lower()} do
     throwError "statement audit failed for {case.name}:\\n{{"\\n".intercalate errors.toList}}"
 """
@@ -340,7 +379,7 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool,
     work = out / (folder or case.name)
     work.mkdir()
     if case.library:
-        (work / "Audit.lean").write_text(audit_file(case, case.library, strict, []))
+        (work / "Audit.lean").write_text(audit_file(case, case.library, strict, [], []))
         lane.run(work, "Audit.lean", module=False)
         return work
     if case.fixture == "mutant":
@@ -380,7 +419,8 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool,
     claim = json.loads((work / "claim.json").read_text())
     require(claim["selection"] == case.model, f"{case.name}: claim selection")
     # The fixtures are fixed, so every definition value is pinned, spliced or not.
-    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict, []))
+    subjects = subject_modules(lane, work, case.leaves)
+    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict, [], subjects))
     lane.run(work, "Audit.lean", module=False)
     return work
 
@@ -405,8 +445,9 @@ def installed_case(lane: Lane, installation: Path, runs: Path, out: Path, case: 
     lane.run(work, "RustSearchReceipt.lean", module=True)
     spliced = spliced_names(work)
     require(f"F0029.RustSearch.Run.capture" in spliced, "the packet quotation was not found")
-    text = audit_file(case, "RustSearchVerify", strict, spliced).replace(
-        "import StatementAuditLedger\n", "import RustSearchReceipt\nimport StatementAuditLedger\n"
+    subjects = subject_modules(lane, work, ["RustSearchVerify"])
+    text = audit_file(case, "RustSearchVerify", strict, spliced, subjects).replace(
+        "import StatementAllowlist\n", "import StatementAllowlist\nimport RustSearchReceipt\n"
         + RECEIPT, 1)
     (work / "Audit.lean").write_text(text)
     lane.run(work, "Audit.lean", module=False)
@@ -431,24 +472,62 @@ def narrowed_domain() -> str:
     return text
 
 
-def mutation_controls(lane: Lane, dump: Path, out: Path) -> None:
-    """Required red: a template mutation the old digest accepted."""
-    case = next(c for c in CASES if c.name == "parametric")
+def proof_side() -> str:
+    """FiniteVerify with a premise over Pipeline.Exact, a helper that shares
+    Pipeline.Model with the safety semantics but is no part of it."""
+    text = (HERE / "FiniteVerify.lean").read_text()
+    old = "theorem verified : graph.models.contains selection"
+    require(text.count(old) == 1, "proof-side control: verified not found")
+    premise = "(_ : Pipeline.Exact (compare : Nat → Nat → Ordering))"
+    return text.replace(old, f"theorem verified {premise} :\n    graph.models.contains selection")
+
+
+def rejected(lane: Lane, dump: Path, out: Path, name: str, template: str, text: str,
+             markers: list[str]) -> None:
+    """Run the named case on one mutated template, which the audit must reject
+    with every marker in its failure."""
+    case = next(c for c in CASES if c.name == name)
     try:
-        run_case(lane, dump, out, case, True, {"ParametricStep.lean": narrowed_domain()},
-                 "narrowed_domain")
+        run_case(lane, dump, out, case, True, {template: text}, f"{name}_mutant")
     except SystemExit as failure:
-        require("statement audit failed for parametric" in str(failure)
-                and "everySize" in str(failure), f"narrowed domain failed otherwise: {failure}")
-        print("narrowed domain rejected", flush=True)
+        # Lane.run keeps only the tail of Lean's output, so the audit step
+        # is identified by its file, and each marker by its own error line.
+        for marker in [f"{name}_mutant/Audit.lean exit 1", *markers]:
+            require(marker in str(failure), f"{name} mutant failed otherwise: {failure}")
         return
-    raise SystemExit("statement audit: narrowing 0 < n to 2 < n was accepted")
+    raise SystemExit(f"statement audit: the {name} mutant was accepted")
+
+
+def mutation_controls(lane: Lane, dump: Path, out: Path) -> None:
+    """Required red: a template mutation the old digest accepted, and a
+    proof-side premise that only the allowlist names."""
+    rejected(lane, dump, out, "parametric", "ParametricStep.lean", narrowed_domain(),
+             ["statement audit failed for parametric", "everySize"])
+    print("narrowed domain rejected", flush=True)
+    rejected(lane, dump, out, "finite_closure", "FiniteVerify.lean", proof_side(),
+             ["F0029.Finite.Run.verified: forbidden Pipeline.Exact from Pipeline.Model"])
+    print("proof-side premise rejected", flush=True)
+    # The harness fails closed on a case without a policy or a wrong subject.
+    case = next(c for c in CASES if c.name == "finite_closure")
+    refusals = [
+        (lambda: audit_file(replace(case, allowlist=""), "FiniteVerify", True, [], []),
+         "no reviewed allowlist"),
+        (lambda: subject_modules(lane, out / case.name, ["FiniteVerdict"]), "is a library module"),
+        (lambda: subject_modules(lane, out / case.name, ["Missing"]), "was not built here")]
+    for attempt, why in refusals:
+        try:
+            attempt()
+        except SystemExit as failure:
+            require(why in str(failure), f"harness refused otherwise: {failure}")
+            continue
+        raise SystemExit(f"statement audit: the harness accepted a case that should fail: {why}")
+    print("harness refused a missing policy and wrong subjects", flush=True)
 
 
 def build_audit(lane: Lane, build: Path, controls: bool) -> None:
     """The audit and ledger modules, then the controls, which must pass."""
     build.mkdir()
-    for module in ["StatementAudit", "StatementAuditLedger"]:
+    for module in ["StatementAudit", "StatementAuditLedger", "StatementAllowlist"]:
         shutil.copyfile(HERE / f"{module}.lean", build / f"{module}.lean")
         lane.run(build, f"{module}.lean", module=True)
     if controls:
@@ -515,35 +594,45 @@ RULES: list[tuple[str, str, str]] = [
     ("conditional", RUST + r".*\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
     ("conditional", RUST + r".* Ne$", "semantic:step properties exclude stuttering steps"),
     ("conditional", RUST + r".*Explains\.", "semantic:" + TRACE),
-    ("conditional", RUST + r".* stuck (F0029\.Machine\.Source\.trace|"
-     r"F0029\.RustSearch\.Replay\.match_1|Pipeline\.IsTraceC?|Pipeline\.Lowering\.InTy|"
-     r"SourceSem\.Replay\.match_1|SourceSem\.engineNames\.match_1)$", "semantic:" + WITNESS),
-    # The packet stays folded, so a match on it is stuck. Each is a fact about
-    # that packet, stated by the definition named.
-    ("conditional", RUST + r".*>SourceSem\.Safe stuck SourceSem\.Safe\.match_1$",
-     "semantic:the quoted model is safe in the source semantics"),
-    ("conditional", RUST + r".*>SourceSem\.Outcome\.Agrees stuck SourceSem\.Outcome\.Agrees\.match_1$",
-     "semantic:the binding has the quoted model's slots and deadlock policy"),
-    ("conditional", RUST + r"∃\.F0029\.RustSearch\.Links\.observation>F0029\.RustSearch\.Observed "
-     r"stuck F0029\.RustSearch\.Observed\.match_1$",
-     "semantic:the engine observation is the quoted packet's own"),
+    # Recursion stuck on the rows or trace the checker built. Each rule names
+    # the definition that is stuck and the head it is stuck on. A stuck
+    # match is opened branch by branch, so none is listed here.
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.closure#(6\.CertifiedRun\.CoverOK\.(init|"
+     r"rows\.Pipeline\.Lowering\.IRLocal\.(holds|steps))|8\.Pipeline\.Lowering\.IRSafe\.(init|local_\."
+     r"Pipeline\.Lowering\.IRLocal\.(holds|steps)))>Pipeline\.Lowering\.IRHolds "
+     r"stuck Pipeline\.Lowering\.InTy$", "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#13>F0029\.RustSearch\.Replay"
+     r"\|F0029\.RustSearch\.Replay\.match_1#1 stuck F0029\.RustSearch\.Path$", "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#21\.SourceSem\.Outcome\."
+     r"FiniteViolation\.replay>SourceSem\.Replay\|SourceSem\.Replay\.match_1#0 stuck SourceSem\.Path$",
+     "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#16>F0029\.RustSearch\.NamedFailure "
+     r"stuck Pipeline\.IsTraceC$", "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#17\.F0029\.Finite\.Certified\."
+     r"result>F0029\.Finite\.Meaning stuck (Pipeline\.IsTrace|F0029\.Machine\.Source\.trace)$",
+     "semantic:" + WITNESS),
     ("conditional", RUST + r".*unwitnessed>Not Exists$",
      "semantic:the claim states that no witness of a violation exists"),
-    # A generic lemma's result matches on its candidate. Each consumer fixes
-    # the candidate, so the match reduces there and is audited in full.
-    ("conditional", r"^⊢\.F0029\.Finite\.(Filtered\.)?Certified(Filtered)?\.result>"
-     r"F0029\.Finite\.(Filtered\.)?Meaning(Filtered)? stuck ", "construction"),
+    # A generic lemma's failure branch is stuck on its trace. Each consumer
+    # fixes the candidate, so the trace reduces there and is audited in full.
+    ("conditional", r"^⊢\.F0029\.Finite\.Certified\.result>F0029\.Finite\.Meaning"
+     r"\|F0029\.Finite\.instToExprCandidate\.toExpr\.match_1#1 "
+     r"stuck (Pipeline\.IsTrace|F0029\.Machine\.Source\.trace)$", "construction"),
+    ("conditional", r"^⊢\.F0029\.Finite\.Filtered\.CertifiedFiltered\.result>"
+     r"F0029\.Finite\.Filtered\.MeaningFiltered\|F0029\.Finite\.Filtered\.acceptsFiltered\.match_1#1"
+     r"( stuck Pipeline\.IsTraceC|\.F0029\.Finite\.Certified\.result>F0029\.Finite\.Meaning "
+     r"stuck (Pipeline\.IsTrace|F0029\.Machine\.Source\.trace))$", "construction"),
     ("conditional", r"\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
     ("conditional", r"Pipeline\.Model\.(NotDead|Quiet) Eq$", "runtime:" + INVENTORY),
     ("conditional", r"Source\.safe Eq$", "runtime:" + INVENTORY),
     ("conditional", r"Pipeline\.Model\.Quiet Eq #2$", "runtime:" + INVENTORY),
-    ("conditional", r"Source\.safe Eq #2$", "runtime:" + INVENTORY),
     ("conditional", r"(Pipeline\.SafeC?|Source\.safe) TypedTLA\.Reachable$", "semantic:" + REACH),
     ("conditional", r"(Global|GlobalC|Holds|StepHolds|Source\.safe|FilteredSource\.holds) "
      r"Membership\.mem( #\d+)?$", "semantic:" + MEMBER),
-    ("conditional", r"Explains\.", "semantic:" + TRACE),
-    ("conditional", r">Not (F0029\.Machine\.Source\.safe|Pipeline\.Safe|Pipeline\.SafeC|"
-     r"Pipeline\.Lowering\.IRSafe)$", "semantic:a violation states that the model is not safe"),
+    ("conditional", r"Explains[.|]", "semantic:" + TRACE),
+    ("conditional", r">Not (F0029\.Machine\.Source\.safe|F0029\.Machine\.FilteredSource\.safe|"
+     r"Pipeline\.Safe|Pipeline\.SafeC|Pipeline\.Lowering\.IRSafe)$",
+     "semantic:a violation states that the model is not safe"),
     ("conditional", r"(FilteredSource\.valid|InitOk|StepOk) Eq( #\d+)?$", "runtime:" + INVENTORY),
     ("conditional", r"(GlobalC|LocalC) Pipeline\.Model\.(Init|Next)$", "semantic:" + REACH),
     ("conditional", r"FilteredSource\.safe F0029\.Machine\.Source\.(starts|follows)$",
@@ -553,9 +642,12 @@ RULES: list[tuple[str, str, str]] = [
 ]
 
 
-def classify(case: str, endpoint: str, kind: str, key: str) -> str | None:
-    for rule_kind, pattern, discharge in RULES:
+def classify(case: str, endpoint: str, kind: str, key: str,
+             used: set[int] | None = None) -> str | None:
+    for i, (rule_kind, pattern, discharge) in enumerate(RULES):
         if rule_kind == kind and re.search(pattern, key):
+            if used is not None:
+                used.add(i)
             if discharge == "construction":
                 consumer = CONSUMERS.get(case, {}).get(endpoint)
                 return None if consumer is None else f".construction `{consumer}"
@@ -568,6 +660,7 @@ def write_ledger(runs: list[Path]) -> None:
     """Regenerate the ledger from inventory runs. Review the diff."""
     lines = []
     missing = []
+    used: set[int] = set()
     for case in CASES + INSTALLED:
         lines.append(f"def {case.name} : List Entry := [")
         found = [run / case.name / "inventory.txt" for run in runs
@@ -576,7 +669,7 @@ def write_ledger(runs: list[Path]) -> None:
         rows = found[0].read_text().splitlines()
         for row in rows:
             endpoint, kind, key, digest, _ = row.split("\t", 4)
-            discharge = classify(case.name, endpoint, kind, key)
+            discharge = classify(case.name, endpoint, kind, key, used)
             if discharge is None:
                 missing.append(f"{case.name}: {endpoint} {kind} {key}")
                 continue
@@ -586,6 +679,9 @@ def write_ledger(runs: list[Path]) -> None:
             lines[-1] = lines[-1][:-1]
         lines.append("]\n")
     require(not missing, "unclassified findings:\n" + "\n".join(missing))
+    # A rule that classifies nothing would admit a future finding unreviewed.
+    dead = [RULES[i][1] for i in range(len(RULES)) if i not in used]
+    require(not dead, "rules that match no finding:\n" + "\n".join(dead))
     path = HERE / "StatementAuditLedger.lean"
     text = path.read_text()
     head = text.split("-- generated\n", 1)[0]

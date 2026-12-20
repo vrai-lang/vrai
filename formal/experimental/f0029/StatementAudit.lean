@@ -166,8 +166,9 @@ def atomic : List Name :=
 /-- Walk the guarantee side. Conjunctions, disjunctions, existentials,
 Prop structures, the constructors of other Prop inductives and Prop-valued
 definitions are opened. Every Prop antecedent met on the way is a
-conditional finding. A head that cannot be opened, such as a match stuck on
-a variable, is a `stuck` conditional, so it needs a ledger entry too. -/
+conditional finding. A match stuck on a variable is opened branch by branch.
+A head that cannot be opened, such as recursion stuck on a variable, is a
+`stuck` conditional, so it needs a ledger entry too. -/
 partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
     MetaM (Array Finding) := do
   if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
@@ -241,8 +242,15 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
     return out
   | some (.defnInfo _) =>
     let e' ← whnfD e
-    if e' == e then return ← stuck (toString head)
-    conclusion s!"{path}>{head}" e' (fuel - 1) seen
+    if e' != e then return ← conclusion s!"{path}>{head}" e' (fuel - 1) seen
+    -- A match stuck on a variable guarantees one of its branches, so each
+    -- branch is opened under its own fields.
+    let some m ← matchMatcherApp? e | stuck (toString head)
+    let mut out := #[]
+    for alt in m.alts, i in [0:m.alts.size] do
+      out := out ++ (← lambdaTelescope alt fun _ body =>
+        conclusion s!"{path}|{head}#{i}" body (fuel - 1) seen)
+    return out
   | _ => stuck (toString head)
 where
   /-- A witness of a structure type guarantees its Prop fields. -/
@@ -498,12 +506,134 @@ def referenceOK (endpoint reference : Name) : MetaM (Option String) := do
   if t.eqv (← unmatch r.value) then return none
   return some s!"statement differs from the reviewed reference {reference}: {← pp t}"
 
-/-- Fail unless the findings of every endpoint match the ledger exactly. -/
+/-! ### Module allowlist (#491 requirements 1 to 3) -/
+
+/-- A reviewed dependency policy. `entries` are the definitions a reader
+reviews as the meaning of a claim. `modules` are the only non-core modules
+that meaning may come from. A statement may depend on a declaration only if
+the walk from `entries` reaches it inside `modules`, so a proof-side helper
+that shares a module with the semantics stays out. -/
+structure Allowlist where
+  entries : List Name
+  modules : List Name
+  deriving Inhabited
+
+/-- The module that declares `n`. A declaration of the file being checked
+belongs to its main module, never to no module. -/
+def ownerOf (env : Environment) (n : Name) : Name :=
+  (moduleOf env n).getD env.mainModule
+
+/-- What a constant's meaning depends on: its type, a definition's value, an
+inductive's mutual family and constructors, a constructor's inductive and a
+recursor's rules. A theorem, axiom or opaque contributes its type only. -/
+def meaning (info : ConstantInfo) : Array Name :=
+  let deps := info.type.getUsedConstants
+  match info with
+  | .defnInfo d => deps ++ d.value.getUsedConstants
+  | .inductInfo i => deps ++ i.all.toArray ++ i.ctors.toArray
+  | .ctorInfo c => deps.push c.induct
+  | .recInfo r => deps ++ r.all.toArray ++
+      r.rules.toArray.flatMap fun rule => #[rule.ctor] ++ rule.rhs.getUsedConstants
+  | _ => deps
+
+/-- Walk `meaning` from `roots`, never into the core library. `admit` says
+why a declaration outside the core may not be visited. Every forbidden
+module is reported once, with the first declaration found in it. -/
+def walkMeaning (env : Environment) (roots : List Name) (admit : Name → Name → Option String) :
+    Except String (Array Name) := do
+  let mut seen : NameSet := {}
+  let mut todo := roots
+  let mut out := #[]
+  let mut bad : Array (Name × String) := #[]
+  while true do
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      let some info := env.find? n | throw s!"unknown dependency {n}"
+      let owner := ownerOf env n
+      if core owner then continue
+      if let some why := admit owner n then
+        unless bad.any (·.1 == owner) do bad := bad.push (owner, why)
+        continue
+      out := out.push n
+      todo := (meaning info).toList ++ todo
+  unless bad.isEmpty do throw ("\n".intercalate (bad.map (·.2)).toList)
+  return out
+
+/-- The declarations the allowlist admits. Fails closed: an unknown or
+duplicated entry, a core, unloaded or unused module, or an entry whose
+meaning leaves the listed modules is an error, never a narrower policy. -/
+def admitted (env : Environment) (p : Allowlist) : Except String NameSet := do
+  if p.entries.isEmpty || p.modules.isEmpty then throw "empty allowlist"
+  unless p.entries.eraseDups == p.entries && p.modules.eraseDups == p.modules do
+    throw "duplicate allowlist entries"
+  for m in p.modules do
+    if core m then throw s!"core module {m} in the allowlist"
+    unless env.header.moduleNames.contains m do throw s!"allowlist module {m} is not loaded"
+  for e in p.entries do
+    unless env.contains e do throw s!"unknown allowlist entry {e}"
+  let names ← walkMeaning env p.entries fun owner n =>
+    if p.modules.contains owner then none
+    else some s!"allowlist entry reaches {n} from unlisted {owner}"
+  let unused := p.modules.filter fun m => !names.any (ownerOf env · == m)
+  unless unused.isEmpty do throw s!"unused allowlist modules: {unused}"
+  return names.foldl (·.insert ·) {}
+
+/-- Check every endpoint's statement against the allowlist. `subjects` are
+the modules the driver built for this one request. Their declarations are
+followed, not admitted: what they depend on must itself be admitted. Every
+entry must be used by some endpoint. -/
+def allowlistErrors (endpoints subjects : List Name) (p : Allowlist) : MetaM (Array String) := do
+  let env ← getEnv
+  let names ← match admitted env p with
+    | .ok s => pure s
+    | .error why => return #[s!"allowlist: {why}"]
+  let mut errors := #[]
+  for s in subjects do
+    unless env.header.moduleNames.contains s || s == env.mainModule do
+      errors := errors.push s!"unknown subject module {s}"
+    if p.modules.contains s then errors := errors.push s!"subject module {s} is in the allowlist"
+  unless errors.isEmpty do return errors
+  let mut used : NameSet := {}
+  for ep in endpoints do
+    let some info := env.find? ep | return #[s!"missing endpoint {ep}"]
+    match walkMeaning env info.type.getUsedConstants.toList fun owner n =>
+        if subjects.contains owner || names.contains n then none
+        else some s!"{ep}: forbidden {n} from {owner}" with
+    | .ok xs => used := xs.foldl (·.insert ·) used
+    | .error why => errors := errors.push why
+  unless errors.isEmpty do return errors
+  -- Every module is then used too: the entries reach each one.
+  for e in p.entries do
+    unless used.contains e do errors := errors.push s!"allowlist: unused entry {e}"
+  return errors
+
+/-- A spliced name keeps only its type in the digests, so it must be a
+definition of data that exists. A proof, a predicate or a theorem would
+hide a premise. -/
+def splicedErrors (spliced : List Name) : MetaM (Array String) := do
+  let mut errors := #[]
+  for n in spliced do
+    match (← getEnv).find? n with
+    | none => errors := errors.push s!"spliced {n} does not exist"
+    | some (.defnInfo d) =>
+      let predicate ← forallTelescopeReducing d.type fun _ b => return b.isProp
+      if predicate || (← isProp d.type) then errors := errors.push s!"spliced {n} is a Prop"
+    | some _ => errors := errors.push s!"spliced {n} is not a definition"
+  return errors
+
+/-- Fail unless the findings of every endpoint match the ledger exactly.
+With `allowlist`, the policy and the request's own modules, every endpoint
+statement must also stay inside the reviewed allowlist. -/
 def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
-    (spliced : List Name := []) (references : Option (List (Name × Name)) := none) :
+    (spliced : List Name := []) (references : Option (List (Name × Name)) := none)
+    (allowlist : Option (Allowlist × List Name) := none) :
     MetaM (Array String) := do
   if endpoints.isEmpty then return #["no endpoints audited"]
-  let mut errors := #[]
+  let mut errors ← splicedErrors spliced
   for ep in endpoints ++ summaries do
     unless (← getEnv).contains ep do
       errors := errors.push s!"missing endpoint {ep}"
@@ -531,6 +661,8 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
     for e in mine do
       unless fs.any (fun f => f.kind == e.kind && f.key == e.key && f.digest == e.digest) do
         errors := errors.push s!"{ep}: stale ledger entry {e.kind.tag} {e.key} {e.digest}"
+  if let some (policy, subjects) := allowlist then
+    errors := errors ++ (← allowlistErrors endpoints subjects policy)
   return errors
 
 /-- Print every finding of an endpoint, for review of a ledger change. -/
