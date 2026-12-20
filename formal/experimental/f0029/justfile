@@ -2259,18 +2259,44 @@ experimental-rust-search-parts runner shared captures out:
         )
     done
 
-# Full acceptance still requires both Established theorems.
+# Prove Established on each fresh quotation and audit both import closures.
 experimental-rust-search-controls runner shared captures out:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
     shared={{quote(shared)}}
     out={{quote(out)}}
-    just experimental-rust-search-components "$runner" "$shared" {{quote(captures)}} "$out"
+    just experimental-rust-search-parts "$runner" "$shared" {{quote(captures)}} "$out"
+    mkdir "$out/audit-numeric"
+    git -C "$(git rev-parse --show-toplevel)" archive 14b5359816e0e69c4e06a11c91357fd952af8559 \
+        -- 'formal/experimental/f0029/Family*.lean' | tar -xf - -C "$out/audit-numeric" --strip-components 3
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for model in one_proc two_procs; do
-        cp RustSearchVerify.lean "$out/$model/"
-        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
-            -DwarningAsError=true -o RustSearchVerify.olean RustSearchVerify.lean)
+        cp InstanceRust{Production,Inventory}.lean RustSearch{Verify,ProofAudit}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustProduction InstanceRustInventory RustSearchVerify; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                -DwarningAsError=true RustSearchProofAudit.lean
+        )
+        python3 -IB rust_imports.py "$out/generic" "$out/rust-imports.json" \
+            "$out/audit-numeric" "$out/$model/proof-imports.json"
     done
+    # A valid second packet cannot be certified by the first packet's imports.
+    mkdir "$out/recross"
+    cp "$out/two_procs/rust-run.json" RustSearchVerify.lean "$out/recross/"
+    (
+        cd "$out/recross"
+        if python3 -B "$runner" --lean-path "$out/one_proc:$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true RustSearchVerify.lean >reject.log 2>&1; then
+            echo "accepted a different packet against the first derivation" >&2
+            exit 1
+        fi
+        grep -F "(kernel) let-declaration type mismatch 'same'" reject.log
+        grep -F "unapproved dependency in Rust search verification" reject.log
+        grep -F '"stop_reason": null' reject.log
+    )

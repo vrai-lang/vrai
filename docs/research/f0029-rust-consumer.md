@@ -1,9 +1,9 @@
 # B1/B2 consumption of a Rust search
 
 Experimental consumer for [#585](https://github.com/vrai-lang/vrai/issues/585).
-The guarded module build includes the engine order check and source
-receipt controls. The executable probes pass on the first private B3
-captures. Both full concrete kernel checks fail. No command here writes
+The stock kernel [establishes both results](#full-verification-of-both-captures)
+on the private B3 checkpoint-16 captures. The executable probes include
+engine order and source receipt controls. No command here writes
 `claim.json` or changes strict reporting.
 
 ## One input
@@ -76,9 +76,9 @@ reads one packet and proposes a result by evaluation. The
 [concrete target](../../formal/experimental/f0029/RustSearchVerify.lean)
 asks the stock kernel to establish that result on the quoted packet.
 An executable success or a generic theorem with an unproved premise
-cannot close this gate. Kernel reduction of the whole production pass
-and its cost are open questions. An opaque operation or exhausted
-budget leaves the input uncertified.
+cannot close this gate. The proof composes the production passes with
+the packet proof and checks equality to the final quotation. An opaque
+operation or exhausted budget leaves the input uncertified.
 
 ## Fixture boundary
 
@@ -105,7 +105,11 @@ memory and requires rejection at that edge. The [compiled audit](../../formal/ex
 reads Lean's loaded import graph and compares every project edge with
 the source graph before running either capture. This detects stale
 parents with different imports. It does not attest to the bytes or
-semantics of a cached module with unchanged imports.
+semantics of a cached module with unchanged imports. The final proof
+adds a [separate inventory](../../formal/experimental/f0029/rust-proof.modules)
+of 79 project modules to the 239 generic modules. A second compiled
+audit starts at `RustSearchVerify` and checks this entire closure.
+The 318 modules exclude both probes and the proof audit itself.
 
 ## Guarded build
 
@@ -572,14 +576,86 @@ at 239/241, including rejection of the planted fixture import. The
 batch adds 34 theorems and edits zero existing proof bodies. The
 second packet needed zero proof edits.
 
-Next, assemble `trModel` and `trFull`, prove equality of the entire
-model to the candidate and finish `align`. The latter still has to
-bind executed IR, action sites, source occurrences, physical slots,
-predicates and exclusions to the same packet. Neither claim can issue.
-The two captured paths do not by themselves establish the #581
+## Full verification of both captures
+
+At checkpoints 21 through 24 the stock Lean kernel accepted
+`F0029.RustSearch.Run.verified : Established capture.1 capture.2`
+on each unchanged checkpoint-16 packet. These are concrete proofs
+with no outstanding premises. Their scope is the quoted packets.
+
+| Selection | Result | Obligations joined in `Established` |
+| --- | --- | --- |
+| `one_proc` | `closure 3` | IR cover and safety, F0020 transfer to the production model, F0029 finite certificate and independent source safety |
+| `two_procs` | `invariant "State::no_lost_update" 0 0 5` | Direct IR replay, production named failure, F0029 replay and independent source violation with engine diagnosis agreement on the same five chronological rows |
+
+21. [Production](../../formal/experimental/f0029/InstanceRustProduction.lean)
+    assembles `trModel` from typed witnesses, resolved settings and
+    the empty generated prefix. Equality to the candidate includes
+    the complete configuration, deadlock flag and empty auxiliary
+    inventories. Flipping only the flag contradicts the translation.
+22. `completeModel` uses that same model in `trFull`. It preserves
+    the ordered declaration names, state name and layout and checks
+    that the result is stateful with no ignored settings, temporal
+    properties or property errors.
+23. [Inventory](../../formal/experimental/f0029/InstanceRustInventory.lean)
+    proves `CertifiedRun.claims` gives one claim per written reference
+    with its resolution, path span, position and predicate. The proof
+    of equal lengths rules out truncation in the zip. `alignment`
+    checks the original `align` and `alignOne`, using the recorded
+    resolution table and the declaration directory. It compares IR
+    action and declaration sites, source expression occurrences, slot
+    readings, offsets, counts, predicates and exclusions. It requires
+    specific refusals for a shifted occurrence, missing action sites,
+    missing function sites, a generated slot substituted for a request
+    and a doubled request list. Both actual packets have one request
+    and zero generated predicates. Doubling one list in isolation is
+    a corruption control. Valid repeated references and a nonzero
+    generated offset still need integrated examples.
+24. Uniqueness of admission and production identifies the binding and
+    core with the witnesses in the component proof. `finish` combines
+    both checker passes, full translation, discipline, model equality
+    and inventory alignment with those components. The unchanged
+    target statement in [RustSearchVerify](../../formal/experimental/f0029/RustSearchVerify.lean)
+    now checks the freshly quoted packet and result against the proved
+    pair. Loading the one-process derivation with the two-process
+    input failed at that equality and the endpoint audit (0.71 s).
+    This equality concerns decoded values. B3 retains responsibility
+    for byte identity, physical observation, custody and the nonce.
+
+| Capture | Production, inventory, verifier, proof audit (wall s) | Total wall (s) | CPU (s) | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `one_proc` | 1.23, 1.66, 0.83, 0.62 | 4.34 | 3.90 | 1,277,001,728 |
+| `two_procs` | 1.12, 1.66, 0.62, 0.60 | 4.00 | 3.74 | 1,277,804,544 |
+
+These are eight sequential guarded checks on the final sources with
+parents through `InstanceRustParts` cached. They exclude staging and
+exploratory attempts. An early inventory proof spent about 33 seconds
+checking equality of resolved models. Projecting the preserved entries
+through effect clearing avoided that cost. All 16 printed axiom
+reports used only `propext`, `Classical.choice` and `Quot.sound`.
+The batch adds 17 theorems including the result control and edits one
+existing proof body, `Run.verified`. The second capture needed no proof
+edits. The executable controls passed again in 0.91 s, including
+rejection of all 39 B2 receipt mutants. The two compiled proof graphs
+were identical. Separate negative checks rejected a planted fixture
+through `FamilyLookups`, a repeated compiled module and an extra
+`SemCorrupt` edge.
+
+**B3 integration.** At m8-driver `c98ada23a` the front build stops
+at `InstanceRustReaders`. Stage through `InstanceRustInventory`,
+emitting oleans for the readers and every following proof module.
+The four additional local modules are `InstanceRustInputs`,
+`InstanceRustParts`, `InstanceRustProduction` and `InstanceRustInventory`.
+This gives 58 shared and 20 local modules beyond the generic base,
+before `RustSearchVerify`. Account for the whole imported proof in
+the launcher's graph check and refresh its reviewed source pin.
+Keep the separate executable proposal, fresh quotation and byte
+rechecks. No installed run or issuance is claimed here.
+
+The two packet proofs do not by themselves establish the #581
 `SourceSem.Fixtures.lostUpdate` instance at `specs/lost_update.spock`.
-After translation, allow two checkpoints for exact instantiation or
-a proved path renaming, keeping the fixture outside the generic consumer.
+Allow two checkpoints for exact instantiation or a proved path
+renaming, keeping the fixture outside the generic consumer.
 
 ## Reproduction
 
@@ -615,10 +691,8 @@ substituted for the false invariant. Require the original B2 receipt
 to pass with its actual binding, physical slot and source occurrence.
 Require exactly 39 mutants and an empty `Corrupt.refusals` list. Any
 survivor is reported by name. The component proofs and their kernel
-controls run after those probes. `experimental-rust-search-controls`
-with the same arguments in a fresh directory additionally requires
-both full verification targets. It stops on the first error. The two
-failure times above come from running those targets individually.
+controls run after those probes. The two original failure times above
+come from running the former full targets individually.
 `experimental-rust-search-front` takes the same four arguments and
 extends the component gate with the two diagnostic prefix checks.
 The `experimental-rust-search-plain` recipe adds the first plain call
@@ -638,11 +712,16 @@ same numeric build in the shared directory.
 requires `FamilyLookups` from that build and extends the bodies recipe
 through `readyForTranslation`. `experimental-rust-search-parts` takes
 the same four arguments and extends the checker gate through `parts`
-and both rejection controls. The lane ran the staging and individual
-guarded commands directly. The outer front, plain, init, bodies,
-checker and parts recipes were dry-run only.
+and both rejection controls. `experimental-rust-search-controls`
+extends that gate through both full verification targets, the
+[result and import audit](../../formal/experimental/f0029/RustSearchProofAudit.lean)
+and the crossed-packet rejection. It takes the same four arguments
+and needs the pinned numeric Git object for the source audit.
+The lane ran staging and individual guarded commands directly.
+The outer front, plain, init, bodies, checker, parts and updated
+controls recipes were dry-run only.
 
-Still required for issuance are full production evidence, duplicate
-and generated-offset fixtures, installed B3 integration, a reviewed
-dependency and endpoint audit, and the success-only reply bound to
+Still required for issuance are duplicate and generated-offset
+fixtures, installed B3 integration, a reviewed dependency and
+endpoint audit, and the success-only reply bound to
 the input bytes, nonce and model.

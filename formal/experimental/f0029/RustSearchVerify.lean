@@ -1,8 +1,9 @@
-import RustSearchQuote
+import InstanceRustInventory
 import Lean.Util.CollectAxioms
 
-/- One compilation per private input, after transport validation. This
-   draft tests kernel reduction. It has no receipt-writing side effect. -/
+/- One compilation per private input, after transport validation. Re-read
+   the input here and bind it to the proved packet and result. This
+   has no receipt-writing side effect. -/
 namespace F0029.RustSearch.Run
 
 set_option Elab.async false
@@ -11,8 +12,10 @@ set_option maxHeartbeats 64000000
 
 def capture : Packet × Result := rustCapture%
 
-theorem verified : Established capture.1 capture.2 :=
-  matchesResult_sound (by decide +kernel)
+theorem verified : Established capture.1 capture.2 := by
+  have same : capture = (Kernel.capture.1,Kernel.capture.2.2) := by kernel_rfl
+  rw [same]
+  exact Kernel.established
 
 #print axioms verified
 

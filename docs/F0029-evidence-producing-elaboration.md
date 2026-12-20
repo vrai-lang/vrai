@@ -113,8 +113,8 @@ consumer passed recheck at `c5cf35658`. Both private B3 captures from
 receipt mutations with the expanded suite. The stock kernel proved
 the [row facts](research/f0029-rust-consumer.md#kernel-evidence-on-the-private-captures)
 for both packets, including IR, F0020 against a quoted candidate,
-F0029 and independent source safety or replay. Neither full concrete
-theorem reduces. The [production prefix](research/f0029-rust-consumer.md#four-checkpoints-on-the-checkpoint-16-packets)
+F0029 and independent source safety or replay. Direct reduction of
+the entire verifier stalled. The [production prefix](research/f0029-rust-consumer.md#four-checkpoints-on-the-checkpoint-16-packets)
 now reaches the six scheduled bodies in both modes on both checkpoint-16
 packets. The [scheduled initializer](research/f0029-rust-consumer.md#checking-the-scheduled-initializer)
 now checks on both packets in both modes. Plain mode preserves the
@@ -129,8 +129,12 @@ annotation reads. Each written invariant resolves to the declaration
 and occurrence named by the packet. [Action and invariant translation](research/f0029-rust-consumer.md#translating-actions-and-invariant-bodies)
 matches the candidate's initializer, step and ordered invariants on
 both packets. The kernel also checks discipline and the absence of a
-generated type predicate. Full model equality, `trFull` and request
-alignment still need kernel evidence.
+generated type predicate. [Full verification](research/f0029-rust-consumer.md#full-verification-of-both-captures)
+now proves `Established` for the three-state cover and the five-state
+replay. It checks `trModel`, `trFull`, equality of the entire translated
+model to the F0020 candidate, and request alignment against the executed
+IR, classifier and F0029 producer. The endpoint re-reads its own input.
+Substituting the second packet under the first proof fails in the kernel.
 Keep issuance closed until both theorems, custody and installed
 acceptance pass independent review.
 

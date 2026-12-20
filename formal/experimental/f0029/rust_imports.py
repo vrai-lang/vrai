@@ -13,7 +13,8 @@ FORMAL = HERE.parents[1]
 # and the import audit may import the probes.
 PROBES = "RustSearchProbes"
 CONTROL_ONLY = {PROBES, "SemCorrupt"}
-ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES},
+ENTRY = {"RustSearchVerify": {"InstanceRustInventory"}, "RustSearchControls": {PROBES},
+         "RustSearchProofAudit": {"RustSearchVerify"},
          "RustSearchKernel": {"RustSearchQuote"},
          "RustSearchFront": {"RustSearchKernel"},
          "RustSearchPlain": {"RustSearchFront"},
@@ -26,6 +27,8 @@ ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES}
          "InstanceRustReaders": {"InstanceRustGraph", "InstanceDerivation"},
          "InstanceRustInputs": {"InstanceRustReaders"},
          "InstanceRustParts": {"InstanceRustInputs"},
+         "InstanceRustProduction": {"InstanceRustParts"},
+         "InstanceRustInventory": {"InstanceRustProduction"},
          "InstanceRustInit": {"RustSearchPlain", "InstanceRecord"},
          "InstanceRustSwap": {"RustSearchKernel", "InstanceInput"},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}
@@ -66,7 +69,22 @@ def check(roots: set[str], edges: dict[str, set[str]], allowed: set[str]) -> Non
         raise ValueError(f"unused import permissions: {sorted(allowed - seen)}")
 
 
-def main(generic: Path, compiled: Path | None = None) -> None:
+def compiled_edges(path: Path, expected: dict[str, set[str]]) -> dict[str, set[str]]:
+    loaded: dict[str, set[str]] = {}
+    for name, deps in json.loads(path.read_text()):
+        if name.split(".")[0] in LIBRARY:
+            continue
+        if name in loaded:
+            raise ValueError(f"duplicate compiled module: {name}")
+        loaded[name] = project(deps)
+    for name in sorted(loaded.keys() | expected.keys()):
+        if loaded.get(name) != expected.get(name):
+            raise ValueError(f"compiled imports differ for {name}: {loaded.get(name)} vs {expected.get(name)}")
+    return loaded
+
+
+def main(generic: Path, compiled: Path | None = None, numeric: Path | None = None,
+         proof: Path | None = None) -> None:
     # Use the same tokenizer as the pinned #581 firewall, including
     # nested comments, quoted names and public/meta imports.
     parser = runpy.run_path(str(generic / "firewall.py"))
@@ -97,14 +115,30 @@ def main(generic: Path, compiled: Path | None = None) -> None:
         return
     # The gate loads the generic consumer and the probes without running
     # a capture. A stale shared parent must not supply a different graph.
-    loaded = {name: project(deps) for name, deps in json.loads(compiled.read_text())
-              if name.split(".")[0] not in LIBRARY}
+    loaded = compiled_edges(compiled, sources)
     check({"RustSearchQuote"}, loaded, allowed)
     check({"RustSearchQuote", PROBES}, loaded, with_controls)
-    for name in sorted(loaded.keys() | with_controls):
-        if loaded.get(name) != sources.get(name):
-            raise ValueError(f"compiled imports differ for {name}: {loaded.get(name)} vs {sources.get(name)}")
     print(f"compiled firewall: {len(loaded)} project modules including the probes")
+    if numeric is None and proof is None:
+        return
+    if numeric is None or proof is None:
+        raise ValueError("supply both the numeric sources and the compiled proof graph")
+    # The final theorem imports the per-packet derivation. Audit its full
+    # closure independently, excluding both the probes and the audit leaf.
+    extra = set((HERE / "rust-proof.modules").read_text().split())
+    if extra & with_controls:
+        raise ValueError("proof inventory overlaps the generic or control modules")
+    expected = {name: sources[name] for name in allowed}
+    for name in extra:
+        if name.startswith("Family"):
+            path = numeric / (name + ".lean")
+        else:
+            path = source("InstanceProgram" if name == "InstanceDerivation" else name, generic)
+        expected[name] = project(imports(path.read_text()))
+    check({"RustSearchVerify"}, expected, allowed | extra)
+    actual = compiled_edges(proof, expected)
+    check({"RustSearchVerify"}, actual, allowed | extra)
+    print(f"proof firewall: {len(actual)} project modules without probes")
 
 
 if __name__ == "__main__":
