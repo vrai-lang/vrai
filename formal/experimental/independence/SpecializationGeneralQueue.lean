@@ -20,14 +20,14 @@ theorem enqueue (w : Inputs c a) (valid : a q) (sound : p.Sound c a)
     (h : Realizes c p s) :
     ∃ z, (c.request q).enqueue.run s = .ok ((),z) ∧
       Realizes c (p.next (c.spec q)) z ∧ q.reads z ∧
-      ∀ y : Call, y.reads s → y.reads z := by
+      (∀ y : Call, y.reads s → y.reads z) ∧ SameBounds z (q.replay s) := by
   have v := w.valid _ valid
   cases lookup : p.seen.lookup (c.spec q).id with
   | some ty =>
     obtain ⟨i,hi,rfl⟩ := sound.slots _ _ lookup
     obtain ⟨t,x,run⟩ := h.ready.hit w.well v
       (by rw [h.seen]; exact lookup) ((h.done i).mpr hi)
-    refine ⟨_,run,?_,x.current,fun _ => x.prior⟩
+    refine ⟨_,run,?_,x.current,fun _ => x.prior,x.raw⟩
     simpa [Plan.next,lookup] using h.renew x
   | none =>
     obtain ⟨t,x,run⟩ := h.ready.miss w.well v (by rw [h.seen]; exact lookup)
@@ -40,7 +40,7 @@ theorem enqueue (w : Inputs c a) (valid : a q) (sound : p.Sound c a)
       exact pre.jobs.free _ fun old => sound.disjoint w valid lookup _ old _ hk rfl
     have next := ensure v w.well pre.ready.reg unused
       (nodupKeys _ (w.well.methods _ v.2.1)) vacant (checkDepth-5)
-    refine ⟨_,run.trans next,?_,x.current,fun _ prior => x.prior prior⟩
+    refine ⟨_,run.trans next,?_,x.current,fun _ prior => x.prior prior,x.raw⟩
     simpa [Plan.next,lookup] using pre.extend _ (sound.add w valid lookup).unique
 
 theorem queue_snoc (c : Catalog) (xs : List Call) (q : Call) (s t : St)
@@ -66,7 +66,7 @@ theorem Inputs.queue (w : Inputs c a) (xs : List Call) (valid : All a xs) :
     rfl
   | step xs q ih =>
     obtain ⟨s,run,h,reads⟩ := ih valid.init
-    obtain ⟨t,step,next,current,prior⟩ :=
+    obtain ⟨t,step,next,current,prior,_⟩ :=
       enqueue w valid.last (w.planned xs valid.init).1 h
     rw [Catalog.plan_snoc]
     refine ⟨t,queue_snoc _ _ _ _ _ run step,next,?_⟩

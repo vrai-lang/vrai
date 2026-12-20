@@ -21,11 +21,22 @@ def Call.reads (q : Call) (s : St) : Prop :=
   ∀ lo sp hi, q.extra = some (.interval lo sp hi) →
     BoundRead s (lower lo sp) ∧ BoundRead s hi
 
+/-- Exact first-write behavior of the shared tables. Only these two
+projections of replay are used, independently of ordinary span writes. -/
+def Call.replay (q : Call) (s : St) : St :=
+  match q.extra with
+  | some (.interval lo sp hi) => write (write {s with cur := q.caller} (lower lo sp)) hi
+  | _ => s
+
+def SameBounds (s t : St) : Prop :=
+  s.boundNames = t.boundNames ∧ s.boundExprs = t.boundExprs
+
 structure Extends (s t : St) (q : Call) : Prop where
   ordinary : Ordinary t
   tables : Tables t
   keep : ∀ b, BoundRead s b → BoundRead t b
   current : q.reads t
+  raw : SameBounds t (q.replay s)
 
 theorem resolve (v : q.Valid c) (hs : Ordinary s) (ht : Tables s)
     (hb : Builtins {s with cur := q.caller}) (d : Nat) :
@@ -35,8 +46,12 @@ theorem resolve (v : q.Valid c) (hs : Ordinary s) (ht : Tables s)
   have plain : Ordinary {s with cur := q.caller} :=
     ⟨hs.record,hs.plain,hs.synthetic,hs.literals⟩
   have idle (h : ∀ lo sp hi, q.extra ≠ some (.interval lo sp hi)) :
-      Extends s (refresh s s) q :=
-    ⟨hs,ht,fun _ e => e,fun lo sp hi e => absurd e (h lo sp hi)⟩
+      Extends s (refresh s s) q := by
+    refine ⟨hs,ht,fun _ e => e,fun lo sp hi e => absurd e (h lo sp hi),?_⟩
+    unfold Call.replay
+    split
+    · exact absurd ‹_› (h _ _ _)
+    · exact ⟨rfl,rfl⟩
   cases e : q.extra with
   | none =>
     refine ⟨s,?_,idle (by simp [e])⟩
@@ -67,7 +82,7 @@ theorem resolve (v : q.Valid c) (hs : Ordinary s) (ht : Tables s)
       have done := (hz.write l nl).write hi nh
       have last := (plain.write l).write hi
       refine ⟨t,?_,⟨⟨hs.record,hs.plain,hs.synthetic,last.literals⟩,
-        ⟨done.names,done.entries⟩,fun _ h => ((show BoundRead z _ from h).keep l).keep hi,?_⟩⟩
+        ⟨done.names,done.entries⟩,fun _ h => ((show BoundRead z _ from h).keep l).keep hi,?_,?_⟩⟩
       · simp only [Catalog.request,e,Option.toList,List.map_cons,List.map_nil,
           List.mapM_cons,Catalog.spec,Spec.args,Option.map]
         exact Chain.afterRun ha (Chain.afterRun (Chain.afterRun range rfl) rfl)
@@ -75,5 +90,7 @@ theorem resolve (v : q.Valid c) (hs : Ordinary s) (ht : Tables s)
         rw [e] at eq
         cases eq
         exact ⟨(hz.current l nl).keep hi,(hz.write l nl).current hi nh⟩
+      · rw [Call.replay,e]
+        exact ⟨rfl,rfl⟩
 
 end Independence.General

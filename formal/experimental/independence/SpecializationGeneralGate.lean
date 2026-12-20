@@ -15,6 +15,7 @@ import SpecializationGeneralValidate
 import SpecializationGeneralCapacity
 import SpecializationGeneralFresh
 import SpecializationGeneralExamples
+import SpecializationGeneralRaw
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -81,7 +82,12 @@ run_cmd do
                ``Accepted.observations,
                ``Fresh.accepted,
                ``Fresh.counts,
-               ``Fresh.reject] do
+               ``Fresh.reject,
+               ``Call.reads.noWrite,
+               ``Inputs.cached,
+               ``Inputs.origins,
+               ``Work.frame,
+               ``Selectors.origins] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -146,5 +152,10 @@ run_cmd do
 #print axioms Fresh.accepted
 #print axioms Fresh.counts
 #print axioms Fresh.reject
+#print axioms Call.reads.noWrite
+#print axioms Inputs.cached
+#print axioms Inputs.origins
+#print axioms Work.frame
+#print axioms Selectors.origins
 
 end Independence.General
