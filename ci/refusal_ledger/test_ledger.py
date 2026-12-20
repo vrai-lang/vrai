@@ -18,7 +18,7 @@ import report
 import rows as rows_mod
 import temporal
 from anchors import ANCHORS
-from model import (BASIS, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, RefusalKind,
+from model import (BASIS, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, Refusal, RefusalKind,
                    parse_entry, parse_request)
 
 HERE = Path(__file__).resolve().parent
@@ -331,8 +331,21 @@ class ClassifierBinding(unittest.TestCase):
             ledger.inherited(i, parse_request(r)[0]) and parse_request(r)[0] not in FINITE for r in i.requests))
         site = self.sites[target.key]
         kept = tuple(r for r in site.refusals if not ledger.base_refused(replace(site, refusals=(r,))))
-        self.sites[target.key] = replace(site, refusals=kept)
+        other_frame = Refusal(RefusalKind.FRAME, "entry=3;key=init", 0, 1)
+        self.sites[target.key] = replace(site, refusals=kept + (other_frame,))
         with self.assertRaisesRegex(LedgerError, "not refused at its base"):
+            ledger.build(self.inv, self.sites)
+
+    def test_a_base_refusal_does_not_excuse_a_setting_the_model_wrote(self) -> None:
+        # The unbased identity wrote its own step_properties. Giving the input a base refusal
+        # while removing the request refusal must not pass as an inherited setting.
+        target = next(i for i in self.inv.identities if any(r.startswith("step_properties[") for r in i.requests)
+                      and not i.base_chain)
+        site = self.sites[target.key]
+        kept = tuple(r for r in site.refusals if not ledger.kind_refused(replace(site, refusals=(r,)), Kind.STEP_PROPERTIES))
+        base = Refusal(RefusalKind.FRAME, "entry=0;key=base", 0, 1)
+        self.sites[target.key] = replace(site, refusals=kept + (base,))
+        with self.assertRaisesRegex(LedgerError, "no classifier refusal of a step_properties entry"):
             ledger.build(self.inv, self.sites)
 
     def test_a_based_identitys_own_setting_uses_its_element_refusal(self) -> None:
@@ -505,11 +518,31 @@ class Report(unittest.TestCase):
                 out.write_text(json.dumps(report.report(BASELINE / f"{name}.json", HERE / "snapshots" / f"{name}.sites.jsonl"),
                                           indent=1, sort_keys=True) + "\n")
                 self.assertEqual(out.read_text(), (HERE / "snapshots" / f"{name}.report.json").read_text())
+
+    def test_ledger_and_report_count_identities_from_one_source(self) -> None:
+        """The classifier output alone says which identities are in scope; both files must agree with it."""
+        for name in SNAPSHOTS:
+            inv = inventory(name)
+            sites = ledger.read_sites(HERE / "snapshots" / f"{name}.sites.jsonl")
             data = json.loads((HERE / "snapshots" / f"{name}.report.json").read_text())
+            admitted = {i.key for i in inv.identities if sites[i.key].in_scope}
+            with_finite = {i.key for i in inv.identities
+                           if any(parse_request(r)[0] in FINITE for r in i.requests)}
+            entries = committed(name)[1]
+            ledger_admitted = {e.occurrence.identity for e in entries
+                               if e.disposition.cls in (Class.ADMITTED, Class.CERTIFIED)}
+            ledger_refused = {e.occurrence.identity for e in entries if e.disposition.cls is Class.REFUSED}
+            self.assertEqual(ledger_admitted, admitted & with_finite)
+            self.assertEqual(ledger_refused, with_finite - admitted)
+            self.assertEqual(data["admitted_identities"], len(admitted))
+            self.assertEqual(sum(data["first_refusal"].values()), len(inv.identities) - len(admitted))
+            self.assertEqual(data["inheritance"]["based"], sum(1 for i in inv.identities if i.base_chain))
+            self.assertEqual(data["stateless"]["no_requests"], sum(1 for i in inv.identities if not i.requests))
+            consts = sum(1 for i in inv.identities for r in sites[i.key].refusals if r.kind is RefusalKind.CONST_VALUE)
+            self.assertEqual(data["deferred_constant_initializers"]["sites"], consts)
+            self.assertEqual(data["deferred_constant_initializers"]["identities"], len({
+                i.key for i in inv.identities if any(r.kind is RefusalKind.CONST_VALUE for r in sites[i.key].refusals)}))
             self.assertEqual(data["identities"], ANCHORS[name].identities)
-            self.assertEqual(data["admitted_identities"], 6)
-            self.assertEqual(sum(data["first_refusal"].values()), data["identities"] - 6)
-            self.assertGreater(data["deferred_constant_initializers"]["sites"], 0)
 
     def test_every_constant_refusal_is_kept_with_its_declaration_and_rule(self) -> None:
         data = json.loads((HERE / "snapshots/pinned.report.json").read_text())["deferred_constant_initializers"]

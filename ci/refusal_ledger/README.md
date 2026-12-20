@@ -55,7 +55,7 @@ the anchored outcomes: 55 established, 25 unchecked, 6 unknown, 65 unsupported, 
 translator requests across 33 models. Unnamed formula shapes and singleton operators keep the
 historical reason as their typed diagnostic.
 
-`just mutants` disables each check of the ledger in a scratch copy and requires the tests to fail.
+`just mutants` applies each mutant of [`mutants.py`](mutants.py) to a scratch copy of `ledger.py`, `temporal.py` or `report.py`, disabling one check or count, and requires `test_ledger.py` to fail. It prints the number of mutants when all are red.
 
 ```sh
 just test

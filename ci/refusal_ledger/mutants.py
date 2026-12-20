@@ -29,6 +29,29 @@ MUTANTS = [
     ("classifier: model missing from output", "ledger.py", "    require(keys == set(sites),", "    require(True,"),
     ("temporal: 41 across 33 unchecked", "temporal.py", "    require((len(translator), len(models)) ==", "    require(True or (len(translator), len(models)) =="),
     ("temporal: lost occurrence", "temporal.py", "    require(not lost,", "    require(True,"),
+    ("join: element count guard", "ledger.py", "    if len(mine) != same:", "    if False:"),
+    ("check: header comparison", "ledger.py", "    if head != header(inv, entries):", "    if False:"),
+    ("check: certified with no retained verdict", "ledger.py",
+     "    elif d.cls is Class.CERTIFIED and (d.retained_outcome is None or d.retained_verdict is None):", "    elif False:"),
+    ("check: finite-only class on another kind", "ledger.py", "    elif o.kind not in FINITE:", "    elif False:"),
+    ("join: violation certifies every request", "ledger.py", "    if row.failing_request == key:", "    if True:"),
+    ("classifier: refused with no failing site", "ledger.py", "    require(first is None or refusals,", "    require(True,"),
+    ("join: row checked against out-of-scope kinds", "ledger.py",
+     "        retained(identity, occ, row, False)\n        if kind_refused", "        if kind_refused"),
+    ("classifier: repeated model accepted", "ledger.py", "        require(key not in found,", "        require(True,"),
+    ("check: dispositions not recomputed", "ledger.py", "    if sites is not None and not found:", "    if False:"),
+    ("evidence: any request refusal counts", "ledger.py", 'f"key={kind.value}" in r.detail.split(";")', "True"),
+    ("evidence: any frame counts as the base", "ledger.py", '"key=base" in r.detail.split(";")', "True"),
+    ("evidence: base-inherited test", "ledger.py", "s.origin != identity.model", "s.origin == identity.model"),
+    ("evidence: inherited half dropped", "ledger.py", "require(inherited(identity, occ.kind) and base_refused(site),", "require(base_refused(site),"),
+    ("evidence: base refusal half dropped", "ledger.py", "require(inherited(identity, occ.kind) and base_refused(site),", "require(inherited(identity, occ.kind),"),
+    ("temporal: extra diagnostic", "temporal.py", "    require(not extra,", "    require(True,"),
+    ("temporal: family requirement", "temporal.py", "require(e.disposition.family is Kind.PROPERTIES,", "require(True,"),
+    ("temporal: per-occurrence rows", "temporal.py", "    require(rows == build(entries, history),", "    require(True,"),
+    ("report: admitted identities", "report.py", "sum(s.in_scope for s in sites.values())", "sum(not s.in_scope for s in sites.values())"),
+    ("report: first refusals", "report.py", "for s in sites.values() if s.first)", "for s in sites.values() if s.first and s.first.kind.value != 'request')"),
+    ("report: inheritance", "report.py", "sum(1 for i in inv.identities if i.base_chain)", "sum(1 for i in inv.identities if not i.base_chain)"),
+    ("report: constant initializers", "report.py", "if r.kind is RefusalKind.CONST_VALUE:", "if r.kind is RefusalKind.BOUNDS:"),
 ]
 
 
@@ -56,7 +79,7 @@ def main() -> int:
     if survivors:
         print("\n".join(survivors), file=sys.stderr)
         return 1
-    print("all mutants red")
+    print(f"all {len(MUTANTS)} mutants red")
     return 0
 
 
