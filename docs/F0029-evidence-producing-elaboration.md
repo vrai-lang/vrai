@@ -66,3 +66,11 @@ specialization independence ([#551](https://github.com/vrai-lang/vrai/issues/551
 compatibility evidence for every reviewed claim and human review under
 [REVIEW.md](../REVIEW.md). This foundation changes no reviewed statement
 or default certification policy.
+
+The experimental [SI-05 audit](../formal/experimental/independence/README.md)
+checks selector specializations from the production parser graph and
+replays the independent submission with `just experimental-si05`. It
+distinguishes rejection, unsupported syntax, budget exhaustion and
+disagreement. The observation theorem still requires a common environment
+and enclosing model constructor. Agreement across source edits that change
+that context and universal completeness remain open.
