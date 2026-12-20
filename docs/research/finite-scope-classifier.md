@@ -62,10 +62,17 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - Trait, spec and interface items, trait impls and bounded impls are refused at their item sites.
 - Models other than the selection are not read.
 
-**Trust base.** `Sub` and `Root` are correct by inspection against `Surface.Syntax`. Nothing generates them from the syntax. Two mutations in a scratch copy each break `ScopeCoverage`:
+**Trust base.** `Sub` and `Root` are correct by inspection against `Surface.Syntax`. Nothing generates them from the syntax.
 
-- dropping the outcome block of `random` from `Node.children`;
-- dropping alias bodies from `itemBodySites`.
+**Mutation controls.** `just experimental-scope-mutants RUNNER OUT` runs after the gate. It applies each mutation below to a scratch copy, checks that the modules before `ScopeCoverage` still build, and requires `ScopeCoverage` to fail:
+
+- T1 drops the outcome block of `random` from `Node.children`.
+- T2 drops alias bodies from `itemBodySites`.
+- M1 drops the qualified-path guard on `init` and `next`.
+- M2 drops the Boolean guard on `deadlock`.
+- M3 drops the request element sites.
+
+The unmutated `ScopeCoverage` is built green by the gate.
 
 **Not covered by a lemma yet.**
 
