@@ -15,7 +15,8 @@ SHA-256 `0a47774f8bc6d7435f63e2833e4c7fa5b60dd8a7645ad8ecef4818b7d97b7a8f`.
 `just experimental-tcommit-stage packet sha out` takes a capture path,
 its independently supplied digest and a new output directory. It reads
 the packet once and prepares the two module lists and quoted inputs.
-Staging alone gives no verdict. This experiment has no issuance path.
+Staging alone gives no verdict. The retained-input check has no issuance
+path. The installed experiment below takes a new Rust observation.
 
 | Evidence | Shared proof | What the instance supplies |
 | --- | --- | --- |
@@ -92,8 +93,40 @@ mutations and the crossed packet failed at kernel equality and
 the axiom audit. As a separate reuse test, the exact same two new edge
 and sweep files also checked plain acceptance on those packets in
 14.07 and 13.87 seconds, without replacing their production proofs.
-The installed experiment still needs fresh capture, custody and
-issuance tests.
+
+### Scaling benchmark for [#553](https://github.com/vrai-lang/vrai/issues/553)
+
+On the retained 34-state packet, the single `RustSearchKernel` process
+used 7.23 GiB peak RSS and 19.77 seconds. This measures packet quotation,
+the candidate, F0020 and the row checks together. It does not isolate
+source closure, include production translation or measure installed
+latency. Use the digest above for a like-for-like comparison. A chunked
+replacement must still bind the same rows to the engine observation and
+prove every outgoing edge, including edges between chunks. Removing a
+noninitial successor and repairing the count must still fail.
+
+### Installed proof selection
+
+The installation builds 323 shared modules, including 26 family parents
+that do not depend on either input quotation. The sealed checker compares
+the requested model with the executable proposal. `three_rms` selects the
+fixed-size family proof. Other selections attempt the existing direct
+proof. The selector confers no authority. In both paths the kernel checks
+the quoted packet and candidate, and the final theorem checks a second
+quotation against that same packet. Only the first import of
+`RustSearchVerify` changes between paths. Both end at
+`Run.verified : Established capture.1 capture.2`.
+
+The scheduled plain pass, the request inventory lemmas and the final
+receipt interface are reusable. The family route uses the existing
+`FamilyManagerMap`, `FamilyCommit*`, `FamilyAbsent` and `FamilyOneGoal`
+derivation for recording and translation. The staging aliases select
+those proofs. The verifier does not infer a translation from a model
+name, assume that a three-manager cover has 34 rows or issue an
+every-size claim. The retained-packet expectation in `RustFamilyAudit`
+stays outside the checker. The family plan has 40 input-dependent modules
+including the row proof. Lost Update has 21. The checker compares compiled
+imports to the selected plan at both the production and final endpoints.
 
 ## Reproduction
 

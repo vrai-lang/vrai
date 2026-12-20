@@ -26,6 +26,44 @@ def rejected(label: str, reason: str) -> Iterator[None]:
         raise AssertionError(f"accepted {label}")
 
 
+def family_cases(work: Path) -> None:
+    require = STAGE["require"]
+    family = work / "front" / "family"
+    require((family / "plan.json").is_file(), "no installed tcommit production proof")
+    plan = json.loads((family / "plan.json").read_bytes())
+    require(list(plan["local"])[-1] == "RustFamilyEstablished" and
+            {"RustSearchSweep", "RustSearchInventory", "FamilyAcceptedFull",
+             "RustFamilyInventory"} <= plan["local"].keys(), "incomplete family proof")
+    single = (work / "RustSearchVerify.lean").read_bytes()
+    fixed = (family / "RustSearchVerify.lean").read_bytes()
+    require(fixed.startswith(b"import RustFamilyEstablished\n") and
+            fixed.partition(b"\n")[2] == single.partition(b"\n")[2], "changed verifier body")
+    checker = runpy.run_path(str(work / "rust_search_check.py"))
+    route = checker["family_plan"]
+    for name in ("one_proc", "two_procs", "three_rms"):
+        proposed = json.dumps(dict(model=name)).encode()
+        require(route(name, proposed) == (name == "three_rms"), "wrong proof selection")
+        other = "one_proc" if name == "three_rms" else "three_rms"
+        with rejected("different proof selection", "model selection mismatch"):
+            route(other, proposed)
+    rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
+    rows["RustSearchReadiness"] = ["RustSearchQuote"]
+    rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote"]
+    audit = checker["imports"]
+    for stage in ("verified", "front"):
+        if stage == "front":
+            del rows["RustFamilyEstablished"]
+        path = work / (stage + "-imports.json")
+        path.write_text(json.dumps(list(rows.items())))
+        audit(work, path.name, True)
+        with rejected("family graph for Lost Update", "compiled consumer import"):
+            audit(work, path.name, False)
+        for missing in ("FamilyTail", "RustSearchInventory", "RustSearchSweep"):
+            path.write_text(json.dumps([(k, v) for k, v in rows.items() if k != missing]))
+            with rejected("missing " + missing, "compiled consumer import"):
+                audit(work, path.name, True)
+
+
 def source_cases(work: Path) -> None:
     reviewed = STAGE["reviewed"]
     reviewed(work)
@@ -34,7 +72,10 @@ def source_cases(work: Path) -> None:
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
-                 "src/RustSearchLinks.lean", "src/SemOutcome.lean",
+                 "front/family/plan.json", "front/family/FamilyTail.lean",
+                 "front/family/RustFamilyEstablished.lean", "front/family/RustSearchVerify.lean",
+                 "front/family/RustFamilyInventory.lean", "front/family/RustSearchSweep.lean",
+                 "front/RustSearchInventory.lean", "src/RustSearchLinks.lean", "src/SemOutcome.lean",
                  "src/Pipeline/Lowering/Check.lean", "edges.json"):
         file = work / leaf
         original = file.read_bytes()
@@ -67,6 +108,9 @@ def import_cases(work: Path) -> None:
             rows.append(("RustSearchKernel", ["RustSearchReadiness", "RustSearchQuote"]))
         path.write_text(json.dumps(rows))
         audit(work, filename)
+        if filename in ("front-imports.json", "verified-imports.json"):
+            with rejected("Lost Update graph for family", "compiled consumer import"):
+                audit(work, filename, True)
         for label, changed in [
             ("lost module", rows[1:]),
             ("fixture module", [*rows, (fixture, [])]),
@@ -151,6 +195,12 @@ def process_cases(work: Path) -> None:
         ("InstanceRustParts", ["parts"]),
         ("InstanceRustProduction", ["productionModel", "translation"]),
         ("InstanceRustInventory", ["claims", "alignment", "established"]),
+        ("RustSearchInventory", ["claimsOf", "inventoryOf"]),
+        ("RustSearchSweep", ["Plain.acceptance"]),
+        ("RustFamilyPacket", ["Anchor.production", "Anchor.candidate", "Anchor.recording",
+                              "Anchor.attachFamily"]),
+        ("RustFamilyInventory", ["Anchor.alignment"]),
+        ("RustFamilyEstablished", ["established"]),
     ]:
         lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
         read(0, "\n".join(lines), leaf)
@@ -181,6 +231,7 @@ def main() -> None:
         work = Path(tmp)
         with TemporaryDirectory() as archive:
             STAGE["sources"](Path(archive), work)
+        family_cases(work)
         source_cases(work)
         import_cases(work)
         conclusion_cases(work)
