@@ -53,9 +53,18 @@ stage dump fixture out: preflight
     case {{quote(fixture)}} in
         publish|bounded_publish) path=fixtures/{{quote(fixture)}}.spock; model=workers; kind=Record ;;
         tcommit) path=../../../spock/specs/tcommit.spock; model=three_rms; kind=Parametric ;;
+        prepared)
+            mkdir -m 700 "$out"
+            just experimental-prepared-export {{quote(dump)}} "$out"
+            mv "$out/prepared/"{surface.json,selection} "$out/"
+            cp DriverSelect.lean "$out/InductionSelect.lean"
+            cp ParametricInput.lean FamilyActionEvidence.lean "$out/"
+            kind=Record ;;
         *) exit 2 ;;
     esac
-    just experimental-action-input {{quote(dump)}} "$path" "$model" "$out"
+    if [[ {{quote(fixture)}} != prepared ]]; then
+        just experimental-action-input {{quote(dump)}} "$path" "$model" "$out"
+    fi
     cp model-evidence/Family{Start,Predicate,Model}Evidence.lean "$out/"
     cp "${kind}Base.lean" "$out/ParametricBase.lean"
     cp "${kind}Step.lean" "$out/ParametricStep.lean"
@@ -68,11 +77,11 @@ endpoint fixture out:
     out={{quote(out)}}
     case {{quote(fixture)}} in
         publish|bounded_publish) carrier=Worker ;;
-        tcommit) carrier=RM ;;
+        tcommit|prepared) carrier=RM ;;
         *) exit 2 ;;
     esac
     printf %s "$carrier" > "$out/family"
-    cp ../DriverUniversal.lean "$out/"
+    cp ../Driver{Probe,Universal}.lean "$out/"
 
 check runner modules dump fixture out: (stage dump fixture out)
     #!/usr/bin/env bash
@@ -83,7 +92,7 @@ check runner modules dump fixture out: (stage dump fixture out)
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
+    for leaf in DriverProbe InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
         FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence FamilyInductionEvidence DriverUniversal; do
         just preflight
         (cd "$out" && "{{python_bin}}/python3" -B "$runner" --lean-path "$out:$modules" "$lean" \
@@ -97,7 +106,7 @@ cohort runner modules dump out: preflight
     out={{quote(out)}}
     [[ "$out" = /private/tmp/* && "$out" != *:* ]]
     mkdir -m 700 "$out"
-    for fixture in publish bounded_publish tcommit; do
+    for fixture in publish bounded_publish tcommit prepared; do
         just check {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$fixture" "$out/$fixture"
     done
     just readings "$out"
@@ -107,8 +116,10 @@ readings out:
     set -euo pipefail
     just --justfile ../model-evidence/justfile cohort-readings {{quote(out)}}
     cd {{quote(out)}}
-    for entry in publish:17 bounded_publish:17 tcommit:21; do
+    grep -Fx '("three_rms", 3, 0, 4, true, [(7, false)])' prepared/FamilyModelEvidence.log
+    for entry in publish:17 bounded_publish:17 tcommit:21 prepared:17; do
         dir=${entry%:*}
+        grep -Fx '{"outcome":"candidate"}' "$dir/proposal.json"
         [[ $(grep -hF 'depends on axioms:' "$dir"/*.log | wc -l) -eq ${entry#*:} ]]
         if grep -hF 'depends on axioms:' "$dir"/*.log | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
         for theorem in structuralEverySize structuralAnchor; do

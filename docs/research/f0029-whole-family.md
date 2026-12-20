@@ -116,3 +116,45 @@ claim emission in proposal and verification. Preserve complete phase
 accounting in Rust and the independent report reader. Test automatic
 selection on development files before freezing. The production gap
 above remains unchanged.
+
+## Checkpoints 9–11 · Installed proof path and development audit
+
+Both passes of the [driver](../../formal/experimental/f0029/driver.py)
+now compile the four evidence templates and the bridge after
+`ParametricStep`. [DriverUniversal](../../formal/experimental/f0029/DriverUniversal.lean)
+requires the structural conclusion and production **reader** agreement
+for the same instance. Its anchor result follows from `structuralAnchor`.
+No branch consults a protocol name. The experimental Rust verifier and
+the independent capture reader expect all ten verification phases in
+order. A regression checks the peak of a newly added phase and rejects
+the old five-phase report, swapped phases and a duplicate.
+
+Direct guarded runs checked the following development graphs. Times
+sum one probe and one copy of each of the ten proof leaves. The first
+three rows include the previous nine-leaf measurements. Logs were
+checked by `readings`. The reported costs exclude the CLI, export,
+installation and second pass.
+
+| Input | Anchor | Generated / declared | Deadlock | Wall s | Peak bytes | Axiom reports |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| publish | 2 | 0 / 1 | on | 19.305 | 1,087,799,296 | 17 |
+| bounded publish | 2 | 1 / 1 | on | 11.464 | 1,109,934,080 | 17 |
+| tcommit | 3 | 0 / 1 | off | 15.949 | 1,178,681,344 | 21 |
+| strengthened prepared | 3 | 0 / 4 | on | 48.818 | 1,809,203,200 | 17 |
+
+All four probes returned candidate. The 72 axiom reports used only
+the standard three. The guarded `spock-cli` phase regression passed
+with 68 unrelated tests filtered. Its build took 68 seconds with
+1.25 GiB peak tree RSS. These direct results do not measure automatic
+selection or ordinary Rust performance.
+
+For a clean detached checkout the [host gate](../../formal/experimental/f0029/challenge/justfile)
+recipe `development` creates a private installation and results directory.
+It runs each safe input with the carrier only and the premature-commit
+mutant at its anchor with no strategy or witness. The
+[development reader](../../formal/experimental/f0029/challenge/development.py)
+checks automatic selection, single attempts, scope, ordered requests,
+source graph, verifier phases and receipt binding. It requires a one-step
+refutation of `State::all_prepared` at occurrence and slot 1.
+The chosen input is the four-request `prepared.spock` from #574.
+The original one-request `tcommit.spock` is a separate regression.
