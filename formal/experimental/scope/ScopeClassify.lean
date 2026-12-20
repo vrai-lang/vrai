@@ -70,21 +70,22 @@ inductive Kind where
 
 def Kind.join (a b : Kind) : Kind := if a = b then a else .unknown
 
-/-- The kind of a declared type. `known` names atom carriers, variants and records. -/
-def typeKind (known : List String) : Nat → TypeExpr → Kind
+/-- The kind of a declared type. `ints` names the literal range aliases; `known` names atom
+carriers, variants and records. -/
+def typeKind (known ints : List String) : Nat → TypeExpr → Kind
   | 0, _ => .unknown
   | k + 1, .mk t _ =>
     match t with
     | .range .. => .int
     | .path ⟨[x], _⟩ [] =>
-      if x.text = "Int" ∨ x.text = "Nat" then .int
+      if x.text = "Int" ∨ x.text = "Nat" ∨ x.text ∈ ints then .int
       else if x.text = "Bool" ∨ x.text ∈ known then .other
       else .unknown
     | .path ⟨[x], _⟩ [e] =>
       if x.text = "Set" then .set
-      else if x.text = "Seq" then .seq (typeKind known k e)
+      else if x.text = "Seq" then .seq (typeKind known ints k e)
       else .unknown
-    | .path ⟨[x], _⟩ [_, v] => if x.text = "Map" then .map (typeKind known k v) else .unknown
+    | .path ⟨[x], _⟩ [_, v] => if x.text = "Map" then .map (typeKind known ints k v) else .unknown
     | _ => .unknown
 
 /-- Source lookups the tests consult. -/
@@ -99,6 +100,7 @@ structure Decls where
   reach : List (String × List String)
   depth : Nat := 0
   known : List String := []
+  ints : List String := []
   /-- Declared kinds of state fields, top-level constants and state impl results. -/
   fields : List (String × Kind) := []
   consts : List (String × Kind) := []
@@ -127,7 +129,8 @@ def kindOf (d : Decls) (env : List (String × Kind)) : Nat → Expr → Kind
         if go a = .int ∧ go b = .int then .int
         else if go a = .set ∨ go b = .set then .set
         else .unknown
-      | .union | .intersect => .set
+      | .union => if go a = .set ∧ go b = .set then .set else .unknown
+      | .intersect => .set
       | .implies | .or | .and | .eq | .ne | .lt | .le | .gt | .ge | .in_ => .other
       | _ => .unknown
     | .path ⟨[x], _⟩ =>
@@ -161,18 +164,18 @@ def bindKind (env : List (String × Kind)) (x : String) (v : Kind) : List (Strin
   | none => (x, v) :: env
 
 def domainKind (d : Decls) (env : List (String × Kind)) : Domain → Kind
-  | .type t => typeKind d.known d.depth t
+  | .type t => typeKind d.known d.ints d.depth t
   | .in_ (.mk (.set (x :: _)) _) => kindOf d env d.depth x
   | .in_ (.mk (.range ..) _) => .int
   | .in_ _ => .unknown
 
 def envOf (d : Decls) (f : FnItem) : List (String × Kind) :=
-  let params := f.params.foldl (fun env (Param.mk x t _) => bindKind env x.text (typeKind d.known d.depth t)) []
+  let params := f.params.foldl (fun env (Param.mk x t _) => bindKind env x.text (typeKind d.known d.ints d.depth t)) []
   (preorder d.depth (.block f.body)).foldl (fun env v =>
     match v with
     | .node (.stmt (.let_ (.mk (.path ⟨[x], _⟩) _) ty e _)) =>
       bindKind env x.text (match ty with
-        | some t => typeKind d.known d.depth t
+        | some t => typeKind d.known d.ints d.depth t
         | none => kindOf d env d.depth e)
     | .node (.binder (.mk (.mk (.path ⟨[x], _⟩) _) dom _)) => bindKind env x.text (domainKind d env dom)
     | _ => env) params
@@ -198,7 +201,8 @@ inductive Site where
   | finish (pos : Nat) (phase : Option Nat) (span : Span)
   | element (o : RequestOcc) (d : Decls)
   | requested (pos : Nat) (any : Bool) (span : Span)
-  | option (name value : String)
+  | option (model name value : String)
+  | optIn (present : Bool)
   | item (it : Item) (d : Decls) (phase : Nat)
   | member (f : FnItem) (generic : Bool)
   | combination (name : String) (mixed : Bool) (span : Span)
@@ -324,10 +328,13 @@ def elementTest (o : RequestOcc) (d : Decls) : Option Refusal :=
 
 /-! ## Options -/
 
-def optionTest (name value : String) : Option Refusal :=
+/-- One option of the invocation. A `model` option must name the selected model. -/
+def optionTest (model name value : String) : Option Refusal :=
   if name = "experimental-certify" then
     if value = "" ∨ value = "finite" then none else some (.setting name)
-  else if name ∈ ["model", "root", "json", "no-cache", "witness"] then none
+  else if name = "model" then
+    if value = model then none else some (.setting name)
+  else if name ∈ ["root", "json", "no-cache", "witness"] then none
   else if name = "max-distinct" then
     match value.toNat? with
     | some n => if 1 ≤ n ∧ n ≤ 1024 then none else some (.setting name)
@@ -359,9 +366,13 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
   | .const c => if c.value.isNone then none else some (.declaration c.name.text c.span)
   | .fn f => if f.closed then none else some (.declaration f.name.text f.span)
   | .type t =>
+    if t.typeParams ≠ [] then some (.generic t.name.text t.span) else
     match t.def_ with
     | .atoms => ordered 0 t.name.text t.span
     | .variant _ => ordered 1 t.name.text t.span
+    | .alias (.mk (.range ..) _) =>
+      if t.typeParams = [] then ordered 0 t.name.text t.span
+      else some (.generic t.name.text t.span)
     | .alias _ => some (.declaration t.name.text t.span)
   | .struct s =>
     if s.typeParams.length > 1 then some (.generic s.name.text s.span)
@@ -373,7 +384,8 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
     if i.traitPath.isSome then some (.declaration i.ty.text i.span)
     else if i.typeParams.length > 1 then some (.generic i.ty.text i.span)
     else if i.typeParams.length = 1 then
-      if some i.ty.text = d.generic then single 3 i.ty.text i.span
+      if some i.ty.text = d.generic then
+        if i.items.length = 1 then single 3 i.ty.text i.span else some (.generic i.ty.text i.span)
       else some (.generic i.ty.text i.span)
     else if i.ty.text = d.state then single 5 i.ty.text i.span
     else some (.declaration i.ty.text i.span)
@@ -385,7 +397,7 @@ def itemClass : Item → Option Nat
   | .type t => match t.def_ with
     | .atoms => some 0
     | .variant _ => some 1
-    | .alias _ => none
+    | .alias _ => some 0
   | .struct s => if s.typeParams.length = 1 then some 2 else some 4
   | .impl i => if i.typeParams.length = 1 then some 3 else some 5
   | .model _ => some 6
@@ -463,7 +475,10 @@ def bodyExprTest (body : Body) (d : Decls) (env : List (String × Kind)) (k : Ex
   | .quant .all _ _ | .quant .exists_ _ _ => none
   | .binary op a b =>
     match op with
-    | .union | .intersect | .xor | .shl | .shr | .concat => some (.expression "set or bit operator" s)
+    | .union =>
+      if kindOf d env d.depth a = .set ∧ kindOf d env d.depth b = .set then none
+      else some (.expression "set or bit operator" s)
+    | .intersect | .xor | .shl | .shr | .concat => some (.expression "set or bit operator" s)
     | .sub =>
       let ka := kindOf d env d.depth a
       let kb := kindOf d env d.depth b
@@ -519,8 +534,11 @@ def typeExprTest (key : String) (k : ExprKind) (s : Span) : Option Refusal :=
   | .unary .neg (.mk (.int _) _) => none
   | _ => some (.bounds key s)
 
-def typeTest (key : String) (k : TypeExprKind) (s : Span) : Option Refusal :=
+/-- Sequences hold integers only. -/
+def typeTest (ints : List String) (key : String) (k : TypeExprKind) (s : Span) : Option Refusal :=
   match k with
+  | .path ⟨[x], _⟩ [e] =>
+    if x.text = "Seq" ∧ typeKind [] ints 2 e ≠ .int then some (.declaration "Seq" s) else none
   | .path _ _ | .range .. => none
   | .tuple _ => some (.declaration key s)
   | .fnType .. | .anyTrait .. => some (.declaration key s)
@@ -538,10 +556,10 @@ def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
   | .constValue key, .expr (.mk k s) => constExprTest key k s
   | .constValue key, n => some (.constValue key "form" n.span)
   | .typeOf key, .expr (.mk k s) => typeExprTest key k s
-  | .typeOf key, .ty (.mk k s) => typeTest key k s
+  | .typeOf key, .ty (.mk k s) => typeTest c.decls.ints key k s
   | .typeOf key, n => some (.declaration key n.span)
   | b, .expr (.mk k s) => bodyExprTest b c.decls c.env k s
-  | _, .ty (.mk k s) => typeTest "" k s
+  | _, .ty (.mk k s) => typeTest c.decls.ints "" k s
   | _, .block _ | _, .arg _ | _, .stmt (.require ..) => none
   | _, .stmt (.let_ p _ _ s) => if p.isName then none else some (.expression "pattern" s)
   | _, .stmt (.requireLet _ _ s) => some (.expression "require let" s)
@@ -560,7 +578,8 @@ def siteTest : Site → Option Refusal
   | .finish j p s => finishTest j p s
   | .element o d => elementTest o d
   | .requested j a s => if a then none else some (.request j 0 "invariants" s)
-  | .option n v => optionTest n v
+  | .option m n v => optionTest m n v
+  | .optIn p => if p then none else some (.setting "experimental-certify")
   | .item it d p => itemTest it d p
   | .member f g => memberTest f g
   | .combination name mixed s => if mixed then some (.generic name s) else none
@@ -617,6 +636,9 @@ def declsOf (depth : Nat) (items : List Item) (m : ModelItem) : Decls :=
     | .type t => some t.name.text
     | .struct st => some st.name.text
     | _ => none
+  let ints := items.filterMap fun
+    | .type ⟨n, [], .alias (.mk (.range ..) _), _⟩ => some n.text
+    | _ => none
   { state, helpers
     preds := (members.filter FnItem.pred).map (·.name.text)
     closed := (items.filterMap fun | .fn f => if f.closed then some f.name.text else none | _ => none)
@@ -629,11 +651,12 @@ def declsOf (depth : Nat) (items : List Item) (m : ModelItem) : Decls :=
       (h, closure edges helpers.length (((edges.find? (·.1 = h)).map (·.2)).getD []))
     depth
     known := known
-    fields := (structFields items state).map fun fd => (fd.name.text, typeKind known depth fd.ty)
+    ints := ints
+    fields := (structFields items state).map fun fd => (fd.name.text, typeKind known ints depth fd.ty)
     consts := items.filterMap fun
-      | .const c => some (c.name.text, typeKind known depth c.ty)
+      | .const c => some (c.name.text, typeKind known ints depth c.ty)
       | _ => none
-    returns := members.map fun f => (f.name.text, typeKind known depth f.ret) }
+    returns := members.map fun f => (f.name.text, typeKind known ints depth f.ret) }
 
 def signature (f : FnItem) : List TypeExpr := f.params.map (fun (Param.mk _ t _) => t) ++ [f.ret]
 
@@ -660,6 +683,7 @@ def bodySites (lim : Limits) (items : List Item) (m : ModelItem) (d : Decls) : L
         | .none => []
         | .positional ts => ts.flatMap fun t => at_ (.typeOf c.name.text) (.ty t)
         | .named fs => fs.flatMap fun fd => at_ (.typeOf c.name.text) (.ty fd.ty)
+    | .type ⟨n, _, .alias t, _⟩ => at_ (.typeOf n.text) (.ty t)
     | .const c => at_ (.typeOf c.name.text) (.ty c.ty) ++
         (c.value.map fun v => at_ (.constValue c.name.text) (.expr v)).getD []
     | _ => []) ++
@@ -690,13 +714,35 @@ def sites (lim : Limits) (g : Graph) (call : Invocation) : List Site :=
   [.files g.files.length first] ++
     items.filterMap (fun | .use u => some (.useItem u.span) | _ => none) ++
     [.selection call.model models.length] ++
-    call.options.map (fun (n, v) => .option n v) ++
+    call.options.map (fun (n, v) => .option call.model n v) ++
+    [.optIn (call.options.any (·.1 = "experimental-certify"))] ++
     (match models with
      | [m] => modelSites lim items m
      | _ => [])
 
+def _root_.Surface.Item.span' : Item → Span
+  | .test t => t.span | .use u => u.span | .const c => c.span | .type t => t.span
+  | .struct s => s.span | .trait t => t.span | .impl i => i.span | .fn f => f.span
+  | .spec s => s.span | .model m => m.span | .interface i => i.span
+
+/-- Where a site sits in the source. Invocation sites come first; the checks that close a
+model's entry list sit at its end. -/
+def Site.pos : Site → Nat
+  | .files .. | .selection .. | .option .. | .optIn _ => 0
+  | .useItem s | .base _ s | .cut s => s.lo
+  | .finish _ _ s | .requested _ _ s | .combination _ _ s => s.hi
+  | .entry _ e _ => e.span'.lo
+  | .element o _ => o.span.lo
+  | .item it _ _ => it.span'.lo
+  | .member f _ => f.span.lo
+  | .node _ n => n.span.lo
+
+/-- The catalog in source order. The sort is stable, so sites at one position keep their
+traversal order, a node before its children. -/
+def ordered (xs : List Site) : List Site := xs.mergeSort fun a b => a.pos ≤ b.pos
+
 def catalog (lim : Limits) (g : Graph) (call : Invocation) : Catalog Site Refusal where
-  occs := sites lim g call
+  occs := ordered (sites lim g call)
   test := siteTest
   rank := Refusal.rank
   ranks := 15
@@ -746,7 +792,7 @@ theorem classify_refused {lim g call r} : classifyInput lim g call = .refused r 
       have adm := first_none _ e
       have sel := adm (.selection call.model
         (modelsNamed ((g.files.head?.map (·.ast.items)).getD []) call.model).length)
-        (by simp [catalog, sites])
+        (by simp [catalog, sites, ordered, List.mem_mergeSort])
       simp only [catalog, siteTest] at sel
       generalize modelsNamed ((g.files.head?.map (·.ast.items)).getD []) call.model = ms at h sel
       match ms with

@@ -31,6 +31,9 @@ def plain (s m : String) : Bool :=
 #guard plain helperBound "bins" && plain helperForward "bins"
 #guard plain lifts "lifts" && plain localLet "counters" && plain bindings "bounded"
 #guard plain payload "modes" && plain setsField "sets" && plain setsLocal "sets" && plain setsInts "sets"
+#guard plain guarded "guarded" && plain publish "workers" && plain setsMeet "sets" && plain setsLen "sets"
+#guard plain aliasComputed "computed" && plain topFn "topfn" && plain seqBool "flags"
+#guard plain genericTwo "cells" && plain pushOrder "pushes"
 -- The displaced entry passes the plain checker, so its exclusion is a scope fact.
 #guard match mutate lostUpdate "two_procs" swap with
   | some g => (Check.checkModel g "two_procs" false).toOption.isSome

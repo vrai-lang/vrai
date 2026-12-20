@@ -1,0 +1,13 @@
+// A parameterized variant stays excluded; its payload bound would be specialized.
+type Mode<T> = | Idle | Busy(T, 0..=2)
+struct State { mode: Mode<Int> }
+impl State {
+    action init() -> State { State { mode: Busy(1, 3) } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { true }
+}
+model modes {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

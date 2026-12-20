@@ -8,7 +8,7 @@ Compiled against both implementations: the classifier's inventory and the semant
 frame, slots and load (`formal/experimental/semantics`). Both read the same exported
 source and name occurrences with the shared `Scope` identities. Each check compares the
 occurrences or physical slots the two produce. These are elaborator checks over one
-fixture with two models.
+fixture with two models, and the variant payload fixture.
 -/
 
 namespace Scope.Joint
@@ -20,6 +20,13 @@ def frameOf (m : String) : Option SourceSem.Frame :=
     | _ => none
 
 def invOf (m : String) : Option Inventory := (run lim (graph joint) m).bind Outcome.inv?
+
+def frameIn (src m : String) : Option SourceSem.Frame :=
+  (graph src).bind fun g => match SourceSem.readFrame g m with
+    | .ok fr => some fr
+    | _ => none
+
+def invIn (src m : String) : Option Inventory := (run lim (graph src) m).bind Outcome.inv?
 
 /-- An occurrence by identity: list, entry position, index, written path and span. -/
 def occ (o : RequestOcc) : RequestList × Nat × Nat × List String × Nat × Nat :=
@@ -53,6 +60,18 @@ def semSlots (fr : SourceSem.Frame) : Option (List Nat) :=
 #guard ((invOf "joint").map fun i => i.slots.map (Slot.physical i.bounded)) ==
   (frameOf "joint").bind semSlots
 #guard ((invOf "joint").map fun i => i.slots.map (Slot.physical i.bounded)) == some [0, 1, 2, 3]
+
+-- A variant payload bound is the only request: it lands in slot 0 on both sides, and both
+-- count the selection as bounded.
+#guard ((invIn payload "modes").map fun i => (i.generated.length, i.slots, i.bounded)) ==
+  some (1, [.generated], true)
+#guard (invIn payload "modes").map Inventory.slots == ((frameIn payload "modes").bind fun fr =>
+  match fr.slots with
+  | .ok ss => some ss
+  | _ => none)
+#guard ((invIn payload "modes").map fun i => i.slots.map (Slot.physical i.bounded)) ==
+  (frameIn payload "modes").bind semSlots
+#guard (frameIn payload "modes").bind semSlots == some [0]
 
 -- The semantics evaluates exactly that many predicate slots at a start.
 #guard match (graph joint).map (SourceSem.load · "joint"), invOf "joint" with

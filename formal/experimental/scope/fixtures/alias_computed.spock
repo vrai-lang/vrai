@@ -1,0 +1,13 @@
+// A range alias with a computed endpoint stays excluded.
+type Slot = 0..1 + 1;
+struct State { x: Slot }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { any { Self { ..self, x: 1 }, self } }
+    fn ok(self) -> Bool { self.x <= 1 }
+}
+model computed {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
