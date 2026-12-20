@@ -28,6 +28,16 @@ pub(super) enum Stage {
     Successor,
 }
 
+impl Stage {
+    pub(super) fn typed(self) -> spock_report::evidence::outcome::Stage {
+        use spock_report::evidence::outcome::Stage as Typed;
+        match self {
+            Stage::Initial => Typed::Initial,
+            Stage::Successor => Typed::Successor,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cap {

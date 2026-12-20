@@ -46,7 +46,8 @@ def validate_attempts(result: dict) -> None:
         if row["cap"] is not None:
             limit = row["limits"]["states"]
             cap = row["cap"]
-            require(row["strategy"] == "finite" and row["status"] in ("inconclusive", "unsupported")
+            require(row["strategy"] in ("finite", "finite_only")
+                    and row["status"] in ("inconclusive", "unsupported")
                     and cap["stage"] in ("initial", "successor") and type(limit) is int
                     and cap == dict(stage=cap["stage"], admitted=limit, limit=limit),
                     "inconsistent finite cap")
@@ -84,7 +85,11 @@ def validate_attempts(result: dict) -> None:
         require(rows[0]["selection_reason"] != "successor cap", "missing finite attempt")
         if failed:
             return
-        require(("retry_skipped" in result) == (rows[0]["cap"] is not None), "missing or extra skip")
+        if result["strategy"] == "finite_only":
+            require("retry_skipped" not in result and result["retry_budget"] is None,
+                    "finite-only has no retry")
+        else:
+            require(("retry_skipped" in result) == (rows[0]["cap"] is not None), "missing or extra skip")
     require(all(winner[k] == result[k] for k in ("selection_reason", "strategy", "limits"))
             and winner["settings"] == report["identity"]["settings"]
             and winner["status"] == conclusion["status"]
@@ -93,6 +98,31 @@ def validate_attempts(result: dict) -> None:
     if result.get("verification"):
         require(max(p["peak_bytes"] for p in result["verification"]) <= winner["peak_bytes"],
                 "verification exceeds attempt peak")
+
+
+LOAD_FAILURES = {"constant_fault": {"key"}, "assumption_fault": {"index"},
+                 "assumption_rejected": {"index"}, "init_fault": set(), "no_initial_state": set()}
+EXHAUSTION = {"states": {"phase", "stage", "limit", "observed"},
+              "time": {"phase", "limit_ms", "observed_ms"}}
+
+
+def incomplete_v3(conclusion: dict) -> None:
+    """A finite-only exit-15 conclusion. Its cause is typed, never read from text."""
+    status = conclusion["status"]
+    if status == "unsupported":
+        require(set(conclusion) == {"status", "reason", "affected"} and conclusion["reason"],
+                "malformed refusal")
+    elif status == "load_failure":
+        failure = conclusion["failure"]
+        require(set(conclusion) == {"status", "failure"}
+                and set(failure) - {"kind"} == LOAD_FAILURES.get(failure["kind"]), "malformed load failure")
+    else:
+        stop = conclusion["stop"]
+        require(status == "inconclusive" and set(conclusion) == {"status", "obligation", "stop"}
+                and conclusion["obligation"] and stop["kind"] == "exhausted"
+                and stop["phase"] == "search"
+                and set(stop) - {"kind", "resource"} == EXHAUSTION.get(stop["resource"]),
+                "malformed finite-only stop")
 
 
 def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested: str) -> dict:
@@ -111,7 +141,10 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
 
     report = result["evidence"]
     identity = report["identity"]
-    require(report["schema"] == "vrai.evidence-report/2" and report["engine"] == "not_run"
+    # Each version is read with its own rules. Finite-only alone writes /3.
+    version = {"vrai.evidence-report/2": 2, "vrai.evidence-report/3": 3}.get(report["schema"])
+    require(version == (3 if result["strategy"] == "finite_only" else 2), "wrong report version")
+    require(report["engine"] == "not_run"
             and report["scope"] == "surface_and_core" and report["policy"] == "proof_only",
             "expected engine-free Surface and core report")
     require(identity["model"] == dict(entry=entry, binding=dict(model=model, bindings={}))
@@ -122,9 +155,12 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
     status = conclusion["status"]
     validate_attempts(result)
     if exit_code == 15:
-        require(status in ("unsupported", "inconclusive") and
-                conclusion.get("reason" if status == "unsupported" else "obligation"),
-                "missing refusal or open obligation")
+        if version == 2:
+            require(status in ("unsupported", "inconclusive") and "stop" not in conclusion and
+                    conclusion.get("reason" if status == "unsupported" else "obligation"),
+                    "missing refusal or open obligation")
+        else:
+            incomplete_v3(conclusion)
         require(all(report[field] is None for field in ("receipt", "method", "verifier"))
                 and result.get("verification") is None and result["artifact"] is None,
                 "incomplete report carries certification evidence")
@@ -132,7 +168,8 @@ def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested:
 
     if exit_code == 0:
         require(status == "safe" and report["method"] == {
-            "finite": "finite_closure", "inductive": "induction", "parametric": "parametric_induction"
+            "finite": "finite_closure", "finite_only": "finite_closure", "inductive": "induction",
+            "parametric": "parametric_induction"
         }[result["strategy"]], "wrong safety method or conclusion")
     else:
         require(status in ("violation", "required_violation") and report["method"] == "replay"

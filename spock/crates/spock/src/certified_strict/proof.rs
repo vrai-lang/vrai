@@ -13,7 +13,10 @@ use serde_json::{Value, json};
 use spock_report::evidence::{
     CertificationSetup, ClaimKind, EXIT_EVIDENCE, EvidenceError, ExecutionProfile, Mandatory, Name,
     RequestInventory, RunIdentity, ToolIdentity,
-    proof_only::{Candidate, Conclusion, Domain, Policy, Process, Report, Schema, Scope, assess},
+    outcome::{EffectiveLimits, Exhaustion, Mode, Phase, Stop},
+    proof_only::{
+        Candidate, Conclusion, Domain, Policy, Process, Report, Schema, Scope, assess_in,
+    },
 };
 use std::{process::ExitCode, sync::Arc, time::Instant};
 
@@ -22,6 +25,8 @@ use std::{process::ExitCode, sync::Arc, time::Instant};
 pub(crate) enum Strategy {
     Auto,
     Finite,
+    /// Graduated finite mode: one finite attempt, no retry, typed stops and its own wall limit.
+    FiniteOnly,
     Replay,
     Inductive,
     Parametric,
@@ -39,6 +44,29 @@ impl Strategy {
             chosen => (chosen, "pinned"),
         }
     }
+
+    fn is_finite(self) -> bool {
+        matches!(self, Self::Finite | Self::FiniteOnly)
+    }
+}
+
+/// The finite-only wall envelope, installed next to the driver once it has been measured.
+/// Without it finite-only is unavailable, which is an installation failure, never a refusal.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    wall_ms: std::num::NonZeroU64,
+    /// Where the measurement that fixed `wall_ms` is recorded.
+    measurement: spock_report::evidence::Text,
+}
+
+fn envelope() -> Result<Envelope, Failure> {
+    let path =
+        crate::certified_strict::tool_directory()?.join("proof-only").join("finite-only.json");
+    let bytes = std::fs::read(&path).or_else(|e| {
+        fail(EvidenceError::Missing, format!("finite-only wall envelope is not configured: {e}"))
+    })?;
+    serde_json::from_slice(&bytes).map_err(decode_error)
 }
 
 // Inspect the parser's actual argument IDs, including aliases and explicitly
@@ -90,7 +118,7 @@ fn refusal(
     } else if args.family.is_some() && !matches!(strategy, Strategy::Parametric | Strategy::Replay)
     {
         "fixed strategy cannot certify a family"
-    } else if args.max_distinct.is_some() && strategy != Strategy::Finite {
+    } else if args.max_distinct.is_some() && !strategy.is_finite() {
         "--max-distinct requires finite"
     } else if args.max_distinct.is_some_and(|n| n == 0 || n > 1024) {
         "finite state cap must be in 1..=1024"
@@ -100,6 +128,10 @@ fn refusal(
         "fairness is outside the safety fragment"
     } else if strategy != Strategy::Inductive && !local.program.model.inductive.is_empty() {
         "explicit strengthening requires induction"
+    } else if strategy == Strategy::FiniteOnly
+        && goals.mandatory().contains(&Mandatory::Constraints)
+    {
+        "finite-only refuses state constraints"
     } else {
         return Ok(None);
     };
@@ -190,6 +222,15 @@ fn execute(
     let (strategy, reason) = requested.choose(args, &local);
     out["strategy"] = json!(strategy);
     out["selection_reason"] = json!(reason);
+    let mode = if strategy == Strategy::FiniteOnly { Mode::FiniteOnly } else { Mode::Experimental };
+    let wall = match mode {
+        Mode::FiniteOnly => {
+            let envelope = envelope()?;
+            out["envelope"] = json!({"measurement": envelope.measurement});
+            Some(envelope.wall_ms.get())
+        }
+        Mode::Experimental => None,
+    };
     let domain = match &args.family {
         None => Domain::Instance,
         Some(s) => {
@@ -204,8 +245,12 @@ fn execute(
         ),
         _ => None,
     };
-    let limits = json!({"states": (strategy == Strategy::Finite).then_some(args.max_distinct.unwrap_or(1024)),
-        "memory_mib":16384, "threads":1});
+    let states = strategy.is_finite().then_some(args.max_distinct.unwrap_or(1024));
+    let mut limits = json!({"states": states, "memory_mib":16384, "threads":1});
+    if let Some(wall) = wall {
+        limits["wall_ms"] = json!(wall);
+    }
+    let typed_limits = EffectiveLimits { states, depth: None, memory_bytes: None, wall_ms: wall };
     out["limits"] = limits.clone();
     let finite_window = requested == Strategy::Auto
         && strategy == Strategy::Finite
@@ -258,7 +303,7 @@ fn execute(
             identity: identity.clone(),
             conclusion,
         };
-        assess(identity, &goals, candidate, process)
+        assess_in(identity, &goals, candidate, process, mode, &typed_limits)
             .map_err(|error| Failure { detail: format!("{error:?}"), error })
     };
     let Some(bundle) = &bundle else {
@@ -336,12 +381,28 @@ fn execute(
             return malformed("invalid proposal RSS");
         }
         if let Some(cap) = proposal.cap {
-            if selected != Strategy::Finite
+            if !selected.is_finite()
                 || !matches!(&proposal.conclusion, Conclusion::Inconclusive { .. })
                 || cap.limit != cap.admitted
                 || Some(cap.limit) != effective["states"].as_u64()
             {
                 return malformed("inconsistent finite state cap");
+            }
+        }
+        // The typed stop and the attempt's cap must describe the same stop.
+        if let Conclusion::Inconclusive { stop: Some(stop), .. } = &proposal.conclusion {
+            let typed = match stop {
+                Stop::Exhausted(Exhaustion::States {
+                    phase: Phase::Search,
+                    stage,
+                    limit,
+                    observed,
+                }) => Some((*stage, *limit, *observed)),
+                _ => None,
+            };
+            let attempt = proposal.cap.map(|cap| (cap.stage.typed(), cap.limit, cap.admitted));
+            if typed != attempt {
+                return malformed("typed stop and finite state cap disagree");
             }
         }
         let mut peak = proposal.peak_bytes;
@@ -393,7 +454,8 @@ fn execute(
         Ok((Answer { report, artifact }, proposal.cap, summary))
     };
     let (first, cap, summary) = attempt(&run, strategy, reason, &limits, None)?;
-    let Some(stop) = cap else {
+    let Some(stop) = cap.filter(|_| mode == Mode::Experimental) else {
+        // Finite-only never retries, so it records no skipped alternative.
         check_inputs(None)?;
         return Ok(first);
     };

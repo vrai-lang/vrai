@@ -80,3 +80,18 @@ fn strict_and_proof_only_are_exclusive() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used with"));
 }
+
+#[test]
+fn finite_only_without_an_installed_envelope_is_a_configuration_failure() {
+    // Even an input the gate would refuse first: configuration precedes source refusal.
+    for options in [
+        &["--experimental-certify=finite-only"][..],
+        &["--experimental-certify=finite-only", "--coi"],
+    ] {
+        let out = check(options, 150);
+        assert_eq!(out["verdict"], "evidence_failure");
+        assert_eq!(out["strategy"], "finite_only");
+        assert!(out["evidence"].is_null());
+        assert!(out["error"].as_str().unwrap().contains("finite-only wall envelope"));
+    }
+}

@@ -59,6 +59,8 @@ def pins() -> str:
         production.checked_manifest(HERE)
         files.extend([HERE / "production.py", HERE / "production.json"])
         files.extend(HERE / entry for entry in production.FAMILIES)
+    if (HERE / "finite-only.json").exists():
+        files.append(HERE / "finite-only.json")
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
@@ -72,6 +74,10 @@ def strategy(q: dict) -> str:
     return q["identity"]["certification"]["strategy"]
 
 
+def finite_only(q: dict) -> bool:
+    return strategy(q) == "finite_only"
+
+
 def check_request(q: dict) -> None:
     run = q["identity"]
     require(run["certification"]["toolchain"] == VERSION, "wrong toolchain")
@@ -80,6 +86,12 @@ def check_request(q: dict) -> None:
     require(selection(q) in q["surface"]["models"], "selection")
     limit = q["limits"]["states"]
     require(q["limits"]["memory_mib"] == 16384 and q["limits"]["threads"] == 1, "guard")
+    # Only finite-only has a wall limit, and it always has one.
+    wall = q["limits"].get("wall_ms")
+    require(("wall_ms" in q["limits"]) == finite_only(q)
+            and (wall is None or (type(wall) is int and wall > 0)), "wall limit")
+    require(not finite_only(q) or ("retry" not in q and "constraints" not in q["mandatory"]),
+            "finite-only retries nothing and searches no constraints")
     if "retry" in q:
         retry = q["retry"]
         first = retry["first"]
@@ -100,7 +112,7 @@ def check_request(q: dict) -> None:
         require(limit is None, "induction cannot use a state cap")
         return
     require(not q["inductive"], "explicit strengthening requires induction")
-    if strategy(q) == "finite":
+    if strategy(q) in ("finite", "finite_only"):
         require(type(limit) is int and 1 <= limit <= 1024, "invalid search limit")
     else:
         require(strategy(q) == "replay" and limit is None, "wrong strategy")
@@ -110,6 +122,8 @@ def prepare(work: Path, q: dict) -> None:
     (work / "surface.json").write_bytes(encode(q["surface"]))
     (work / "selection").write_text(selection(q))
     (work / "limit").write_text(str(q["limits"]["states"]))
+    if finite_only(q):
+        (work / "wall_ms").write_text(str(q["limits"]["wall_ms"]))
     carrier = q["domain"]["positive_atoms"]["carrier"] if q["domain"] != "instance" else ""
     (work / "family").write_text(carrier)
 
@@ -226,7 +240,7 @@ def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
         require(checked["scope"] == "finite safety", "scope mismatch")
     if set(evidence) == {"closure"}:
         states = evidence["closure"]["states"]
-        require(strategy(q) == "finite" and 0 < len(states) <= q["limits"]["states"],
+        require(strategy(q) in ("finite", "finite_only") and 0 < len(states) <= q["limits"]["states"],
                 "wrong closure size or strategy")
         if checked is not None:
             require(checked["candidate"] == "closure" and checked["entries"] == len(states),
@@ -328,6 +342,23 @@ def explain_open(work: Path, q: dict, error: OpenObligation) -> str:
         return goal
 
 
+def typed_stop(result: dict) -> dict:
+    """The finite-only conclusion for a proposer stop. Typed fields only, never the reason text."""
+    kinds = [k for k in ("load", "cap", "wall") if k in result]
+    require(len(kinds) <= 1, "ambiguous proposer stop")
+    if kinds == ["load"]:
+        return dict(status="load_failure", failure=result["load"])
+    if kinds == ["cap"]:
+        cap = result["cap"]
+        stop = dict(kind="exhausted", resource="states", phase="search", stage=cap["stage"],
+                    limit=cap["limit"], observed=cap["admitted"])
+    elif kinds == ["wall"]:
+        stop = dict(kind="exhausted", resource="time", phase="search", **result["wall"])
+    else:
+        stop = dict(kind="open_goal")
+    return dict(status="inconclusive", obligation=result["reason"], stop=stop)
+
+
 def propose(work: Path, q: dict, witness: str | None) -> dict:
     if strategy(q) == "replay":
         artifact = decode(witness)
@@ -340,10 +371,15 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
         if "cap" in result:
             require(not inductive and result["outcome"] == "inconclusive",
                     "unexpected search cap")
+        # A proposer inconsistency is a tool failure in every mode, never a verdict.
+        require(result["outcome"] != "internal", f"proposer inconsistency: {result.get('reason')}")
         if result["outcome"] == "unsupported":
             return dict(conclusion=dict(status="unsupported", reason=result["reason"], affected=[]),
                         artifact=None)
         if result["outcome"] == "inconclusive":
+            require("wall" not in result or finite_only(q), "wall stop outside finite-only")
+            if finite_only(q):
+                return dict(conclusion=typed_stop(result), artifact=None, cap=result.get("cap"))
             return dict(conclusion=dict(status="inconclusive", obligation=result["reason"]),
                         artifact=None, cap=result.get("cap"))
         require(result["outcome"] == "candidate", "no proposal")
