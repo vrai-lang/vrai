@@ -73,6 +73,13 @@ impl<'a> Lowerer<'a> {
         let steps = self.refined_steps(&refined, next);
         let (init_property, init_to) = self.refined_init(&refined, init);
         let (images, next_any) = self.refined_images(&refined, next);
+        #[cfg(feature = "experimental-certified-run")]
+        self.refinement_requests.push(crate::RefinementRequest {
+            target: self.qualify(&r.spec),
+            span: refined.make.at,
+            map,
+            step: steps,
+        });
         m.refinements.push(ir::Refinement {
             name: refined.name.clone(),
             map,

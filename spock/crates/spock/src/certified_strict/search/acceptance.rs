@@ -85,7 +85,7 @@ impl Captured {
                 ensure!(
                     exit == 12
                         && name == actual
-                        && key.name.as_str() == name
+                        && key.name.qualified() == Some(name.as_str())
                         && *trace_states == trace.len()
                         && key.occurrence == *occurrence
                         && matches!(&key.origin, Origin::Setting { position, .. } if position == occurrence)

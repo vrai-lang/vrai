@@ -143,7 +143,7 @@ impl Inputs {
     fn load(directory: &Path, env: &BTreeMap<String, String>, s: &Selection) -> Result<Self> {
         let local = Local::load(s).map_err(failure)?;
         let mut program = local.program;
-        program.files = local.names;
+        program.files = local.names.files.clone();
         program.validate()?;
         ensure!(program.total_actions == program.compute_total_actions(), "derived actions differ");
         let m = &program.model;
@@ -170,7 +170,7 @@ impl Inputs {
             "outside the explicit invariant capture slice"
         );
         let key = s.model_key().map_err(failure)?;
-        let requests = request_keys(&key, &program, &program.files)
+        let requests = request_keys(&key, &program, &local.names)
             .map_err(failure)?
             .into_iter()
             .map(|key| Request { key, resolution: Resolution::Resolved })
@@ -231,7 +231,12 @@ impl Inputs {
             .iter()
             .filter(|item| selected(&item["model"]))
             .collect::<Vec<_>>();
-        let names = inventory.requests().iter().map(|r| r.key.name.as_str()).collect::<Vec<_>>();
+        let names = inventory
+            .requests()
+            .iter()
+            .map(|r| r.key.name.qualified())
+            .collect::<Option<Vec<_>>>()
+            .context("expected named invariants")?;
         ensure!(
             matches!(entries.as_slice(), [item] if **item == json!({
                 "model": s.model, "invariant": names, "step_property": [], "temporal": [],

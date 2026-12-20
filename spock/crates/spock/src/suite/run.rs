@@ -329,7 +329,7 @@ fn explicit(
             (checked.report, matches!(checked.source, Source::Cache { .. }))
         }
     };
-    let Loaded { program, expect, warnings } = loaded;
+    let Loaded { program, expect, warnings, .. } = loaded;
     #[cfg(feature = "experimental-certified-run")]
     if let Ok(run) = std::env::var("VRAI_CAPTURE") {
         // Bind the returned witness to the program actually selected by the child.
