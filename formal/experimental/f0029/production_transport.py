@@ -65,6 +65,23 @@ def transport(installation: Path, root: Path) -> None:
     refused = subprocess.run([*command, root / "stripped"], capture_output=True)
     require(refused.returncode != 0 and b"expected a production-backed family receipt" in refused.stderr,
             "accepted a saved report missing production evidence")
+    # The CLI embeds the canonical input path in settings. Equal source bytes
+    # elsewhere must not authenticate the settings for the original path.
+    saved = root / "copy.json"
+    copied = root / "café" / PUBLISH.name
+    copied.parent.mkdir()
+    shutil.copy(PUBLISH, copied)
+    saved.write_bytes(subprocess.check_output(["just", "certify", stage, copied]))
+    command = ["just", "experimental-production-recheck", stage, saved]
+    refused = subprocess.run([*command, root / "wrong-path"], capture_output=True)
+    require(refused.returncode != 0 and b"wrong production settings" in refused.stderr,
+            "accepted settings from another source path")
+    subprocess.run([*command, root / "right-path", copied], capture_output=True, check=True)
+    saved = root / "tcommit.json"
+    saved.write_bytes(subprocess.check_output(["just", "certify", stage,
+                                              "../../../spock/specs/tcommit.spock", "three_rms", "RM"]))
+    subprocess.run(["just", "experimental-production-recheck", stage, saved, root / "tcommit"],
+                   capture_output=True, check=True)
     # The original isolated entry point must reject before invoking any guard.
     packet = decode((root / "replay/packet.json").read_bytes())
     packet["request"]["identity"]["tools"] = installed_tools(installation)

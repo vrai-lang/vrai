@@ -19,7 +19,7 @@ from driver import LEAN, VERSION, digest, encode, require
 from driver_cases import check, expect
 from driver_report import report_for
 from finite_cases import SPECS
-from production import FAMILIES
+from production import FAMILIES, check_saved_settings
 from record_family_cases import PUBLISH
 
 
@@ -48,7 +48,7 @@ def certify(installation: Path, source: Path, code: int = 0) -> dict:
     return check(installation / "spock", source, case.model, code, "--family", case.carrier)
 
 
-def replay(installation: Path, row: dict, out: Path) -> dict:
+def replay(installation: Path, row: dict, out: Path, source: Path | None = None) -> dict:
     tools = installation / "proof-only"
     report = row["evidence"]
     require(row["strategy"] == "parametric" and "production" in row["artifact"],
@@ -58,11 +58,17 @@ def replay(installation: Path, row: dict, out: Path) -> dict:
     identity = report["identity"]
     entry = identity["model"]["entry"]
     case = CASES[entry]
-    body = case.path.read_bytes()
+    source = case.path if source is None else source.resolve(strict=True)
+    require(source.name == entry, "wrong production entry")
+    body = source.read_bytes()
     subject = dict(entry=entry, model=case.model, carrier=case.carrier, files={entry: digest(body)})
     expect(identity["tools"], installed_tools(installation))
     surface = export(installation, {entry: body}, subject, identity["graph"])
     q = request(row, surface, subject)
+    require(row["requested_strategy"] == "auto" and row["retry_budget"] is None
+            and len(row["attempts"]) == 1 and row["attempts"][0]["settings"] == identity["settings"],
+            "wrong production attempt")
+    check_saved_settings(installation, source, q)
     artifact = row["artifact"]
     induction = {k: v for k, v in artifact.items() if k != "production"}
     verify_proof(dict(row, artifact=induction), q)
@@ -89,6 +95,26 @@ def replay(installation: Path, row: dict, out: Path) -> dict:
     (out / "metrics.json").write_text(json.dumps(stats, indent=2))
     print("rechecked", report["receipt"], stats["templates"], "templates", stats, flush=True)
     return packet
+
+
+def resealed_settings(installation: Path, case: Case, row: dict, packet: dict, out: Path) -> None:
+    """A consistent attempt, request hash and receipt cannot authenticate settings."""
+    changed = deepcopy(row)
+    changed["attempts"][0]["settings"] = changed["evidence"]["identity"]["settings"] = "0" * 64
+    q = dict(packet["request"], identity=changed["evidence"]["identity"])
+    changed["artifact"]["production"]["request"] = digest(encode(q))
+    changed["evidence"]["receipt"] = digest(wire(dict(request=q, artifact=changed["artifact"])))
+    saved = report_for(wire(changed), 0, case.path.name, case.model, "auto")
+    target = out / "resealed-settings"
+    target.mkdir()
+    try:
+        replay(installation, saved, target)
+    except ValueError as error:
+        require(str(error) == "wrong production settings" and not (target / "packet.json").exists(),
+                f"expected settings rejection before proof replay, got {error}")
+        print("rejected resealed-settings", case.path.name)
+        return
+    raise ValueError(f"accepted resealed settings for {case.path.name}")
 
 
 def rejected(tools: Path, path: Path, packet: dict, reason: str = "wrong production binding") -> None:
@@ -315,6 +341,7 @@ def cases(installation: Path, out: Path) -> None:
             (target / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
             packet = replay(installation, row, target)
             packets[entry] = packet
+            resealed_settings(installation, case, row, packet, target)
             corruptions(tools, packet, target)
             fallback = certify(installation, other)
             require("production" not in fallback["artifact"], "silently upgraded different source")
@@ -346,9 +373,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         cases(installation, out)
     else:
-        saved, = sys.argv[3:]
+        saved, source = sys.argv[3:]
         raw = Path(saved).read_bytes()
         case = CASES[json.loads(raw)["evidence"]["identity"]["model"]["entry"]]
         row = report_for(raw, 0, case.path.name, case.model, "auto")
         out.mkdir(mode=0o700)
-        replay(installation, row, out)
+        replay(installation, row, out, Path(source) if source else None)

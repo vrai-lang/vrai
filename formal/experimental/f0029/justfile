@@ -1626,11 +1626,11 @@ experimental-record-check delivery out:
 
 # Experimental positive family request. Emit only the installed CLI's JSON on stdout.
 certify installation source="fixtures/publish.spock" model="workers" carrier="Worker":
-    {{quote(installation)}}/spock check {{quote(source)}} --model {{quote(model)}} --experimental-certify --family {{quote(carrier)}}
+    {{quote(installation)}}/spock check {{quote(absolute_path(source))}} --model {{quote(model)}} --experimental-certify --family {{quote(carrier)}}
 
 # Re-export a reviewed family and verify a saved CLI result without a new proposal.
-experimental-production-recheck installation report out:
-    {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}} {{quote(report)}}
+experimental-production-recheck installation report out source="":
+    {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}} {{quote(report)}} {{quote(source)}}
 
 # G4 M8. The transport double never supplies proof evidence.
 experimental-production-transport installation:

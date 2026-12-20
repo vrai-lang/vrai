@@ -1,10 +1,12 @@
 """Experimental ElabSafe evidence for reviewed positive atom families."""
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 from driver import LEAN, VERSION, decode, digest, encode, inventory, pins, require, selection, strategy
 
@@ -152,6 +154,43 @@ def install(directory: Path) -> None:
                                            cwd=directory, env=dict(os.environ, VRAI_CAPTURE="1"))
         require(digest(encode(decode(exported))) == family.export_sha, "wrong production export")
     (directory / "production.json").write_bytes(encode(manifest))
+
+
+def check_saved_settings(installation: Path, source: Path, q: dict) -> None:
+    """Rebuild proof.rs's first-attempt settings without trusting the saved run."""
+    family = FAMILIES[source.name]
+    require(digest(source.read_bytes()) == family.source_sha and
+            digest(encode(q["surface"])) == family.export_sha, "wrong production input")
+    # The live Rust CLI binds the absolute entry path in Program.files. Only
+    # the replay caller has that path. The proof packet contains no file path.
+    with TemporaryDirectory(dir="/private/tmp") as tmp:
+        ir = Path(tmp) / "program.json"
+        subprocess.run([installation / "spock", "check", source.resolve(strict=True),
+                        "--model", family.model, "--no-cache", "--ir-json", ir],
+                       check=True, capture_output=True)
+        program = decode(ir.read_bytes())
+    model = dict(entry=family.entry, binding=dict(model=family.model, bindings={}))
+    requests = []
+    for position, index in enumerate(program["model"]["invariants"]):
+        fn = program["fns"][index]
+        site = dict(fn["span"], file=family.entry)
+        key = dict(kind="invariant", model=model, name=fn["name"], occurrence=position,
+                   origin=dict(setting=dict(position=position, site=site)), specialization=[])
+        requests.append(dict(key=key, resolution="resolved"))
+    mandatory = ["initialization", "type_checks"]
+    if program["model"]["deadlock"]:
+        mandatory.append("deadlock")
+    inputs = dict(domain=dict(positive_atoms=dict(carrier=family.carrier)),
+                  limits=dict(states=None, memory_mib=16384, threads=1),
+                  requests=requests, mandatory=mandatory)
+    settings = dict(policy="proof_only", requested="auto", selected="parametric",
+                    program=program, surface=q["surface"], witness=None, refusal=None,
+                    attempt=1, retry_budget=None, **inputs)
+    # serde_json emits compact UTF-8, including non-ASCII source paths.
+    expected = digest(json.dumps(settings, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode())
+    require(q["identity"]["settings"] == expected and
+            encode({k: q[k] for k in inputs}) == encode(inputs), "wrong production settings")
 
 
 def binding(directory: Path, q: dict) -> dict | None:

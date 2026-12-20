@@ -64,6 +64,18 @@ covers the verifier and shared modules. The outer receipt hashes the
 exact CLI request and artifact packet. A saved artifact alone carries
 no authority. A version 1 receipt cannot satisfy version 2 verification.
 
+During certification the Rust CLI computes the settings digest. During
+saved-report replay the supervisor independently reconstructs the
+[CLI settings](../../spock/crates/spock/src/certified_strict/proof.rs)
+from a fresh uncached `--ir-json` export, the pinned Surface export and
+the reviewed family. This includes invariant declaration spans, mandatory
+checks, domain, limits and the single automatic attempt. The CLI hashes
+compact sorted UTF-8 JSON. Both the saved identity and the selected
+attempt must match that digest before the verifier runs. Recomputing
+the request and receipt hashes cannot authorize different settings.
+The bare kernel packet lacks the original absolute source path, so the
+saved-report check requires the source independently of the packet.
+
 Proposal supplies a candidate. Verification independently derives the
 binding and rebuilds the proofs from the supplied export. A mismatch,
 missing evidence, stale template, failed audit or verification stop
@@ -96,7 +108,10 @@ carrier. The defaults select `fixtures/publish.spock`, `workers` and
 Save the installed CLI's JSON stdout unchanged.
 No proof file or gate directory is needed at use time. Render
 `experimental-production-recheck` with that installation, the saved
-JSON and a fresh directory. It re-exports the reviewed file, reconstructs
+JSON and a fresh directory. The program in the settings digest includes
+the canonical source path. Replay defaults to the reviewed file in this
+checkout. If certification used a copy elsewhere, supply its original
+path as the fourth argument. Replay re-exports the file, reconstructs
 the CLI packet and verifies it without proposal.
 
 The gate saves publish under `acceptance` and each further family under
