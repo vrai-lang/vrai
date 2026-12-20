@@ -1,0 +1,10 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { x: Bool }
+impl S {
+  action start() -> S { S { x: true } }
+  action go(self) -> S { self }
+}
+struct Aux { h: any E }
+model m {  init = S::start; next = S::go; deadlock = false;  }

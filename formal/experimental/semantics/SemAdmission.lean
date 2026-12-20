@@ -241,24 +241,30 @@ private def batch5 : List (Surface.Graph × String × Bool × Bool) := [
     (var7AliasTyped, "m", false, true),
     (var7AliasUnreached, "m", true, true),
     (var7BadTailAction, "m", false, true),
+    (var7BadUnbound, "m", true, true),
     (var7Binder, "m", false, true),
     (var7BinderHidden, "m", false, true),
     (var7BinderOpaque, "m", false, true),
     (var7BinderState, "m", false, true),
+    (var7BindingVacuous, "m", false, true),
     (var7CarrierAnnotation, "m", false, true),
     (var7CarrierDerived, "m", false, true),
     (var7CarrierField, "m", false, true),
-    (var7CarrierHidden, "m", false, true),
-    (var7CarrierInAlias, "m", false, true),
-    (var7CarrierInConstant, "m", false, true)
+    (var7CarrierHidden, "m", false, true)
   ]
 
 private theorem batch5_ok : batch5.all agreesRow = true := by decide +kernel
 
 private def batch6 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7CarrierInAlias, "m", false, true),
+    (var7CarrierInConstant, "m", false, true),
     (var7CarrierInResult, "m", false, true),
     (var7CarrierInVariant, "m", false, true),
     (var7CarrierPath, "m", false, true),
+    (var7ChainGuard, "m", false, true),
+    (var7ChainSafe, "m", true, true),
+    (var7ChooseEmpty, "m", false, true),
+    (var7ChooseLiteral, "m", true, true),
     (var7ClosureField, "m", false, true),
     (var7CtorAsMethod, "m", false, true),
     (var7CtorReplacement, "m", false, true),
@@ -271,14 +277,24 @@ private def batch6 : List (Surface.Graph × String × Bool × Bool) := [
     (var7HandlerAsState, "m", false, true),
     (var7HandlerBody, "m", false, true),
     (var7HandlerPath, "m", false, true),
+    (var7HandlerPrivate, "m", true, true),
     (var7HandlerStepBinding, "m", false, true),
+    (var7HiddenBindingOther, "m", true, true),
+    (var7HiddenFailure, "m", false, true),
     (var7HiddenOwner, "m", false, true),
     (var7IfaceConst, "m", false, true),
     (var7IfaceControl, "m", true, true),
     (var7IfaceInFieldOther, "m", false, true),
     (var7IfaceResultNested, "m", false, true),
-    (var7LiteralFresh, "m", false, true),
+    (var7LeftThenGuard, "m", false, true),
+    (var7LiteralFresh, "m", false, true)
+  ]
+
+private theorem batch6_ok : batch6.all agreesRow = true := by decide +kernel
+
+private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
     (var7MapWrongIface, "m", false, true),
+    (var7MayStop, "m", false, true),
     (var7MinPair, "m", true, true),
     (var7NegZeroHi, "m", false, true),
     (var7NegZeroHiEx, "m", false, true),
@@ -287,15 +303,13 @@ private def batch6 : List (Surface.Graph × String × Bool × Bool) := [
     (var7NegZeroRet, "m", false, true),
     (var7NegZeroReverse, "m", false, true),
     (var7NegZeroSame, "m", true, true),
-    (var7NestedAnnotation, "m", false, true)
-  ]
-
-private theorem batch6_ok : batch6.all agreesRow = true := by decide +kernel
-
-private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7NestedAnnotation, "m", false, true),
     (var7NestedUnreached, "m", true, true),
+    (var7NoBinding, "m", false, true),
     (var7OpArity, "m", false, true),
     (var7OpBadLabel, "m", false, true),
+    (var7OpFailAfter, "m", false, true),
+    (var7OpFailFirst, "m", true, true),
     (var7OpResultVariant, "m", false, true),
     (var7PairDrop, "m", false, true),
     (var7PairedOpaque, "m", false, true),
@@ -310,12 +324,25 @@ private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
     (var7SpecInStep, "m", false, true),
     (var7SpecIndirect, "m", false, true),
     (var7SpecViaHandler, "m", false, true),
+    (var7Successive, "m", true, true)
+  ]
+
+private theorem batch7_ok : batch7.all agreesRow = true := by decide +kernel
+
+private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7TableNoBinding, "m", false, true),
     (var7TypeAlias, "m", false, true),
     (var7TypeCall, "m", false, true),
     (var7UnboundHandler, "m", false, true),
+    (var7UnboundSibling, "m", false, true),
+    (var7UnboundSibling, "other", true, true),
     (var7UnknownMethod, "m", false, true),
+    (var7UnrelatedOp, "m", true, true),
     (var7UnselectedDecl, "m", false, true),
     (var7UnselectedHandler, "m", false, true),
+    (var7UnusedCtl, "m", false, true),
+    (var7UnusedField, "m", false, true),
+    (var7UnusedGuard, "m", true, true),
     (var7Variant, "m", false, true),
     (var7VariantNamed, "m", false, true),
     (var7WrongIface, "m", false, true),
@@ -325,12 +352,7 @@ private def batch7 : List (Surface.Graph × String × Bool × Bool) := [
     (varFnHandlerParam, "good", false, true),
   -- exception: handle discipline: a state parameter, even in an unused function
     (varFnStateUnused, "good", false, true),
-    (varFreshWholeRecord, "good", false, true)
-  ]
-
-private theorem batch7_ok : batch7.all agreesRow = true := by decide +kernel
-
-private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
+    (varFreshWholeRecord, "good", false, true),
     (varHandlerLiteral, "good", false, true),
     (varInitFreshDroppedTuple, "good", false, true),
     (varInitFreshTuple, "good", false, true),
@@ -341,7 +363,12 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
   -- exception: handle discipline: a key parameter rebound by a `let`
     (varKeyParamRebound, "good", false, true),
     (varKeyPatternReuse, "good", false, true),
-    (varKeyRebindInnerQuant, "good", false, true),
+    (varKeyRebindInnerQuant, "good", false, true)
+  ]
+
+private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
+
+private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (varKeyTupleRebind, "good", false, true),
     (varMapofConstKey, "good", false, true),
     (varMapofSetDomain, "good", false, true),
@@ -363,12 +390,7 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (widen, "aliases", true, false),
     (widen, "cond_difference", true, false),
     (widen, "difference", true, false),
-    (widen, "intersect", true, false)
-  ]
-
-private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
-
-private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
+    (widen, "intersect", true, false),
     (writeRead, "mem", true, true),
     (writeRead, "tail", true, true),
     (writeRead, "zero", true, true),
@@ -386,6 +408,15 @@ theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true
   change table.all agreesRow = true
   simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok]
 
+/-- Exact boundary on listed effect selections. The flag is the recorded Rust
+admission bit after the explicit conservative exclusions. No claim for other inputs. -/
+theorem listed_effect_ready_iff {g : Surface.Graph} {m : String} {a : Bool}
+    (row : (g, m, a, true) ∈ table) :
+    (∃ ctx starts, load g m = .ready ctx starts) ↔ a = true := by
+  have h : agrees g m a true = true := List.all_eq_true.mp admission_agrees _ row
+  cases hv : load g m <;> cases a <;> simp [agrees, hv] at h ⊢
+
 end SourceSem.Admission
 
 #print axioms SourceSem.Admission.admission_agrees
+#print axioms SourceSem.Admission.listed_effect_ready_iff

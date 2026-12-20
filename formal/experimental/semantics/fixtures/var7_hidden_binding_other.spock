@@ -1,0 +1,13 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { self }
+}
+effect D { action make() -> Self; }
+struct Q { d: any D }
+struct Z { n: Int }
+impl D for Z { action make() -> Self { Z { n: 0 } } }
+model m { type E = H; type D = Z; init = S::start; next = S::go; deadlock = false;  }

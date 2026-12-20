@@ -157,9 +157,18 @@ def admission(seen: dict) -> str:
         "  change table.all agreesRow = true",
         "  simp [table, " + ", ".join(f"{n}_ok" for n in names) + "]",
         "",
+        "/-- Exact boundary on listed effect selections. The flag is the recorded Rust",
+        "admission bit after the explicit conservative exclusions. No claim for other inputs. -/",
+        "theorem listed_effect_ready_iff {g : Surface.Graph} {m : String} {a : Bool}",
+        "    (row : (g, m, a, true) ∈ table) :",
+        "    (∃ ctx starts, load g m = .ready ctx starts) ↔ a = true := by",
+        "  have h : agrees g m a true = true := List.all_eq_true.mp admission_agrees _ row",
+        "  cases hv : load g m <;> cases a <;> simp [agrees, hv] at h ⊢",
+        "",
         "end SourceSem.Admission",
         "",
         "#print axioms SourceSem.Admission.admission_agrees",
+        "#print axioms SourceSem.Admission.listed_effect_ready_iff",
         "",
     ])
 

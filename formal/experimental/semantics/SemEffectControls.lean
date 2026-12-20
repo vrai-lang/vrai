@@ -321,6 +321,36 @@ theorem trait_refusals :
     ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
   decide +kernel
 
+/-- A frame gap at the intended check, even for the missing binding which used
+to slip through the frame and be refused incidentally during construction. -/
+theorem admission_refusals :
+    ([
+      ([var7NegZeroLo, var7NegZeroHi, var7NegZeroHiEx, var7NegZeroReverse, var7NegZeroRet],
+        "an operation implemented with another signature: tick"),
+      ([var7NegZeroRead], "an operation implemented with another signature: peek"),
+      ([var7IfaceInFieldOther], "interface nested in a field"),
+      ([var7IfaceResultNested], "interface in a signature"),
+      ([var7IfaceConst], "interface in a constant"),
+      ([var7Variant, var7VariantNamed, var7CarrierInAlias, var7CarrierInVariant], "opaque alias or payload"),
+      ([var7Binder, var7BinderState, var7BinderHidden, var7NestedAnnotation], "opaque local type"),
+      ([var7ReadAsInst, var7ReadSpecAction, var7ReadStateTag, var7SpecInStep], "borrowed read in an action"),
+      ([var7CtorAsMethod, var7CtorReplacement], "constructor called on an instance"),
+      ([var7WrongIface, var7MapWrongIface], "instance put in the wrong place"),
+      ([var7MayStop, var7OpFailAfter, var7HiddenFailure, var7ChainGuard, var7ChooseEmpty,
+        var7LeftThenGuard], "operation may block after commitment"),
+      ([var7UnusedField], "no handler for D"),
+      ([var7NoBinding, var7BindingVacuous, var7UnusedCtl, var7TableNoBinding,
+        var7UnboundSibling], "no handler for E")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true := by
+  decide +kernel
+
+/-- The four pilot selections still enter the evaluator with these checks enabled. -/
+theorem pilot_ready :
+    [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
+      (fun (g, m) => match load g m with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 end SourceSem.EffectControls
 
 #print axioms SourceSem.EffectControls.mem_safe
@@ -335,5 +365,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.commit_refusals
 #print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.trait_refusals
+#print axioms SourceSem.stored_interfaces_bound
+#print axioms SourceSem.EffectControls.admission_refusals
+#print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

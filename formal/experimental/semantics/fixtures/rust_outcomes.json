@@ -1200,6 +1200,13 @@
    "message": "expected `S`, found `Int`"
   }
  },
+ "var7_bad_unbound.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_binder.spock": {
   "exit": 150,
   "m": {
@@ -1226,6 +1233,13 @@
   "m": {
    "kind": "error",
    "message": "S holds a E in a field, so it can't be a local's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_binding_vacuous.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for E: write `type E = Handler;`"
   }
  },
  "var7_carrier_annotation.spock": {
@@ -1289,6 +1303,34 @@
   "m": {
    "kind": "error",
    "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_chain_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::tick`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
+  }
+ },
+ "var7_chain_safe.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_choose_empty.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::tick`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
+  }
+ },
+ "var7_choose_literal.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
   }
  },
  "var7_closure_field.spock": {
@@ -1375,11 +1417,32 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_handler_private.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_handler_step_binding.spock": {
   "exit": 150,
   "m": {
    "kind": "error",
    "message": "only the model's `init` makes a E"
+  }
+ },
+ "var7_hidden_binding_other.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_hidden_failure.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::tick`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
   }
  },
  "var7_hidden_owner.spock": {
@@ -1417,6 +1480,13 @@
    "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
   }
  },
+ "var7_left_then_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::first`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
+  }
+ },
  "var7_literal_fresh.spock": {
   "exit": 150,
   "m": {
@@ -1429,6 +1499,13 @@
   "m": {
    "kind": "error",
    "message": "e holds a E per key: give it `{ k -> h for k: K }` with h from E::new()"
+  }
+ },
+ "var7_may_stop.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::tick`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
   }
  },
  "var7_min_pair.spock": {
@@ -1501,6 +1578,13 @@
    "kind": "ok"
   }
  },
+ "var7_no_binding.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for E: write `type E = Handler;`"
+  }
+ },
  "var7_op_arity.spock": {
   "exit": 150,
   "m": {
@@ -1513,6 +1597,20 @@
   "m": {
    "kind": "error",
    "message": "this call takes no named arguments"
+  }
+ },
+ "var7_op_fail_after.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot call `H::tick` after consuming trait action `H::tick`: `H::tick` may fail (`require` or `one_of`) and discard the effect"
+  }
+ },
+ "var7_op_fail_first.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 2,
+   "kind": "ok"
   }
  },
  "var7_op_result_variant.spock": {
@@ -1610,6 +1708,20 @@
    "message": "`H::readit` uses a `spec fn` and cannot be called in action `H::tick`"
   }
  },
+ "var7_successive.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_table_no_binding.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for E: write `type E = Handler;`"
+  }
+ },
  "var7_type_alias.spock": {
   "exit": 150,
   "m": {
@@ -1631,11 +1743,29 @@
    "message": "Z is a handler, so it can't be a result type: only the model's `type T = Z;` and Z's own actions and functions name it, so that the model means the same whichever implementation it binds"
   }
  },
+ "var7_unbound_sibling.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for E: write `type E = Handler;`"
+  },
+  "other": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_unknown_method.spock": {
   "exit": 150,
   "m": {
    "kind": "error",
    "message": "unknown is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_unrelated_op.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
   }
  },
  "var7_unselected_decl.spock": {
@@ -1650,6 +1780,27 @@
   "m": {
    "kind": "error",
    "message": "expected `Z`, found `Int`"
+  }
+ },
+ "var7_unused_ctl.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for E: write `type E = Handler;`"
+  }
+ },
+ "var7_unused_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m gives no handler for D: write `type D = Handler;`"
+  }
+ },
+ "var7_unused_guard.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
   }
  },
  "var7_variant.spock": {

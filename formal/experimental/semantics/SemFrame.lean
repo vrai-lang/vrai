@@ -310,6 +310,7 @@ structure HCtx where
   /-- Look up the declaration before deciding whether a call consumes a slot. -/
   operations : List (String × TraitMethod)
   restricted : List String
+  blocking : List (String × String)
 
 def HCtx.operation (c : HCtx) (i op : String) : Option TraitMethod :=
   (c.operations.find? fun (j, t) => j == i && t.name.text == op).map Prod.snd
@@ -396,6 +397,7 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
         let pair := match t.ret with | .mk (.tuple _) _ => true | _ => false
         if t.selfParam.isNone then .error "constructor called on an instance"
         else if t.selfParam.any (·.mode == .borrow) then .error "borrowed read in an action"
+        else if hs.committed && (i, op.text) ∈ c.blocking then .error "operation may block after commitment"
         else if as.length != t.params.length || !(as.all fun | .mk label v => label.isNone && pureE c hs v)
           then refuse
         else if (pair && xs.length = 2 && !bare) || (!pair && bare) then consume key o ks i true
@@ -404,6 +406,7 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
   | .mk (.call (.mk (.path ⟨[i, op], _⟩) _) []) _ =>
     if i.text ∈ c.bound ∧ op.text = "new" then
       if !mayMake then .error "instance made outside init" else
+      if hs.committed && (i.text, op.text) ∈ c.blocking then .error "operation may block after commitment" else
       if !(c.operation i.text op.text).any (fun t => t.selfParam.isNone && t.params.isEmpty)
         then .error "expected a nullary constructor" else
       match xs with
@@ -604,9 +607,9 @@ state, the handler structs, the interfaces); an action is checked by `blockHandl
 `I::new()` allowed only outside the step; a function must be pure. -/
 def methodsHandles (bound : List String) (plainI keyedI : List (String × String))
     (operations : List (String × TraitMethod)) (bad : List String) (methods functions : List FnItem)
-    (next : String) : Option String :=
+    (next : String) (blocking : List (String × String)) : Option String :=
   let c : HCtx := ⟨bound, plainI, keyedI,
-    methods.filter (·.kind == .action), operations, bad⟩
+    methods.filter (·.kind == .action), operations, bad, blocking⟩
   let step := stepReach methods next
   (methods ++ functions).findSome? fun f =>
     let params := f.params.map fun | .mk n _ _ => n.text
@@ -828,7 +831,77 @@ def check (items : List Item) (names : List String) : Option String :=
 
 end EffectTypes
 
-def readFrame (g : Graph) (m : String) : Res Frame := do
+/-! ### Commitment
+
+Only a direct operation can establish commitment in this fragment. State-action
+binds are refused, and a tail call leaves no continuation. Rust checks for a
+potential stop in the lowered action graph. Here the graph comes from source,
+including private methods. Calls on self and qualified calls retain the owner.
+For another receiver any action with the same name is a possible target. -/
+
+namespace Commitment
+
+def literal : Expr → Bool
+  | .mk (.set (_ :: _)) _ => true
+  | _ => false
+
+def blocks : Block → Bool
+  | .mk ss _ _ => ss.any fun
+    | .let_ p .. => !irrefutable p
+    | .require .. | .requireLet .. => true
+
+def choice : Binder → Bool
+  | .mk _ (.in_ e) _ => !literal e
+  | .mk _ (.type _) _ => false
+
+/-- A possible stop, including the else arm of a guard. A choice from a set
+written out with at least one element always has a successor. -/
+def direct : ExprKind → Bool
+  | .block b | .within _ b | .quant _ _ b => blocks b
+  | .if_ _ b e => blocks b || e.isNone
+  | .any bs (.block b) => bs.any choice || blocks b
+  | .any bs (.arms arms) => bs.any choice || arms.isEmpty
+  | .random _ e b => !literal e || blocks b
+  | .call (.mk (.path ⟨[x], _⟩) _) args =>
+    x.text == "one_of" && !(match args with | [.mk _ e] => literal e | _ => false)
+  | .try_ _ => true
+  | _ => false
+
+/-- The reserved empty name denotes a direct stop or an exhausted traversal.
+A bare method name covers every owner when the receiver is unresolved. -/
+def calls (owner : String) : Nat → Expr → List String
+  | 0, _ => [""]
+  | n + 1, .mk k _ =>
+    if direct k then [""] else
+    let here := match k with
+      | .method (.mk .selfValue _) m _ => [owner ++ "::" ++ m.text]
+      | .method _ m _ => [m.text]
+      | .call (.mk (.path ⟨[o, m], _⟩) _) _ =>
+        [(if o.text == "Self" then owner else o.text) ++ "::" ++ m.text]
+      | .call (.mk (.path ⟨[f], _⟩) _) _ => [f.text]
+      | _ => []
+    here ++ (children k).flatMap (calls owner n)
+
+/-- Reverse edges propagate the possibility of stopping to all callers.
+The fixed point also handles cycles and does not depend on declaration order. -/
+def incoming (owner : String) (f : FnItem) : List (String × List String) :=
+  if f.kind != .action then [] else
+  let key := if owner.isEmpty then f.name.text else owner ++ "::" ++ f.name.text
+  let deps := calls owner 256 (.mk (.block f.body) f.span)
+  (key, [f.name.text]) :: deps.map (·, [key])
+
+def blocking (items : List Item) (bound : List (String × EffectBinding)) : List (String × String) :=
+  let deps := items.flatMap fun
+    | .impl i => i.items.flatMap (incoming i.ty.text)
+    | .fn f => incoming "" f
+    | _ => []
+  let stops := EffectTypes.follow deps.length deps [""]
+  bound.flatMap fun (i, b) => b.iface.items.filterMap fun t =>
+    if b.struct.name.text ++ "::" ++ t.name.text ∈ stops then some (i, t.name.text) else none
+
+end Commitment
+
+private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
   itemsRead items
   let model ← selectModel m items
@@ -909,7 +982,7 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       else methodsHandles names (plainIfaces names state) (keyedIfaces names state)
         (bound.flatMap fun (i, b) => b.iface.items.map (i, ·))
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
-        nm.text with
+        nm.text (Commitment.blocking items bound) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
   match EffectTypes.check items (effects.map (·.name.text)) with
@@ -947,5 +1020,35 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
   let constTys := items.filterMap fun | .const c => some (c.name.text, c.ty) | _ => none
   pure { unit, domains, variants, ctors, aliases, consts, constTys, state, methods, functions, init, next,
          assumptions, requests, deadlock, bound }
+
+/-- Every stored interface in the file needs a handler in the selected model.
+Unlike type reachability, this includes fields of unused structs. -/
+def storedInterfaces (g : Graph) : List String :=
+  g.files.flatMap fun file =>
+    let names := file.ast.items.filterMap fun
+      | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t.name.text else none
+      | _ => none
+    if names.isEmpty then [] else file.ast.items.flatMap fun
+      | .struct s => s.fields.filterMap (EffectTypes.fieldIface names ·.ty)
+      | _ => []
+
+def readFrame (g : Graph) (m : String) : Res Frame :=
+  match readFrameBody g m with
+  | .ok fr =>
+    match (storedInterfaces g).find? (fun i => i ∉ fr.bound.map Prod.fst) with
+    | some i => .gap (.frame ("handle discipline: no handler for " ++ i))
+    | none => .ok fr
+  | .gap w => .gap w
+  | .fault => .fault
+
+theorem stored_interfaces_bound {g : Graph} {m : String} {fr : Frame}
+    (h : readFrame g m = .ok fr) :
+    ∀ i ∈ storedInterfaces g, i ∈ fr.bound.map Prod.fst := by
+  unfold readFrame at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  cases h
+  rename_i _ missing
+  simpa using List.find?_eq_none.mp missing
 
 end SourceSem
