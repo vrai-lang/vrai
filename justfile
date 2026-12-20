@@ -687,6 +687,26 @@ negated-guards-test:
 negated-guards-cli-test:
     cd spock && cargo test --locked -p spock-cli --test check negated_guards::
 
+# Dispatch #585 on hosted runners. The upstream comparison runs on the candidate ref.
+b3-hosted driver="codex/585-perf" candidate="codex/tcommit-b3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    driver={{quote(driver)}}
+    candidate={{quote(candidate)}}
+    base=f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c
+    head=76dbf07fb58e51514da399ae7a1041ac8e57c8c4
+    if [[ "$(gh api "repos/{owner}/{repo}/commits/$candidate" --jq .sha)" != "$head" ]]; then
+        echo "Expected a candidate branch or tag at $head" >&2
+        exit 1
+    fi
+    just b3-hosted-repeat "$driver"
+    gh workflow run engine-perf.yml --ref "$driver" -f base="$base" -f paired_head="$head" -f repeats=5
+    gh workflow run spock-perf.yml --ref "$candidate"
+
+# Repeat just the B3 comparison on a fresh runner.
+b3-hosted-repeat driver="codex/585-perf":
+    gh workflow run engine-perf.yml --ref {{quote(driver)}} -f b3=true
+
 # #585. Reuse the pinned candidate's release builds, CLI and result checks.
 b3-pairs-test:
     python3 -B -m unittest discover -s research/b3
