@@ -2,8 +2,9 @@
 
 The [#576 challenge](https://github.com/vrai-lang/vrai/issues/576) remains
 **FAIL**. The disclosed inputs are development regressions. Their original
-bytes are pinned by the `fixtures` recipe. This work does not establish
-generality on a fresh independent protocol.
+bytes are pinned by the `fixtures` recipe. A separate first sealed run on
+an independently authored canal lock **passed** with the same installed
+record generator. The result is experimental structural safety.
 
 ## What changed
 
@@ -200,6 +201,59 @@ after one boot each. Checking the witness took 2.55 s with 1203.0 MiB
 peak and one standard axiom report. Publish fails the witness test
 because every worker can move. These controls do not supply an
 independently authored case.
+
+## Independent variation, first sealed run
+
+A fresh author received only the [guide](../../formal/experimental/f0029/generator/VariationAuthorGuide.md)
+at `9771b6406`, had no repository access and ran no tools. The coordinator
+sealed the submission, then ran `variation` once with the installation built
+at `d55cfdc06`. No implementation, tactic, template, driver or witness
+change was needed. The retained source matches the seal. The checker,
+exporter and CLI fingerprints match the public cohort.
+
+| Item | SHA-256 |
+| --- | --- |
+| Author guide | `3f2faf9255d6a4b5c3ecba1fa664ce81d7a6e5bf330a6e3906c6502172507ec3` |
+| `variation.spock` | `e82112ec9e5979ea8a87b7a33c1b5c94619ebfa12139aa4027efe1feecef7312` |
+| Verifier packet | `a2f18d6c98319fab390c87d2dbb458858a20213f865d6272d9d71e38422c159b` |
+
+The installed driver chose parametric induction on its first attempt
+for `lockage` over every positive number of `Boat` atoms. Exit 0 covered
+initialization, type checks, deadlock freedom and the ordered requests
+`State::property` and `State::strengthening`. There were no assumptions,
+auxiliary induction predicates or generated prefix predicates.
+
+The canal lock has one map from boats to three stages and one two-valued
+gate mode. During unloading the property forbids simultaneous occupancy
+of the chamber and the lower basin. During loading the strengthening
+rules out boats in the upper reach. The latter excludes a symbolic
+loading state with every boat above the lock, where neither entry nor
+raising the lock would be possible. These two ordinary predicates are
+the author's protocol-specific proof input. The shared generator handles
+the three indexed moves and two global moves with five guarded return
+obligations and one progress goal. The author supplied zero Lean terms,
+actor witnesses or proof edits to the checker.
+
+At the two-boat anchor, after `enter(skiff1)` only `skiff2` can enter.
+After `enter(skiff2)` only `skiff1` can enter. In both cases the chamber
+is only partly occupied and the lock is still loading. Neither global
+move is enabled. The independent search over the staged packet found
+both one-step paths. `Progress.changing` checked reachability and
+disjoint nonempty actor sets in the kernel. Its diagnostic was
+`(1, [0], 1, [1])` and its axiom report listed only `propext`,
+`Classical.choice` and `Quot.sound`. The search consumed no author notes.
+
+| Measurement | Seconds | Peak MiB |
+| --- | ---: | ---: |
+| Installed command including proposal and verification | 57.18 | 1234.0 |
+| Ten verification phases within that command | 23.80 | 1231.6 |
+| Induction step within verification | 1.89 | 1128.3 |
+| Separate selection and actor check | 4.80 | 1152.5 |
+
+Proposal took 29.86 s. The actor check used 2.53 s for selection and
+2.28 s for the witness, summed before rounding. It ran after certification.
+The two paths test the need for a state-dependent witness at the anchor.
+Every-size progress follows from the induction proof.
 
 ## Handwritten obligations
 
