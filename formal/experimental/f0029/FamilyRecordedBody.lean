@@ -53,7 +53,7 @@ theorem innerTranslation (r : Recorded (innerCx s) (declared xs) (annotations xs
       · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
     · exact tag_term (i := 0) r (by kernel_rfl) (declTags _) (by kernel_rfl) rfl
   · first
-    | refine member_term r ?_ ?_ ?_
+    | refine member_term r ?_ rfl ?_ ?_
       · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
       · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
       · exact field (i := 1) (by kernel_rfl) (by kernel_rfl) rfl

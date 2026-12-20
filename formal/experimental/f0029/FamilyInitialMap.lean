@@ -10,10 +10,10 @@ set_option Elab.async false
 variable {cx : Cx} {t : Check.St} {a : Notes}
 variable {Φ : FnTyEnv} {Γ : TyEnv} {d : Nat} {p : Span}
 
-theorem empty_term {c}
+theorem empty_term {c τ}
     (r : Recorded cx t a) (ty : a.ty (slot p) = some c)
-    (lay : Front.lay t Front.layDepth c = some (.set .atom)) :
-    Term cx (d+2) (.mk (.set []) p) (setLit (Φ := Φ) (Γ := Γ) .atom []) := by
+    (lay : Front.lay t Front.layDepth c = some (.set τ)) :
+    Term cx (d+2) (.mk (.set []) p) (setLit (Φ := Φ) (Γ := Γ) τ []) := by
   unfold Term
   rw [tr.eq_def]
   simp only [r.no,Cx.tyAt,r.check ty,Bind.bind,Except.bind,same_layout r.tables lay]

@@ -21,16 +21,15 @@ theorem acceptedAnchor :
 
 theorem requestAgreement (n : Nat) (pos : 0 < n) :
     ∃ s t, Check.checkModelInfo (graphAt n) request.2 true false =
-        .ok ({invariants := [key goalRef],deadlock := header.deadlock},s) ∧
+        .ok ({invariants := header.invs.map key,deadlock := header.deadlock},s) ∧
       Tr.accept (graphAt n) request.2 = .ok t ∧
-      t.invNames = (generatedTm.map fun _ => typesName).toList ++ [goalHeader.2.name.text] ∧
-      t.model.M.invs = (generatedTm.toList ++ [goalTm n]).map (·.e) ∧
+      t.invNames = (generatedTm.map fun _ => typesName).toList ++ header.invs.map (·.member.text) ∧
+      t.model.M.invs = (generatedTm.toList ++ goalTerms n).map (·.e) ∧
       t.inductiveInv.map (·.map (·.e)) = some (generatedTm.toList.map (·.e)) ∧
       t.model.M.deadlock = header.deadlock ∧ t.model.M.plain = true := by
   obtain ⟨s,c⟩ := components n pos
   refine ⟨s,familyFull n,?_,acceptedFull n pos,rfl,rfl,rfl,rfl,rfl⟩
-  rw [c.check,onlyRequest]
-  rfl
+  exact c.check
 
 #print axioms acceptedFull
 run_cmd audit ``acceptedFull

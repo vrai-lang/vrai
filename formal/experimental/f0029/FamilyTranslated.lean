@@ -7,6 +7,31 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 450000
 set_option Elab.async false
 
+theorem choiceAt (n : Nat) (s t : Check.St)
+    (tables : TranslationState s t) (plain : Ordinary s)
+    (atoms : t.types[carrierId]? = some ⟨header.carrier.text,.atoms ((labels n).map Ident.text)⟩)
+    (book : entriesAt s = annotations (labels n)) :
+    let cx := stepCx s
+    let Γ := Pipeline.Model.selfTy stateShape
+    stepActOf s stateShape route.next Γ true = (do
+      return Ta.oneOf (cx.name actor.x.text) (actorSet n) (← armTail stateShape Γ cx actor)) := by
+  have bound := (ordinary_reads (cx := stepCx s) plain book actor.p).2.2.1.trans (actorBound _)
+  rw [← tables.types] at atoms
+  exact arm_step stateShape (Pipeline.Model.selfTy stateShape) actor nextHeader.2
+    (key header.next) (by kernel_rfl) (by kernel_rfl) atoms plain.bases bound n (by simp [labels])
+
+theorem translateChoice (n : Nat) (last : Log)
+    (book : entriesAt (resultAt (labels n) last) = annotations (labels n)) :
+    let s := resultAt (labels n) last
+    let cx := stepCx s
+    let Γ := Pipeline.Model.selfTy stateShape
+    stepActOf s stateShape route.next Γ true = (do
+      return Ta.oneOf (cx.name actor.x.text) (actorSet n) (← armTail stateShape Γ cx actor)) := by
+  exact choiceAt n _ _ (tablesFor _ last) (ordinaryAt _ _) (declared_atoms _) book
+
+#print axioms translateChoice
+run_cmd audit ``translateChoice
+
 theorem stepTranslated (n : Nat) (s : Check.St)
     (tables : TranslationState s (declared (labels n))) (plain : Ordinary s)
     (book : entriesAt s = annotations (labels n)) :

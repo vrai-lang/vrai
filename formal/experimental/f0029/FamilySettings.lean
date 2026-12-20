@@ -19,7 +19,7 @@ theorem Components.readers {s n} (c : Components n s) (pos : 0 < n) :
 
 structure Settings (s : Check.St) : Prop where
   stateful : stateless s = false
-  invs : Family.requests s = [goalRef.expr]
+  invs : Family.requests s = header.invs.map Frame.Ref.expr
   deadlock : deadlockOf s = .ok header.deadlock
   assumptions : setting s "assumptions" = none
   fairness : setting s "fairness" = none

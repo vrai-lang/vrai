@@ -49,7 +49,7 @@ theorem condition (r : ReadyBody s xs) :
       · exact getWorker r (by kernel_rfl) (by kernel_rfl)
     · exact getTag (i := 0) r (by kernel_rfl) rfl
   · first
-    | refine member_term r ?_ ?_ ?_
+    | refine member_term r ?_ rfl ?_ ?_
       · binaryTypes r
       · exact getWorker r (by kernel_rfl) (by kernel_rfl)
       · exact getField (i := 1) r (by kernel_rfl) (by kernel_rfl) rfl

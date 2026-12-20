@@ -45,10 +45,10 @@ theorem valueTerm (r : ReadyBody s xs) :
   · refine destination r (by kernel_rfl) (by kernel_rfl) rfl ?_
     first
     | exact int_term r (noBits r (by kernel_rfl))
-    | refine union_term r ?_ ?_ ?_
+    | refine union_term r ?_ rfl ?_ ?_
       · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
       · exact getField (i := 1) r (by kernel_rfl) (by kernel_rfl) rfl
-      · refine singleton_term r (by kernel_rfl) (extraLayout xs) ?_
+      · refine singleton_term r (by kernel_rfl) (extraLayout xs) rfl ?_
         exact getWorker r (by kernel_rfl) (by kernel_rfl)
 
 #print axioms valueTerm

@@ -1,4 +1,4 @@
-import FamilyChecks
+import FamilyGoals
 
 namespace F0029.Induction.Run
 open _root_.Surface Family.Decl Pipeline.Surface Pipeline.Surface.Tr
@@ -35,8 +35,7 @@ structure Components (n : Nat) (s : Check.St) : Prop where
   step : stepActOf s stateShape route.next (Pipeline.Model.selfTy stateShape) true =
     .ok (translatedAction n)
   ranges : typeOkOf s (.def_ stateId) stateShape 0 = .ok generatedTm
-  pred : statePred s stateShape goalRef.expr = .ok (goalTm n)
-  reference : refFn s goalRef.expr = .ok (goalHeader.2,0,key goalRef)
+  goals : RequestList s stateShape header.invs (goalTerms n)
   effects : s.effects = []
 
 theorem components (n : Nat) (pos : 0 < n) :
@@ -45,9 +44,8 @@ theorem components (n : Nat) (pos : 0 < n) :
   have t := tablesFor (labels n) last
   have plain := ordinaryAt (labels n) last
   refine ⟨resultAt (labels n) last,run.1,run.2.2,run.2.1,?_,stepTranslated n _ t plain book,
-    rangeTranslation _ _ (stateUnit _ _) book,?_,findGoal t book,t.effects⟩
+    rangeTranslation _ _ (stateUnit _ _) book,translateGoals t plain book,t.effects⟩
   · exact initialTranslation ⟨rfl,plain,book,t⟩
-  · exact atGoal ⟨rfl,plain,book,t⟩
 
 #print axioms components
 run_cmd audit ``components

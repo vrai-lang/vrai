@@ -10,7 +10,7 @@ set_option Elab.async false
 def familyFull (n : Nat) : TFull where
   model := familyTyped n
   state := route.state
-  invNames := (generatedTm.map fun _ => typesName).toList ++ [goalHeader.2.name.text]
+  invNames := (generatedTm.map fun _ => typesName).toList ++ header.invs.map (·.member.text)
   stabs := []
   props := []
   propErrs := []
@@ -31,8 +31,8 @@ theorem fullTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Setti
   have props : propsOf s (familyTyped n).S = ([],[]) := noTemporal r
   simp only [trFull,modelTranslation c r,r.stateful,Bool.false_eq_true,↓reduceIte,
     c.state,c.behavior,r.constraints,r.steps,r.props,r.terminal,inv,Option.map_none,
-    Option.getD_none,List.mapM_nil,List.mapM_cons,Option.mapM_none,Bind.bind,Except.bind,
-    pure,Except.pure,ranges,goalName c,r.fairness,r.temporal,r.inductiveInv,
+    Option.getD_none,List.mapM_nil,Option.mapM_none,Bind.bind,Except.bind,
+    pure,Except.pure,ranges,c.goals.names,r.fairness,r.temporal,r.inductiveInv,
     props,rankings,noIgnored r]
   rfl
 

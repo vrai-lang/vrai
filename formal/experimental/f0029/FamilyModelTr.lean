@@ -10,7 +10,7 @@ set_option Elab.async false
 def familyModel (n : Nat) : Pipeline.Model where
   init := (initialAction n).a
   next := (translatedAction n).a
-  invs := (generatedTm.toList ++ [goalTm n]).map (·.e)
+  invs := (generatedTm.toList ++ goalTerms n).map (·.e)
   deadlock := header.deadlock
   cfg := elabCfg
 
@@ -29,8 +29,8 @@ theorem modelTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Sett
   have ranges : typeOkOf s (.def_ stateId) stateShape route.init.2.1 = .ok generatedTm := c.ranges
   simp only [trModel,r.stateful,Bool.false_eq_true,↓reduceIte,c.state,c.behavior,r.assumptions,
     r.constraints,r.steps,r.props,r.terminal,r.deadlock,inv,Option.map_none,Option.getD_none,
-    List.mapM_nil,List.mapM_cons,Option.mapM_none,Bind.bind,Except.bind,pure,Except.pure,
-    c.start,c.step,ranges,c.pred,fairOf,r.fairness]
+    List.mapM_nil,Option.mapM_none,Bind.bind,Except.bind,pure,Except.pure,
+    c.start,c.step,ranges,c.goals.terms,fairOf,r.fairness]
   rfl
 
 #print axioms modelTranslation

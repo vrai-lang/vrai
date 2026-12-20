@@ -25,7 +25,7 @@ theorem recordedTranslation (n : Nat) (pos : 0 < n) :
   obtain ⟨last,run,book⟩ := annotated n pos
   refine ⟨last,run,?_⟩
   have hit := atGoal (s := resultAt (labels n) last) (n := n) ⟨rfl,ordinaryAt _ _,book,tablesFor _ _⟩
-  rw [onlyRequest,List.mapM_cons,hit]
+  rw [show header.invs = [goalRef] by kernel_rfl,List.mapM_cons,hit]
   rfl
 
 #print axioms recordedTranslation

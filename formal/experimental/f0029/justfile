@@ -1278,7 +1278,7 @@ experimental-family-passes runner modules dump out:
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
-        FamilyForallTr FamilyPredicateEntry FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
+        FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
         FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
@@ -1288,16 +1288,15 @@ experimental-family-passes runner modules dump out:
     for name in tcommit prepared publish bounded_publish bad_stamp; do
         dir="$out/$name"
         current=("${templates[@]}")
-        # Only prepared starts with coordinator arms before its nested choice.
-        # All three production targets start with a single actor binder.
-        if [[ $name != prepared ]]; then current+=(FamilyArm FamilyGoal FamilyMapField); fi
+        current+=(FamilyArm FamilyGoal FamilyMapField)
+        if [[ $name = prepared ]]; then current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout); fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
             stamp=true
             current+=(FamilyBoundLookups)
         fi
         if [[ $name = tcommit ]]; then
-            current+=(FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
+            current+=(FamilyManagerMap FamilyCommitInit FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
                 FamilyCommitGuards FamilyTail FamilyTranslated FamilyCommitGoal FamilyCommitObservations)
             cp FamilyCommitStep.lean "$dir/FamilyTail.lean"
             cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
@@ -1325,7 +1324,8 @@ experimental-family-passes runner modules dump out:
         fi
         if [[ $name != prepared ]]; then
             if [[ $stamp = false ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
-            current+=(FamilyInstance FamilyChecks FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
+            cp FamilyOneGoal.lean "$dir/FamilyGoals.lean"
+            current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
                 FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
             if [[ $name != bad_stamp ]]; then current+=(ParametricBase ParametricStep FamilyElabSafe); fi
         fi
@@ -1338,7 +1338,7 @@ experimental-family-passes runner modules dump out:
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
-                FamilyColumn|FamilyTail|FamilyInstance|FamilyChecks|ParametricBase|ParametricStep) ;;
+                FamilyColumn|FamilyTail|FamilyInstance|FamilyChecks|FamilyGoals|ParametricBase|ParametricStep) ;;
                 *) cp "$leaf.lean" "$dir/" ;;
             esac
         done

@@ -6,13 +6,13 @@ open _root_.Surface Pipeline.Surface Pipeline.Surface.Tr TypedTLA
 variable {cx : Cx} {t : Check.St} {a : Notes}
 variable {Φ : FnTyEnv} {Γ : TyEnv} {d : Nat} {p : Span}
 
-theorem singleton_term {x c} {v : Tm Φ Γ .atom}
+theorem singleton_term {x c τ} {v : Tm Φ Γ τ}
     (r : Recorded cx t a)
     (ty : a.ty (slot p) = some c)
-    (lay : Front.lay t Front.layDepth c = some (.set .atom))
-    (arg : Term cx d x v) :
-    Term cx (d+3) (.mk (.set [x]) p) (setLit .atom [v]) := by
-  have val := arg.expect rfl
+    (lay : Front.lay t Front.layDepth c = some (.set τ))
+    (ok : notBits τ = true) (arg : Term cx d x v) :
+    Term cx (d+3) (.mk (.set [x]) p) (setLit τ [v]) := by
+  have val := arg.expect ok
   unfold Term
   rw [tr.eq_def]
   simp only [r.no,Cx.tyAt,r.check ty,Bind.bind,Except.bind,same_layout r.tables lay]

@@ -24,11 +24,4 @@ theorem noIgnored {s : Check.St} (r : Settings s) :
   rw [ignoredOf,h]
   kernel_rfl
 
-theorem goalName {n s} (c : Components n s) :
-    refName s goalRef.expr = .ok goalHeader.2.name.text := by
-  rw [refName,c.reference]
-  rfl
-
-#print axioms goalName
-run_cmd audit ``goalName
 end F0029.Induction.Run

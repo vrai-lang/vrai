@@ -44,28 +44,28 @@ theorem or_term {l b} {v w : Tm Φ Γ .bool}
   simp only [op.lhs,op.rhs,first,second]
   rfl
 
-theorem member_term {l b x q} {v : Tm Φ Γ .atom} {w : Tm Φ Γ (.set .atom)}
+theorem member_term {l b x q} {v : Tm Φ Γ τ} {w : Tm Φ Γ (.set τ)}
     (r : Recorded cx t a) (op : Binary cx l (.mk (.field b x) q))
-    (lhs : Term cx d l v) (rhs : Term cx (d+1) (.mk (.field b x) q) w) :
+    (ok : notBits τ = true) (lhs : Term cx d l v) (rhs : Term cx (d+1) (.mk (.field b x) q) w) :
     Term cx (d+3) (.mk (.binary .in_ l (.mk (.field b x) q)) p) (Tm.mem v w) := by
-  have arg := lhs.expect rfl
+  have arg := lhs.expect ok
   unfold Term at *
   rw [tr.eq_def]
   simp only [r.no]
   rw [trBinary.eq_def]
-  simp only [op.lhs,op.rhs,rhs,Bind.bind,Except.bind,arg]
+  simp only [op.lhs,op.rhs,rhs,Bind.bind,Except.bind,arg,as_type]
   rfl
 
-theorem union_term {l b} {v w : Tm Φ Γ (.set .atom)}
+theorem union_term {l b} {v w : Tm Φ Γ (.set τ)}
     (r : Recorded cx t a) (op : Binary cx l b)
-    (lhs : Term cx (d+1) l v) (rhs : Term cx d b w) :
+    (ok : notBits (.set τ) = true) (lhs : Term cx (d+1) l v) (rhs : Term cx d b w) :
     Term cx (d+3) (.mk (.binary .union l b) p) (Tm.setUnion v w) := by
-  have arg := rhs.expect rfl
+  have arg := rhs.expect ok
   unfold Term at *
   rw [tr.eq_def]
   simp only [r.no]
   rw [trBinary.eq_def]
-  simp only [op.lhs,op.rhs,lhs,Bind.bind,Except.bind,arg,setElem,pure,Except.pure]
+  simp only [op.lhs,op.rhs,lhs,Bind.bind,Except.bind,arg,setElem,pure,Except.pure,as_type]
   rfl
 
 run_cmd Induction.audit ``or_term
