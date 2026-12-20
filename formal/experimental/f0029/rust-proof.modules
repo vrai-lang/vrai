@@ -15,5 +15,5 @@ Pipeline.Surface.Tr.FragmentCallables Pipeline.Surface.Tr.FragmentDefine Pipelin
 Pipeline.Surface.Tr.FragmentFront Pipeline.Surface.Tr.FragmentRequests Pipeline.Surface.Tr.FragmentSignatures
 Pipeline.Surface.Tr.FragmentSpecs Pipeline.Surface.Tr.FragmentSyntax Pipeline.Surface.Tr.FragmentTypes
 
-RustSearchActions RustSearchDispatch RustSearchFront RustSearchKernel RustSearchPlain
+RustSearchActions RustSearchDispatch RustSearchFront RustSearchInventory RustSearchKernel RustSearchPlain
 RustSearchPredicates RustSearchVerify

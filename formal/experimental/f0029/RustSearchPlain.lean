@@ -10,8 +10,39 @@ set_option maxHeartbeats 1700000
 set_option cbv.maxSteps 280000
 attribute [local cbv_opaque] String.hash Std.HashMap.toList
 
-def invoke (h : Header) : M Unit :=
-  inUnit 0 (defineCallable h.1 h.2.1 h.2.2)
+theorem schedule (r : Bool) :
+    (scheduled (baseState r)).map names = some
+      (["init","read","write","next","no_lost_update","terminated"].map (some "State", ·)) := by
+  cases r <;> cbv
+
+theorem order (r : Bool) : names (atBodies r) =
+    ["init","read","write","next","no_lost_update","terminated"].map (some "State", ·) := by
+  have h := schedule r
+  rw [scheduled_at] at h
+  exact Option.some.inj h
+
+private theorem nonempty (r : Bool) : (atBodies r).1 ≠ [] := by
+  intro h
+  have eq := order r
+  unfold names at eq
+  rw [h] at eq
+  cases eq
+
+def firstHeader (r : Bool) := (atBodies r).1.head (nonempty r)
+
+def First (r : Bool) : Prop :=
+  let (owner, iface, f) := firstHeader r
+  ∃ next, (inUnit 0 (defineCallable owner iface f)).run (atBodies r).2 = .ok ((),next)
+
+theorem first_required {r : Bool} {t : St} (b : Bodies (atBodies r).1 (atBodies r).2 t) :
+    First r := by
+  have first {xs : List Header} {s : St} (ready : Bodies xs s t) (ne : xs ≠ []) :
+      let (o,i,f) := xs.head ne
+      ∃ next, (inUnit 0 (defineCallable o i f)).run s = .ok ((),next) := by
+    cases ready with
+    | done => contradiction
+    | next hit _ => exact ⟨_,hit⟩
+  exact first b (nonempty r)
 
 def Advance (record : Bool) (s : St) : Prop :=
   (invoke (firstHeader record)).run (atBodies record).2 = .ok ((),s)
@@ -39,10 +70,11 @@ theorem plainTail {t} (rest : Bodies (atBodies false).1.tail (atBodies false).2 
     Bodies (atBodies false).1 (atBodies false).2 t :=
   plainAdvance.resume rest
 
+#print axioms order
 #print axioms firstPlain
 #print axioms plainTail
 run_cmd do
-  for decl in [``firstPlain, ``plainTail] do
+  for decl in [``order, ``first_required, ``firstPlain, ``plainTail] do
     let axs ← Lean.collectAxioms decl
     unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
       throwError "unapproved dependency in {decl}"

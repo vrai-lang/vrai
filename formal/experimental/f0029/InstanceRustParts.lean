@@ -18,27 +18,6 @@ attribute [local cbv_simproc cbv_eval] fastTy fastRes fastPat
 open Pipeline.Surface.Tr.Fragment (headerKey)
 open Instance.Run (methods)
 
-def byKey (hs : List Tr.Fragment.Header) (x : String) := hs.find? fun h => headerKey h == x
-
-theorem lookupKey {ns i hs s t} (a : Tables ns i hs s t) (x : String) :
-    t.fnDefs.get? x = (byKey hs x).map (fun h => (h.2,0)) ∧
-    t.callables.get? x = (byKey hs x).map (fun h => Methods.callable ns i h.2) := by
-  unfold byKey
-  cases found : hs.find? (fun h => headerKey h == x) with
-  | some h =>
-    have name := List.find?_some found
-    have eq : headerKey h = x := eq_of_beq name
-    obtain ⟨c,d⟩ := a.installed h (List.mem_of_find?_eq_some found)
-    rw [eq] at c d
-    exact ⟨d,c⟩
-  | none =>
-    have miss : x ∉ hs.map headerKey := by
-      intro mem
-      obtain ⟨h,hm,rfl⟩ := List.mem_map.mp mem
-      have nope := List.find?_eq_none.mp found h hm
-      simp at nope
-    exact ⟨(a.absent x miss).2,(a.absent x miss).1⟩
-
 -- Keep the physical maps opaque. These two rules cover every key,
 -- including misses and declarations of the wrong kind.
 def bodiesByKey := Instance.Run.declared.fnDefs

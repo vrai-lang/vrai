@@ -10,29 +10,6 @@ set_option maxHeartbeats 1700000
 set_option cbv.maxSteps 280000
 attribute [local cbv_opaque] String.hash Std.HashMap.toList
 
-def calls : List Header → St → Option St
-  | [], s => some s
-  | h :: hs, s => do
-    let (_,u) ← ((invoke h).run s).toOption
-    calls hs u
-
-theorem callsContinue {xs ys s u t} (hit : calls xs s = some u)
-    (rest : Bodies ys u t) : Bodies (xs ++ ys) s t := by
-  induction xs generalizing s with
-  | nil =>
-    rw [calls] at hit
-    cases hit
-    exact rest
-  | cons h hs ih =>
-    rcases h with ⟨o,i,f⟩
-    rw [calls] at hit
-    cases step : (invoke (o,i,f)).run s with
-    | error e => rw [step] at hit; cases hit
-    | ok p =>
-      rcases p with ⟨_,v⟩
-      rw [step] at hit
-      exact Bodies.next step (ih hit)
-
 def before := (atBodies false).2
 def tailOf (r : Bool) := (atBodies r).1.tail
 def actions (r : Bool) := (tailOf r).take 2
