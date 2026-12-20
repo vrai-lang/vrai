@@ -1,0 +1,19 @@
+name = "InteropLasso"
+version = "0.1.0"
+defaultTargets = ["InteropLasso"]
+
+[[require]]
+name = "Lasso"
+git = "https://github.com/verse-lab/Lasso.git"
+rev = "83ef1ac89101ad406e553528e93eaf9d64d830a1"
+
+[[require]]
+name = "InteropLentil"
+path = "../Lentil"
+
+[[require]]
+name = "Pipeline"
+path = "../../Pipeline"
+
+[[lean_lib]]
+name = "InteropLasso"
