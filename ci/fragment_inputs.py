@@ -4,7 +4,16 @@ The full recipe runs without the prose omitted from its key. All other Git
 entries, including the workflow's pinned image, both toolchains, CI scripts,
 Rust sources and the refusal inventory, are inputs. Only GitHub's own job
 records for Gate on main or its queue count. Never trust artifact names,
-branch writers, PR runs, or a previous skip.
+branch writers, PR runs, or a previous skip. Gate loads this policy from
+the immutable queue base and checks the selected run again in required.
+
+The only omitted inputs are regular 100644 design files (docs/FNNNN-*.md)
+and direct docs/research/*.md notes with the conservative names in PROSE.
+Require UTF-8, no NUL, no LFS pointer and no Git attributes at that revision.
+All other Markdown, including Rust imports and review records, stays in the
+key and checkout. Removing or renaming prose also forces a fresh build.
+Sparse checkout removes worktree files, but Git objects remain available.
+Before reading an excluded document (including via Git), narrow PROSE.
 """
 
 import hashlib
@@ -20,16 +29,31 @@ PROSE = re.compile(rb"docs/(?:F[0-9]{4}-|research/)[a-z0-9][a-z0-9-]*\.md")
 COMPLETE = "Check complete experimental fragment"
 
 
+def plain_prose(revision: str, path: bytes, blob: bytes) -> bool:
+    # Check the committed attributes, even when comparing a different checkout.
+    if subprocess.check_output(["git", "check-attr", f"--source={revision}", "-z", "--all", "--", path]):
+        return False
+    data = subprocess.check_output(["git", "cat-file", "blob", blob])
+    if b"\0" in data or data.startswith(b"version https://git-lfs.github.com/spec/"):
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def inputs(revision: str) -> tuple[str, set[bytes]]:
     entries = subprocess.check_output(
         ["git", "ls-tree", "-rz", "--full-tree", revision])
-    digest = hashlib.sha256(b"fragment v1\0")
+    digest = hashlib.sha256(b"fragment v2\0")
     prose = set()
     for entry in entries.split(b"\0"):
         if not entry:
             continue
         metadata, path = entry.split(b"\t", 1)
-        if metadata.startswith(b"100644 blob ") and PROSE.fullmatch(path):
+        if (metadata.startswith(b"100644 blob ") and PROSE.fullmatch(path)
+                and plain_prose(revision, path, metadata.split()[2])):
             prose.add(path)
         else:
             digest.update(entry + b"\0")
@@ -53,10 +77,15 @@ def api(path: str) -> dict:
         timeout=10))
 
 
-def passed(base: str) -> int | None:
+def passed(base: str, expected_run: int | None) -> int | None:
     repo = os.environ["GITHUB_REPOSITORY"]
-    runs = api(f"workflows/gate.yml/runs?head_sha={base}&status=success&per_page=10")
-    for run in runs["workflow_runs"]:
+    if expected_run is None:
+        runs = api(f"workflows/gate.yml/runs?head_sha={base}&status=success&per_page=10")["workflow_runs"]
+    else:
+        runs = [api(f"runs/{expected_run}")]
+    for run in runs:
+        if expected_run is not None and run["id"] != expected_run:
+            continue
         if not (run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
                 and run["path"] == ".github/workflows/gate.yml"
                 and run["head_sha"] == base and run["status"] == "completed"
@@ -70,14 +99,14 @@ def passed(base: str) -> int | None:
         for job in jobs["jobs"]:
             if (job["name"] == "fragment / build" and job["head_sha"] == base
                     and job["run_id"] == run_id and job["run_attempt"] == run["run_attempt"]
-                    and job["conclusion"] == "success"
+                    and job["status"] == "completed" and job["conclusion"] == "success"
                     and any(step["name"] == COMPLETE and step["conclusion"] == "success"
                             for step in job["steps"])):
                 return run_id
     return None
 
 
-def reuse(base: str, head: str) -> str:
+def reuse(base: str, head: str, expected_run: int | None = None) -> str:
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
         return ""
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head:
@@ -88,7 +117,7 @@ def reuse(base: str, head: str) -> str:
     # Treat deletions (including the source of a rename) conservatively.
     if before != after or not old <= new:
         return ""
-    run = passed(base)
+    run = passed(base, expected_run)
     if run is None:
         return ""
     print(f"Fragment inputs {after} passed at {base} in Gate run {run}, reusing for {head}")
@@ -98,6 +127,13 @@ def reuse(base: str, head: str) -> str:
 if __name__ == "__main__":
     if sys.argv[1:] == ["prepare"]:
         prepare()
+    elif len(sys.argv) == 3 and sys.argv[1] == "verify":
+        proof = sys.argv[2]
+        base, head = os.environ["BASE"], os.environ["GITHUB_SHA"]
+        run_id = proof.rsplit(":", 1)[-1]
+        if (not re.fullmatch("[1-9][0-9]*", run_id)
+                or reuse(base, head, int(run_id)) != proof):
+            sys.exit("No matching verified fragment build for this queue group")
     elif sys.argv[1:] == ["lookup"]:
         try:
             proof = reuse(os.environ["BASE"], os.environ["GITHUB_SHA"])
@@ -107,4 +143,4 @@ if __name__ == "__main__":
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             print(f"reuse={proof}", file=output)
     else:
-        sys.exit("expected prepare or lookup")
+        sys.exit("expected prepare, lookup or verify PROOF")

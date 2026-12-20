@@ -121,7 +121,7 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -159,7 +159,15 @@ jobs:
           BASE: ${{ github.event.merge_group.base_sha }}
           GH_TOKEN: ${{ github.token }}
           GIT_NO_REPLACE_OBJECTS: "1"
-        run: python3 -I ci/fragment_inputs.py lookup
+        run: |
+          set -euo pipefail
+          # On rollout the base has no classifier. Never execute the candidate
+          # to decide whether a policy or workflow edit is eligible for reuse.
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none \
+              "$BASE" "$GITHUB_SHA" -- ci/fragment_inputs.py .github; then
+            git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"
+            python3 -I "$RUNNER_TEMP/fragment_inputs.py" lookup
+          fi
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
@@ -167,10 +175,10 @@ jobs:
         run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
       - name: Check suite input filters
         run: python3 ci/filters_check.py
-      - uses: extractions/setup-just@v3
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
       - name: Run CI regression tests
         run: python3 -m unittest discover -s ci -p 'test_*.py'
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           # Compare the entire queue group, including earlier PRs in it.
@@ -375,7 +383,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - *mask-cache
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/spock-bins
 
   diffo:
@@ -522,17 +530,30 @@ jobs:
 
   required:
     if: always()
+    permissions:
+      contents: read
+      actions: read
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
+      # A skip needs independent evidence on a fresh runner. The checkout
+      # provides both trees, and only the base classifier runs here.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        if: github.event_name == 'merge_group' && needs.fragment.result == 'skipped'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify exact fragment build or queue input equality and all suite results
         env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_NO_REPLACE_OBJECTS: "1"
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           EXPECTED: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
+          set -eo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" --arg base "$BASE" '
             ($head | test("^[0-9a-f]{40}$")) and
@@ -550,6 +571,13 @@ jobs:
               (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
+          fragment_result=$(jq -er '.fragment.result' <<< "$NEEDS")
+          if [[ "$fragment_result" == skipped ]]; then
+            test "$GITHUB_SHA" = "$EXPECTED"
+            proof=$(jq -er '.changes.outputs["fragment-reuse"]' <<< "$NEEDS")
+            git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"
+            python3 -I "$RUNNER_TEMP/fragment_inputs.py" verify "$proof"
+          fi
 
   # Records each suite that ran and passed, so a later run on the same inputs skips it
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
@@ -561,55 +589,55 @@ jobs:
       - *mask-cache
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-diffo-${{ needs.changes.outputs.diffo-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.discipline.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-discipline-${{ needs.changes.outputs.discipline-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.parser-roundtrip.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-parser-roundtrip-${{ needs.changes.outputs.parser-roundtrip-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.spock.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spock-${{ needs.changes.outputs.spock-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.spockir.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spockir-${{ needs.changes.outputs.spockir-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.surface.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-surface-${{ needs.changes.outputs.surface-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.tlc-certificates.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-tlc-certificates-${{ needs.changes.outputs.tlc-certificates-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.tree-sitter.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-tree-sitter-${{ needs.changes.outputs.tree-sitter-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.verdicts.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
           path: memo.txt

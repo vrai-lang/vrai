@@ -1,5 +1,6 @@
 """Exercise queue reuse with committed trees and a simulated GitHub API boundary."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,13 @@ from test_workflow_env import workflows
 
 
 class FragmentInputs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        jobs = workflows()[".github/workflows/gate.yml"]["jobs"]
+        cls.lookup = next(s["run"] for s in jobs["changes"]["steps"] if s.get("id") == "fragment")
+        cls.required = jobs["required"]["steps"][-1]["run"]
+        cls.classifier = Path("ci/fragment_inputs.py").read_text()
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -24,12 +32,13 @@ class FragmentInputs(unittest.TestCase):
         self.write(self.doc, "design")
         self.write(self.code, 'const SKILL: &str = include_str!("../SKILL.md");')
         self.write(self.skill, "embedded")
+        self.write(Path("ci/fragment_inputs.py"), self.classifier)
         self.base = self.commit()
         repo = {"full_name": "org/project"}
         self.run = dict(id=42, head_sha=self.base, head_repository=repo, repository=repo,
                         path=".github/workflows/gate.yml", event="push", head_branch="main",
                         run_attempt=1, status="completed", conclusion="success")
-        self.job = dict(name="fragment / build", head_sha=self.base, run_id=42, run_attempt=1,
+        self.job = dict(name="fragment / build", head_sha=self.base, run_id=42, run_attempt=1, status="completed",
                         conclusion="success", steps=[dict(name="Check complete experimental fragment",
                                                           conclusion="success")])
         env = patch.dict(os.environ, GITHUB_REPOSITORY="org/project")
@@ -77,6 +86,79 @@ class FragmentInputs(unittest.TestCase):
         ]:
             with self.subTest(changes=changes), patch.dict(obj, changes):
                 self.assertEqual(fragment_inputs.reuse(self.base, head), "")
+
+    def test_only_plain_utf8_is_omitted(self):
+        for blob in (b"here\0there", b"invalid \xff", b"version https://git-lfs.github.com/spec/v1\n"):
+            with self.subTest(blob=blob):
+                self.doc.write_bytes(blob)
+                self.assertEqual(fragment_inputs.reuse(self.base, self.commit()), "")
+
+    def test_committed_attributes_keep_markdown_in_the_build(self):
+        for attrs in ("binary", "-text", "-diff", "filter=lfs", "diff=lfs"):
+            with self.subTest(attrs=attrs):
+                self.write(Path("docs/.gitattributes"), f"*.md {attrs}\n")
+                tree = self.commit()
+                Path("docs/.gitattributes").unlink()
+                self.assertNotIn(bytes(self.doc), fragment_inputs.inputs(tree)[1])
+
+    def workflow(self, script, head, run_id):
+        proof = f"{self.base}:{head}:{run_id}"
+        needs = {"changes": {"result": "success", "outputs": {
+                     "spec-freeze": "false", "fragment-reuse": proof}},
+                 "fragment": {"result": "skipped"}}
+        env = dict(os.environ, BASE=self.base, GITHUB_SHA=head, EXPECTED=head, EVENT="merge_group",
+                   NEEDS=json.dumps(needs), GITHUB_OUTPUT=str(Path("output").resolve()),
+                   RUNNER_TEMP=str(Path.cwd()), GIT_NO_REPLACE_OBJECTS="1",
+                   PATH=f"{Path.cwd()}{os.pathsep}{os.environ['PATH']}")
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                              env=env, capture_output=True, text=True)
+
+    def test_changed_classifier_cannot_grant_itself_reuse(self):
+        self.write(Path("ci/fragment_inputs.py"), 'from pathlib import Path\nPath("executed").touch()\n')
+        head = self.commit()
+        result = self.workflow(self.lookup, head, 1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.workflow(self.required, head, 1).returncode, 0)
+        self.assertFalse(Path("executed").exists(), "executed the proposed classifier")
+        if Path("output").exists():
+            self.assertIn(Path("output").read_text().strip(), ("", "reuse="))
+
+    def test_required_verifies_exact_run_and_inputs(self):
+        self.doc.write_text("prose")
+        head = self.commit()
+        # Only the GitHub API is simulated. Both shell steps read real Git objects.
+        gh = Path("gh")
+        gh.write_text(r"""#!/bin/sh
+case "$2" in
+  */actions/workflows/gate.yml/runs\?*) cat runs.json ;;
+  */actions/runs/42) cat run.json ;;
+  */actions/runs/42/jobs\?*) cat jobs.json ;;
+  *) exit 1 ;;
+esac
+""")
+        gh.chmod(0o755)
+        Path("runs.json").write_text(json.dumps({"workflow_runs": [self.run]}))
+        Path("run.json").write_text(json.dumps(self.run))
+        Path("jobs.json").write_text(json.dumps({"jobs": [self.job]}))
+        self.assertNotEqual(self.workflow(self.required, head, 1).returncode, 0,
+                            "a matching pair and an invented run ID passed required")
+        lookup = self.workflow(self.lookup, head, 42)
+        self.assertEqual(lookup.returncode, 0, lookup.stderr)
+        self.assertEqual(Path("output").read_text().strip(), f"reuse={self.base}:{head}:42")
+        accepted = self.workflow(self.required, head, 42)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for changed in ({"id": 1}, {"head_sha": head}, {"conclusion": "failure"}):
+            with self.subTest(changed=changed):
+                Path("run.json").write_text(json.dumps({**self.run, **changed}))
+                self.assertNotEqual(self.workflow(self.required, head, 42).returncode, 0)
+        Path("run.json").write_text(json.dumps(self.run))
+        Path("jobs.json").write_text(json.dumps({"jobs": [dict(self.job, conclusion="failure")]}))
+        self.assertNotEqual(self.workflow(self.required, head, 42).returncode, 0)
+        Path("jobs.json").write_text(json.dumps({"jobs": [self.job]}))
+        self.code.write_text("changed")
+        self.git("add", str(self.code))
+        self.git("commit", "-qm", "semantic edit")
+        self.assertNotEqual(self.workflow(self.required, self.git("rev-parse", "HEAD"), 42).returncode, 0)
 
     def test_mixed_group_and_changed_inputs_rebuild(self):
         for name in ["spock/SKILL.md", "spock/src/lib.rs", "formal/Pipeline/lakefile.toml",

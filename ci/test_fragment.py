@@ -89,9 +89,9 @@ class FragmentGate(unittest.TestCase):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result))
 
-    def test_only_queue_proof_for_this_pair_can_replace_a_skipped_build(self):
+    def test_unverified_queue_proof_cannot_replace_a_skipped_build(self):
         proof = f"{OTHER}:{HEAD}:123"
-        self.assertTrue(self.required("skipped", reuse=proof))
+        self.assertFalse(self.required("skipped", reuse=proof))
         for event in ("pull_request", "push", "workflow_dispatch"):
             self.assertFalse(self.required("skipped", event=event, reuse=proof))
         for result in (None, "failure", "cancelled"):
