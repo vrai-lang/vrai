@@ -33,12 +33,23 @@ Verdicts are claimed only for graphs and models the plain, non-recording checker
 
 Two statements cover a finite safety outcome (#581). Both are checked against this semantics alone.
 
-- **Closure.** `checkSafe g m S` accepts a state list `S` when it holds every start, every successor of a member is a member, and every member diagnoses clean. `closure_safe` turns that into `Safe g m`. `closure_checks` spells out what clean means at every reachable state: the step has no fault, every predicate slot holds, and the state is not an enabled deadlock.
+- **Closure.** `checkSafe g m S` accepts a state list `S` when it holds every start, every successor of a member is a member, and every member diagnoses clean. `closure_safe` turns that into `Safe g m`. `closure_mandatory` lists the mandatory checks as `Checks` at every reachable state:
+  - `stepClean`: the step does not fault, and the state is not an enabled deadlock;
+  - `typeChecks`: the generated range checks hold, or the state type states no bound;
+  - `invariants`: every invariant request occurrence evaluates to `true`.
 - **Replay.** `checkReplay g m tr f` takes the trace start first, as the engine reports it. It accepts when the first state is a start, each state is clean and steps legally to the next, and the last state's first failure is `f`. `checkReplay_sound` gives `Replay g m tr f`. `replay_violation` gives the #531 `Violation` of the reversed trace, and `replay_explained` gives the `Diagnosis` case of the failure. A step fault, the lowest faulting slot, the lowest false slot and an enabled deadlock are separate constructors, in that priority. `namesSlot` names the failing slot by its shared identity, which separates the generated range check (`.generated`) from an invariant request (`.request i`).
+
+The trace order is chronological. `checkReplay` and `Replay` take states start first, as the engine reports them, and nothing else reverses them. `replay_violation` reverses once, into the final-first `Violation`.
+
+Occurrences keep two spans apart: a request's written span, which `Scope.OccId` carries, and its declaration's span. `dup_requests.spock` requests the same invariant twice. `twice_occurrences` shows one declaration span and two written spans, each different from the declaration's. The first false slot wins, so the replay names request 0 (`twice_first`), and naming request 1 is rejected (`twice_not_second`).
+
+`range_trace.spock` is a generated-check failure. Its counter steps from 2 to 4, past the declared `0..=3`, which the engine reports as `State.x: 0..=3`. The replay names slot 0 as `.generated`, while the invariant in slot 1 still holds.
 
 A replay settles one slot at one state. Every other request is neither proved nor refuted by it, and stays open.
 
 `SemOutcome` states both for a receipt whose binding is the one the classifier admitted (`Scope.Bound` from `ScopeReceipt`). `source_closure` concludes a `FiniteClaim`. `source_replay` concludes a `FiniteViolation`, which carries the same domain premises and the source failure the binding reads. `receipt_sound` does the same for a receipt that `Scope.Receipt.accepts` with `evidence` as the semantics' check. `toPhysical` and `ofPhysical` show that the receipt's `Physical` failure mirrors `Failure` exactly.
+
+`just experimental-semantics-audit RUNNER OUT` runs after the domain recipe. It prints the exact statement and axioms of every theorem in `SemVerdict`, `SemVerdictControls` and `SemOutcome`, and the definitions they are written in. The theorem list comes from `audit.py`, which reads it from the modules. The recipe fails if any theorem is missing from the output or uses an axiom outside the standard three.
 
 The first instances are the lost update, matching the bridge tests of #585.
 
@@ -52,6 +63,8 @@ The controls reject the following, each changing one thing:
 - a substituted failure kind or slot;
 - a wrong slot identity;
 - the other model;
+- a later occurrence of a duplicated request;
+- an invariant slot named where the generated check fails;
 - a changed write guard (`fixtures/lost_update_guard.spock`). It reaches the same 12 states the engine reports for the original run, so a state count does not tell the two apart.
 
 Remaining trusted steps:

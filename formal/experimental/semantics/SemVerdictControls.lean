@@ -108,6 +108,60 @@ for the original run when it stops at the failure, so a state count cannot tell 
 theorem changed_guard_states : (reach lostUpdateGuard "two_procs" 64).length = 12 := by
   decide +kernel
 
+/-! ## Duplicate requests
+
+`dup_requests.spock` requests the same invariant twice. The two occurrences share one
+declaration and differ in index and written span. The first false slot wins, so a replay
+names request 0, and naming request 1 is rejected. -/
+
+def counter (x : Int) : Val := .record "State" ["x"] (.ofList [.int x])
+
+/-- Each request occurrence: its index, its written span, and its declaration's span. -/
+def requestIds (g : Graph) (m : String) : List (Nat × (Nat × Nat) × (Nat × Nat)) :=
+  match load g m with
+  | .ready ctx _ => ctx.frame.requests.map fun (o, f) =>
+      (o.index, (o.span.lo, o.span.hi), (f.span.lo, f.span.hi))
+  | _ => []
+
+/-- Two occurrences, indices 0 and 1, with one declaration span, two written spans, and
+neither written span equal to the declaration's. -/
+def twoOccurrences : List (Nat × (Nat × Nat) × (Nat × Nat)) → Bool
+  | [(0, w0, d0), (1, w1, d1)] => d0 == d1 && w0 != w1 && w0 != d0 && w1 != d1
+  | _ => false
+
+theorem twice_occurrences : twoOccurrences (requestIds dupRequests "twice") = true := by
+  decide +kernel
+
+def twice : List Val := [counter 0, counter 1, counter 2]
+
+theorem twice_replay : checkReplay dupRequests "twice" twice (.predicateFalse 0) = true := by
+  decide +kernel
+
+theorem twice_first : namesSlot dupRequests "twice" (.predicateFalse 0) (.request 0) = true ∧
+    namesSlot dupRequests "twice" (.predicateFalse 0) (.request 1) = false := by decide +kernel
+
+theorem twice_not_second :
+    checkReplay dupRequests "twice" twice (.predicateFalse 1) = false := by decide +kernel
+
+/-! ## A generated check fails
+
+`range_trace.spock` steps its counter from 2 to 4 past the declared `0..=3`. The engine
+reports `State.x: 0..=3`. That is the generated slot 0, ahead of the invariant in slot 1,
+which still holds. -/
+
+def pastBound : List Val := [counter 0, counter 2, counter 4]
+
+theorem past_bound_replay :
+    checkReplay rangeTrace "past_bound" pastBound (.predicateFalse 0) = true := by decide +kernel
+
+theorem past_bound_generated :
+    namesSlot rangeTrace "past_bound" (.predicateFalse 0) .generated = true ∧
+    namesSlot rangeTrace "past_bound" (.predicateFalse 0) (.request 0) = false := by
+  decide +kernel
+
+theorem past_bound_not_invariant :
+    checkReplay rangeTrace "past_bound" pastBound (.predicateFalse 1) = false := by decide +kernel
+
 end SourceSem.VerdictControls
 
 #print axioms SourceSem.diagnose_explains
@@ -131,3 +185,10 @@ end SourceSem.VerdictControls
 #print axioms SourceSem.VerdictControls.substituted_model
 #print axioms SourceSem.VerdictControls.changed_guard
 #print axioms SourceSem.VerdictControls.changed_guard_states
+#print axioms SourceSem.VerdictControls.twice_occurrences
+#print axioms SourceSem.VerdictControls.twice_replay
+#print axioms SourceSem.VerdictControls.twice_first
+#print axioms SourceSem.VerdictControls.twice_not_second
+#print axioms SourceSem.VerdictControls.past_bound_replay
+#print axioms SourceSem.VerdictControls.past_bound_generated
+#print axioms SourceSem.VerdictControls.past_bound_not_invariant

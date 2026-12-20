@@ -180,6 +180,45 @@ theorem closure_checks {ctx : Ctx} {starts S : List Val} (c : Closure ctx starts
   cases this with
   | clean ws hs hp hd => exact ⟨ws, hs, hp, hd⟩
 
+/-- The mandatory checks at one state, one by one: the step does not fault, the generated
+range checks (`type_checks`, slot 0 when the state type states a bound) hold or are absent,
+every invariant request occurrence evaluates to `true`, and the state is not an enabled
+deadlock. -/
+structure Checks (ctx : Ctx) (v : Val) : Prop where
+  stepClean : ∃ ws, step ctx v = .done ws false ∧ ¬ (ctx.frame.deadlock.enabled = true ∧ ws = [])
+  typeChecks : generated ctx.frame v = .ok none ∨ generated ctx.frame v = .ok (some (.verdict .holds))
+  invariants : ∀ r ∈ ctx.frame.requests,
+    evalBlock budget ctx ⟨[], some v, []⟩ r.2.body = .ok (.bool true)
+
+theorem predOf_holds {r : Res Val} (h : predOf r = .verdict .holds) : r = .ok (.bool true) := by
+  unfold predOf at h
+  split at h <;> first | rfl | cases h
+
+theorem clean_checks {ctx : Ctx} {v : Val} (h : diagnose ctx v = .ok none) : Checks ctx v := by
+  cases diagnose_explains h with
+  | clean ws hs hp hd =>
+    refine ⟨⟨ws, hs, hd⟩, ?_, fun r m => ?_⟩
+    · have hg : ∀ p ∈ (match generated ctx.frame v with
+          | .ok p => p.toList
+          | .fault => [Pred.verdict .faults]
+          | .gap g => [Pred.gap g]), p = .verdict .holds :=
+        fun p m => hp p (List.mem_append_left _ m)
+      cases e : generated ctx.frame v with
+      | ok p =>
+        cases p with
+        | none => exact .inl rfl
+        | some q =>
+          rw [e] at hg
+          exact .inr (by rw [hg q (by simp)])
+      | fault => rw [e] at hg; exact absurd (hg (.verdict .faults) (by simp)) (by simp)
+      | gap g => rw [e] at hg; exact absurd (hg (.gap g) (by simp)) (by simp)
+    · exact predOf_holds (hp _ (List.mem_append_right _ (List.mem_map_of_mem m)))
+
+/-- Closure proves the mandatory checks at every reachable state. -/
+theorem closure_mandatory {ctx : Ctx} {starts S : List Val} (c : Closure ctx starts S)
+    {v : Val} (r : Reachable ctx starts v) : Checks ctx v :=
+  clean_checks (c.clean v (reachable_mem c.starts c.closed r))
+
 /-- The source closure theorem: a checked certificate proves the model safe. -/
 theorem closure_safe {g : Graph} {m : String} {S : List Val}
     (h : checkSafe g m S = true) : Safe g m := checkSafe_sound h

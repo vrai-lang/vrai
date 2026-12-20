@@ -1,0 +1,28 @@
+// Two textually identical invariant requests: one declaration, two occurrences. A replay
+// names the first occurrence, request 0, and never the second.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + 1 }
+    }
+
+    fn small(self) -> Bool {
+        self.x < 2
+    }
+}
+
+model twice {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small, State::small];
+    deadlock = false;
+}
