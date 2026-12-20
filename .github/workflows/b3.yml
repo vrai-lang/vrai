@@ -5,6 +5,12 @@ on:
       - ".github/workflows/b3.yml"
       - "formal/experimental/f0029/**"
       - "ci/experimental/f0029/**"
+      - "formal/experimental/certified/CertifiedRun/**"
+      - "spock/crates/spock/src/certified_strict.rs"
+      - "spock/crates/spock/src/certified_strict/order.rs"
+      - "spock/crates/spock/src/certified_run.py"
+      - "spock/crates/spock/src/suite/run.rs"
+      - "spock/crates/spock/tests/fixtures/continuation*.spock"
       - "spock/crates/spock/src/certified_strict/search*"
       - "spock/crates/spock/src/certified_strict/search/**"
       - "spock/crates/spock/tests/fixtures/singleton_search.spock"
@@ -46,9 +52,9 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Rebuild checker, certify seven searches and challenge the receipts
+      - name: Rebuild checker, check eligible receipts and regress withheld proofs
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
-      - name: Recheck the 34-state tcommit closure in a fresh invocation
+      - name: Recheck the 34-state tcommit refusal in a fresh invocation
         run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"
       - name: Check the experimental B0 source contract and native fixture
         run: just -f formal/experimental/f0029/b3.just b0-contract "$RUNNER_TEMP/b3/install" "$RUNNER_TEMP/b0"

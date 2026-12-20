@@ -132,7 +132,7 @@ def crossed_b0(captures: Path, work: Path, shared: Path, lean: str, audit: dict)
 
 def receipts(checker: Path, captures: Path, work: Path) -> None:
     audit = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/gate.py"))
-    verify = runpy.run_path(str(checker / "rust_search_check.py"))["verify"]
+    consumer = runpy.run_path(str(checker / "rust_search_check.py"))
     lean, = (checker / "tools").read_text().splitlines()
     shared = work / "reading"
     shutil.copytree(checker / "modules", shared)
@@ -166,7 +166,18 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         folder = work / model
         folder.mkdir()
         data = (captures / model / "rust-run.json").read_bytes()
-        result = verify(folder, data)
+        if model in ("b0_safe", "b0_bad"):
+            result = consumer["verify"](folder, data)
+        else:
+            # Regress the historical theorem on withheld inputs without a claim.
+            try:
+                consumer["verify"](folder, data)
+            except ValueError as exc:
+                require(str(exc) == "unsupported: nested action continuation (#608)", str(exc))
+            else:
+                raise ValueError(f"{model}: verifier admitted a bound action")
+            result = consumer["prove"](folder, data, (folder / "proposal.json").read_bytes())
+        require(not (folder / "claim.json").exists(), "proof regression issued a claim")
         reply = dict(model=model, run=json.loads(data)["requested"]["run"], result=expected)
         require(json.dumps(result, sort_keys=True) == json.dumps(reply, sort_keys=True),
                 "rendered result differs from expected capture")

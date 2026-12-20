@@ -69,17 +69,29 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
         let staged = capture.stage()?;
         let input = staged.check(&capture)?;
+        let eligible = capture.check_order(&input)?;
         let reply = capture
             .frozen
             .checker
             .as_ref()
+            .filter(|_| eligible)
             .map(|checker| checker.verify(&capture, &staged, input.clone()));
         capture.frozen.recheck()?;
         anyhow::ensure!(staged.check(&capture)? == input, "staged digest changed");
-        match reply.transpose()? {
-            Some((claim, process)) => capture.accepted(claim, process),
-            None => Ok(report(Ok(&capture.frozen.run), engine.clone())),
+        let (exit, mut out) = match reply.transpose()? {
+            Some((claim, process)) => capture.accepted(claim, process)?,
+            None => report(Ok(&capture.frozen.run), engine.clone()),
+        };
+        out["order"] = json!({
+            "status": if eligible { "eligible" } else { "unsupported" },
+            "ir_sha256": capture.observed.executed_ir,
+            "packet_sha256": input,
+        });
+        if !eligible {
+            out["order"]["reason"] = json!("nested_action_continuation");
+            out["error"] = json!(crate::certified_strict::order::UNSUPPORTED);
         }
+        Ok((exit, out))
     });
     let (exit, mut out) = result.unwrap_or_else(|err| report(Err(&err), engine));
     out["invocation"] = json!(invocation);

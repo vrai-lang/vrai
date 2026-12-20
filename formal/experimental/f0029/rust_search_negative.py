@@ -112,7 +112,7 @@ def source_cases(work: Path) -> None:
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
                  "front/b0/plan.json", "front/b0/RustB0Established.lean", "front/b0/RustSearchVerify.lean",
-                 "src/B0Complete.lean", "src/B0Guarantee.lean",
+                 "src/CertifiedRun/Driver.lean", "src/B0Complete.lean", "src/B0Guarantee.lean",
                  "front/family/plan.json", "front/family/ParametricInput.lean",
                  "front/family/FamilyTail.lean",
                  "front/family/RustFamilyEstablished.lean", "front/family/RustSearchVerify.lean",

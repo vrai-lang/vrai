@@ -8,6 +8,11 @@ answer of a single explicit Rust search on each of the two unchanged
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
 
+The [#608 eligibility check](f0029-continuation-order.md) suspends new
+receipts for Lost Update, transaction commit and both singleton cases
+because the executed IR contains action binds. Both swaps remain eligible.
+The rows and the existing Lean endpoints remain regression targets.
+
 ## Install and check
 
 Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
@@ -28,10 +33,10 @@ and an empty build directory. It restores no Lean or Rust build products.
   are from separate fresh searches. Keep both directories private.
 * The hosted job follows `b3-integration out` with `b3-tcommit-repeat out`.
   For separate timings, run `b3-install out` on an empty destination,
-  then `b3-check out` and `b3-tcommit-repeat out`. The first installed
-  certification in the check is transaction commit. The repeat uses the
+  then `b3-check out` and `b3-tcommit-repeat out`. The first strict
+  search in the check is transaction commit. The repeat uses the
   same installation, requires a fresh invocation and packet digest and
-  records a second report. Both runs recheck all input-dependent proofs.
+  records a second report. Both runs must withhold certification.
   Child RSS is a process high-water mark, cumulative within each harness
   process. The first call and repeat start in separate harnesses.
 * `b3-negative` checks source substitutions, compiled import records,
@@ -46,13 +51,13 @@ The strict invocation uses `check`, both `--experimental-certified-run` and
 The ordinary search path stays available. There is no public packet-import
 option, proof-only retry or search replay on verification failure.
 
-| Selection | Engine exit | Strict exit | Required receipt |
+| Selection | Engine exit | Strict exit | Required observation |
 | --- | ---: | ---: | --- |
-| `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
-| `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
-| `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
-| `singleton_safe` | 0 | 0 | `certified` with one state and a self-loop |
-| `singleton_bad` | 12 | 1 | `certified_violation` with only the initial state and `State::terminated` at occurrence 0, slot 0 |
+| `one_proc` | 0 | 15 | Unsupported continuation, a closed three-state cover |
+| `two_procs` | 12 | 15 | Unsupported continuation, five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
+| `three_rms` | 0 | 15 | Unsupported continuation, a closed 34-state cover and `State::consistent` at occurrence 0 |
+| `singleton_safe` | 0 | 15 | Unsupported continuation, one state and a self-loop |
+| `singleton_bad` | 12 | 15 | Unsupported continuation, only the initial state and `State::terminated` at occurrence 0, slot 0 |
 | [`b0_safe`](../../spock/crates/spock/tests/fixtures/b0_safe.spock) | 0 | 0 | `certified` with two states and two requests for `Lamps::exclusive` |
 | [`b0_bad`](../../spock/crates/spock/tests/fixtures/b0_bad.spock) | 12 | 1 | `certified_violation` after one exchange, `Lamps::daylight` at occurrence 2, slot 2 |
 
@@ -107,7 +112,7 @@ source scope, checker digest, invocation nonce and receipt together.
    the SHA-256 digest of the bytes. The kernel does not establish that
    those bytes produced `capture.1`. The general `verify_sound` theorem
    starts from a `Lean.Json` value and is not applied to this input.
-4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
+4. For eligible programs issuance requires `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
    that deadlock checking is disabled in the scope binding, executed IR,
    translated model and checked machine, and that `Tr.deadlockOf` on the
@@ -132,7 +137,9 @@ source scope, checker digest, invocation nonce and receipt together.
 
 `ReceiptFor` is a downstream theorem. It has no role in runtime issuance.
 For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
-executes the installed proof path in a new directory, then imports that
+checks eligibility. For withheld inputs it checks verifier rejection and
+runs the historical proof separately. For the swaps it uses the existing
+verifier. Neither test writes a claim. Each test imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
 The [transaction controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
 and [singleton controls](../../formal/experimental/f0029/RustSingletonReceiptControls.lean)

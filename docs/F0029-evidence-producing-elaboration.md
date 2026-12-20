@@ -2,6 +2,11 @@
 
 ## Decision
 
+The [#608 continuation-order restriction](research/f0029-continuation-order.md)
+applies before issuing either kind of Rust search receipt. A checked cover
+or replay cannot authorize an executed action bind while Rust and the IR
+evaluator may observe its continuation in different orders.
+
 For [#543](https://github.com/vrai-lang/vrai/issues/543), Lean checks a raw
 Surface graph and returns evidence indexed by the expressions and environments
 it checked. Lowering consumes those decisions directly. In particular, it

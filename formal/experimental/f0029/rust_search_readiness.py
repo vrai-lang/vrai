@@ -120,6 +120,7 @@ def captures(directory: Path, scratch: Path) -> None:
 
 
 def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+    order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
     models = ("three_rms",) if repeat else tuple(MODELS)
     runs = set()
     receipts = set()
@@ -129,14 +130,49 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         start = monotonic()
         result = invoke(directory, model)
         elapsed = monotonic() - start
-        strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
-        require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
-                f"{model}: expected {verdict}, got {result.get('error') or result}")
         engine = result["engine"]
         require(engine and engine["exit"] == code and engine["report"]["model"] == model
                 and result["files"] == [source.name], f"lost engine tier: {result}")
         runs.add(result["invocation"])
         report = engine["report"]
+        ordinary, program = order["execute"](directory / "spock", source, model, code)
+        require(order["stable"](report) == ordinary, f"{model}: engine observation changed")
+        observed = result["order"]
+        digest = sha256(json.dumps(program, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        packet = observed["packet_sha256"]
+        require(observed["ir_sha256"] == digest and len(bytes.fromhex(packet)) == 32,
+                f"{model}: wrong IR or packet digest")
+        receipts.add(packet)
+        if reports is not None:
+            if repeat:
+                prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
+                require(prior["invocation"] != result["invocation"] and
+                        prior["order"]["packet_sha256"] != packet and
+                        prior["order"]["ir_sha256"] == digest,
+                        "expected a fresh search of the same transaction IR")
+            path = reports / (model + (".repeat.json" if repeat else ".json"))
+            with path.open("x") as output:
+                json.dump(result, output)
+        if model not in ("b0_safe", "b0_bad"):
+            require(result["exit"] == 15 and result["verdict"] == "incomplete"
+                    and result["evidence"] is None and "claim" not in result
+                    and observed["status"] == "unsupported" and "unsupported" in result["error"]
+                    and observed["reason"] == "nested_action_continuation",
+                    f"{model}: expected continuation refusal, got {result}")
+            if code == 0:
+                require(report["distinct"] == entries and report["outcome"]["kind"] == "ok",
+                        f"{model}: wrong withheld cover")
+            else:
+                require(len(report["trace"]) == entries and report["outcome"]["name"] == invariant,
+                        f"{model}: wrong withheld replay")
+            print(f"{model}: engine {code}, unsupported, strict 15, run {result['invocation']}, "
+                  f"packet {packet}", flush=True)
+            continue
+        require(observed["status"] == "eligible" and result["claim"]["input"] == packet,
+                f"{model}: claim does not identify eligible packet")
+        strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
+        require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
+                f"{model}: expected {verdict}, got {result.get('error') or result}")
         claim = result["claim"]
         evidence = result["evidence"]
         identity = evidence["identity"]
@@ -165,7 +201,6 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         for i, key in enumerate(keys):
             require(key["model"] == identity["model"] and key["occurrence"] == i and
                     key["origin"]["setting"]["position"] == i, "wrong source occurrence")
-        receipts.add(claim["input"])
         if code == 0:
             require(report["distinct"] == entries and report["outcome"]["kind"] == "ok",
                     "wrong closure")
@@ -181,16 +216,6 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                     evidence["outcome"] == "failure" and
                     claim["result"] == dict(kind="invariant", name=key["name"], occurrence=occurrence,
                                            slot=occurrence, traceStates=entries), "uncertified named replay")
-        if reports is not None:
-            if repeat:
-                prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
-                require(prior["claim"]["run"] != claim["run"] and
-                        prior["claim"]["input"] != claim["input"] and
-                        prior["evidence"]["identity"]["tools"]["checker"] == seal,
-                        "expected a fresh search on the same installation")
-            path = reports / (model + (".repeat.json" if repeat else ".json"))
-            with path.open("x") as output:
-                json.dump(result, output)
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         print(f"{model}: engine {code}, {verdict}, strict {strict}, "
               f"installed wall {elapsed:.3f}s, child peak so far "
@@ -203,6 +228,9 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
         readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    elif sys.argv[2:] == ["--damage"]:
+        damaged(Path(sys.argv[1]))
+        substitutions(Path(sys.argv[1]))
     elif len(sys.argv) == 3:
         captures(Path(sys.argv[1]), Path(sys.argv[2]))
     elif len(sys.argv) == 2:

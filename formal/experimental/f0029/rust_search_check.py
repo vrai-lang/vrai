@@ -209,7 +209,7 @@ def production(work: Path, data: bytes, proposed: bytes) -> Route:
     return route
 
 
-def verify(work: Path, data: bytes) -> dict:
+def readiness(work: Path, data: bytes) -> bytes:
     packet = work / "rust-run.json"
     packet.write_bytes(data)
     first = "RustSearchReadiness"
@@ -217,13 +217,24 @@ def verify(work: Path, data: bytes) -> dict:
     check(work, first)
     imports(work, "loaded.json")
     require(packet.read_bytes() == data, "input changed during readiness")
-    proposed = (work / "proposal.json").read_bytes()
+    return (work / "proposal.json").read_bytes()
+
+
+def prove(work: Path, data: bytes, proposed: bytes) -> dict:
+    # Proof regression also runs on withheld captures. Only main issues a claim.
     print("executable premises passed, kernel check pending", file=sys.stderr)
     proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
     print("row theorem checked, production proof pending", file=sys.stderr)
     route = production(work, data, proposed)
     print("translation and alignment proved, final packet check pending", file=sys.stderr)
     return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed, route))
+
+
+def verify(work: Path, data: bytes) -> dict:
+    proposed = readiness(work, data)
+    require((work / "order").read_bytes() == b"eligible",
+            "unsupported: nested action continuation (#608)")
+    return prove(work, data, proposed)
 
 
 def main() -> None:
