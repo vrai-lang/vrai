@@ -54,6 +54,19 @@ modules and family gate, and passes **family/modules** to
 `experimental-driver-install`. The smaller driver module set still
 installs the original experimental capability.
 
+For one experimental run, give `certify` the installation directory
+(`driver` under the output directory). The defaults select
+`fixtures/publish.spock`, `workers` and `Worker`. The recipe runs the
+installed CLI directly. Save its JSON stdout unchanged. The receipt
+digest is `evidence.receipt` and the extra claim is `artifact.production`.
+No proof file or gate directory is needed at use time.
+
+Give `experimental-production-recheck` the same installation, the saved
+JSON file and a fresh output directory. It re-exports the fixture,
+reconstructs the CLI packet and runs verification without proposal.
+It refuses a report with only experimental evidence. Render these
+recipes too when the lane guard must run outside just.
+
 The installed check uses `--experimental-certify --family Worker` and
 selects `workers` on the unchanged fixture. Verification rebuilds 35
 additional production modules after the five family phases. Their

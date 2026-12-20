@@ -6,11 +6,12 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from blind_evidence import export, request, wire
+from blind_evidence import export, request, verify_proof, wire
 from blind_review import recheck, verify
 from cohort_induction import installed_tools
 from driver import LEAN, VERSION, digest, encode, require
 from driver_cases import check, expect
+from driver_report import report_for
 from production import COMMON, LEAVES, templates
 from record_family_cases import PUBLISH
 
@@ -22,6 +23,10 @@ def certify(installation: Path, source: Path, code: int = 0) -> dict:
 def replay(installation: Path, row: dict, out: Path) -> dict:
     tools = installation / "proof-only"
     report = row["evidence"]
+    require(row["strategy"] == "parametric" and "production" in row["artifact"],
+            "expected a production-backed family receipt")
+    require(all(item["status"] == "established" for item in report["claims"] + report["mandatory"]),
+            "unestablished obligation")
     body = PUBLISH.read_bytes()
     case = dict(entry=PUBLISH.name, model="workers", carrier="Worker",
                 files={PUBLISH.name: digest(body)})
@@ -30,6 +35,9 @@ def replay(installation: Path, row: dict, out: Path) -> dict:
     surface = export(installation, {PUBLISH.name: body}, case, identity["graph"])
     q = request(row, surface, case)
     artifact = row["artifact"]
+    # Check the existing induction contract and the extra guarantee separately.
+    induction = {k: v for k, v in artifact.items() if k != "production"}
+    verify_proof(dict(row, artifact=induction), q)
     expect(artifact["subject"], dict(entry=PUBLISH.name, selection="workers", carrier="Worker",
                                      anchor=2, stem="w", generated=0, deadlock=True,
                                      invariants=[["State", "recorded"]], assumptions=[], inductive=[]))
@@ -41,6 +49,7 @@ def replay(installation: Path, row: dict, out: Path) -> dict:
     packet = dict(request=q, artifact=artifact)
     expect(digest(wire(packet)), report["receipt"])
     recheck(tools, wire(packet), report, out)
+    print("rechecked", report["receipt"], len(COMMON + LEAVES), "templates")
     return packet
 
 
@@ -90,7 +99,6 @@ def cases(installation: Path, out: Path) -> None:
     row = certify(installation, PUBLISH)
     (out / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
     packet = replay(installation, row, out)
-    print("rechecked", row["evidence"]["receipt"], len(COMMON + LEAVES), "templates")
     corruptions(tools, packet, out)
     # Even a byte-only change at the same path with the same AST is a different source.
     with TemporaryDirectory(dir="/private/tmp") as folder:
@@ -103,4 +111,12 @@ def cases(installation: Path, out: Path) -> None:
 
 
 if __name__ == "__main__":
-    cases(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]))
+    installation = Path(sys.argv[1]).resolve(strict=True)
+    out = Path(sys.argv[2])
+    if len(sys.argv) == 3:
+        cases(installation, out)
+    else:
+        saved, = sys.argv[3:]
+        row = report_for(Path(saved).read_bytes(), 0, PUBLISH.name, "workers", "auto")
+        out.mkdir(mode=0o700)
+        replay(installation, row, out)

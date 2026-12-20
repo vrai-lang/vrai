@@ -57,6 +57,19 @@ def transport(installation: Path, root: Path) -> None:
             (tools / item.name).symlink_to(item)
     shutil.copy(__file__, tools / "driver.py")
     cases(stage, root / "replay")
+    # Exercise both user-facing recipes in the disposable installation only.
+    saved = root / "publish.json"
+    command = ["just", "experimental-production-recheck", stage, saved]
+    run = subprocess.run(["just", "certify", stage], capture_output=True, check=True)
+    saved.write_bytes(run.stdout)
+    report = json.loads(run.stdout)
+    checked = subprocess.run([*command, root / "saved"], capture_output=True, check=True)
+    require(report["evidence"]["receipt"].encode() in checked.stdout, "wrong saved receipt")
+    del report["artifact"]["production"]
+    saved.write_text(json.dumps(report))
+    refused = subprocess.run([*command, root / "stripped"], capture_output=True)
+    require(refused.returncode != 0 and b"expected a production-backed family receipt" in refused.stderr,
+            "accepted a saved report missing production evidence")
     # The original isolated entry point must reject before invoking any guard.
     packet = decode((root / "replay/packet.json").read_bytes())
     packet["request"]["identity"]["tools"] = installed_tools(installation)
