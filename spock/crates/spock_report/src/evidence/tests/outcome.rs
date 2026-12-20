@@ -145,11 +145,22 @@ fn decode(value: Value) -> Result<Incomplete, serde_json::Error> {
 
 #[test]
 fn a_verifier_stop_cannot_decode_as_exhaustion() {
-    for resource in ["time", "memory"] {
-        let stop = json!({"status": "inconclusive", "obligation": "verifier timed out",
-            "stop": {"kind": "exhausted", "resource": resource, "phase": "verification",
-                     "limit_ms": 1, "limit_bytes": 1}});
-        assert!(decode(stop).is_err(), "{resource} stop in verification decoded");
+    let stops = [
+        json!({"kind": "exhausted", "resource": "time", "limit_ms": 30_000}),
+        json!({"kind": "exhausted", "resource": "memory", "limit_bytes": 16384u64 << 20}),
+        json!({"kind": "exhausted", "resource": "depth", "limit": 64}),
+        json!({"kind": "exhausted", "resource": "states", "stage": "successor",
+               "limit": 1024, "observed": 1024}),
+    ];
+    for stop in stops {
+        let with = |phase: &str| {
+            let mut stop = stop.clone();
+            stop["phase"] = json!(phase);
+            json!({"status": "inconclusive", "obligation": "stopped", "stop": stop})
+        };
+        // Only the phase differs, so the decode decides on the phase alone.
+        assert!(decode(with("search")).is_ok(), "{stop} does not decode in search");
+        assert!(decode(with("verification")).is_err(), "{stop} decoded in verification");
     }
 }
 

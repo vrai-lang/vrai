@@ -1,6 +1,6 @@
 # Outcome contract for graduated finite certification
 
-Proposed schema for [#582](https://github.com/vrai-lang/vrai/issues/582), for review before the driver is changed. It implements the settled decisions recorded on [#522](https://github.com/vrai-lang/vrai/issues/522) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
+Proposed schema for [#582](https://github.com/vrai-lang/vrai/issues/582), for review before the driver is changed. It implements the settled decisions recorded with the owner's scope confirmation on [#522](https://github.com/vrai-lang/vrai/issues/522#issuecomment-7878261938) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
 
 Revisions cited. Main is at `f43eaed74`. The proof-only driver and the production receipt are at `60f366d42` on `codex/m8-driver`, abbreviated **m8** below. The driver, `assess` and the Lean proposer exist only on that branch and on `codex/f0029`. This branch starts from main, so its first slice adds the typed outcome vocabulary to `spock_report` and does not yet change the driver (see "Open questions", item 1).
 
@@ -71,7 +71,7 @@ Exhaustion variants (numbers in the second example are placeholders, not measure
 
 | `resource` | Fields | Phase | Producer |
 |---|---|---|---|
-| `states` | `stage` (`initial` or `successor`), `limit`, `observed` | `search` | `DriverSearch.Stop.cap`, lifted from the attempt history into the conclusion |
+| `states` | `stage` (`initial` or `successor`), `limit`, `observed` | `search` | `DriverSearch.Stop.cap`, duplicated into the conclusion. The attempt row keeps its `cap` field unchanged, because the retry settings digest binds the first row and `driver.py`, `driver_report.py` and `blind_evidence.py` read `attempts[0]["cap"]` |
 | `depth` | `limit`, `observed` (optional) | `translation` | the resolver's visit budget on an input the classifier placed in scope. None today, see below |
 | `memory` | `limit_bytes`, `observed_bytes` (optional) | `translation` or `search` | none cooperative today, see open question 3 |
 | `time` | `limit_ms`, `observed_ms` (optional) | `translation` or `search` | the finite-only wall deadline in section 4 |
@@ -87,9 +87,11 @@ Exhaustion variants (numbers in the second example are placeholders, not measure
 
 A stop whose numbers disagree with the effective limits is malformed evidence (150), not inconclusive. A stop for a resource the invocation does not limit is malformed too.
 
-**Depth is both a refusal and an exhaustion, at different places.** The fragment's classifier refuses an input beyond the frozen depth bound with the source refusal `depth`, before any search. That is `unsupported`. A resolver or checker budget tripping on an input the classifier placed in scope cannot become an exclusion, because failure to produce evidence cannot establish one. It is reported as `depth` exhaustion in phase `translation`, and the #536 ledger counts it as a completeness counterexample. Today the resolver reports such a stop as `Stop.declarations`, a refusal. Changing that producer belongs to the classifier work, not to this issue.
+**Depth is both a refusal and an exhaustion, at different places.** The confirmed scope requires classification independent of translation (#580). Its classifier refuses an input beyond the frozen depth bound with the source refusal `depth`, before any search. That is `unsupported`. A resolver or checker budget tripping on an input the classifier placed in scope cannot become an exclusion, because failure to produce evidence cannot establish one. It is reported as `depth` exhaustion in phase `translation`, and the #536 ledger counts it as a completeness counterexample. Today the resolver reports such a stop as `Stop.declarations`, a refusal. Changing that producer belongs to the classifier work, not to this issue.
 
-`open_goal` is a proof leaf that ended with unsolved goals. It stays for fixed induction and every-N, which remain experimental. Graduated finite mode never produces it: finite search either closes, replays, refuses, fails to load or stops on a resource. An `open_goal` under graduated mode is malformed evidence.
+`open_goal` is a proof leaf that ended with unsolved goals. It stays for fixed induction and every-N, which remain experimental. Graduated finite mode does not produce it from a proof leaf: finite search either closes, replays, refuses, fails to load or stops on a resource. An `open_goal` under graduated mode is malformed evidence.
+
+Two finite-search stops are neither. `bounded` raises `.openGoal "unclassified step fault"` when `evA` of `next` faults at a state `diagnose` passed, and `.openGoal` with the message when encoding a state for the artifact fails. Both are internal inconsistencies of the proposer, not facts about the model or a budget. This proposes that both become proposer failures (150) in every mode, since neither can be reported as a typed status without guessing its cause (open question 6).
 
 ### 3.3 Claim and mandatory rows
 
@@ -115,6 +117,8 @@ A load failure and a resource stop cannot both occur in one search, because load
 ### 3.5 Report schema version
 
 The report schema moves from `vrai.evidence-report/2` to `vrai.evidence-report/3`, because a v2 reader that expects `obligation` on every non-unsupported conclusion would misread `load_failure`. The candidate schema stays `vrai.certification/2`.
+
+The CLI writes only `/3`. Readers accept both: a `/2` report is read with its original meaning (no `stop`, no `load_failure`), so saved production reports and sealed blind captures stay rescorable. A `/2` report is never upgraded to `/3` by inferring a stop or a load failure from its text.
 
 ## 4. Finite-only mode
 
@@ -145,7 +149,7 @@ The production receipt on m8 ([receipt record](https://github.com/vrai-lang/vrai
 
 - The receipt fields, the `vrai.production-elab-safe/2` artifact and the outer receipt hash are untouched.
 - Saved-report replay rebuilds first-attempt settings for `selected="parametric"`, `attempt=1` and `retry_budget=None`. None of those inputs change.
-- The report version bump to `/3` applies to the outer report object. The replay reader checks `vrai.evidence-report/2` today ([`driver_report.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/driver_report.py#L114)), so the reader, the scorer and the cohort tools are updated in the same change as the driver, as the driver contract already requires.
+- The report version bump to `/3` applies to the outer report object. The replay reader requires exactly `vrai.evidence-report/2` today ([`driver_report.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/driver_report.py#L114)). The reader, the scorer and the cohort tools are updated in the same change as the driver, as the driver contract already requires, and accept both versions (3.5).
 - The #520 report inherits these statuses. Its independent verifier is not touched here.
 
 ## 7. Installed checks that close #582
@@ -173,7 +177,7 @@ Ordinary Rust performance is checked with certification off, against the roadmap
 
 ## 8. First slice (this branch)
 
-`spock_report::evidence::outcome` adds the typed vocabulary: `Status` with its exit and receipt rules, `LoadFailure`, `Phase`, `Stage`, `Exhaustion`, `Stop`, `EffectiveLimits` with exhaustion validation, and `Incomplete` for the three exit-15 outcomes with the precedence of 3.4. It changes no existing type, wire record or exit. The driver change, the proposer's typed stops and the installed checks follow once the questions below are settled.
+`spock_report::evidence::outcome` adds the typed vocabulary: `Status` with its exit and receipt rules, `LoadFailure`, `Phase`, `Stage`, `Exhaustion`, `Stop`, `EffectiveLimits` with exhaustion validation, and `Incomplete` for the three exit-15 outcomes with the precedence of 3.4. It changes no existing type, wire record or exit. After the rebase, `proof_only::Conclusion` splits into its decisive variants and `Incomplete`, both tagged by `status` and joined without a second tag, so the exit-15 shapes are defined once and the decisive bytes stay as they are. The driver change, the proposer's typed stops and the installed checks follow once the questions below are settled.
 
 ## 9. Open questions
 
@@ -182,3 +186,4 @@ Ordinary Rust performance is checked with certification off, against the roadmap
 3. **Memory and time in the guard.** The guard runner reports a `stop_reason` for CPU, memory pressure and wall stops, and `run_leaf` turns every one into a tool failure (150). The driver contract says a killed process stays 150. Should a guard memory or wall stop during **proposal** become `memory` or `time` exhaustion, with verification stops staying 150? This proposes yes for proposal only, since the proposal makes no claim. Until decided, `memory` exhaustion has no producer.
 4. **Blind scoring.** The frozen blind protocol scores sealed keys against `status`. A load failure that a sealed key records as `inconclusive` would now read `load_failure`. Does the scorer map `load_failure` to the sealed `inconclusive`, or is a new freeze needed?
 5. **Constrained search.** `initial constraint fault`, `no admitted initial state` and an excluded initial invariant come from the filtered search, which the fragment defers. This leaves them as `open_goal` in experimental mode. Confirm.
+6. **Proposer inconsistencies.** Should an unclassified step fault and a state encoding failure in finite search exit 150 (proposed), or stay `inconclusive` with `open_goal` in experimental modes only?
