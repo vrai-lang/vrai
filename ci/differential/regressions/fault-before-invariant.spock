@@ -1,0 +1,19 @@
+// One initial state violates credit_ok and its only step faults (Nat 0 - 1). Rust reports
+// the invariant violation. F0029 reports a step fault at that same state, with a one-state
+// trace whose last state already breaks the invariant. Hand-minimized from seed 122 via
+// first-failure-order.spock.
+// expect rust~f0029 disagree:failure
+// expect rust~production agree
+// expect production~f0029 agree
+struct S { credit: Nat }
+impl S {
+    action init() -> S { S { credit: 0 } }
+    action next(self) -> S { S { credit: self.credit - 1 } }
+    fn credit_ok(self) -> Bool { self.credit > 0 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::credit_ok];
+    deadlock = false;
+}

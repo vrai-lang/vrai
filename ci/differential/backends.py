@@ -24,6 +24,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def read_rust(rep: dict) -> dict:
     o = rep["outcome"]
     kind = o["kind"]
     trace = [step["state"] for step in rep.get("trace", [])] or None
-    counts = {k: rep[k] for k in ("distinct", "generated", "depth")}
+    counts = {k: rep.get(k) for k in ("distinct", "generated", "depth")}
     if kind == "ok":
         return outcome("rust", "safe", **counts, unchecked=rep.get("unchecked", []))
     if kind == "invariant":
@@ -130,7 +131,7 @@ def read_rust(rep: dict) -> dict:
             return outcome("rust", "empty_init")
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return outcome("rust", "fault", detail=o.get("message", ""), trace=trace)
-        if cause is None and rep.get("distinct") == 0:
+        if cause is None and not rep.get("distinct"):
             return outcome("rust", "rejected", detail=o.get("message", ""))
         return outcome("rust", "error", detail=f"{cause}: {o.get('message', '')}")
     return outcome("rust", "error", detail=f"outcome kind {kind}")
@@ -154,14 +155,16 @@ def production_one(tools: Tools, key: str, graph: Path, model: str, work: Path, 
     (work / "batch.tsv").write_text(f"{key}\t{graph}\t{model}\n")
     cmd = ["/opt/homebrew/bin/python3", "-B", str(tools.runner), "--lean-path", str(tools.production),
            str(tools.lean), "-j1", "-M16384", "-DwarningAsError=true", "ProductionVerdict.lean"]
+    started = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return outcome("production", "unknown", detail=f"over {timeout} s")
     (work / "production.log").write_text(proc.stdout + proc.stderr)
+    seconds = round(time.monotonic() - started, 1)
     for line in proc.stdout.splitlines():
         if line.startswith(f"DIFFERENTIAL {key} "):
-            return read_production(json.loads(line.split(" ", 2)[2]))
+            return {**read_production(json.loads(line.split(" ", 2)[2])), "seconds": seconds}
     return outcome("production", "error", detail=f"no line (lean exit {proc.returncode})")
 
 
@@ -249,6 +252,29 @@ def read_f0029(result: dict) -> dict:
     if kind == "stepFault" or (isinstance(kind, dict) and "predicateFault" in kind) or kind == "initFault":
         return outcome("f0029", "fault", detail=json.dumps(kind), trace=trace, **extra)
     return outcome("f0029", "error", detail=f"required violation {kind}", **extra)
+
+
+def inductive_of(graph: dict, model: str) -> set[str]:
+    """`Owner::member` of each predicate in the model's `inductive` list."""
+    names = set()
+    for item in graph["files"][0]["ast"]["items"]:
+        body = item.get("Model")
+        if body and body["name"]["text"] == model:
+            for entry in body["entries"]:
+                s = entry.get("Set")
+                if s and s["key"]["text"] == "inductive":
+                    for e in s["value"]["kind"].get("Seq", []):
+                        segs = e["kind"].get("Path", {}).get("segments", [])
+                        names.add("::".join(seg["text"] for seg in segs))
+    return names
+
+
+def annotate(o: dict, graph: dict, model: str) -> dict:
+    """Mark a Rust violation of an `inductive` strengthening: spock checks those predicates
+    on every reachable state; production's `SafeC` lists `inductive` as ignored."""
+    if o["backend"] == "rust" and o["status"] == "violation" and o["property"] in inductive_of(graph, model):
+        return {**o, "inductive": True}
+    return o
 
 
 # --- canonical trace values ---------------------------------------------------------------

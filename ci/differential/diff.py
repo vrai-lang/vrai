@@ -117,15 +117,15 @@ def expand(tools: Tools, cases: list[Case], work: Path) -> list[Case]:
 
 
 def evaluate(tools: Tools, cases: list[Case], work: Path, jobs: int,
-             cache: Path | None) -> dict[str, dict]:
+             cache: Path | None, production_timeout: int) -> dict[str, dict]:
     results = {c.key: {} for c in cases}
     for c in cases:
-        results[c.key]["rust"] = backends.rust(tools, c.source, c.model)
+        results[c.key]["rust"] = backends.annotate(backends.rust(tools, c.source, c.model), c.graph, c.model)
     t0 = time.time()
 
     def prod(c: Case):
         return c.key, backends.production_one(tools, c.key, c.graph_path, c.model,
-                                              work / "production" / c.key, 300)
+                                              work / "production" / c.key, production_timeout)
 
     with ThreadPoolExecutor(jobs) as pool:
         for key, o in pool.map(prod, cases):
@@ -143,6 +143,16 @@ def evaluate(tools: Tools, cases: list[Case], work: Path, jobs: int,
                   f"production {results[key]['production']['status']}, f0029 {o['status']}", flush=True)
     print(f"f0029: {len(cases)} cases in {time.time() - t0:.0f} s", flush=True)
     return results
+
+
+def expectations(source: Path) -> dict[str, str]:
+    """`// expect PAIR CLASS` header lines of a regression file."""
+    out = {}
+    for line in source.read_text().splitlines():
+        if line.startswith("// expect "):
+            pair, cls = line.split()[2:4]
+            out[pair] = cls
+    return out
 
 
 def load_known(path: Path | None) -> dict[tuple[str, str], str]:
@@ -203,7 +213,7 @@ def shrink_case(tools: Tools, case: Case, pair: str, cls: str, out: Path, budget
         got = {}
         for side in (left, right):
             if side == "rust":
-                got[side] = backends.rust(tools, src, case.model)
+                got[side] = backends.annotate(backends.rust(tools, src, case.model), graph, case.model)
             elif side == "f0029":
                 got[side] = backends.f0029(tools, src, case.model)
             else:
@@ -214,7 +224,29 @@ def shrink_case(tools: Tools, case: Case, pair: str, cls: str, out: Path, budget
         r = run(text)
         return r is not None and compare.cell(r[0][left], r[0][right], r[1])["class"] == cls
 
-    text, calls = shrinker.shrink(case.source.read_text(), holds, budget)
+    def signature(o: dict) -> tuple:
+        return o["status"], o.get("property"), o.get("inductive", False)
+
+    original = backends.rust(tools, case.source, case.model)
+
+    def keep(text: str) -> bool:
+        """Cheap: the program still loads and Rust still answers as before."""
+        d = Path(tempfile.mkdtemp(dir=scratch))
+        src = d / case.source.name
+        src.write_text(text)
+        try:
+            graph = backends.export(tools, src)
+        except (RuntimeError, ValueError):
+            return False
+        if case.model not in graph.get("models", []):
+            return False
+        got = backends.annotate(backends.rust(tools, src, case.model), graph, case.model)
+        return signature(got) == signature(backends.annotate(original, case.graph, case.model))
+
+    try:
+        text, calls = shrinker.shrink(case.source.read_text(), holds, budget, keep)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"min-{case.source.name}").write_text(text)
     return {"calls": calls, "lines": len(text.splitlines()), "file": str(out / f"min-{case.source.name}")}
@@ -230,15 +262,20 @@ def run_cmd(a) -> int:
     keys = [c.key for c in cases]
     if len(keys) != len(set(keys)):
         raise SystemExit(f"duplicate case keys: {sorted(k for k in keys if keys.count(k) > 1)}")
-    results = evaluate(tools, cases, work, a.jobs, a.cache.resolve() if a.cache else work / "f0029-cache")
+    results = evaluate(tools, cases, work, a.jobs, a.cache.resolve() if a.cache else work / "f0029-cache",
+                       a.production_timeout)
     known = load_known(a.known)
-    rows, seen_known = [], set()
+    rows, seen_known, regression_failures = [], set(), []
     atoms = {c.key: backends.atoms_of(c.graph, c.model) for c in cases}
     with (work / "cells.jsonl").open("w") as stream:
         for c in cases:
             cells = compare.classify(results[c.key], atoms[c.key])
             found = compare.disagreements(cells)
-            new = [d for d in found if (c.key, d) not in known]
+            expected = expectations(c.source) if c.origin == "regression" else {}
+            mismatched = [f"{c.key} {p} expected {e}, got {cells[p]['class']}"
+                          for p, e in expected.items() if cells.get(p, {}).get("class") != e]
+            regression_failures.extend(mismatched)
+            new = [d for d in found if (c.key, d) not in known and d.split(" ", 1)[1] != expected.get(d.split(" ", 1)[0])]
             seen_known |= {(c.key, d) for d in found if (c.key, d) in known}
             row = {"key": c.key, "origin": c.origin, "model": c.model, "source": str(c.source),
                    "tags": c.tags, "outcomes": results[c.key], "cells": cells,
@@ -246,7 +283,9 @@ def run_cmd(a) -> int:
                    "disagreements": found, "new": new}
             rows.append(row)
             stream.write(json.dumps(row) + "\n")
-    stale = sorted(f"{k} {d}" for k, d in known if (k, d) not in seen_known)
+    # A listed entry is stale when its case ran and no longer shows that difference.
+    ran = {r["key"] for r in rows}
+    stale = sorted(f"{k} {d}" for k, d in known if k in ran and (k, d) not in seen_known)
     by_class = {pair: dict(collections.Counter(r["cells"][pair]["class"] for r in rows))
                 for pair in ("rust~f0029", "rust~production", "production~f0029")}
     notes = collections.Counter(n for r in rows for c in r["cells"].values() for n in c.get("notes", []))
@@ -287,12 +326,15 @@ def run_cmd(a) -> int:
                "seeds": a.seeds, "statuses": statuses, "cells": by_class, "notes": dict(notes),
                "certified_agreeing": dict(certified), "floors": floors, "missed_floors": missed_floors,
                "plants": plants, "disagreements": new, "known": sorted(f"{k} {d}" for k, d in seen_known),
-               "stale_known": stale, "minimized": minimized, "coverage": table,
+               "stale_known": stale, "regression_failures": regression_failures,
+               "expected_regressions": sorted(f"{r['key']} {d}" for r in rows if r["origin"] == "regression"
+                                              for d in r["disagreements"] if d not in r["new"]),
+               "minimized": minimized, "coverage": table,
                "zero_reach": [k for k, v in table.items() if not v["reached"]],
                "seconds": round(time.time() - started), "provenance": provenance(tools)}
     (work / "summary.json").write_text(json.dumps(summary, indent=1))
     print_summary(summary)
-    ok = not new and not stale and not missed_floors and not plants["missed"]
+    ok = not new and not stale and not missed_floors and not plants["missed"] and not regression_failures
     return 0 if ok else 1
 
 
@@ -310,6 +352,10 @@ def print_summary(s: dict) -> None:
         print(f"  DISAGREE {d}")
     for d in s["stale_known"]:
         print(f"  STALE {d}")
+    for d in s["expected_regressions"]:
+        print(f"  EXPECTED {d}")
+    for d in s["regression_failures"]:
+        print(f"  REGRESSION {d}")
 
 
 def print_coverage(table: dict) -> None:
@@ -328,7 +374,7 @@ def one_cmd(a) -> int:
     work = Path(tempfile.mkdtemp(dir="/private/tmp", prefix="cl-diff-one."))
     (work / "graph.json").write_text(json.dumps(graph))
     for model in [a.model] if a.model else graph["models"]:
-        got = {"rust": backends.rust(tools, src, model),
+        got = {"rust": backends.annotate(backends.rust(tools, src, model), graph, model),
                "production": backends.production(tools, [("k", work / "graph.json", model)], work / model)["k"],
                "f0029": backends.f0029(tools, src, model)}
         cells = compare.classify(got, backends.atoms_of(graph, model))
@@ -369,6 +415,8 @@ def main() -> int:
     r.add_argument("--seeds", default="")
     r.add_argument("--no-corpus", action="store_true")
     r.add_argument("--jobs", type=int, default=1)
+    r.add_argument("--production-timeout", type=int, default=120,
+                   help="seconds for one interpreted production verdict; over it the cell is refused")
     r.add_argument("--min-safe", type=int, default=0)
     r.add_argument("--min-violation", type=int, default=0)
     r.add_argument("--min-reached", type=int, default=0)

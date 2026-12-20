@@ -163,6 +163,19 @@ model m {
         self.assertEqual(used, 5)
         self.assertEqual(len(calls), 5)
 
+    def test_keep_filter_is_not_charged(self):
+        charged = []
+
+        def holds(text: str) -> bool:
+            charged.append(text)
+            return "!self.flag" in text
+
+        small, used = shrink.shrink(self.PROGRAM, holds, budget=400,
+                                    keep=lambda text: "model m" in text and "invariants" in text)
+        self.assertEqual(used, len(charged))
+        self.assertTrue(all("invariants" in t for t in charged))
+        self.assertIn("invariants", small)
+
     def test_any_arms_drop(self):
         line = "    action next(self) -> S { any { self.inc(), self.toggle() } }"
         got = shrink.list_candidates(line)

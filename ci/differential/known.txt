@@ -1,2 +1,4 @@
 # KEY PAIR CLASS REASON: reviewed disagreements a run tolerates. A listed entry that no
 # longer occurs fails the run, so the list cannot go stale.
+gen.00122.m rust~f0029 disagree:failure first-failure order across initial states; regressions/first-failure-order.spock
+gen.00122.m2 rust~f0029 disagree:failure same program at three atoms; regressions/first-failure-order.spock

@@ -2,7 +2,8 @@
 
 The predicate is the caller's, so the same loop shrinks a three-checker disagreement or a
 planted one in a test. Each distinct candidate is tried once; the budget counts predicate
-calls, which dominate (an F0029 run costs seconds).
+calls, which dominate (an F0029 run costs seconds). An optional cheap `keep` filter (the
+Rust engine still reports the same outcome, say) runs first and is not charged.
 """
 from __future__ import annotations
 
@@ -72,7 +73,8 @@ def members(lines: list[str]) -> list[tuple[int, int]]:
     return out
 
 
-def shrink(text: str, holds: Callable[[str], bool], budget: int = 80) -> tuple[str, int]:
+def shrink(text: str, holds: Callable[[str], bool], budget: int = 80,
+           keep: Callable[[str], bool] | None = None) -> tuple[str, int]:
     lines = text.splitlines()
     tried: dict[str, bool] = {}
     calls = 0
@@ -81,6 +83,9 @@ def shrink(text: str, holds: Callable[[str], bool], budget: int = 80) -> tuple[s
         nonlocal calls
         key = "\n".join(candidate) + "\n"
         if key not in tried:
+            if keep is not None and not keep(key):
+                tried[key] = False
+                return False
             if calls >= budget:
                 return False
             calls += 1

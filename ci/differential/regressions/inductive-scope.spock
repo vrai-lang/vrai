@@ -1,0 +1,24 @@
+// Minimized from directed seeds 97 and 120. spock checks `inductive` predicates on every
+// reachable state and reports S::zero violated at n = 1. Production verdictLine lists
+// `inductive` under `ignored` and reports safe. F0029 tries the explicit strengthening and
+// stops inconclusive at InductionAdvance with a "reachability unknown" CTI that is reachable.
+// expect rust~production out_of_scope
+// expect rust~f0029 refused
+struct S { n: 0..=1 }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action step(self) -> S {
+        require self.n < 1;
+        S { n: self.n + 1 }
+    }
+    action next(self) -> S { self.step() }
+    fn ok(self) -> Bool { self.n <= 1 }
+    fn zero(self) -> Bool { self.n == 0 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    inductive = [S::zero];
+    deadlock = false;
+}
