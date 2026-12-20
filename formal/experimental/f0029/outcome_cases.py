@@ -234,6 +234,22 @@ def reader_cross_checks(result: dict) -> None:
     rejected(edited(result, relabel(refusal, dict(status="unsupported", diagnostic=refusal["reason"],
                                                   cap=None))),
              LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion", "a relabeled cap")
+    named = affected_refusal(result)
+    rejected(edited(result, relabel(named, dict(status="unsupported", diagnostic=named["reason"], cap=None))),
+             LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion",
+             "a cap relabeled as a refusal of one request")
+
+    def stop_without_resource(r: dict) -> None:
+        del r["evidence"]["conclusion"]["stop"]["resource"]
+
+    def rows_without_resource(r: dict) -> None:
+        for row in r["evidence"]["claims"]:
+            del row["why"]["resource"]
+
+    rejected(edited(result, stop_without_resource), LOST.name, "one_proc", 15,
+             "malformed finite-only stop", "a stop without its resource")
+    rejected(edited(result, rows_without_resource), LOST.name, "one_proc", 15,
+             "finite-only rows disagree with the conclusion", "budget rows without their resource")
     load = dict(status="load_failure", failure=dict(kind="init_fault"))
     rejected(edited(result, relabel(load, dict(status="load_failure", diagnostic=None, cap=None))),
              LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion",
@@ -350,6 +366,50 @@ def relabel_checks(result: dict, entry: str, model: str) -> None:
     refusal = dict(status="unsupported", reason="unsupported construct", affected=[])
     rejected(edited(result, relabel(refusal, dict(status="unsupported", diagnostic=refusal["reason"]))),
              entry, model, 15, "finite-only rows disagree with the conclusion", "a relabeled load failure")
+    named = affected_refusal(result)
+    rejected(edited(result, relabel(named, dict(status="unsupported", diagnostic=named["reason"]))),
+             entry, model, 15, "finite-only rows disagree with the conclusion",
+             "a load failure relabeled as a refusal of one request")
+    # The same refusal is accepted once its rows say what a real unresolved request says.
+    report_for_ok(edited(result, unresolved_refusal(named)), entry, model)
+    malformed_row_checks(result, entry, model)
+
+
+def affected_refusal(result: dict) -> dict:
+    key = result["evidence"]["claims"][0]["subject"]["key"]
+    return dict(status="unsupported", reason="unknown name", affected=[key])
+
+
+def unresolved_refusal(named: dict):
+    def change(r: dict) -> None:
+        relabel(named, dict(status="unsupported", diagnostic=named["reason"]))(r)
+        row = r["evidence"]["claims"][0]
+        row["subject"]["resolution"] = dict(unresolved=dict(reason=named["reason"]))
+        row.update(status="unsupported", why=dict(reason="unresolved", detail=named["reason"]))
+        for other in r["evidence"]["claims"][1:] + r["evidence"]["mandatory"]:
+            other["why"]["detail"] = named["reason"]
+    return change
+
+
+def report_for_ok(result: dict, entry: str, model: str) -> None:
+    from driver_report import report_for
+
+    report_for(json.dumps(result).encode(), result["exit"], entry, model, FINITE_ONLY)
+
+
+def malformed_row_checks(result: dict, entry: str, model: str) -> None:
+    """A malformed row is a malformed report, never a crash of the reader."""
+    def no_why(r: dict) -> None:
+        del r["evidence"]["claims"][0]["why"]
+
+    def null_why(r: dict) -> None:
+        r["evidence"]["mandatory"][0]["why"] = None
+
+    def listed_row(r: dict) -> None:
+        r["evidence"]["claims"][0] = ["unchecked"]
+
+    for change in (no_why, null_why, listed_row):
+        rejected(edited(result, change), entry, model, 15, "malformed finite-only row", change.__name__)
 
 
 def replayed_faults(cli: Path, out: Path) -> None:
@@ -435,11 +495,15 @@ def historical(installation: Path, baseline: Path, out: Path) -> None:
 
     old = baseline / "spock"
     rejected = edit(out, SIMPLE, "historical-rejected", ("const N = 5;", "const N = 0;"))
+    overflow = edit(out, LOST, "historical-overflow", ("x: 0,", "x: 9223372036854775807,"))
     rows = {
         "safe": (run(old, LOST, "one_proc", 0, strategy="finite"), LOST, "one_proc", "finite"),
         "cap": (run(old, LOST, "one_proc", 15, "--max-distinct", "1", strategy="finite"),
                 LOST, "one_proc", "finite"),
         "load": (run(old, rejected, "five", 15, strategy="finite"), rejected, "five", "finite"),
+        # Decisive /2 reports also meet the exact-field rule.
+        "violation": (run(old, LOST, "two_procs", 1, strategy="finite"), LOST, "two_procs", "finite"),
+        "required": (run(old, overflow, "one_proc", 1, strategy="finite"), overflow, "one_proc", "finite"),
     }
     # The base reports a load failure as inconclusive text. It is never upgraded.
     expect(status(rows["load"][0]), "inconclusive", "historical load failure")

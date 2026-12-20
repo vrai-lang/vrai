@@ -114,25 +114,57 @@ def load_failure_values(failure: dict) -> bool:
     return type(index) is int and index >= 0 and type(key) is str and key != ""
 
 
+def row_reason(row: object) -> tuple[str, str, object]:
+    """A row's status, its reason, and the reason's resource, or a malformed report."""
+    why = row.get("why") if isinstance(row, dict) else None
+    require(isinstance(why, dict) and isinstance(row.get("status"), str)
+            and isinstance(why.get("reason"), str), "malformed finite-only row")
+    return row["status"], why["reason"], why.get("resource")
+
+
 def rows_v3(conclusion: dict, report: dict) -> None:
     """Contract 3.3: every claim and mandatory row carries the conclusion's own status."""
     status = conclusion["status"]
-    rows = report["claims"] + report["mandatory"]
-    subjects = {row["subject"] for row in report["mandatory"]}
+    claims, mandatory = report["claims"], report["mandatory"]
+    require(isinstance(claims, list) and isinstance(mandatory, list)
+            and all(isinstance(row, dict) and isinstance(row.get("subject"), dict) for row in claims)
+            and all(isinstance(row, dict) and isinstance(row.get("subject"), str) for row in mandatory),
+            "malformed finite-only row")
+    subjects = {row["subject"] for row in mandatory}
     # Only a refusal before search can carry the constraints row.
     require(status == "unsupported" or "constraints" not in subjects, "constraints row without refusal")
+    resource = None
+    if status == "inconclusive":
+        resource = conclusion["stop"]["resource"] if isinstance(conclusion.get("stop"), dict) else None
+        require(isinstance(resource, str), "malformed finite-only stop")
+    # An unresolved request is refused as unresolved, whatever else happened. Only a
+    # refusal can sit beside one, because the first unresolved request prevails.
+    unresolved = [row for row in claims if row["subject"].get("resolution") != "resolved"]
+    for row in unresolved:
+        require(row_reason(row)[:2] == ("unsupported", "unresolved"),
+                "finite-only rows disagree with the conclusion")
+    resolved = [row for row in claims if row["subject"].get("resolution") == "resolved"]
     if status == "unsupported":
-        if conclusion["affected"]:
-            return
-        expected = ("unsupported", "refused")
-    elif status == "load_failure":
-        expected = ("unchecked", "prerequisite_unavailable")
+        affected = conclusion["affected"]
+        require(isinstance(affected, list), "malformed refusal")
+        if not affected:
+            expected = dict.fromkeys(map(id, resolved + mandatory), ("unsupported", "refused"))
+        else:
+            # The refusal names the unresolved requests that decided it, and nothing else ran.
+            keys = [row["subject"].get("key") for row in unresolved]
+            require(all(key in keys for key in affected), "finite-only rows disagree with the conclusion")
+            expected = {id(row): ("unsupported", "refused") if row["subject"].get("key") in affected
+                        else ("unchecked", "prerequisite_unavailable") for row in resolved}
+            expected.update(dict.fromkeys(map(id, mandatory), ("unchecked", "prerequisite_unavailable")))
     else:
-        expected = ("unknown", "budget")
-    require(all((row["status"], row["why"]["reason"]) == expected for row in rows)
-            and (status != "inconclusive"
-                 or all(row["why"]["resource"] == conclusion["stop"]["resource"] for row in rows)),
-            "finite-only rows disagree with the conclusion")
+        require(not unresolved, "finite-only rows disagree with the conclusion")
+        reason = (("unchecked", "prerequisite_unavailable") if status == "load_failure"
+                  else ("unknown", "budget"))
+        expected = dict.fromkeys(map(id, resolved + mandatory), reason)
+    for row in resolved + mandatory:
+        got = row_reason(row)
+        require(got[:2] == expected[id(row)] and (resource is None or got[2] == resource),
+                "finite-only rows disagree with the conclusion")
 
 
 def incomplete_v3(conclusion: dict, result: dict) -> None:
@@ -147,16 +179,16 @@ def incomplete_v3(conclusion: dict, result: dict) -> None:
         require(set(conclusion) == {"status", "reason", "affected"} and conclusion["reason"],
                 "malformed refusal")
     elif status == "load_failure":
-        failure = conclusion["failure"]
-        require(set(conclusion) == {"status", "failure"}
-                and set(failure) - {"kind"} == LOAD_FAILURES.get(failure["kind"])
+        failure = conclusion.get("failure")
+        require(set(conclusion) == {"status", "failure"} and isinstance(failure, dict)
+                and set(failure) - {"kind"} == LOAD_FAILURES.get(failure.get("kind"))
                 and load_failure_values(failure) and cap is None, "malformed load failure")
     else:
-        stop = conclusion["stop"]
+        stop = conclusion.get("stop")
         require(status == "inconclusive" and set(conclusion) == {"status", "obligation", "stop"}
-                and conclusion["obligation"] and stop["kind"] == "exhausted"
-                and stop["phase"] == "search"
-                and set(stop) - {"kind", "resource"} == EXHAUSTION.get(stop["resource"]),
+                and conclusion["obligation"] and isinstance(stop, dict)
+                and stop.get("kind") == "exhausted" and stop.get("phase") == "search"
+                and set(stop) - {"kind", "resource"} == EXHAUSTION.get(stop.get("resource")),
                 "malformed finite-only stop")
         limits = result["limits"]
         if stop["resource"] == "states":

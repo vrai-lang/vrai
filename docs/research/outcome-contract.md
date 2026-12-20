@@ -105,6 +105,11 @@ The filtered search, which the fragment defers, keeps its stops as `open_goal` t
 
 Unresolved request rows stay `unsupported`, `unresolved`, whatever the conclusion.
 
+| `unsupported` | `affected` empty: every resolved claim row and every mandatory row `unsupported`, `refused` | `affected` names unresolved requests only: affected resolved rows (none today) `unsupported`, `refused`, every other resolved and mandatory row `unchecked`, `prerequisite_unavailable` |
+|---|---|---|
+
+A `load_failure` or `inconclusive` conclusion has no unresolved request row, because the first unresolved request prevails (3.4). The `/3` reader enforces this table and reports a row it cannot read as malformed.
+
 ### 3.4 Summary precedence
 
 The stop is validated first (3.2). Malformed evidence exits 150 and no precedence can turn it into a refusal. When a valid invocation has more than one reason to stop short, the conclusion reports the first of:
