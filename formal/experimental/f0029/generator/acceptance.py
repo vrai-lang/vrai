@@ -41,10 +41,11 @@ def stage(work: Path, row: dict) -> None:
     require(encode(packet["artifact"]) == encode(row["artifact"]), "changed artifact")
     directory = work / "check"
     directory.mkdir(mode=0o700)
-    (directory / "selection").write_text(MODEL)
-    (directory / "surface.json").write_bytes(encode(packet["request"]["surface"]))
+    request = packet["request"]
+    (directory / "selection").write_text(request["identity"]["model"]["binding"]["model"])
+    (directory / "surface.json").write_bytes(encode(request["surface"]))
     if row["strategy"] == "parametric":
-        (directory / "family").write_text(CARRIER)
+        (directory / "family").write_text(request["domain"]["positive_atoms"]["carrier"])
     else:
         (directory / "candidate.json").write_bytes(encode(packet["artifact"]))
 

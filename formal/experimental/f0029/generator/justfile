@@ -5,6 +5,10 @@ export PATH := python_bin + ":" + env("PATH")
 readings results baseline="":
     cd .. && "{{python_bin}}/python3" -B -OO -m generator.readings {{quote(results)}} {{quote(baseline)}}
 
+packet-test pair cohort:
+    just --justfile ../challenge/justfile preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m generator.test_packets {{quote(pair)}} {{quote(cohort)}}
+
 fixtures:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -133,15 +137,47 @@ deadlock host: fixtures
     (cd .. && "{{python_bin}}/python3" -B -OO -m generator.deadlock "$out" "$host")
     dir="$out/anchor/check"
     cp "$tools/FiniteVerify.lean" Barrier{Rows,Deadlock}.lean "$dir/"
+    just _check-controls "$dir" "$tools" FiniteVerify BarrierRows BarrierDeadlock
+    grep -Fx "'F0029.Finite.Run.Blocked.reached' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/BarrierDeadlock.log"
+    grep -Fx "'F0029.Finite.Run.Blocked.predicatesHold' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/BarrierDeadlock.log"
+
+# Host only. The witness is found from the CLI packet after certification.
+variation host source sha model carrier:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    host={{quote(host)}}
+    source={{quote(source)}}
+    [[ "$host" = /private/tmp/generator576.* && "$host" != *:* && "$source" = /*.spock ]]
+    just --justfile ../challenge/justfile preflight
+    tools="$host/driver/proof-only"
+    [[ "$tools/python" -ef "{{python_bin}}/python3" ]]
+    out=$(mktemp -d /private/tmp/progress576.XXXXXXXX)
+    echo "Progress results $out"
+    (cd .. && "{{python_bin}}/python3" -B -OO -m generator.variation "$host" "$out" "$source" \
+        {{quote(sha)}} {{quote(model)}} {{quote(carrier)}})
+    dir="$out/variation/check"
+    cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+    cp ProgressWitness.lean "$dir/"
+    just _check-controls "$dir" "$tools" InductionSelect ProgressWitness
+    grep -Fx "'F0029.Induction.Run.Progress.changing' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/ProgressWitness.log"
+
+_check-controls work proof +leaves:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir={{quote(work)}}
+    tools={{quote(proof)}}
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$dir" = /private/tmp/* && "$dir" != *:* ]]
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in FiniteVerify BarrierRows BarrierDeadlock; do
+    read -r -a leaves <<< {{quote(leaves)}}
+    for leaf in "${leaves[@]}"; do
         just --justfile ../challenge/justfile preflight
+        [[ "$leaf" =~ ^[A-Za-z]+$ && ! -e "$dir/$leaf.olean" ]]
         (cd "$dir" && "{{python_bin}}/python3" -B "$runner" --lean-path "$dir:$tools/modules" \
             "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean") 2>&1 | tee "$dir/$leaf.log"
     done
-    grep -Fx "'F0029.Finite.Run.Blocked.reached' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/BarrierDeadlock.log"
-    grep -Fx "'F0029.Finite.Run.Blocked.predicatesHold' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/BarrierDeadlock.log"
 
 # Public development regression only. Never invoke the challenge scorer.
 deadlock-input dump out: fixtures
@@ -220,7 +256,7 @@ case-leaf shared generator out module:
     [[ "$out" = /private/tmp/* && "$out" != *:* && "$module" =~ ^[A-Za-z]+$ ]]
     just --justfile ../challenge/justfile preflight
     case "$module" in
-        ActorControls|BarrierRows|BarrierControls|BarrierViolation|BarrierDeadlock) cp "$module.lean" "$out/" ;;
+        ActorControls|BarrierRows|BarrierControls|BarrierViolation|BarrierDeadlock|ProgressWitness) cp "$module.lean" "$out/" ;;
     esac
     [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
