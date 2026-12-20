@@ -81,7 +81,10 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
-      - name: Compare experimental multi-log search with the interleaving oracle
+          cargo +1.97 test -q --locked -p spock_report --features experimental-evidence
+          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
+      - name: Compare multi-log search with the interleaving oracle
         working-directory: spock
         run: |
           cargo +1.97 test --locked -p spock_engine --test trace_logs -- --nocapture
@@ -97,6 +100,10 @@ jobs:
             audit2_5_remainder_by_minus_one_is_defined_for_every_int
           cargo +1.97 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
             audit12_const_errors_short_circuit_runtime_errors_and_seq_update
+      - name: Reduced search keeps every error that exact search reports
+        working-directory: spock
+        run: |
+          cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
       - uses: extractions/setup-just@v3
       - name: Check triage progress across pinned Z3 versions
         run: just triage-progress
@@ -130,15 +137,7 @@ jobs:
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
-      - &proof-z3
-        name: Install the pinned proof solver
-        working-directory: spock
-        run: |
-          # Ubuntu Z3 4.13.3 returns unknown for the quantified array witnesses in NV0.
-          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
-          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
-          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
-          z3 --version
+      - uses: ./.github/actions/proof-z3
       - name: Check initial witnesses and initialization failures
         working-directory: spock
         run: |
@@ -162,12 +161,12 @@ jobs:
               exit 1
             fi
           done
+      - name: Check non-vacuity across the F0023 inventory
+        if: github.event_name == 'workflow_dispatch'
+        run: just nonvacuity-corpus
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
-      - name: Compare experimental abstract sends with the acknowledgement oracle
-        if: github.event_name == 'workflow_dispatch'
-        run: just spock-abstract-sends
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -188,7 +187,7 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
-      - *proof-z3
+      - uses: ./.github/actions/proof-z3
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
   # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
@@ -213,9 +212,37 @@ jobs:
           else subset="--every 8 --min-compared 15"; fi
           python3 ci/determinism.py check spock/target/release/spock --max-reference 2 $subset
 
+  diagnostics:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: '1.97'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/proof-z3
+      - name: Install the diagnostics toolchain
+        run: rustup toolchain install 1.97 --profile minimal
+      - name: Compare ordinary reports and verify diagnostics for every model
+        run: just diagnostics-corpus
+      - name: Exercise atomic publication and solver controls
+        if: "!cancelled()"
+        run: just diagnostics-publication
+      - name: Compare ordinary output with the merge base
+        if: "!cancelled()"
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base HEAD origin/main)"
+          just diagnostics-m0 "$RUNNER_TEMP/base"
+
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/spock.yml@')
-    needs: [rust-tests, proof-certs, determinism]
+    needs: [rust-tests, proof-certs, determinism, diagnostics]
     permissions:
       actions: read
       contents: read

@@ -31,6 +31,18 @@ New verification features and checks ship behind an experimental flag. They beco
 
 A PR that makes a feature public links both pieces of evidence. Until then, the flag's help text and any docs say it is experimental. Reviewers block a PR that exposes a new check without both.
 
+## Graduate proof capabilities through the driver
+
+Users supply models, properties and invariants. Vrai picks and runs a strategy to establish them within documented resource limits. A verification capability (a proof strategy, not an individual lemma) stays experimental until its graduating PR links evidence of all five:
+
+1. **Reachability.** The installed certification driver can invoke it through a supported interface.
+2. **Automatic selection.** The driver selects it when appropriate, respecting user intent and budgets, without the user naming the proof technique. Explicit selection stays available.
+3. **Generality.** It works on an independently written model without model-specific Lean or changes to Vrai.
+4. **Measurable benefit.** It expands verified coverage, strengthens a guarantee or reduces verification cost, measured on the cohort.
+5. **Sound failure.** Unsupported inputs, exhausted budgets and unsuccessful proofs stay distinguishable from verified violations.
+
+Supporting lemmas and research may land first. Each research milestone names the driver consumer it is meant for and the evidence that would integrate it.
+
 ## Write issues
 
 Follow the issue format of upstream spock ([example](https://github.com/leostera/spock/issues/60)).

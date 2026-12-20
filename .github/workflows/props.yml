@@ -3,10 +3,27 @@ name: property inventory
 # memoized. Its key excludes docs/, including the headline claim manifest.
 on:
   workflow_dispatch:
+    inputs:
+      temporal_search:
+        description: Experimental bounded search for slow and constrained requests
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
     branches: [main]
+
+concurrency:
+  group: >-
+    props-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -72,9 +89,27 @@ jobs:
           path: ci/temporal_inventory.txt
           if-no-files-found: error
 
+  search:
+    if: github.event_name == 'workflow_dispatch' && inputs.temporal_search
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/proof-z3
+      - run: just experimental-temporal-search-controls
+      - run: just experimental-temporal-search temporal-search
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: temporal-search
+          path: temporal-search/
+          if-no-files-found: error
+
   scan-logs:
     if: always()
-    needs: [inventory]
+    needs: [inventory, search]
     permissions:
       actions: read
       contents: read
