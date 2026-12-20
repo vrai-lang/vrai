@@ -1006,3 +1006,22 @@ experimental-clean-install:
 # Exercise the same controls against a supplied binary without claiming a clean build.
 experimental-installed-controls binary:
     python3 -IB ci/experimental/grammar/install.py {{quote(binary)}}
+
+# Preflight only, with a supplied exporter. No compiler or proof execution.
+experimental-grammar-stage source inputs binary:
+    python3 -B ci/experimental/grammar/pilot.py stage {{quote(source)}} {{quote(inputs)}} {{quote(binary)}}
+
+# Experimental Linux CI only. Compile the pinned admission closure from source.
+experimental-grammar-pilot source inputs:
+    python3 -B ci/experimental/grammar/pilot.py linux {{quote(source)}} {{quote(inputs)}}
+
+experimental-grammar-inventory source inputs:
+    python3 -B ci/experimental/grammar/pilot.py inventory {{quote(source)}} {{quote(inputs)}}
+
+experimental-pilot-rust:
+    test "$(uname -s)" = Linux
+    rustup toolchain install 1.97 --profile minimal
+
+experimental-pilot-lint:
+    actionlint .github/workflows/grammar-pilot.yml
+    just ci-concurrency

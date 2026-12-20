@@ -1,0 +1,65 @@
+name: Experimental grammar and clean install
+
+on:
+  push:
+    branches: [codex/infra-ci]
+
+concurrency:
+  group: >-
+    grammar-pilot-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  clean-install:
+    if: github.repository == 'vrai-lang/vrai' && !github.event.deleted && github.ref == 'refs/heads/codex/infra-ci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just experimental-pilot-rust
+      - run: just experimental-clean-install
+
+  grammar:
+    if: github.repository == 'vrai-lang/vrai' && !github.event.deleted && github.ref == 'refs/heads/codex/infra-ci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just experimental-grammar-test
+      - uses: actions/checkout@v5
+        with:
+          ref: ff633e585551d44c7a63c89324dbe6c66077123c
+          path: admission-source
+          persist-credentials: false
+      - run: just experimental-grammar-inventory admission-source ci/experimental/grammar/probes
+      - run: just experimental-pilot-rust
+      - uses: ./.github/actions/lean
+        with:
+          key: grammar-pilot
+          save: "off"
+      - run: just experimental-grammar-pilot admission-source ci/experimental/grammar/probes
+
+  scan-logs:
+    if: always()
+    needs: [clean-install, grammar]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
