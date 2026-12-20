@@ -84,3 +84,75 @@ reachable deadlock is needed for a non-vacuous replay.
    spock_report. Preserve stopped claims, strict exit 1 for a certified
    violation and distinct unsupported/evidence failures. A successful
    evaluator alone never authorizes a receipt.
+
+## Prototype and limits
+
+Run `just stage INSTALL OUT` in this directory with absolute paths,
+a fresh output directory, and the #553 installation built at the base
+above. The historical #586 commit must be present locally. The gate
+recipe stages `Deadlock.lean` and an importing `Gate.lean` from
+`Gate.in`. From OUT, use the guarded Lean 4.37.0 launcher separately
+for each pass, first with `-j1 -o Deadlock.olean Deadlock.lean`, then
+`-j1 Gate.lean`. Put OUT and INSTALL/checker/modules on LEAN_PATH in
+that order. The inputs and retained streams stay under OUT.
+
+The installed strict parent refused both safe models and the blocked
+model before search (exit 150, no evidence). The prototype then ran
+fresh, isolated, uncached #273 child observations under the same plain
+VM settings. Each event stream supplied the actual program, tagged
+cover or chronological witness, and exit. The source and IR exports
+were independently regenerated. For the single-file captures, the
+parent directory of the unchanged source was the root. A nested entry
+would export a different graph root and fail the installed root check.
+
+| Fresh child | Exit | Rows | Child ms | Engine ms | Kernel check on quoted input |
+|---|---:|---:|---:|---:|---|
+| two_phase_handshake mc, default on | 0 | 4 | 11.03 | 0.949 | IR and proposed model safe, F0029 and independent closure pass |
+| halt, explicit true | 11 | 3 | 8.18 | 0.219 | IR and proposed model unsafe, F0029 and independent deadlock replay pass |
+| halt with division by zero | 150 | 3 | 8.96 | 0.240 | IR expansion error, translated error and step-fault diagnoses, all deadlock checks refuse |
+| two_phase three_rms | 0 | 288 | 10.13 | 1.044 | Preflight refuses source rows, no kernel verdict |
+
+Single diagnostic sample on the host with the existing gated build.
+Times exclude staging, the strict-parent refusal and the checker.
+With the axiom allowlist enforced, the guarded module build took 1.38 s
+and the combined gate 4.72 s (1.28 GiB gate peak), excluding dependencies.
+These timings cover the prototype only.
+
+The two traces both reach x = 0, 1, 2. In the first, a false guard
+disables the only action. In the second, evaluating the guard faults.
+`dead_sound` proves that a successful clean IR path ending in an enabled
+nonterminal deadlock refutes IRSafe. `translated_sound` separately
+refutes SafeC on a plain proposed model. The concrete proofs use
+`decide +kernel` on the quoted observations and the existing F0020,
+F0029, Scope and SourceSem checks. No native decision axiom is used.
+The gate rejects a dropped closure successor with adjusted count, a
+skipped edge, a fault relabeled as exit 11 and substitution of a freshly
+exported disabled policy in the graph, IR or both.
+
+**Proof boundary.** The kernel checks typed data proposed by compiled
+decoding and quotation. It does not prove custody of those bytes, the
+options of the rejected parent as an invocation of the separate child,
+the completeness of the ordered Rust inventory or declaration sites,
+or that the proposed model equals the result of Tr.accept. Plain and
+recording checks and translation run during quotation. The proof covers
+the proposed model, the executed IR as quoted, the F0029 check and
+the independent source decision. This is deliberately short of
+RustSearch.Established and Run.verified. No claim.json is written.
+
+## Implementation estimate
+
+Budget **24–32 further checkpoints** for the installed path covering
+the two demonstrated shapes. This is an engineering estimate based on
+the eight-checkpoint prototype and remaining integration surfaces.
+
+| Work | Checkpoints | Exit criterion |
+|---|---:|---|
+| Enabled-policy closure | 8–10 | Independent inventory and wire binding, policy agreement in alignment, proof of frontend and lowering provenance, installed handshake closure |
+| Deadlock outcome | 10–14 | Typed mandatory failure through Rust acceptance and report, chronological IR proof and translated replay integrated into Evidence, source reading and kernel receipt |
+| Integration and adversarial verification | 6–8 | Chunked checker and projection controls, pinned fresh install, both policy settings, fault and trace mutations, regressions and independent review |
+
+Reassess after the closure milestone. Until a mandatory failure can be
+expressed, exit 11 must withhold certification. The estimate excludes
+terminal exemptions, constraints, support for set-valued messages and
+the other 14 Scope refusals. The measured immediate reach is **one
+closure candidate in 16**. No additional corpus certificates are claimed.

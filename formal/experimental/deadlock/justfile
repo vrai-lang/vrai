@@ -8,4 +8,13 @@ gate out:
     out={{quote(out)}}
     test -d "$out"
     cp Deadlock.lean "$out/"
-    printf '%s\n' 'import Deadlock' '#eval Deadlock.inventory "inventory.json"' > "$out/Gate.lean"
+    cp Gate.in "$out/Gate.lean"
+
+capture install out:
+    python3 -IB capture.py {{quote(install)}} {{quote(out)}}
+
+# Use an absolute fresh output path and an installation from the landing base.
+stage install out:
+    just inventory {{quote(install)}} {{quote(out)}}
+    just capture {{quote(install)}} {{quote(out)}}
+    just gate {{quote(out)}}
