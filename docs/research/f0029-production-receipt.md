@@ -19,10 +19,12 @@ claim change or public graduation follows.
 
 ## Binding and refusal
 
-The trusted production installation retains a byte copy of publish
-and exports that copy in capture mode. When computing tool pins and
-again before deciding eligibility, the driver derives both the file
-digest and the single-unit graph digest from the same retained bytes.
+The [driver](../../formal/experimental/f0029/production.py) pins the
+SHA-256 of the reviewed publish fixture at M4 (`7bed1dd40`) in source.
+Installation checks the retained bytes against that pin before export
+or manifest creation. Computing tool pins and deciding eligibility
+repeat the check and derive the file and graph digests from those bytes.
+Changing the pin requires reviewing the new fixture alongside the proof.
 Missing or inconsistent metadata fails with 150, even if the caller
 would otherwise receive experimental evidence.
 
@@ -82,9 +84,11 @@ shared assembly. Neither a compiled fixture nor user Lean is an input.
 
 `experimental-production-test` saves the CLI report, reconstructed
 packet and independent verifier output under `acceptance`. It requires
-a matching replay and ten packet refusals. Four installation controls
-remove or zero the source digest, substitute a different graph digest,
-or change the retained file. With an intact installation, appending a
+a matching replay and ten packet refusals. Six controls cover a missing
+or zero source digest, a crossed graph, a changed retained file with
+and without matching digests, and substitution before installation.
+The last control checks that a newline leaves the export unchanged
+but prevents installation. With an intact installation, appending that
 newline to the caller's copy yields an experimental-only receipt.
 `experimental-production-transport` substitutes only the guard in a
 disposable install. It exercises the CLI, pins, template dependencies

@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -108,6 +109,32 @@ def disposable(installation: Path, stage: Path) -> Path:
     return tools
 
 
+def substituted_install(installation: Path, other: Path, graph: str, expected_export: str) -> None:
+    """A byte-only edit must not become trusted by rebuilding the bundle."""
+    body = other.read_bytes()
+    case = dict(entry=other.name, model="workers", files={other.name: digest(body)})
+    surface = export(installation, {other.name: body}, case, graph)
+    expect(digest(encode(surface)), expected_export)
+
+    here = Path(__file__).resolve().parent
+    pilot = other.parent / "pilot"
+    (pilot / "fixtures").mkdir(parents=True)
+    shutil.copy(other, pilot / "fixtures")
+    for name in ("justfile", "driver.py", "production.py"):
+        shutil.copy(here / name, pilot)
+    for template in here.glob("*.lean"):
+        (pilot / template.name).symlink_to(template)
+    tools = installation / "proof-only"
+    target = other.parent / "substituted"
+    result = subprocess.run(["just", "experimental-driver-install", (tools / "runner").read_text(),
+                             (tools / "modules").resolve(), tools / "surface_ast_dump",
+                             installation / "spock", target], cwd=pilot, capture_output=True)
+    require(result.returncode != 0 and b"expected reviewed publish fixture" in result.stderr
+            and not (target / "proof-only/production.json").exists(),
+            f"expected substituted fixture refusal, got exit {result.returncode}: {result.stderr[-500:]!r}")
+    print("rejected pre-install substitution with identical export")
+
+
 def manifest_controls(installation: Path, other: Path) -> None:
     stage = other.parent / "damaged"
     path = disposable(installation, stage) / "production.json"
@@ -132,6 +159,9 @@ def manifest_controls(installation: Path, other: Path) -> None:
     path.write_bytes(encode(original))
     (path.parent / PUBLISH.name).write_bytes(other.read_bytes())
     refuse("changed retained source", PUBLISH)
+    path.write_bytes(encode(dict(original, source=digest(other.read_bytes()), graph=graph)))
+    refuse("changed retained source and both digests", other)
+    substituted_install(installation, other, graph, original["export"])
 
 
 def cases(installation: Path, out: Path) -> None:

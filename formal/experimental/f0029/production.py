@@ -23,6 +23,8 @@ ALIASES = {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyNoTypeChe
 COMMON = ["DriverSelect", "ParametricInput", "RecordBase", "RecordStep", "DriverUniversal"]
 DOMAIN = {"positive_atoms": {"carrier": "Worker"}}
 ENTRY = "publish.spock"
+# M4 at 7bed1dd40. A fixture change needs review alongside the proof.
+REVIEWED_SHA256 = "02a05c013f4586af22f0a21f0ced8958cb4248bb5687340c4cf3f911bc79553d"
 
 
 def templates(directory: Path) -> dict[str, str]:
@@ -33,7 +35,9 @@ def templates(directory: Path) -> dict[str, str]:
 def source_digests(directory: Path) -> tuple[str, str]:
     # This fixture is one UTF-8 unit with no import edges. Match Local::load.
     body = (directory / ENTRY).read_bytes()
-    return digest(body), digest(encode([ENTRY, {ENTRY: body.decode()}, []]))
+    source = digest(body)
+    require(source == REVIEWED_SHA256, "inconsistent production source: expected reviewed publish fixture")
+    return source, digest(encode([ENTRY, {ENTRY: body.decode()}, []]))
 
 
 def checked_manifest(directory: Path) -> dict:
