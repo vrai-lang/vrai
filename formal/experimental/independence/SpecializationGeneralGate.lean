@@ -2,6 +2,7 @@ import SpecializationGeneralBoundKeys
 import SpecializationGeneralCatalog
 import SpecializationGeneralRegistry
 import SpecializationGeneralArguments
+import SpecializationGeneralCache
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -20,7 +21,12 @@ run_cmd do
                ``Catalog.Well.declarations,
                ``Builtins.ground,
                ``lookupT,
-               ``resolve] do
+               ``resolve,
+               ``Tables.shown,
+               ``allocName,
+               ``freshAlloc,
+               ``Ready.hit,
+               ``Ready.miss] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -37,5 +43,10 @@ run_cmd do
 #print axioms Builtins.ground
 #print axioms lookupT
 #print axioms resolve
+#print axioms Tables.shown
+#print axioms allocName
+#print axioms freshAlloc
+#print axioms Ready.hit
+#print axioms Ready.miss
 
 end Independence.General
