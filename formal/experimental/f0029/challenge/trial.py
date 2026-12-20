@@ -6,7 +6,7 @@ import sys
 
 from blind import command, invoke, save, sha
 from blind_evidence import Snapshot, observe
-from challenge.freeze import verify
+from challenge.freeze import capture_root, verify
 from driver import ANCHOR_ENDPOINT, PRODUCTION_ENDPOINT, decode, digest, encode, require
 from driver_report import report_for
 
@@ -31,9 +31,9 @@ def inputs(model: str, carrier: str, safe: str, safe_hash: str,
 def capture(manifest: Path, expected: str, *args: str) -> None:
     installation, _ = verify(manifest, expected)
     cases = inputs(*args)
-    # The installation path is pinned. Even a partially completed run spends
+    # The manifest pins the directory. Even a partially completed run spends
     # this directory. There is no output argument, resume mode or overwrite.
-    root = installation.parent / "challenge576-first"
+    root = capture_root(manifest)
     root.mkdir(mode=0o700)
     print(root, flush=True)
     save(root / "inputs.json", encode(dict(manifest=expected, cases=cases)))
@@ -141,7 +141,7 @@ def assess(installation: Path, tools: dict, case: dict, snapshot: Snapshot) -> t
 
 def score(manifest: Path, expected: str, seal: str, destination: str) -> None:
     installation, tools = verify(manifest, expected)
-    root = installation.parent / "challenge576-first"
+    root = capture_root(manifest)
     raw = (root / "capture.json").read_bytes()
     require(digest(raw) == seal, "changed capture")
     index = decode(raw)

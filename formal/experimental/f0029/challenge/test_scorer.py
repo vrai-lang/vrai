@@ -4,16 +4,71 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from blind_evidence import Snapshot
 from challenge import trial
-from driver import decode, digest
+from challenge.freeze import DRIVER, HERE, sha
+from driver import decode, digest, encode
 
 
 class Scorer(unittest.TestCase):
     drivers: Path
     paired: Path
+
+    def test_production_freeze_and_score_entry_points(self):
+        # Exercise the real gates on the accepted installation. Only the outer
+        # challenge envelope is new. Preserve the original commands and receipts.
+        def recipe(*args, rejection=None):
+            run = subprocess.run(["just", "--justfile", HERE / "justfile", *args],
+                                 text=True, capture_output=True)
+            if rejection is None:
+                self.assertEqual(run.returncode, 0, run.stderr)
+            else:
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(rejection, run.stderr)
+            return run.stdout.strip()
+
+        with TemporaryDirectory(dir="/private/tmp") as directory:
+            base = Path(directory)
+            manifest = base / "development.json"
+            fingerprint = recipe("freeze", self.drivers / "production", DRIVER, manifest)
+            self.assertEqual(fingerprint, sha(manifest))
+            pins = decode(manifest.read_bytes())
+            lock = decode((self.paired / "installations.json").read_bytes())["production"]
+            self.assertEqual(pins["lock"]["tools"], lock["tools"])
+            self.assertEqual(len(pins["inventory"]["sources"]), 365)
+            recipe("verify", manifest, fingerprint)
+            root = base / "challenge576-first"
+            root.mkdir()
+            moved = root / manifest.name
+            moved.write_bytes(manifest.read_bytes())
+            recipe("verify", moved, fingerprint, rejection="changed trial directory")
+
+            safe = self.paired / "barrier/safe.spock"
+            mutant = self.paired / "mutant/source/mutant.spock"
+            cases = trial.inputs("example", "Peer", str(safe), sha(safe), str(mutant), sha(mutant))
+            runs = []
+            retained = [self.paired / "barrier-production-warm", self.paired / "mutant"]
+            for case, original in zip(cases, retained, strict=True):
+                work = root / case["id"]
+                work.mkdir()
+                source = Path(case["directory"]) / case["entry"]
+                trial.save(work / source.name, source.read_bytes())
+                for filename in ("record.json", "stdout", "stderr"):
+                    trial.save(work / filename, (original / filename).read_bytes())
+                runs.append(decode((work / "record.json").read_bytes()))
+            seal = trial.save(root / "capture.json", encode(dict(manifest=fingerprint, cases=cases, runs=runs)))
+            out = base / "score"
+            recipe("score", manifest, fingerprint, "0" * 64, out, rejection="changed capture")
+            recipe("score", manifest, fingerprint, seal, out)
+            for case, original in zip(cases, retained, strict=True):
+                self.assertEqual((out / (case["id"] + ".packet.json")).read_bytes(),
+                                 (original / "packet.json").read_bytes())
+            result = decode((out / "safe.json").read_bytes())
+            self.assertEqual(result["dimensions"]["production_correspondence"], "established")
+            self.assertEqual(decode((out / "mutant.json").read_bytes())["status"], "violation")
 
     def test_single_model_exports_are_stable_but_receipts_are_fresh(self):
         # #597. Use only public development inputs, in fresh exporter processes

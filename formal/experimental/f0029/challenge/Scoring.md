@@ -11,6 +11,14 @@ and receipt from the retained bytes and pinned installation. This checks
 the binding of the installed verifier result. It does not run Lean again.
 It writes a separate result for each source before judging the pair.
 
+**Custody is part of the protocol.** The coordinator must retain the
+first-run capture SHA-256 from the live trial output independently of the
+bundle, before scoring or transferring files. Use that value at scoring.
+Replacing the bundle and recomputing both the receipt and the outer seal
+can pass offline consistency checks if the scorer accepts a replacement
+digest. A missing independent record or a mismatch prevents acceptance.
+See the [preregistration](Preregistration.md).
+
 | Checked evidence | Invariant preservation | Fault freedom | Deadlock freedom | Production correspondence |
 |---|---|---|---|---|
 | Production family with both requests and deadlock on | established | established | established | established |
