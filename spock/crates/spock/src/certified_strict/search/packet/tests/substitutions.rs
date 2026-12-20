@@ -117,12 +117,72 @@ fn imports(directory: &Path, file: &Path, body: &str) -> Result<()> {
     Ok(())
 }
 
+fn staged_files(c: &Captured) -> Result<()> {
+    let stage = c.stage()?;
+    let path = stage.directory.path().join("rust-run.json");
+    stage.check(c)?;
+    let reject = |reason: &str| {
+        let err = stage.check(c).expect_err(reason);
+        assert!(err.to_string().contains(reason), "{err}");
+        assert!(!stage.directory.path().join("claim.json").exists());
+        println!("rejected {err}");
+    };
+    let mut changed = stage.bytes.clone();
+    changed.push(b'\n');
+    assert_eq!(decode(&changed)?, decode(&stage.bytes)?);
+    fs::write(&path, changed)?;
+    reject("staged bytes changed");
+    let text = std::str::from_utf8(&stage.bytes)?;
+    let duplicate = text.replacen("\"cached\":false", "\"cached\":true,\"cached\":false", 1);
+    assert_ne!(duplicate, text);
+    fs::write(&path, duplicate)?;
+    reject("duplicate JSON key");
+    #[cfg(unix)]
+    {
+        let other = stage.directory.path().join("same-bytes");
+        fs::write(&other, &stage.bytes)?;
+        fs::remove_file(&path)?;
+        std::os::unix::fs::symlink(other, &path)?;
+        reject("invalid staged file");
+    }
+    Ok(())
+}
+
+fn invocation(c: &Captured) -> Result<()> {
+    let options = &c.frozen.call.options;
+    let mut proof = options.clone();
+    proof[0].0 = "experimental-certify".into();
+    let args = &c.frozen.argv;
+    let child = args
+        .iter()
+        .enumerate()
+        .filter_map(|(i, arg)| {
+            let name = arg.strip_prefix("--")?;
+            let value =
+                args.get(i + 1).filter(|s| !s.starts_with("--")).cloned().unwrap_or_default();
+            Some((name.to_owned(), value))
+        })
+        .collect::<Vec<_>>();
+    for (label, replacement) in [
+        ("proof-only invocation", proof.as_slice()),
+        ("child switches as parent", child.as_slice()),
+        ("dropped parent option", &options[1..]),
+    ] {
+        let mut packet = c.packet()?;
+        packet.options = replacement;
+        reject(c, label, serde_json::to_value(packet)?, "staged packet differs")?;
+    }
+    Ok(())
+}
+
 pub(super) fn run(directory: &Path, source: &Path, one: &Captured, two: &Captured) -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let file = scratch.path().canonicalize()?.join("main.spock");
     let body = fs::read_to_string(source)?;
     repeated(directory, &file, &body)?;
     imports(directory, &file, &body)?;
+    staged_files(two)?;
+    invocation(two)?;
     let mut wrong_exit = two.output.clone();
     wrong_exit.status = one.output.status;
     let err = observe::observe(&two.frozen, &wrong_exit, &two.public).err().unwrap();

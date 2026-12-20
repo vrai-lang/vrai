@@ -38,6 +38,7 @@ fn transport(c: &Captured, bytes: &[u8], mode: &str, label: &str, reason: &str) 
         r#"
 from hashlib import sha256
 from pathlib import Path
+import signal
 import sys
 root = Path(__file__).parent
 mode = (root / "mode").read_text()
@@ -45,13 +46,15 @@ data = (root / "payload").read_bytes()
 reply = Path("claim.json")
 if mode == "indirect":
     reply.symlink_to(root / "payload")
-else:
+elif mode != "withhold":
     reply.write_bytes(data)
 if mode != "silent":
     print("claim-sha256", sha256(data).hexdigest(), file=sys.stderr)
 if mode == "rewrite":
     reply.write_bytes(data.replace(b'"slot":0', b'"slot":1'))
-print("certified")
+print("certified", flush=True)
+if mode == "killed":
+    signal.raise_signal(signal.SIGKILL)
 if mode == "extra":
     print("certified")
 sys.exit(1 if mode == "failed" else 0)
@@ -66,6 +69,12 @@ sys.exit(1 if mode == "failed" else 0)
         seal: sha256(b"transport test").map_err(failure)?,
     };
     let err = checker.verify(c, &stage, input).err().expect(label);
+    if mode == "withhold" {
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
     refused(c, label, err, reason);
     Ok(())
 }
@@ -89,6 +98,8 @@ pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Capture
     for (mode, reason) in [
         ("prior", "unexpected prior reply"),
         ("failed", "B1/B2 verifier Some(1)"),
+        ("killed", "B1/B2 verifier None"),
+        ("withhold", ""),
         ("extra", "B1/B2 verifier Some(0)"),
         ("indirect", "missing or indirect checked reply"),
         ("silent", "reply differs from checker process"),

@@ -1,6 +1,8 @@
 """#585 checkpoint 16. The pinned consumer is not yet kernel-reducible."""
 from __future__ import annotations
 
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import runpy
@@ -39,10 +41,59 @@ def damaged(directory: Path) -> None:
             print(f"rejected missing {leaf} before search")
 
 
+def substitute(copy: Path, original: Path, attack: str) -> None:
+    checker = copy / "checker"
+    leaf = "RustSearchVerify.lean"
+    target = checker / leaf
+    if attack == "extra module":
+        module = checker / "modules/RustSearchReadiness.olean"
+        with module.open("xb") as f:
+            f.write((checker / "modules/SemOutcome.olean").read_bytes())
+        return
+    # The copy shares inodes with the installation. Break each link first.
+    target.unlink()
+    if attack == "same bytes via symlink":
+        target.symlink_to(original / "checker" / leaf)
+        return
+    require(attack in ("imports only", "resealed imports only"), "unknown control")
+    target.write_bytes(b"import RustSearchQuote\n")
+    if attack == "resealed imports only":
+        manifest = checker / "manifest.json"
+        data = CASES["parse"](manifest.read_bytes())
+        data["hashes"][leaf] = sha256(target.read_bytes()).hexdigest()
+        manifest.unlink()
+        manifest.write_text(json.dumps(data, sort_keys=True))
+        seal = copy / "seal"
+        seal.unlink()
+        seal.write_text(sha256(manifest.read_bytes()).hexdigest() + "\n")
+
+
+def substitutions(directory: Path) -> None:
+    pinned = {name: (directory / name).read_bytes() for name in
+              ("checker/RustSearchVerify.lean", "checker/manifest.json", "seal")}
+    for attack, diagnostic in [
+        ("imports only", "checker input changed: RustSearchVerify.lean"),
+        ("resealed imports only", "checker manifest differs from installed CLI"),
+        ("same bytes via symlink", "checker input changed: RustSearchVerify.lean"),
+        ("extra module", "verifier file set changed"),
+    ]:
+        with TemporaryDirectory(dir="/private/tmp") as root:
+            copy = Path(root) / "install"
+            shutil.copytree(directory, copy, copy_function=os.link)
+            substitute(copy, directory, attack)
+            require(all((directory / name).read_bytes() == data for name, data in pinned.items()),
+                    "control changed original installation")
+            result = failed(copy, "two_procs")
+            require(result["engine"] is None and diagnostic in result["error"],
+                    f"{attack}: unexpected refusal {result}")
+            print(f"rejected {attack} before search")
+
+
 def captures(directory: Path, scratch: Path) -> None:
     runs = {CASES["compare"](directory, scratch, model, code) for model, code in MODELS}
     require(len(runs) == 2, "reused nonce")
     damaged(directory)
+    substitutions(directory)
 
 
 def readiness(directory: Path) -> None:

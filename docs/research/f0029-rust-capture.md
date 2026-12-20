@@ -269,3 +269,36 @@ requires this exact refusal. Local nested process permissions prevented
 the installed parent from acquiring the lane slot in the author sandbox.
 The host check rejects that earlier failure. Positive acceptance and the
 ordinary performance comparison remain open.
+
+## 17–20. Independent refusal controls
+
+The controls exercise three separate boundaries.
+
+* `experimental-rust-search-negative` stages the reviewed sources without
+  compiling them. It checks the independent pin over the proof inputs,
+  both installed wrappers and the compiled import specification. It
+  exercises both import audits and the guard and axiom diagnostic reader.
+  A diagnostic fixture cannot issue a claim.
+* `experimental-rust-evidence-accept` runs the Rust controls with real
+  searches and no Lean build. These include an import that changes
+  resolution with all previously read files intact, repeated requests
+  with a shared declaration, a generated range check with unchanged
+  trace, the other legal interleaving and individual missing trace rows.
+  The parent compares the original ordered options, requests, tagged
+  rows and staged bytes. A test-only child exercises the reply transport,
+  including death after a success marker, a missing reply, a changed
+  slot and resealed stale identities. Contradictory conclusions must
+  fail against the engine before report assembly, even when the checker
+  did not run. These tests supply no evidence of semantic acceptance.
+* The sealed readiness gate repeats the Rust controls. It also runs the
+  installed CLI on damaged copies. Replacing the proof with only imports
+  must fail even after updating both the manifest and external seal.
+  The independently embedded pin stays fixed. An extra compiled module
+  or an indirect proof input must also fail before search. Once search
+  has run, verification failure must preserve the raw engine answer,
+  with strict exit 150 and no public claim.
+
+The exact generated slot and source occurrence still require the checked
+consumer. Rust checks agreement with the retained request and rules out
+impossible offsets. A transport rejection cannot establish that the
+consumer rejects a semantically wrong but internally consistent input.
