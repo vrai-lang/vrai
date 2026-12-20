@@ -1,9 +1,9 @@
 # #577 statement audit: exact-head sign-off packet
 
-**DRAFT. Do not sign.** This stays a draft until the OPS-62 host acceptance
-of this head reports, and until Josh reviews it. Each evidence item below
-says whether it comes from host acceptance or from a scratch run on the
-audit lane. Scratch runs are evidence for review, not acceptance.
+**Ready for Josh's review.** OPS-62 host acceptance of this head passed
+at 2026-12-20 23:22Z (section 6). Each evidence item below says whether it
+comes from host acceptance or from a scratch run on the audit lane.
+Scratch runs are evidence for review, not acceptance.
 
 - **Head:** `claude/577-audit-2` at `2ec3fc1c5`.
 - **Detailed record:** [577-signoff.md](577-signoff.md) at the same head,
@@ -115,7 +115,7 @@ Lean controls and `statement_audit_test.py`, run by
 | E8 | Deadlock in M8.2 publish, M8.2 tcommit and Rust. | Section 2, items 1 to 3. |
 | E9 | Removing the `formAgrees` gate is not caught by an endpoint control. | Plain delta always yields a definitionally equal form, so the gate is a second line. `formAgrees` is tested directly instead. |
 
-## 6. Evidence at this head, and what is pending
+## 6. Evidence at this head
 
 | Evidence | Where | Status |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ Lean controls and `statement_audit_test.py`, run by
 | External strict (M8.2 ×3, SI-05) at `2ec3fc1c5` | `/private/tmp/vrai-577-a3/ext14.log` | scratch: EXIT 0 |
 | Mutation and red-before runs | `/private/tmp/vrai-577-a3/{mut4,mut5,red13,probe2,kc}` | scratch, at the CP13 to CP16 Lean content |
 | Independent re-review of df7c996b8 | coordinator | READY. Two follow-ups landed in `2ec3fc1c5`. |
-| **Host acceptance, installed and external strict, at this head** | **OPS-62** | **pending** |
+| **Host acceptance at this head** | **OPS-62, 2026-12-20 23:22Z** | **PASSED**: 19 unit tests OK; installed 537/537; external m82 publish 51, tcommit 148, bounded 84, si05 139 |
 
 Ops commands, from `formal/experimental/f0029` at `2ec3fc1c5`:
 
