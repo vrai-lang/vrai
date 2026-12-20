@@ -5,6 +5,7 @@ plan out:
     just --justfile SpecializationGeneral.just plan {{quote(out)}}
     printf "just --justfile %q inputs %q %q\n" "$PWD/SpecializationDiscovery.just" {{quote(out)}}/matrix {{quote(out)}}
     printf "just --justfile %q qualified %q %q\n" "$PWD/SpecializationDiscovery.just" {{quote(out)}}/ast_dump {{quote(out)}}
+    printf "just --justfile %q pending %q %q\n" "$PWD/SpecializationDiscovery.just" {{quote(out)}}/ast_dump {{quote(out)}}
     just --justfile SpecializationDiscovery.just modules {{quote(out)}}
     printf "just --justfile %q compare %q %q\n" "$PWD/SpecializationDiscovery.just" {{quote(out)}}/matrix {{quote(out)}}
 
@@ -138,4 +139,56 @@ qualified dump out:
     if invalid.get("lowered") != {"m": "expected `Bool`, found `Int`"}:
         raise SystemExit(f"missing Rust caller refusal: {invalid.get('lowered')}")
     (directory / "invalid.json").write_text(json.dumps(invalid))
+    PY
+
+pending dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(dump)}} {{quote(out)}} <<'PY'
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+    directory = Path(sys.argv[2]) / "pending"
+    directory.mkdir()
+    # Independent parser exports for caller rollback and diagnostic order.
+    common = """struct Box<A> { value: A }
+    impl<A> Box<A> {
+        fn keep(x: A) -> A { x }
+    }
+    struct Dormant<T> { value: T }
+    impl<T> Dormant<T> {
+        fn unused(x: T) -> T { x }
+    }
+    struct S { n: Int }
+    impl S {
+        action init() -> S {
+            let a = Box::<Int>::keep(7);
+            let b = Box::<Nat>::keep(3);
+            S { n: a }
+        }
+        action next(self) -> S { self }
+    }
+    model m { init = S::init; next = S::next; deadlock = false; }
+    """
+    bad_caller = "expected `Bool`, found `Int`"
+    bad_method = "expected `Int`, found `Bool`"
+    repeated = common.replace("Box::<Nat>", "Box::<Int>")
+    queued = repeated.replace("-> A { x }", "-> A { true }")
+    cases = [
+        ("before", common.replace("let a =", "let wrong: Bool = 5; let a ="), bad_caller),
+        ("between", common.replace("let b =", "let wrong: Bool = 5; let b ="), bad_caller),
+        ("queued", queued, bad_method),
+        ("precedence", queued + "fn later() -> Bool { 6 }\n", bad_method),
+        ("repeated", repeated, None),
+        ("unused", common.replace("Box::<Int>::keep(7)", "7").replace("Box::<Nat>::keep(3)", "3"), None),
+    ]
+    for label, source, expected in cases:
+        path = directory / (label + ".spock")
+        path.write_text(source)
+        export = json.loads(subprocess.check_output([sys.argv[1], path], text=True))
+        if export.get("lowered") != {"m": expected}:
+            raise SystemExit(f"{label}: Rust returned {export.get('lowered', export.get('error'))}")
+        path.with_suffix(".json").write_text(json.dumps(export))
+    print("Rust checked caller rollback, queued rejection, precedence, repeated and unused cases")
     PY

@@ -1,3 +1,5 @@
+import SpecializationDiscoveryControls
+import SpecializationDiscoveryReadback
 import SpecializationDiscoveryOutcome
 import SpecializationDiscoveryRelocation
 import SpecializationDiscoveryQueues

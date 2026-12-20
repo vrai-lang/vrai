@@ -1,6 +1,6 @@
 # SI-05 discovery from the original graph
 
-[Discovery](SpecializationDiscoveryInventory.lean) takes the parser graph,
+[assess](SpecializationDiscoveryOutcome.lean) takes the parser graph,
 the selected model name and a pending-round budget (default `checkDepth`).
 The intended consumer is the experimental F0029 evidence provider. This
 gate does not change the installed certification driver.
@@ -18,7 +18,48 @@ and their resolved allocation identity. Keep the two orders separate.
 A classifier refusal still applies to the entire input. The two branches
 have separate gates.
 
-## What is proved
+## Production outcomes
+
+`assess` runs production before consulting the [syntactic inventory](SpecializationDiscoveryInventory.lean).
+The experimental evidence provider may consume only an **accepted** inventory.
+The theorem `assess_sound` covers all three outcomes.
+
+* **Accepted** includes the measured execution. The production state is
+  exactly the state returned by `Front.run`. [References](SpecializationDiscoveryReferences.lean)
+  compares distinct source occurrences against all ordinary function
+  resolutions immediately after checking callers. It also checks the ordered
+  reference lists, including duplicates, by enclosing callable. Each path
+  retains the selected method key through the final recording.
+  [Queues](SpecializationDiscoveryQueues.lean) compares allocation order
+  relative to the declared type count, type origins, completed slots,
+  and the ordered queue and poll stamps. Stamps include the actual unit,
+  owner, method key, method name and original binder substitution.
+  [Readback](SpecializationDiscoveryReadback.lean) checks the installed
+  signature, parameter names, selector tail and translation dependencies
+  for every queued method, including missing conversions and the ordinary
+  fallback table. The declaring unit can differ from the catalog slot.
+* **Rejected** carries the complete production diagnostic. At the default
+  budget `rejection_iff` holds in both directions for non-resource errors,
+  even outside the inventory grammar. [Production phases](SpecializationDiscoveryPhases.lean)
+  use `defineCallable`, `collect`, `lowerModel` and `firstError` directly.
+  Failed callers roll back, later callers still run, and the checker
+  sorts diagnostics after the first drain. Syntactic sites alone never
+  establish a successful request.
+* **Exhausted** identifies the first or second drain, a checker depth
+  diagnostic or the traversal depth bound. `depthError` recognizes the
+  checker's current resource messages. [Metering](SpecializationDiscoveryMeter.lean)
+  observes each production poll, including the final empty one. Each
+  drain gets `min budget checkDepth` polls. A short drain stops before
+  selection of any diagnostics it would have returned. Completed drains
+  are stable at larger budgets. At the production limit a short drain
+  erases to the actual checker loop-limit error.
+
+Outside the three outcomes, `Except.error` reports a missing scope or a
+failed correspondence check. A mismatch in the predicted work after a
+completed run is an audit failure. It cannot produce a program rejection,
+a budget result or evidence.
+
+## Source and translation theorems
 
 * [reader](SpecializationDiscoverySource.lean) factors the real
   `checkModelInfo` continuation, including failure.
@@ -48,8 +89,16 @@ have separate gates.
   fuel, in the **same environment and enclosing model constructor**.
   The observations include values, faults, empty successor lists and
   verdicts. It makes no claim about edits to the enclosing model.
+* [independence](SpecializationDiscoveryOutcome.lean) starts from
+  `assess g name n = .ok (.accepted i r)`. For any selected hit it relates
+  the original method's production translation to any projected order
+  drawn from the inventory retaining that hit. [Relocation](SpecializationDiscoveryRelocation.lean)
+  transports the body across unit numbers, including the conversion
+  marker. Translation equality includes exact errors at common fuel.
+  SI-05 then gives the same observations for another such order, again
+  at a **common environment and enclosing model constructor**.
 
-## Scope and remaining production obligation
+## Scope and reassessment
 
 The entry may use ordinary imports and model inheritance. Generic owners
 have one stored field of the first parameter type, one inherent impl
@@ -58,20 +107,22 @@ apply to each reached tuple, including the optional second ground or
 literal-range argument. The [traversal](SpecializationDiscoveryTraversal.lean)
 covers positional calls, action probes, simple lets, guards, blocks,
 explicit struct fields and complete conditionals without context-driven
-arm reordering. It refuses calls in operands whose order is left open,
+arm reordering. It excludes nested generic calls in arguments because
+production appends references after checking arguments. It also refuses
+calls in operands whose order is left open,
 receiver dispatch, generic model settings, unsupported declarations
 and unrecognized forms. Model settings must be paths, Booleans or lists
 of paths. Model validity is still checked by production.
 
-The source inventory describes syntactic sites. It cannot by itself
-establish that a caller reaches them. The `invalidCaller` regression has
-three sites and a type error before the first call in its initializer.
-Rust and the recording checker reject that model. A production agreement
-theorem must preserve the actual diagnostic on rejection. On completed
-runs it still needs to connect traversal to the concrete body checks,
-pending queue, both drains and the recorded reads of the original methods.
-Allocation order, caller resolution and provider results on parser exports
-are executable checks at this checkpoint.
+This is a checked correspondence for each accepted execution. No caller
+typing rules, recording assumptions or traversal-completeness hypotheses
+are supplied. There is no proof that every production success inside a
+syntactic fragment must pass reconciliation. The action probe count is a
+source prediction. Production records the committed function reference
+once and the allocation effect, without a separate event for each probe.
+A claim about the full internal sequence would need another observation
+point in the checker. The comparison with alternate schedules concerns a
+selected body in the projected batch, without rechecking edited models.
 
 ## Reproduction
 
@@ -84,3 +135,11 @@ only graphs and model names to the new driver. The reference comparison
 runs afterwards. The qualified fixture tests two aliased imports in both
 file orders, two same-named methods at different ordinals, an unused
 caller and the invalid caller.
+
+[Pending controls](SpecializationDiscoveryControls.lean) use parser exports
+with Rust lowering results. Caller errors before the first call and
+between two calls leave zero committed jobs. A later uncalled sibling
+can still queue two jobs. A queued error earlier in the file wins over a
+caller error collected first. The checks compare diagnostic file, span
+and text and exercise budgets one poll short. Repeated requests share
+one job, and two unused generic declarations leave both drains empty.
