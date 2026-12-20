@@ -519,6 +519,10 @@ pub enum UnknownReason {
     UnvalidatedViolation {
         violation: RawViolation,
     },
+    /// A retained exit-11 observation. Its trace must match the accepted source replay.
+    UnvalidatedDeadlock {
+        trace: Digest,
+    },
     Budget {
         resource: Text,
     },
@@ -592,7 +596,13 @@ impl ClaimStatus {
     }
 
     fn is_unvalidated_violation(&self) -> bool {
-        matches!(self, ClaimStatus::Unknown(UnknownReason::UnvalidatedViolation { .. }))
+        matches!(
+            self,
+            ClaimStatus::Unknown(
+                UnknownReason::UnvalidatedViolation { .. }
+                    | UnknownReason::UnvalidatedDeadlock { .. }
+            )
+        )
     }
 }
 
@@ -859,6 +869,23 @@ impl AcceptedReplay {
     }
 }
 
+/// A deadlock names the mandatory check itself. It has no predicate key or slot.
+/// Only the engine-linked driver supplies this candidate, never the proof-only wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeadlockCandidate {
+    pub identity: RunIdentity,
+    pub origin: ModelKey,
+    pub trace: Digest,
+    pub receipt: Digest,
+}
+
+/// An accepted mandatory replay is bound to the exact inventory and trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedDeadlock {
+    candidate: DeadlockCandidate,
+    inventory: RequestInventory,
+}
+
 /// The driver's first specific reason it could not decide the scope, and the requests it names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -884,6 +911,7 @@ pub enum Certification {
     Inconclusive(OpenObligation),
     Safe(AcceptedSafety),
     Violation(AcceptedReplay),
+    Deadlock(AcceptedDeadlock),
 }
 
 impl Certification {
@@ -916,13 +944,16 @@ impl Certification {
             Certification::Safe(safe) if safe.covered.contains(key) => ClaimStatus::Established,
             Certification::Safe(_) => ClaimStatus::Unchecked(OmissionReason::OutsideScope),
             Certification::Violation(replay) if replay.key == *key => ClaimStatus::Refuted,
-            Certification::Violation(_) => ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure),
+            Certification::Violation(_) | Certification::Deadlock(_) => {
+                ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure)
+            }
         }
     }
 
     /// A mandatory obligation's status in the certified tier: typed safety includes them all.
-    fn mandatory_status(&self) -> ClaimStatus {
+    fn mandatory_status(&self, obligation: Mandatory) -> ClaimStatus {
         match self {
+            Certification::Deadlock(_) if obligation == Mandatory::Deadlock => ClaimStatus::Refuted,
             Certification::Safe(_) => ClaimStatus::Established,
             Certification::NotRequested => ClaimStatus::Unchecked(OmissionReason::NotRequested),
             Certification::Unsupported(refusal) => {
@@ -935,7 +966,9 @@ impl Certification {
                     obligation: open.obligation.clone(),
                 })
             }
-            Certification::Violation(_) => ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure),
+            Certification::Violation(_) | Certification::Deadlock(_) => {
+                ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure)
+            }
         }
     }
 
@@ -944,6 +977,7 @@ impl Certification {
         match self {
             Certification::Safe(safe) => Some((&safe.identity, &safe.inventory)),
             Certification::Violation(replay) => Some((&replay.identity, &replay.inventory)),
+            Certification::Deadlock(dead) => Some((&dead.candidate.identity, &dead.inventory)),
             _ => None,
         }
     }
@@ -952,6 +986,7 @@ impl Certification {
         match self {
             Certification::Safe(safe) => Some(safe.scope),
             Certification::Violation(replay) => Some(replay.scope),
+            Certification::Deadlock(_) => Some(CertifiedScope::SourceModel),
             _ => None,
         }
     }
@@ -1079,6 +1114,8 @@ pub enum Rejection {
         checker: Digest,
     },
     NoObligations,
+    DeadlockInventory,
+    DeadlockObservation,
     DuplicateCoverage(Box<RequestKey>),
     /// A covered key that the inventory does not request as a resolved safety claim.
     UnrequestedCoverage(Box<RequestKey>),
@@ -1166,6 +1203,43 @@ pub fn accept(
             Ok(Certification::Inconclusive(OpenObligation { obligation }))
         }
     }
+}
+
+/// Only the source-model search can replay an enabled deadlock. The engine
+/// observation is checked separately, when assembling the report for this run.
+pub fn accept_deadlock(
+    candidate: DeadlockCandidate,
+    checker: CheckerVerdict,
+    expected: &Expected,
+) -> Result<Certification, EvidenceError> {
+    bind_identity(&candidate.identity, expected.identity)?;
+    if expected.scope != CertifiedScope::SourceModel {
+        return Err(reject(Rejection::Scope {
+            expected: expected.scope,
+            found: CertifiedScope::SourceModel,
+        }));
+    }
+    checker_accepted(&checker, &candidate.receipt)?;
+    if candidate.origin != expected.identity.model {
+        return Err(reject(Rejection::CrossedOrigin(Box::new(candidate.origin))));
+    }
+    let inventory = expected.inventory;
+    if inventory.model != expected.identity.model
+        || inventory.mandatory
+            != BTreeSet::from([
+                Mandatory::Initialization,
+                Mandatory::TypeChecks,
+                Mandatory::Deadlock,
+            ])
+        || inventory.requests.is_empty()
+        || inventory
+            .requests
+            .iter()
+            .any(|r| r.key.kind != ClaimKind::Invariant || r.resolution != Resolution::Resolved)
+    {
+        return Err(reject(Rejection::DeadlockInventory));
+    }
+    Ok(Certification::Deadlock(AcceptedDeadlock { candidate, inventory: inventory.clone() }))
 }
 
 fn bind_identity(found: &RunIdentity, expected: &RunIdentity) -> Result<(), EvidenceError> {
@@ -1465,6 +1539,20 @@ impl VerificationReport {
         {
             return Err(coverage(CoverageError::Identity));
         }
+        if let Certification::Deadlock(dead) = &certification {
+            let observed = ClaimStatus::Unknown(UnknownReason::UnvalidatedDeadlock {
+                trace: dead.candidate.trace.clone(),
+            });
+            if scope != RunScope::Model
+                || raw.cached
+                || raw.exit != Some(11)
+                || !mandatory
+                    .iter()
+                    .any(|m| m.obligation == Mandatory::Deadlock && m.engine.status == observed)
+            {
+                return Err(reject(Rejection::DeadlockObservation));
+            }
+        }
         Ok(VerificationReport { identity, inventory, scope, raw, claims, mandatory, certification })
     }
 
@@ -1529,9 +1617,22 @@ impl VerificationReport {
         }
     }
 
+    // Assembly checked the observed trace digest and the raw execution.
+    fn engine_mandatory_status(&self, m: &MandatoryResult) -> ClaimStatus {
+        if matches!(self.certification, Certification::Deadlock(_))
+            && m.obligation == Mandatory::Deadlock
+        {
+            ClaimStatus::Refuted
+        } else {
+            m.engine.status.clone()
+        }
+    }
+
     pub fn engine_outcome(&self) -> EngineOutcome {
+        let mandatory: Vec<_> =
+            self.mandatory.iter().map(|m| self.engine_mandatory_status(m)).collect();
         let tier = Tier {
-            mandatory: self.mandatory.iter().map(|m| &m.engine.status).collect(),
+            mandatory: mandatory.iter().collect(),
             claims: self.claims.iter().map(|c| (self.engine_status_of(c), true)).collect(),
         };
         EngineOutcome(aggregate(&tier))
@@ -1556,9 +1657,13 @@ impl VerificationReport {
     }
 
     pub fn outcome(&self) -> CertifiedOutcome {
-        let mandatory = self.certification.mandatory_status();
+        let mandatory: Vec<_> = self
+            .mandatory
+            .iter()
+            .map(|m| self.certification.mandatory_status(m.obligation))
+            .collect();
         let tier = Tier {
-            mandatory: self.mandatory.iter().map(|_| &mandatory).collect(),
+            mandatory: mandatory.iter().collect(),
             claims: self
                 .claims
                 .iter()
@@ -1580,7 +1685,11 @@ impl VerificationReport {
     fn engine_status_of(&self, claim: &ClaimResult) -> ClaimStatus {
         match &self.certification {
             Certification::Violation(replay)
-                if replay.key == claim.key && claim.engine.status.is_unvalidated_violation() =>
+                if replay.key == claim.key
+                    && matches!(
+                        claim.engine.status,
+                        ClaimStatus::Unknown(UnknownReason::UnvalidatedViolation { .. })
+                    ) =>
             {
                 ClaimStatus::Refuted
             }
@@ -1597,12 +1706,16 @@ impl VerificationReport {
                 self.certified_status_of(claim),
             )
         });
-        let certified_mandatory = self.certification.mandatory_status();
         let mandatory = self.mandatory.iter().map(|m| {
-            (Subject::Mandatory(m.obligation), &m.engine.status, certified_mandatory.clone())
+            (
+                Subject::Mandatory(m.obligation),
+                &m.engine.status,
+                self.certification.mandatory_status(m.obligation),
+            )
         });
         let replayed = match &self.certification {
             Certification::Violation(replay) => Some(Subject::Claim(replay.key.clone())),
+            Certification::Deadlock(_) => Some(Subject::Mandatory(Mandatory::Deadlock)),
             _ => None,
         };
         claims
@@ -1639,6 +1752,7 @@ impl VerificationReport {
         match &self.certification {
             _ if !ANSWERS.contains(&exit) => false,
             Certification::Safe(_) => exit == 0 || exit == spock_engine::report::BUDGET_STOP,
+            Certification::Deadlock(_) => exit == 11,
             Certification::Violation(replay) => match replay.key.kind {
                 ClaimKind::Invariant => exit == 12,
                 ClaimKind::StepProperty => exit == 13,

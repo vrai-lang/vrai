@@ -69,3 +69,7 @@ closure-proof captures out:
     cp RustScalar{Front,Align,Established}.lean "$out/"
     sed '1s/^import InstanceRustInventory$/import RustScalarEstablished/' RustSearchVerify.lean > "$out/RustSearchVerify.lean"
     cp RustScalarReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+
+# Exercise the typed reporting boundary independently of a verifier installation.
+replay-report guard:
+    python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock_report --lib --features experimental-evidence evidence::
