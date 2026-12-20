@@ -159,11 +159,33 @@ refutation of `State::all_prepared` at occurrence and slot 1.
 The chosen input is the four-request `prepared.spock` from #574.
 The original one-request `tcommit.spock` is a separate regression.
 
-## Checkpoints 13–16 · Protocol preparation
+## Checkpoints 13–16 · Installed challenge freeze
 
-This is a proposed procedure. No installation or invocation is sealed
-by this text. Wait for host results before creating a manifest, then
-obtain independent review before source disclosure.
+The clean detached `development` gate at
+`33c143177c0bb3a7e9cc387c4af518e8f2847e67` passed in 483 seconds.
+Automatic selection certified all four structural families and verified
+the premature-commit violation in one transition. The timing regression
+recovered the original publish packet byte for byte. This is evidence
+for the experimental structural path. Production agreement remains open.
+
+The driver and protocol are frozen at that same revision. The private
+manifest `freeze576.json` sits beside the installed driver directory.
+Its lock equals the host gate's original installation lock. The manifest
+pins 186 installed files, including 24 templates and 157 project objects,
+plus 157 corresponding sources, 18 harness inputs and six external tools.
+
+| Input | SHA-256 |
+| --- | --- |
+| Manifest | `65139d3e7542763413dc798198695cf828a31cedc0b47b0a27a9afb161523e4a` |
+| Installed CLI | `07b47e33cef2bbfffebfd1eddfd7b1842d89225bd2b3a1b0ab7e69dcc3807ade` |
+| Exporter | `c804e4babbba9cc0c8ce6c586ec397b77736051670f0e7ef8e7cd258cf60a38e` |
+| Challenge justfile | `74caa72219329b6bb0c30bc82d2cd9919f9d07547062028712a75c61437999bd` |
+| Capture and scoring | `5da9d9a12b62bc89bf0477410f05eac3991876fc3919809291e45ac7766e7c58` |
+
+The three preparation tests passed. Each public development graph
+matched its anchor and requests. All 16 changes to carrier, anchor,
+policy or request multiplicity were rejected. The manifest passed
+`verify` before disclosure. Independent review precedes the first run.
 
 * [The inventory](../../formal/experimental/f0029/challenge/freeze.py)
   records the absolute installation, 24 installed Lean templates, the
