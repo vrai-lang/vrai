@@ -97,6 +97,8 @@ def reply_status(stdout: bytes) -> str | None:
 def double() -> None:
     mode = Path("case").read_text()
     phase = sys.argv[1]
+    # Markers show the controls which phase the double reached, without reading diagnostics.
+    Path("reached-" + phase).touch()
     if (mode, phase) in (("kill-propose", "propose"), ("kill-verify", "verify")):
         os.kill(os.getpid(), signal.SIGKILL)
     if mode == "guard-memory" and phase == "propose":
@@ -120,6 +122,7 @@ def double() -> None:
         sys.stdout.buffer.write(proc.stdout)
         sys.exit(proc.returncode)
     reply = json.loads(proc.stdout)
+    Path("mutated").touch()
     conclusion = reply["conclusion"]
     stop = conclusion.get("stop")
     if mode == "stop-limit":
@@ -242,9 +245,25 @@ def failures(installation: Path, root: Path) -> None:
         result = run(cli, source, model, 150, *options)
         require(result.get("evidence") is None and result.get("artifact") is None,
                 f"{case} produced evidence")
+        reached(root / case, case)
     # A typed stop under an experimental strategy is malformed too.
     cli = disposable(installation, root / "experimental-stop", 600000, "stop-inject")
     run(cli, LOST, "one_proc", 150, "--max-distinct", "1", strategy="finite")
+    reached(root / "experimental-stop", "stop-inject")
+    # The same double passes real proposals through unchanged.
+    cli = disposable(installation, root / "pass", 600000, "pass")
+    stop = typed_stop(run(cli, LOST, "one_proc", 15, "--max-distinct", "1"))
+    expect((stop["resource"], stop["limit"]), ("states", 1), "pass-through stop")
+    run(cli, LOST, "one_proc", 0)
+    reached(root / "pass", "pass")
+
+
+def reached(root: Path, case: str) -> None:
+    """The double reached the phase or mutation the case is about."""
+    bundle = root / "proof-only"
+    marker = {"kill-propose": "reached-propose", "guard-memory": "reached-propose",
+              "kill-verify": "reached-verify", "pass": "reached-verify"}.get(case, "mutated")
+    require((bundle / marker).exists(), f"{case}: the double never reached {marker}")
 
 
 def historical(installation: Path, baseline: Path, out: Path) -> None:
@@ -273,6 +292,9 @@ def historical(installation: Path, baseline: Path, out: Path) -> None:
             typed = json.loads(json.dumps(row))
             typed["evidence"]["conclusion"]["stop"] = dict(kind="open_goal")
             hybrids.append(typed)
+            loaded = json.loads(json.dumps(row))
+            loaded["evidence"]["conclusion"] = dict(status="load_failure", failure=dict(kind="init_fault"))
+            hybrids.append(loaded)
         for bad in hybrids:
             try:
                 report_for(json.dumps(bad).encode(), bad["exit"], source.name, model, strategy)
@@ -285,12 +307,36 @@ def historical(installation: Path, baseline: Path, out: Path) -> None:
     expect(proc.returncode, 0, "historical production certify")
     saved.write_bytes(proc.stdout)
     production_cases.replay_saved(baseline, out / "replay-baseline", str(saved))
+    old_tools = json.loads(proc.stdout)["evidence"]["identity"]["tools"]
+    require(old_tools != production_cases.installed_tools(installation), "tool identities did not change")
     try:
         production_cases.replay_saved(installation, out / "replay-changed", str(saved))
     except ValueError:
         print("historical receipt refused under different tool identities", flush=True)
     else:
         raise RuntimeError("replayed a historical receipt under different tool identities")
+    # The new installation certifies and replays its own production report.
+    fresh = out / "production.json"
+    proc = subprocess.run([installation / "spock", "check", production_cases.PUBLISH, "--model", "workers",
+                           "--experimental-certify", "--family", "Worker"], capture_output=True)
+    expect(proc.returncode, 0, "production certify")
+    fresh.write_bytes(proc.stdout)
+    production_cases.replay_saved(installation, out / "replay-fresh", str(fresh))
+
+
+def envelope_is_not_a_tool(installation: Path, root: Path) -> None:
+    """Installing the envelope leaves the identities of the other strategies unchanged."""
+    cli = disposable(installation, root, None)
+    cases = (("finite", (), 0), ("auto", (), 0), ("finite", ("--max-distinct", "1"), 15))
+    before = [run(cli, LOST, "one_proc", code, *options, strategy=strategy) for strategy, options, code in cases]
+    (root / "proof-only" / "finite-only.json").write_text(json.dumps(
+        dict(wall_ms=600000, measurement="test envelope, not a measurement")))
+    for (strategy, options, code), plain in zip(cases, before):
+        enveloped = run(cli, LOST, "one_proc", code, *options, strategy=strategy)
+        for key in ("tools", "settings"):
+            expect(enveloped["evidence"]["identity"][key], plain["evidence"]["identity"][key],
+                   f"{strategy} {key} with an envelope")
+        expect(enveloped["limits"], plain["limits"], f"{strategy} limits with an envelope")
 
 
 def main(installation: Path, baseline: Path, out: Path) -> None:
@@ -301,12 +347,16 @@ def main(installation: Path, baseline: Path, out: Path) -> None:
     load_failures(cli, out)
     replayed_faults(cli, out)
     refusals_and_configuration(installation, cli, out)
+    envelope_is_not_a_tool(installation, out / "identity")
     failures(installation, out / "doubles")
     historical(installation, baseline, out)
     print("outcome controls passed", flush=True)
 
 
-if __name__ == "__main__":
+if __name__ == "driver":
+    # Installed modules such as production.py import the real driver by this name.
+    from worker import *  # noqa: F401,F403
+elif __name__ == "__main__":
     if Path(__file__).name == "driver.py":
         double()
     else:

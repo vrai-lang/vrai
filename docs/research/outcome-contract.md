@@ -1,6 +1,6 @@
 # Outcome contract for graduated finite certification
 
-Schema and driver contract for [#582](https://github.com/vrai-lang/vrai/issues/582). Sections 1 to 3 were reviewed at checkpoint 8. The direction decisions that followed are recorded in section 9 and implemented on `claude/582-outcomes-m8`, which starts from the accepted M8.2 at `60f366d42`. It implements the settled decisions recorded with the owner's scope confirmation on [#522](https://github.com/vrai-lang/vrai/issues/522#issuecomment-7878261938) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
+Schema and driver contract for [#582](https://github.com/vrai-lang/vrai/issues/582). Sections 1 to 3 were reviewed first. The decisions that followed are recorded in section 9 and implemented on this branch, which starts from the accepted M8.2 at `60f366d42`. It implements the settled decisions recorded with the owner's scope confirmation on [#522](https://github.com/vrai-lang/vrai/issues/522#issuecomment-7878261938) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
 
 Revisions cited. Main is at `f43eaed74`. The proof-only driver and the production receipt are at `60f366d42` on `codex/m8-driver`, abbreviated **m8** below. The driver, `assess` and the Lean proposer exist only on that branch and on `codex/f0029`. The implementation therefore builds on `codex/m8-driver` and leaves its receipt verification and the #520 work unchanged.
 
@@ -74,7 +74,7 @@ Exhaustion variants (the time example uses a test envelope, not a measurement):
 | `states` | `stage` (`initial` or `successor`), `limit`, `observed` | `search` | `DriverSearch.Stop.cap`, duplicated into the conclusion. The attempt row keeps its `cap` field unchanged, because the retry settings digest binds the first row and `driver.py`, `driver_report.py` and `blind_evidence.py` read `attempts[0]["cap"]` |
 | `depth` | `limit`, `observed` (optional) | `translation` | the resolver's visit budget on an input the classifier placed in scope. None today, see below |
 | `memory` | `limit_bytes`, `observed_bytes` (optional) | `translation` or `search` | none. A guard or host memory stop kills the process and exits 150 (decision 3), and finite-only puts no memory bound in its effective limits, so any memory stop it reports is malformed |
-| `time` | `limit_ms`, `observed_ms` | `search` | the finite-only wall deadline in section 4, checked cooperatively by the search before each state it expands |
+| `time` | `limit_ms`, `observed_ms` (optional) | `translation` or `search` | the finite-only wall deadline in section 4, checked cooperatively by the search before each state it expands. That producer emits only `search`, and the driver's report reader accepts only `search` until a translation-phase producer exists |
 
 **No verification phase exists.** `phase` has exactly two values, `translation` and `search`. A killed verifier, a verifier timeout, a failed audit or a stale packet has no inconclusive encoding and can only take the 150 path. A decoder rejects `"phase": "verification"` as an unknown variant.
 
@@ -135,7 +135,7 @@ A new requested strategy `finite-only` selects graduated finite mode. It is the 
 
 - **No retry.** There is no automatic induction attempt. The report has exactly one attempt, `retry_budget` is `null` and `retry_skipped` is absent. A successor cap ends as `inconclusive` with `states` exhaustion.
 - **No open goals.** See 3.2.
-- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on the search leaf, counted from the leaf's own start, so it covers translation and search in that process. It comes from `finite-only.json` in the installed driver directory, written by the `experimental-finite-only-envelope` recipe with the value and the record of the measurement that fixed it, and pinned in the checker identity. No value ships in the repository and none is proposed here. Without the file, `finite-only` fails as an installation or configuration error (150), never as a source `unsupported`, and the check runs before any source refusal.
+- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on the search leaf, counted from the leaf's own start, so it covers translation and search in that process. It comes from `finite-only.json` in the installed driver directory, written by the `experimental-finite-only-envelope` recipe with the value and the record of the measurement that fixed it, The value enters the settings digest of every finite-only run. The file is not part of the tool identity, so installing it leaves the identities, settings and saved receipts of the other strategies unchanged. No value ships in the repository and none is proposed here. Without the file, `finite-only` fails as an installation or configuration error (150), never as a source `unsupported`, and the check runs before any source refusal.
 - **No constraints.** A model with state constraints is refused before search (`finite-only refuses state constraints`).
 - **Settings.** The strategy is `finite_only` in the settings, the identity and the report, and `wall_ms` enters the settings digest only for it. The settings, limits and attempt history of `auto`, `finite`, `inductive`, `parametric` and `replay` are unchanged, so saved production reports still replay (the settings rebuild in [`production.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/production.py#L159-L193) and the exact limit dictionaries in `cohort.py` and `driver_report.py`).
 
@@ -166,7 +166,7 @@ The production receipt on m8 ([receipt record](https://github.com/vrai-lang/vrai
 
 ## 7. Installed checks
 
-The `experimental-outcome-test` recipe runs these through the installed CLI, exporter, driver and stock Lean verifier. It takes a fresh installation of this branch, the unchanged M8.2 installation of its base for historical reports, and a fresh output directory. Each control asserts the exit and typed fields, never diagnostic text. Controls marked *double* run in a disposable copy of the installation whose `driver.py` is a process double around the real driver.
+The `experimental-outcome-test` recipe runs these through the installed CLI, exporter, driver and stock Lean verifier. It takes a fresh installation of this branch, the unchanged M8.2 installation of its base for historical reports, and a fresh output directory. Each control asserts the exit and typed fields, never diagnostic text. Controls marked *double* run in a disposable copy of the installation whose `driver.py` is a process double around the real driver. The double leaves a marker for each phase it reaches and for each mutation it applies, and every double control asserts its marker, so a double that fails early cannot pass a case.
 
 | Control | Case | Exit | Observed |
 |---|---|---:|---|
@@ -184,15 +184,18 @@ The `experimental-outcome-test` recipe runs these through the installed CLI, exp
 | | one process | 0 | `safe`, `finite_closure` |
 | refusal and configuration | state constraints | 15 | `unsupported` |
 | | no installed envelope | 150 | configuration failure |
+| | `finite`, `auto` and a capped `finite` run before and after installing an envelope | 0, 15 | same tool identity, settings and limits |
 | killed proposal (double) | driver killed during proposal | 150 | no evidence |
 | | guard stop for memory pressure | 150 | no evidence |
 | killed verifier (double) | driver killed during verification | 150 | no evidence |
 | malformed exhaustion (double) | stop limit or attempt cap altered, `open_goal`, untyped stop, verification phase, a load-failure field on a stop | 150 | no evidence |
 | | typed stop under `finite` | 150 | no evidence |
+| | the same double passing proposals through | 15, 0 | typed `states` stop, then `safe` |
 | historical compatibility | base `/2` safe, cap and load reports | 0, 15 | rescored under `/2`; a historical load failure stays `inconclusive` |
-| | `/2` relabeled `/3`, `/2` with a typed stop | | rejected |
+| | `/2` relabeled `/3`, `/2` with a typed stop, `/2` with `load_failure` | | rejected |
 | | base production receipt under the base installation | 0 | rechecked |
-| | the same receipt under the new installation | | refused, different tool identities |
+| | the same receipt under the new installation | | refused; its tool identities differ |
+| | a new production receipt under the new installation | 0 | rechecked |
 
 **Empty start set.** The plain checker reports "no initial state was generated" for an `any` initializer whose body requires a false condition. The F0029 frontend refuses that initializer with `Stop.declarations` before search, a completeness gap rather than an exclusion. No other empty-init form tried translates. The control therefore accepts `unsupported` or `load_failure` with `no_initial_state`, and rejects every other outcome. The typed path is implemented in `DriverSearch`, but no installed input reaches it yet.
 
@@ -212,7 +215,7 @@ Not yet run: ordinary Rust performance with certification off against the roadma
 
 ## 9. Decisions and open questions
 
-Decided after checkpoint 8:
+Decided after the first review:
 
 1. The driver slice builds on the accepted M8.2 at `60f366d42`.
 2. The mode is `finite-only`. Existing finite and auto behavior, settings digests and archived reports are preserved.

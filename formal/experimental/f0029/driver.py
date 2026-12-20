@@ -59,8 +59,6 @@ def pins() -> str:
         production.checked_manifest(HERE)
         files.extend([HERE / "production.py", HERE / "production.json"])
         files.extend(HERE / entry for entry in production.FAMILIES)
-    if (HERE / "finite-only.json").exists():
-        files.append(HERE / "finite-only.json")
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
