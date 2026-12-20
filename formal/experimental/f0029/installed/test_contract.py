@@ -1,0 +1,49 @@
+"""Schema regressions only. The installed gate establishes actual receipts."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+from blind_evidence import verify_proof
+from driver import decode, distinct, induction_claim
+
+
+class FamilyReport(unittest.TestCase):
+    saved: Path
+
+    def setUp(self) -> None:
+        self.request = decode((self.saved / "packet.json").read_bytes())["request"]
+        self.row = json.loads((self.saved / "stdout").read_bytes(), object_pairs_hook=distinct)
+
+    def test_required_endpoint_and_verifier_label_are_distinct(self) -> None:
+        for production, endpoint, backing, other in [
+            (True, "F0029.Bridge.Generated.everyPositive", "production", "structural"),
+            (False, "F0029.Induction.Run.structuralEverySize", "structural", "production"),
+        ]:
+            with self.subTest(endpoint=endpoint):
+                artifact = induction_claim(self.request, self.row["artifact"]["subject"],
+                                           production=production)
+                self.assertEqual(artifact["required_endpoint"], endpoint)
+                self.assertNotIn("backing", artifact)
+                self.row["artifact"] = artifact
+                phase = self.row["verification"][-1]
+                phase["backing"] = backing
+                verify_proof(self.row, self.request, production=production)
+                phase["backing"] = other
+                with self.assertRaisesRegex(ValueError, "wrong family verification backing"):
+                    verify_proof(self.row, self.request, production=production)
+                phase["backing"] = backing
+                artifact["required_endpoint"] = "F0029.Bridge.Generated.originalVerdict"
+                with self.assertRaisesRegex(ValueError, "wrong induction claim"):
+                    verify_proof(self.row, self.request, production=production)
+
+    def test_disabled_deadlock_does_not_select_record_realization(self) -> None:
+        request = dict(self.request, mandatory=[m for m in self.request["mandatory"] if m != "deadlock"])
+        subject = dict(self.row["artifact"]["subject"], deadlock=False)
+        artifact = induction_claim(request, subject, production=True)
+        self.assertEqual(artifact["required_endpoint"], "F0029.Induction.Run.structuralEverySize")
+
+
+if __name__ == "__main__":
+    FamilyReport.saved = Path(sys.argv.pop(1))
+    unittest.main()

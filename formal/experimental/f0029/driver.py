@@ -13,6 +13,23 @@ HERE = Path(__file__).resolve().parent
 VERSION = "leanprover/lean4:v4.37.0"
 LEAN = Path.home() / ".elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
 MODULES = HERE / "modules"
+PRODUCTION = HERE / "production"
+STRUCTURAL_ENDPOINT = "F0029.Induction.Run.structuralEverySize"
+PRODUCTION_ENDPOINT = "F0029.Bridge.Generated.everyPositive"
+ANCHOR_ENDPOINT = "F0029.Bridge.Generated.originalVerdict"
+
+# Same production derivation as the frozen checker, through ReceiptRealized.
+# The adversarial control leaves belong to the gate, outside certification.
+PRODUCTION_LEAVES = """
+FamilyTemplate ReceiptPattern ReceiptGenerated FamilyPasses FamilyDispatcher FamilySetup
+FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram
+FamilyOperators FamilyWrites FamilyInitialMap
+FamilyDispatchTr FamilyVariantTr FamilyFieldValues FamilyFieldSteps DerivedLayout DerivedTerms
+DerivedCalls DerivedMoves DerivedStep DerivedInit FamilyRequestList FamilyPlainRanges
+DerivedPredicates DerivedGoals DerivedRanges FamilyGoals FamilyComponents FamilySettings
+FamilyModelTr FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend ReceiptRealized
+ProductionAudit
+""".split()
 
 
 def require(condition: bool, reason: str) -> None:
@@ -53,6 +70,8 @@ def runner() -> Path:
 def pins() -> str:
     files = [LEAN, runner(), runner().with_name("lean_guard.py"), HERE / "runner"]
     files.extend(sorted(HERE.glob("*.lean")))
+    if PRODUCTION.exists():
+        files.extend(PRODUCTION / f"{leaf}.lean" for leaf in PRODUCTION_LEAVES)
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
 
@@ -116,7 +135,7 @@ class OpenObligation(Exception):
 
 
 def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False,
-             record: bool = False) -> dict:
+             record: bool = False, templates: Path = HERE) -> dict:
     """Exit, guard and fresh outputs must agree. No stdout marker suffices."""
     name = leaf + ".lean"
     template = "DriverSelect.lean" if leaf == "InductionSelect" else name
@@ -124,7 +143,7 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
     if record and leaf in ("ParametricBase", "ParametricStep"):
         template = name.replace("Parametric", "Record")
     require(not (MODULES / (leaf + ".olean")).exists(), "prebuilt per-request proof")
-    shutil.copyfile(HERE / template, work / name)
+    shutil.copyfile(templates / template, work / name)
     args = [sys.executable, "-B", str(runner()), "--lean-path", f"{work}:{MODULES}",
             str(LEAN), "-j1", "-M16384", "-DwarningAsError=true"]
     if module:
@@ -246,7 +265,7 @@ def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
     return dict(status="required_violation", failure=cause, **common)
 
 
-def induction_claim(q: dict, summary: dict) -> dict:
+def induction_claim(q: dict, summary: dict, *, production: bool = False) -> dict:
     inventory(q, summary)
     hints = ["::".join(ref) for ref in summary["inductive"]]
     require(hints == q["inductive"], "strengthening mismatch")
@@ -254,10 +273,27 @@ def induction_claim(q: dict, summary: dict) -> dict:
         require(summary["carrier"] == q["domain"]["positive_atoms"]["carrier"]
                 and summary["anchor"] > 0, "wrong family carrier or anchor")
     artifact = {"proof": strategy(q), "subject": summary}
+    if strategy(q) == "parametric":
+        # The proposal requests an endpoint. Only verify can attest its backing.
+        plain_record = summary["deadlock"] and not summary["generated"] and not summary["assumptions"]
+        artifact["required_endpoint"] = (PRODUCTION_ENDPOINT if production and plain_record
+                                         else STRUCTURAL_ENDPOINT)
     if "retry" in q:
         # An automated result must remain independently rescorable from stdout.
         artifact["surface"] = q["surface"]
     return artifact
+
+
+def realize(work: Path, metric: dict) -> None:
+    """Extend the final verification phase. Never recover as structural on failure."""
+    witness = work / "production.checked"
+    require(not witness.exists(), "stale production audit")
+    for leaf in PRODUCTION_LEAVES:
+        extra = run_leaf(work, leaf, module=leaf != "ProductionAudit", templates=PRODUCTION)
+        metric["wall"] += extra["wall"]
+        metric["peak_bytes"] = max(metric["peak_bytes"], extra["peak_bytes"])
+    require(witness.read_text() == f"{PRODUCTION_ENDPOINT}\n{ANCHOR_ENDPOINT}\n",
+            "missing production statements")
 
 
 def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
@@ -272,7 +308,7 @@ def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
     for leaf in ["InductionSelect", *phases]:
         metrics.append(run_leaf(work, leaf, module=leaf != phases[-1], proposing=proposing, record=record))
     summary = decode((work / "claim.json").read_bytes())
-    return induction_claim(q, summary), metrics
+    return induction_claim(q, summary, production=PRODUCTION.is_dir()), metrics
 
 
 def explain_open(work: Path, q: dict, error: OpenObligation) -> str:
@@ -336,6 +372,12 @@ def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
     if strategy(q) in ("inductive", "parametric"):
         checked, metrics = induction(work, q, proposing=False)
         require(encode(checked) == encode(artifact), "wrong induction subject")
+        if strategy(q) == "parametric":
+            if checked["required_endpoint"] == PRODUCTION_ENDPOINT:
+                realize(work, metrics[-1])
+                metrics[-1]["backing"] = "production"
+            else:
+                metrics[-1]["backing"] = "structural"
         return safe(q), metrics
     payload = artifact.copy()
     if q["domain"] != "instance":

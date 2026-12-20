@@ -1,0 +1,96 @@
+python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
+export PATH := python_bin + ":" + env("PATH")
+
+# #577 audit with the module allowlist extension. Use the exact upstream
+# source without importing the sibling branch's driver or changing its ledger.
+audit-source out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    git show 15262f66e1ae884992ecea57a338db79cf1342b3:formal/experimental/f0029/StatementAudit.lean > "$out/StatementAudit.lean"
+    (cd "$out" && echo "21478da927c1b2a1debf348dc3c4399ea5dd80438a72e3f124db166b05947e95  StatementAudit.lean" | shasum -a 256 -s -c -)
+
+# Emit a direct guarded command for a staged audit or control.
+leaf out paths module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$module" =~ ^[a-zA-Z]+$ ]]
+    case "$module" in
+        StatementAudit|ReceiptRealized) test -f "$out/$module.lean" ;;
+        *) cp "$module.lean" "$out/" ;;
+    esac
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$out:"{{quote(paths)}} "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$module.olean" "$module.lean"
+    printf '\n'
+
+# Use fresh drivers, never the retained installation. Base supplies the
+# structural modules and binaries. Shared supplies the CP24 library cache.
+package base shared audit out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    base={{quote(base)}}
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
+    mkdir -m 700 "$out"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    for profile in structural production; do
+        just --justfile ../justfile experimental-driver-install "$runner" "$base/modules" \
+            "$base/tools/surface_ast_dump" "$base/tools/spock" "$out/$profile"
+        [[ "$out/$profile/proof-only/python" -ef "{{python_bin}}/python3" ]]
+    done
+    cd ..
+    "{{python_bin}}/python3" -B -OO -m installed.package "$out/production/proof-only" {{quote(shared)}} {{quote(audit)}}
+
+controls out barrier lockage:
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.controls {{quote(out)}} {{quote(barrier)}} {{quote(lockage)}}
+
+contract base:
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.test_contract {{quote(base)}}/results/safe
+
+# Host only. Audit both retained CP24 proof trees read-only, then stage
+# two fresh installations and a separate deliberately broken test copy.
+gate base shared barrier lockage source:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ -z "$(git status --porcelain)" ]]
+    just --justfile ../challenge/justfile preflight
+    just contract {{quote(base)}}
+    root=$(mktemp -d /private/tmp/installed576.XXXXXXXX)
+    echo "Installed integration results $root"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check() {
+        local dir="$1" paths="$2" leaf="$3"
+        just --justfile ../challenge/justfile preflight
+        (cd "$dir" && "{{python_bin}}/python3" -B "$runner" --lean-path "$dir:$paths" "$lean" \
+            -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean") 2>&1 | tee "$dir/$leaf.log"
+    }
+    just audit-source "$root"
+    check "$root" {{quote(shared)}} StatementAudit
+    for retained in {{quote(barrier)}} {{quote(lockage)}}; do
+        just --justfile ../realized/justfile audit "$retained"
+        dir="$root/${retained##*/}"
+        mkdir "$dir"
+        cp ProductionAudit.lean EndpointControls.lean "$dir/"
+        for leaf in ProductionAudit EndpointControls; do
+            check "$dir" "$root:$(cat "$retained/production/path")" "$leaf"
+        done
+    done
+    just package {{quote(base)}} {{quote(shared)}} "$root" "$root/drivers"
+    just controls "$root/drivers" {{quote(barrier)}} {{quote(lockage)}}
+    just reject "$root/drivers" {{quote(source)}}
+    echo "PASS installed controls $root/drivers"
+
+# Host only. Exercise the real CLI with the isolated realization mutation.
+reject drivers source:
+    cd .. && "{{python_bin}}/python3" -B -OO -m installed.reject {{quote(drivers)}} {{quote(source)}}

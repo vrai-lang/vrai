@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from cohort_packet import PHASES, assumptions, verify_report
 from cohort_sources import selected
-from driver import (VERSION, check_request, decode, digest, encode, induction_claim,
+from driver import (PRODUCTION_ENDPOINT, VERSION, check_request, decode, digest, encode, induction_claim,
                     require, safe)
 from driver_report import report_for
 
@@ -90,18 +90,23 @@ def request(row: dict, surface: dict, case: dict) -> dict:
     return q
 
 
-def verify_proof(row: dict, q: dict) -> None:
+def verify_proof(row: dict, q: dict, *, production: bool = False) -> None:
     phases = row["verification"]
     wanted = (PHASES if row["strategy"] == "inductive" else
               ["InductionSelect", "ParametricInput", "ParametricBase", "ParametricStep",
                "FamilyActionEvidence", "FamilyStartEvidence", "FamilyPredicateEvidence",
                "FamilyModelEvidence", "FamilyInductionEvidence", "DriverUniversal"])
     require([p["phase"] for p in phases] == wanted and all(
-        set(p) == {"phase", "peak_bytes", "wall"} and type(p["peak_bytes"]) is int
+        set(p) == ({"phase", "peak_bytes", "wall", "backing"} if p["phase"] == "DriverUniversal"
+                   else {"phase", "peak_bytes", "wall"}) and type(p["peak_bytes"]) is int
         and 0 < p["peak_bytes"] <= 16384 * 2**20 and type(p["wall"]) in (float, int)
         and math.isfinite(p["wall"]) and p["wall"] > 0 for p in phases), "wrong induction phases")
     artifact = row["artifact"]
-    require(encode(induction_claim(q, artifact["subject"])) == encode(artifact)
+    claim = induction_claim(q, artifact["subject"], production=production)
+    if row["strategy"] == "parametric":
+        backing = "production" if claim["required_endpoint"] == PRODUCTION_ENDPOINT else "structural"
+        require(phases[-1]["backing"] == backing, "wrong family verification backing")
+    require(encode(claim) == encode(artifact)
             and encode(row["evidence"]["conclusion"]) == encode(safe(q)), "wrong induction claim")
 
 
@@ -147,7 +152,7 @@ def observe(installation: Path, tools: dict, case: dict, snapshot: Snapshot) -> 
                 data.update(occurrence=conclusion["key"]["occurrence"], slot=conclusion["slot"])
     else:
         require(code == 0 and row["strategy"] in ("inductive", "parametric"), "wrong proof strategy")
-        verify_proof(row, q)
+        verify_proof(row, q, production=(installation / "proof-only" / "production").is_dir())
     packet = wire(dict(request=q, artifact=artifact))
     require(digest(packet) == report["receipt"], "receipt does not bind frozen input")
     data.update(artifact_bytes=len(encode(artifact)), receipt=report["receipt"],
