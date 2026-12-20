@@ -167,11 +167,42 @@ theorem Family.stable (f : Family) {xs ys : List Bool} {a : Bool} (l : a ∈ xs)
     observeCode ρ plug (translate (replay seed (schedule f.row [] ys)) (f.row a).key fuel) :=
   independent f.keys l r fuel ρ plug
 
--- Run the production passes separately. These are executable controls,
--- not proofs that the checker implements every trace for all programs.
 def Family.batch (f : Family) : Batch Bool :=
   ⟨forImpl { generic with items := [(f.row true).fn] },
     fun a => ⟨1,"lib::Box",[(f.row a).argument],default⟩⟩
+
+def orders : List (List Bool) := [[true],[false],[true,false],[false,true]]
+
+private theorem covered {xs : List Bool} (nd : xs.Nodup) {a : Bool} (mem : a ∈ xs) :
+    xs ∈ orders := by
+  match xs with
+  | [] => contradiction
+  | [x] => cases x <;> decide
+  | [x,y] => cases x <;> cases y <;> simp_all [orders]
+  | x :: y :: z :: _ =>
+    cases x <;> cases y <;> cases z <;> simp_all
+
+/-- For each pair the production theorem needs cache and recording
+facts about four concrete runs, regardless of the two schedule lengths. -/
+theorem Family.production (f : Family)
+    (checks : ∀ xs ∈ orders, ∀ a ∈ xs, f.batch.Cached xs a ∧
+      ∃ s, f.batch.check xs = .ok s ∧ (f.row a).profile.Present s)
+    {xs ys : List Bool} {a : Bool} (l : a ∈ xs) (r : a ∈ ys)
+    (fuel : Nat) (ρ : TypedTLA.ValEnv) (plug : TypedTLA.Expr → Pipeline.Model) :
+    observeCode ρ plug (f.batch.code xs (f.row a).key fuel) =
+    observeCode ρ plug (f.batch.code ys (f.row a).key fuel) := by
+  have cert : f.batch.Certified (fun a => (f.row a).profile.Present) :=
+    ⟨fun xs nd a m => (checks xs (covered nd m) a m).1,
+     fun xs nd a m => (checks xs (covered nd m) a m).2⟩
+  exact observations (profile := fun i => (f.row i).profile) cert l r fuel ρ plug
+
+-- Executable checks of the allocation and body tables on both sides
+-- of drainPending. Keep these separate from the kernel proof.
+def Row.allocated (r : Row) (s : Check.St) : Bool := Id.run do
+  let some (item,1) := s.genericStructs.get? "lib::Box" | return false
+  let .ok (t,_) := (Check.tyAt (checkDepth-1) r.argument).run { s with cur := 1 } | return false
+  let some (.def_ id) := s.monoTypes.lookup ("lib::Box",[t]) | return false
+  return item.typeParams.length == 1 && t == r.ret && s.monoDone.contains id
 
 def Row.agrees (r : Row) (s : Check.St) : Bool := Id.run do
   let some (f,1) := s.fnDefs.get? r.key | return false
@@ -187,11 +218,11 @@ def Row.agrees (r : Row) (s : Check.St) : Bool := Id.run do
     (translate s r.key 1000).isOk
 
 def Family.check (f : Family) : Bool :=
-  [[true],[false],[true,false],[false,true],[true,false,true],[false,true,false]].all fun xs =>
-    match f.batch.check xs with
-    | .error _ => false
-    | .ok s => s.pending.isEmpty && s.monoClash.isEmpty && s.resClash.isEmpty &&
-      s.wantAt.isEmpty && xs.all fun a => (f.row a).agrees s
+  (orders ++ [[true,false,true],[false,true,false]]).all fun xs => Id.run do
+    let .ok queued := f.batch.queue xs | return false
+    let .ok s := Batch.finish queued | return false
+    return s.pending.isEmpty && s.monoClash.isEmpty && s.resClash.isEmpty &&
+      s.wantAt.isEmpty && xs.all fun a => (f.row a).allocated queued && (f.row a).agrees s
 
 #guard Family.numbers.check
 #guard Family.layouts.check

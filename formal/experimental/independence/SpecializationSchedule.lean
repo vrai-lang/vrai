@@ -21,14 +21,50 @@ def Request.enqueue (q : Request) : Check.M Unit := do
     | Check.err q.span "expected a struct instance"
   Check.ensureMono id
 
+/-- Re-reading arguments in their source unit is pure and hits the
+cached owner. Neither its allocated number nor any other owner's
+substitution is shared between runs. -/
+def Request.Hit (q : Request) (s : Check.St) (i : Nat) : Prop :=
+  ∃ item u ts, s.genericStructs.get? q.owner = some (item,u) ∧
+    q.args.length = item.typeParams.length ∧
+    (q.args.mapM (Check.tyAt (checkDepth-1))).run {s with cur := q.unit} =
+      .ok (ts,{s with cur := q.unit}) ∧
+    s.monoTypes.lookup (q.owner,ts) = some (.def_ i)
+
+private theorem allocated {q : Request} {s : Check.St} {i : Nat} (h : q.Hit s i) :
+    (Check.instGeneric q.owner q.args q.span).run {s with cur := q.unit} =
+      .ok (.def_ i,{s with cur := q.unit}) := by
+  obtain ⟨item,u,ts,decl,arity,types,found⟩ := h
+  change (Check.instGenericAt ((checkDepth-2)+1+1) q.owner q.args q.span).run {s with cur := q.unit} = _
+  rw [Check.instGenericAt]
+  simp only [StateT.run_bind,StateT.run_get,pure_bind,decl,arity,
+    bne_self_eq_false,Bool.false_eq_true,↓reduceIte]
+  erw [types]
+  change (Check.instTysAt ((checkDepth-2)+1) q.owner ts q.span).run {s with cur := q.unit} = _
+  rw [Check.instTysAt]
+  simp only [StateT.run_bind,StateT.run_get,pure_bind,found]
+  rfl
+
+private theorem catch_ok {α} {m : Check.M α} {s : Check.St} {a : α} (handler : Check.Diag → Check.M α)
+    (ok : m.run s = .ok (a,s)) : (tryCatch m handler).run s = .ok (a,s) := by
+  change tryCatchThe Check.Diag (m.run s) (fun d => (handler d).run s) = _
+  rw [ok]
+  rfl
+
+private theorem inUnit_hit {q : Request} {s : Check.St} {i : Nat} (h : q.Hit s i) :
+    (Check.inUnit q.unit (Check.instGeneric q.owner q.args q.span)).run s =
+      .ok (.def_ i,s) := by
+  simp only [Check.inUnit,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind]
+  rw [catch_ok _ (allocated h)]
+  rfl
+
 /-- A cached allocation with completed signatures does no further work.
 The assigned ID is local to this run. -/
 theorem Request.cached {q : Request} {s : Check.St} {i : Nat}
-    (found : (Check.inUnit q.unit (Check.instGeneric q.owner q.args q.span)).run s =
-      .ok (.def_ i,s)) (done : i ∈ s.monoDone) :
+    (found : q.Hit s i) (done : i ∈ s.monoDone) :
     q.enqueue.run s = .ok ((),s) := by
-  rw [enqueue,StateT.run_bind,found]
-  change (Check.ensureMonoAt (99999+1) i).run s = _
+  rw [enqueue,StateT.run_bind,inUnit_hit found]
+  change (Check.ensureMonoAt ((checkDepth-1)+1) i).run s = _
   have hit : s.monoDone.contains i = true := by simpa using done
   rw [Check.ensureMonoAt]
   simp only [StateT.run_bind,StateT.run_get,pure_bind,hit,↓reduceIte]
@@ -75,10 +111,7 @@ theorem snoc (b : Batch α) (xs : List α) (a : α) :
     cases xs.foldlM b.step s <;> simp [List.foldlM_cons]
 
 def Cached (b : Batch α) (xs : List α) (a : α) : Prop :=
-  let q := b.request a
-  ∃ s i, b.queue xs = .ok s ∧
-    (Check.inUnit q.unit (Check.instGeneric q.owner q.args q.span)).run s = .ok (.def_ i,s) ∧
-    i ∈ s.monoDone
+  ∃ s i, b.queue xs = .ok s ∧ (b.request a).Hit s i ∧ i ∈ s.monoDone
 
 theorem Cached.hit {a : α} (h : b.Cached xs a) :
     (b.queue xs).bind (fun s => b.step s a) = b.queue xs := by
