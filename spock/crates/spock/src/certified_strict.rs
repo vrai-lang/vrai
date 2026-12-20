@@ -32,9 +32,9 @@ use spock_report::evidence::{
     CandidateClaim, CertificationCandidate, CertificationSetup, CertifiedScope, CheckerVerdict,
     ClaimKind, ClaimResult, Digest, EngineObservation, EntryPath, EvidenceError, ExecutionProfile,
     Expected, Mandatory, MandatoryResult, ModelBinding, ModelKey, Name, OmissionReason, Origin,
-    QualifiedName, RawExecution, RawViolation, Request, RequestInventory, RequestKey, Resolution,
-    RunIdentity, RunScope, SourceSite, StrictVerdict, Text, ToolIdentity, VerificationReport,
-    accept, strict, wire::ReportRecord,
+    QualifiedName, RawExecution, RawViolation, Request, RequestInventory, RequestKey, RequestName,
+    Resolution, RunIdentity, RunScope, SourceSite, StrictVerdict, Text, ToolIdentity,
+    VerificationReport, accept, strict, wire::ReportRecord,
 };
 
 /// The flag that selects this path. It is removed before the collector sees the arguments.
@@ -123,16 +123,24 @@ fn execute(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -> Print
         printed.files = local.files.keys().cloned().collect();
         let identity = expected_identity(&selection, &local, &pins, &nonce)?;
         let inventory = inventory(&selection.model_key()?, &local.program, &local.names)?;
+        let inline = |key: &RequestKey| matches!(key.name, RequestName::InlineTemporal(_));
         let report = if !local.program.model.refinements.is_empty() {
-            unsupported(identity, inventory, "refinement certification is unsupported", |kind| {
-                kind == ClaimKind::Refinement
+            unsupported(identity, inventory, "refinement certification is unsupported", |key| {
+                key.kind == ClaimKind::Refinement
             })?
+        } else if inventory.requests().iter().any(|request| inline(&request.key)) {
+            unsupported(
+                identity,
+                inventory,
+                "inline temporal certification is unsupported",
+                inline,
+            )?
         } else if local.expect_is_set {
             unsupported(
                 identity,
                 inventory,
                 "the model's expect setting is not part of a certified run",
-                ClaimKind::is_safety,
+                |key| key.kind.is_safety(),
             )?
         } else {
             let collected = collect(&directory, &nonce)?;
@@ -220,14 +228,10 @@ fn unsupported(
     identity: RunIdentity,
     inventory: RequestInventory,
     reason: &str,
-    applies: fn(ClaimKind) -> bool,
+    applies: fn(&RequestKey) -> bool,
 ) -> Result<VerificationReport, Failure> {
-    let affected = inventory
-        .requests()
-        .iter()
-        .filter(|r| applies(r.key.kind))
-        .map(|r| r.key.clone())
-        .collect();
+    let affected =
+        inventory.requests().iter().filter(|r| applies(&r.key)).map(|r| r.key.clone()).collect();
     let reason = text(reason)?;
     let claim = CandidateClaim::Unsupported { reason, affected };
     let candidate = CertificationCandidate {
@@ -335,10 +339,12 @@ impl Selection {
 }
 
 /// Source names from this lowering, independent of the collector's artifact.
+#[derive(Default)]
 struct RequestNames {
     /// The program's files, relative to the root, in its order.
     files: Vec<String>,
     refinements: Vec<spock_types::RefinementRequest>,
+    temporal: Vec<spock_types::TemporalSource>,
 }
 
 /// The model as this process lowers it, and the source files it reads.
@@ -396,7 +402,11 @@ impl Local {
         let edges = Local::edges(selection, &source)?;
         let graph = python_digest(&json!([selection.entry, files, edges]))?;
         let expect_is_set = loaded.expect != spock_types::Expect::Ok;
-        let names = RequestNames { files: names, refinements: loaded.refinement_requests };
+        let names = RequestNames {
+            files: names,
+            refinements: loaded.refinement_requests,
+            temporal: loaded.temporal_sources,
+        };
         Ok(Local { program: loaded.program, names, files, graph, expect_is_set })
     }
 
@@ -567,14 +577,14 @@ fn setup(toolchain: Text) -> Result<CertificationSetup, Failure> {
 }
 
 /// The keys of `program`'s requests, in effective order: invariants, step properties,
-/// temporal properties, refinements. `files` names the program's files relative to the root.
+/// temporal properties, refinements. `names` comes from the same lowering.
 /// A request this cannot key is an error, never dropped.
 fn request_keys(
     model: &ModelKey,
     program: &Program,
-    files: &[String],
-    refinements: &[spock_types::RefinementRequest],
+    names: &RequestNames,
 ) -> Result<Vec<RequestKey>, Failure> {
+    let RequestNames { files, refinements, temporal } = names;
     let site = |span: spock_ir::Span| -> Result<SourceSite, Failure> {
         let Some(file) = files.get(span.file as usize) else {
             return malformed(format!("span in unknown file {}", span.file));
@@ -593,7 +603,7 @@ fn request_keys(
         QualifiedName::parse(s).or_else(|e| malformed(format!("cannot key request: {e}")))
     };
     let mut keys = Vec::new();
-    let mut push = |kind, name: QualifiedName, origin| {
+    let mut push = |kind, name: RequestName, origin| {
         let occurrence = u32::try_from(keys.len()).unwrap_or(u32::MAX);
         keys.push(RequestKey {
             model: model.clone(),
@@ -637,15 +647,29 @@ fn request_keys(
         for (position, id) in list.iter().enumerate() {
             let f = function(*id)?;
             let origin = Origin::Setting { site: site(f.span)?, position: position as u32 };
-            push(kind, name(&f.name)?, origin);
+            push(kind, RequestName::Named(name(&f.name)?), origin);
         }
     }
-    for property in properties {
-        push(
-            ClaimKind::Temporal,
-            name(&property.name)?,
-            Origin::Source { site: site(property.span)? },
-        );
+    // The lowerer's "property N" is only a display label. Only a source
+    // expression classified as inline may use an ordinal instead of a name.
+    if properties.len() != temporal.len() {
+        return malformed("temporal source inventory mismatch");
+    }
+    for (index, (property, source)) in properties.iter().zip(temporal).enumerate() {
+        use spock_types::TemporalSource;
+        let key = match source {
+            TemporalSource::Named(span) if *span == property.span => {
+                RequestName::Named(name(&property.name)?)
+            }
+            TemporalSource::Inline(span) if *span == property.span => {
+                let Ok(position) = u32::try_from(index) else {
+                    return malformed("too many temporal entries");
+                };
+                RequestName::InlineTemporal(position)
+            }
+            _ => return malformed("temporal property site mismatch"),
+        };
+        push(ClaimKind::Temporal, key, Origin::Source { site: site(property.span)? });
     }
     for (position, refinement) in refinements.iter().enumerate() {
         let Ok(position) = u32::try_from(position) else {
@@ -656,7 +680,7 @@ fn request_keys(
             mapping: name(&function(refinement.map)?.name)?,
             position,
         };
-        push(ClaimKind::Refinement, name(&refinement.target)?, origin);
+        push(ClaimKind::Refinement, RequestName::Named(name(&refinement.target)?), origin);
     }
     Ok(keys)
 }
@@ -666,7 +690,7 @@ fn inventory(
     program: &Program,
     names: &RequestNames,
 ) -> Result<RequestInventory, Failure> {
-    let requests = request_keys(model, program, &names.files, &names.refinements)?
+    let requests = request_keys(model, program, names)?
         .into_iter()
         .map(|key| Request { key, resolution: Resolution::Resolved })
         .collect();
@@ -928,8 +952,8 @@ impl Packet {
         program.model.step_properties = by_name(self.names("steps")?)?;
         program.model.properties.clear();
         program.model.refinements.clear();
-        let files = program.files.clone();
-        request_keys(model, &program, &files, &[])
+        let names = RequestNames { files: program.files.clone(), ..RequestNames::default() };
+        request_keys(model, &program, &names)
     }
 
     fn candidate(
@@ -950,7 +974,7 @@ impl Packet {
                 let name = self.str(&["name"])?;
                 let mut matching = keys
                     .iter()
-                    .filter(|k| k.kind == ClaimKind::Invariant && k.name.as_str() == name);
+                    .filter(|k| k.kind == ClaimKind::Invariant && k.name.qualified() == Some(name));
                 let (Some(key), None) = (matching.next(), matching.next()) else {
                     return malformed(format!(
                         "violated invariant {name} is missing or listed twice"
@@ -1021,8 +1045,9 @@ fn engine_observations(
                 .requests()
                 .iter()
                 .map(|r| {
-                    let first =
-                        !found && r.key.kind == ClaimKind::Invariant && r.key.name.as_str() == name;
+                    let first = !found
+                        && r.key.kind == ClaimKind::Invariant
+                        && r.key.name.qualified() == Some(name);
                     found |= first;
                     let engine = if first {
                         EngineObservation::reported_violation(RawViolation {

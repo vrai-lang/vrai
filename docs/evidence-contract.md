@@ -70,7 +70,7 @@ Run `just evidence-test` for the unit tests, doctests and strict CLI controls. T
 3. The CLI runs `certified-check` itself on the exact artifact bytes, with a 600 s limit, and records the verdict with `CheckerVerdict::from_process` over the digest of those bytes. No verdict is read from a file, a flag or stdin.
 4. The candidate (outcome, identity, coverage, receipt) is decoded from the same bytes, and `accept` binds it to the CLI's identity and inventory. `requested` must equal `observed`. Tool pins arrive only as a digest and match only when it equals the digest of the CLI's own pins. The artifact's serialized `program` must equal the CLI's own lowering, since coverage is keyed from it.
 5. The CLI re-reads the source graph, its resolution edges and its lowered program, and re-pins the tools, afterwards. A change is a rejection (150), including a new module that shadows an imported item while every file's content stays the same. The checker's verdict counts only when the checker read the whole artifact.
-6. A model with a refinement request or a non-default `expect` is unsupported (15). The CLI classifies it from its own lowering before the collector or checker runs. Its `raw.exit` is null. A refinement refusal marks the refinement requests unsupported and leaves independent requests unchecked.
+6. A model with a refinement request, an inline temporal property or a non-default `expect` is unsupported (15). The CLI classifies it from its own lowering before the collector or checker runs. Its `raw.exit` is null. A refinement refusal marks the refinement requests unsupported and leaves independent requests unchecked.
 
 It prints one JSON object: `verdict`, `exit`, `invocation`, `files` (the source graph, relative to the root), `evidence` (`vrai.evidence-report/1`), `engine` (the search's exit and public report) and `error`.
 
@@ -83,6 +83,14 @@ Not yet bound: binding values (a strict run selects no bindings, and the artifac
 - Two occurrences of one expression at two sites are two requests, and each needs its own result.
 - Two records equal in everything but the index are one occurrence transported twice, and the inventory rejects them.
 - An unresolved request stays in the inventory with its location and reason. It is unsupported in the certified tier.
+
+### Inline temporal properties
+
+Named requests keep a qualified string in `name`. For an inline temporal expression, `name` is `{"inline_temporal": 0}` for the first entry in the effective `properties` list. The zero-based position counts named entries too. The loader distinguishes expressions from paths before producing display labels. The CLI checks their spans against the lowered properties.
+
+An inherited request retains the expression's written span in `origin.source.site` and uses the selected child's model key. A replacement list supplies its own positions and spans. For the four concrete ddmin models, `eventually(ConcreteState::is_done)` has property position 0 and overall occurrence 4 after three invariants and a step property.
+
+The experimental strict path refuses inline temporal certification before search. The proof-only driver already refuses requests outside its invariant fragment. Both return incomplete (15) without certifying any claim. Run `just experimental-ddmin-keying strict SPOCK` and `just experimental-ddmin-keying proof SPOCK` with the corresponding binaries. The strict control also removes `cached` from a passing collector packet and requires an evidence failure (150).
 
 ### Refinement requests
 
