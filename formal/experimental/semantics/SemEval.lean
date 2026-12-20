@@ -29,25 +29,32 @@ structure Ctx where
   frame : Frame
   consts : List (String × Val)
 
-/-- Static types, as far as `Nat` boundaries need them. -/
-inductive STy where
-  | int | nat | bool | state | other
-  | map (key val : STy)
-  | set (elem : STy)
-  | seq (elem : STy)
+/-- Types as the Rust engine's `Type` has them, for this slice. A named type is referenced
+by name and read from the frame when a value is checked, as `Plan::Def` does, so recursive
+types need no unfolding here. -/
+inductive VTy where
+  | bool | int | nat
+  | range (lo hi : Int)
+  | atoms (domain : String)
+  | variant (name : String)
+  | state
+  | set (elem : VTy)
+  | seq (elem : VTy)
+  | map (key val : VTy)
   deriving DecidableEq
 
-def STy.intLike : STy → Bool
-  | .int | .nat => true
+/-- `Int`, `Nat` and ranges: the integer types, which an `if` widens to `Int`. -/
+def VTy.intLike : VTy → Bool
+  | .int | .nat | .range _ _ => true
   | _ => false
 
 /-- Local values, and the static type of each local where it is known. -/
 structure Env where
   locals : List (String × Val)
   self : Option Val
-  tys : List (String × Option STy)
+  tys : List (String × Option VTy)
 
-def Env.bind (env : Env) (x : String) (v : Val) (t : Option STy) : Env :=
+def Env.bind (env : Env) (x : String) (v : Val) (t : Option VTy) : Env :=
   { env with locals := (x, v) :: env.locals, tys := (x, t) :: env.tys }
 
 def Ident.lookup {α} (x : String) : List (String × α) → Option α
@@ -152,47 +159,109 @@ def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
   | t@(.mk (.range _ _ _) _) => rangeDomain t
   | .mk _ s => .gap (.construct "binder type" s)
 
-/-- The static type of a declared type. Unknown types are `none`. -/
-def ofTypeAt (ctx : Ctx) : Nat → TypeExpr → Option STy
+/-- The type a declared type denotes. Unknown types, and ranges whose bounds do not
+evaluate, are `none`. -/
+def ofTypeAt (ctx : Ctx) : Nat → TypeExpr → Option VTy
   | 0, _ => none
-  | _ + 1, .mk (.path ⟨[x], _⟩ []) _ =>
+  | n + 1, .mk (.path ⟨[x], _⟩ []) _ =>
     if x.text = "Nat" then some .nat
     else if x.text = "Int" then some .int
     else if x.text = "Bool" then some .bool
     else if x.text = "Self" ∨ x.text = ctx.frame.state.name.text then some .state
     else match Ident.lookup x.text ctx.frame.aliases with
-      | some (.mk (.range _ _ _) _) => some .int
+      | some t@(.mk (.range _ _ _) _) => ofTypeAt ctx n t
       | some _ => none
       | none =>
-        if (Ident.lookup x.text ctx.frame.domains).isSome ∨ (Ident.lookup x.text ctx.frame.variants).isSome
-        then some .other else none
+        if (Ident.lookup x.text ctx.frame.domains).isSome then some (.atoms x.text)
+        else if (Ident.lookup x.text ctx.frame.variants).isSome then some (.variant x.text)
+        else none
   | n + 1, .mk (.path ⟨[m], _⟩ [k, v]) _ =>
     if m.text = "Map" then do pure (.map (← ofTypeAt ctx n k) (← ofTypeAt ctx n v)) else none
   | n + 1, .mk (.path ⟨[m], _⟩ [e]) _ =>
     if m.text = "Set" then (ofTypeAt ctx n e).map .set
     else if m.text = "Seq" then (ofTypeAt ctx n e).map .seq
     else none
-  | _ + 1, .mk (.range _ _ _) _ => some .int
+  | _ + 1, .mk (.range lo hi inc) _ =>
+    match boundOf lo hi inc with
+    | .ok (a, b) => some (.range a b)
+    | _ => none
   | _, _ => none
 
-def ofType (ctx : Ctx) : TypeExpr → Option STy := ofTypeAt ctx 8
+def ofType (ctx : Ctx) : TypeExpr → Option VTy := ofTypeAt ctx 8
 
-/-- Crossing into a destination of static type `t`: every `Nat` position must hold a
-nonnegative integer. -/
-def narrowS : STy → Val → Res Val
-  | .nat, v@(.int z) => if z < 0 then .fault else .ok v
-  | .map kt vt, .map ks vs => do
-    let ks' ← mapM' (narrowS kt) ks.toList
-    let vs' ← mapM' (narrowS vt) vs.toList
-    pure (.map (.ofList ks') (.ofList vs'))
-  | .set t, .set xs => do pure (.set (.ofList (← mapM' (narrowS t) xs.toList)))
-  | .seq t, .seq xs => do pure (.seq (.ofList (← mapM' (narrowS t) xs.toList)))
-  | _, v => .ok v
+/-- Which leaves a check reads: `nat` is the Rust lowering's `ToNat` boundary, a negative
+integer in a `Nat` position faulting; `range` is the engine's type check (`Plan`), an
+integer outside a range position failing. -/
+inductive Mode where
+  | nat | range
+  deriving DecidableEq
+
+/-- `f` on every element, stopping at the first that does not hold. -/
+def allOk {α} (f : α → Res Bool) : List α → Res Bool
+  | [] => .ok true
+  | x :: xs => do if ← f x then allOk f xs else pure false
+
+/-- A value against a type, one case per type constructor and its components, mirroring
+the Rust engine's `Plan`: `Range` at range leaves, `Def` through a variant's payloads and the
+state's fields, `Elements` through a set or sequence, `Map` through every key and every
+value. `Nat` leaves are read in `nat` mode. A value whose shape does not fit the type is a
+gap: no case accepts by default (`checkValue_fits`). -/
+def checkValue (ctx : Ctx) (m : Mode) : Nat → VTy → Val → Res Bool
+  | 0, _, _ => .gap .fuel
+  | _ + 1, .bool, .bool _ => .ok true
+  | _ + 1, .int, .int _ => .ok true
+  | _ + 1, .nat, .int z => if m = .nat ∧ z < 0 then .fault else .ok true
+  | _ + 1, .range a b, .int z => .ok (m = .nat || (decide (a ≤ z) && decide (z ≤ b)))
+  | _ + 1, .atoms d, .atom d' _ => if d = d' then .ok true else .gap (.frame "value shape")
+  | n + 1, .variant t, .ctor t' i args =>
+    if t ≠ t' then .gap (.frame "value shape") else
+    match ctorDecl? ctx t i, args.toList with
+    | some ⟨_, .none, _⟩, [] => .ok true
+    | some ⟨_, .positional tys, _⟩, vs =>
+      if tys.length ≠ vs.length then .gap (.frame "payload arity") else
+      allOk (fun (ty, v) => match ofType ctx ty with
+          | some vt => checkValue ctx m n vt v
+          | none => .gap (.frame "payload type"))
+        (tys.zip vs)
+    | _, _ => .gap (.frame "payload")
+  | n + 1, .state, .record _ _ vs =>
+    let fs := ctx.frame.state.fields
+    if fs.length ≠ vs.toList.length then .gap (.frame "record arity") else
+    allOk (fun ((d : FieldDecl), v) => match ofType ctx d.ty with
+        | some vt => checkValue ctx m n vt v
+        | none => .gap (.frame "field type"))
+      (fs.zip vs.toList)
+  | n + 1, .set t, .set xs => allOk (checkValue ctx m n t) xs.toList
+  | n + 1, .seq t, .seq xs => allOk (checkValue ctx m n t) xs.toList
+  | n + 1, .map k v, .map ks vs => do
+    if ← allOk (checkValue ctx m n k) ks.toList then allOk (checkValue ctx m n v) vs.toList
+    else pure false
+  | _ + 1, _, _ => .gap (.frame "value shape")
+
+/-- The outer shape a type admits. -/
+def VTy.fits : VTy → Val → Bool
+  | .bool, .bool _ | .int, .int _ | .nat, .int _ | .range _ _, .int _ | .atoms _, .atom _ _
+  | .variant _, .ctor _ _ _ | .state, .record _ _ _ | .set _, .set _ | .seq _, .seq _
+  | .map _ _, .map _ _ => true
+  | _, _ => false
+
+/-- No case of `checkValue` accepts a value whose shape does not fit the type, for every
+type constructor. -/
+theorem checkValue_fits {ctx : Ctx} {m : Mode} {n : Nat} {t : VTy} {v : Val} {b : Bool}
+    (h : checkValue ctx m (n + 1) t v = .ok b) : t.fits v = true := by
+  cases t <;> cases v <;> simp_all [checkValue, VTy.fits]
+
+def checkDepth : Nat := 16
+
+/-- Crossing into a destination of type `t` at a `ToNat` boundary. -/
+def narrowV (ctx : Ctx) (t : VTy) (v : Val) : Res Val := do
+  let _ ← checkValue ctx .nat checkDepth t v
+  pure v
 
 /-- Storing into a declared type. A destination type the slice does not know is a gap. -/
 def narrow (ctx : Ctx) (t : TypeExpr) (v : Val) : Res Val :=
   match ofType ctx t with
-  | some st => narrowS st v
+  | some vt => narrowV ctx vt v
   | none => .gap (.construct "destination type" (match t with | .mk _ s => s))
 
 def bindParams (ctx : Ctx) (env : Env) : List Param → List Val → Res Env
@@ -221,14 +290,14 @@ def anyOf {α} (f : α → Res Val) : List α → Res Val
     | .gap g => .gap g
 
 /-- The static type a `let` gives its name: the annotation, else the value's type. -/
-def letTy (ctx : Ctx) (tyIn : Env → Expr → Option STy) (env : Env) (ty : Option TypeExpr)
-    (e : Expr) : Option STy :=
+def letTy (ctx : Ctx) (tyIn : Env → Expr → Option VTy) (env : Env) (ty : Option TypeExpr)
+    (e : Expr) : Option VTy :=
   match ty with
   | some t => ofType ctx t
   | none => tyIn env e
 
 /-- A block's statements in order. `let` binds, `require` is a gap in a pure block. -/
-def blockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Expr → Option STy) (env : Env) :
+def blockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Expr → Option VTy) (env : Env) :
     List Stmt → Expr → Res Val
   | [], tail => ev env tail
   | .let_ p ty e s :: rest, tail =>
@@ -293,7 +362,7 @@ def binderParts : Binder → Option String × Domain
   | .mk p d _ => (patternName p, d)
 
 /-- Nested binder environments, first binder outermost, each domain in canonical order. -/
-def bindersWith (dom : Env → Domain → Res (List Val)) (domTy : Env → Domain → Option STy) (env : Env) :
+def bindersWith (dom : Env → Domain → Res (List Val)) (domTy : Env → Domain → Option VTy) (env : Env) :
     List Binder → Res (List Env)
   | [] => .ok [env]
   | b :: bs =>
@@ -320,7 +389,7 @@ def needsContext : Nat → Expr → Bool
     | _ => false
 
 /-- The element type of a binder domain. -/
-def domainTyWith (ctx : Ctx) (tf : Expr → Option STy) : Domain → Option STy
+def domainTyWith (ctx : Ctx) (tf : Expr → Option VTy) : Domain → Option VTy
   | .type t => ofType ctx t
   | .in_ (.mk (.range _ _ _) _) => some .int
   | .in_ e => match tf e with
@@ -335,7 +404,7 @@ def stateField? (ctx : Ctx) (f : String) : Option FieldDecl :=
 arithmetic is `Nat` only when `+`, `*`, `/` or `%` joins a `Nat` with a natural operand, `-`
 is always `Int`, and a valued `if` has the type of its first branch, widened to `Int` only
 for integers that differ. `none` when the type is not known. -/
-def tyOf (ctx : Ctx) : Nat → List (String × Option STy) → Expr → Option STy
+def tyOf (ctx : Ctx) : Nat → List (String × Option VTy) → Expr → Option VTy
   | 0, _, _ => none
   | n + 1, te, .mk k _ =>
     let blockTy := fun (ss : List Stmt) (t : Expr) =>
@@ -352,22 +421,27 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option STy) → Expr → Option S
       match Ident.lookup x.text te, Ident.lookup x.text ctx.frame.constTys with
       | some t, _ => t
       | none, some t => ofType ctx t
-      | none, none => some .other
-    | .path ⟨[_, _], _⟩ => some .other
+      | none, none =>
+        match ctx.frame.variants.findSome? (fun (t, cs) => if x.text ∈ cs then some t else none),
+            ctx.frame.domains.findSome? (fun (d, ls) => if x.text ∈ ls then some d else none) with
+        | some t, _ => some (.variant t)
+        | none, some d => some (.atoms d)
+        | none, none => none
+    | .path ⟨[t, _], _⟩ => some (.variant t.text)
     | .selfValue => some .state
     | .unary .not _ => some .bool
     | .unary .neg _ => some .int
     | .binary op a b =>
       let ta := tyOf ctx n te a
       let tb := tyOf ctx n te b
-      let natural := fun (e : Expr) (t : Option STy) =>
+      let natural := fun (e : Expr) (t : Option VTy) =>
         t == some .nat || (match e with | .mk (.int z) _ => decide (0 ≤ z) | _ => false)
       match op with
       | .add | .mul | .div | .rem =>
         if (ta == some .nat || tb == some .nat) && natural a ta && natural b tb then some .nat
         else some .int
       | .sub =>
-        if (ta.map STy.intLike).getD false || (tb.map STy.intLike).getD false then some .int
+        if (ta.map VTy.intLike).getD false || (tb.map VTy.intLike).getD false then some .int
         else match ta, tb with
           | some (.set x), some (.set y) => if x = y then some (.set x) else none
           | _, _ => none
@@ -383,10 +457,11 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option STy) → Expr → Option S
       if needsContext n t then none else
       let tt := blockTy ss t
       match tt with
-      | some .nat | some .int =>
+      | some t' =>
+        if !t'.intLike then tt else
         let to := tyOf ctx n te o
-        if to == tt then tt else if (to.map STy.intLike).getD false then some .int else none
-      | _ => tt
+        if to == tt then tt else if (to.map VTy.intLike).getD false then some .int else none
+      | none => none
     | .block (.mk ss t _) => blockTy ss t
     | .field b f => match tyOf ctx n te b with
       | some .state => (stateField? ctx f.text).bind (ofType ctx ·.ty)
@@ -403,7 +478,7 @@ def tyOf (ctx : Ctx) : Nat → List (String × Option STy) → Expr → Option S
         | _, _ => none
     | .call (.mk (.path ⟨segs, _⟩) _) _ =>
       match ctorCall? ctx segs, segs with
-      | some _, _ => some .other
+      | some (t, _, _), _ => some (.variant t)
       | none, [f] => (function? ctx f.text).bind (ofType ctx ·.ret)
       | none, _ => none
     | .struct _ _ _ _ => some .state
@@ -439,7 +514,7 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
       match op with
       | .and | .or | .implies | .eq | .ne | .add | .mul | .div | .rem | .lt | .le | .gt | .ge => none
       | .sub =>
-        if ((ty a).map STy.intLike).getD false || ((ty b).map STy.intLike).getD false then none
+        if ((ty a).map VTy.intLike).getD false || ((ty b).map VTy.intLike).getD false then none
         else no "set difference"
       | .union => match ty a, ty b with
         | some (.set _), some (.set _) => none
@@ -609,7 +684,7 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       | "len", .seq xs, [], _ => pure (.int xs.toList.length)
       | "update", .map ks ws, [k, v], some (.map _ vt) => do
         -- The value crosses the boundary of the receiver's static value type.
-        let v ← narrowS vt v
+        let v ← narrowV ctx vt v
         match replace k v ks.toList ws.toList with
         | some ws' => pure (.map ks (.ofList ws'))
         | none => .gap (.construct "table key" s)
@@ -689,7 +764,7 @@ def Run.ofRes : Res Val → Run
 
 /-- Statements of an action block: a false `require` disables the branch, a faulting guard
 or `let` is a fault of the branch. -/
-def runBlockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Expr → Option STy)
+def runBlockWith (ctx : Ctx) (ev : Env → Expr → Res Val) (tyIn : Env → Expr → Option VTy)
     (rn : Env → Expr → Run) (env : Env) :
     List Stmt → Expr → Run
   | [], tail => rn env tail

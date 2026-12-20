@@ -154,44 +154,15 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
     | _, _ => .gap (.construct "field type" s)
   | _ + 1, .mk _ s => .gap (.construct "field type" s)
 
-def allRes (f : Val → Res Bool) : List Val → Res Bool
-  | [] => .ok true
-  | v :: vs => do if ← f v then allRes f vs else pure false
-
-def allPairs (f : TypeExpr → Val → Res Bool) : List TypeExpr → List Val → Res Bool
-  | t :: ts, v :: vs => do if ← f t v then allPairs f ts vs else pure false
-  | [], [] => .ok true
-  | _, _ => .gap (.frame "payload arity")
-
 def bodyDepth : Nat := 16
 
-/-- Does a value satisfy every bound its declared type states? -/
-def withinBound (fr : Frame) : Nat → TypeExpr → Val → Res Bool
-  | 0, _, _ => .gap .fuel
-  | _ + 1, .mk (.range lo hi inc) s, v => do
-    let (a, b) ← boundOf lo hi inc
-    match v with
-    | .int z => pure (decide (a ≤ z) && decide (z ≤ b))
-    | _ => .gap (.construct "bound" s)
-  | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) s, v =>
-    match c.text, v with
-    | "Map", .map _ vs => allRes (withinBound fr n t) vs.toList
-    | _, _ => .gap (.construct "bounded value" s)
-  | n + 1, .mk (.path ⟨[c], _⟩ [t]) s, v =>
-    match c.text, v with
-    | "Set", .set xs | "Seq", .seq xs => allRes (withinBound fr n t) xs.toList
-    | _, _ => .gap (.construct "bounded value" s)
-  | n + 1, .mk (.path ⟨[x], _⟩ []) s, v =>
-    match Ident.lookup x.text fr.ctors, Ident.lookup x.text fr.aliases, v with
-    | some cs, _, .ctor _ i args =>
-      match cs[i]? with
-      | some ⟨_, .positional tys, _⟩ => allPairs (withinBound fr n) tys args.toList
-      | some ⟨_, .none, _⟩ => .ok true
-      | _ => .gap (.construct "constructor" s)
-    | some _, _, _ => .gap (.construct "variant value" s)
-    | none, some t, _ => withinBound fr n t v
-    | none, none, _ => .ok true
-  | _ + 1, _, _ => .ok true
+/-- The engine's type check of a value against a declared type: `checkValue` in `range`
+mode. A declared type this slice does not know is a gap. -/
+def withinType (fr : Frame) (t : TypeExpr) (v : Val) : Res Bool :=
+  let ctx : Ctx := ⟨fr, []⟩
+  match ofType ctx t with
+  | some vt => checkValue ctx .range checkDepth vt v
+  | none => .gap (.construct "declared type" (match t with | .mk _ s => s))
 
 /-- Every range type written in a type, in preorder. -/
 def rangesIn : Nat → TypeExpr → List TypeExpr
@@ -228,7 +199,7 @@ def checkConstBounds (fr : Frame) (ctx : Ctx) : List (String × Nat × Expr) →
   | (k, entry, _) :: rest =>
     match Ident.lookup k fr.constTys, Ident.lookup k ctx.consts with
     | some t, some v =>
-      match withinBound fr bodyDepth t v with
+      match withinType fr t v with
       | .ok true => checkConstBounds fr ctx rest
       | .ok false => some (.stop (.binding k entry))
       | .fault => some (.gap (.construct "constant bound" (match t with | .mk _ s => s)))
@@ -264,7 +235,7 @@ def generated (fr : Frame) (v : Val) : Res (Option Pred) := do
   | .record _ ns vs =>
     let rows ← mapM' (fun ((d : FieldDecl), b) =>
         if b then match field d.name.text ns vs.toList with
-          | some w => withinBound fr bodyDepth d.ty w
+          | some w => withinType fr d.ty w
           | none => .gap (.name d.name.text)
         else pure true)
       (fr.state.fields.zip marks)

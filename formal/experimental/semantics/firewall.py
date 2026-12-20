@@ -1,10 +1,12 @@
 """Check that the core semantics modules import only the source vocabulary.
 
 Usage: python3 -B firewall.py MODULE...
+       python3 -B firewall.py --self-test
 
 Comments are removed (block comments nest), then every `import` keyword anywhere in the
-file, indented or not, contributes the module names that follow it. Any name outside the
-allowed set fails the check.
+file, indented or not and with or without `public` or `meta` before it, contributes the
+module names that follow it, `«»` quoting removed. Any name outside the allowed set fails
+the check.
 """
 import re
 import sys
@@ -19,15 +21,16 @@ ALLOWED = {
     "SemEval",
     "SemSystem",
 }
-NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_'.]*")
-MODIFIERS = {"public", "meta", "all"}
+NAME = re.compile(r"[A-Za-z_«][^\s]*")
+# Words that may follow `import` before the module names.
+AFTER_IMPORT = {"all"}
 # A module name list ends at the next command.
 COMMANDS = {
     "import", "prelude", "namespace", "open", "section", "end", "def", "theorem", "lemma",
     "abbrev", "structure", "inductive", "class", "instance", "mutual", "set_option",
     "universe", "variable", "noncomputable", "private", "protected", "partial", "unsafe",
     "example", "axiom", "opaque", "deriving", "attribute", "macro", "syntax", "notation",
-    "elab", "initialize", "export", "omit", "include",
+    "elab", "initialize", "export", "omit", "include", "public", "meta",
 }
 
 
@@ -59,15 +62,40 @@ def imports(text: str) -> list[str]:
         if tok != "import":
             continue
         j = i + 1
-        while j < len(tokens) and tokens[j] in MODIFIERS:
+        while j < len(tokens) and tokens[j] in AFTER_IMPORT:
             j += 1
         while j < len(tokens) and NAME.fullmatch(tokens[j]) and tokens[j] not in COMMANDS:
-            found.append(tokens[j])
+            found.append(tokens[j].replace("«", "").replace("»", ""))
             j += 1
     return found
 
 
+SELF_TEST = [
+    ("import Surface.Syntax\nimport ScopeIdentity\nnamespace X", []),
+    ("import «Checker».Y\nnamespace X", ["Checker.Y"]),
+    ("public meta import SemValue\nnamespace X", []),
+    ("  import Foo\nnamespace X", ["Foo"]),
+    ("/- import Foo /- nested -/ -/ import SemValue\nopen X", []),
+    ("-- import Foo\nimport SemValue", []),
+    ("import SemValue Foo\nnamespace X", ["Foo"]),
+    ("import all SemValue\nnamespace X", []),
+    ("import SemValue\npublic import Foo\nnamespace X", ["Foo"]),
+]
+
+
+def self_test() -> int:
+    bad = 0
+    for text, want in SELF_TEST:
+        got = [name for name in imports(text) if name not in ALLOWED]
+        if got != want:
+            print(f"firewall self-test: {text!r} gave {got}, expected {want}", file=sys.stderr)
+            bad += 1
+    return 1 if bad else 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     bad = False
     for module in sys.argv[1:]:
         for name in imports(Path(f"{module}.lean").read_text()):

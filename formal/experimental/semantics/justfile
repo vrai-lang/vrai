@@ -7,8 +7,7 @@ default:
 # imported. The JSON decoder and the classifier's inventory join the path afterwards, for
 # the fixtures and the joint regression only. `firewall.py` also rejects any other core
 # import. Supply the absolute lane runner path and an empty or absent absolute scratch
-# directory. Set PYTHON to a
-# Python 3.10 or later when the default python3 is older.
+# directory. Set PYTHON to a Python 3.10 or later when the default python3 is older.
 experimental-semantics runner out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -22,6 +21,7 @@ experimental-semantics runner out:
     py="${PYTHON:-python3}"
     # Firewall: the semantics reads Surface syntax and the shared vocabulary only.
     core="SemObservation SemValue SemFrame SemEval SemSystem SemCheck"
+    "$py" -B firewall.py --self-test
     "$py" -B firewall.py $core
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"

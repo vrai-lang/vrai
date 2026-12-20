@@ -32,6 +32,7 @@ SOURCES = [
     ("builtins", HERE / "fixtures", "builtins.spock"),
     ("consts", HERE / "fixtures", "consts.spock"),
     ("boundaries", HERE / "fixtures", "boundaries.spock"),
+    ("plan", HERE / "fixtures", "plan.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

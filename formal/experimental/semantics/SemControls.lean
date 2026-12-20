@@ -353,6 +353,24 @@ theorem ranges_unchecked :
   ⟨checkSafe_sound (S := [bst]) (by decide +kernel), checkSafe_sound (S := [bst]) (by decide +kernel),
     checkSafe_sound (S := [bst]) (by decide +kernel)⟩
 
+/-! ## One control per position the engine's `Plan` checks -/
+
+/-- A range leaf outside its bounds stops loading at the constant, wherever it sits: a map
+key, a map value, a set element, a sequence element, a variant payload, a record field; and
+a negative `Nat` map key stops it while the constant is evaluated. -/
+theorem plan_positions :
+    (load plan "map_key").obs = .stop (.binding "K" 1) ∧
+    (load plan "map_value").obs = .stop (.binding "V" 2) ∧
+    (load plan "set_elem").obs = .stop (.binding "E" 3) ∧
+    (load plan "seq_elem").obs = .stop (.binding "Q" 4) ∧
+    (load plan "payload").obs = .stop (.binding "P" 5) ∧
+    (load plan "field").obs = .stop (.binding "F" 6) ∧
+    (load plan "nat_key").obs = .stop (.binding "NK" 7) := by decide +kernel
+
+theorem plan_within :
+    Safe plan "fine" := checkSafe_sound (S := [.record "State" ["x", "n"] (.ofList [.int 0, .int 0])])
+      (by decide +kernel)
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -425,5 +443,8 @@ theorem ranges_unchecked :
 #print axioms constants_within
 #print axioms nat_positions_checked
 #print axioms ranges_unchecked
+#print axioms plan_positions
+#print axioms plan_within
+#print axioms checkValue_fits
 
 end SourceSem.Controls
