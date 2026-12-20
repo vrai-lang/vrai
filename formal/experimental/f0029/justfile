@@ -1690,6 +1690,21 @@ experimental-rust-evidence-tools delivery out:
     cp "$target/spock" "$out/"
     { git rev-parse HEAD; rustc +1.97 -Vv; shasum -a 256 ../../../spock/Cargo.lock "$delivery/cargo_guard.py"; } > "$out/build.txt"
 
+# Run the installation-dependent Rust test explicitly. The independent reader
+# requires both genuine captures, so filtering the Rust gate to zero cases fails.
+experimental-rust-evidence-accept delivery out: (experimental-rust-evidence-tools delivery out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    export VRAI_B3_INSTALL={{quote(out)}}
+    VRAI_B3_SCRATCH=$(mktemp -d /private/tmp/b3-captures.XXXXXXXX)
+    export VRAI_B3_SCRATCH
+    trap 'rm -rf -- "$VRAI_B3_SCRATCH"' EXIT
+    python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- test --locked -p spock-cli \
+        --bin spock --features experimental-rust-evidence certified_strict::search:: \
+        -- --include-ignored --test-threads=1 --nocapture
+    python3 -I -B -OO rust_capture_cases.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
+
 _production-scratch out:
     #!/usr/bin/env bash
     set -euo pipefail

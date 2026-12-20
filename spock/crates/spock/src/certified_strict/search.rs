@@ -67,22 +67,26 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         staged.check(&capture)?;
         Ok(capture)
     });
+    let (exit, out) = report(result.as_ref().map(|capture| capture.frozen.run.as_str()), engine);
+    println!("{out}");
+    ExitCode::from(exit)
+}
+
+fn report(result: Result<&str, &anyhow::Error>, engine: Option<Value>) -> (u8, Value) {
     match result {
-        Ok(capture) => {
+        Ok(run) => {
             let out = json!({
                 "verdict": "incomplete", "exit": 15, "evidence": null,
-                "invocation": capture.frozen.run,
+                "invocation": run,
                 "engine": engine,
                 "error": "experimental Rust capture only: source and lowering verification unavailable"
             });
-            println!("{out}");
-            ExitCode::from(15)
+            (15, out)
         }
         Err(err) => {
             let out = json!({"verdict": "evidence_failure", "exit": 150,
                 "evidence": null, "engine": engine, "error": format!("{err:#}")});
-            println!("{out}");
-            ExitCode::from(150)
+            (150, out)
         }
     }
 }

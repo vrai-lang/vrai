@@ -10,6 +10,9 @@ use spock_report::evidence::{Digest, Mandatory, Request};
 use std::{collections::BTreeSet, fs, io::Write};
 use tempfile::TempDir;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize, PartialEq)]
 pub(super) struct Identity {
     entry: String,
