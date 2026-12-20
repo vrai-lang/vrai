@@ -1,0 +1,27 @@
+// A generated range check fails: the counter steps past its declared bound.
+
+struct State {
+    x: 0..=3,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + 2 }
+    }
+
+    fn small(self) -> Bool {
+        self.x < 9
+    }
+}
+
+model past_bound {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    deadlock = false;
+}

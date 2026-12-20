@@ -1,0 +1,1815 @@
+default:
+    @just --list
+
+# Supply the absolute lane runner path and an empty absolute scratch directory.
+experimental-elaboration runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    mkdir "$out/TypedTLA"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check_module() {
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" "$1.lean"
+    }
+    (
+        cd ../../TypedTLA
+        for module in Syntax Order Eval Inductive Actions Mode; do
+            check_module "TypedTLA/$module"
+        done
+    )
+    for module in Source Elaboration Base Controls Assignment Rows Extension ExtensionControls; do
+        check_module "$module"
+    done
+    mkdir -p "$out/Surface/Check"
+    (
+        cd ../../Surface
+        for module in Syntax Effects Pure Check/Base Check/Expr; do
+            check_module "Surface/$module"
+        done
+    )
+    check_module Recording
+
+# Rebuild the measured copy from scratch without replacing production modules.
+# Supply the absolute delivery-v2 directory and a fresh absolute scratch path.
+experimental-study delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && ! -e "$out" ]]
+    mkdir -p "$out/build" "$out/copy" "$out/fuzz" "$out/focused"
+    root=$(git rev-parse --show-toplevel)
+    here=$PWD
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build="$out/build"
+    lane() {
+        python3 -B "$delivery/lane_lean.py" --lean-path "$build" "$lean" -j1 -M16384 "$@"
+    }
+    compile_module() {
+        lane -o "$build/$1.olean" -Dlinter.unusedVariables=false "$1.lean"
+    }
+    just experimental-elaboration "$delivery/lane_lean.py" "$build"
+    (cd ../../Surface && compile_module Surface/Check/Model && compile_module Surface/Json)
+    for m in Slice SliceProof Study; do compile_module "$m"; done
+    cp -R "$build/." "$out/copy/"
+    cp ../../Surface/Surface/Check/{Base,Expr,Model}.lean "$out/copy/Surface/Check/"
+    build="$out/copy"
+    (
+        cd "$build"
+        git apply "$here/producer.patch"
+        for m in Base Expr Model; do compile_module "Surface/Check/$m"; done
+    )
+    for m in Study Boundary Challenge; do compile_module "$m"; done
+
+    python3 -B "$delivery/cargo_guard.py" "$root/spock" -- build -p spock_types --locked --example surface_ast_dump
+    cp "$HOME/Library/Caches/vrai-fleet-cargo-target/debug/examples/surface_ast_dump" "$out/"
+    (
+        cd "$root/spock"
+        find specs examples -name '*.spock' | sort > "$out/specs.txt"
+        "$out/surface_ast_dump" $(cat "$out/specs.txt") > "$out/corpus.jsonl"
+    )
+    cd "$out"
+    PYTHONPATH="$root/ci/fuzz" python3 -B - <<'PY'
+    import gen
+    from pathlib import Path
+    for i in range(1,201):
+        Path(f"fuzz/{i:03}.spock").write_text(gen.generate(i))
+    PY
+    python3 -B - <<'PY'
+    import random
+    from string import Template
+    from pathlib import Path
+    for i in range(64):
+        r = random.Random(i)
+        p, q = (r.choice(["true", "false", "b"]) for _ in range(2))
+        x = r.choice(["x", "j"])
+        a, b = ("[]", "[x]") if i % 2 else ("[x]", "[]")
+        tail = "-1" if i % 4 == 0 else str(r.randrange(10))
+        body = Template("""struct State { n: Int }
+    fn test(x: Int, n: Nat, b: Bool) -> Nat {
+        let j = if $p { n } else if $q { x } else { n };
+        let xs = if $q { [] } else if $p { $a } else { $b };
+        let y: Nat = if $p { let x = $x; x } else if $q { n } else { $tail };
+        y
+    }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { self }
+    }
+    model m { init = State::init; next = State::next; }
+    """).substitute(p=p, q=q, a=a, b=b, x=x, tail=tail)
+        Path(f"focused/{i:02}.spock").write_text(body)
+    PY
+    for family in fuzz focused; do
+        ./surface_ast_dump "$family"/*.spock > "$family.jsonl"
+    done
+    for side in build copy; do
+        build="$out/$side"
+        echo 'import Study' > Diff.lean
+        for family in corpus fuzz focused; do
+            echo "#eval Study.snapshot \"$family.jsonl\" \"$side-$family.txt\"" >> Diff.lean
+        done
+        lane Diff.lean
+    done
+    for family in corpus fuzz focused; do cmp "build-$family.txt" "copy-$family.txt"; done
+    cp "$here/Coverage.lean" .
+    lane Coverage.lean
+    for i in 1 2 3 4 5; do
+        sides="build copy"
+        if (( i % 2 == 0 )); then sides="copy build"; fi
+        for mode in true false; do
+            printf 'import Study\n#eval Study.cost %s\n' "$mode" > Timing.lean
+            for side in $sides; do
+                build="$out/$side"
+                echo "$i $side record=$mode"
+                lane Timing.lean
+            done
+        done
+    done
+
+# Test a compact trace only in an archived copy of the current Rust tree.
+experimental-rust delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    root=$(git rev-parse --show-toplevel)
+    mkdir "$out"
+    git -C "$root" archive HEAD spock | tar -x -C "$out"
+    git -C "$out" apply "$root/spock/bench/f0029.patch"
+    python3 -B "$delivery/cargo_guard.py" "$out/spock" -- test -p spock_types --locked --release --lib f0029_probe -- --nocapture
+
+# M1 uses the original Surface syntax and the unpatched reference in controls.
+# Supply the absolute lane runner path and an empty absolute scratch directory.
+experimental-foundation runner out: (experimental-elaboration runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Slice SliceProof Raw Producer Production ProducerControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Rebuild M1, then the consumers against the same unpatched imports.
+experimental-consumers runner out: (experimental-foundation runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Provider Callable CallableControls Constant ConstantControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Unmodified reference through Pipeline.Surface.Tr.Expr, in import order.
+experimental-row-controls runner out: (experimental-consumers runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in \
+        Pipeline/Model Pipeline/Layout Pipeline/FreeVars Pipeline/Fx Composed/Act \
+        Composed/Effects Composed/EffectLift Composed/EffectReplay TypedTLA/Temporal \
+        Composed/Lentil Composed/System TypedTLA/Fixpoint TypedTLA/Branching \
+        TypedTLA/Past TypedTLA/Bounded TypedTLA/Refinement Composed/LentilTLA \
+        Composed/Leslie/Sim Composed/TypedTLA Composed/EffectSubst Pipeline/FxLink \
+        Pipeline/Rep Pipeline/Tree Pipeline/Check Pipeline/Search Pipeline/Verify \
+        Pipeline/View Pipeline/Live Pipeline/Fair Pipeline/Closure Cert/Sim \
+        Cert/ObsFair Cert/Compose Cert/Comp Cert/Cert Cert/Progress Cert/ProgressLex \
+        Cert/Live Cert/NodeCert Cert/LiveComplete Cert/FairPath Cert/FairCore \
+        Cert/Marks Cert/ClosureTest Pipeline/MachineClosure Pipeline/Refine \
+        Pipeline/Temp Pipeline/FxModel Pipeline/Replay Pipeline/Constrained \
+        TypedTLA/TypingM TypedTLA/TypeCheck TypedTLA/TypeInfer Pipeline/Typing \
+        Pipeline/FxTyping Surface/Check/Model TypedTLA/Trace TypedTLA/Probability \
+        TypedTLA/BitVec TypedTLA/Symmetry TypedTLA/Constraints TypedTLA/FairCycle \
+        TypedTLA/EPR TypedTLA/Tableau TypedTLA/Structs TypedTLA Pipeline/Surface/Front \
+        Pipeline/Surface/Tr/Base Pipeline/Surface/SeqOps Pipeline/Surface/Limits \
+        Pipeline/Surface/Tr/Cx Pipeline/Surface/Tr/Pattern Pipeline/Surface/Tr/Expr; do
+        package="${module%%/*}"
+        mkdir -p "$(dirname "$out/$module.olean")"
+        (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
+    done
+    for module in RowAccount RowControls ProbeControls Specialization SpecializationControls LayoutControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# M3 starts at the raw, exported graph. No reference checker in this path.
+experimental-frame runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    mkdir "$out/Surface" "$out/Pipeline"
+    mkdir -p "$out/Pipeline/Surface/GenG"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Surface/Syntax Surface/Json Pipeline/Surface/GenG/LostUpdate; do
+        package="${module%%/*}"
+        (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
+    done
+    for module in Frame FrameControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+experimental-machine runner out: (experimental-row-controls runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    mkdir -p "$out/Pipeline/Surface/GenG"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Surface/Json Pipeline/Surface/GenG/LostUpdate Pipeline/Surface/Tr/Model; do
+        package="${module%%/*}"
+        (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
+    done
+    for module in Frame FrameControls ModelScalar ModelSource ModelSourceControls \
+        ModelPiece ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
+        ModelInputs ModelResolve ModelResolveControls ModelDeclarations ModelBlocks ModelLink \
+        ModelCheck ModelMeaning ModelConstraintInput ModelConstraints ModelMeaningControls ModelVerdicts ModelLoad MapWitness DrawSamples \
+        SurfaceQuote LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
+        Study ModelDifferential ModelCensus; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Add atomic models from the same raw corpus export.
+experimental-atom runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-inputs.XXXXXX)
+    trap 'rm -f "$scratch/AtomInputs.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, sys
+    from pathlib import Path
+    lines = Path(sys.argv[1], 'corpus.jsonl').read_text().splitlines()
+    with Path(sys.argv[2], 'AtomInputs.lean').open('w') as out:
+        models = [('tcommit','tcommit'), ('asynch_interface','asynchInterface'), ('channel','channel'),
+                  ('two_phase','twoPhase'), ('kvstore','kvstore'), ('key_value_store','keyValueStore')]
+        for key, name in models:
+            row, = [s for s in lines if json.loads(s)['entry'] == f'specs/{key}.spock']
+            out.write(f'def AtomInputs.{name} : String := ' + json.dumps(row, ensure_ascii=False) + '\n')
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build AtomInputs)
+    build TCommit
+    build TCommitControls
+    build Handshake
+    build HandshakeControls
+    build CertificateTree
+    build CertificateChunks
+    build TwoPhaseInput
+    build TwoPhaseTree
+    build TwoPhaseChunks
+    build TwoPhase
+    build TwoPhaseControls
+    build Stores
+    build StoreControls
+    build StoreSearch
+    build StoreTree
+    build StoreChunks
+
+# Use the study exporter and the guarded experimental-machine dependencies.
+experimental-integration runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-integration.XXXXXX)
+    trap 'rm -f "$scratch/Integrated.spock" "$scratch/IntegratedInput.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, subprocess, sys
+    from pathlib import Path
+    study, scratch = map(Path, sys.argv[1:])
+    template = Path('Integrated.spock').read_text()
+    def variant(old, new):
+        if template.count(old) != 1:
+            raise ValueError(old)
+        return template.replace(old, new)
+    def export(name, source):
+        (scratch / 'Integrated.spock').write_text(source)
+        line = subprocess.check_output([study / 'surface_ast_dump', 'Integrated.spock'], cwd=scratch, text=True).strip()
+        row = json.loads(line)
+        if row['models'] != ['checked'] or list(row['lowered']) != ['checked']:
+            raise ValueError(name)
+        out.write(f'def IntegratedInput.{name} : String := ' + json.dumps(line, ensure_ascii=False) + '\n')
+    with (scratch / 'IntegratedInput.lean').open('w') as out:
+        export('text', template)
+        export('bad', variant('count: 2,', 'count: 3,'))
+        export('fault', variant('count: 2,', 'count: -1,'))
+        # The caller's p is true, even when the callee's p will be false.
+        export('staged', variant('tick(self)', 'tick(self, p: Bool, x: Int)')
+               .replace('self.tick()', 'self.tick(true, 9)')
+               .replace('self.done, true, self.count', 'self.done, p, self.count'))
+        export('localValue', variant('count: 2,', 'count: { let x = 2; if true { x } else { 0 } },'))
+        old = '!self.done || self.count == 2 || self.count == 7'
+        for limit in (7, 8):
+            test = f'Pick::<Nat>::select_value(false, true, self.count) < Pick::<Int>::select_value(false, true, {limit})'
+            export(f'less{limit}', variant(old, test))
+        export('parametric', variant('x: Int) -> T', 'x: T) -> T')
+               .replace('self.done, true, self.count', 'self.done, true, 2'))
+        call = 'Pick::<Nat>::select_value(self.done, true, self.count)'
+        export('joined', variant('count: ' + call, 'count: if true { n } else { 0 }')
+               .replace('tick(self) -> State {', 'tick(self) -> State { require true; let n = ' + call + ';'))
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build IntegratedInput)
+    build Integrated
+    build IntegratedOrder
+    build IntegratedControls
+
+# Use experimental-machine and experimental-atom outputs. The quoted inputs
+# contain only raw syntax. The production differential is a separate leaf.
+experimental-cohort runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-cohort.XXXXXX)
+    trap 'rm -f "$scratch/CohortInputs.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, sys
+    from pathlib import Path
+    study, out = map(Path, sys.argv[1:])
+    lines = (study/"corpus.jsonl").read_text().splitlines()
+    with (out/"CohortInputs.lean").open("w") as stream:
+        models = ["fifo", "hanoi", "least_circular_substring", "missionaries_and_cannibals",
+                  "bakery", "bosco", "btree", "chameneos", "consensus", "dining_philosophers", "ewd840", "game_of_life",
+                  "nbacc_ray97", "queens", "simple", "simple_regular"]
+        for key in models:
+            row, = [s for s in lines if json.loads(s)["entry"] == f"specs/{key}.spock"]
+            stream.write(f"def CohortInputs.{key} : String := " + json.dumps(row, ensure_ascii=False) + "\n")
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build CohortInputs)
+    for module in CohortRaw CohortPrepared CohortLarge CohortRefusals CohortReplay \
+        CohortInitial CohortWitness CohortTrees CohortSafety CohortControls CohortDifferential; do
+        build "$module"
+    done
+
+# Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
+experimental-machine-census runner modules study suffix:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    suffix={{quote(suffix)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* && "$suffix" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-census.XXXXXX)
+    trap 'rm -f "$scratch/Census.lean"; rmdir "$scratch"' EXIT
+    cd "$scratch"
+    python3 - "$study" "$suffix" <<'PY'
+    import json, sys
+    from pathlib import Path
+    args = ' '.join(json.dumps(p, ensure_ascii=False) for p in sys.argv[1:])
+    Path('Census.lean').write_text(f'import ModelCensus\n#eval F0029.LostUpdate.Differential.scan {args}\n')
+    PY
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true Census.lean
+
+# Supply the lane runner, a completed experimental-row-controls directory,
+# surface_ast_dump from experimental-study, and a fresh /private/tmp directory.
+experimental-suffix runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* && "$out" = /private/tmp/* ]]
+    root=$(git rev-parse --show-toplevel)
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp -R "$modules" "$out/original"
+    mkdir "$out/pin"
+    git --no-replace-objects -C "$root" archive 8fa28feb63178f2a4ad68dd500343afe10a7ba20 spock/specs spock/examples | tar -xf - -C "$out/pin"
+    for tree in "$root" "$out/pin"; do
+        family=corpus
+        if [[ "$tree" != "$root" ]]; then family=pinned; fi
+        (cd "$tree/spock" && find specs examples -name '*.spock' | sort > "$out/$family.txt" && "$dump" $(cat "$out/$family.txt") > "$out/$family.jsonl")
+    done
+    cp Study.lean "$out"
+    cd "$out"
+    lane() {
+        python3 -B "$runner" --lean-path "$out/$side" "$lean" -j1 -M16384 "$@"
+    }
+    side=original
+    (cd "$root/formal/Surface" && lane -o "$out/$side/Surface/Json.olean" Surface/Json.lean)
+    lane -o "$out/$side/Study.olean" Study.lean
+    cp -R original probe
+    cp "$root"/formal/Surface/Surface/Check/{Expr,Model}.lean probe/Surface/Check/
+    python3 - <<'PY'
+    from pathlib import Path
+    p = Path('probe/Surface/Check/Expr.lean')
+    s = p.read_text()
+    anchor = '        for sp in nested do\n'
+    if s.count(anchor) != 1:
+        raise SystemExit('expected one flattened suffix loop')
+    p.write_text(s.replace(anchor, anchor + '''          let st ← get
+              dbg_trace s!"F550WRITE {st.inMono} {st.synthetic} {st.cur} {sp.lo} {sp.hi} {reprStr st.within} {reprStr outTy}"
+    '''))
+    p = Path('probe/Surface/Check/Model.lean')
+    s = p.read_text()
+    i = s.index('  let some entry', s.index('def checkModelInfo'))
+    p.write_text(s[:i] + '''  dbg_trace s!"F550MODEL {record} {g.entry} {model}"
+    ''' + s[i:])
+    PY
+    side=probe
+    (cd probe && for m in Expr Model; do lane -o "$out/probe/Surface/Check/$m.olean" -Dlinter.unusedVariables=false "Surface/Check/$m.lean"; done)
+    lane -o "$out/probe/Study.olean" Study.lean
+    cat > Positive.lean <<'LEAN'
+    import LayoutControls
+    open F0029.Raw.Provider.Controls
+    #eval match (checkBoth "Bool" "Int").run (forImpl polymorphic) with
+      | .ok ([], s) => sharedSuffix s .int && wrongBlock (boolRun s) && success { s with monoTy := s.monoTy.insert (boolKey,1,4,5) .bool }
+      | _ => false
+    LEAN
+    lane Positive.lean 2>&1 | tee positive.log
+    grep -qx true positive.log
+    test "$(grep -c '^F550WRITE true false 1 4 5 ' positive.log)" -eq 2
+    for family in corpus pinned; do
+        for side in original probe; do
+            printf 'import Study\n#eval Study.snapshot "%s.jsonl" "%s-%s.txt"\n' "$family" "$side" "$family" > Scan.lean
+            lane Scan.lean > "$side-$family.log" 2>&1
+        done
+        cmp "original-$family.txt" "probe-$family.txt"
+        python3 - "$root" "$family" <<'PY'
+    import json, sys
+    from pathlib import Path
+    root, family = sys.argv[1:]
+    rows = [json.loads(line) for line in Path(f'{family}.jsonl').read_text().splitlines()]
+    ids = [g['entry'] + ' ' + m for g in rows for m in g['models']]
+    pin = Path(root, 'research/translation-gaps/inventory.jsonl')
+    pinned = {json.loads(l)['model'] for l in pin.read_text().splitlines()[1:]}
+    if not pinned or len(ids) != len(set(ids)) or not pinned <= set(ids):
+        raise SystemExit('missing or repeated model in input')
+    if family == 'pinned' and set(ids) != pinned:
+        raise SystemExit('archived models differ from the pinned inventory')
+    def summarize(lines):
+        checked, writes, special, summaries = [], [], [], []
+        mode = None
+        for line in lines:
+            if line.startswith('F550MODEL '):
+                _, mode, identity = line.split(' ', 2)
+                checked.append((mode, identity))
+            elif line.startswith('F550WRITE '):
+                if mode != 'true':
+                    raise ValueError('suffix write outside recording')
+                parts = line.split(maxsplit=6)
+                if (len(parts) != 7 or any(flag not in ('true', 'false') for flag in parts[1:3])
+                        or not all(n.isdecimal() for n in parts[3:6])):
+                    raise ValueError('malformed suffix write')
+                writes.append(identity)
+                if not line.startswith('F550WRITE false false '):
+                    special.append((identity, line))
+            elif line.startswith(f'{family}.jsonl record='):
+                if not line.endswith(f' total={len(ids)}') or mode not in ('false', 'true'):
+                    raise ValueError('unexpected summary or model count')
+                summaries.append((line.split()[1], len(checked)))
+                mode = None
+        if checked != [(m, i) for m in ('false','true') for i in ids]:
+            raise ValueError('missing, reordered or extra checker visits')
+        if summaries != [('record=false', len(ids)), ('record=true', 2 * len(ids))]:
+            raise ValueError('missing or misplaced scan summary')
+        if not writes:
+            raise ValueError('no suffix write observed in a known positive corpus')
+        return writes, special
+
+    lines = Path(f'probe-{family}.log').read_text().splitlines()
+    writes, special = summarize(lines)
+    headers = [l for l in lines if l.startswith('F550MODEL ')]
+    for bad in ([], headers, [l for l in lines if not l.startswith('F550WRITE ')],
+                lines[1:], [headers[0], *lines], lines[:len(ids)]):
+        try:
+            summarize(bad)
+        except ValueError:
+            continue
+        raise SystemExit('incomplete or duplicate suffix observations passed validation')
+    for line in lines:
+        if line.startswith(f'{family}.jsonl record='):
+            print(line)
+    print(f'{family}: {len(rows)} files, {len(ids)} models, {len(writes)} writes in {len(set(writes))} models, {len(special)} specialized or synthetic writes')
+    for hit in special:
+        print(hit)
+    PY
+    done
+
+# After experimental-atom, both large verdicts already use kernel chunks.
+# Reuse the two verified trees for the negative controls.
+experimental-certification runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in CertificateControls TwoPhaseCertControls StoreCertControls; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Check the NBACC verdict after experimental-cohort and experimental-certification.
+experimental-nbacc runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in NbaccTree NbaccSafety NbaccControls NbaccCompare; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Reuse the raw exports and model proofs from experimental-cohort.
+experimental-life runner modules: (_experimental-symbolic runner modules 'Life')
+experimental-regular runner modules: (_experimental-symbolic runner modules 'Regular')
+
+_experimental-symbolic runner modules family:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    build SourceBool
+    family={{quote(family)}}
+    [[ "$family" = Life || "$family" = Regular ]]
+    build "${family}Safety"
+    build "${family}Controls"
+    build "${family}Compare"
+
+# Compare the full nested draws, filters and faults after experimental-cohort.
+experimental-bakery-initial runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/BakeryCompare.olean" -DwarningAsError=true BakeryCompare.lean
+
+# Reuse experimental-cohort. IR.Values supplies canonical set membership lemmas.
+experimental-bosco runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir -p "$modules/SpockIR" "$modules/Pipeline/IR"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../SpockIR && build SpockIR/Syntax && build SpockIR/Value && build SpockIR/Order)
+    (cd ../../Pipeline && build Pipeline/IR/Values && build Pipeline/SymEval)
+    for module in SourceBool BoscoStep BoscoPolicy BoscoClosure BoscoSafety BoscoControls BoscoCompare; do
+        build "$module"
+    done
+
+# Reuse experimental-machine and experimental-atom. Check the full small store.
+experimental-snapshot-safety runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in SourceBool AllResults SnapStep SnapInvariant SnapSafety SnapControls SnapCompare; do
+        build "$module"
+    done
+
+# Reuse experimental-cohort. Keep the full initialization comparison separate.
+experimental-bakery-safety runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in SourceBool AllResults BakeryState BakeryTest BakeryLocal BakeryInit \
+        BakeryStep BakeryWait BakeryClosure BakerySafety BakeryControls BakeryViews; do
+        build "$module"
+    done
+
+# After experimental-cohort and experimental-certification.
+experimental-ewd runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in EwdInput EwdProjection EwdTree EwdSafety EwdControls EwdCompare; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# After experimental-cohort. The two differential leaves are observations.
+experimental-chameneos runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in SourceBool AllResults ChamInput ChamState ChamObserve ChamTurn ChamClosure \
+        ChamSafety ChamControls ChamCompare ChamSearch; do
+        build "$module"
+    done
+
+
+# After experimental-cohort. The last module compares with production.
+experimental-queens runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    for module in QueensInput QueensReplay QueensControls QueensCompare; do
+        build "$module"
+    done
+
+# After experimental-cohort. Paths and exact initialization use kernel checks.
+experimental-substring runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in AllResults CertificatePaths SubstringInput SubstringStarts SubstringSmall \
+        SubstringWords SubstringInit SubstringPaths SubstringControls SubstringCompare SubstringMediumCompare; do
+        build "$module"
+    done
+
+# After experimental-substring. Each nonempty prefix file checks 729 words.
+experimental-medium runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    mkdir -p "$modules/SpockIR" "$modules/Pipeline/IR"
+    (cd ../../SpockIR && build SpockIR/Syntax && build SpockIR/Value && build SpockIR/Order)
+    (cd ../../Pipeline && build Pipeline/IR/Values)
+    for module in SourceBool SubstringMachine SubstringTable SubstringPredicates SubstringBounds \
+        SubstringLabels SubstringStep SubstringReduction SubstringChecks SubstringShort \
+        SubstringSeven{0..2} SubstringEight{0..2}{0..2} SubstringMedium; do
+        build "$module"
+    done
+
+
+# After experimental-cohort. Includes the excluded-successor control and comparison.
+experimental-fifo runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in ModelConstraintInput ModelConstraints FifoInput FifoSafety FifoControls FifoCompare; do
+        build "$module"
+    done
+
+# After experimental-cohort. Preparation, initial safety and a blocked-pattern mutant.
+experimental-btree runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    for module in BtreeInput BtreeControls BtreeCompare; do
+        build "$module"
+    done
+
+# Build the finite pilot without importing a cohort proof. Supply a fresh directory.
+experimental-finite runner modules: (experimental-row-controls runner modules)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Surface && build Surface/Json)
+    for module in Frame ModelScalar ModelSource ModelPiece ModelEvidence ModelLower ModelInputs \
+        ModelResolve ModelDeclarations ModelBlocks ModelLink ModelCheck ModelMeaning ModelVerdicts \
+        ModelLoad CertificateTree CertificateChunks SurfaceQuote FiniteVerdict FiniteFiles FiniteSearch; do
+        build "$module"
+    done
+
+# Use experimental-finite and surface_ast_dump from experimental-study.
+# Supply absolute paths and a fresh output directory. Recheck skips generation.
+experimental-certified runner modules dump source name out limit="1024" recheck="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    source={{quote(source)}}
+    name={{quote(name)}}
+    out={{quote(out)}}
+    limit={{quote(limit)}}
+    recheck={{quote(recheck)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$source" = /* && "$out" = /private/tmp/* && "$limit" =~ ^[0-9]+$ ]]
+    [[ -z "$recheck" || "$recheck" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp FiniteGenerate.lean FiniteVerify.lean "$out/"
+    printf '%s' "$name" > "$out/selection"
+    printf '%s' "$limit" > "$out/limit"
+    (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
+    cd "$out"
+    if [[ -n "$recheck" ]]; then
+        cp "$recheck" candidate.json
+    fi
+    # A failed runner never publishes a verdict, even if a partial output exists.
+    lane() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    failed=""
+    if [[ -z "$recheck" ]] && ! lane FiniteGenerate; then
+        failed=FiniteGenerate
+    elif [[ -f candidate.json ]] && ! lane FiniteVerify; then
+        failed=FiniteVerify
+    fi
+    python3 - "$failed" <<'PY'
+    from pathlib import Path
+    import json, sys
+
+    def read(path):
+        return json.loads(Path(path).read_text())
+
+    failed = sys.argv[1]
+    report = None
+    if failed:
+        log = Path(failed + ".log").read_text()
+        reason = "kernel did not verify candidate" if failed == "FiniteVerify" else "candidate generation failed"
+        for line in log.splitlines():
+            if line.startswith('{"exit":'):
+                reason = json.loads(line).get("stop_reason") or reason
+        if "malformed artifact or wrong input" in log:
+            reason = "malformed artifact or wrong input"
+        report = {"outcome": "inconclusive", "reason": reason, "log": failed + ".log"}
+    elif Path("candidate.json").is_file():
+        claim = read("claim.json")
+        status = {"closure": "certified safe", "failure": "certified violation"}[claim.pop("candidate")]
+        report = {"outcome": status, **claim}
+    else:
+        report = read("proposal.json")
+        if report["outcome"] not in ("unsupported", "inconclusive"):
+            raise ValueError("missing candidate")
+    result = json.dumps(report, ensure_ascii=False)
+    Path("result.json").write_text(result + "\n")
+    print(result)
+    sys.exit(1 if failed else 0)
+    PY
+
+# For semantic corruption controls, prove the checker returned false on a ready input.
+experimental-rejection runner modules folder:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    folder={{quote(folder)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$folder" = /private/tmp/* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cp FiniteReject.lean "$folder/"
+    cd "$folder"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true FiniteReject.lean > FiniteReject.log 2>&1
+
+# Regression harness only. The finite driver does not read these cases.
+experimental-pilot runner modules dump out:
+    python3 -B finite_cases.py {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(out)}}
+
+# Optional #552 comparisons. Only the last two leaves trust native_decide.
+experimental-certification-comparison runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in TwoPhaseKernel TwoPhaseExternal TwoPhaseCompiled TwoPhaseCompiledControl; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Untrusted #553 storage benchmark. Stop after the first page reaching
+# the row threshold or exhausting the work queue. Neither is a verdict.
+experimental-snapshot-storage runner modules limit="300000":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    limit={{quote(limit)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$limit" =~ ^[1-9][0-9]*$ ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/SnapshotPages.olean" -DwarningAsError=true SnapshotPages.lean
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/SnapshotControls.olean" -DwarningAsError=true SnapshotControls.lean
+    scratch=$(mktemp -d /private/tmp/f0029-pages.XXXXXX)
+    trap 'rm -f "$scratch"/{SnapshotWorker.lean,queue,edges,states.db,states.db-journal}; rmdir "$scratch"' EXIT
+    driver="$PWD/snapshot_storage.py"
+    cp SnapshotWorker.lean "$scratch/"
+    cd "$scratch"
+    python3 -B "$driver" "$limit"
+    while [[ -f queue ]]; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true SnapshotWorker.lean
+        python3 -B "$driver" "$limit"
+    done
+    python3 -B "$driver" sample
+    if [[ -f queue ]]; then
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true SnapshotWorker.lean
+        python3 -B "$driver" lookup
+    fi
+
+# M6. Reuse the shared frontend objects. None of the finite proof leaves
+# or model-specific modules are imported by the induction templates.
+experimental-induction-modules runner modules: (experimental-finite runner modules)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in MapWitness AllResults SourceBool Induction InductionRules InductionNumeric InductionColumns \
+        InductionClaims InductionSteps InductionProgress; do
+        build "$module"
+    done
+
+# Fresh output path and a single selected Surface model. Each failed phase
+# names the outstanding obligations. A rejection needs a separate theorem.
+experimental-induction runner modules dump source name out witness="" evidence="prove":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    source={{quote(source)}}
+    name={{quote(name)}}
+    out={{quote(out)}}
+    witness={{quote(witness)}}
+    evidence={{quote(evidence)}}
+    [[ -n "$witness" || "$evidence" = prove ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$source" = /* && "$out" = /private/tmp/* && "$out" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp Induction{Select,Input,Reject,Base,Safety,Advance,Refute,Bound,Sample,Substitution,Fault,Replay}.lean "$out/"
+    if [[ -n "$witness" ]]; then cp "$witness" "$out/witness.json"; fi
+    printf '%s' "$name" > "$out/selection"
+    (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
+    cd "$out"
+    check() {
+        python3 -B "$runner" --lean-path "$modules:$out" "$lean" -j1 -M16384 -o "$out/$1.olean" \
+            -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    finish() {
+        printf '%s\n' "$1" | tee result
+        exit "$2"
+    }
+    check InductionSelect || finish "unresolved selection (InductionSelect)" 1
+    if ! check InductionInput; then
+        if [[ "$evidence" = prove && -z "$witness" ]] && check InductionReject; then
+            cat InductionReject.log
+            finish "refuted initialization, replayed invariant violation" 0
+        fi
+        finish "unresolved initialization safety preservation (InductionInput)" 1
+    fi
+    check InductionBase || finish "unresolved initialization safety preservation (InductionBase)" 1
+    if [[ -n "$witness" ]]; then
+        check InductionSample || finish "unresolved witness (InductionSample)" 1
+    fi
+    case "$evidence" in
+        replay)
+            check InductionReplay || finish "unresolved replay (InductionReplay)" 1
+            finish "proved initialization, replayed invariant violation" 0 ;;
+        prove|fault|substitution) ;;
+        *) finish "unknown evidence request" 1 ;;
+    esac
+    if ! check InductionSafety; then
+        case "$evidence" in
+            prove)
+                if [[ -z "$witness" ]] && check InductionFault; then
+                    finish "proved initialization, refuted safety at start, preservation unresolved" 0
+                fi ;;
+            fault)
+                check InductionFault || finish "unresolved step fault (InductionFault)" 1
+                finish "proved initialization, refuted safety at start, preservation unresolved" 0 ;;
+            substitution)
+                check InductionSubstitution || finish "unresolved substitution (InductionSubstitution)" 1
+                finish "proved initialization, refuted preservation, safety unresolved" 0 ;;
+        esac
+        finish "unresolved safety preservation (InductionSafety)" 1
+    fi
+    [[ "$evidence" = prove ]] || finish "expected open safety obligation" 1
+    if check InductionAdvance; then
+        finish "proved initialization safety preservation" 0
+    fi
+    # The selection log only routes the attempt. Bound independently
+    # requires a generated check, no declarations and a clean replay.
+    if grep -Fq ', assertions [], generated 1,' InductionSelect.log; then
+        check InductionBound || finish "unresolved preservation (InductionAdvance and InductionBound)" 1
+        cat InductionBound.log
+        finish "proved initialization safety, refuted preservation at generated slot 0" 0
+    fi
+    if check InductionRefute; then
+        cat InductionRefute.log
+        finish "proved initialization safety, refuted preservation" 0
+    fi
+    finish "unresolved preservation (InductionAdvance and InductionRefute)" 1
+
+experimental-induction-pilot runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py "$specs/key_value_store.spock" "$out/no_open.spock"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$1" "$2" "$out/$3"
+    }
+    run "$specs/key_value_store.spock" small snap
+    grep -Fx "proved initialization safety preservation" "$out/snap/result"
+    run "$out/no_open.spock" small bad
+    grep -Fx "proved initialization safety, refuted preservation" "$out/bad/result"
+    grep -Fx '(1, some ("State", "no_open"))' "$out/bad/InductionRefute.log"
+    run "$specs/tcommit.spock" three_rms commit
+    grep -Fx "proved initialization safety preservation" "$out/commit/result"
+
+# Fixed #557 inputs. Each named receipt requires the corresponding kernel proof.
+experimental-induction-signed runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    source="$(cd ../../../spock/specs && pwd)/lost_update.spock"
+    python3 -B signed_cases.py "$source" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} \
+            "$2" "$3" "$out/$1" "$out/$1.json" "$4"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    prove() {
+        run "$1" "$out/$1.spock" one_proc prove "proved initialization safety preservation"
+    }
+    prove strong
+    run weak "$source" one_proc substitution "proved initialization, refuted preservation, safety unresolved"
+    grep -Fx '(0, some ("State", "no_lost_update"))' "$out/weak/InductionSubstitution.log"
+    run overflow "$out/overflow.spock" one_proc fault "proved initialization, refuted safety at start, preservation unresolved"
+    prove disabled
+    prove negative
+    prove minimum
+    run two "$source" two_procs replay "proved initialization, replayed invariant violation"
+    grep -Fx '(0, some ("State", "no_lost_update"))' "$out/two/InductionReplay.log"
+
+# Check all starts on the three original selections and a later false assertion.
+experimental-induction-starts runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --later-start "$specs/asynch_interface.spock" "$out/later.spock"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" "$3" "$out/$1"
+        grep -Fx "$4" "$out/$1/InductionSelect.log"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    for file in asynch_interface channel; do
+        run "$file" "$specs/$file.spock" three_data 'starts 6, assertions [], generated 1, deadlock true' "$ok"
+    done
+    run consensus "$specs/consensus.spock" inductive 'starts 4, assertions [(State, inv)], generated 0, deadlock false' "$ok"
+    run later "$out/later.spock" three_data 'starts 6, assertions [(State, initially_zero)], generated 1, deadlock true' \
+        "refuted initialization, replayed invariant violation"
+    grep -Fx '(1, 0, some ("State", "initially_zero"))' "$out/later/InductionReject.log"
+
+experimental-induction-tables runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --tables "$specs/simple.spock" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" "$3" "$out/$1"
+        grep -Fx "starts 1, assertions $4, generated 1, deadlock true" "$out/$1/InductionSelect.log"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    props='[(State, p_correct), (State, inv)]'
+    run simple "$specs/simple.spock" five "$props" "$ok"
+    run simple_regular "$specs/simple_regular.spock" eight '[(State, p_correct), (State, type_ok), (State, inv)]' "$ok"
+    run wrong "$out/wrong.spock" five "$props" "proved initialization safety, refuted preservation"
+    grep -Fx '(1, some ("State", "inv"))' "$out/wrong/InductionRefute.log"
+    run missing "$out/missing.spock" five "$props" "proved initialization, refuted safety at start, preservation unresolved"
+
+experimental-induction-messages runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --messages "$specs/nbacc_ray97.spock" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" two "$out/$1"
+        grep -Fx "starts 16, assertions $3, generated 1, deadlock true" "$out/$1/InductionSelect.log"
+        grep -Fx '24 instantiated returns' "$out/$1/InductionSafety.log"
+        grep -Fx "$4" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    props='[(State, received)]'
+    run original "$specs/nbacc_ray97.spock" '[]' "$ok"
+    run receipt "$out/receipt.spock" "$props" "$ok"
+    run sender "$out/sender.spock" '[]' "proved initialization safety, refuted preservation at generated slot 0"
+    run unsent "$out/unsent.spock" "$props" "proved initialization safety, refuted preservation"
+    grep -Fx '(0, some ("State", "received"))' "$out/unsent/InductionRefute.log"
+
+# #517. Reuse experimental-induction-modules. Only the fixture setup
+# names a model. Both proofs use the same parameterized templates.
+experimental-parametric-pilot runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --parametric "$specs/tcommit.spock" "$out"
+    cp Parametric{Map,Logic,Generator}.lean "$out/"
+    for side in safe bad; do
+        mkdir "$out/$side"
+        cp InductionSelect.lean Parametric{Input,Base,Step,Witness,Refute,Blocked}.lean "$out/$side/"
+        cp "$out/witness.json" "$out/$side/"
+        printf '%s' three_rms > "$out/$side/selection"
+    done
+    (cd "$specs" && "$dump" tcommit.spock) > "$out/safe/surface.json"
+    cp "$out/mutant.spock" "$out/bad/tcommit.spock"
+    (cd "$out/bad" && "$dump" tcommit.spock > surface.json)
+    cd "$out"
+    echo '0c580519076e52040ae47f8c109791b315b02d35edba62b3442e9111bb46aca9  safe/surface.json' | shasum -a 256 -c -
+    check() {
+        python3 -B "$runner" --lean-path "$modules:$PWD" "$lean" -j1 -M16384 -o "$PWD/$1.olean" \
+            -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    for module in ParametricMap ParametricLogic ParametricGenerator; do
+        check "$module"
+    done
+    for side in safe bad; do
+        cd "$out/$side"
+        cp "$out"/Parametric*.olean .
+        check InductionSelect
+        grep -Fx 'starts 1, assertions [(State, consistent)], generated 0, deadlock false' InductionSelect.log
+        check ParametricInput
+        grep -Fx '("three_rms", ["r1", "r2", "r3"], ("State", "init"), ("State", "next"), [("State", "consistent")])' ParametricInput.log
+        check ParametricBase
+        grep -Fx '3 symbolic returns' ParametricBase.log
+        if [[ "$side" = safe ]]; then
+            check ParametricStep
+            grep -Fx '3 quantified preservation obligations' ParametricStep.log
+            check ParametricWitness
+            check ParametricBlocked
+            echo 'proved safety for every positive size'
+        else
+            if check ParametricStep; then echo 'unexpected preservation proof' >&2; exit 1; fi
+            grep -F 'error: unsolved goals' ParametricStep.log
+            check ParametricWitness
+            check ParametricRefute
+            grep -Fx '(2, 5, some ("State", "consistent"))' ParametricRefute.log
+            echo 'refuted preservation and replayed slot 0 at size 2'
+        fi
+    done
+
+# Build the extra shared inputs once in a fresh experimental-induction-modules tree.
+experimental-driver-modules runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator RecordRules RecordGenerator \
+        ModelConstraintInput ModelConstraints FilteredVerdict DriverSearch InductionCTI; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+
+# Experimental G1. Supply fresh experimental-driver-modules, feature-built
+# surface_ast_dump and spock, and a new private installation directory.
+experimental-driver-install runner modules dump cli out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    [[ "$out" = /private/tmp/* && "$out" != *:* && -f "$modules/FiniteFiles.olean" ]]
+    mkdir -m 700 "$out"
+    cp {{quote(cli)}} "$out/spock"
+    dir="$out/proof-only"
+    mkdir "$dir"
+    cp {{quote(dump)}} "$dir/surface_ast_dump"
+    cp driver.py DriverGenerate.lean FiniteVerify.lean Filtered{Generate,Verify}.lean "$dir/"
+    cp Driver{Select,Probe,Result,Universal,Replay,CTI}.lean Induction{Input,Base,Safety,Advance}.lean \
+        Parametric{Input,Base,Step}.lean Record{Base,Step}.lean "$dir/"
+    for leaf in DriverInput DriverSearch FilteredVerdict InductionProgress ParametricGenerator RecordGenerator InductionCTI; do
+        test -f "$modules/$leaf.olean"
+    done
+    cp -R "$modules" "$dir/modules"
+    printf '%s' "$runner" > "$dir/runner"
+    # Pin the interpreter itself, including when python3 resolves to a version manager.
+    interpreter=$(python3 -c 'import os, sys
+    if sys.version_info < (3, 10):
+        sys.exit("experimental driver requires Python 3.10+")
+    print(os.path.realpath(sys.executable))')
+    ln -s "$interpreter" "$dir/python"
+    (cd "$dir" && ./python -I -B driver.py pins)
+
+experimental-driver-test out:
+    {{quote(out)}}/proof-only/python -B -OO driver_cases.py {{quote(out)}}/spock
+
+# Exercise real installed reports, then corrupt an edge before the source check.
+experimental-driver-cti installation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    tmp=$(mktemp -d /private/tmp/f0029-cti.XXXXXXXX)
+    trap 'rm -f "$tmp"/{CTIControls.lean,selection,surface.json,width16.json,width17.json}; rmdir "$tmp"' EXIT
+    cp CTIControls.lean "$tmp/"
+    "$tools/python" -B -OO cti_cases.py "$tools/../spock" "$tmp/surface.json"
+    printf '%s' one_proc > "$tmp/selection"
+    cd "$tmp"
+    "$tools/python" -B "$runner" --lean-path "$tools/modules" "$lean" -j1 -M16384 -DwarningAsError=true CTIControls.lean
+
+# Test only. The external guard is doubled in a disposable installation.
+experimental-driver-transport out:
+    {{quote(out)}}/proof-only/python -B -OO driver_transport.py {{quote(out)}}
+
+# Local smoke comparison, separate from hosted paired performance gates.
+experimental-driver-perf baseline ordinary feature:
+    python3 -B -OO driver_perf.py {{quote(baseline)}} {{quote(ordinary)}} {{quote(feature)}}
+
+# G2. Inventory only, no proof attempts.
+experimental-g2-audit installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} pinned
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} current
+
+# Uses a disposable transport fixture. No model receives proof credit.
+experimental-g2-test installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_test.py {{quote(installation)}}
+
+# Host with access to the guarded installation. Supply pinned or current and a fresh output path.
+experimental-g2-run installation corpus out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} {{quote(corpus)}} {{quote(out)}}
+
+# Read the completed capture without invoking the CLI or changing the originals.
+experimental-g2-rescore capture out:
+    python3 -B -OO cohort.py {{quote(capture)}} rescore {{quote(out)}}
+
+# Paired automatic-policy acceptance on the same G2 snapshot. No proof execution.
+experimental-g2-compare baseline automatic:
+    python3 -B -OO cohort_compare.py {{quote(baseline)}} {{quote(automatic)}}
+
+# Fixed induction only on the exact state-cap stops from a completed automatic run.
+experimental-g2-induction installation capture out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction.py {{quote(installation)}} {{quote(capture)}} {{quote(out)}}
+
+experimental-g2-induction-rescore installation capture retained out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction.py {{quote(installation)}} {{quote(capture)}} {{quote(out)}} --rescore {{quote(retained)}}
+
+experimental-g2-induction-test installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_induction_test.py {{quote(installation)}}
+
+# G3. Freeze before authoring. Capture never receives the sealed answers.
+experimental-g3-freeze installation revision out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py freeze {{quote(installation)}} {{quote(revision)}} {{quote(out)}}
+
+experimental-g3-capture installation bundle inputs_sha256 freeze_sha256 out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py capture {{quote(installation)}} {{quote(bundle)}} {{quote(inputs_sha256)}} {{quote(freeze_sha256)}} {{quote(out)}}
+
+experimental-g3-score installation capture capture_sha256 answers out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py score {{quote(installation)}} {{quote(capture)}} {{quote(capture_sha256)}} {{quote(answers)}} {{quote(out)}}
+
+# Independent reviewer, on the same host, after capture. Includes stock kernel checks.
+experimental-g3-review installation capture capture_sha256 out:
+    {{quote(installation)}}/proof-only/python -B -OO blind.py review {{quote(installation)}} {{quote(capture)}} {{quote(capture_sha256)}} {{quote(out)}}
+
+# Controls only. These do not use a blind submission.
+experimental-g3-test:
+    python3 -B -OO blind_test.py
+
+# Disclosed rounds only. Fresh evidence on the sealed selections, no blind credit.
+experimental-g3-regress installation revision number archive out:
+    {{quote(installation)}}/proof-only/python -B -OO blind_regression.py {{quote(installation)}} {{quote(revision)}} {{quote(number)}} {{quote(archive)}} {{quote(out)}}
+
+experimental-g3-rehearse installation historical:
+    {{quote(installation)}}/proof-only/python -B -OO blind_test.py rehearse {{quote(installation)}} {{quote(historical)}}
+
+# Optional installed smoke test with existing G2 selections, including both rejection checks.
+experimental-g3-smoke installation revision historical out:
+    {{quote(installation)}}/proof-only/python -B -OO blind_test.py smoke {{quote(installation)}} {{quote(revision)}} {{quote(historical)}} {{quote(out)}}
+
+# Compare all frozen selections of one entry against production, outside certification.
+experimental-g2-differential installation entry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    entry={{quote(entry)}}
+    [[ "$tools" = /* && "$entry" = specs/*.spock ]]
+    runner=$(cat "$tools/runner")
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    tmp=$(mktemp -d /private/tmp/f0029-g2.XXXXXXXX)
+    trap 'rm -f "$tmp"/{G2Differential.lean,selection,surface.json}; rmdir "$tmp"' EXIT
+    cp G2Differential.lean "$tmp/"
+    found=0
+    while IFS=$'\t' read -r path selection batch family; do
+        [[ "$path" == "$entry" ]] || continue
+        (cd ../../../spock/specs && "$tools/surface_ast_dump" "${path#specs/}") >"$tmp/surface.json"
+        printf '%s' "$selection" >"$tmp/selection"
+        (cd "$tmp" && python3 -B "$runner" --lean-path "$tools/modules" "$lean" -j1 -M16384 -DwarningAsError=true G2Differential.lean)
+        found=1
+    done < ../../../docs/research/f0029-g2-cohort.tsv
+    [[ "$found" = 1 ]]
+
+# #574. Single-crate guarded builds, followed by the standard private installation.
+experimental-record-tools delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    target="$HOME/Library/Caches/vrai-fleet-cargo-target/debug"
+    build() {
+        python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked --features experimental-certified-run "$@"
+    }
+    build -p spock_types --example surface_ast_dump
+    cp "$target/examples/surface_ast_dump" "$out/"
+    build -p spock-cli --bin spock
+    cp "$target/spock" "$out/"
+
+experimental-record-export dump:
+    python3 -B record_family_cases.py export {{quote(dump)}}
+
+experimental-record-paths:
+    python3 -B -OO -m unittest test_record_family_paths
+
+experimental-record-test out: experimental-record-paths
+    {{quote(out)}}/proof-only/python -B -OO record_family_cases.py test {{quote(out)}}/spock
+
+experimental-record-observe cli:
+    python3 -B record_family_cases.py observe {{quote(cli)}}
+
+# Run from a clean checkout with an unused private scratch directory.
+experimental-record-check delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    mkdir "$out/modules"
+    runner="$delivery/lane_lean.py"
+    just experimental-induction-modules "$runner" "$out/modules"
+    just experimental-driver-modules "$runner" "$out/modules"
+    just experimental-record-tools "$delivery" "$out/tools"
+    just experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" "$out/tools/spock" "$out/driver"
+    just experimental-record-export "$out/tools/surface_ast_dump"
+    just experimental-record-observe "$out/tools/spock"
+    just experimental-record-test "$out/driver"
+
+# G4 research gate. Keep the production proof dependencies separate from
+# the installed verifier. Use a clean detached every-n-2pc checkout.
+experimental-instance-agreement installation family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_cases.py {{quote(installation)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    base="$out/base"
+    cp -R "$tools/modules" "$base"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 \
+        -o "$base/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    (
+        cd "$family/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyControls; do
+            python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$base/$leaf.olean" "$leaf.lean"
+        done
+        just experimental-family-passes "$runner" "$base" "$tools/surface_ast_dump" "$out/shared"
+    )
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceBodies.olean" InstanceBodies.lean
+    for name in stable broken routine tcommit two_phase; do
+        dir="$out/$name"
+        cp Instance{Input,Agreement,Finite,Fixed}.lean "$dir/"
+        cp "$tools"/{FiniteVerify,InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        # Both templates must prove Completed for these exact inputs. Rebuild
+        # the family derivation on the packet, even for an existing fixture.
+        templates=(InductionSelect)
+        inputs=(InstanceInput)
+        case "$name" in
+            tcommit|two_phase)
+                cp InstanceAnchor.lean "$dir/InstanceDerivation.lean"
+                for leaf in ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked; do
+                    cp "$family/formal/experimental/f0029/$leaf.lean" "$dir/"
+                    templates+=("$leaf")
+                done ;;
+            *)
+                cp InstanceDispatch.lean "$dir/"
+                inputs+=(InstanceDispatch)
+                cp InstanceSegments.lean "$dir/InstanceDerivation.lean" ;;
+        esac
+        (
+            cd "$dir"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in "${templates[@]}" "${inputs[@]}" InstanceDerivation InstanceAgreement FiniteVerify InstanceFinite; do
+                build_leaf "$leaf"
+            done
+            mv claim.json finite-claim.json
+            if [[ "$name" != broken && "$name" != two_phase ]]; then
+                for leaf in InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceFixed; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # Both G2 selectors are three_rms at size three. Their exports differ.
+    mkdir "$out/swapped"
+    cp InstanceAnchor.lean "$out/tcommit/InstanceInput.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/two_phase:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true InstanceAnchor.lean > rejected.log 2>&1; then
+            echo "accepted another graph's family proof" >&2
+            exit 1
+        fi
+        grep -F '(kernel) application type mismatch' rejected.log
+        grep -F 'request.fst = subject.fst' rejected.log
+    )
+
+# Reuse the original five-case gate and its Pipeline build. Keep the
+# newer literal-aware family proofs out of the original module directory.
+experimental-instance-numeric installation family numeric_family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    numeric={{quote(numeric_family)}}
+    out={{quote(out)}}
+    [[ "$numeric" = /* ]]
+    test "$(git -C "$numeric" rev-parse HEAD)" = 14b5359816e0e69c4e06a11c91357fd952af8559
+    test -z "$(git -C "$numeric" status --porcelain)"
+    just experimental-instance-agreement {{quote(installation)}} {{quote(family)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/numeric"
+    cp -R "$out/shared/modules" "$modules"
+    build_numeric() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (
+        cd "$numeric/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyFields FamilyBounds FamilyDefine FamilyAllocate \
+            FamilyTypes FamilyMethods FamilyTables FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion \
+            FamilyFinish FamilyBodyEntry FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes \
+            FamilySteps FamilyChoices FamilySegments FamilyEvidence FamilyCtor FamilyLiteral FamilyReads \
+            FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer FamilyBehavior FamilyLookups; do
+            build_numeric "$leaf"
+        done
+    )
+    for leaf in InstanceBodies InstanceIntFields InstanceArithmetic; do build_numeric "$leaf"; done
+    "$tools/python" -B -OO instance_numeric.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    for dir in "$out"/proof-current-{18,19}; do
+        cp Instance{Input,Dispatch,Record,Members,Agreement,Finite,Packet}.lean "$tools/FiniteVerify.lean" "$dir/"
+        cp InstanceProgram.lean "$dir/InstanceDerivation.lean"
+        (
+            cd "$dir"
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceMembers InstanceDerivation \
+                InstanceAgreement FiniteVerify InstanceFinite InstancePacket; do
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+                    -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
+# Check the production selection prefix for both retained G2 snapshots.
+# The two report directories are read-only. No new driver verdicts.
+experimental-instance-readers installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_readers.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/modules"
+    cp -R "$tools/modules" "$modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    build_reader() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (cd "$family/formal/experimental/f0029" && build_reader FamilyResolution && build_reader FamilyReaders)
+    build_reader InstanceReaders
+    build_reader InstanceSelection
+    check_input() {
+        cp InstanceReadCase.lean "$1/"
+        (cd "$1" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o InstanceReadCase.olean InstanceReadCase.lean)
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_input "$dir"
+    done
+    for field in invariants assumptions constraints deadlock; do
+        dir="$out/reject-$field"
+        if check_input "$dir" > "$dir/rejected.log" 2>&1; then
+            echo "accepted changed $field" >&2
+            exit 1
+        fi
+        grep -F "(kernel) let-declaration type mismatch 'inventory_eq'" "$dir/rejected.log"
+    done
+
+# Rebuild the reader gate and extend each distinct proof through declareTypes.
+experimental-instance-types installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    just experimental-instance-readers {{quote(installation)}} "$family" {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    (cd "$family/formal/experimental/f0029" && just experimental-family-passes \
+        "$runner" "$out/modules" "$tools/surface_ast_dump" "$out/shared")
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    for leaf in InstanceNames InstanceAllocate InstanceDeclared InstanceBodies; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceTypeCase
+        case "$dir" in
+            *-09|*-40|*-41|*-42) check_case InstanceAlias ;;
+            *-18|*-19|*-25|*-26) check_case InstanceInput; check_case InstanceTables ;;
+        esac
+    done
+
+# Check the actual constant declarations and use bindings after type allocation.
+experimental-instance-constants installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-types {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceConstants.olean" InstanceConstants.lean
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceConstantCase
+        case "$dir" in
+            *-09) check_case InstanceConstantScope; check_case InstanceConstantOrder ;;
+            *-03|*-36|*-37|*-38|*-39) check_case InstanceConstantOrder ;;
+        esac
+    done
+
+# Require every selected field proof, including the distinct pinned export.
+experimental-instance-fields installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-constants {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceColumns InstanceDefinitions InstanceFields; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{07,14,15,18,19,20,25,26,27,28,29,30} pinned-07; do
+        dir="$out/proof-$slot"
+        echo "Fields $slot"
+        check_case InstanceFieldCase
+        if [[ "$slot" = current-14 ]]; then check_case InstanceFieldControl; fi
+    done
+
+# Check the production Int literal subcomputations in the declared state.
+experimental-instance-values installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-constants {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceLiteral InstanceValues InstanceConstantLoop; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{02,03,04,05,08,09,10,11,12,13,16,17,21,22,23,24,28,29,31,32,33,34,35,36,37,38,39} pinned-{08,09}; do
+        dir="$out/proof-$slot"
+        echo "Values $slot"
+        check_case InstanceValueCase
+        case "$slot" in
+            *-09) check_case InstanceValueControl ;;
+            *-08|*-10|*-11|*-22|*-23|*-24) check_case InstanceScheduleCase ;;
+        esac
+    done
+
+# Continue every field case through the production callable and spec passes.
+experimental-instance-calls installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-fields {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSignatures InstanceMethods InstanceSpecs InstanceCallTables InstanceTargets \
+        InstanceLiteral InstanceValues InstanceLive; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{07,14,15,18,19,20,25,26,27,28,29,30} pinned-07; do
+        dir="$out/proof-$slot"
+        echo "Calls $slot"
+        check_case InstanceCallCase
+        case "$slot" in
+            *-07|*-14|*-15|*-18|*-19|*-25|*-26) check_case InstanceBodyEntry ;;
+            *-28|*-29) check_case InstanceValueCase; check_case InstanceLiveCase ;;
+        esac
+        if [[ "$slot" = current-14 ]]; then check_case InstanceCallControl; fi
+    done
+
+# Check constant types after the callable pass, then run the supported value schedules.
+experimental-instance-schedules installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-calls {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSweeps InstanceScheduleTypes InstanceScheduleAtoms InstanceScheduleNotes \
+        InstanceScheduleLists InstanceScheduleData InstanceScheduleOutput; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{20,27,28,29,30}; do
+        dir="$out/proof-$slot"
+        echo "Constant schedule $slot"
+        check_case InstanceScheduleInput
+        if [[ "$slot" = current-30 ]]; then continue; fi
+        check_case InstanceScheduleTable
+        check_case InstanceScheduleDone
+        check_case InstanceScheduleReads
+        case "$slot" in
+            *-28|*-29) check_case InstanceScheduledLiteral ;;
+        esac
+    done
+
+# Translate and evaluate every value from the four complete nonempty schedules.
+experimental-instance-collections installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-schedules {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceCollectionTerms InstanceCollectionSets InstanceCollectionMaps \
+        InstanceCollectionValues InstanceCollectionDamage; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    for slot in current-{20,27,28,29}; do
+        dir="$out/proof-$slot"
+        echo "Constant translation $slot"
+        for leaf in InstanceCollectionCase InstanceCollectionControl; do
+            cp "$leaf.lean" "$dir/"
+            (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        done
+    done
+
+# Follow a map comparison from the first production caller through assumption translation.
+experimental-instance-references installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-collections {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceRefPaths InstanceRefCompare InstanceRefBodies InstanceRefLinks \
+        InstanceRefTerms InstanceRefAssume; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    dir="$out/proof-current-29"
+    for leaf in InstanceRefCase InstanceRefLower InstanceRefControl; do
+        cp "$leaf.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done

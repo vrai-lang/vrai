@@ -1,0 +1,83 @@
+// Load order: constants in dependency order, then assumptions in list order.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+const A: Int;
+const B: Int;
+const Z: Int;
+
+fn yes() -> Bool {
+    true
+}
+
+fn no() -> Bool {
+    false
+}
+
+fn boom() -> Bool {
+    1 / Z == 0
+}
+
+model unused_fault {
+    const A = 1 / 0;
+    const B = 1;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [no];
+}
+
+model repaired {
+    const A = 1;
+    const B = 1;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [no];
+}
+
+model dependency {
+    const A = B / 0;
+    const B = 1 / 0;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model false_first {
+    const A = 1;
+    const B = 1;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [yes, no, boom];
+}
+
+model fault_first {
+    const A = 1;
+    const B = 1;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [yes, boom, no];
+}
+
+model negated_minimum {
+    const A = -(-9223372036854775808);
+    const B = 1;
+    const Z = 0;
+    init = State::init;
+    next = State::next;
+}

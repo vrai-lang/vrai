@@ -1,0 +1,32 @@
+// Atom domains enumerate in the order the model lists their labels.
+
+type D;
+
+struct State {
+    m: Map<D, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { m: { p -> 0 for p: D } }
+    }
+
+    action next(self) -> State {
+        any p: D { Self { ..self, m: self.m.update(p, self.m[p] + (if p == FIRST { 10 } else { 1 })) } }
+    }
+
+    fn total(self) -> Bool {
+        all p: D { self.m[p] < 11 } && self.m.len() == 2
+    }
+}
+
+const FIRST: D;
+
+model listed {
+    type D = {b, a};
+    const FIRST = a;
+    init = State::init;
+    next = State::next;
+    invariants = [State::total];
+    deadlock = false;
+}

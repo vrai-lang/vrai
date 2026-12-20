@@ -1,0 +1,14 @@
+// Two unsupported calls of one rank: the earlier in the source is the first refusal.
+fn early() -> Bool { [1, 2].push(3).len() > 0 }
+struct State { s: Seq<Int> }
+impl State {
+    action init() -> State { State { s: [1, 2] } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.s.push(3).len() > 0 }
+}
+model pushes {
+    init = State::init;
+    next = State::next;
+    assumptions = [early];
+    invariants = [State::ok];
+}

@@ -1,0 +1,52 @@
+// Shared with the scope classifier: duplicate invariants, two generated bounds sharing
+// slot 0, repeated assumptions, a constant fault and the implicit deadlock policy.
+
+type D;
+
+struct State {
+    x: 0..=3,
+    y: Map<D, 0..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0, y: { p -> 0 for p: D } }
+    }
+
+    action next(self) -> State {
+        require self.x < 1;
+        Self { ..self, x: self.x + 1 }
+    }
+
+    fn low(self) -> Bool {
+        self.x < 3
+    }
+
+    fn inverse(self) -> Bool {
+        1 / (1 - self.x) >= 0
+    }
+}
+
+const K: Int;
+
+fn ok() -> Bool {
+    K == 1
+}
+
+model joint {
+    type D = {a, b};
+    const K = 1;
+    init = State::init;
+    next = State::next;
+    assumptions = [ok, ok];
+    invariants = [State::low, State::low, State::inverse];
+}
+
+model joint_fault {
+    type D = {a, b};
+    const K = 1 / 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [ok, ok];
+    invariants = [State::low, State::low, State::inverse];
+}

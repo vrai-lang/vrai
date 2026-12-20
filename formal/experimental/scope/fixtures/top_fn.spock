@@ -1,0 +1,13 @@
+// A parameterized top-level function stays excluded.
+struct State { on: Bool }
+fn same(v: Bool) -> Bool { v }
+impl State {
+    action init() -> State { State { on: false } }
+    action next(self) -> State { any { Self { ..self, on: true }, self } }
+    fn ok(self) -> Bool { same(self.on) || !self.on }
+}
+model topfn {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
