@@ -205,15 +205,34 @@ slice-controls:
 
 # #607. The fresh path is restricted to GitHub-hosted Linux, including setup.
 hosted-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
     python3 -B hosted_install.py guard
+    # The upstream bootstrap selects the latest binary. Verify the exact
+    # Linux release archive instead, before extracting or running anything.
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    curl -fsSL https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$stage/elan.tar.gz"
+    echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $stage/elan.tar.gz" | sha256sum -c -
+    tar -xzf "$stage/elan.tar.gz" -C "$stage" elan-init
+    "$stage/elan-init" -y --no-modify-path --default-toolchain none
+    export PATH="$HOME/.elan/bin:$PATH"
     elan toolchain install "$(cat ../../formal/TypedTLA/lean-toolchain)"
 
 hosted-build: hosted-tools
     rustup toolchain install 1.97 --profile minimal
-    python3 -B hosted_install.py build
+    PATH="$HOME/.elan/bin:$PATH" python3 -B hosted_install.py build
 
 hosted-shard: hosted-tools
-    python3 -B hosted_shard.py
+    PATH="$HOME/.elan/bin:$PATH" python3 -B hosted_shard.py
+
+hosted-require-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$BUILD_STATUS" != success ]]; then
+        echo "::error::Strict installation build did not succeed ($BUILD_STATUS). No aggregate can be produced. See the build job." >&2
+        exit 1
+    fi
 
 hosted-aggregate:
     python3 -B hosted_report.py "$RUNNER_TEMP/results/evidence" "$RUNNER_TEMP/results/reports" "$RECEIPT" hosted

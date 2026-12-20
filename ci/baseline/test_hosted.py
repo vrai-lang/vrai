@@ -290,6 +290,22 @@ class Reporting(unittest.TestCase):
 
 
 class HostedWorkflow(unittest.TestCase):
+    def test_setup_is_immutable_and_aggregate_checks_build_before_download(self):
+        from inventory import ROOT
+        import re
+
+        workflow = (ROOT / ".github/workflows/strict-acceptance.yml").read_text()
+        lean = (ROOT / ".github/actions/lean/action.yml").read_text()
+        scan = (ROOT / ".github/workflows/cache-log-scan.yml").read_text()
+        for action in re.findall(r"uses: ([^\s]+)", workflow + lean + scan):
+            if not action.startswith("./"):
+                with self.subTest(action=action):
+                    self.assertRegex(action, r"@[0-9a-f]{40}$")
+        self.assertRegex(lean, r"leanprover/elan/[a-f0-9]{40}/elan-init.sh")
+        self.assertRegex(lean, r"[0-9a-f]{64}")
+        aggregate = workflow.split("  aggregate:\n", 1)[1]
+        self.assertLess(aggregate.index("hosted-require-build"), aggregate.index("actions/download-artifact"))
+
     def test_production_module_roots_trigger_hosted_acceptance(self):
         from inventory import ROOT
         import json

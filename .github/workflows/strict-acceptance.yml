@@ -51,26 +51,25 @@ jobs:
       matrix: ${{ steps.cold.outputs.matrix }}
       receipt: ${{ steps.cold.outputs.receipt }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - run: just -f ci/baseline/justfile hosted-test
-      - uses: ./.github/actions/lean
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
-          key: strict
-          save: "off"
+          just-version: "1.60.0"
+      - run: just -f ci/baseline/justfile hosted-test
       - id: cold
         env:
           SHARDS: ${{ inputs.shards || 12 }}
         run: just -f ci/baseline/justfile hosted-build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: install-${{ github.run_attempt }}
           path: ${{ runner.temp }}/strict/install.tar
           if-no-files-found: error
           retention-days: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/strict/receipt.json
@@ -86,20 +85,18 @@ jobs:
       matrix:
         slot: ${{ fromJSON(needs.build.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - uses: ./.github/actions/lean
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
-          key: strict
-          save: "off"
-      - uses: actions/download-artifact@v4
+          just-version: "1.60.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: install-${{ github.run_attempt }}
           path: ${{ runner.temp }}/strict
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/strict
@@ -108,7 +105,7 @@ jobs:
           SLOT: ${{ matrix.slot }}
           RECEIPT: ${{ needs.build.outputs.receipt }}
         run: just -f ci/baseline/justfile hosted-shard
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}-${{ steps.measure.outputs.digest }}
           path: ${{ runner.temp }}/strict/shard-${{ matrix.slot }}.json
@@ -121,15 +118,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - uses: actions/download-artifact@v4
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - name: Check cold build before requesting any artifacts
+        env:
+          BUILD_STATUS: ${{ needs.build.result }}
+        run: just -f ci/baseline/justfile hosted-require-build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/results/evidence
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: strict-${{ github.run_attempt }}-shard-*
           path: ${{ runner.temp }}/incoming
@@ -137,7 +141,7 @@ jobs:
           RECEIPT: ${{ needs.build.outputs.receipt }}
           SHARD_STATUS: ${{ needs.verify.result }}
         run: just -f ci/baseline/justfile hosted-aggregate
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: strict-acceptance-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/results/

@@ -32,11 +32,19 @@ from the two frozen Git revisions in [the inventories](README.md#snapshots).
 Each graph is checked around each attempt. The per-process wall limits are
 2,400 seconds for strict and 600 seconds for ordinary Rust.
 
+If the build fails, aggregation stops before requesting the receipt.
 The aggregate requires every planned slot exactly once and a successful
 matrix. A missing identity, wrong snapshot, stale attempt, unexpected source,
 bad digest or changed assignment invalidates the run. No partial aggregate
 is published. When complete, both outputs are rescored, and an unavailable
-installation or malformed strict envelope fails acceptance after publication.
+installation, malformed strict envelope or invalid Rust evidence fails
+acceptance after publication. A strict certificate must match the relative
+entry, file list and graph digest reconstructed from the frozen Git blobs.
+The graph check covers the simple module imports in these inventories and
+fails closed on unfamiliar import syntax. A Rust verdict requires one JSON
+report for the selected model and the corresponding raw process exit.
+Invalid Rust evidence is listed under `rust_invalid_evidence` and contributes
+neither agreement nor disagreement.
 A model-level refusal is a measured outcome. Review regressions and verdict
 disagreements before landing. There is no automatic coverage threshold.
 
@@ -50,7 +58,8 @@ the verdict, failing request, request statuses and outcome. Only the sanitized
 copy is uploaded. The command placeholders identify the verified installation
 and the extracted snapshot source root.
 
-From a clean checkout of the measured revision, run the following recipes
+From a clean checkout of the measured revision with both snapshot commits
+available in Git, run the following recipes
 in this directory. They execute no corpus models.
 
 * `just hosted-test` runs fixture, custody, plan and workflow checks.
