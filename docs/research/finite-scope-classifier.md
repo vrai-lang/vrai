@@ -35,6 +35,30 @@ The invocation must opt in with `--experimental-certify` (empty or `finite`). A 
 
 The catalog is sorted stably by source position before the first refusal is chosen. Of two refusals of one rank, the one earlier in the source is first. Sites at one position keep their traversal order, a node before its children. The checks that close a model's entry list sit at the end of the model. The `push_order` control has two unsupported calls of one rank, in a closed function and in a later state impl. The one in the closed function is first.
 
+## Site coverage
+
+`ScopeCoverage.lean` proves that the catalog the classifier receives visits every relevant source occurrence. The proof does not rest on the traversal's own list of children.
+
+- `Sub` is the immediate-subterm relation of the Surface syntax. It is written field by field from `Surface.Syntax`, with one constructor for each field of each syntax constructor that holds an expression, block, statement, binder, type or argument. `children_complete` proves that the traversal's `Node.children` lists every such subterm.
+- `preorder_reach` proves that a preorder with any budget visits every node below its root, or emits a cut on the way.
+- `Root` lists, field by field, every place where the entry unit holds syntax:
+  - impl type arguments, and the parameters, results and bodies of impl functions;
+  - top-level functions;
+  - struct fields and derived functions;
+  - positional and named variant payloads;
+  - range alias bodies;
+  - constant types and values;
+  - constant entries of the selected model.
+
+  `root_sites` proves that each root's preorder is part of the body sites.
+- `covered` combines these results. For an input in scope, every node at any depth below any root is a site of the catalog, and its test passed. A node deeper than the budget leaves a cut site, and the cut refuses the input. `covered_items` and `covered_entries` give the same result for every item of the entry unit and every entry of the selected model.
+
+A traversal that skipped a field would leave a node with no site, so `covered` would fail to prove. Some items are not roots:
+
+- Test and use items hold no syntax that a model check reads, and a use item is refused anyway.
+- Trait, spec and interface items, trait impls and bounded impls are refused at their item sites.
+- Models other than the selection are not read.
+
 ## Subtraction operands
 
 `-` is both integer subtraction and set difference. The classifier tells them apart by a source-derived kind for each operand:
@@ -48,12 +72,16 @@ The kind comes from declared types in the source only. A subtraction is admitted
 
 ## Provisional depth bound
 
-The syntactic depth bound is provisional at 256. The classifier counts nesting of syntax nodes: an expression, block, statement, binder, type or argument is one level. The resolver's `visit 256` and the checker's `checkDepth` count different operations. The bound is frozen only after two things:
+The syntactic depth bound is **provisional at 256**. It is not frozen.
 
-- measuring the deepest in-scope input of every input set in the #536 ledger;
-- proving that every input within the bound fits both of those budgets.
+The classifier counts nesting of syntax nodes: each expression, block, statement, binder, type or argument is one level. The resolver's `visit 256` and the checker's `checkDepth` count different operations, so the same number does not mean the same limit.
 
-Until then, `Depth` refusals are evidence of a provisional limit, and a control on both sides of the bound uses the measured nesting of `lost_update`.
+The bound is frozen only after two steps:
+
+1. Measure the deepest in-scope input in every input set of the #536 ledger.
+2. Prove that every input within the bound fits both of those budgets.
+
+Until then, a `Depth` refusal is evidence of a provisional limit. The controls on each side of the bound use the measured nesting of `lost_update`, which is 8. `covered` holds for any budget, so freezing the bound does not reopen coverage.
 
 ## Ledger controls and translator outcomes
 

@@ -382,7 +382,7 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
     else some (.declaration s.name.text s.span)
   | .impl i =>
     if i.traitPath.isSome then some (.declaration i.ty.text i.span)
-    else if i.typeParams.length > 1 then some (.generic i.ty.text i.span)
+    else if i.typeParams.length > 1 ∨ !i.bounds.isEmpty then some (.generic i.ty.text i.span)
     else if i.typeParams.length = 1 then
       if some i.ty.text = d.generic then
         if i.items.length = 1 then single 3 i.ty.text i.span else some (.generic i.ty.text i.span)
@@ -660,35 +660,43 @@ def declsOf (depth : Nat) (items : List Item) (m : ModelItem) : Decls :=
 
 def signature (f : FnItem) : List TypeExpr := f.params.map (fun (Param.mk _ t _) => t) ++ [f.ret]
 
+/-- The sites of the bodies, signatures and declared types of one item. -/
+def itemBodySites (lim : Limits) (d : Decls) : Item → List Site
+  | .impl i =>
+    (i.tyArgs.flatMap fun t => visits ⟨d, .typeOf i.ty.text, []⟩ lim.depth (.ty t)) ++
+    if i.typeParams.length = 1 then
+      i.items.flatMap fun f =>
+        .member f true :: sigSites lim d f ++
+          visits ⟨d, .genericFn f.name.text (i.typeParams.map (·.text)), envOf d f⟩ lim.depth (.block f.body)
+    else
+      (indexed 0 i.items).flatMap fun (j, f) =>
+        .member f false :: sigSites lim d f ++
+          visits ⟨d, .helper j f.name.text, envOf d f⟩ lim.depth (.block f.body)
+  | .fn f => sigSites lim d f ++ visits ⟨d, .closedFn f.name.text, envOf d f⟩ lim.depth (.block f.body)
+  | .struct st =>
+    (st.fields.flatMap fun fd => visits ⟨d, .typeOf fd.name.text, []⟩ lim.depth (.ty fd.ty)) ++
+      st.derived.flatMap fun f =>
+        .member f false :: sigSites lim d f ++
+          visits ⟨d, .closedFn f.name.text, envOf d f⟩ lim.depth (.block f.body)
+  | .type ⟨_, _, .variant cs, _⟩ => cs.flatMap fun c =>
+      match c.payload with
+      | .none => []
+      | .positional ts => ts.flatMap fun t => visits ⟨d, .typeOf c.name.text, []⟩ lim.depth (.ty t)
+      | .named fs => fs.flatMap fun fd => visits ⟨d, .typeOf c.name.text, []⟩ lim.depth (.ty fd.ty)
+  | .type ⟨n, _, .alias t, _⟩ => visits ⟨d, .typeOf n.text, []⟩ lim.depth (.ty t)
+  | .const c => visits ⟨d, .typeOf c.name.text, []⟩ lim.depth (.ty c.ty) ++
+      (c.value.map fun v => visits ⟨d, .constValue c.name.text, []⟩ lim.depth (.expr v)).getD []
+  | _ => []
+where
+  sigSites (lim : Limits) (d : Decls) (f : FnItem) : List Site :=
+    (signature f).flatMap fun t => visits ⟨d, .typeOf f.name.text, []⟩ lim.depth (.ty t)
+
 /-- Every body, signature and declared type of the entry unit, whatever its item, so that
-no source occurrence of an admitted item goes untested. -/
+no source occurrence of an admitted item goes untested. `ScopeCoverage` proves it. -/
 def bodySites (lim : Limits) (items : List Item) (m : ModelItem) (d : Decls) : List Site :=
-  let at_ (b : Body) (n : Node) := visits ⟨d, b, []⟩ lim.depth n
-  let sig (f : FnItem) := (signature f).flatMap fun t => at_ (.typeOf f.name.text) (.ty t)
-  let fnAt (b : Body) (f : FnItem) := visits ⟨d, b, envOf d f⟩ lim.depth (.block f.body)
-  (items.flatMap fun
-    | .impl i =>
-      if i.typeParams.length = 1 then
-        i.items.flatMap fun f =>
-          .member f true :: sig f ++ fnAt (.genericFn f.name.text (i.typeParams.map (·.text))) f
-      else
-        (indexed 0 i.items).flatMap fun (j, f) =>
-          .member f false :: sig f ++ fnAt (.helper j f.name.text) f
-    | .fn f => sig f ++ fnAt (.closedFn f.name.text) f
-    | .struct st =>
-      (st.fields.flatMap fun fd => at_ (.typeOf fd.name.text) (.ty fd.ty)) ++
-        st.derived.flatMap fun f => .member f false :: sig f ++ fnAt (.closedFn f.name.text) f
-    | .type ⟨_, _, .variant cs, _⟩ => cs.flatMap fun c =>
-        match c.payload with
-        | .none => []
-        | .positional ts => ts.flatMap fun t => at_ (.typeOf c.name.text) (.ty t)
-        | .named fs => fs.flatMap fun fd => at_ (.typeOf c.name.text) (.ty fd.ty)
-    | .type ⟨n, _, .alias t, _⟩ => at_ (.typeOf n.text) (.ty t)
-    | .const c => at_ (.typeOf c.name.text) (.ty c.ty) ++
-        (c.value.map fun v => at_ (.constValue c.name.text) (.expr v)).getD []
-    | _ => []) ++
+  items.flatMap (itemBodySites lim d) ++
   (m.entries.flatMap fun
-    | .const n v _ => at_ (.constValue n.text) (.expr v)
+    | .const n v _ => visits ⟨d, .constValue n.text, []⟩ lim.depth (.expr v)
     | _ => [])
 
 def modelSites (lim : Limits) (items : List Item) (m : ModelItem) : List Site :=

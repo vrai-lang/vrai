@@ -12,7 +12,7 @@ experimental-scope runner out:
     py="${PYTHON:-python3}"
     # Firewall: the classifier reads Surface syntax only. No F0029 module, resolver,
     # translator or evidence may be imported by any scope module.
-    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger"
+    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage"
     for m in $core; do
         if grep -E '^import ' "$m.lean" | grep -vE '^import (Surface\.Syntax|Scope[A-Za-z]+)$'; then
             echo "firewall: $m imports outside Surface.Syntax" >&2; exit 1
@@ -32,7 +32,7 @@ experimental-scope runner out:
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/Surface/$m.olean" "Surface/$m.lean"
         done
     )
-    for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger \
+    for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage \
         ScopeFixtures ScopeControls ScopeDomain; do
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" -DwarningAsError=true "$m.lean"
     done
