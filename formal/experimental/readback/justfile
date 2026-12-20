@@ -228,3 +228,6 @@ cp20 install retained plain out guards scope="base": (cp17 install retained plai
 # Use only the isolated keyed scope variant. Recheck its transitive consumers.
 cp21 install retained plain out guards: (cp20 install retained plain out guards "keyed") \
     (verify install out guards "ReadBackBound" "13" "ReadBackBound")
+
+cp22 install retained plain out guards: (cp21 install retained plain out guards) \
+    (verify install out guards "ReadBackObserved" "11" "ReadBackObserve" "ReadBackObserved")
