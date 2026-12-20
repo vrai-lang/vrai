@@ -78,8 +78,22 @@ the receipt packets against the source exports, rebuilds the safe proof,
 and replays the exact mutant candidate from the CLI without searching again.
 Refusal, a missing certificate or an incorrect trace fails the gate.
 
-Host measurements and independent review are pending at checkpoint 8.
-After reassessment, use the remaining budget for host or review findings,
-the existing development cohort on the new installation, and final cost
-and integration reporting. Production correspondence and any new blind
-trial remain separate decisions.
+## Installed pair at d55cfdc06
+
+Checkpoint 8 passed independent structural review. The fresh installation
+selected parametric induction for the safe family (exit 0) and finite
+replay for the mutant anchor (exit 1). Each command made one attempt.
+The retained command and verification times measure different work.
+Elapsed time includes proposal and verification. The verifier columns
+sum the kernel phases and report the largest phase peak.
+
+| Input | Elapsed s | Verifier s | Verifier peak MiB | Receipt prefix |
+| --- | ---: | ---: | ---: | --- |
+| safe | 71.49 | 30.49 | 1312.6 | `c78266e36b69` |
+| mutant | 4.66 | 2.55 | 948.3 | `c58cbfdbccd5` |
+
+The `readings` recipe reads the saved packets and CLI reports without
+launching the installations. With a second results directory it compares
+the same source bytes, graph, domain, mandatory and declared outcomes,
+certification assumptions, conclusions and artifacts across invocations.
+Production correspondence and any new blind trial remain separate decisions.
