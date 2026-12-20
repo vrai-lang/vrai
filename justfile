@@ -688,6 +688,9 @@ experimental-f0029-sources:
 experimental-tcommit-stage packet sha out:
     python3 -IB ci/experimental/f0029/anchor.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
 
+experimental-tcommit-imports packet sha report:
+    python3 -IB ci/experimental/f0029/anchor.py --audit {{quote(packet)}} {{quote(sha)}} {{quote(report)}}
+
 experimental-f0029-verify:
     python3 -IB ci/experimental/f0029/gate.py
 
