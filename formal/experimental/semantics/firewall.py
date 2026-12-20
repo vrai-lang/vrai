@@ -4,6 +4,7 @@ Usage: python3 -B firewall.py MODULE...
        python3 -B firewall.py --generic MODULE...
        python3 -B firewall.py --consumer MODULE...
        python3 -B firewall.py --domain MODULE...
+       python3 -B firewall.py --effects MODULE...
        python3 -B firewall.py --self-test
 
 `--generic` checks the generic #581 modules, which may import only the semantics'
@@ -11,7 +12,9 @@ Usage: python3 -B firewall.py MODULE...
 `ScopeClassify` and `ScopeReceipt`, and the production checker: no fixture, control or
 joint module. `--consumer` checks the generic modules built on the receipt API, which may
 also import `SemOutcome`. `--domain` checks the instance modules, which may also import
-`SemCorrupt`, `SemVerdictControls` and the classifier's `ScopeReceiptJoint`.
+`SemCorrupt`, `SemVerdictControls` and the classifier's `ScopeReceiptJoint`. `--effects`
+checks the effects pilot's link, which may also import `SemEffectControls` and the Composed
+substitution and keyed-instance modules.
 
 Comments are removed (block comments nest), then every `import` keyword anywhere in the
 file, indented or not and with or without `public` or `meta` before it, contributes the
@@ -42,6 +45,8 @@ GENERIC_ALLOWED = {
 CONSUMER_ALLOWED = GENERIC_ALLOWED | {"SemOutcome"}
 # The instances and controls on top of them.
 DOMAIN_ALLOWED = CONSUMER_ALLOWED | {"SemCorrupt", "SemVerdictControls", "ScopeReceiptJoint"}
+# The effects pilot's link to the Composed development.
+EFFECTS_ALLOWED = DOMAIN_ALLOWED | {"SemEffectControls", "Composed.EffectSubst", "Composed.EffectKeyed"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}
@@ -133,6 +138,8 @@ def main() -> int:
     allowed, modules = ALLOWED, sys.argv[1:]
     if modules[:1] == ["--domain"]:
         allowed, modules = DOMAIN_ALLOWED, modules[1:]
+    elif modules[:1] == ["--effects"]:
+        allowed, modules = EFFECTS_ALLOWED, modules[1:]
     elif modules[:1] == ["--generic"]:
         allowed, modules = GENERIC_ALLOWED, modules[1:]
     elif modules[:1] == ["--consumer"]:

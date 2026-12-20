@@ -105,6 +105,51 @@ experimental-semantics-domain runner out:
         echo "axiom audit: unexpected axiom" >&2; exit 1
     fi
 
+# The effects pilot's link (`SemEffectLink`): the write-then-read source model against the
+# Composed handler-substitution theorem. Builds the Composed modules it imports under
+# `$out/composed-oleans`, then the link, and checks its theorems use only the standard axioms. Run it
+# on the scratch path where `experimental-semantics-domain` has run.
+experimental-semantics-effects runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
+    [[ -f "$out/SemEffectControls.olean" ]] || { echo "experimental-semantics-effects: run the domain recipe on $out first" >&2; exit 1; }
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    "$py" -B firewall.py --effects SemEffectLink
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    composed="$out/composed-oleans"
+    for m in Composed.Act Composed.Effects Composed.EffectLift Composed.EffectReplay TypedTLA.Temporal \
+        Composed.Lentil Composed.System TypedTLA.Syntax TypedTLA.Order TypedTLA.Eval TypedTLA.Inductive \
+        TypedTLA.Fixpoint TypedTLA.Branching TypedTLA.Past TypedTLA.Bounded TypedTLA.Refinement \
+        Composed.LentilTLA Composed.Leslie.Sim TypedTLA.Actions Composed.TypedTLA Composed.EffectSubst \
+        Composed.EffectKeyed; do
+        rel="${m//.//}"
+        mkdir -p "$(dirname "$composed/$rel.olean")"
+        (cd "../../${m%%.*}" && "$py" -B "$runner" --lean-path "$composed" "$lean" -j1 -M16384 \
+            -o "$composed/$rel.olean" "$rel.lean" > /dev/null)
+    done
+    "$py" -B "$runner" --lean-path "$out:$composed" "$lean" -j1 -M16384 -o "$out/SemEffectLink.olean" \
+        -DwarningAsError=true SemEffectLink.lean > "$out/effects.txt"
+    cat "$out/effects.txt"
+    for t in mem_agrees mem_reads_back tail_reads_back zero_no_sim; do
+        grep -q "\.$t' depends on axioms" "$out/effects.txt"
+    done
+    if grep -E "depends on axioms" "$out/effects.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
+        | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
+        echo "axiom audit: unexpected axiom" >&2; exit 1
+    fi
+
 # Print the exact statement and axioms of every #581 theorem, and the definitions they are
 # written in, for audit. Run it on the scratch path where `experimental-semantics-domain`
 # has run. Fails if any theorem is missing from the output or uses another axiom.

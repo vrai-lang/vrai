@@ -112,6 +112,33 @@ protocol property, proved once, across a verified handler substitution.
 - **Closure.** The 625-state closure of `two_counters.m`, if the kernel cost allows it. If it
   does not, a smaller fixture with the same structure.
 
+## Status at checkpoint 6
+
+Done, in `formal/experimental/semantics`:
+
+- **Effect fragment** (`SemFrame`, `SemEval`, `SemSystem`): effect declarations, `type I = H`,
+  dispatch to the handler's implementation, instance values, pairs and pair patterns,
+  sequence `++`.
+- **Write-then-read** (`SemEffectControls`): `mem` safe over 15 states and `tail` over 13, as
+  Rust reports. `zero` fails `read_back` on Rust's two-state trace (`checkReported`).
+- **The link** (`SemEffectLink`): `mem_agrees` checks the source successors equal the
+  Composed steps on all 15 states. `mem_reads_back` proves the property once.
+  `tail_reads_back` carries it to `Tail` by `obs_subst_safety`. `zero_no_sim` shows that no
+  relation makes `Zero` simulate `Mem`.
+- **Counters** (`counters_pilot.spock`, 70 states in Rust and Lean): instances start at 10, 20
+  and 0.
+  - An init swap fails `left_ok` in both.
+  - Wrong-path and crossed-key variants are rejected statically by Rust's handle discipline.
+    The source semantics, which has no such discipline, finds a reachable violation for each.
+  - Keyed isolation is checked over the closure and fails on the crossed model.
+
+Not done:
+
+- The keyed-log observation control (item 4).
+- The 625-state closure. The corpus models gap at the bounded table key `Map<Node, ...>`.
+- A source-side statement linked to `keyed_frame`. The Composed model uses `Handler.keyed`,
+  so `keyed_frame` applies to it directly.
+
 ## Risks
 
 - **Cost.** 625 states under `decide +kernel` has not been measured.

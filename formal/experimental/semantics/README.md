@@ -16,6 +16,7 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemCorrupt` | Executable corruption controls for a consumer's own receipt: `mutants` derives corrupted receipts (listed in its header) and `refusals` lists any still accepted. Imports `SemOutcome` and no fixture or control module. Built by `experimental-semantics-domain` |
 | `SemCorruptControls` | `refusals` is empty on the lost update, duplicate-invariant and generated-check receipts (39, 36 and 32 mutants); a second interleaving is not detected |
 | `SemEffectControls` | Effects pilot: the effect fragment on `fixtures/write_read.spock` and the counter fixtures, agreeing with Rust, with init-swap, wrong-path, crossed-key and keyed-isolation controls |
+| `SemEffectLink` | Effects pilot: `write_read` as a Composed `EModel`, agreeing with the source closure, and handler substitution from `Mem` to `Tail` |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
 | `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
 | `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Imports no fixture or control module. Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
@@ -90,6 +91,8 @@ Remaining trusted steps:
 The model's `type I = H;` binds an `effect` interface `I` to a handler struct `H` that implements it, as the Rust lowering resolves it. An instance is a value of `H`. A field typed `any I` holds one, and a table can hold one per key. `I::new()` and an operation on an instance run `H`'s implementation, with `H` as the record type of `Self` (`handlerCtx`). An operation's result pair is a record with an empty type name, which no source struct can have. `let (a, b) = e` binds both names. `++` on sequences is read. A handler's bounded fields make slot 0 exist, and are checked through the instance. Only deterministic operation bodies are read; a `require` or choice inside one is a gap.
 
 On the corpus effect models, the closures match the Rust counts (`two_counters.m` 625, `keyed_log.mem` 103), but their generated check is a gap at the bounded table key `Map<Node, any Counter>`.
+
+`SemEffectLink` (recipe `experimental-semantics-effects`, which also builds the Composed modules it imports) connects `fixtures/write_read.spock` to the Composed handler-substitution theorem. The model is written by hand as a Composed `EModel` with one `Log` instance per key. `mem_agrees` checks, on every state of the source closure of `mem`, that the source successors are exactly the encoded steps of the model bound to `Mem` (by `Act.eval`, complete by `eval_exact`). `mem_reads_back` proves the property of every behaviour of `M[Mem]`, with the decoded closure as the invariant. `tail_reads_back` carries that proof to `M[Tail]` by `obs_subst_safety` and `tail_sim`, with no new protocol proof. `zero_no_sim`: `Zero` breaks the property on a reachable behaviour, so no relation makes it simulate `Mem`.
 
 ## Which failure is named
 
