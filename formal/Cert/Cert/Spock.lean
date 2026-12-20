@@ -15,7 +15,12 @@ Until F0018's M12 this file also held `certify`, the check of a certificate `spo
 is now a theorem about the model's elaborated meaning (`formal/Pipeline`, `ElabRefines`), and
 that checker is deleted.
 -/
-import SpockIR
+-- Keep the general IR library without the umbrella's SymExample fixture.
+import SpockIR.ValueJson
+import SpockIR.Constraint
+import SpockIR.BigStep
+import SpockIR.Group
+import SpockIR.SymDiag
 
 namespace SpockIR
 
