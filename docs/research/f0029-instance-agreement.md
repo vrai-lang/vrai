@@ -651,6 +651,79 @@ as `experimental-instance-schedules` and a fresh output directory.
 It rebuilds the schedule gate first. Independent review and the
 combined isolated host gate are pending.
 
+## Constant references in a caller
+
+Case 29, `five_three_three` in `die_hardest.spock`, starts with a
+closed function used as the first assumption. It asks whether
+`CAPACITY1 != CAPACITY2`. Both declarations have type `Map<Jug, Int>`.
+The current and pinned G2 packets share one exported tree, selector
+and inventory. The [joint theorem](../../formal/experimental/f0029/InstanceRefControl.lean)
+proves that the production checker accepts this function immediately
+after `defineConsts`. Production translation in the resulting state
+evaluates the assumption to `true`, as do the experimental source
+and typed core at the same request index.
+
+* The [lookup](../../formal/experimental/f0029/InstanceRefPaths.lean)
+  rules out a local binding, checks the root declaration and cached
+  type, and records the constant identity at the path span.
+  [Comparison](../../formal/experimental/f0029/InstanceRefCompare.lean)
+  follows `needsContext`, `pairAt` and the contextual right operand.
+  Both operand types and the Boolean result occupy fresh expression
+  spans. The rule requires the sibling type to be unchanged.
+* [Body checking](../../formal/experimental/f0029/InstanceRefBodies.lean)
+  uses the actual function context and checker depth. It proves both
+  `defineCallable` success and the first step of `defineCallables`.
+  The [case](../../formal/experimental/f0029/InstanceRefCase.lean)
+  reduces the original `checkModelInfo` to the remaining bodies and
+  [subsequent passes](../../formal/experimental/f0029/InstanceRefLinks.lean),
+  preserving their error behavior.
+* At this point the model pass has yet to record the assumption
+  reference. The theorem checks that absence explicitly. Production
+  [`refFn`](../../formal/experimental/f0029/InstanceRefAssume.lean)
+  falls back to the written function name and finds the first checked
+  declaration in unit zero. Inside the function, [`trPath`](../../formal/experimental/f0029/InstanceRefTerms.lean)
+  reads each recorded constant key and re-enters its value unit with
+  the production cycle check. The [translation proof](../../formal/experimental/f0029/InstanceRefLower.lean)
+  checks both proposed values against the declaration table, reuses
+  the map rules with the extended log, and runs `Tr.assumption` at its
+  normal block fuel of 1000.
+
+The control redirects the right path to the left declaration.
+Every other resolution lookup, the type table and the conversion
+table stay equal. Translation still succeeds and evaluation returns
+`false`. The kernel rules out this altered log as the result of
+checking the same function. This tests declaration identity even
+when both references have exactly the same type.
+
+The result covers one assumption at an intermediate production state.
+The remaining functions, the second assumption, stability under later
+writes and the complete lowering remain open. Full production checker
+and certificate pairs stay at 4/42 per snapshot. Installed verdicts
+stay at 20/42. This proof runs alongside the installed driver.
+
+With earlier dependencies cached, the six shared modules took 6.22 s
+and the three input modules 12.96 s of summed guarded wall time.
+Peak RSS was 1,458,388,992 bytes. Guard times exclude the queue.
+The first and last compiled outputs were 4 min 41 s apart under
+contention. All five axiom reports contained only `propext`,
+`Classical.choice` and `Quot.sound`. This adds 25 theorem declarations
+including private lemmas and controls, with zero prior proof edits.
+One input exercises this template. No model or declaration names
+are embedded in the Lean proof.
+
+The 16 GiB guard stopped three exploratory builds during lookup,
+caller instantiation and translation. Isolating the successful
+lookup branch, proving the declaration scope before installing
+the log and reducing translation at symbolic fuel kept the final
+build within the guard. The local sandbox denied the shell wrapper
+access to the guard lock. All nine checks ran individually through
+`lane_lean.py` with the same flags and isolated output directories.
+
+Run `experimental-instance-references` with the same five arguments
+as `experimental-instance-collections` and a fresh output directory.
+It rebuilds the collection gate first. Independent review and the
+combined isolated host gate are pending.
+
 ## Numeric bodies and production annotations
 
 G2 selections 18 and 19 now pair full production acceptance with

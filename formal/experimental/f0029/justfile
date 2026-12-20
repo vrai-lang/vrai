@@ -1789,3 +1789,27 @@ experimental-instance-collections installation family current pinned out:
                 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
         done
     done
+
+# Follow a map comparison from the first production caller through assumption translation.
+experimental-instance-references installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-collections {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceRefPaths InstanceRefCompare InstanceRefBodies InstanceRefLinks \
+        InstanceRefTerms InstanceRefAssume; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    dir="$out/proof-current-29"
+    for leaf in InstanceRefCase InstanceRefLower InstanceRefControl; do
+        cp "$leaf.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done

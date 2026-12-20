@@ -317,7 +317,11 @@ the type loop only. [Collection translation](research/f0029-instance-agreement.m
 now connects all eight values in those four schedules to production
 `trDest` and checked evaluation at body entry. Six are new, bringing
 the combined value checks to **59 of 104 declarations across 29/42
-selections** per snapshot. Reads by callers after body checking remain open.
+selections** per snapshot. [The first caller in case 29](research/f0029-instance-agreement.md#constant-references-in-a-caller)
+now connects production body checking to both constant reads and
+evaluation of the first assumption. Redirecting just the right map
+reference preserves the type table and flips the answer. Agreement
+after subsequent bodies and the production model pass remains open.
 [Checking numeric bodies](research/f0029-instance-agreement.md#numeric-bodies-and-production-annotations)
 brings full production checker acceptance paired with a certificate
 to 4/42 G2 selections per snapshot. Both Lost Update instances now
