@@ -1,3 +1,4 @@
+import SpecializationDiscoveryInventory
 import SpecializationDiscoveryTraversal
 import SpecializationDiscoveryOccurrence
 import SpecializationDiscoveryDeclarations
@@ -12,7 +13,8 @@ run_cmd do
   for decl in [``read_origin, ``reader,
                ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin,
                ``select_origin, ``occurrence_origin, ``selected_method,
-               ``call_first, ``visit_nonempty, ``unit_origin] do
+               ``call_first, ``visit_nonempty, ``unit_origin,
+               ``check_inventory, ``extracted, ``next_twice, ``probes, ``Extracted.planned, ``Extracted.reader, ``Extracted.each] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -30,4 +32,11 @@ run_cmd do
 #print axioms call_first
 #print axioms visit_nonempty
 #print axioms unit_origin
+#print axioms check_inventory
+#print axioms extracted
+#print axioms next_twice
+#print axioms probes
+#print axioms Extracted.planned
+#print axioms Extracted.reader
+#print axioms Extracted.each
 end Independence.Discovery
