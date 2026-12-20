@@ -684,6 +684,10 @@ evidence-test:
 experimental-f0029-sources:
     python3 -IB ci/experimental/f0029/gate.py --sources
 
+# Prepare the experimental family packet proof from a separately identified capture.
+experimental-tcommit-stage packet sha out:
+    python3 -IB ci/experimental/f0029/anchor.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
+
 experimental-f0029-verify:
     python3 -IB ci/experimental/f0029/gate.py
 

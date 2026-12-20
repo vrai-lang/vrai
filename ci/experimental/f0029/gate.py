@@ -34,9 +34,9 @@ def require(ok: bool, error: str) -> None:
         raise ValueError(error)
 
 
-def pinned() -> set[Path]:
+def pinned(manifest: str = "sources.sha256") -> set[Path]:
     files: set[Path] = set()
-    for line in (HERE / "sources.sha256").read_text().splitlines():
+    for line in (HERE / manifest).read_text().splitlines():
         digest, name = line.split("  ")
         path = ROOT / name
         require(path.resolve() == path and path.is_relative_to(ROOT) and path not in files,

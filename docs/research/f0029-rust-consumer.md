@@ -8,6 +8,37 @@ foundation proves two closed results on the retained Lost Update packets.
 | `one_proc` | `closure 3` | IR cover and safety, F0020 transfer to the production model, F0029 finite certificate and independent source safety |
 | `two_procs` | `invariant "State::no_lost_update" 0 0 5` | Direct IR replay, production named failure, F0029 replay and source violation with engine diagnosis agreement on the same five chronological rows |
 
+## Additional experimental packet, tcommit.three_rms
+
+The input to checkpoints 1 to 4 is the retained 34-state capture with
+SHA-256 `0a47774f8bc6d7435f63e2833e4c7fa5b60dd8a7645ad8ecef4818b7d97b7a8f`.
+`just experimental-tcommit-stage packet sha out` takes a capture path,
+its independently supplied digest and a new output directory. It reads
+the packet once and prepares the two module lists and quoted inputs.
+Staging alone gives no verdict. This experiment has no issuance path.
+
+| Evidence | Shared proof | What the instance supplies |
+| --- | --- | --- |
+| IR, F0020, finite and independent source checks | `Kernel.checked` on the quoted packet | Executed IR, requests, states and proposed core from that packet |
+| Plain production check | `Selected.enter`, `entered`, `callsContinue`, `Bodies.pass`, `sweep_accepts` | Actual scheduled bodies, both drains, settings and recursion on the final state |
+| Recording and translation | The [#576](https://github.com/vrai-lang/vrai/issues/576) family proof at the exported size | The transaction-commit map, helper functions, action and predicate derivations, plus exact graph, selection and candidate equality |
+| Inventory | [Shared lookup, claims and uniqueness proofs](../../formal/experimental/f0029/RustSearchInventory.lean) | Recorded resolutions, declaration table, generated prefix, predicate terms and packet-specific `align` |
+
+The six-method order check stays with Lost Update. Its leaf-only
+recursion argument does not cover `next → decide → can_commit`.
+The transaction-commit family proof uses a bounded traversal of the
+actual reference graph. The new path needs the analogous evidence for
+the plain checker, whose recording flag is off.
+
+The [family adapter](../../formal/experimental/f0029/RustFamilyPacket.lean)
+starts at `FamilyAcceptedFull`. Its 58 pre-existing additional modules
+come from `5631c587d`. It omits the every-size driver's input adapter
+and does not import any Lost Update packet proof. The family theorem
+supplies recording-mode checking and production translation only.
+`attachFamily` still requires plain acceptance and request alignment.
+The packet has one written occurrence of `State::consistent` in slot
+zero, with deadlock checking disabled.
+
 ## Reproduction
 
 Run `just experimental-f0029-foundation` at the repository root. Use
@@ -197,9 +228,9 @@ the source graph for the control environment. This detects stale
 parents with different imports. It does not attest to the bytes or
 semantics of a cached module with unchanged imports. The final proof
 adds a [separate inventory](../../formal/experimental/f0029/rust-proof.modules)
-of 79 project modules to the 239 generic modules. A second compiled
+of 80 project modules to the 239 generic modules. A second compiled
 audit starts at `RustSearchVerify` and checks this entire closure.
-The 318 modules exclude both probes and the proof audit itself.
+The 319 modules exclude both probes and the proof audit itself.
 
 ## Exact #581 fixture
 
