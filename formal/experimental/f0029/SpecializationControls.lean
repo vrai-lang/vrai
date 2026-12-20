@@ -52,16 +52,15 @@ def onNegative (s : Check.St) (k : String) (fuel : Nat) : Option TypedTLA.EvalRe
   let ρ ← arguments choose.params (args false true)
   return TypedTLA.evalM cfg TypedTLA.FnEnv.empty (liftScope encode ρ) code.e
 
--- The real recorder writes the suffix to the ordinary table even inside
--- an instance. Keep the order dependence visible alongside the keyed roots.
-def compareBoth (a b : String) (last : Check.Ty) : Bool :=
+-- Identical core layouts would hide a shared suffix stamp from execution.
+def compareBoth (a b : String) : Bool :=
   match (checkBoth a b).run (forImpl generic), declaration (instances generic) (request "Nat"),
       declaration (instances generic) (request "Int") with
   | .ok ([], s), some ⟨_, n⟩, some ⟨_, i⟩ =>
     s.pending.isEmpty && s.monoClash.isEmpty && s.resClash.isEmpty &&
     s.monoTy.get? (natKey,1,1,2) == some .nat && s.monoTy.get? (intKey,1,1,2) == some .int &&
-    s.monoTy.get? (natKey,1,4,5) == none && s.monoTy.get? (intKey,1,4,5) == none &&
-    s.tyAt.get? (1,4,5) == some last &&
+    s.monoTy.get? (natKey,1,4,5) == some .nat && s.monoTy.get? (intKey,1,4,5) == some .int &&
+    s.tyAt.get? (1,4,5) == none &&
     s.monoRes.get? (natKey,1,106,107) == some (.local_ "x") &&
     s.monoRes.get? (intKey,1,106,107) == some (.local_ "x") &&
     s.wantAt.isEmpty && s.monoWant.size == 1 &&
@@ -77,8 +76,8 @@ def compareBoth (a b : String) (last : Check.Ty) : Bool :=
       (fun r => match r with | .error msg => msg == exhausted | _ => false)
   | _, _, _ => false
 
-#guard compareBoth "Nat" "Int" .int
-#guard compareBoth "Int" "Nat" .nat
+#guard compareBoth "Nat" "Int"
+#guard compareBoth "Int" "Nat"
 
 -- Transfer the conversion to the wrong instance. Both outcomes flip.
 #guard match (checkBoth "Nat" "Int").run (forImpl generic) with

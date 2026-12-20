@@ -37,11 +37,17 @@ def success (s : Check.St) : Bool :=
   (boolRun s).toOption == some (.ok (.bool true)) &&
   (intRun s).toOption == some (.ok (.int (-1)))
 
-def sharedSuffix (s : Check.St) (last : Check.Ty) : Bool :=
+-- #550. Both translations must work without patching the checker state.
+#guard [("Bool","Int"), ("Int","Bool")].all fun (a,b) =>
+  match (checkBoth a b).run (forImpl polymorphic) with
+  | .ok ([], s) => success s
+  | _ => false
+
+def keyedSuffix (s : Check.St) : Bool :=
   s.pending.isEmpty && s.monoClash.isEmpty && s.resClash.isEmpty &&
   s.monoTy.get? (boolKey,1,1,2) == some .bool && s.monoTy.get? (intKey,1,1,2) == some .int &&
-  s.monoTy.get? (boolKey,1,4,5) == none && s.monoTy.get? (intKey,1,4,5) == none &&
-  s.tyAt.get? (1,4,5) == some last && s.monoWant.isEmpty && s.wantAt.isEmpty
+  s.monoTy.get? (boolKey,1,4,5) == some .bool && s.monoTy.get? (intKey,1,4,5) == some .int &&
+  s.tyAt.get? (1,4,5) == none && s.monoWant.isEmpty && s.wantAt.isEmpty
 
 def wrongBlock (r : Except String TypedTLA.EvalRes) :=
   match r with
@@ -54,20 +60,15 @@ def wrongBlock (r : Except String TypedTLA.EvalRes) :=
   | .ok ([], s) => s.pending.isEmpty && s.callables.contains boolKey && s.callables.contains intKey
   | _ => false
 
--- Reversing the queue reverses the loser. Change just the missing
--- instance-specific suffix stamp in a copy of the state to isolate it.
-#guard match (checkBoth "Bool" "Int").run (forImpl polymorphic) with
+-- Reintroduce the missing stamps. Reversing the queue reverses the loser.
+#guard [("Bool","Int"), ("Int","Bool")].all fun (a,b) =>
+  match (checkBoth a b).run (forImpl polymorphic) with
   | .ok ([], s) =>
-    sharedSuffix s .int && wrongBlock (boolRun s) &&
-    (intRun s).toOption == some (.ok (.int (-1))) &&
-    success { s with monoTy := s.monoTy.insert (boolKey,1,4,5) .bool }
-  | _ => false
-
-#guard match (checkBoth "Int" "Bool").run (forImpl polymorphic) with
-  | .ok ([], s) =>
-    sharedSuffix s .bool && wrongBlock (intRun s) &&
-    (boolRun s).toOption == some (.ok (.bool true)) &&
-    success { s with monoTy := s.monoTy.insert (intKey,1,4,5) .int }
+    let last : Check.Ty := if b == "Int" then .int else .bool
+    let bad := { s with monoTy := (s.monoTy.erase (boolKey,1,4,5)).erase (intKey,1,4,5),
+                        tyAt := s.tyAt.insert (1,4,5) last }
+    keyedSuffix s && wrongBlock (boolRun bad) == (a == "Bool") &&
+      wrongBlock (intRun bad) == (a == "Int")
   | _ => false
 
 -- Without either edit the original Int result is -1. Changing just
