@@ -17,13 +17,12 @@ require = STAGE["require"]
 def probes(kernel: str) -> dict[str, str]:
     """Keep the installed quotation and the actual control statements in each process."""
     common, rest = kernel.split("theorem checked :")
-    positive, rest = rest.split("-- Controls on")
-    drop, rest = rest.split("theorem missingRow :")
-    row, rest = rest.split("theorem missingPredicates :")
+    positive, rest = rest.split("private def emptyEvidence ")
+    missing, rest = rest.split("theorem missingPredicates :")
     predicates, _ = rest.split("#print axioms checked")
     terms = {
         "Positive": ("checked", "theorem checked :" + positive),
-        "Missing": ("missingRow", "-- Controls on" + drop + "theorem missingRow :" + row),
+        "Missing": ("missingEvidence", "private def emptyEvidence " + missing),
         "Predicates": ("missingPredicates", "theorem missingPredicates :" + predicates),
     }
     code = (HERE / "RowCost.lean.in").read_text()

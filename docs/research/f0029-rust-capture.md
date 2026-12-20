@@ -134,9 +134,10 @@ executes the installed proof path in a new directory, then imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
 The [transaction controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
 and [singleton controls](../../formal/experimental/f0029/RustSingletonReceiptControls.lean)
-use that same module name on their respective captures. The original Lost
-Update controls still require rejection after deleting row index 1 from
-the cover (with its count adjusted) or replay.
+use that same module name on their respective captures. The Lost Update
+and transaction controls require kernel rejection after deleting row
+index 1 from the cover (with its count adjusted) or replay. Transaction
+commit also checks that the damaged count is 33.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or
 slot. `RustSearchStatements.lean` checks the unconditional endpoint and

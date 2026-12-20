@@ -1,6 +1,26 @@
 import RustSearchVerify
 import RustSearchReading
 
+-- Keep the original deletion at index 1, independent of the executable
+-- readiness test that deletes the all-committed state.
+namespace F0029.RustSearch.Kernel
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 64000000
+
+private def dropSuccessor (p : Packet) : Packet :=
+  let rest := (rawRows p.answer).eraseIdx 1
+  {p with answer := .closure rest, distinct := rest.length}
+
+theorem missingRow :
+    (dropSuccessor capture.1).distinct = 33 ∧
+    (checkComponents (dropSuccessor capture.1) capture.2.1).toOption.isNone = true := by
+  constructor <;> decide +kernel
+
+#print axioms missingRow
+run_cmd Induction.audit ``missingRow
+end F0029.RustSearch.Kernel
+
 /- Downstream only. Exercise the same projection as Lost Update against
    the newly checked family packet, without importing a fixture. -/
 namespace F0029.RustSearch.Run

@@ -67,6 +67,12 @@ def family_cases(work: Path) -> None:
 def source_cases(work: Path) -> None:
     reviewed = STAGE["reviewed"]
     reviewed(work)
+    costs = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/row_cost.py"))
+    probes = costs["probes"]((work / "RustSearchKernel.lean").read_text())
+    missing = probes["CostMissing"]
+    if (len(probes) != 10 or "theorem missingEvidence :" not in missing or
+            "theorem checked :" in missing or "theorem missingPredicates :" in missing):
+        raise AssertionError("expected ten isolated probes including the empty-evidence test")
     for leaf in ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustSearchReadiness.lean",
                  "rust_search_check.py", "front.json", "front/InstanceRustReaders.lean",
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
