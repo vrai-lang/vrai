@@ -98,3 +98,50 @@ cp29 packets out guards: (stage packets out)
         done < order
     )
     just -f justfile check "$out"
+
+# Experimental, isolated B3 profile. No change to the ordinary b3-install target.
+preflight32:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    echo "5eff86bdec57b9f83a933730fd50151bb5c07107e49695217487685c81644502  ../semantics/fixtures/write_read.spock" | shasum -a 256 --check
+    python3 -IB ../f0029/rust_search_negative.py
+    python3 -IB installation.py --preflight
+
+install32 out guards:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    export LC_ALL=C
+    unset VRAI_CAPTURE VRAI_B3_SEAL
+    out={{quote(out)}}
+    guards={{quote(guards)}}
+    [[ "$out" = /* && "$out" != *:* && "$guards" = /* ]]
+    mkdir "$out"
+    out=$(cd "$out" && pwd -P)
+    install="$out/install"
+    python3 -IB installation.py "$install" "$guards/lane_lean.py"
+    cd ../../../spock
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$install/seal")
+    [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
+    python3 -B "$guards/cargo_guard.py" "$PWD" -- build --locked --target-dir "$out/target" --profile gate \
+        -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$out/target/gate/examples/surface_ast_dump" "$install/"
+    python3 -B "$guards/cargo_guard.py" "$PWD" -- build --locked --target-dir "$out/target" --profile gate \
+        -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$out/target/gate/spock" "$install/"
+    { rustc +1.97 -Vv; shasum -a 256 Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
+
+# One CLI invocation per positive input. Old packets are corruption seeds only.
+cp32 packets out guards: preflight32 (install32 out guards)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    export LC_ALL=C
+    unset VRAI_CAPTURE
+    out={{quote(out)}}
+    python3 -IB acceptance.py "$out/install" {{quote(packets)}}
+    cd "$out"
+    shasum -a 256 reports/*.json install/{build.txt,seal,spock,surface_ast_dump} install/checker/{sources.sha256,manifest.json} | sort -k2 > artifacts.sha256
+    shasum -a 256 --check artifacts.sha256

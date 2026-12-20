@@ -124,7 +124,8 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
-def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+def readiness(directory: Path, reports: Path | None = None, repeat: bool = False,
+              replay_states: dict[str, int] | None = None) -> None:
     models = ("three_rms",) if repeat else tuple(MODELS)
     runs = set()
     receipts = set()
@@ -172,12 +173,13 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                     evidence["outcome"] == "complete" and
                     claim["result"] == dict(kind="closure", entries=entries), "uncertified closure")
         else:
-            require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
+            length = ({"two_procs": 5} if replay_states is None else replay_states)[model]
+            require(len(report["trace"]) == length and report["outcome"]["name"] == invariant,
                     "wrong replay")
             require(cert["status"] == "violation" and cert["key"] == key and
                     evidence["outcome"] == "failure" and
                     claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
-                                           slot=0, traceStates=5), "uncertified named replay")
+                                           slot=0, traceStates=length), "uncertified named replay")
         if reports is not None:
             if repeat:
                 prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
