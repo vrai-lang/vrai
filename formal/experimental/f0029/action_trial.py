@@ -8,7 +8,13 @@ import sys
 from driver import decode, digest, encode, require
 
 
-LAYOUT = Path(__file__).resolve().parent / "fixtures/publish.spock"
+HERE = Path(__file__).resolve().parent
+LAYOUT = HERE / "fixtures/publish.spock"
+TEMPLATES = {
+    "InductionSelect.lean": "DriverSelect.lean",
+    "ParametricInput.lean": "ParametricInput.lean",
+    "FamilyActionEvidence.lean": "FamilyActionEvidence.lean",
+}
 
 
 def assemble(declaration: bytes) -> bytes:
@@ -74,8 +80,14 @@ def inspect(dump: Path, expected: str, out: Path) -> None:
             "wrong worker action interface")
     call = methods[2]["body"]["tail"]["kind"]["Any"]["body"]["Block"]["tail"]["kind"]["Method"]
     require(call["method"]["text"] == "advance", "worker dispatch changed")
+    templates: dict[str, str] = {}
+    for name, original in TEMPLATES.items():
+        content = (proof / name).read_bytes()
+        require(content == (HERE / original).read_bytes(), f"changed proof input {name}")
+        templates[name] = digest(content)
     record = encode(dict(declaration_sha256=expected, source_sha256=digest(source),
-                         export_sha256=digest(export), selection="workers"))
+                         export_sha256=digest(export), selection="workers",
+                         proof_sha256=templates))
     with (out / "input.json").open("xb") as stream:
         stream.write(record)
     print(record.decode())

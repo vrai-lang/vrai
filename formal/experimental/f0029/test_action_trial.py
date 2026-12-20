@@ -42,6 +42,9 @@ class ActionTrial(TestCase):
         self.assertEqual(info["declaration_sha256"], digest(body))
         self.assertIn(body, (out / "trial.spock").read_bytes())
         self.assertEqual(info["export_sha256"], digest((out / "proof/surface.json").read_bytes()))
+        self.assertEqual(info["proof_sha256"], {
+            path.name: digest(path.read_bytes()) for path in (out / "proof").glob("*.lean")
+        })
         with self.assertRaises(FileExistsError):
             prepare(FIXTURE, self.commitment, out)
 
@@ -79,6 +82,14 @@ class ActionTrial(TestCase):
         with self.assertRaisesRegex(ValueError, "export differs"):
             inspect(self.dump, self.commitment, out)
         self.assertFalse((out / "input.json").exists())
+
+    def test_substituted_proof_input_is_rejected(self) -> None:
+        for name in ("InductionSelect.lean", "ParametricInput.lean", "FamilyActionEvidence.lean"):
+            with self.subTest(name=name):
+                out = self.export(self.declaration, name)
+                (out / "proof" / name).write_bytes(b"-- substituted proof input\n")
+                with self.assertRaisesRegex(ValueError, "proof input"):
+                    inspect(self.dump, self.commitment, out)
 
     def test_changed_parameter_type_is_rejected(self) -> None:
         body = self.declaration.replace(b"w: Worker", b"w: Phase")

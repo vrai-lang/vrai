@@ -1227,7 +1227,7 @@ experimental-action-input dump source model out:
     (dest / "selection").write_text(model)
     PY
     cp DriverSelect.lean {{quote(out)}}/InductionSelect.lean
-    cp ParametricInput.lean {{quote(out)}}/
+    cp ParametricInput.lean FamilyActionEvidence.lean {{quote(out)}}/
 
 # Prepare only. The digest covers the original file, including whitespace.
 experimental-action-trial-input dump declaration sha256 out:
@@ -1282,7 +1282,6 @@ _compile-action runner modules out:
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /* && "$modules$out" != *:* ]]
     test -f "$modules/DriverInput.olean"
-    cp FamilyActionEvidence.lean "$out/"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for leaf in InductionSelect ParametricInput FamilyActionEvidence; do
