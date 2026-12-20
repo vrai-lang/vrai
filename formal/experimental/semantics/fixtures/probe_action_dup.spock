@@ -1,0 +1,119 @@
+// Effects pilot: instances that can be told apart. `left` starts at 10, `right` at 20, and
+// each key of `cells` at 0. Plain shadow fields count what each instance should hold, and
+// each step records what an operation returned, so a swapped initialization, a result put
+// back on the wrong path, or an instance put back at the wrong key fails an invariant on a
+// reachable state.
+
+type Node;
+
+effect Counter {
+    action new() -> Self;
+    action add(self, by: Int) -> (Self, Int);
+}
+
+struct Cell { n: Int }
+
+impl Counter for Cell {
+    action new() -> Self { Cell { n: 0 } }
+    action add(self, by: Int) -> (Self, Int) {
+        let m = self.n + by;
+        (Cell { n: m }, m)
+    }
+}
+
+struct State {
+    steps: Int,
+    lv: Int,
+    rv: Int,
+    seen_l: Int,
+    seen_r: Int,
+    left: any Counter,
+    right: any Counter,
+    cv: Map<Node, Int>,
+    seen_c: Int,
+    seen_k: Node,
+    cells: Map<Node, any Counter>,
+}
+
+impl State {
+    action init_good() -> State {
+        let p = Counter::new();
+        let q = Counter::new();
+        let c = Counter::new();
+        let (a, x) = p.add(10);
+        let (b, y) = q.add(20);
+        State {
+            steps: 0, lv: 10, rv: 20, seen_l: 10, seen_r: 20, left: a, right: b,
+            cv: { k -> 0 for k: Node }, seen_c: 0, seen_k: FIRST, cells: { k -> c for k: Node },
+        }
+    }
+
+    // The two initial instances bound the other way round.
+    action init_swapped() -> State {
+        let p = Counter::new();
+        let q = Counter::new();
+        let c = Counter::new();
+        let (a, x) = p.add(10);
+        let (b, y) = q.add(20);
+        State {
+            steps: 0, lv: 10, rv: 20, seen_l: 10, seen_r: 20, left: b, right: a,
+            cv: { k -> 0 for k: Node }, seen_c: 0, seen_k: FIRST, cells: { k -> c for k: Node },
+        }
+    }
+
+    action bump_left(self) -> State {
+        require self.steps < 3;
+        let (l, r) = self.left.add(1);
+        Self { ..self, steps: self.steps + 1, lv: self.lv + 1, seen_l: r, left: l }
+    }
+
+    action bump_right(self) -> State {
+        require self.steps < 3;
+        let (h, r) = self.right.add(1);
+        Self { ..self, steps: self.steps + 1, rv: self.rv + 1, seen_r: r, right: h }
+    }
+
+    action bump_cell(self, k: Node) -> State {
+        require self.steps < 3;
+        let (h, r) = self.cells[k].add(1);
+        Self { ..self, steps: self.steps + 1, cv: self.cv.update(k, self.cv[k] + 1),
+               seen_c: r, seen_k: k, cells: self.cells.update(k, h) }
+    }
+
+    action peek(self, k: Node) -> State {
+        let (h, r) = self.cells[k].add(0);
+        Self { ..self, seen_c: r, seen_k: k, cells: self.cells.update(k, h) }
+    }
+
+    action bump_left_x(self) -> State {
+        require self.steps < 3;
+        let s = self.bump_left();
+        Self { ..s, right: s.left, rv: s.lv, seen_r: s.seen_l }
+    }
+
+    action next_good(self) -> State {
+        any {
+            self.bump_left_x(),
+            self.bump_right(),
+            any k: Node { self.bump_cell(k) },
+            any k: Node { self.peek(k) },
+        }
+    }
+
+    fn left_ok(self) -> Bool { self.seen_l == self.lv }
+    fn right_ok(self) -> Bool { self.seen_r == self.rv }
+    fn cell_ok(self) -> Bool { self.seen_c == self.cv[self.seen_k] }
+}
+
+const FIRST: Node;
+
+model good {
+    type Node = {a, b};
+    const FIRST = a;
+    type Counter = Cell;
+    init = State::init_good;
+    next = State::next_good;
+    invariants = [State::left_ok, State::right_ok, State::cell_ok];
+    deadlock = false;
+}
+

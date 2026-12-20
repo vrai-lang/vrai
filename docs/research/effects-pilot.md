@@ -208,6 +208,18 @@ two checks.
     deferred.
   - Bounded table keys are still a gap.
 
+**Admission repair (after the checkpoint 12 review).** Six shapes Rust rejects were admitted.
+Each is now refused (`probe_refusals`):
+- rebinding an instance name;
+- rebinding the key an instance was taken at;
+- `self` as a value;
+- binding an action's state;
+- `I::new()` in a step;
+- an operation in a function.
+
+`SemAdmission` ties every effect model's admission to Rust's, and `counters_branch` is its one
+listed exception. The substitution theorem is unchanged.
+
 **Generating the correspondence from F0029 evidence** (not started). The 256-world check
 shows proof reuse, not speed, and it is hand-scoped. Generating it would need:
 

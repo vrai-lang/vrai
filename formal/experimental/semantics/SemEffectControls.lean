@@ -113,6 +113,22 @@ theorem handle_refusals :
     frameGap (load countersAliased "aliased") = some "handle discipline: unsupported use of an instance" := by
   decide +kernel
 
+/-- **Six more shapes Rust rejects, refused at load.** A name rebound over a live instance
+(`shadow`) or over the key an instance was taken at (`key_rebind`); `self` bound as a value
+and its field reused (`selfalias_dup`, `selfalias_twice`); an action's resulting state bound
+and its instance reused (`action_dup`); an instance made in a step (`fresh_drop`); and an
+operation in a function (`fn_op`). `SemAdmission` ties every effect fixture's admission to
+Rust's. -/
+theorem probe_refusals :
+    frameGap (load probeShadow "good") = some "handle discipline: instance name rebound" ∧
+    frameGap (load probeKeyRebind "good") = some "handle discipline: instance name rebound" ∧
+    frameGap (load probeSelfaliasDup "good") = some "handle discipline: unsupported use of an instance" ∧
+    frameGap (load probeSelfaliasTwice "good") = some "handle discipline: unsupported use of an instance" ∧
+    frameGap (load probeActionDup "good") = some "handle discipline: unsupported use of an instance" ∧
+    frameGap (load probeFreshDrop "good") = some "handle discipline: instance made outside init" ∧
+    frameGap (load probeFnOp "good") = some "handle discipline: instance in a function" := by
+  decide +kernel
+
 /-- **The boundary refuses, it does not skip.** An operation inside an `if` branch is outside
 the shapes the discipline reads. Rust accepts the model (70 states); load refuses it rather
 than pass it unchecked. -/
@@ -174,5 +190,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.swapped_violation
 #print axioms SourceSem.EffectControls.handle_refusals
 #print axioms SourceSem.EffectControls.handle_boundary
+#print axioms SourceSem.EffectControls.probe_refusals
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

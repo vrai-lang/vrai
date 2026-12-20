@@ -227,8 +227,10 @@ def localName : Expr → Option String
   | .mk (.path ⟨[x], _⟩) _ => some x.text
   | _ => none
 
-/-- What an expression names: `self.f` for a field of `self`, `x` for a local, and `?` for a
-construct this check does not look inside. -/
+/-- What an expression names: `self.f` for a field of `self`, `self().m` for a call of a
+method on `self`, `self` for `self` as a value, `x` for a local, and `?` for a construct this
+check does not look inside. `self` as the receiver of a field or method, or as a record's
+spread base, is not a value. -/
 def mentions : Nat → Expr → List String
   | 0, _ => ["?"]
   | n + 1, .mk k _ =>
@@ -243,10 +245,12 @@ def mentions : Nat → Expr → List String
       | .mk _ (.type _) _ => []
     let args : List Arg → List String := fun as => as.flatMap fun | .mk _ v => go v
     match k with
-    | .bool _ | .int _ | .selfValue | .hole => []
+    | .bool _ | .int _ | .hole => []
+    | .selfValue => ["self"]
     | .path ⟨[x], _⟩ => [x.text]
     | .path _ => []
     | .field (.mk .selfValue _) f => ["self." ++ f.text]
+    | .method (.mk .selfValue _) m as => ("self()." ++ m.text) :: args as
     | .field a _ | .unary _ a | .component a _ _ => go a
     | .tuple xs | .set xs | .seq xs => xs.flatMap go
     | .binary _ a b | .index a b | .range a b _ | .mapOf a b [] => go a ++ go b
@@ -255,7 +259,8 @@ def mentions : Nat → Expr → List String
     | .if_ c t o => go c ++ blk t ++ (o.map go).getD []
     | .block b => blk b
     | .struct _ _ fs base =>
-      (fs.flatMap fun (x, e) => match e with | some e => go e | none => [x.text]) ++ (base.map go).getD []
+      (fs.flatMap fun (x, e) => match e with | some e => go e | none => [x.text]) ++
+        (match base with | some (.mk .selfValue _) | none => [] | some b => go b)
     | .method r _ as => go r ++ args as
     | .call c as => go c ++ args as
     | .quant _ bs b => bs.flatMap dom ++ blk b
@@ -274,22 +279,40 @@ def returnedName : Pattern → Option String
   | .mk (.tuple [.mk (.path ⟨[x], _⟩) _, _]) _ => some x.text
   | _ => none
 
-/-- Names an expression may not mention outside the shapes the discipline reads: a handle
-field of `self`, an instance with an origin, a consumed instance, or an unread construct. -/
-def touches (plain keyed : List String) (hs : Handles) (e : Expr) : Bool :=
+/-- Names an expression may not mention outside the shapes the discipline reads: `self` as a
+value, a handle field of `self`, a call of one of the actions `acts` (it yields a state, which
+holds instances), an instance with an origin, a consumed instance, or an unread construct. -/
+def touches (plain keyed acts : List String) (hs : Handles) (e : Expr) : Bool :=
   (mentions 256 e).any fun x =>
-    x = "?" || (plain ++ keyed).any (fun f => x = "self." ++ f) || x ∈ hs.used ||
+    x = "?" || x = "self" || (plain ++ keyed).any (fun f => x = "self." ++ f) ||
+      acts.any (fun m => x = "self()." ++ m) || x ∈ hs.used ||
       (match Ident.lookup x hs.live with | some o => o ≠ .fresh | none => false)
 
-def letHandles (bound plain keyed : List String) (hs : Handles) (p : Pattern) (e : Expr) :
-    Except String Handles :=
+/-- The names a `let` pattern binds, if it is a name or a tuple of names. -/
+def patternNames : Pattern → Option (List String)
+  | .mk (.path ⟨[x], _⟩) _ => some [x.text]
+  | .mk (.tuple ps) _ => ps.foldr (fun p acc => match p, acc with
+      | .mk (.path ⟨[x], _⟩) _, some xs => some (x.text :: xs)
+      | _, _ => none) (some [])
+  | _ => none
+
+/-- The names the discipline tracks: every instance bound so far, and every key an instance
+was taken at. Rebinding one would let a later name stand for another binding. -/
+def Handles.tracked (hs : Handles) : List String :=
+  hs.live.flatMap fun (x, o) => match o with | .key _ k => [x, k] | _ => [x]
+
+def letHandles (bound plain keyed acts : List String) (mayMake : Bool) (hs : Handles) (p : Pattern)
+    (e : Expr) : Except String Handles :=
+  match patternNames p with
+  | none => if hs.tracked.isEmpty then .ok hs else .error "pattern"
+  | some xs => if xs.any (· ∈ hs.tracked) then .error "instance name rebound" else
   let consume (key : String) (o : Origin) : Except String Handles :=
     if key ∈ hs.used then .error ("instance used twice: " ++ key) else
     match returnedName p with
     | some x => .ok { live := (x, o) :: hs.live, used := key :: hs.used }
     | none => .error "operation result pattern"
   let other : Except String Handles :=
-    if touches plain keyed hs e then .error "unsupported use of an instance" else .ok hs
+    if touches plain keyed acts hs e then .error "unsupported use of an instance" else .ok hs
   -- The receiver an operation consumes, or a value moved by `let`: `self.F`, `self.F[k]`, a
   -- local instance.
   let take (r : Expr) (otherwise : Except String Handles) : Except String Handles :=
@@ -307,10 +330,11 @@ def letHandles (bound plain keyed : List String) (hs : Handles) (p : Pattern) (e
       | none => otherwise
   match e with
   | .mk (.method r _ as) _ =>
-    if as.any (fun | .mk _ v => touches plain keyed hs v) then .error "unsupported use of an instance"
+    if as.any (fun | .mk _ v => touches plain keyed acts hs v) then .error "unsupported use of an instance"
     else take r other
   | .mk (.call (.mk (.path ⟨[i, _], _⟩) _) _) _ =>
     if i.text ∈ bound then
+      if !mayMake then .error "instance made outside init" else
       match returnedName p with
       | some x => .ok { hs with live := (x, .fresh) :: hs.live }
       | none => .error "operation result pattern"
@@ -355,12 +379,12 @@ def placed (fs : List (Ident × Option Expr)) (x : String) : Origin → Bool
       selfField b = some f && u.text = "update" && localName kk = some k && localName v = some x
     | _ => false
 
-def blockHandles (bound plain keyed : List String) : Block → Option String
+def blockHandles (bound plain keyed acts : List String) (mayMake : Bool) : Block → Option String
   | .mk ss t _ =>
     let step := fun (acc : Except String Handles) (st : Stmt) => match acc, st with
-      | .ok hs, .let_ p _ e _ => letHandles bound plain keyed hs p e
+      | .ok hs, .let_ p _ e _ => letHandles bound plain keyed acts mayMake hs p e
       | .ok hs, .require e _ | .ok hs, .requireLet _ e _ =>
-        if touches plain keyed hs e then .error "unsupported use of an instance" else .ok hs
+        if touches plain keyed acts hs e then .error "unsupported use of an instance" else .ok hs
       | acc, _ => acc
     match ss.foldl step (.ok {}) with
     | .error w => some w
@@ -368,18 +392,44 @@ def blockHandles (bound plain keyed : List String) : Block → Option String
       let live := hs.live.filter fun (x, _) => x ∉ hs.used
       -- Instances placed by the record are checked by `fieldOk`; everything else touching one
       -- is refused.
-      let bad := touches plain keyed { hs with live := live }
+      let bad := touches plain keyed acts { hs with live := live }
       match t with
       | .mk (.struct _ _ fs base) _ =>
-        if (base.map bad).getD false then some "unsupported use of an instance"
+        if (match base with | some (.mk .selfValue _) | none => false | some b => bad b) then
+          some "unsupported use of an instance"
         else if !(fs.all fun (n, e) => fieldOk plain keyed live bad n.text ((e.getD (.mk (.path ⟨[n], n.span⟩) n.span))))
         then some "instance put in the wrong place"
         else if !(live.all fun (x, o) => placed fs x o) then some "instance not put back"
         else none
       | _ =>
+        -- A tail that is not a record may yield `self` or call actions (`any` arms): the
+        -- state it yields holds the instances, unmoved.
         if live.any (fun (_, o) => o ≠ .fresh) then some "instance not put back"
-        else if bad t then some "unsupported use of an instance"
+        else if touches plain keyed [] { hs with live := live } t &&
+          !(match t with | .mk .selfValue _ => true | _ => false) then some "unsupported use of an instance"
         else none
+
+/-- The methods `self` calls from a body. -/
+def selfCalls (f : FnItem) : List String :=
+  (mentions 256 (.mk (.block f.body) f.span)).filterMap fun x =>
+    if x.startsWith "self()." then some (x.drop 7).toString else none
+
+/-- The methods reachable from `next` by calls on `self`. -/
+def stepReach (methods : List FnItem) (next : String) : List String :=
+  let grow := fun (acc : List String) =>
+    acc ++ (acc.flatMap fun m => (methods.find? (·.name.text = m)).map selfCalls |>.getD []).filter (· ∉ acc)
+  (List.range (methods.length + 1)).foldl (fun acc _ => grow acc |>.eraseDups) [next]
+
+/-- The discipline over every method: an action is checked by `blockHandles`, with
+`I::new()` allowed only outside the step; a function may not touch an instance at all. -/
+def methodsHandles (bound plain keyed : List String) (methods : List FnItem) (next : String) :
+    Option String :=
+  let acts := methods.filterMap fun f => if f.kind == .action then some f.name.text else none
+  let step := stepReach methods next
+  methods.findSome? fun f =>
+    if f.kind == .action then blockHandles bound plain keyed acts (f.name.text ∉ step) f.body
+    else if touches plain keyed acts {} (.mk (.block f.body) f.span) then some "instance in a function"
+    else none
 
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
@@ -442,8 +492,8 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     (es.filterMap ModelEntry.handler?)
   let names := bound.map (·.1)
   -- A model that binds no effect has no instances to discipline.
-  match if names = [] then none else methods.findSome? (fun f => blockHandles names (plainHandles names state)
-      (keyedHandles names state) f.body) with
+  match if names = [] then none
+      else methodsHandles names (plainHandles names state) (keyedHandles names state) methods nm.text with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with

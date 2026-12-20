@@ -1,5 +1,6 @@
 {
  "atoms.spock": {
+  "exit": 1,
   "listed": {
    "kind": "invariant",
    "name": "State::total",
@@ -7,6 +8,7 @@
   }
  },
  "bits.spock": {
+  "exit": 150,
   "shl": {
    "kind": "error",
    "message": "computing the initial states: evaluating State::shl: division by zero",
@@ -24,6 +26,7 @@
   }
  },
  "boundaries.spock": {
+  "exit": 150,
   "field_nats": {
    "kind": "error",
    "message": "computing the initial states: -1 is not a Nat: a Nat is never negative"
@@ -66,6 +69,7 @@
    "distinct": 1,
    "kind": "ok"
   },
+  "exit": 150,
   "seq_update": {
    "kind": "error",
    "message": "computing the initial states: evaluating State::seq_update: division by zero",
@@ -76,9 +80,11 @@
   "computed": {
    "distinct": 1,
    "kind": "ok"
-  }
+  },
+  "exit": 0
  },
  "consts.spock": {
+  "exit": 150,
   "fine": {
    "distinct": 1,
    "kind": "ok"
@@ -104,33 +110,39 @@
   "aliased": {
    "kind": "error",
    "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
-  }
+  },
+  "exit": 150
  },
  "counters_branch.spock": {
   "branch": {
    "distinct": 70,
    "kind": "ok"
-  }
+  },
+  "exit": 0
  },
  "counters_confused.spock": {
   "confused": {
    "kind": "error",
    "message": "right must get the Counter the last operation on it returned"
-  }
+  },
+  "exit": 150
  },
  "counters_crossed.spock": {
   "crossed": {
    "kind": "error",
    "message": "cells holds a Counter per key: put the instance back with `cells: self.cells.update(k, h)`, k the key it was taken at and h what the last operation returned"
-  }
+  },
+  "exit": 150
  },
  "counters_dropped.spock": {
   "dropped": {
    "kind": "error",
    "message": "the Counter in l is dropped: put it back with `left: l`"
-  }
+  },
+  "exit": 150
  },
  "counters_pilot.spock": {
+  "exit": 1,
   "good": {
    "distinct": 70,
    "kind": "ok"
@@ -142,16 +154,43 @@
   }
  },
  "counters_twice.spock": {
+  "exit": 150,
   "twice": {
    "kind": "error",
    "message": "p is a Counter that an operation already used: the next operation takes the Counter the last one returned"
   }
  },
  "dup_requests.spock": {
+  "exit": 1,
   "twice": {
    "kind": "invariant",
    "name": "State::small",
    "trace": 3
+  }
+ },
+ "examples/effects/init_order.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 625,
+   "kind": "ok"
+  }
+ },
+ "examples/effects/keyed_log.spock": {
+  "exit": 0,
+  "mem": {
+   "distinct": 103,
+   "kind": "ok"
+  },
+  "tail": {
+   "distinct": 83,
+   "kind": "ok"
+  }
+ },
+ "examples/effects/two_counters.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 625,
+   "kind": "ok"
   }
  },
  "exprs.spock": {
@@ -167,6 +206,7 @@
    "kind": "error",
    "message": "evaluating the constant B: integer overflow"
   },
+  "exit": 150,
   "false_and_fault": {
    "distinct": 1,
    "kind": "ok"
@@ -194,6 +234,7 @@
    "kind": "deadlock",
    "trace": 2
   },
+  "exit": 150,
   "fault_after": {
    "kind": "deadlock",
    "trace": 1
@@ -222,6 +263,7 @@
   }
  },
  "init.spock": {
+  "exit": 150,
   "init_empty": {
    "kind": "error",
    "message": "no initial state was generated"
@@ -236,6 +278,7 @@
   }
  },
  "joint.spock": {
+  "exit": 150,
   "joint": {
    "kind": "error",
    "message": "evaluating State::inverse: division by zero",
@@ -251,6 +294,7 @@
    "kind": "error",
    "message": "evaluating the constant B: division by zero"
   },
+  "exit": 150,
   "false_first": {
    "kind": "assumption",
    "name": "no"
@@ -273,6 +317,7 @@
   }
  },
  "lost_update_guard.spock": {
+  "exit": 0,
   "one_proc": {
    "distinct": 3,
    "kind": "ok"
@@ -292,6 +337,7 @@
    "name": "State::collide",
    "trace": 1
   },
+  "exit": 150,
   "faulting": {
    "kind": "error",
    "message": "computing the initial states: evaluating State::faulting: division by zero",
@@ -303,9 +349,11 @@
    "kind": "error",
    "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
    "trace": 2
-  }
+  },
+  "exit": 150
  },
  "natif.spock": {
+  "exit": 150,
   "int_first": {
    "distinct": 2,
    "kind": "ok"
@@ -322,6 +370,7 @@
   }
  },
  "natmap.spock": {
+  "exit": 150,
   "helper_minus": {
    "kind": "error",
    "message": "computing the successors of a state: -1 is not a Nat: a Nat is never negative",
@@ -343,6 +392,7 @@
   }
  },
  "negbound.spock": {
+  "exit": 150,
   "negated": {
    "kind": "error",
    "message": "evaluating the constant --9223372036854775808 - 1: integer overflow"
@@ -363,6 +413,7 @@
    "kind": "deadlock",
    "trace": 4
   },
+  "exit": 150,
   "false_then_fault": {
    "kind": "invariant",
    "name": "State::small",
@@ -405,6 +456,7 @@
   }
  },
  "orders_range.spock": {
+  "exit": 1,
   "range_and_fault": {
    "kind": "invariant",
    "name": "State.x: 0..=3",
@@ -412,6 +464,7 @@
   }
  },
  "plan.spock": {
+  "exit": 150,
   "field": {
    "kind": "error",
    "message": "the constant F is outside its type State"
@@ -446,19 +499,71 @@
   }
  },
  "predbound.spock": {
+  "exit": 150,
   "predecessor": {
    "kind": "error",
    "message": "evaluating the constant -9223372036854775808 - 1: integer overflow"
   }
  },
  "preds.spock": {
+  "exit": 1,
   "slots": {
    "kind": "invariant",
    "name": "State::small",
    "trace": 2
   }
  },
+ "probe_action_dup.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "right must get the Counter the last operation on it returned"
+  }
+ },
+ "probe_fn_op.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "probe_fresh_drop.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "only the model's `init` makes a Counter"
+  }
+ },
+ "probe_key_rebind.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this key is not the one the instance was taken at: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "probe_selfalias_dup.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "right must get the Counter the last operation on it returned"
+  }
+ },
+ "probe_selfalias_twice.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a state whose handler moved to s: read only its other fields"
+  }
+ },
+ "probe_shadow.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "the Counter in l is dropped: put it back with `left: l`"
+  }
+ },
  "range_trace.spock": {
+  "exit": 1,
   "past_bound": {
    "kind": "invariant",
    "name": "State.x: 0..=3",
@@ -466,42 +571,49 @@
   }
  },
  "rec_missing.spock": {
+  "exit": 150,
   "m": {
    "kind": "error",
    "message": "State needs field y, or `..base` for the rest: `State { ..base, f: e }`"
   }
  },
  "rec_other.spock": {
+  "exit": 0,
   "m": {
    "distinct": 1,
    "kind": "ok"
   }
  },
  "rec_spread.spock": {
+  "exit": 0,
   "m": {
    "distinct": 2,
    "kind": "ok"
   }
  },
  "rec_twice.spock": {
+  "exit": 150,
   "m": {
    "kind": "error",
    "message": "field x is given twice"
   }
  },
  "rec_unknown.spock": {
+  "exit": 150,
   "m": {
    "kind": "error",
    "message": "State has no field z"
   }
  },
  "rec_unreached.spock": {
+  "exit": 150,
   "m": {
    "kind": "error",
    "message": "field x is given twice"
   }
  },
  "variant.spock": {
+  "exit": 1,
   "payload": {
    "kind": "invariant",
    "name": "State.m: Mode",
@@ -524,6 +636,7 @@
    "name": "State.x: 1..=2",
    "trace": 2
   },
+  "exit": 150,
   "intersect": {
    "kind": "invariant",
    "name": "State.x: 1..=2",
@@ -531,6 +644,7 @@
   }
  },
  "write_read.spock": {
+  "exit": 1,
   "mem": {
    "distinct": 15,
    "kind": "ok"
