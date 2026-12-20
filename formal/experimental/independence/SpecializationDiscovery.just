@@ -17,6 +17,7 @@ modules out:
     import re
     import sys
     from plan import DELIVERY, HERE, LEAN, emit
+    from sealed import LEAF
 
     lib = Path(sys.argv[1]) / "lib"
     seen: set[str] = set()
@@ -37,9 +38,51 @@ modules out:
     emit("python3", "-B", DELIVERY / "lane_lean.py", "--lean-path", lib,
          LEAN, "-j1", "-M16384", "-R", frame, "-o", lib / "Frame.olean", frame / "Frame.lean")
     build("SpecializationDiscoveryRun")
-    missing = {p.stem for p in HERE.glob("SpecializationDiscovery*.lean")} - seen
+    # The sealed-plan leaf imports this gate and is evaluated in each version's directory.
+    missing = {p.stem for p in HERE.glob("SpecializationDiscovery*.lean")} - seen - {LEAF}
     if missing:
         raise SystemExit(f"missing gate imports: {sorted(missing)}")
+    PY
+
+# Only emit commands here. Run the plan outside just, like the baseline.
+sealed-plan submission model out:
+    @python3 -B sealed.py plan {{quote(submission)}} {{quote(model)}} {{quote(out)}}
+
+[private]
+sealed-stage submission model out head:
+    @python3 -B sealed.py stage {{quote(submission)}} {{quote(model)}} {{quote(out)}} {{quote(head)}}
+
+[private]
+sealed-export out:
+    @python3 -B sealed.py export {{quote(out)}}
+
+[private]
+sealed-judge out:
+    @python3 -B sealed.py judge {{quote(out)}}
+
+# Rehearse with the qualified fixture from a previous baseline. No author input.
+sealed-rehearsal qualified out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(qualified)}} {{quote(out)}} <<'PY'
+    from pathlib import Path
+    import shutil
+    import sys
+    source, out = map(Path, sys.argv[1:])
+    out.mkdir()
+    text = (source / "entry.spock").read_text()
+    original = text.replace("let first =", "let tag = e::Box::<Nat>::pick_value(1, 2);\n        let first =")
+    start = original.index("fn unused()")
+    end = original.index("model m")
+    earlier = original.index("impl S")
+    reordered = original[:earlier] + original[start:end] + original[earlier:start] + original[end:]
+    nested = original.replace("pick_value(1, 8)", "pick_value(e::Box::<Int>::keep(1), 8)")
+    for label, body in [("original", original), ("reordered", reordered), ("nested", nested)]:
+        directory = out / label
+        directory.mkdir()
+        for module in ["east.spock", "west.spock"]:
+            shutil.copyfile(source / module, directory / module)
+        (directory / "entry.spock").write_text(body)
     PY
 
 inputs matrix out:
