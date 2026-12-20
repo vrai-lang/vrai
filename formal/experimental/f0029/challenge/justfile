@@ -1,0 +1,47 @@
+# #576 host gate. Use the same versioned interpreter for nested recipes.
+python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
+export PATH := python_bin + ":" + env("PATH")
+
+preflight:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$(command -v python3)" == "{{python_bin}}/python3" ]]
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  {{python_bin}}/python3" | shasum -a 256 -s -c -
+    df -k . /private/tmp | awk '
+      NR > 1 && ($4 !~ /^[0-9]+$/ || $4 < 14680064) { exit 1 }
+      END { if (NR != 3) exit 1 }
+    ' || { echo "Need 14 GiB free on both volumes" >&2; exit 1; }
+
+# Development fixtures only. The installed selector owns the blind trial.
+stage dump fixture out: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ..
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
+    case {{quote(fixture)}} in
+        publish|bounded_publish) path=fixtures/{{quote(fixture)}}.spock; model=workers; kind=Record ;;
+        tcommit) path=../../../spock/specs/tcommit.spock; model=three_rms; kind=Parametric ;;
+        *) exit 2 ;;
+    esac
+    just experimental-action-input {{quote(dump)}} "$path" "$model" "$out"
+    cp model-evidence/Family{Start,Predicate,Model}Evidence.lean "$out/"
+    cp "${kind}Base.lean" "$out/ParametricBase.lean"
+    cp "${kind}Step.lean" "$out/ParametricStep.lean"
+    cp challenge/FamilyInductionEvidence.lean "$out/"
+
+check runner modules dump fixture out: (stage dump fixture out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
+        FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence FamilyInductionEvidence; do
+        just preflight
+        (cd "$out" && "{{python_bin}}/python3" -B "$runner" --lean-path "$out:$modules" "$lean" \
+            -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean") 2>&1 | tee "$out/$leaf.log"
+    done
