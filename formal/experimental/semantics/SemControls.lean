@@ -269,6 +269,28 @@ theorem method_gap_first :
     gapRule (diagnoseAt method "faulting" (st 0)) = some "method" ∧
     gapRule (diagnoseAt method "clean" (st 0)) = some "method" := by decide +kernel
 
+/-! ## Recheck regressions -/
+
+/-- A `Map<D, Nat>` table keeps its check when bound to a typed local or returned by a
+typed helper, so the negative transient update faults on both paths. -/
+theorem nat_table_paths :
+    observe natmap "let_minus" natZero = some (.done [] true, []) ∧
+    observe natmap "helper_minus" natZero = some (.done [] true, []) := by decide +kernel
+
+theorem nat_table_paths_violation :
+    Violation natmap "let_minus" [natZero] .stepFault ∧
+    Violation natmap "helper_minus" [natZero] .stepFault :=
+  ⟨checkViolation_sound (by decide +kernel), checkViolation_sound (by decide +kernel)⟩
+
+/-- A sequence method never dispatches to a state helper of the same name. -/
+theorem method_receiver_agrees :
+    gapRule (diagnoseAt method "collide" (st 0)) = some "method" := by decide +kernel
+
+/-- Conditional set operands of `-` are a gap even when the selected branch faults. -/
+theorem conditional_difference_gap :
+    gapRule (diagnoseAt widen "cond_difference" (st 1)) = some "set difference" := by
+  decide +kernel
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -326,5 +348,10 @@ theorem method_gap_first :
 #print axioms payload_slot
 #print axioms payload_violation
 #print axioms method_gap_first
+#print axioms nat_table_paths
+#print axioms nat_table_paths_violation
+#print axioms method_receiver_agrees
+#print axioms conditional_difference_gap
+#print axioms support_first
 
 end SourceSem.Controls

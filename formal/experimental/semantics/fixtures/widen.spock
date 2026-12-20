@@ -34,6 +34,10 @@ impl State {
     fn difference(self) -> Bool {
         ({0, 1} - {1}).len() == 1
     }
+
+    fn cond_difference(self) -> Bool {
+        ((if self.x == 1 { {1 / (self.x - 1)} } else { {1} }) - (if self.x == 1 { {2} } else { {3} })).len() == 1
+    }
 }
 
 model aliases {
@@ -54,5 +58,12 @@ model difference {
     init = State::init;
     next = State::next;
     invariants = [State::difference];
+    deadlock = false;
+}
+
+model cond_difference {
+    init = State::init;
+    next = State::next;
+    invariants = [State::cond_difference];
     deadlock = false;
 }

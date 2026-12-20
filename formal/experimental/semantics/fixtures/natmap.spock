@@ -1,9 +1,14 @@
-// A transient update of a Map<D, Nat> table checks the stored value.
+// A transient update of a Map<D, Nat> table checks the stored value, also when the
+// table was bound to a typed local or returned by a typed helper.
 
 type D;
 
 struct State {
     a: Map<D, Nat>,
+}
+
+fn fresh() -> Map<D, Nat> {
+    { q -> 0 for q: D }
 }
 
 impl State {
@@ -14,6 +19,21 @@ impl State {
     action minus(self) -> State {
         any p: D {
             require self.a.update(p, self.a[p] - 1).len() == 2;
+            self
+        }
+    }
+
+    action let_minus(self) -> State {
+        any p: D {
+            let t: Map<D, Nat> = { q -> 0 for q: D };
+            require t.update(p, t[p] - 1).len() == 2;
+            self
+        }
+    }
+
+    action helper_minus(self) -> State {
+        any p: D {
+            require fresh().update(p, fresh()[p] - 1).len() == 2;
             self
         }
     }
@@ -30,6 +50,18 @@ model minus {
     type D = {a, b};
     init = State::init;
     next = State::minus;
+}
+
+model let_minus {
+    type D = {a, b};
+    init = State::init;
+    next = State::let_minus;
+}
+
+model helper_minus {
+    type D = {a, b};
+    init = State::init;
+    next = State::helper_minus;
 }
 
 model plus {
