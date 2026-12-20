@@ -51,6 +51,12 @@ theorem evidenceInitial (n : Nat) (pos : 0 < n) :
   rw [← same]
   exact ⟨c.typed.init,c.initial⟩
 
+-- Development and holdout measurements use observable data from the
+-- original anchor. No expected state is supplied to the proof.
+#eval show Nat × Nat × Bool from
+  let r := startOutcomes (emittedInit header.labels.length)
+  (r.1.length,r.1.eraseDups.length,r.2)
+
 #print axioms evidenceInitial
 #print axioms InitialAgreement.occurrence
 #print axioms InitialAgreement.fault

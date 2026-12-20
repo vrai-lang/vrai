@@ -1,0 +1,30 @@
+// Three ordered choices, two identical results and a generated range check.
+type Worker;
+
+struct State {
+    seen: Map<Worker, Bool>,
+    stamp: 0..=1,
+}
+
+impl State {
+    action init() -> State {
+        any {
+            State { seen: { w -> false for w: Worker }, stamp: 0 },
+            State { seen: { w -> true for w: Worker }, stamp: 1 },
+            State { seen: { w -> true for w: Worker }, stamp: 1 },
+        }
+    }
+
+    action stay(self) -> State { self }
+    action next(self) -> State { self.stay() }
+    fn low(self) -> Bool { self.stamp == 0 }
+    fn high(self) -> Bool { self.stamp == 1 }
+}
+
+model choices {
+    type Worker = {w1, w2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::low, State::high, State::low];
+    deadlock = false;
+}
