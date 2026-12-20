@@ -166,8 +166,62 @@ identifies the declaration, assembled source, graph, selection and three
 Lean inputs. The harness checks a second export byte for byte. These
 checks are operational evidence outside the Lean theorem.
 
-Seal the digest before checkpoint 17 and freeze the implementation,
-lemmas and invocation template before reveal. Preserve the first result.
-A repair after reveal counts as a miss and requires a new holdout.
+## Blind trial freeze, checkpoints 13–16
+
+The implementation, supporting lemmas, dependencies, harness and recipes
+are frozen at `1099415a402b0795e197e8ce3ad57ac574c1e674`, Git tree
+`ecfa230408a7329b76bda7720fee1edad59a2b3f`. The author receives only the
+[revision 1 sheet](f0029-action-grammar.md) from `6c9357d0e` and the
+expression budget of 256. The sheet is unchanged at the freeze. Before
+disclosure the coordinator records the SHA-256 of the original declaration
+bytes on #579. No newline conversion or reformatting is allowed.
+
+### Dependency record
+
+The local source inventory follows project imports from
+`FamilyActionEvidence`, resolving `InductionSelect` to `DriverSelect.lean`.
+It includes 103 modules, three trial inputs and 100 cached dependencies.
+The only project module in this set whose name starts with `Family` is
+`FamilyActionEvidence`. The seven explicit toolchain imports are
+`Lean.Data.Json`, `Lean.Elab.Command`, `Lean.Elab.Deriving.ToExpr`,
+`Lean.Elab.Tactic`, `Lean.Util.CollectAxioms`, `Std.Data.String.ToNat`
+and `Std.Data.TreeSet`. The static inventory complements the environment
+guard and the axiom checks. It does not attest how cached objects were built.
+
+Local SHA-256 fingerprints before disclosure follow. For each module set,
+sort by dotted module name and hash the concatenated UTF-8 lines, each
+containing the lowercase file SHA-256, two spaces, module name and LF.
+The toolchain is Lean 4.37.0 with Python 3.14.7 and just 1.50.0.
+
+| Input | SHA-256 |
+|---|---|
+| Grammar | `4fb71c88373294238de3c4e65ae286a257fb5edc6b6e7c5347bc82f1c982e40e` |
+| Project sources, including the three trial inputs | `269684959317dacdabd476a69361dd9403e1e41f899131028d9d8141da27ab6a` |
+| Cached project dependencies, 100 oleans | `252b770ee7e68fdc0970a1b7979e57419cfd1cc131410ab22dc41cdf7da7e7b0` |
+| Surface exporter | `6e66828b4194e594a87790b4a4dd31b22ffbe6fbeb2d25e1c34b998d529fac34` |
+| Lean executable | `c7da4c1b7adf0834e19aff92bf06da80172405a93f54964b4abbe820366a96de` |
+| Lane runner | `349e290f28b86d391af5597898e33c20ed9a2e366aa563d34e527ab9fa0e8dc3` |
+| Lean guard | `237a7199ad051b73d93cb6789884708390d42f640e1a23941f4be64de9ab97cb` |
+| Trial justfile | `ea3822b08b1d64a925969885277e42c2de89093b189f6872736deba0c1255abf` |
+
+### Invocation and first result
+
+Use the frozen `experimental-action-trial` sequence once. The only
+action-dependent arguments are the declaration path and sealed digest.
+Use a fresh private directory. Run `experimental-action-trial-input`
+once, then the three `_compile-action` leaves in order from the proof
+directory. The local lane calls the guarded wrapper directly for each
+leaf because the sandbox blocks nested lock acquisition. Keep the
+recipe's argument vector, proof-first module path, single thread,
+16,384 MiB limit and warnings as errors. Recheck the 14 GiB free-space
+floor before each build. No other input-specific checks or builds
+precede the trial.
+
+Keep the first log, exit status, inputs and all available artifacts even
+on refusal or failure. Stop at the first failed stage. Never overwrite or
+repeat the trial. Report infrastructure failures separately. A repair
+after reveal counts as a blind miss and requires a new holdout. Run
+corruption controls separately. The existing publish comparison tests
+semantic agreement where available. No syntax equality is required.
 Independent full-family certification through the installed driver (#576),
 the Rust evidence bridge and signed claims remain separate.
