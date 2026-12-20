@@ -1625,8 +1625,9 @@ experimental-record-check delivery out:
     just experimental-record-test "$out/driver"
 
 # Experimental positive family request. Emit only the installed CLI's JSON on stdout.
+# Check the original path first. On macOS canonicalize alone accepts file/..
 certify installation source="fixtures/publish.spock" model="workers" carrier="Worker":
-    {{quote(installation)}}/spock check {{quote(absolute_path(source))}} --model {{quote(model)}} --experimental-certify --family {{quote(carrier)}}
+    {{quote(installation)}}/spock check {{quote(if path_exists(source) == "true" { canonicalize(source) } else { error("invalid source path: " + source) })}} --model {{quote(model)}} --experimental-certify --family {{quote(carrier)}}
 
 # Re-export a reviewed family and verify a saved CLI result without a new proposal.
 experimental-production-recheck installation report out source="":

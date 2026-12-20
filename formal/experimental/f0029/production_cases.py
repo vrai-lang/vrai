@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -302,6 +303,28 @@ def manifest_controls(installation: Path, other: Path) -> None:
     print("rejected imports-only endpoints with matching manifest")
 
 
+def source_paths(installation: Path, root: Path) -> None:
+    """Check the command handed to the host before any proof process runs."""
+    render = ["just", "--dry-run", "--color", "never", "certify", installation]
+    invalid = subprocess.run([*render, "fixtures/bounded_publish.spock/../publish.spock"],
+                             capture_output=True, text=True)
+    require(invalid.returncode != 0 and "invalid source path" in invalid.stderr,
+            f"expected refusal to traverse a regular file, got {invalid.stderr}")
+    print("rejected file-then-parent")
+
+    child = root / "physical" / "child"
+    child.mkdir(parents=True)
+    link = root / "link"
+    link.symlink_to(child, target_is_directory=True)
+    actual = child.parent / PUBLISH.name
+    shutil.copy(PUBLISH, actual)
+    shutil.copy(BOUNDED, root / PUBLISH.name)
+    selected = subprocess.run([*render, link / ".." / PUBLISH.name], check=True,
+                              capture_output=True, text=True)
+    expect(shlex.split(selected.stderr)[:3], [str(installation / "spock"), "check", str(actual)])
+    print("resolved symlink-then-parent to the physical source")
+
+
 def ordinary(installation: Path, root: Path) -> None:
     """Compare the same Rust executable with and without the installed supervisor."""
     plain = root / "spock"
@@ -328,6 +351,7 @@ def cases(installation: Path, out: Path) -> None:
     packets = {}
     with TemporaryDirectory(dir="/private/tmp") as folder:
         root = Path(folder)
+        source_paths(installation, root / "paths")
         ordinary(installation, root)
         for entry, case in CASES.items():
             target = out if case.path == PUBLISH else out / case.path.stem
