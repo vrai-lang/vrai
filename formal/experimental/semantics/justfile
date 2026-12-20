@@ -45,7 +45,8 @@ experimental-semantics runner out:
     done
     (cd ../../Surface && check_module Surface/Json)
     (cd ../scope && for m in ScopeSyntax ScopeInventory; do check_module "$m" -DwarningAsError=true; done)
-    for module in SemQuote SemAdmissionFixtures3 SemAdmissionFixtures2 SemAdmissionFixtures SemFixtures SemControls SemVerdictControls SemJoint; do
+    for module in SemQuote SemAdmissionFixtures4 SemAdmissionFixtures3 SemAdmissionFixtures2 \
+        SemAdmissionFixtures SemFixtures SemControls SemVerdictControls SemJoint; do
         check_module "$module" -DwarningAsError=true
     done
 
@@ -83,7 +84,8 @@ experimental-semantics-domain runner out:
     check_module() {
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" -DwarningAsError=true "$1.lean"
     }
-    for m in SemCheck SemVerdict SemAdmissionFixtures3 SemAdmissionFixtures2 SemAdmissionFixtures SemFixtures SemVerdictControls; do
+    for m in SemCheck SemVerdict SemAdmissionFixtures4 SemAdmissionFixtures3 SemAdmissionFixtures2 \
+        SemAdmissionFixtures SemFixtures SemVerdictControls; do
         check_module "$m" > /dev/null
     done
     : > "$out/domain.txt"
@@ -111,6 +113,7 @@ experimental-semantics-domain runner out:
         builtin_owner_admission \
         action_arguments action_results admitted_actions action_type_admission \
         value_call_is_function pair_shadows_left call_position_admission \
+        choice_binds_name require_in_step quantifier_not_step guard_position_admission \
         admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"

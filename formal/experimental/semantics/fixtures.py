@@ -1,4 +1,4 @@
-"""Regenerate SemFixtures.lean and SemAdmissionFixtures{,2,3}.lean from the fixture sources with
+"""Regenerate SemFixtures.lean and SemAdmissionFixtures{,2,3,4}.lean from the fixture sources with
 a surface_ast_dump binary.
 
 Usage: python3 -B fixtures.py DUMP
@@ -207,9 +207,11 @@ def module(name: str, imports: str, dump: str, sources: list[tuple[str, Path, st
 
 
 def part(ident: str) -> int:
-    """Which module holds a fixture: 0 for `SemFixtures`, and 1 to 3 for the handle-discipline
+    """Which module holds a fixture: 0 for `SemFixtures`, and 1 to 4 for the handle-discipline
     probes and variants, which only the admission controls read. They are modules of their own,
     imported in a chain, to keep each module's output under the build's size limit."""
+    if ident.startswith("var7Guardpos"):
+        return 4
     if ident.startswith(("var7Calls", "var7TypesA", "var7TypesB", "var7TypesC",
                          "var7TypesKeyedLocal")):
         return 1
@@ -230,7 +232,9 @@ def part(ident: str) -> int:
 
 def main() -> None:
     dump = sys.argv[1]
-    module("SemAdmissionFixtures3", "import SemQuote", dump, [s for s in SOURCES if part(s[0]) == 3])
+    module("SemAdmissionFixtures4", "import SemQuote", dump, [s for s in SOURCES if part(s[0]) == 4])
+    module("SemAdmissionFixtures3", "import SemAdmissionFixtures4", dump,
+           [s for s in SOURCES if part(s[0]) == 3])
     module("SemAdmissionFixtures2", "import SemAdmissionFixtures3", dump,
            [s for s in SOURCES if part(s[0]) == 2])
     module("SemAdmissionFixtures", "import SemAdmissionFixtures2", dump,

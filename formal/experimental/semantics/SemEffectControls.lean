@@ -990,6 +990,56 @@ theorem call_position_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- A successful choice initializer requires a single name in an action block. -/
+theorem choice_binds_name {c : ActionTypes.Context} {pos : ActionTypes.Position}
+    {env : ActionTypes.Env} {p : Surface.Pattern} {xs : Surface.Expr} {n : Nat}
+    {t : ActionTypes.Ty} {s i j k : Surface.Span}
+    (ok : ActionTypes.infer c n (ActionTypes.initializerPosition pos p) env
+      (.mk (.call (.mk (.path ⟨[⟨"one_of", i⟩], j⟩) k) [.mk none xs]) s) = some t) :
+    pos = .step ∧ ∃ x a b, p = .mk (.path ⟨[x], a⟩) b := by
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    unfold ActionTypes.initializerPosition at ok
+    split at ok
+    · exact ⟨rfl, _, _, _, rfl⟩
+    · contradiction
+    · contradiction
+
+theorem require_in_step {c : ActionTypes.Context} {pos : ActionTypes.Position}
+    {go : ActionTypes.Position → ActionTypes.Infer} {env result : ActionTypes.Env}
+    {e : Surface.Expr} {s : Surface.Span}
+    (ok : ActionTypes.statement c pos go env (.require e s) = some result) :
+    pos = .step := by
+  cases pos <;> first | rfl | contradiction
+
+theorem quantifier_not_step (c : ActionTypes.Context) (env : ActionTypes.Env)
+    (n : Nat) (q : Surface.Quant) (bs : List Surface.Binder) (b : Surface.Block)
+    (s : Surface.Span) :
+    ActionTypes.infer c n .step env (.mk (.quant q bs b) s) = none := by
+  cases n <;> rfl
+
+/-- Check both directions of the boundary, including expression blocks
+inside an action and actual steps inside a branch or an `any` arm. -/
+theorem guard_position_admission :
+    ([
+      ([var7GuardposWild, var7GuardposWildTyped, var7GuardposTuple,
+        var7GuardposGuardBinding, var7GuardposGuardIf, var7GuardposGuardValue], "tick"),
+      ([var7GuardposFnRequire, var7GuardposQuantGuard, var7GuardposAllArm,
+        var7GuardposAllBranch, var7GuardposAllStep, var7GuardposExistsArm,
+        var7GuardposExistsBranch, var7GuardposExistsStep], "helper")
+    ] : List (List Surface.Graph × String)).all (fun (gs, name) =>
+      gs.all fun g => frameGap (load g "m") =
+        some ("handle discipline: unsupported action types in H::" ++ name)) = true ∧
+    [var7GuardposName, var7GuardposTupleNamed, var7GuardposTuplePlain,
+     var7GuardposWildAction, var7GuardposWildPlain, var7GuardposActionRequire,
+     var7GuardposFnOk, var7GuardposGuardBody, var7GuardposGuardStep,
+     var7GuardposQuantGuardStep, var7GuardposAllFn, var7GuardposAllLet,
+     var7GuardposAllValue, var7GuardposExistsFn, var7GuardposExistsLet,
+     var7GuardposExistsValue].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -1047,6 +1097,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.value_call_is_function
 #print axioms SourceSem.EffectControls.pair_shadows_left
 #print axioms SourceSem.EffectControls.call_position_admission
+#print axioms SourceSem.EffectControls.choice_binds_name
+#print axioms SourceSem.EffectControls.require_in_step
+#print axioms SourceSem.EffectControls.quantifier_not_step
+#print axioms SourceSem.EffectControls.guard_position_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

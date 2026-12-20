@@ -78,15 +78,21 @@ def lookup (c : Context) (env : Env) (x : String) : Option Ty :=
 abbrev Infer := Env → Expr → Option Ty
 
 /-- Rust lowers a step and a direct action binding separately from a value.
-Only a step can pass step position down to branches and block tails. -/
+Only a step can pass step position down to branches and block tails.
+`one_of` additionally requires a single name for its result. -/
 inductive Position where
   | value
   | step
-  | binding
+  | binding (named : Bool)
   deriving BEq
 
 def bodyPosition (f : FnItem) : Position :=
   if f.kind == .action then .step else .value
+
+def initializerPosition : Position → Pattern → Position
+  | .step, .mk (.path ⟨[_], _⟩) _ => .binding true
+  | .step, _ => .binding false
+  | _, _ => .value
 
 /-- Empty collection literals take their element type from the destination. -/
 def fits (infer : Expr → Option Ty) (ty : Ty) (e : Expr) : Bool :=
@@ -103,17 +109,19 @@ def bind (env : Env) (p : Pattern) (t : Ty) : Option Env :=
     some ((y.text, b) :: (x.text, a) :: env)
   | _, _ => none
 
-def statement (c : Context) (init value : Infer) (env : Env) : Stmt → Option Env
+def statement (c : Context) (pos : Position) (go : Position → Infer) (env : Env) : Stmt → Option Env
   | .let_ p annotation e _ => do
+    let init := go (initializerPosition pos p) env
     let t ← match annotation with
-      | none => init env e
+      | none => init e
       | some a => do
         let expected ← c.ty a
-        guard (fits (init env) expected e)
+        guard (fits init expected e)
         pure expected
     bind env p t
   | .require e _ => do
-    guard (value env e == some .boolean)
+    guard (pos == .step)
+    guard (go .value env e == some .boolean)
     return env
   | .requireLet .. => none
 
@@ -231,8 +239,7 @@ def infer (c : Context) : Nat → Position → Infer
       return t
     | .binary op a b => binary op (← ev a) (← ev b)
     | .block (.mk ss tail _) =>
-      let init := infer c n (if pos == .step then .binding else .value)
-      let scope ← ss.foldlM (statement c init go) env
+      let scope ← ss.foldlM (statement c pos (infer c n)) env
       branch scope tail
     | .if_ cond yes (some no) =>
       guard (fits ev .boolean cond)
@@ -246,6 +253,7 @@ def infer (c : Context) : Nat → Position → Infer
       | .arms es => same (branch scope) es
       | .block b => block scope b
     | .quant q bs b =>
+      guard (pos != .step)
       guard (q == .all || q == .exists_)
       guard ((← go (← extend bs) (.mk (.block b) span)) == .boolean)
       return .boolean
@@ -254,9 +262,10 @@ def infer (c : Context) : Nat → Position → Infer
     | .call (.mk (.path ⟨[name], _⟩) _) args =>
       match name.text, args with
       | "one_of", [.mk none xs] =>
-        guard (pos == .binding)
+        guard (pos == .binding true)
         let .set t ← ev xs | none
         return t
+      | "one_of", _ => none
       | _, _ =>
         let f ← c.functions.find? (·.name.text == name.text)
         call c ev pos f.kind c.selfTy f.params f.ret args

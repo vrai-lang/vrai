@@ -521,7 +521,36 @@ unsupported forms.
 At `f3cad2f70`, Lean loaded all 12 new Rust rejections and refused the
 valid integer-second tuple. All 18 new selections now agree with Rust.
 The 673 existing selections and the original 466-run comparison are unchanged.
-The gate covers 691 selections in 611 files, including 495 effect selections.
+At `b546fd832` the gate covered 691 selections in 611 files, including 495 effect selections.
+
+### Choice bindings, guards and Boolean quantifiers (rows 143 and 144)
+
+The checker retains the pattern when entering a direct action binding.
+[`one_of` needs a name](../../../spock/crates/spock_types/src/lower.rs#L6706-L6729)
+even when the result could be destructured or ignored. A pair can be bound
+to a name and destructured in the next statement. `choice_binds_name`
+proves that a successful choice initializer in this fragment has that shape.
+
+[`require` belongs to an action block](../../../spock/crates/spock_types/src/lower.rs#L5806-L5810).
+`require_in_step` rules it out in value blocks even when the enclosing method
+is an action. [Boolean quantifiers](../../../spock/crates/spock_types/src/lower.rs#L6856-L6863)
+produce values. `quantifier_not_step` rules them out as direct steps,
+including the tail of an action branch or an `any` arm. An action may use
+the quantified value in a guard or local binding.
+
+| Case | Controls for `guard_position_admission` |
+|---|---|
+| Choice requires one name | [wild](../../../formal/experimental/semantics/fixtures/var7_guardpos_wild.spock), [wild typed](../../../formal/experimental/semantics/fixtures/var7_guardpos_wild_typed.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_guardpos_tuple.spock), [name](../../../formal/experimental/semantics/fixtures/var7_guardpos_name.spock), [tuple named](../../../formal/experimental/semantics/fixtures/var7_guardpos_tuple_named.spock) |
+| Other bindings keep their patterns | [wild plain](../../../formal/experimental/semantics/fixtures/var7_guardpos_wild_plain.spock), [wild action](../../../formal/experimental/semantics/fixtures/var7_guardpos_wild_action.spock), [tuple plain](../../../formal/experimental/semantics/fixtures/var7_guardpos_tuple_plain.spock) |
+| Function and action guards | [fn require](../../../formal/experimental/semantics/fixtures/var7_guardpos_fn_require.spock), [fn ok](../../../formal/experimental/semantics/fixtures/var7_guardpos_fn_ok.spock), [action require](../../../formal/experimental/semantics/fixtures/var7_guardpos_action_require.spock), [guard body](../../../formal/experimental/semantics/fixtures/var7_guardpos_guard_body.spock), [guard step](../../../formal/experimental/semantics/fixtures/var7_guardpos_guard_step.spock) |
+| Nested guard positions | [guard binding](../../../formal/experimental/semantics/fixtures/var7_guardpos_guard_binding.spock), [guard if](../../../formal/experimental/semantics/fixtures/var7_guardpos_guard_if.spock), [guard value](../../../formal/experimental/semantics/fixtures/var7_guardpos_guard_value.spock), [quant guard](../../../formal/experimental/semantics/fixtures/var7_guardpos_quant_guard.spock), [quant guard step](../../../formal/experimental/semantics/fixtures/var7_guardpos_quant_guard_step.spock) |
+| Universal quantifier | [all step](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_step.spock), [all fn](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_fn.spock), [all let](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_let.spock), [all arm](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_arm.spock), [all branch](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_branch.spock), [all value](../../../formal/experimental/semantics/fixtures/var7_guardpos_all_value.spock) |
+| Existential quantifier | [exists step](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_step.spock), [exists fn](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_fn.spock), [exists let](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_let.spock), [exists arm](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_arm.spock), [exists branch](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_branch.spock), [exists value](../../../formal/experimental/semantics/fixtures/var7_guardpos_exists_value.spock) |
+
+At `b546fd832` all 14 new Rust rejections loaded in Lean. They now refuse,
+and all 16 positive controls still load. The original 466 comparisons and
+all 691 earlier admission decisions are unchanged. The gate now covers
+**721 selections in 641 files**, including 525 effect selections.
 
 ### Exposure of the four pilot selections
 

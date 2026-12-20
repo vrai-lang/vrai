@@ -1596,6 +1596,216 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_guardpos_action_require.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_all_arm.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_all_branch.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_all_fn.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_all_let.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_all_step.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_all_value.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_exists_arm.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`exists` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_exists_branch.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`exists` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_exists_fn.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_exists_let.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_exists_step.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`exists` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_guardpos_exists_value.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_fn_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_fn_require.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_guardpos_guard_binding.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_guardpos_guard_body.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_guard_if.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_guardpos_guard_step.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_guard_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_guardpos_name.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 3,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_quant_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_guardpos_quant_guard_step.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_tuple.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_guardpos_tuple_named.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 3,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_tuple_plain.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 2,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_guardpos_wild_action.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_wild_plain.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_guardpos_wild_typed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
  "var7_handler_action_path.spock": {
   "exit": 150,
   "m": {
