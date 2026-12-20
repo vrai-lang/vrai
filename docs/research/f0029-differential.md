@@ -135,10 +135,14 @@ only in refused corpus cases there).
 ### Disagreements
 
 1. **Which failure is reported** (`disagree:failure`, rust~f0029; seeds 122, 297, 312).
-   When a program both violates an invariant and faults on a step, Rust reports the failure
-   it meets first in expansion order (it checks invariants as states are discovered), and
-   F0029 reports the step fault, which has the shorter trace. Verdicts agree, and both
-   answers are real failures of the program. Swapping choice arms makes the two agree.
+   When a program both violates an invariant and faults on a step, the two report different
+   failures. Observed: at a state that both violates and faults, Rust reports the violation
+   and F0029 the fault (equal one-state traces, seeds 122 and 297); across states, Rust
+   reports the failure it meets first in expansion order, and F0029 reported the fault, whose
+   trace was never longer than Rust's (in `layer-order`, a two-state fault against Rust's
+   three-state violation). The F0029 ordering is inferred from these probes, not from its
+   source. Verdicts agree, both answers are real failures of the program, and swapping
+   choice arms makes the two agree.
    Regressions: `fault-before-invariant`, `first-failure-order` (and `-swapped`),
    `layer-order` (and `-swapped`).
 2. **Explicit `inductive` strengthening** (`out_of_scope`, rust~production; seeds 97, 120,
@@ -146,6 +150,10 @@ only in refused corpus cases there).
    verdict lists `inductive` under `ignored` and reports safe. F0029 tries the strengthening
    and stops inconclusive with a counterexample to induction marked "reachability unknown"
    that is reachable. Regression: `inductive-scope`.
+
+When Rust stops at the `inductive` violation, that case's `invariants` are not compared with
+production. `known.txt` lists disagreements per seed, so a new seed in a known class still
+fails a run; a class-level entry would fit this difference better.
 
 No verdict disagreement between Rust and F0029, and no Rust and production verdict
 disagreement inside production's scope, has been found.
