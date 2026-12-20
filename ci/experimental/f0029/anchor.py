@@ -17,7 +17,7 @@ ALIASES = {
     "FamilyTail": "FamilyCommitStep", "FamilyInstance": "FamilyCommitGoal",
     "FamilyChecks": "FamilyAbsent", "FamilyGoals": "FamilyOneGoal",
 }
-ROOTS = {"RustSearchFront", "RustFamilyPacket"}
+ROOTS = {"RustSearchFront", "RustFamilyInventory"}
 PACKET = {"RustSearchKernel", "RustSearchFront", "RustSearchInventory"}
 
 
