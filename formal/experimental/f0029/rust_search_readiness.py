@@ -13,7 +13,8 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
+HERE = Path(__file__).resolve().parent
+CASES = runpy.run_path(str(HERE / "rust_capture_cases.py"))
 SOURCE = CASES["SOURCE"]
 require = CASES["require"]
 HEADER = "front/family/ParametricInput.lean"
