@@ -66,6 +66,18 @@
    "kind": "ok"
   }
  },
+ "bounded_handler.spock": {
+  "exit": 1,
+  "handler_key": {
+   "kind": "invariant",
+   "name": "State.t: Marks",
+   "trace": 2
+  },
+  "within": {
+   "distinct": 3,
+   "kind": "ok"
+  }
+ },
  "bounded_keys.spock": {
   "at_init": {
    "kind": "invariant",
@@ -95,6 +107,18 @@
   },
   "within": {
    "distinct": 6,
+   "kind": "ok"
+  }
+ },
+ "bounded_nested.spock": {
+  "exit": 1,
+  "seq_key": {
+   "kind": "invariant",
+   "name": "State.s: Seq<Map<0..=1, Int>>",
+   "trace": 2
+  },
+  "within": {
+   "distinct": 3,
    "kind": "ok"
   }
  },

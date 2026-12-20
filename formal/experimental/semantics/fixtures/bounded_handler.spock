@@ -1,0 +1,54 @@
+// A bounded table key inside a handler instance: `Marks` holds `m: Map<Node, Int>`, and
+// `mark(2)` gives it key 2. Rust checks the instance's fields as the state's and reports the
+// field that holds the instance.
+
+type Node = 0..2;
+type Wide = 0..=2;
+
+effect Tally {
+    action new() -> Self;
+    action mark(self, k: Wide) -> Self;
+}
+
+struct Marks { m: Map<Node, Int> }
+impl Tally for Marks {
+    action new() -> Marks { Marks { m: { k -> 0 for k: Node } } }
+    action mark(self, k: Wide) -> Marks {
+        if k == 2 { Marks { m: { j -> 0 for j: Wide } } } else { Marks { m: self.m } }
+    }
+}
+
+struct State { round: Int, t: any Tally }
+
+impl State {
+    action init() -> State {
+        let t = Tally::new();
+        State { round: 0, t }
+    }
+
+    action mark(self, k: Wide) -> State {
+        require self.round < 2;
+        let t = self.t.mark(k);
+        Self { ..self, round: self.round + 1, t }
+    }
+
+    action mark_low(self, k: Node) -> State {
+        require self.round < 2;
+        let t = self.t.mark(k);
+        Self { ..self, round: self.round + 1, t }
+    }
+
+    action next(self) -> State {
+        any k: Wide { self.mark(k) }
+    }
+
+    action next_low(self) -> State {
+        any k: Node { self.mark_low(k) }
+    }
+}
+
+// Marks at keys 0 and 1 only: ok.
+model within { type Tally = Marks; init = State::init; next = State::next_low; deadlock = false; }
+
+// A mark at 2 gives the instance key 2.
+model handler_key { type Tally = Marks; init = State::init; next = State::next; deadlock = false; }

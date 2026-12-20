@@ -45,6 +45,8 @@ SOURCES = [
     ("dupRequests", HERE / "fixtures", "dup_requests.spock"),
     ("rangeTrace", HERE / "fixtures", "range_trace.spock"),
     ("boundedKeys", HERE / "fixtures", "bounded_keys.spock"),
+    ("boundedNested", HERE / "fixtures", "bounded_nested.spock"),
+    ("boundedHandler", HERE / "fixtures", "bounded_handler.spock"),
     ("orders", HERE / "fixtures", "orders.spock"),
     ("ordersRange", HERE / "fixtures", "orders_range.spock"),
     ("bits", HERE / "fixtures", "bits.spock"),

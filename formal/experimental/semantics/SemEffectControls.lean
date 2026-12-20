@@ -282,6 +282,25 @@ theorem bounded_keys :
       (.predicateFalse 1) = false :=
   ⟨checkSafe_sound (S := closureOf boundedKeys "within" 32) (by decide +kernel), by decide +kernel⟩
 
+def bn (round : Int) (ms : List Val) : Val := .record "State" ["round", "s"] (.ofList [.int round, .seq (.ofList ms)])
+
+def bh (round : Int) (ks : List Int) : Val :=
+  .record "State" ["round", "t"] (.ofList [.int round, .record "Marks" ["m"] (.ofList [intMap ks 0])])
+
+/-- **Bounded keys inside other types.** A table in a sequence (`bounded_nested`) and a table in
+a handler instance's field (`bounded_handler`) are checked key by key, as Rust checks them:
+each `within` model is safe over the 3 states Rust reports, and key 2 fails the check on
+Rust's two-state trace, in the sequence's second table (`seq_key`) and in the instance
+(`handler_key`). -/
+theorem bounded_nested_keys :
+    Safe boundedNested "within" ∧ (closureOf boundedNested "within" 32).length = 3 ∧
+    Safe boundedHandler "within" ∧ (closureOf boundedHandler "within" 32).length = 3 ∧
+    checkReported boundedNested "seq_key" [bn 0 [intMap [0, 1] 0], bn 1 [intMap [0, 1] 0, intMap [0, 1, 2] 0]]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedHandler "handler_key" [bh 0 [0, 1], bh 1 [0, 1, 2]] (.predicateFalse 0) = true :=
+  ⟨checkSafe_sound (S := closureOf boundedNested "within" 32) (by decide +kernel), by decide +kernel,
+    checkSafe_sound (S := closureOf boundedHandler "within" 32) (by decide +kernel), by decide +kernel⟩
+
 theorem keyed_log_mem_closed : checkSafe keyedLog "mem" (closureOf keyedLog "mem" 400) = true := by
   decide +kernel
 
@@ -384,5 +403,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.EffectControls.bounded_keys
+#print axioms SourceSem.EffectControls.bounded_nested_keys
 #print axioms SourceSem.EffectControls.keyed_log_safe
 #print axioms SourceSem.EffectControls.keyed_isolation

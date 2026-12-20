@@ -1,0 +1,32 @@
+// A bounded table key inside a sequence: Rust checks the sequence's tables element by
+// element, and a key outside its type fails the field's check.
+
+type Node = 0..2;
+type Wide = 0..=2;
+
+struct State {
+    round: Int,
+    s: Seq<Map<Node, Int>>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, s: [{ k -> 0 for k: Node }] }
+    }
+
+    action grow(self) -> State {
+        require self.round < 2;
+        Self { ..self, round: self.round + 1, s: self.s ++ [{ k -> 0 for k: Node }] }
+    }
+
+    action seq_wide(self) -> State {
+        require self.round < 1;
+        Self { ..self, round: self.round + 1, s: self.s ++ [{ k -> 0 for k: Wide }] }
+    }
+}
+
+// Every key within its type: ok, 3 states.
+model within { init = State::init; next = State::grow; deadlock = false; }
+
+// Key 2 in a table inside the sequence.
+model seq_key { init = State::init; next = State::seq_wide; deadlock = false; }

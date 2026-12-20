@@ -341,6 +341,16 @@ Each failure is checked on Rust's trace with `checkReported`.
 
 With the keys read, `keyed_log_safe` replaces `keyed_log_counts`: both corpus `keyed_log` models
 are `Safe`, checked by `checkSafe` over the 103 and 83 states Rust reports (about 17 s and
-5 GB for both). The 625-state `two_counters` closure is still deferred. A tuple key type is still a
-gap, as are the other type shapes `typeBound` does not read.
+5 GB for both). The 625-state `two_counters` closure is still deferred.
+
+`bounded_nested_keys` checks bounded keys inside other types: a table in a sequence
+(`bounded_nested.spock`) and a table in a handler instance's field (`bounded_handler.spock`).
+Each `within` model is safe over the 3 states Rust reports, and key 2 fails the check on
+Rust's trace in both. Rust names the field that holds the instance (`State.t: Marks`); the
+source semantics names slot 0, the generated check, which is how it names every type check.
+
+Still a gap: a table keyed by pairs. `typeBound` does not read tuple types, and a table
+comprehension over a pair binder (`{ (a, b) -> 0 for (a, b): (Node, Node) }`) is a gap at
+evaluation, so no such model reaches a verdict. So are the other type shapes `typeBound`
+does not read.
 
