@@ -527,8 +527,78 @@ zero model-specific Lean for the positive cases.
 
 Use `experimental-instance-calls` with the same five arguments as
 `experimental-instance-fields` and a fresh output directory. The combined
-host run rebuilds the field gate first. Review passed at `b1e515ed3`
-and the isolated host gate is pending.
+host run rebuilds the field gate first. Review and the isolated host
+gate passed at `b1e515ed3` with exit 0 and only the standard axioms.
+
+## Constant schedules
+
+**11/42 selections per G2 snapshot now reach production body checking.**
+Four add nonempty schedules to the seven empty ones. The current and
+pinned exports agree byte for byte for each row below. Counts are
+writes during the value loop, including nested expressions.
+
+| Selection | Declared constants in order | Type writes | Path resolutions |
+| --- | --- | ---: | ---: |
+| 20 Missionaries | `MISSIONARIES`, `CANNIBALS` | 8 | 6 |
+| 27 Smokers | `OFFERS` (set of sets) | 10 | 6 |
+| 28 Die Harder | `CAPACITY`, `GOAL` | 6 | 2 |
+| 29 Die Hardest | `CAPACITY1`, `CAPACITY2`, `GOAL` | 13 | 5 |
+| 30 Echo | `R`, `INITIATOR` | Type loop only | Value loop open |
+
+[InstanceSweeps](../../formal/experimental/f0029/InstanceSweeps.lean)
+proves the successful case of the two production loops and their
+diagnostic collectors. The first loop checks each declared type in
+source order. It produces both the complete type table and the list
+of keys for the second loop. [The input proof](../../formal/experimental/f0029/InstanceScheduleInput.lean)
+starts from the actual callable and specification tables and checks
+the type lookup for any key. The kernel checks that the proposed
+[value requests](../../formal/experimental/f0029/InstanceScheduleTable.lean)
+cover exactly those keys in order, with the same expressions, types
+and supplying unit. The four completed schedules use model-supplied
+expressions in unit zero. Echo also needs a map comprehension and
+the declaration default `choose n: Node { true }`.
+
+The [value rules](../../formal/experimental/f0029/InstanceScheduleNotes.lean)
+record the type at the expression span and the atom resolution at
+the path span. They check for constant shadowing and select a label
+under the expected nominal type. The [collection rules](../../formal/experimental/f0029/InstanceScheduleLists.lean)
+follow the production indices for nonempty sets and check each map
+key before its value. [The composition](../../formal/experimental/f0029/InstanceScheduleDone.lean)
+proves that `defineConsts` returns no diagnostics and reduces
+`checkModelInfo` to its remaining body passes in the resulting state.
+It makes no assumption about the success of those passes.
+
+The [translation readers](../../formal/experimental/f0029/InstanceScheduleReads.lean)
+recover all 37 types and 19 resolutions from the final state, with
+no conversion requests. Each run rules out deleting the earliest
+resolved path while retaining all later writes. In 28 and 29
+[InstanceScheduledLiteral](../../formal/experimental/f0029/InstanceScheduledLiteral.lean)
+also proves that translating and evaluating `GOAL = 4` from this
+state agrees with the experimental source and core lookups for every
+translation fuel of at least three. The collection results concern
+checking and annotations. Collection translation, execution agreement
+and intervening writes by later passes remain open. This adds no
+installed verdicts or full production acceptance proofs.
+
+The 16 GiB guard stopped two exploratory runs, one unfolding the
+whole constant pass and one simplifying reads on a concrete checker
+state. Separating the loops and proving the reader equations for
+an arbitrary state with empty recording tables avoided both expansions.
+With dependencies cached, seven shared modules took 78.85 summed
+wall seconds, peaking at 5,842,124,800 bytes RSS. The 19 guarded
+case invocations took 49.56 s, peaking at 1,854,849,024 bytes.
+All axiom reports contained only `propext`, `Classical.choice` and
+`Quot.sound`. This adds 39 theorem declarations including private
+lemmas, controls and the extracted `Literal.intAt`. One prior proof
+body changed (`Literal.literal`). No selection required model-specific
+Lean. The guarded regression run with cached input modules passed all
+29 earlier literal cases, seven single-constant schedules and two
+control runs, including the signed 64-bit limits.
+
+Run `experimental-instance-schedules` with the same five arguments as
+`experimental-instance-calls` and a fresh output directory. It rebuilds
+the callable gate first. Independent review and the combined isolated
+host gate are pending.
 
 ## Numeric bodies and production annotations
 
@@ -598,8 +668,9 @@ requires the fresh installed CLI artifact to match both retained
 artifacts after canonical encoding. It checks each receipt against
 its own verification packet. The local run re-exported all 84 requests,
 checked the retained artifacts and rejected changed report digests
-under Python `-OO`. The combined host run with fresh CLI results and
-independent review are pending.
+under Python `-OO`. The isolated combined host gate with fresh CLI
+results passed at `6d1b17667` with exit 0 and only the standard axioms.
+Independent review is pending.
 
 ## Boundary of the full checker proofs
 

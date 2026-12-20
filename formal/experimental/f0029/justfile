@@ -1727,3 +1727,38 @@ experimental-instance-calls installation family current pinned out:
         esac
         if [[ "$slot" = current-14 ]]; then check_case InstanceCallControl; fi
     done
+
+# Check constant types after the callable pass, then run the supported value schedules.
+experimental-instance-schedules installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-calls {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSweeps InstanceScheduleTypes InstanceScheduleAtoms InstanceScheduleNotes \
+        InstanceScheduleLists InstanceScheduleData InstanceScheduleOutput; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{20,27,28,29,30}; do
+        dir="$out/proof-$slot"
+        echo "Constant schedule $slot"
+        check_case InstanceScheduleInput
+        if [[ "$slot" = current-30 ]]; then continue; fi
+        check_case InstanceScheduleTable
+        check_case InstanceScheduleDone
+        check_case InstanceScheduleReads
+        case "$slot" in
+            *-28|*-29) check_case InstanceScheduledLiteral ;;
+        esac
+    done

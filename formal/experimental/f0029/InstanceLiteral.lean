@@ -62,26 +62,26 @@ theorem declared {s k p d} (a : Fresh s k p)
   simp only [typed,a.stack]
   rfl
 
-theorem literal {s k p} (a : Fresh s k p) (n : Int) (b : Bool) :
-    let input := {typed s k with body := freshBody (.const b)}
-    (expr (.mk (.int n) p) (some .int)).run input =
+theorem intAt {input : St} (d : Nat) (n : Int) (p : Span)
+    (recording : input.record = true) (mono : input.inMono = false)
+    (ordinary : input.synthetic = false) (cur : input.cur = 0)
+    (occurrence : input.tyAt.get? (0,p.lo,p.hi) = none) :
+    (exprAt (d+3) (.mk (.int n) p) (some .int)).run input =
       .ok ({ty := .int,lit := some n},recorded input p) := by
-  intro input
-  have body : (exprBodyAt (99997+1) (.mk (.int n) p) (some .int)).run input =
+  have body : (exprBodyAt (d+1) (.mk (.int n) p) (some .int)).run input =
       .ok ({ty := .int, lit := some n},input) := by
     rw [exprBodyAt] <;> try simp
     rfl
-  have inner : (exprInnerAt (99997+2) (.mk (.int n) p) (some .int)).run input =
+  have inner : (exprInnerAt (d+2) (.mk (.int n) p) (some .int)).run input =
       .ok ({ty := .int,lit := some n},recorded input p) := by
     rw [exprInnerAt]
     dsimp only
     rw [StateT.run_bind,body,pass]
     simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,pure_bind,
-      input,typed,recorded,Check.unit,Expr.sp,a.recording,a.mono,a.ordinary,a.cur,a.occurrence,
+      recorded,Check.unit,Expr.sp,recording,mono,ordinary,cur,occurrence,
       Bool.false_or,Bool.true_and,Bool.not_false,Bool.false_eq_true,↓reduceIte]
     rfl
-  unfold expr
-  rw [show checkDepth = 99997 + 3 from rfl,exprAt,StateT.run_bind,inner,pass]
+  rw [exprAt,StateT.run_bind,inner,pass]
   have no : needsCoerce .int .int = false := by
     rw [needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
   have ne : (Check.Ty.int == .nat) = false := by decide
@@ -89,6 +89,12 @@ theorem literal {s k p} (a : Fresh s k p) (n : Int) (b : Bool) :
     Bool.not_false,Bool.false_eq_true,↓reduceIte,StateT.run_bind,StateT.run_get,
     pure_bind,Bool.and_false,Bool.false_and]
   split <;> first | rfl | split <;> first | rfl | split <;> rfl
+
+theorem literal {s k p} (a : Fresh s k p) (n : Int) (b : Bool) :
+    let input := {typed s k with body := freshBody (.const b)}
+    (expr (.mk (.int n) p) (some .int)).run input =
+      .ok ({ty := .int,lit := some n},recorded input p) :=
+  intAt 99997 n p a.recording a.mono a.ordinary a.cur a.occurrence
 
 theorem value {s k p} (a : Fresh s k p) (n : Int) (b : Bool) :
     (inUnit 0 (withBody (freshBody (.const b)) (expr (.mk (.int n) p) (some .int)))).run
