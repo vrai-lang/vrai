@@ -377,11 +377,12 @@ log. The [generated range check](research/f0029-instance-agreement.md#generated-
 matches the quoted model's first invariant when the earlier integer
 recordings survive. The [body segment proof](research/f0029-instance-agreement.md#body-writes-after-range-declarations)
 derives preservation from fresh writes. Both executions record 106
-distinct fresh type sites. Deriving those writes from the production
-runs of init, next and positive and proving the three body translations
-remain open. The graph-to-output link still relies on running
-`Tr.accept`. A proof of that link remains necessary for production
-correspondence.
+distinct fresh type sites. The [initializer proof](research/f0029-instance-agreement.md#production-initializer-with-a-range-alias)
+now reduces the production body loop to `next` and `positive` with the
+initializer's actual recordings. Checking the two remaining bodies
+and proving all three body translations remain open. The graph-to-output
+link still relies on running `Tr.accept`. A proof of that link remains
+necessary for production correspondence.
 
 **Six-checkpoint reassessment, counting from D1/D2.** D2 already
 worked. D1 required a reader change. The combined case now has

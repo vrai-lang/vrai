@@ -1244,6 +1244,42 @@ printed axiom reports listed only `propext`, `Classical.choice` and
 zero edits to existing proof bodies. No installed code changed.
 The isolated gate and independent review are pending.
 
+## Production initializer with a range alias
+
+For both selections [InstanceRangeInit](../../formal/experimental/f0029/InstanceRangeInit.lean)
+proves a visit for the first method of the actual file and reduces
+`Check.defineCallables` to the remaining two bodies. The residual loop
+runs with the initializer's recordings and the caller scope restored.
+The visit has no outgoing edges and preserves all earlier integer
+recordings. Its summary gives the actual notes used by the next body.
+
+[InstanceRangeMap](../../formal/experimental/f0029/InstanceRangeMap.lean)
+reads the cached range alias under a local scope even if the log
+already contains non-integer writes. The map binder records the
+`Slot` interval for the pattern. Under the value field's range hint,
+the literal still records `Int`, so the comprehension records
+`Map<Slot, Int>`. The production checker accepts that type without
+recording a conversion. The kernel also proves that replacing this
+annotation by the declared map type gives a different result.
+
+The every-N record rule requires a complete table of nominal names.
+That premise contradicts the alias lookup here.
+[InstanceRangeRecord](../../formal/experimental/f0029/InstanceRangeRecord.lean)
+uses the existing one-way visibility proof for just the record owner.
+It reuses the field and base checks. The production record loop proof
+overlaps the every-N implementation until the two can share this
+weaker premise. The every-N sources are unchanged.
+
+Four additional sequential guarded runs under
+`experimental-instance-range-settings` took 5.60 summed wall seconds
+with cached imports, peaking at 1,225,326,592 bytes. All ten printed
+axiom reports listed only `propext`, `Classical.choice` and `Quot.sound`.
+Six new named theorems, four reusable evidence builders and one
+initializer derivation shared by both selectors. No previous proof
+bodies changed. The isolated gate and independent review are pending.
+The production checker proofs for `next` and `positive` and all three
+body translations remain open.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.

@@ -1724,12 +1724,14 @@ experimental-instance-range-settings installation transfer ranges out:
     mkdir -m 700 "$out"
     mkdir "$out"/{modules,guarded,exposed}
     modules="$out/modules:$ranges/modules:$transfer/shared/modules"
-    for leaf in InstanceDirect InstanceDirectEnd InstanceRangeKeys InstanceRangeDomain InstanceRangeTest; do
+    for leaf in InstanceDirect InstanceDirectEnd InstanceRangeKeys InstanceRangeDomain InstanceRangeTest \
+        InstanceRangeMap InstanceRangeRecord; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$out/modules/$leaf.olean" "$leaf.lean"
     done
     for name in guarded exposed; do
-        for leaf in InstanceRangeEnd InstanceRangeIntervals InstanceRangeGenerated InstanceRangeSegment; do
+        for leaf in InstanceRangeEnd InstanceRangeIntervals InstanceRangeGenerated InstanceRangeSegment \
+            InstanceRangeInit; do
             python3 -B "$runner" --lean-path "$out/$name:$ranges/$name:$modules" "$lean" -j1 -M16384 \
                 -DwarningAsError=true -o "$out/$name/$leaf.olean" "$leaf.lean"
         done
