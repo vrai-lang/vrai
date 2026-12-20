@@ -9,6 +9,20 @@ experimental-effects-rust-capture spock out:
 experimental-effects-rust-inventory spock exporter raw out:
     python3 -IB inventory_effects.py {{quote(spock)}} {{quote(exporter)}} {{quote(raw)}} {{quote(out)}}
 
+# Diagnostic with the original installed modules. Separate from the source proof tree.
+experimental-effects-rust-probe runner modules inventory:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(inventory)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /private/tmp/* ]]
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cp rust/RustRowProbe.lean "$out/"
+    cd "$out"
+    python3 -B "$runner" --lean-path {{quote(modules)}} "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o RustRowProbe.olean RustRowProbe.lean
+
 # Stage a fresh source-only build. No imports from a sibling checkout or installation.
 experimental-effects-stage exporter out:
     python3 -IB stage_effects.py {{quote(exporter)}} {{quote(out)}}
