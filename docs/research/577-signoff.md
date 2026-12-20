@@ -316,9 +316,11 @@ Still trusted for SI-05:
    - **The 32-bit hash and the elided print.** The table also pins the SHA-256 of
      the whole print and the elided print itself, and the strict run compares
      both with its own output.
-   - **The vacuity check and Meta's `isProp`** are confirmed by the kernel; Lean
-     controls cover a smart-unfolding auxiliary that hides a `False` premise and
-     one that makes a premise look like data.
+   - **The vacuity check and Meta's `isProp`** are confirmed by the kernel. Lean
+     controls cover a smart-unfolding auxiliary that hides a `False` premise, one
+     that makes Meta decide a false closed premise `true`, and one that makes a
+     false premise look like data. Each is red at 16ff16536, and each turns red
+     alone when its own kernel check is removed.
 
    What remains:
    - The audit shows a changed obligation; it does not judge it. A weakening
@@ -328,6 +330,10 @@ Still trusted for SI-05:
      rows.
    - Two terms that print identically, with colliding 32-bit hashes and equal
      reaches, would still pass.
+   - **Definition bodies are pinned by 32 bits each.** The reach and the
+     `⊢ definitions` row fold each definition's `Expr.hash`; the SHA-256 covers
+     only the leaf's own print. A body weakened to a colliding hash moves
+     nothing. Closing this needs a collision-resistant hash of each definition.
    - Which binders the field-precise form treats as predicates is decided by
      Meta; the kernel then checks the form itself (item 4). The spliced-name
      check (`spliced … is a Prop`) also runs in Meta.
@@ -337,9 +343,74 @@ Still trusted for SI-05:
    M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
    field-precise statement with projections reduced, without unfolding the entry
    predicates.
+   CP7 assessment, not done: the endpoint walk is not what keeps those modules.
+   `admitted` walks each entry's whole meaning and refuses any unlisted module,
+   so while `Tr.Frontend.tr` is an entry, every module its fields reach stays
+   required. Dropping them needs a new admission rule, such as admitting a
+   structure-valued entry only through the fields the statement reads. That
+   changes what (d) asks a reviewer to sign, so it needs a decision first. Done
+   that way, the reduced form needs the field-precise kernel check and fallback,
+   consumed heads must still be walked, and the three M8.2 inventories and the
+   policy mutants must be rerun.
 3. **Prose discharges are not mechanically checked.** This covers every
    `.semantic` and `.domain` row, including both `NotDead` and `independence #5`.
+   The ledger at CP7 has 764 `.semantic` and 118 `.domain` rows outside the
+   obligations, under the 33 reasons below. The 3662 obligation rows also carry
+   a `.semantic` tag, but the reviewed table pins them mechanically, so they are
+   not counted here. The 54 `statement` rows are compared with the hand-written
+   references as well (item 1); their prose covers only the closure digest they
+   mix in. Generated from `StatementAuditLedger.lean`:
+
+   | Discharge | Reason | Rows | Cases (kind × rows) |
+   | --- | --- | ---: | --- |
+   | `domain` (hypothesis) | subject data fixed by the consumer | 44 | elaboration 6, filtered_closure 4, finite_closure 4, finite_failure 4, fixed_induction 8, parametric 9, record 9 |
+   | `domain` (hypothesis) | every argument the SI-05 theorem quantifies over | 35 | si05 35 |
+   | `domain` (hypothesis) | every family size and slot index | 11 | m82_bounded_publish 4, m82_publish 3, m82_tcommit 4 |
+   | `domain` (hypothesis) | the family claim covers every positive size | 10 | m82_bounded_publish 3, m82_publish 2, m82_tcommit 3, parametric 1, record 1 |
+   | `domain` (hypothesis) | the claim covers each schedule that retains the site | 9 | si05 9 |
+   | `domain` (hypothesis) | every state value | 3 | m82_bounded_publish 1, m82_publish 1, m82_tcommit 1 |
+   | `domain` (hypothesis) | the invariant conclude proves, fixed by the consumer | 3 | fixed_induction 1, parametric 1, record 1 |
+   | `domain` (hypothesis) | translation is claimed only for a well-typed input | 2 | elaboration 2 |
+   | `domain` (hypothesis) | independence is claimed for an assessment the gate accepted | 1 | si05 1 |
+   | `semantic` (conditional) | the guarantee quantifies over each listed member | 218 | filtered_closure 20, finite_closure 8, finite_failure 4, fixed_induction 20, m82_bounded_publish 6, m82_publish 4, m82_tcommit 6, parametric 24, record 24, rust_one_proc 51, rust_two_procs 51 |
+   | `semantic` (conditional) | each listed member is well typed | 188 | filtered_closure 21, finite_closure 14, finite_failure 14, fixed_induction 35, m82_tcommit 7, parametric 42, record 42, replay 7, rust_one_proc 3, rust_two_procs 3 |
+   | `semantic` (conditional) | conditions on the states of the reported trace | 105 | filtered_closure 25, finite_closure 25, finite_failure 35, replay 10, rust_one_proc 5, rust_two_procs 5 |
+   | `semantic` (conditional) | the guarantee quantifies over reachable states | 77 | filtered_closure 13, finite_closure 4, finite_failure 2, fixed_induction 10, m82_bounded_publish 3, m82_publish 2, m82_tcommit 3, parametric 12, record 12, rust_one_proc 8, rust_two_procs 8 |
+   | `semantic` (statement) | the reviewed statement with its non-core definitions | 54 | elaboration 2, filtered_closure 2, finite_closure 2, finite_failure 2, fixed_induction 5, m82_bounded_publish 5, m82_publish 3, m82_tcommit 5, parametric 7, record 7, replay 2, rust_one_proc 1, rust_two_procs 1, si05 10 |
+   | `semantic` (conditional) | a fact about the rows or trace the checker built, proved for that witness | 28 | rust_one_proc 14, rust_two_procs 14 |
+   | `semantic` (conditional) | a violation states that the model is not safe | 20 | filtered_closure 4, finite_closure 2, finite_failure 4, replay 2, rust_one_proc 4, rust_two_procs 4 |
+   | `semantic` (conditional) | align, through Links.inventory, pins deadlock off for the core, source, translated and loaded IR models (auditDeadlockOff), so the claim says nothing about deadlock | 16 | rust_one_proc 8, rust_two_procs 8 |
+   | `semantic` (conditional) | the stated meaning excludes states the model constraints reject | 12 | rust_one_proc 6, rust_two_procs 6 |
+   | `semantic` (conditional) | step properties exclude stuttering steps | 8 | filtered_closure 2, rust_one_proc 3, rust_two_procs 3 |
+   | `semantic` (conditional) | Recorded quantifies over every fitting schedule and its members | 6 | si05 6 |
+   | `semantic` (conditional) | the binding has the quoted model's slots and deadlock policy | 4 | rust_one_proc 2, rust_two_procs 2 |
+   | `semantic` (conditional) | the claim states that no witness of a violation exists | 4 | rust_one_proc 2, rust_two_procs 2 |
+   | `semantic` (conditional) | Recorded quantifies over each input of the selected profile | 3 | si05 3 |
+   | `semantic` (conditional) | checkedStamp states that the family model enables its deadlock check | 3 | m82_bounded_publish 3 |
+   | `semantic` (conditional) | commitPolicy states that the family model disables its deadlock check, so the claim says nothing about deadlock | 3 | m82_tcommit 3 |
+   | `semantic` (conditional) | the generated-predicate clause applies only when the plan has one | 3 | m82_bounded_publish 1, m82_publish 1, m82_tcommit 1 |
+   | `semantic` (conditional) | the recorded writes are Sites.recorded, a recursion over the schedule | 3 | si05 3 |
+   | `semantic` (conditional) | the engine observation is the quoted packet's own | 2 | rust_one_proc 1, rust_two_procs 1 |
+   | `semantic` (conditional) | the guarantee excludes deadlock only if the elaborated model enables its deadlock check; no publish endpoint states that flag | 2 | m82_publish 2 |
+   | `semantic` (conditional) | the quoted model is safe in the source semantics | 2 | rust_one_proc 1, rust_two_procs 1 |
+   | `semantic` (conditional) | the alias witness splits on the checker's result for the aliased declaration | 1 | si05 1 |
+   | `semantic` (conditional) | the alias witness states that the profile does not read its recorded result | 1 | si05 1 |
+   | `semantic` (conditional) | the negative control states that the aliased declaration is not recorded | 1 | si05 1 |
 4. **The detached build revisions are not verified.**
+   - **Installed Rust checker (verified at CP7, strict mode).** `--installed`
+     requires every file of the installation to be listed in its `manifest.json`
+     with a matching SHA-256 (`check_manifest`). The checkSafe overlay is refused
+     as `changed modules/SemCheck.olean`, the `closure#7` mutant as
+     `changed modules/RustSearch.olean`. Before CP7 only the manifest's presence
+     was checked, and both were audited without complaint. Inventory runs skip
+     the check, which is how the mutation runs above reach the walker. Still
+     unverified: the manifest itself is tied to no reviewed source revision, and
+     its host paths (toolchain, runner) are not checked.
+   - **M8.2 build (unverified).** The build directory records no source
+     revision and no module hashes; `acceptance/report.json` holds request and
+     verdict data only.
+   - **SI-05 (unverified).** The source tree is a git checkout (26314a8c at the
+     CP7 runs), but nothing ties the compiled `si05-build/lib` to it.
 5. **The policies are implementation-derived.** Review them against the intended
    claims. The minimality check makes each entry list a greedy generating set, so
    the entries that remain are what the walk needs, not what the claim names.
