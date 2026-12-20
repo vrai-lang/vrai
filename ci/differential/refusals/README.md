@@ -19,6 +19,35 @@ minimized with `shrink.py` against the same F0029 status and message.
 Not yet minimized: `no admitted initial state` (inconclusive, 1 cell, seed 250, a constrained
 model).
 
+## Evidence failure
+
+Not a refusal: F0029 exits with an evidence failure (`InductionSafety` does not elaborate,
+`apply splitOr` cannot unify with a bounded `+ 1` guard) on this program, which Rust finds
+violated (`tier` reaches 2). Directed seed 37 generates it since range aliases joined the
+generator, so `just pr` reports `gen.00037.m` as a `protocol` disagreement until the f0029
+lane fixes the proof. It is deliberately not in `known.txt`.
+
+```spock
+struct S { tier: 0..=2 }
+impl S {
+    action init() -> S {
+        S { tier: 0 }
+    }
+    action raise(self) -> S {
+        require self.tier < 2;
+        S { ..self, tier: self.tier + 1 }
+    }
+    fn tier_ok(self) -> Bool { self.tier < 2 }
+    action next(self) -> S { self.raise() }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::tier_ok];
+    inductive = [S::tier_ok];
+}
+```
+
 ## Kept apart
 
 Not translation refusals, so not on the list:
