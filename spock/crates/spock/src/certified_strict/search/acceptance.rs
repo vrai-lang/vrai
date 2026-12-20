@@ -37,7 +37,8 @@ impl Captured {
                 assumptions: [
                     text("Rust process observation and input custody").map_err(failure)?,
                     text("source parsing, export, decoding and quotation").map_err(failure)?,
-                    text("reviewed guarded build and Lean kernel").map_err(failure)?,
+                    text("source build, installed objects, response rendering and Lean kernel")
+                        .map_err(failure)?,
                     text("plain Surface checker and modeled engine priority").map_err(failure)?,
                 ]
                 .into_iter()

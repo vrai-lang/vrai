@@ -1,0 +1,126 @@
+# Experimental F0029 installed Rust certification
+
+[#585](https://github.com/vrai-lang/vrai/issues/585) checks the actual
+answer of a single explicit Rust search on each of the two unchanged
+[lost update models](../../spock/specs/lost_update.spock). B3 retains
+the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
+establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
+
+## Install and check
+
+Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
+just, Python 3.11 or newer, the Rust 1.97 toolchain, elan and the version in
+[lean-toolchain](../../formal/TypedTLA/lean-toolchain). The
+[hosted job](../../.github/workflows/b3.yml) starts with a shallow checkout
+and an empty build directory. It restores no Lean or Rust build products.
+
+* `b3-install out` takes a fresh absolute path. It builds the checker,
+  exporter and CLI in `out/install`, with Rust build products under `out/target`.
+  Keep the host Python and Lean installations in place.
+* `b3-integration out` includes installation. It runs the negative controls,
+  preserves two private test captures in `out/captures`, checks them against
+  the independent #273 collector, damages copies of the installation and
+  certifies both selections with the installed CLI. It also runs the
+  downstream receipt checks described below. The capture directories
+  contain the input and engine streams. Keep them private.
+* `b3-negative` checks source substitutions, compiled import records,
+  process output and response substitutions without launching a search.
+
+The binary requires the opt-in Cargo feature `experimental-rust-evidence`.
+The strict invocation uses `check`, both `--experimental-certified-run` and
+`--experimental-require-certification`, one file and one explicit `--model`.
+The ordinary search path stays available. There is no public packet-import
+option, proof-only retry or search replay on verification failure.
+
+| Selection | Engine exit | Strict exit | Required receipt |
+| --- | ---: | ---: | --- |
+| `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
+| `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
+
+A capture-only development build has no embedded checker seal. Its
+incomplete verdict exits 15 and carries no evidence. A missing or mismatched
+installed checker, malformed evidence or failed verification exits 150,
+with no claim. When the engine ran, the report retains its separate exit.
+The gate checks the process exit, JSON verdict, request identity, result,
+source scope, checker digest, invocation nonce and receipt together.
+
+## Issuance and trust boundary
+
+1. The Rust parent freezes the files, import edges, requested selection,
+   ordered options, inventory, lowering and settings. It requests a fresh
+   one-worker VM run without the verdict cache. It retains the executed
+   program, result and streams, then compares the staged cover or trace
+   directly with that retained observation before and after verification.
+   This excludes even a different legal interleaving with the same failure.
+   Trust includes OS process and file isolation, the CLI, the exporter,
+   engine instrumentation and capture decoding. Lean cannot observe which
+   execution the OS ran or prove the parser faithful to the original bytes.
+2. The [installer](../../formal/experimental/f0029/rust_search_stage.py)
+   checks the import inventories and the source digest including
+   `RustSearchReadiness.lean`, `rust_search_check.py` and its embedded Lean
+   wrappers. It compiles 297 shared modules sequentially into an empty
+   directory from the integrated checkout and checks those sources again.
+   The manifest binds the source digest, fresh object bytes, local proof
+   inputs, interpreter and Lean executable. Cargo embeds the manifest digest
+   into the CLI. The CLI checks the inventory and hashes before and after
+   verification. This trusts the clean builder, compiler, toolchain libraries
+   and OS. A hash of installed objects alone cannot establish which sources
+   produced them. No prebuilt objects are distributed.
+3. The [checker](../../formal/experimental/f0029/rust_search_check.py) stages
+   private packet bytes and checks compiled import edges and endpoint axioms.
+   The Lean decoder and quotation bridge supply the concrete packet.
+   The issuance gate is `Run.verified : Established capture.1 capture.2`.
+   The `AFTER` wrapper reasserts that type, then applies
+   [response](../../formal/experimental/f0029/RustSearchReadiness.lean)
+   to that same pair to render `verified.json`. The earlier executable,
+   row and frontend summaries must agree byte for byte. The renderer,
+   JSON encoding, Python comparison and reply transport are trusted.
+   The theorem does not certify arbitrary serialized report bytes.
+4. Only after those checks does Python write `claim.json` with the exact
+   packet digest. Rust checks the subprocess success marker, reply digest,
+   input, model, nonce, count or named failure, occurrence, physical slot,
+   length and inventory before issuing source evidence. Changes to a reply,
+   including a resealed contradictory summary, must withhold certification.
+
+## CI-only receipt projection
+
+`ReceiptFor` is a downstream theorem. It has no role in runtime issuance.
+For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
+executes the installed proof path in a new directory, then imports that
+capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
+The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
+binding and production reading, and excludes the wrong count, occurrence or
+slot. `RustSearchStatements.lean` checks the unconditional endpoint and
+the CI gate compares all eight statement module inventories to a fixed
+digest. These inventory checks cannot freeze definitions by themselves.
+Extra reading dependencies stay outside the installed manifest.
+A separate test removes the terminal successor with `x = 1` from the genuine
+cover, adjusts its count and requires the installed checker to refuse with
+`cover not closed` and no claim. This exercises the semantic check separately
+from Rust's retained-row comparison.
+
+## Performance evidence plan
+
+Record the full main and candidate SHAs, toolchains, runner, build profiles
+and repeat counts. Use the same main snapshot for all comparisons.
+
+* Collect the `spock-perf` gate for the PR and the paired `engine-perf`
+  workflow with `base` set to main, `paired_head` set to the candidate and
+  at least five repeats on each of JIT and VM. Report paired ranges and
+  median absolute deviations, including changes to search counters.
+* Run `b3-perf before out` with an independent checkout of main and a fresh
+  output path, both absolute. It builds locked release binaries for main,
+  candidate with certification disabled and candidate with the feature
+  enabled. Check the enabled binary both idle and capturing. Interleave
+  orders, verify uncached identical reports and exits, then compare engine
+  time, wall time, dispersion and maximum resident memory. Pair active
+  capture with the same plain VM and seen-set settings. Its total includes
+  snapshotting, export, custody and serialization. Report paired overhead
+  separately from the engine's own search timer.
+* Use a fresh `b3-integration` run to record the shared Lean compilation
+  cost once, installed wall time per model and per-module wall time in
+  the retained-capture check. Separate readiness, kernel row proof,
+  production translation and final `Run.verified` checking. Lean elaboration
+  includes kernel checking, so these phase times do not isolate pure kernel
+  CPU. Report child peak RSS and the maximum across phases separately
+  from aggregate machine memory. Exclude downstream CI proofs from issuance.

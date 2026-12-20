@@ -1,0 +1,34 @@
+name: B3 installed Rust search
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/b3.yml"
+      - "formal/experimental/f0029/**"
+      - "spock/crates/spock/src/certified_strict/search*"
+      - "spock/crates/spock/src/certified_strict/search/**"
+      - "spock/crates/spock_engine/src/search.rs"
+      - "spock/specs/lost_update.spock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: b3
+          save: "off"
+      - name: Install toolchains
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
+      - name: Rebuild checker, certify both searches and challenge the receipts
+        run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
