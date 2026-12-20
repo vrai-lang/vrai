@@ -1,6 +1,6 @@
 //! Decode the private event stream independently of the public answer.
 use crate::certified_strict::search::{decode, input::Frozen, packet::Identity};
-use crate::certified_strict::settings;
+use crate::certified_strict::{python_digest, settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use spock_engine::{Outcome, Report};
@@ -55,6 +55,7 @@ pub(super) fn events<'a>(
 
 pub(super) struct Observation {
     pub identity: Identity,
+    pub executed_ir: spock_report::evidence::Digest,
     pub report: Report,
     pub cover: Vec<Row>,
 }
@@ -154,5 +155,7 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         &result["settings"],
         result["run"].as_str().context("nonce")?,
     )?;
-    Ok(Observation { report, cover, identity })
+    let executed_ir =
+        python_digest(&execution["program"]).map_err(crate::certified_strict::search::failure)?;
+    Ok(Observation { report, cover, identity, executed_ir })
 }

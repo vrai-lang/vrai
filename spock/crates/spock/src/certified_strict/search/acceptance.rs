@@ -132,6 +132,7 @@ impl Captured {
             }
             _ => bail!("checked conclusion contradicts the engine"),
         };
+        ensure!(self.check_order(&reply.input)?, crate::certified_strict::order::UNSUPPORTED);
         let identity = self.identity()?;
         let scope = CertifiedScope::SourceModel;
         let candidate = CertificationCandidate { identity: identity.clone(), scope, claim };

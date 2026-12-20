@@ -72,3 +72,32 @@ b3-perf before out:
     sha256sum "$out/base" "$out/head" "$out/capture/spock"
     cd - >/dev/null
     python3 -IB rust_search_perf.py "$out"
+
+# #608. Compare ordinary and strict outcomes, including independently supplied B0 inputs.
+b3-order install:
+    python3 -IB rust_search_order.py {{quote(install)}}
+
+# Local delivery lane. The guard owns each individual build and test.
+b3-order-guarded out guards b0:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    guards={{quote(guards)}}
+    b0={{quote(b0)}}
+    export LC_ALL=C
+    unset VRAI_B3_SEAL VRAI_CAPTURE
+    export VRAI_B3_INSTALL="$out/install" VRAI_B3_SCRATCH="$out/captures"
+    mkdir -m 700 "$out" "$out/install" "$out/captures"
+    workspace=$(cd ../../../spock && pwd -P)
+    guarded() {
+        python3 -B "$guards/cargo_guard.py" "$workspace" -- "$1" --locked --profile gate \
+            --target-dir "$out/target" "${@:2}"
+    }
+    guarded build -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$out/target/gate/examples/surface_ast_dump" "$out/install/"
+    guarded build -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$out/target/gate/spock" "$out/install/"
+    git rev-parse HEAD > "$out/install/build.txt"
+    guarded test -p spock-cli --bin spock --features experimental-rust-evidence \
+        certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+    python3 -IB rust_search_order.py "$out/install" "$b0/b0_safe.spock" "$b0/b0_bad.spock"

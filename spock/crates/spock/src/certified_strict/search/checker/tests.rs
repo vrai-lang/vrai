@@ -93,6 +93,14 @@ fn contradict(c: &Captured, result: Answer, label: &str, reason: &str) -> Result
 
 pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Captured) -> Result<()> {
     let name = "State::no_lost_update";
+    // Even a replacement provider returning an otherwise matching positive
+    // process verdict cannot authorize either polarity for a bound action.
+    for (capture, result) in [(one, Answer::Closure { entries: 3 }), (two, replay(name, 0, 0, 5))] {
+        let answer = claim(capture, result)?;
+        let process = CheckerVerdict::from_process(answer.input.clone(), Some(0), b"certified\n");
+        let err = capture.accepted(answer, process).expect_err("continuation bypass");
+        refused(capture, "alternate provider", err, crate::certified_strict::order::UNSUPPORTED);
+    }
     let original = claim(two, replay(name, 0, 0, 5))?;
     let bytes = serde_json::to_vec(&original)?;
     for (mode, reason) in [

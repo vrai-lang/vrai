@@ -17,6 +17,8 @@
 //! tool failure, timeout).
 
 #[cfg(feature = "experimental-rust-evidence")]
+mod order;
+#[cfg(feature = "experimental-rust-evidence")]
 pub(crate) mod search;
 
 use std::{

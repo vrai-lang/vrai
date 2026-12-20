@@ -1,6 +1,6 @@
 //! Private transport to B1/B2. Nothing here reads a caller-supplied packet.
 use crate::certified_strict::search::{Captured, decode, failure, input::Frozen};
-use crate::certified_strict::{python_digest, settings, sha256};
+use crate::certified_strict::{order::has_continuation, python_digest, settings, sha256};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -83,6 +83,21 @@ struct Packet<'a> {
 }
 
 impl Captured {
+    // Binding is checked again at acceptance, even if a different provider
+    // supplies a well-formed answer. A stale packet is an evidence failure.
+    pub(super) fn check_order(&self, input: &Digest) -> Result<bool> {
+        let packet = self.packet()?;
+        ensure!(
+            sha256(&serde_json::to_vec(&packet)?).map_err(failure)? == *input,
+            "continuation check: wrong executed packet"
+        );
+        ensure!(
+            digest(&serde_json::to_value(packet.program)?)? == self.observed.executed_ir,
+            "continuation check: wrong executed IR"
+        );
+        Ok(!has_continuation(packet.program))
+    }
+
     pub(super) fn trace_digest(&self) -> Result<Digest> {
         digest(&serde_json::to_value(self.packet()?.rows)?)
     }
