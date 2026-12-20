@@ -135,6 +135,9 @@ replay. It checks `trModel`, `trFull`, equality of the entire translated
 model to the F0020 candidate, and request alignment against the executed
 IR, classifier and F0029 producer. The endpoint re-reads its own input.
 Substituting the second packet under the first proof fails in the kernel.
+The [downstream receipt](research/f0029-rust-consumer.md#downstream-receipt-interface)
+exposes the #581 source decision and production verdict for one finite
+invocation. Effects correspondence and every-N proofs remain separate.
 A separate [exact #581 fixture check](research/f0029-rust-consumer.md#exact-581-fixture)
 discharges the plain checker premise for both source claims at
 `specs/lost_update.spock`. The fixture stays outside the packet proofs.
