@@ -37,5 +37,60 @@ directory. Its `leaf` recipe emits each direct guarded invocation.
 | Translation | Existing examples supply hand-written typed terms, branch indices and scoped names | Infer terms from applications of the production translation rules at the recorded sites. Check the resulting actions and ordered requests against the candidate. |
 | Endpoint | `FamilyComponents` through `FamilyFrontend` use the translated pieces | Reuse the plain-model assembly, prove successful acceptance and model equality, then apply `Generated.production`. |
 
-The first three stages can be tested without supplying expected core
-terms. The typed translation derivations remain to be generated.
+## Checkpoints 5 to 8
+
+The first three stages compiled for `lockage` without any edits to their
+templates. The sealed output directory supplied only the exported graph,
+model and family selection. The checker derivations are constructed at
+elaboration time. Their indices are the actual expressions from the
+method headers. The rules prove equations about the production checker,
+including the mutable log and declaration tables.
+
+* `FamilyPasses` proves the type and callable declaration passes on
+  arbitrary labels. `FamilyDispatcher` generates the selected next body
+  and its call edges. `FamilySetup`, `FamilyInit` and `FamilyActions`
+  derive the remaining bodies by applying introduction rules to the
+  syntax, including all five moves and both predicates.
+* `FamilyChecked` proves successful `Check.run false` and
+  `Check.checkModelInfo` with no success premise. The body segments
+  must cover the exact declaration order, use distinct recording sites
+  and pass the recursion check on the graph extracted from those segments.
+* `FamilyRoute` and `FamilyAnnotations` identify the behavior, state
+  layout, types and resolutions read by translation.
+  [`recordedProgram`](../../formal/experimental/f0029/realized/RecordedProgram.lean)
+  ties this information to the same successful run by determinism.
+  `RecordedProgram.drained` gives an empty pending queue after recording.
+* `generatedAction` extracts an actual `Check.stepBlock` derivation
+  between its prefix and suffix of checked declarations. `checkedMove`
+  instantiates it on the first move between initialization and next
+  (`enter` here) for every positive size. The only input premise is
+  positivity. This is a checker action derivation. Production action
+  translation by `stepActOf` remains open.
+
+The [checker gate](../../formal/experimental/f0029/realized/justfile)
+takes the retained check directory and the cached generator and shared
+module directories. The gate rebuilds the per-input leaves in a fresh
+directory. The following local measurements sum the wall times of the
+successful direct guarded commands. Peak is the maximum individual RSS.
+
+| Leaves | Seconds | Peak MiB | Printed axiom reports |
+| --- | ---: | ---: | ---: |
+| Structural probe through DriverUniversal | 22.14 | 1233.4 | 17 |
+| Domain template and outcome comparison | 4.96 | 1311.9 | 8 |
+| Checker through FamilyAnnotations | 64.48 | 2002.2 | 14 |
+| RecordedProgram | 3.28 | 1580.3 | 3 |
+
+All 42 reports passed the standard axiom audit. These costs exclude the
+cached dependencies, installed CLI and failed development attempts.
+`FamilyActions` took 33.57 s, the largest individual cost. A first
+attempt to project the pending queue from a concrete state timed out at
+2.5 million heartbeats after 66.11 s. Applying the reference-preservation
+lemma to an abstract state before specializing it fixed that timeout
+under the same limit. No whole checker pass is reduced in the kernel.
+
+The checkpoint used no per-model Lean scripts, expected expressions,
+new checker or translator, special model dispatch or additional trusted
+assumptions. The remaining work is to infer typed translation results
+from the recorded sites and production rules, preserve both requests in
+order and identify the accepted model with `candidate n`. There is no
+unconditional production safety theorem for this input yet.

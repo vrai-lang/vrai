@@ -18,8 +18,7 @@ stage family generator shared out:
     mkdir -m 700 "$out"
     printf '%s:%s:%s:%s\n' "$out" "$family" "$generator" "$shared" > "$out/path"
 
-# Run the emitted command directly from the staging directory, one leaf at a time.
-leaf out module:
+_source out module:
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
@@ -32,9 +31,62 @@ leaf out module:
         *) src=. ;;
     esac
     cp "$src/$module.lean" "$out/"
+
+# Run the emitted command directly from the staging directory, one leaf at a time.
+leaf out module: (_source out module)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    module={{quote(module)}}
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     printf '%q ' python3 -B "$runner" --lean-path "$(cat "$out/path")" "$lean" -j1 -M16384 \
         -DwarningAsError=true -o "$module.olean" "$module.lean"
     printf '\n'
+
+# Host gate on a retained selection with cached shared modules. A separate
+# output tree keeps every generated derivation distinct from its inputs.
+checker input generator shared:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    export PATH="/Users/vera/.local/share/mise/installs/python/3.14.7/bin:$PATH"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    root=$(mktemp -d /private/tmp/realized576.XXXXXXXX)
+    echo "Checker results $root"
+    family="$root/family"
+    out="$root/production"
+    generator={{quote(generator)}}
+    shared={{quote(shared)}}
+    just --justfile ../generator/justfile stage {{quote(input)}} "$family"
+    check() {
+        local dir="$1" module="$2" paths="$3"
+        just --justfile ../challenge/justfile preflight
+        (cd "$dir" && python3 -B "$runner" --lean-path "$paths" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$module.olean" "$module.lean") 2>&1 | tee "$dir/$module.log"
+    }
+    for m in DriverProbe InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
+        FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence FamilyInductionEvidence DriverUniversal; do
+        check "$family" "$m" "$family:$generator:$shared"
+    done
+    just stage "$family" "$generator" "$shared" "$out"
+    for m in FamilyTemplate ReceiptPattern ReceiptGenerated FamilyPasses FamilyDispatcher FamilySetup \
+        FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram; do
+        just _source "$out" "$m"
+        check "$out" "$m" "$(cat "$out/path")"
+    done
+    just audit "$root"
+
+audit root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{quote(root)}}
+    logs=("$root"/{family,production}/*.log)
+    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 42 ]]
+    if grep -hF 'depends on axioms:' "${logs[@]}" | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
+    for name in 'Bridge.Generated.correspondence' 'Induction.Run.recordedProgram' 'Induction.Run.checkedMove'; do
+        grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "${logs[@]}"
+    done
