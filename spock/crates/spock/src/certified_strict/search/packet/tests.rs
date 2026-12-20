@@ -157,6 +157,7 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     assert_ne!(one.frozen.run, two.frozen.run);
     assert_ne!(commit.frozen.run, one.frozen.run);
     assert_ne!(commit.frozen.run, two.frozen.run);
+    crate::certified_strict::search::checker::tests::stale_receipt(&commit)?;
     for c in [&one, &two, &commit] {
         let folder = Path::new(&scratch).join(&c.frozen.selection.model);
         fs::create_dir(&folder)?;
@@ -242,6 +243,19 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     reject_field("name", json!("State::terminated"))?;
     let mut settings = settings();
     settings["workers"] = json!(2);
+    let mut changed = commit.packet()?;
+    let mut observation = commit.packet()?.requested;
+    changed.requested.settings = digest(&settings)?;
+    assert_ne!(changed.requested.settings, observation.settings);
+    observation.settings = changed.requested.settings.clone();
+    changed.observed = &observation;
+    changed.settings = settings.clone();
+    reject(
+        &commit,
+        "resealed tcommit settings",
+        serde_json::to_value(changed)?,
+        "staged packet differs",
+    )?;
     let mut altered = original.clone();
     for key in ["requested", "observed", "origin"] {
         altered[key]["settings"] = json!(digest(&settings)?);

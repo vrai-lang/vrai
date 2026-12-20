@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 import runpy
@@ -56,6 +57,14 @@ def corruptions(checker: Path, captures: Path) -> None:
     wrong["options"] = packet["options"]
     wrong["requests"][0]["key"]["model"]["binding"]["model"] = "one_proc"
     refuse(checker, wrong, "wrong family selection", "wrong model, entry or IR layout")
+    # Preserve graph, selection, cover and agreement between both identities.
+    altered = deepcopy(data)
+    require(altered["settings"]["workers"] == 1, "expected the strict worker count")
+    altered["settings"]["workers"] = 2
+    settings = json.dumps(altered["settings"], sort_keys=True, separators=(",", ":")).encode()
+    for key in ("requested", "observed"):
+        altered[key]["settings"] = sha256(settings).hexdigest()
+    refuse(checker, altered, "changed tcommit settings", "unsupported search or incomplete observation")
 
 
 def reading_sources(modules: Path) -> dict[str, Path]:
@@ -145,6 +154,7 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
 
 if __name__ == "__main__":
     installation, captures = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
+    runpy.run_path(str(HERE / "rust_search_readiness.py"))["intact"](installation)
     checker = installation / "checker"
     corruptions(checker, captures)
     with TemporaryDirectory() as tmp:

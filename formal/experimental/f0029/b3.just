@@ -52,11 +52,12 @@ b3-check out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     unset VRAI_CAPTURE
     mkdir -m 700 "$VRAI_B3_SCRATCH" "$out/reports"
+    python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
+    export VRAI_B3_PRIOR="$out/reports/three_rms.json"
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
-    python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
     python3 -IB rust_search_receipts.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
 
 # A new verifier process and nonce on the same installation.

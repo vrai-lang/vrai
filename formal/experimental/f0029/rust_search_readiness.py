@@ -1,6 +1,7 @@
 """#585. Check the installed source verdict against each observed engine result."""
 from __future__ import annotations
 
+import errno
 from hashlib import sha256
 import json
 import os
@@ -35,12 +36,29 @@ def invoke(directory: Path, model: str, source: Path | None = None) -> dict:
     return obj
 
 
-def failed(directory: Path, model: str) -> dict:
-    obj = invoke(directory, model)
+def failed(directory: Path, model: str, source: Path | None = None) -> dict:
+    obj = invoke(directory, model, source)
     require(obj["exit"] == 150 and obj["verdict"] == "evidence_failure"
             and obj["evidence"] is None and "claim" not in obj,
             f"{model}: expected evidence failure, got {obj}")
     return obj
+
+
+def intact(directory: Path) -> None:
+    # Frozen::new checks the embedded CLI seal and every manifest member
+    # before Inputs::load checks scope. Stop there, before search or Python.
+    model = "three_rms"
+    source = MODELS[model][0]
+    body = source.read_bytes()
+    require(body.count(b"deadlock = false;") == 1, "expected explicit tcommit setting")
+    with TemporaryDirectory() as tmp:
+        probe = Path(tmp).resolve() / source.name
+        probe.write_bytes(body.replace(b"deadlock = false;", b"deadlock = true;"))
+        result = failed(directory, model, probe)
+    require(result["engine"] is None and result["invocation"] is None and
+            result["error"] == "outside the explicit invariant capture slice",
+            f"CLI did not pass installation validation: {result['error']}")
+    print("intact CLI seal: reached the deadlock scope check before search")
 
 
 def missing(directory: Path, leaf: str, model: str) -> None:
@@ -50,7 +68,9 @@ def missing(directory: Path, leaf: str, model: str) -> None:
         shutil.copytree(directory, copy, copy_function=os.link)
         (copy / "checker" / leaf).unlink()
         result = failed(copy, model)
-        require(result["engine"] is None and result["error"], f"searched without {leaf}")
+        require(result["engine"] is None and result["invocation"] is None and
+                result["error"].endswith(f"(os error {errno.ENOENT})"),
+                f"expected missing file {leaf}, got {result}")
         if leaf.startswith("bundle/"):
             # Even on a key miss, damage cannot route to a fresh proof.
             try:
@@ -84,6 +104,7 @@ def staging(checker: Path, graph: bytes, model: str, hit: bool) -> None:
 
 
 def bundle_controls(directory: Path) -> None:
+    intact(directory)
     checker = directory / "checker"
     root = checker / "bundle"
     model = "three_rms"
@@ -126,6 +147,52 @@ def bundle_controls(directory: Path) -> None:
     print("family staging: matched exact graph, missed changed selection and inventory")
     for leaf in ("surface.json", "selection", "imports.json", "modules/FamilyAcceptedFull.olean"):
         missing(directory, "bundle/" + leaf, model)
+    bundle_substitutions(directory)
+
+
+def reseal(copy: Path, leaf: str) -> None:
+    manifest = copy / "checker/manifest.json"
+    data = CASES["parse"](manifest.read_bytes())
+    data["hashes"][leaf] = sha256((copy / "checker" / leaf).read_bytes()).hexdigest()
+    manifest.unlink()
+    manifest.write_text(json.dumps(data, sort_keys=True))
+    seal = copy / "seal"
+    seal.unlink()
+    seal.write_text(sha256(manifest.read_bytes()).hexdigest() + "\n")
+
+
+def bundle_substitutions(directory: Path) -> None:
+    checker = directory / "checker"
+    graph = CASES["parse"]((checker / "bundle/surface.json").read_bytes())
+    graph["inventory"][0]["invariant"] = []
+    changes = {
+        "bundle/surface.json": CASES["encode"](graph),
+        "bundle/selection": b"one_proc",
+        "rust_search_check.py": (checker / "rust_search_check.py").read_bytes() + b"\n",
+        "sources.sha256": b"0" * 64 + b"\n",
+        "bundle/modules/FamilyAcceptedFull.olean":
+            (checker / "bundle/modules/FamilyFullTr.olean").read_bytes(),
+        "modules/Surface/Check/Expr.olean": (checker / "modules/SemOutcome.olean").read_bytes(),
+    }
+    for leaf, replacement in changes.items():
+        original = (checker / leaf).read_bytes()
+        require(original != replacement, f"vacuous substitution of {leaf}")
+        for forged in (False, True):
+            with TemporaryDirectory(dir=directory.parent) as tmp:
+                copy = Path(tmp) / "install"
+                shutil.copytree(directory, copy, copy_function=os.link)
+                target = copy / "checker" / leaf
+                target.unlink()
+                target.write_bytes(replacement)
+                if forged:
+                    reseal(copy, leaf)
+                expected = ("checker manifest differs from installed CLI" if forged else
+                            f"checker input changed: {leaf}")
+                result = failed(copy, "three_rms")
+                require(result["engine"] is None and expected in result["error"],
+                        f"{leaf}: unexpected refusal {result}")
+                require((checker / leaf).read_bytes() == original, "original input changed")
+                print(f"rejected {'resealed' if forged else 'substituted'} {leaf} before search")
 
 
 def damaged(directory: Path) -> None:
@@ -162,14 +229,7 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
         require(attack in ("imports only", "resealed imports only"), "unknown control")
         target.write_bytes(b"import RustSearchQuote\n")
     if attack in ("resealed imports only", "resealed header"):
-        manifest = checker / "manifest.json"
-        data = CASES["parse"](manifest.read_bytes())
-        data["hashes"][leaf] = sha256(target.read_bytes()).hexdigest()
-        manifest.unlink()
-        manifest.write_text(json.dumps(data, sort_keys=True))
-        seal = copy / "seal"
-        seal.unlink()
-        seal.write_text(sha256(manifest.read_bytes()).hexdigest() + "\n")
+        reseal(copy, leaf)
 
 
 def substitutions(directory: Path) -> None:
@@ -203,9 +263,10 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
-def readiness(directory: Path, reports: Path | None = None, repeat: bool = False,
+def readiness(directory: Path, reports: Path | None = None, mode: str = "--reports",
               shifted: Path | None = None) -> None:
-    models = ("three_rms",) if repeat or shifted else tuple(MODELS)
+    models = tuple(MODELS) if mode == "--reports" and not shifted else ("three_rms",)
+    repeat = mode == "--repeat"
     runs = set()
     receipts = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
@@ -286,6 +347,7 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
 
 
 def shifted_model(directory: Path, reports: Path) -> None:
+    intact(directory)
     model = "three_rms"
     source = MODELS[model][0]
     checker = directory / "checker"
@@ -305,11 +367,11 @@ if __name__ == "__main__":
         bundle_controls(Path(sys.argv[1]))
     elif len(sys.argv) == 4 and sys.argv[2] == "--shifted":
         shifted_model(Path(sys.argv[1]), Path(sys.argv[3]))
-    elif len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
-        readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    elif len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--first", "--repeat"):
+        readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2])
     elif len(sys.argv) == 3:
         captures(Path(sys.argv[1]), Path(sys.argv[2]))
     elif len(sys.argv) == 2:
         readiness(Path(sys.argv[1]))
     else:
-        sys.exit("expected installation and optional captures or --reports/--repeat/--shifted directory")
+        sys.exit("expected installation and optional captures or --reports/--first/--repeat/--shifted directory")

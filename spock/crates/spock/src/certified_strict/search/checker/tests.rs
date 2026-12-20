@@ -91,6 +91,34 @@ fn contradict(c: &Captured, result: Answer, label: &str, reason: &str) -> Result
     Ok(())
 }
 
+// Use the installed CLI's real 34-state receipt on a second search of
+// the same graph. The test child only transports the reply and its hash.
+pub(in crate::certified_strict::search) fn stale_receipt(c: &Captured) -> Result<()> {
+    let report = decode(&fs::read(std::env::var("VRAI_B3_PRIOR")?)?)?;
+    let mut prior: Claim = serde_json::from_value(report["claim"].clone())?;
+    let identity = &report["evidence"]["identity"];
+    let mut current = claim(c, Answer::Closure { entries: 34 })?;
+    assert_eq!(report["verdict"], "certified");
+    assert_eq!(identity["graph"], c.observed.identity.graph.as_str());
+    assert_eq!(identity["settings"], c.observed.identity.settings.as_str());
+    let checker = c.frozen.checker.as_ref().expect("sealed installation");
+    assert_eq!(identity["tools"]["checker"], checker.seal.as_str());
+    assert_eq!(identity["invocation"], prior.run);
+    assert_eq!(report["evidence"]["certification"]["receipt"], prior.input.as_str());
+    assert_eq!(prior.model, current.model);
+    assert_eq!(prior.schema, current.schema);
+    assert!(matches!(prior.result, Answer::Closure { entries: 34 }));
+    assert_ne!(prior.run, current.run);
+    assert_ne!(prior.input, current.input);
+    let reject = |reply: &Claim, label| {
+        transport(c, &serde_json::to_vec(reply)?, "reseal", label, "reply identity differs")
+    };
+    reject(&prior, "stale tcommit receipt")?;
+    std::mem::swap(&mut prior.run, &mut current.run);
+    reject(&prior, "stale tcommit digest")?;
+    reject(&current, "stale tcommit nonce")
+}
+
 pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Captured) -> Result<()> {
     let name = "State::no_lost_update";
     let original = claim(two, replay(name, 0, 0, 5))?;
