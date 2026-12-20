@@ -4,14 +4,15 @@
 #
 #   unit        every PR, merge group and main push: tool-free differential and guard tests
 #   corpus      PRs and merge groups whose diff touches F0029, scope, semantics or the crates:
-#               a clean Linux installation (cached by its inputs), then `just pr`
+#               the Linux installation (restored from main's cache, else built), then `just pr`;
+#               a push to main builds and saves that cache only
 #   semantics   the #531 independent semantics, when this tree has its recipe
 #   scope-joint the #580 classifier and its joint regression, when this tree has both recipes
 #   nightly     a clean installation without cache, validated, then seeds 1:400 in four shards
 #
 # A merge group builds the corpus only when the queued diff touches the same paths as a PR
-# would (the conditional queue policy of #410): a queue entry never pays for a cold Lean
-# install the PR itself did not need.
+# would, and only main saves caches (the conditional queue policy of #410): a queue entry
+# never pays for a cold Lean install the PR itself did not need.
 name: differential
 
 on:
@@ -105,9 +106,11 @@ jobs:
           [[ $scope == true ]] || echo "::notice::no #580 experimental-scope-joint recipe or #531 semantics on this ref"
           printf 'semantics=%s\nscope=%s\n' "$semantics" "$scope" >> "$GITHUB_OUTPUT"
 
+  # A push to main only seeds the installation cache: GitHub restores a cache on the ref that
+  # saved it and on the base branch, so PRs and merge groups restore from main and never save.
   corpus:
     needs: changes
-    if: needs.changes.outputs.corpus == 'true'
+    if: needs.changes.outputs.corpus == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest  # 16 GB: one guarded 16 GiB Lean slot
     timeout-minutes: 300
     steps:
@@ -135,16 +138,22 @@ jobs:
         name: Guard tests against real Lean
         run: python3 -B ci/guard/test_linux_lean.py -v
       - id: install-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/differential
           key: differential-install-v1-${{ runner.os }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lean-toolchain', 'formal/experimental/f0029/driver.py', 'formal/experimental/f0029/justfile', 'spock/**/*.rs', 'spock/**/Cargo.toml', 'spock/Cargo.lock', 'ci/guard/linux_lean.py', 'ci/differential/production_modules.py', 'ci/differential/justfile') }}
       - name: Clean Linux installation
         if: steps.install-cache.outputs.cache-hit != 'true'
         run: just -f ci/differential/justfile install-linux /tmp/differential
+      - if: github.event_name == 'push' && steps.install-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/differential
+          key: ${{ steps.install-cache.outputs.cache-primary-key }}
       - name: Corpus, regressions and seeds 1:40
+        if: github.event_name != 'push'
         run: just -f ci/differential/justfile pr /tmp/differential/driver /tmp/differential/production /tmp/differential-pr
-      - if: always()
+      - if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: differential-pr
@@ -231,7 +240,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The first shard also runs the corpus, regressions and graduation controls.
+        # The first shard also runs the corpus, regressions and graduation controls. Floors per
+        # shard: seeds 161:320 gave 29 certified safe and 61 certified violations per 100 seeds.
         include:
           - seeds: "1:100"
             corpus: ""
@@ -256,7 +266,7 @@ jobs:
       - name: Seeds ${{ matrix.seeds }}
         run: |
           just -f ci/differential/justfile run /tmp/differential/driver /tmp/differential/production /tmp/differential-nightly \
-            --seeds ${{ matrix.seeds }} ${{ matrix.corpus }} --min-safe 25 --min-violation 25 --min-reached 34 --shrink
+            --seeds ${{ matrix.seeds }} ${{ matrix.corpus }} --min-safe 20 --min-violation 40 --min-reached 34 --shrink
       - if: always()
         uses: actions/upload-artifact@v4
         with:
