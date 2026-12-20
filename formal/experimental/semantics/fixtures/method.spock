@@ -1,0 +1,50 @@
+// An unsupported method is a gap before its operands are evaluated. A state helper is
+// called on `self` only, so a sequence method never reaches a helper of the same name.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn faulting(self) -> Bool {
+        [2, 7].push(1 / 0).len() == 3
+    }
+
+    fn clean(self) -> Bool {
+        [2, 7].push(1).len() == 3
+    }
+
+    fn push(self, v: Int) -> Seq<Int> {
+        [1, 2, 3, 4]
+    }
+
+    fn collide(self) -> Bool {
+        [2, 7].push(1).len() == 4
+    }
+}
+
+model faulting {
+    init = State::init;
+    next = State::next;
+    invariants = [State::faulting];
+}
+
+model clean {
+    init = State::init;
+    next = State::next;
+    invariants = [State::clean];
+}
+
+model collide {
+    init = State::init;
+    next = State::next;
+    invariants = [State::collide];
+}

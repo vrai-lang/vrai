@@ -1,0 +1,12 @@
+// Sequences of Booleans stay excluded.
+struct State { flags: Seq<Bool> }
+impl State {
+    action init() -> State { State { flags: [true, false] } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { true }
+}
+model flags {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

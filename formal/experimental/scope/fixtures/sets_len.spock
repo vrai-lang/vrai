@@ -1,0 +1,14 @@
+// Set difference under a length read.
+type Proc;
+struct State { a: Set<Proc>, b: Set<Proc>, n: 0..=3 }
+impl State {
+    action init() -> State { State { a: {}, b: {}, n: 0 } }
+    action next(self) -> State { any { Self { ..self, n: (self.a - self.b).len() }, self } }
+    fn ok(self) -> Bool { self.n <= 3 }
+}
+model sets {
+    type Proc = {p, q};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

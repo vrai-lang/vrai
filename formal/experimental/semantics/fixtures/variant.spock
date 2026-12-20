@@ -1,0 +1,28 @@
+// A bound inside a variant payload is a generated check in slot 0.
+
+type Mode = | Idle | Busy(0..=2)
+
+struct State {
+    m: Mode,
+}
+
+impl State {
+    action init() -> State {
+        State { m: Mode::Busy(1) }
+    }
+
+    action next(self) -> State {
+        any { Self { ..self, m: Mode::Busy(3) }, Self { ..self, m: Mode::Idle } }
+    }
+
+    fn always(self) -> Bool {
+        true
+    }
+}
+
+model payload {
+    init = State::init;
+    next = State::next;
+    invariants = [State::always];
+    deadlock = false;
+}

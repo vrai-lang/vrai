@@ -1,0 +1,27 @@
+// A generated range check and a faulting invariant fail at the same state.
+
+struct State {
+    x: 0..=3,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + 2 }
+    }
+
+    fn divides(self) -> Bool {
+        10 / (4 - self.x) > 0
+    }
+}
+
+model range_and_fault {
+    init = State::init;
+    next = State::next;
+    invariants = [State::divides];
+    deadlock = false;
+}

@@ -1,0 +1,26 @@
+// The disclosed round 5 bound-arm regression: a helper whose choice arms call earlier
+// helpers. In the fragment whatever the translator does.
+type Bin;
+struct Rack { fill: Map<Bin, 0..=1> }
+impl Rack {
+    action init() -> Rack { Rack { fill: { i -> 0 for i: Bin } } }
+    action clear(self, bin: Bin) -> Rack {
+        Rack { fill: self.fill.update(bin, 0) }
+    }
+    action add(self, bin: Bin) -> Rack {
+        require self.fill[bin] < 1;
+        Rack { fill: self.fill.update(bin, self.fill[bin] + 1) }
+    }
+    action route(self) -> Rack {
+        any target: Bin { self.clear(target), self.add(target) }
+    }
+    action next(self) -> Rack { self.route() }
+    fn stocked(self) -> Bool { all b: Bin { self.fill[b] >= 0 } }
+}
+model bins {
+    type Bin = {left, right};
+    init = Rack::init;
+    next = Rack::next;
+    invariants = [Rack::stocked];
+    deadlock = true;
+}

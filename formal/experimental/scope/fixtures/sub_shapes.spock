@@ -1,0 +1,19 @@
+// Integer subtraction through a helper result, a table lookup, a binder and a parameter.
+type Proc;
+struct State { t: Map<Proc, 0..=3>, n: 0..=3 }
+impl State {
+    action init() -> State { State { t: { p -> 3 for p: Proc }, n: 3 } }
+    fn left(self) -> Int { self.n - 1 }
+    action take(self, p: Proc, k: Int) -> State {
+        require self.t[p] - k >= 0 && self.left() - 0 >= 0;
+        Self { ..self, t: self.t.update(p, self.t[p] - k) }
+    }
+    action next(self) -> State { any { any p: Proc { self.take(p, 1) }, self } }
+    fn ok(self) -> Bool { all i in 0..2 { i - 1 < 3 } }
+}
+model shapes {
+    type Proc = {p, q};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

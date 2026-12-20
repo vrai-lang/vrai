@@ -1,0 +1,15 @@
+// The only request is a generated check from a bounded variant payload.
+type Mode = | Idle | Busy(0..=2)
+struct State { mode: Mode }
+impl State {
+    action init() -> State { State { mode: Idle } }
+    action next(self) -> State {
+        if self.mode == Idle { State { mode: Busy(0) } } else { State { mode: Idle } }
+    }
+}
+model modes {
+    init = State::init;
+    next = State::next;
+    invariants = [];
+    deadlock = false;
+}

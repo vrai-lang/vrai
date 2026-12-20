@@ -1,0 +1,131 @@
+// Which failure is named when one state has several.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + 1 }
+    }
+
+    action jump(self) -> State {
+        Self { ..self, x: self.x + 10 / (2 - self.x) }
+    }
+
+    action edge(self) -> State {
+        require self.x < 2;
+        Self { ..self, x: self.x + 1 + 0 / (1 - self.x) }
+    }
+
+    action branch(self) -> State {
+        any {
+            Self { ..self, x: 1 },
+            Self { ..self, x: 10 / self.x },
+        }
+    }
+
+    fn not_one(self) -> Bool {
+        self.x != 1
+    }
+
+    fn small(self) -> Bool {
+        self.x < 2
+    }
+
+    fn not_two(self) -> Bool {
+        self.x != 2
+    }
+
+    fn below_three(self) -> Bool {
+        self.x < 3
+    }
+
+    fn nonzero(self) -> Bool {
+        10 / (2 - self.x) != 0
+    }
+
+    fn nonzero_too(self) -> Bool {
+        20 / (2 - self.x) != 0
+    }
+
+    fn divides(self) -> Bool {
+        10 / (2 - self.x) > 0
+    }
+}
+
+model false_then_fault {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small, State::divides];
+    deadlock = false;
+}
+
+model fault_then_false {
+    init = State::init;
+    next = State::next;
+    invariants = [State::divides, State::small];
+    deadlock = false;
+}
+
+model two_false {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small, State::not_two];
+    deadlock = false;
+}
+
+model step_fault_and_false {
+    init = State::init;
+    next = State::jump;
+    invariants = [State::not_two];
+    deadlock = false;
+}
+
+model step_fault {
+    init = State::init;
+    next = State::jump;
+    deadlock = false;
+}
+
+model deadlock_and_false {
+    init = State::init;
+    next = State::next;
+    invariants = [State::below_three];
+}
+
+model two_faults {
+    init = State::init;
+    next = State::next;
+    invariants = [State::nonzero, State::nonzero_too];
+    deadlock = false;
+}
+
+model step_fault_and_fault {
+    init = State::init;
+    next = State::jump;
+    invariants = [State::nonzero];
+    deadlock = false;
+}
+
+model deadlock_and_step_fault {
+    init = State::init;
+    next = State::edge;
+}
+
+model successor_first {
+    init = State::init;
+    next = State::branch;
+    invariants = [State::not_one];
+    deadlock = false;
+}
+
+model deadlock_only {
+    init = State::init;
+    next = State::next;
+}

@@ -1,0 +1,20 @@
+// Storing a negative integer into a Nat field faults.
+
+struct State {
+    n: Nat,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 1 }
+    }
+
+    action next(self) -> State {
+        Self { ..self, n: self.n - 1 }
+    }
+}
+
+model countdown {
+    init = State::init;
+    next = State::next;
+}

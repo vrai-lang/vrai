@@ -1,0 +1,56 @@
+// The Nat check of an `update` follows the receiver's static type. A valued `if` has the
+// type of its first branch, so a `Map<D, Nat>` first branch checks the update even when
+// the other branch is taken, and an unchecked first branch does not.
+
+type D;
+
+struct State {
+    a: Map<D, Nat>,
+    b: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { a: { p -> 0 for p: D }, b: false }
+    }
+
+    action next(self) -> State {
+        Self { ..self, b: true }
+    }
+
+    action let_then(self) -> State {
+        any p: D {
+            let t = if 1 == 2 { self.a } else { { q -> 0 for q: D } };
+            require t.update(p, 0 - 1).len() == 2;
+            self
+        }
+    }
+
+    fn nat_first(self) -> Bool {
+        all p: D { (if 1 == 2 { self.a } else { { q -> 0 for q: D } }).update(p, 0 - 1).len() == 2 }
+    }
+
+    fn int_first(self) -> Bool {
+        all p: D { (if self.b { { q -> 0 for q: D } } else { self.a }).update(p, 0 - 1).len() == 2 }
+    }
+}
+
+model nat_first {
+    type D = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::nat_first];
+}
+
+model let_then {
+    type D = {a, b};
+    init = State::init;
+    next = State::let_then;
+}
+
+model int_first {
+    type D = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::int_first];
+}

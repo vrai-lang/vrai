@@ -1,0 +1,18 @@
+// Generic helper specialized at a set type.
+type Proc;
+struct Box<T> { v: T }
+impl<T> Box<T> {
+    fn pick(a: T, b: T) -> T { a }
+}
+struct State { s: Set<Proc> }
+impl State {
+    action init() -> State { State { s: Box::<Set<Proc>>::pick({}, {}) } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.s.len() <= 2 }
+}
+model m {
+    type Proc = {p, q};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

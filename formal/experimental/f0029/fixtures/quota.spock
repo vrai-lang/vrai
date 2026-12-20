@@ -1,0 +1,21 @@
+type Port;
+struct Quota { left: Map<Port, Nat> }
+impl Quota {
+    action init() -> Quota { Quota { left: { p -> 3 for p: Port } } }
+    action pay(self, p: Port) -> Quota {
+        require all q: Port { self.left[q] + 1 <= 4 };
+        require self.left[p] > 0;
+        Quota { left: self.left.update(p, self.left[p] - 1) }
+    }
+    action next(self) -> Quota { any p: Port { self.pay(p) } }
+    fn bounded(self) -> Bool { all p: Port { self.left[p] + 1 <= 4 } }
+    fn cap(self) -> Bool { all p: Port { self.left[p] <= 3 } }
+}
+model quota {
+    type Port = {first, second};
+    init = Quota::init;
+    next = Quota::next;
+    invariants = [Quota::bounded];
+    inductive = [Quota::cap];
+    deadlock = false;
+}

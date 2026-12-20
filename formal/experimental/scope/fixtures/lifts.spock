@@ -1,0 +1,26 @@
+// Reconstructed from the public round 5 diagnosis of tfw6qz, not the sealed source: the
+// first arm of `ride` calls the earlier helper `board`.
+type Lift;
+struct State { riders: Map<Lift, 0..=2>, moves: Int }
+impl State {
+    action init() -> State { State { riders: { l -> 0 for l: Lift }, moves: 0 } }
+    action board(self, l: Lift) -> State {
+        Self { ..self, riders: self.riders.update(l, self.riders[l] + 1), moves: self.moves + 1 }
+    }
+    action alight(self, l: Lift) -> State {
+        require self.riders[l] > 0;
+        Self { ..self, riders: self.riders.update(l, self.riders[l] - 1), moves: self.moves + 1 }
+    }
+    action ride(self, l: Lift) -> State {
+        any { self.board(l), self.alight(l) }
+    }
+    action next(self) -> State { any l: Lift { self.ride(l) } }
+    fn moves_counted(self) -> Bool { self.moves >= 0 }
+}
+model lifts {
+    type Lift = {east};
+    init = State::init;
+    next = State::next;
+    invariants = [State::moves_counted];
+    deadlock = false;
+}
