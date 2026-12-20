@@ -5,6 +5,82 @@ pair-test safe mutant:
     just --justfile ../challenge/justfile preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m generator.test_pair {{quote(safe)}} {{quote(mutant)}}
 
+# Host only. Do not reuse an installation or a retained CLI result.
+acceptance delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    delivery={{quote(delivery)}}
+    [[ "$delivery" = /*/delivery-v2 && -z "$(git status --porcelain)" ]]
+    just --justfile ../challenge/justfile preflight
+    out=$(mktemp -d /private/tmp/generator576.XXXXXXXX)
+    echo "Generator results $out"
+    mkdir "$out/modules"
+    runner="$delivery/lane_lean.py"
+    cd ..
+    just experimental-induction-modules "$runner" "$out/modules" 2>&1 | tee "$out/induction.log"
+    just experimental-driver-modules "$runner" "$out/modules" 2>&1 | tee "$out/modules.log"
+    just --justfile challenge/justfile preflight
+    just experimental-record-tools "$delivery" "$out/tools" 2>&1 | tee "$out/tools.log"
+    just experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" \
+        "$out/tools/spock" "$out/driver" 2>&1 | tee "$out/install.log"
+    [[ "$out/driver/proof-only/python" -ef "{{python_bin}}/python3" ]]
+    just --justfile challenge/justfile preflight
+    "{{python_bin}}/python3" -B -OO -m generator.acceptance "$out/driver" "$out/results" 2>&1 | tee "$out/cli.log"
+    just --justfile generator/justfile replay "$out"
+    [[ -z "$(git status --porcelain)" ]]
+
+# Host only. All test modules stay outside the installation. Rebuild the
+# positive proof and check the CLI candidate without invoking search again.
+replay host:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    host={{quote(host)}}
+    [[ "$host" = /private/tmp/generator576.* && "$host" != *:* ]]
+    tools="$host/driver/proof-only"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    safe="$host/results/safe/proof"
+    mutant="$host/results/mutant/check"
+    just stage "$host/results/safe/check" "$safe"
+    cp ActorControls.lean Barrier{Rows,Controls}.lean "$safe/"
+    cp "$tools/FiniteVerify.lean" Barrier{Rows,Violation}.lean "$mutant/"
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check() {
+        local dir="$1" leaf="$2"
+        just --justfile ../challenge/justfile preflight
+        [[ ! -e "$dir/$leaf.olean" ]]
+        (cd "$dir" && "{{python_bin}}/python3" -B "$runner" --lean-path "$dir:$tools/modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean") 2>&1 | tee "$dir/$leaf.log"
+    }
+    for leaf in DriverProbe InductionSelect ParametricInput ParametricBase ParametricStep FamilyActionEvidence \
+        FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence FamilyInductionEvidence DriverUniversal \
+        ActorControls BarrierRows BarrierControls; do
+        check "$safe" "$leaf"
+    done
+    for leaf in FiniteVerify BarrierRows BarrierViolation; do
+        check "$mutant" "$leaf"
+    done
+    just audit "$safe" "$mutant"
+
+audit safe mutant: (pair-test safe mutant)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    safe={{quote(safe)}}
+    mutant={{quote(mutant)}}
+    grep -Fx '{"outcome":"candidate"}' "$safe/proposal.json"
+    grep -Fx '7 record preservation obligations' "$safe/ParametricStep.log"
+    for dir in "$safe" "$mutant"; do
+        expected=25
+        if [[ "$dir" = "$mutant" ]]; then expected=4; fi
+        [[ $(grep -hF 'depends on axioms:' "$dir"/*.log | wc -l) -eq $expected ]]
+        if grep -hF 'depends on axioms:' "$dir"/*.log | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
+    done
+    grep -Fx "'F0029.Induction.Run.agreedEverySize' depends on axioms: [propext, Classical.choice, Quot.sound]" "$safe/DriverUniversal.log"
+    grep -Fx "'F0029.Finite.Run.Barrier.reached' depends on axioms: [propext, Classical.choice, Quot.sound]" "$mutant/BarrierViolation.log"
+    echo 'PASS structural family and exact six-state violation, 29 standard axiom reports'
+
 # Print a guarded direct command to run from this directory.
 leaf shared out module:
     #!/usr/bin/env bash
@@ -93,7 +169,7 @@ case-leaf shared generator out module:
     [[ "$out" = /private/tmp/* && "$out" != *:* && "$module" =~ ^[A-Za-z]+$ ]]
     just --justfile ../challenge/justfile preflight
     case "$module" in
-        BarrierRows|BarrierControls|BarrierViolation) cp "$module.lean" "$out/" ;;
+        ActorControls|BarrierRows|BarrierControls|BarrierViolation) cp "$module.lean" "$out/" ;;
     esac
     [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
