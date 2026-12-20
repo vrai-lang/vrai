@@ -52,6 +52,27 @@ whole cover for membership. The final proof covers all remaining rows,
 even when the schedule is empty. The issuance theorem, replay checks
 and trusted quotation and rendering boundaries stay the same.
 
+## Scope of every-N certification
+
+The [#576 decision](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890934860)
+recognizes the every-N generator as a demonstrated production-backed
+capability within its [documented grammar](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890058410).
+In [round two](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890749676),
+the installed driver automatically certified two independently authored
+protocols on the first attempt. For every positive population size, it
+established invariant preservation, fault freedom, deadlock freedom and
+production correspondence. Both mutants produced the predicted counterexamples.
+
+The procedural disclosures in the round-two report apply. Both protocols
+added obligations within [familiar protocol classes](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890782058).
+The [round-one failure](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7885904253)
+stands. The generator could not prove deadlock freedom for the safe input.
+
+The public feature remains experimental pending full-corpus CI, human
+sign-off on the [statement audit](https://github.com/vrai-lang/vrai/issues/577)
+and integration. The priorities now are broader coverage and lower
+certification cost.
+
 ## Conditions for graduation
 
 Users supply models, properties and any necessary strengthening in the
