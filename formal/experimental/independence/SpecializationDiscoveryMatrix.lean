@@ -1,5 +1,6 @@
 import Observe
 import SpecializationDiscoveryEvidence
+import SpecializationDiscoveryReferences
 
 /-! Executable differential evidence on unmodified parser exports. This
 driver gets only the graph and model name. The existing generator's row
@@ -57,6 +58,8 @@ def checkAllocations (i : Inventory) (st : St) : Except String Unit := do
 
 def matrixRow (g : Graph) (model : String) : Except String Json := do
   let i ← (discover g model).mapError fun e => s!"discovery: {repr e}"
+  let .ok run := execute checkDepth i.source.start | throw "production did not complete"
+  unless referencesOK i run do throw s!"references: {repr (paths run.callersDone)} vs {repr i.records}, {repr (references run.callersDone)} vs {repr i.edges}"
   let st ← Pipeline.Surface.Front.run g model
   checkAllocations i st
   let answers ← i.hits.mapM (results g st i)

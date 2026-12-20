@@ -17,6 +17,7 @@ inductive Mode where
 structure Visit where
   site : Site
   probe : Bool
+  enclosing : String
 
 def Visit.requests (v : Visit) := if v.probe then [v.site,v.site] else [v.site]
 
@@ -75,33 +76,39 @@ def scanExpr (s : St) (u : Nat) : Nat → Mode → Expr → Scan
       let right ← scan (if step then .step else .value) e
       return guardSites ++ left ++ right
     | .call (.mk (.genericPath p ts (some m)) csp) args =>
-      let v : Visit := ⟨⟨u,p,m,ts,args,csp,sp⟩,mode != .value⟩
+      let v : Visit := ⟨⟨u,p,m,ts,args,csp,sp⟩,mode != .value,""⟩
       let nested ← allSites args fun | .mk _ e => value e
-      return v :: nested
+      unless nested.isEmpty do throw .unsupported
+      return [v]
     | _ => throw .unsupported
 
 def callableSites (s : St) (u : Nat) (f : FnItem) : Scan :=
   blockSites (scanExpr s u checkDepth) (f.kind == .action) f.body
 
+def namedSites (s : St) (u : Nat) (item : Option Ident × Option Path × FnItem) : Scan := do
+  let (owner,iface,f) := item
+  let .ok (k,_) := (inUnit u (callableKey owner f iface)).run s | throw .declarations
+  return (← callableSites s u f).map fun v => {v with enclosing := k}
+
 /-- Exactly the list reader used by defineCallables. Generic declarations
 are registered, not traversed as ordinary bodies. Includes uncalled bodies. -/
 def unitSites (s : St) (u : Nat) : Scan := do
   let .ok (fs,_) := (inUnit u fnItems).run s | throw .declarations
-  allSites fs fun (_,_,f) => callableSites s u f
+  allSites fs (namedSites s u)
 
 def visits (s : St) : Scan := allSites (List.range s.units.size) (unitSites s)
 
 theorem call_first {s u n mode p ts m csp args sp vs}
     (ok : scanExpr s u (n+1) mode
       (.mk (.call (.mk (.genericPath p ts (some m)) csp) args) sp) = .ok vs) :
-    ∃ rest, vs = ⟨⟨u,p,m,ts,args,csp,sp⟩,mode != .value⟩ :: rest ∧
-      allSites args (fun | .mk _ e => scanExpr s u n .value e) = .ok rest := by
+    vs = [⟨⟨u,p,m,ts,args,csp,sp⟩,mode != .value,""⟩] ∧
+      allSites args (fun | .mk _ e => scanExpr s u n .value e) = .ok [] := by
   rw [scanExpr] at ok
   cases h : allSites args (fun | .mk _ e => scanExpr s u n .value e) with
   | error => simp [h,Bind.bind,Except.bind] at ok
   | ok l =>
-    simp [h,Bind.bind,Except.bind,pure,Except.pure] at ok
-    exact ⟨_,ok.symm,rfl⟩
+    cases l <;> simp [h,Bind.bind,Except.bind,pure,Except.pure] at ok
+    exact ⟨ok.symm,rfl⟩
 
 theorem visit_nonempty (v : Visit) : v.requests ≠ [] := by
   unfold Visit.requests
@@ -109,7 +116,7 @@ theorem visit_nonempty (v : Visit) : v.requests ≠ [] := by
 
 theorem unit_origin {s u vs} (ok : unitSites s u = .ok vs) :
     ∃ fs t, (inUnit u fnItems).run s = .ok (fs,t) ∧
-      allSites fs (fun (_,_,f) => callableSites s u f) = .ok vs := by
+      allSites fs (namedSites s u) = .ok vs := by
   unfold unitSites at ok
   split at ok <;> try contradiction
   exact ⟨_,_,by assumption,ok⟩
