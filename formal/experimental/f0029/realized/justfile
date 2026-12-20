@@ -27,6 +27,7 @@ _source out module:
     just --justfile ../challenge/justfile preflight
     case "$module" in
         Receipt*) src=../bridge ;;
+        FamilyGoals) printf 'import DerivedRanges\n' > "$out/$module.lean"; exit 0 ;;
         Family*) src=.. ;;
         *) src=. ;;
     esac
@@ -45,7 +46,7 @@ leaf out module: (_source out module)
         -DwarningAsError=true -o "$module.olean" "$module.lean"
     printf '\n'
 
-# Host gate on a retained selection with cached shared modules. A separate
+# Host gate through production ElabSafe on a retained selection. A separate
 # output tree keeps every generated derivation distinct from its inputs.
 checker input generator shared:
     #!/usr/bin/env bash
@@ -76,7 +77,10 @@ checker input generator shared:
     for m in FamilyTemplate ReceiptPattern ReceiptGenerated FamilyPasses FamilyDispatcher FamilySetup \
         FamilyInit FamilyActions FamilyChecked FamilyRoute FamilyAnnotations RecordedProgram \
         FamilyDispatchTr FamilyVariantTr FamilyFieldValues FamilyFieldSteps DerivedLayout DerivedTerms \
-        DerivedCalls DerivedMoves DerivedStep; do
+        DerivedCalls DerivedMoves DerivedStep DerivedInit FamilyRequestList FamilyPlainRanges \
+        DerivedPredicates DerivedGoals DerivedRanges FamilyGoals FamilyComponents FamilySettings \
+        FamilyModelTr FamilyFullSettings FamilyFullTr FamilyAcceptedFull FamilyFrontend ReceiptRealized \
+        ReceiptGeneratedControls RealizationControls; do
         just _source "$out" "$m"
         check "$out" "$m" "$(cat "$out/path")"
     done
@@ -87,9 +91,15 @@ audit root:
     set -euo pipefail
     root={{quote(root)}}
     logs=("$root"/{family,production}/*.log)
-    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 53 ]]
+    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 84 ]]
     if grep -hF 'depends on axioms:' "${logs[@]}" | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
     for name in 'Bridge.Generated.correspondence' 'Induction.Run.recordedProgram' 'Induction.Run.checkedMove' \
-        'Induction.Run.derivedStep' 'Induction.Run.nextShape' 'Induction.Run.orderedStep'; do
+        'Induction.Run.derivedStep' 'Induction.Run.nextShape' 'Induction.Run.orderedStep' \
+        'Induction.Run.initialTranslation' 'Induction.Run.translateGoals' 'Induction.Run.rangeTranslation' \
+        'Induction.Run.requestAgreement' 'Bridge.Generated.realized' 'Bridge.Generated.everyPositive' \
+        'Bridge.Generated.originalVerdict' 'Bridge.Generated.Control.acceptedOutcomes' \
+        'Bridge.Generated.Control.templateChecks' 'Bridge.Generated.Control.rejectDomain' \
+        'Bridge.Generated.Control.rejectGuard' 'Bridge.Generated.Control.rejectOrder' \
+        'Bridge.Generated.Control.rejectPolicy'; do
         grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "${logs[@]}"
     done

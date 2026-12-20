@@ -126,3 +126,60 @@ costs on cached dependencies, excluding development attempts and the CLI.
 A layout attempt timed out at 3 million heartbeats. Proving the two
 table projection identities first brought the layout leaf to 3.98 s
 under a 240,000 heartbeat limit.
+
+## Checkpoint 16, production safety on lockage
+
+The remaining premise is discharged. The unchanged
+[`ReceiptRealized`](../../formal/experimental/f0029/bridge/ReceiptRealized.lean)
+now proves `F0029.Bridge.Generated.everyPositive` on this export.
+
+```lean
+(n : Nat) → 0 < n → ElabSafe (Tr.Frontend.tr (graphAt n)) request.2
+```
+
+`originalVerdict` covers the original two-boat export. The proof applies
+to the selected graph exported by the installed driver. Its only
+numerical premise is positivity. It requires no assumed successful
+checker run, translation, or search, and no additional user invariant.
+The installed driver still issued a structural result in the sealed run.
+This gate proves the production theorem separately on that retained input.
+
+* `DerivedInit` infers the typed initializer in field order, including
+  the map binder and its domain. `DerivedPredicates` derives each
+  `statePred` and `refName` in request order, including `property` and
+  `strengthening`. `DerivedGoals` uses the checked ordered equality to
+  carry the typing proofs over to the proposal.
+* `DerivedRanges` uses the production record, map, carrier and variant
+  rules to show that `typeOkOf` returns `none`. A generated predicate
+  would need its own derivation. The gate cannot silently omit one.
+* The staged `FamilyGoals` imports the generated derivations. Shared
+  `FamilyComponents` through `FamilyFrontend` compile unchanged. They
+  preserve the generated and requested occurrences, deadlock setting,
+  selected behavior and state layout through `trModel`, `trFull` and
+  `Tr.accept`. `Generated.realized` identifies the resulting model with
+  the proposed one. `Control.acceptedOutcomes` gives exact outcomes for
+  that accepted model, including order, multiplicity, faults and all
+  input states. The generated branch witnesses are proof data only.
+* [Controls](../../formal/experimental/f0029/realized/RealizationControls.lean)
+  independently empty the actor domain, negate actor guards, reverse the
+  ordered predicates and invert the deadlock flag. Each change rules out
+  the proposed model as the actual production result for every positive
+  size. The first three also fail the template comparison. Policy is
+  checked separately by `OutcomesAgree`. A rejected translation claim
+  makes no assertion of a reachable protocol violation.
+
+The final 17 guarded leaves took 75.68 s and peaked at 1237.2 MiB.
+Predicate derivation took 32.20 s and initialization took 13.63 s.
+The 49 successful leaves through the controls totaled 281.25 s, with a
+peak of 2002.2 MiB. Of that total, 259.11 s followed the local structural
+build, including 186.39 s after checkpoint 8. All 84 printed reports
+passed the three-axiom audit. The [checker recipe](../../formal/experimental/f0029/realized/justfile)
+rebuilds the full sequence from the retained export with cached shared
+dependencies. These are local leaf measurements, excluding staging,
+failed attempts and cold dependency builds. The earlier 57 s installed
+structural measurement includes CLI work, so the marginal installed cost
+still needs a paired measurement.
+
+This checkpoint covers the first family only. Barrier reuse, installed
+automatic selection of this endpoint and independent acceptance remain
+open. No signed claim or earlier challenge score changed.
