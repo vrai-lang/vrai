@@ -17,6 +17,8 @@ ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES}
          "RustSearchKernel": {"RustSearchQuote"},
          "RustSearchFront": {"RustSearchKernel"},
          "RustSearchPlain": {"RustSearchFront"},
+         "InstanceRustInit": {"RustSearchPlain", "InstanceRecord"},
+         "InstanceRustSwap": {"RustSearchKernel", "InstanceInput"},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}
 LIBRARY = {"Init", "Lean", "Std"}
 

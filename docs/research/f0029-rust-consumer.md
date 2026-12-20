@@ -358,6 +358,63 @@ The guarded module build including the continuation and axiom checks
 took 4.66 seconds and peaked at 1,271,742,464 bytes. Both reports used
 only the three standard axioms. These measurements exclude imports.
 
+The [recording bridge](../../formal/experimental/f0029/InstanceRustInit.lean)
+closes `First r` for either value of `r` on both checkpoint-16 captures.
+The first four checkpoints established the two equation registrations,
+the plain continuation, the match to the production declaration state
+and schedule, and the reusable `visitOne` rule. This last rule lifts
+one checked body visit through `defineCallable` and `inUnit` with the
+actual installed signature. It restores the caller's environment and
+retains precisely the resulting log. No shared #587 file changed.
+
+The remaining four checkpoints checked the recording result, applied
+the same proofs to the second packet, checked the controls and measured
+the marginal build cost. [InstanceRecord.initialPart](../../formal/experimental/f0029/InstanceRecord.lean)
+reads the initializer from the selected graph. It uses the existing
+[assignInteger and integerMap rules](../../formal/experimental/f0029/InstanceIntFields.lean),
+including `mapValue` for the binder and signed literal result. Their
+`Root.record` premise requires recording, which is why plain mode uses
+the stock equations instead. A direct comparison of the restored state
+exhausted 1.4 million heartbeats. Rewriting with `put_capture` closed
+that equality at the same limit.
+
+`Recorded` keeps the subject identity, exact production transition,
+type, resolution and pattern notes, freshness outside the written
+sites and an empty outgoing reference list for every key. Its state
+is the actual declaration state updated by `putLog`. `recordedTail`
+can resume at that state with a postcondition on the final state.
+`rejectUnchanged` rules out using the plain result in recording mode
+by reading the returned expression's type at its own source span.
+The [crossed-input control](../../formal/experimental/f0029/InstanceRustSwap.lean)
+loads the first packet with the second instance. The kernel proved
+the graphs equal and the graph-selector pairs unequal. A separate
+attempt to prove `sameInput` on that pair failed at kernel type checking.
+
+The second application required **zero new or edited proofs**.
+Both captures share a graph, so this measures reuse across selectors
+in one source file. The batch adds 17 theorems including the controls
+and edits no existing proof bodies. Fresh initializer outputs used
+the same cached production, numeric, packet and schedule dependencies.
+The table sums guarded wall and CPU seconds and takes the maximum
+single-process RSS. It excludes dependency builds and failed attempts.
+
+| Input | Plain wall | Instance input, dispatch and record wall | Recording bridge wall | Total wall | CPU | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one_proc` | 9.55 | 3.30 | 1.33 | 14.17 | 9.39 | 1,272,299,520 |
+| `two_procs` | 5.44 | 3.19 | 1.13 | 9.76 | 8.92 | 1,271,906,304 |
+
+The crossed-input control added 1.35 seconds. All 11 sequential
+invocations passed in 25.28 summed wall seconds. The 13 printed
+axiom reports used only the three standard axioms. These are
+diagnostic imports outside the 239-module generic consumer. The
+consumer source and compiled import checks still passed at 239/241.
+
+The next obligation in each mode is the `State::read` transition
+on the tail of the production schedule, followed by the other four
+bodies and pending-work drain. Settings, the recursion premise on the
+actual final reference graph, translation, discipline, candidate
+equality and request alignment remain open. Neither result can issue.
+
 ## Reproduction
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
@@ -400,8 +457,15 @@ failure times above come from running those targets individually.
 extends the component gate with the two diagnostic prefix checks.
 The `experimental-rust-search-plain` recipe adds the first plain call
 for each model using the same arguments.
-The lane ran the staging recipe and the individual guarded commands
-directly. The outer front recipe was dry-run only.
+`experimental-rust-search-init` takes those four arguments and extends
+the plain gate with recording and the crossed-input control. Include
+`InstanceBodies`, `InstanceIntFields`, `FamilyTableControls` and
+`FiniteFiles` in the shared dependencies, using the numeric family
+revision `14b535981` pinned by `experimental-instance-numeric`.
+The finite reader uses a private projection of the packet. The kernel
+checks its quoted graph and selector against the original packet.
+The lane ran the staging and individual guarded commands directly.
+The outer front, plain and init recipes were dry-run only.
 
 Still required for issuance are full production evidence, duplicate
 and generated-offset fixtures, installed B3 integration, a reviewed

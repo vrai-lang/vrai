@@ -2150,6 +2150,49 @@ experimental-rust-search-plain runner shared captures out:
             "$lean" -j1 -M16384 -DwarningAsError=true -o RustSearchPlain.olean RustSearchPlain.lean)
     done
 
+# The numeric instance library comes from experimental-instance-numeric.
+# This diagnostic leaf has no route to the receipt issuer.
+experimental-rust-search-init runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyTableControls InstanceBodies InstanceIntFields FiniteFiles; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-plain "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp Instance{Input,Dispatch,Record,RustInit}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            # InstanceInput uses the finite reader. sameInput checks its
+            # quoted graph and selected model against the original packet.
+            python3 -IB - <<'PY'
+    import json
+    from pathlib import Path
+    packet = json.loads(Path("rust-run.json").read_bytes())
+    Path("surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    Path("selection").write_text(packet["requested"]["model"], encoding="utf-8")
+    PY
+            for leaf in InstanceInput InstanceDispatch InstanceRecord; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                -DwarningAsError=true InstanceRustInit.lean
+        )
+    done
+    # Cross only the instance and kernel imports. Both original directories
+    # remain intact and the control cannot read its own matched instance.
+    mkdir "$out/cross"
+    cp "$out/one_proc/RustSearchKernel.olean" "$out/two_procs/InstanceInput.olean" \
+        InstanceRustSwap.lean "$out/cross/"
+    (cd "$out/cross" && python3 -B "$runner" --lean-path "$out/cross:$out:$shared" "$lean" \
+        -j1 -M16384 -DwarningAsError=true InstanceRustSwap.lean)
+
 # Full acceptance still requires both Established theorems.
 experimental-rust-search-controls runner shared captures out:
     #!/usr/bin/env bash
