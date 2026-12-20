@@ -248,10 +248,43 @@ def isolatedOver (g : Surface.Graph) (m : String) (S : List Val) : Bool :=
   | .ready ctx _ => S.all fun v => (successors ctx v).all (isolated v)
   | _ => false
 
+/-! ## Bounded table keys -/
+
+def intMap (ks : List Int) (v : Int) : Val := .map (.ofList (ks.map .int)) (.ofList (ks.map fun _ => .int v))
+
+def bk (round : Int) (m : Val) (b : Val) : Val := .record "State" ["round", "m", "b"] (.ofList [.int round, m, b])
+
+def bk0 : Val := bk 0 (intMap [0, 1] 0) (intMap [0, 1] 0)
+
+def mv (x y : Int) : Val := .map (.ofList [.int 0, .int 1]) (.ofList [.int x, .int y])
+
+/-- **The generated check reads bounded table keys.** In `bounded_keys`, a map whose key type
+is a range is checked at every key and every value, as the Rust engine checks it: with a slot
+per key (`m`) or whole (`b`, 100 keys). `within` is safe over the 6 states Rust reports. In
+each other model the check fails on the trace Rust reports, naming the field: keys 2 and 3 at
+the initial state (`at_init`) or after a step (`at_step`), key 100 in the whole map
+(`big_key`), and a value past 2 (`value_past`). Beside a false invariant, the generated
+check is named first (`with_invariant`). -/
+theorem bounded_keys :
+    Safe boundedKeys "within" ∧ (closureOf boundedKeys "within" 32).length = 6 ∧
+    checkReported boundedKeys "at_init" [bk 0 (intMap [0, 1, 2, 3] 0) (intMap [0, 1] 0)]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedKeys "at_step" [bk0, bk 1 (intMap [0, 1, 2, 3] 0) (intMap [0, 1] 0)]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedKeys "big_key" [bk0, bk 1 (intMap [0, 1] 0) (intMap [99, 100] 0)]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedKeys "value_past"
+      [bk0, bk 1 (mv 1 0) (intMap [0, 1] 0), bk 2 (mv 2 0) (intMap [0, 1] 0), bk 3 (mv 3 0) (intMap [0, 1] 0)]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedKeys "with_invariant" [bk0, bk 1 (intMap [0, 1, 2, 3] 0) (intMap [0, 1] 0)]
+      (.predicateFalse 0) = true ∧
+    checkReported boundedKeys "with_invariant" [bk0, bk 1 (intMap [0, 1, 2, 3] 0) (intMap [0, 1] 0)]
+      (.predicateFalse 1) = false :=
+  ⟨checkSafe_sound (S := closureOf boundedKeys "within" 32) (by decide +kernel), by decide +kernel⟩
+
 /-- The breadth-first exploration of the corpus `keyed_log` models finds as many states as
 Rust's exploration counts (103 and 83). This is a count of the explored lists, not a proof
-that they are closed. Their generated check is a gap at the bounded table key, so no verdict
-is claimed. -/
+that they are closed, and no verdict is claimed. -/
 theorem keyed_log_counts :
     (closureOf keyedLog "mem" 400).length = 103 ∧ (closureOf keyedLog "tail" 400).length = 83 := by
   decide +kernel
@@ -316,6 +349,8 @@ theorem trait_refusals :
       (var6DeclOpNotAction, "handle discipline: an operation that is not an action: reset"),
       (var6DeclReadGivesInstance, "handle discipline: a read that gives an instance: copy"),
       (var6DeclTwoOpsOneName, "handle discipline: two operations of an interface share a name"),
+      (var6UnboundTwoOps, "handle discipline: two operations of an interface share a name"),
+      (var6UnboundBadConstructor, "handle discipline: a constructor that does not return Self: mk"),
       (var6HandlerNotStruct, "handle discipline: a handler that is not a struct: Tag"),
       (var6ImplReadMovesSelf, "handle discipline: an operation implemented with another signature: peek")
     ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
@@ -335,5 +370,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.commit_refusals
 #print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.trait_refusals
+#print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

@@ -1,7 +1,6 @@
 // Effects pilot: a keyed log where each step writes a value at one key and reads that key
 // back. `read_back` says the value read is the value just written. `Mem` and `Tail` keep
-// it; `Zero`, whose `last` always returns 0, does not. Keys are atoms, since the semantics
-// reads no bounded table key.
+// it; `Zero`, whose `last` always returns 0, does not. Keys are atoms.
 
 type Node;
 

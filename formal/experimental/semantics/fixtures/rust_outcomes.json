@@ -66,6 +66,38 @@
    "kind": "ok"
   }
  },
+ "bounded_keys.spock": {
+  "at_init": {
+   "kind": "invariant",
+   "name": "State.m: Map<0..=1, 0..=2>",
+   "trace": 1
+  },
+  "at_step": {
+   "kind": "invariant",
+   "name": "State.m: Map<0..=1, 0..=2>",
+   "trace": 2
+  },
+  "big_key": {
+   "kind": "invariant",
+   "name": "State.b: Map<0..=99, Int>",
+   "trace": 2
+  },
+  "exit": 1,
+  "value_past": {
+   "kind": "invariant",
+   "name": "State.m: Map<0..=1, 0..=2>",
+   "trace": 4
+  },
+  "with_invariant": {
+   "kind": "invariant",
+   "name": "State.m: Map<0..=1, 0..=2>",
+   "trace": 2
+  },
+  "within": {
+   "distinct": 6,
+   "kind": "ok"
+  }
+ },
  "builtins.spock": {
   "concat": {
    "cause": "undefined",
@@ -1177,6 +1209,20 @@
   "good": {
    "kind": "error",
    "message": "Cell::reset is defined twice"
+  }
+ },
+ "var6_unbound_bad_constructor.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "an operation without `self` is the constructor: `action mk(..) -> Self;`"
+  }
+ },
+ "var6_unbound_two_ops.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Dup has two operations a"
   }
  },
  "var_dup_pattern.spock": {

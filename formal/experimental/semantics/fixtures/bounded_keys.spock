@@ -1,0 +1,70 @@
+// Bounded table keys: maps whose key type is a range. The generated check reads every key
+// against the key type and every value against the value type. `m` has a slot per key in
+// the Rust layout; `b`'s key type has 100 values, more than get slots, so it is checked
+// whole. A key outside the key type fails the check, in both layouts.
+
+type Node = 0..2;
+type Wide = 0..=3;
+type Big = 0..100;
+
+struct State {
+    round: Int,
+    m: Map<Node, 0..=2>,
+    b: Map<Big, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { round: 0, m: { k -> 0 for k: Node }, b: { k -> 0 for k: 0..=1 } }
+    }
+
+    action wide_init() -> State {
+        State { round: 0, m: { k -> 0 for k: Wide }, b: { k -> 0 for k: 0..=1 } }
+    }
+
+    action bump(self) -> State {
+        require self.round < 2;
+        any k: Node {
+            Self { ..self, round: self.round + 1, m: self.m.update(k, self.m[k] + 1) }
+        }
+    }
+
+    action widen(self) -> State {
+        require self.round < 2;
+        Self { ..self, round: self.round + 1, m: { k -> 0 for k: Wide } }
+    }
+
+    action big_widen(self) -> State {
+        require self.round < 1;
+        Self { ..self, round: self.round + 1, b: { k -> 0 for k: 99..=100 } }
+    }
+
+    action bump_more(self) -> State {
+        require self.round < 4;
+        any k: Node {
+            Self { ..self, round: self.round + 1, m: self.m.update(k, self.m[k] + 1) }
+        }
+    }
+
+    fn first(self) -> Bool {
+        self.round < 1
+    }
+}
+
+// Every key and value within its type: ok, 6 states.
+model within { init = State::init; next = State::bump; deadlock = false; }
+
+// Keys 2 and 3 at the initial state: the check fails there.
+model at_init { init = State::wide_init; next = State::bump; deadlock = false; }
+
+// Keys 2 and 3 after one step.
+model at_step { init = State::init; next = State::widen; deadlock = false; }
+
+// Key 100 in the map checked whole.
+model big_key { init = State::init; next = State::big_widen; deadlock = false; }
+
+// Keys within, a value past 2 after three steps.
+model value_past { init = State::init; next = State::bump_more; deadlock = false; }
+
+// The key check fails beside a false invariant: the generated check is named first.
+model with_invariant { init = State::init; next = State::widen; invariants = [State::first]; deadlock = false; }

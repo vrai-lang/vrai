@@ -218,7 +218,7 @@ An action's body is statements and a tail.
 * A function touches no instance.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
-* Each effect interface is well formed (`declCheck`), no type has a method defined twice, and
+* Each declared effect interface is well formed (`declCheck`), bound or not; no type has a method defined twice, and
   each operation of a bound interface is implemented with the same kind, `spec` flag, `self`,
   parameter types and result type (`conformance`).
 * Each state field is typed `any I`, `Map<K, any I>`, or neither, with no instance or handler
@@ -670,9 +670,10 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     match d.ty with
     | .mk (.path ⟨[m], _⟩ [k, v]) _ => m.text = "Map" && (ifaceOf names v).isSome && plainType k
     | _ => false
-  -- A model that binds no effect has no instances to discipline.
-  match if names = [] then none
-      else if let some w := effects.findSome? declCheck then some w
+  -- Every declared interface is checked, as Rust checks each at load; a model that binds no
+  -- effect has no instances to discipline.
+  match if let some w := effects.findSome? declCheck then some w
+      else if names = [] then none
       else if let some w := definedTwice items then some w
       else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
         some w
