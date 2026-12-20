@@ -1207,7 +1207,7 @@ experimental-driver-modules runner modules:
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
 
-# G4 research gate. Keep the extra production imports out of the installed driver.
+# G4 research gate. Its shared modules also enable the M8 experimental installation.
 # Supply completed experimental-driver-modules, the dump binary and a fresh output path.
 experimental-family-passes runner modules dump out:
     #!/usr/bin/env bash
@@ -1356,6 +1356,9 @@ experimental-driver-install runner modules dump cli out:
         sys.exit("experimental driver requires Python 3.10+")
     print(os.path.realpath(sys.executable))')
     ln -s "$interpreter" "$dir/python"
+    if [[ -f "$modules/FamilySafetyTransfer.olean" ]]; then
+        "$dir/python" -B -c 'from pathlib import Path; import production, sys; production.install(Path(sys.argv[1]))' "$dir"
+    fi
     (cd "$dir" && ./python -I -B driver.py pins)
 
 experimental-driver-test out:

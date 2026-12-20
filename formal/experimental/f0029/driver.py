@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 VERSION = "leanprover/lean4:v4.37.0"
 LEAN = Path.home() / ".elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
 MODULES = HERE / "modules"
+PRODUCTION = (MODULES / "FamilySafetyTransfer.olean").is_file()
 
 
 def require(condition: bool, reason: str) -> None:
@@ -52,6 +53,9 @@ def runner() -> Path:
 
 def pins() -> str:
     files = [LEAN, runner(), runner().with_name("lean_guard.py"), HERE / "runner"]
+    if PRODUCTION or (HERE / "production.json").exists():
+        require(PRODUCTION, "missing production modules")
+        files.extend([HERE / "production.py", HERE / "production.json"])
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
@@ -260,7 +264,14 @@ def induction_claim(q: dict, summary: dict) -> dict:
     return artifact
 
 
-def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
+def induction(work: Path, q: dict, *, proposing: bool, candidate: dict | None = None) -> tuple[dict, list]:
+    binding = None
+    if PRODUCTION:
+        import production
+        binding = production.binding(HERE, q)
+    if not proposing:
+        require(isinstance(candidate, dict) and ("production" in candidate) == (binding is not None)
+                and encode(candidate.get("production")) == encode(binding), "wrong production binding")
     phases = (["ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"]
               if strategy(q) == "parametric"
               else ["InductionInput", "InductionBase", "InductionSafety", "InductionAdvance",
@@ -270,7 +281,13 @@ def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
     for leaf in ["InductionSelect", *phases]:
         metrics.append(run_leaf(work, leaf, module=leaf != phases[-1], proposing=proposing, record=record))
     summary = decode((work / "claim.json").read_bytes())
-    return induction_claim(q, summary), metrics
+    artifact = induction_claim(q, summary)
+    if binding is not None:
+        require(summary["anchor"] == binding["anchor"], "wrong production anchor")
+        artifact["production"] = binding
+        if not proposing:
+            production.prove(work, metrics[-1])
+    return artifact, metrics
 
 
 def explain_open(work: Path, q: dict, error: OpenObligation) -> str:
@@ -332,7 +349,7 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
 
 def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
     if strategy(q) in ("inductive", "parametric"):
-        checked, metrics = induction(work, q, proposing=False)
+        checked, metrics = induction(work, q, proposing=False, candidate=artifact)
         require(encode(checked) == encode(artifact), "wrong induction subject")
         return safe(q), metrics
     payload = artifact.copy()
@@ -390,4 +407,7 @@ def main(phase: str) -> None:
 
 
 if __name__ == "__main__":
+    # Python -I omits the trusted install directory. Never import from the model root.
+    if PRODUCTION:
+        sys.path.insert(0, str(HERE))
     main(sys.argv[1])
