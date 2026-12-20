@@ -14,9 +14,14 @@ from driver import LEAN, encode, require
 from portable.package import PILOT, sources
 from production import FAMILIES, Family
 
-# Candidate fingerprints only. The driver never imports this test.
+# Historical fingerprints only. The driver never imports this test.
 BASE = "545d60136db4ae4e35b7e98258b3ac206b9b99ab"
 REVISION = "f1313cc98c10c8ae6ce03a5e016da3395ca135fa"
+M8 = {
+    "publish.spock": "99f1bb2779a4efe106d31ab433b62e2ffd80635a552d42d77ee206fad7315bf1",
+    "tcommit.spock": "26c22a84a50a1bc73f04f7e6276626ae9003883c94f84107f90ef4fc0f55f402",
+    "bounded_publish.spock": "af30bcffc394ace9a9c90f9305f3fe385d3634303e5ab1a11b9fc4897b3b0c29",
+}
 CANDIDATE = {
     "publish.spock": "7ea5974ff7f75a78304c169f8180cb9cba3e6d16af47b873bc701d50b974cf81",
     "tcommit.spock": "4f4df8537cebf4326d31e6c8d8920a017e74276f2cf1fe856b423d566de55fbc",
@@ -43,32 +48,31 @@ def check(family: Family, original: bytes, candidate: bytes) -> None:
     _, proof = sources(family.entry)
     names = {"InductionSelect": "DriverSelect", "ParametricBase": family.induction + "Base",
              "ParametricStep": family.induction + "Step"}
-    before = {names.get(module, module): sha256(path.read_bytes()).hexdigest()
-              for module, path in proof.items() if module != family.checker}
-    # The reviewed M8 and rejected #587 inputs differ from this checkout
-    # only at this leaf. Until review, neither pin can authorize the repair.
-    before["ParametricInput"] = sha256(original).hexdigest()
-    require(fingerprint(before) == family.templates_sha, f"{family.entry}: unexpected M8 map")
-    after = dict(before, ParametricInput=sha256(candidate).hexdigest())
-    pin = fingerprint(after)
-    print(family.entry, len(before), fingerprint(before), "->", pin, flush=True)
-    require(pin == CANDIDATE[family.entry], f"{family.entry}: unexpected #587 map")
-    updated = replace(family, templates_sha=pin)
+    current = {names.get(module, module): sha256(path.read_bytes()).hexdigest()
+               for module, path in proof.items() if module != family.checker}
+    before = dict(current, ParametricInput=sha256(original).hexdigest())
+    after = dict(current, ParametricInput=sha256(candidate).hexdigest())
+    old = replace(family, templates_sha=M8[family.entry])
+    rejected = replace(family, templates_sha=CANDIDATE[family.entry])
+    versions = (("M8", old, original, before), ("#587", rejected, candidate, after),
+                ("repair", family, proof["ParametricInput"].read_bytes(), current))
     with TemporaryDirectory() as tmp:
         stage = Path(tmp)
         for path in proof.values():
             shutil.copyfile(path, stage / path.name)
-        reject(family, stage, "stale M8.2 pin on repaired input")
-        reject(updated, stage, "#587 pin on repaired input")
-        (stage / "ParametricInput.lean").write_bytes(original)
-        require(family.templates(stage) == before, "driver and independent M8 map disagree")
-        reject(updated, stage, "#587 pin on stale input")
-        (stage / "ParametricInput.lean").write_bytes(candidate)
-        reject(family, stage, "stale M8.2 pin on #587 input")
-        require(updated.templates(stage) == after, "driver and independent map disagree")
-        with (stage / "DriverUniversal.lean").open("ab") as stream:
-            stream.write(b"\n")
-        reject(updated, stage, "unrelated template drift")
+        for label, expected, body, mapping in versions:
+            pin = fingerprint(mapping)
+            print(family.entry, label, len(mapping), pin, flush=True)
+            require(pin == expected.templates_sha, f"{family.entry}: unexpected {label} map")
+            (stage / "ParametricInput.lean").write_bytes(body)
+            require(expected.templates(stage) == mapping, "driver and independent map disagree")
+            for other, stale, _, _ in versions:
+                if label != other:
+                    reject(stale, stage, f"{other} pin on {label} input")
+            with (stage / "DriverUniversal.lean").open("ab") as stream:
+                stream.write(b"\n")
+            reject(expected, stage, f"{label} unrelated template drift")
+            shutil.copyfile(proof["DriverUniversal"], stage / "DriverUniversal.lean")
 
 
 def probe(runner: Path, modules: Path, out: Path, family: Family,
@@ -107,7 +111,7 @@ if __name__ == "__main__":
                 and out.is_relative_to("/private/tmp") and out.resolve() == out
                 and ":" not in str(out) + str(modules), "invalid proof paths")
         out.mkdir(mode=0o700)
-    require(CANDIDATE.keys() == FAMILIES.keys(), "unexpected M8 inventory")
+    require(M8.keys() == CANDIDATE.keys() == FAMILIES.keys(), "unexpected M8 inventory")
     original = subprocess.check_output(["git", "show", BASE + ":./ParametricInput.lean"], cwd=PILOT)
     body = subprocess.check_output(["git", "show", REVISION + ":./ParametricInput.lean"], cwd=PILOT)
     print("ParametricInput", sha256(original).hexdigest(),

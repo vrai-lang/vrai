@@ -1680,6 +1680,20 @@ experimental-production-accept runner base out gate="family": \
     (experimental-driver-install runner join(base, gate, "modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
     (experimental-production-test join(out, "driver") join(out, "acceptance"))
 
+# Render outside the build process. Reuse only tools and graph-independent modules.
+experimental-production-refresh runner seed out: (_production-scratch out) \
+    (experimental-driver-install runner join(seed, "proof-only/modules") join(seed, "proof-only/surface_ast_dump") join(seed, "spock") join(out, "driver")) \
+    (experimental-production-test join(out, "driver") join(out, "acceptance"))
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir "$out/reports"
+    for family in publish tcommit bounded_publish; do
+        saved="$out/acceptance"
+        if [[ "$family" != publish ]]; then saved="$saved/$family"; fi
+        python3 -B portable/issue.py "$saved" "$out/reports/$family.json"
+    done
+
 # Generate direct, sequential lane_lean.py calls outside the recipe process.
 experimental-rust-search-stage delivery out:
     python3 -IB rust_search_stage.py {{quote(delivery)}} {{quote(out)}}

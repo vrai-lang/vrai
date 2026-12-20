@@ -96,7 +96,7 @@ PUBLISH = Family(
      "FamilyColumn": "FamilySetColumn", "FamilyChecks": "FamilyAbsent"}, "ProductionEndpoints",
     source_sha="02a05c013f4586af22f0a21f0ced8958cb4248bb5687340c4cf3f911bc79553d",
     export_sha="bb6f9cd265024feb9a906ef482ddc5e999f5b5edec54f1ed47cc7248671e270b",
-    templates_sha="99f1bb2779a4efe106d31ab433b62e2ffd80635a552d42d77ee206fad7315bf1",
+    templates_sha="769362477abde00926246a28c2739533d101ff9534406e64e7a8922b1d129ae9",
     checker_sha="d6e761c97e7e9190488a526f1a68806403f8887b8fc79597eff00e461f2a731c",
 )
 TCOMMIT = Family(
@@ -109,7 +109,7 @@ TCOMMIT = Family(
      "FamilyChecks": "FamilyAbsent"}, "TcommitEndpoints",
     source_sha="24f339d4ea4cc69cc73d68e69d51a799c8ef520e22af381c583bfae10e08f831",
     export_sha="4535f85361fa4eee94dc7d26f432b7d2608626a2764984847cefa5065c62e71b",
-    templates_sha="26c22a84a50a1bc73f04f7e6276626ae9003883c94f84107f90ef4fc0f55f402",
+    templates_sha="7dd5a2ea24324046fe7a9a4271262c00e5f1c7720aa4201af4d554d4999ec972",
     checker_sha="1eb9b7d4719d102045295e8874cb97a4f58e884d7b39aca606329abbc9ee7812",
 )
 BOUNDED = Family(
@@ -120,7 +120,7 @@ BOUNDED = Family(
      "FamilyColumn": "FamilyStampColumn", "FamilyChecks": "FamilyStampRange"}, "BoundedEndpoints",
     source_sha="111c1937b8db87d75d499bd4c5562fc16a38370560569ebc10b73b7f54117935",
     export_sha="fde4f055b4136032679dd4c2cb481c3e30755098b1e58753d53bc0dbcf9d464b",
-    templates_sha="af30bcffc394ace9a9c90f9305f3fe385d3634303e5ab1a11b9fc4897b3b0c29",
+    templates_sha="496704df297a3537530a51a4596d23837eb17a02ac4f2f4e63436f4cd34abef0",
     checker_sha="c8d06cb15292282e084eea3c6b23818e30f9adf70dba15c67d64a1015d561d42",
 )
 FAMILIES = {f.entry: f for f in (PUBLISH, TCOMMIT, BOUNDED)}
