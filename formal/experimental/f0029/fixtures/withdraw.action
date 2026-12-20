@@ -1,0 +1,4 @@
+action advance(self, w: Worker) -> State {
+    require self.phase[w] == Sent;
+    Self { ..self, phase: self.phase.update(w, Waiting), published: self.published }
+}

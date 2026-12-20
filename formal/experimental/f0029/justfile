@@ -1229,6 +1229,18 @@ experimental-action-input dump source model out:
     cp DriverSelect.lean {{quote(out)}}/InductionSelect.lean
     cp ParametricInput.lean {{quote(out)}}/
 
+# Prepare only. The digest covers the original file, including whitespace.
+experimental-action-trial-input dump declaration sha256 out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    python3 -B action_trial.py prepare {{quote(declaration)}} {{quote(sha256)}} "$out"
+    just experimental-action-input {{quote(dump)}} "$out/trial.spock" workers "$out/proof"
+    python3 -B action_trial.py inspect {{quote(dump)}} {{quote(sha256)}} "$out"
+
+experimental-action-trial-test dump:
+    ACTION_DUMP={{quote(dump)}} python3 -B -m unittest test_action_trial
+
 # Standalone evidence gate. Needs experimental-driver-modules only.
 experimental-action-evidence runner modules dump source model out:
     #!/usr/bin/env bash
