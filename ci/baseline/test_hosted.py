@@ -213,3 +213,27 @@ class Reporting(unittest.TestCase):
             self.assertIsNone(result["disagreement"])
             self.assertTrue(result["strict_missing"])
             self.assertTrue(compare(old, safe, stop)["rust_missing"])
+
+
+class HostedWorkflow(unittest.TestCase):
+    def test_production_module_roots_trigger_hosted_acceptance(self):
+        from inventory import ROOT
+        import json
+        import subprocess
+
+        workflow = ROOT / ".github/workflows/strict-acceptance.yml"
+        doc = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
+                          "puts JSON.generate(YAML.safe_load(File.read(ARGV.first)))", str(workflow)]))
+        patterns = doc.get("on", doc.get("true"))["pull_request"]["paths"]
+        stage = ROOT / "formal/experimental/f0029"
+        modules = (stage / "rust-search.modules").read_text().split() + (stage / "rust-proof.modules").read_text().split()
+        roots = {m.split(".")[0] for m in modules if "." in m and not m.startswith("CertifiedRun.")}
+        roots.update(["experimental", "TypedTLA"])
+        uncovered = sorted(root for root in roots if f"formal/{root}/**" not in patterns and "formal/**" not in patterns)
+        self.assertEqual(uncovered, [], "installed checker sources outside trigger")
+        for name in ["build", "verify", "aggregate"]:
+            job = doc["jobs"][name]
+            self.assertEqual(job["runs-on"], "ubuntu-24.04")
+            self.assertLessEqual(job["timeout-minutes"], 210)
+        self.assertEqual(doc["jobs"]["aggregate"]["if"], "always()")
+        self.assertEqual(set(doc["jobs"]["aggregate"]["needs"]), {"build", "verify"})
