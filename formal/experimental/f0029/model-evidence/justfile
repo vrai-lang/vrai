@@ -1,0 +1,21 @@
+# #587. Fresh directory per source, using experimental-driver-modules.
+input dump source model out:
+    cd .. && just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}}
+
+check runner modules dump source model out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /* && "$modules$out" != *:* ]]
+    just input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence; do
+        df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
+        sourceDir="$out"
+        if [[ -f "$leaf.lean" ]]; then sourceDir="$PWD"; fi
+        (cd "$sourceDir" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean")
+    done
