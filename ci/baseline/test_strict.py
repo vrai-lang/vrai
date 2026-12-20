@@ -24,6 +24,15 @@ UNRUN = {REQ[0]: Status.NOT_CHECKED}
 
 
 def fixture(name: str) -> tuple[dict, int]:
+    if name == "legacy15":
+        # Synthetic, like legacy(): the in-tree consumer's incomplete report, unsupported and unchecked.
+        data = copy.deepcopy(fixture("safe")[0])
+        legacy(data)
+        data.update(verdict="incomplete", exit=15)
+        data["evidence"]["certification"] = {"status": "unsupported", "reason": "expect is set", "affected": []}
+        for claim in data["evidence"]["claims"]:
+            claim["certified"] = {"status": "unchecked", "why": {"reason": "prerequisite_unavailable"}}
+        return data, 15
     return json.loads((REAL / f"{name}.json").read_text()), int((REAL / f"{name}.exit").read_text())
 
 
@@ -206,6 +215,41 @@ GUARDS = {
 }
 
 
+LEGACY = {"flavor": "legacy"}
+INCOMPLETE = {
+    "incomplete_legacy_only": lambda d: None,
+    "incomplete_report": lambda d: d.update(error="boom"),
+    "incomplete_subject": lambda d: d["evidence"]["identity"]["model"]["binding"].update(model="other"),
+    "incomplete_scope": lambda d: d["evidence"].update(scope="weird"),
+    "incomplete_pins": lambda d: d["evidence"]["identity"]["tools"].update(spock="0" * 64),
+    "incomplete_inventory": lambda d: None,
+    "incomplete_establishes": lambda d: d["evidence"]["claims"][0].update(certified={"status": "established"}),
+    "incomplete_status": lambda d: d["evidence"]["certification"].update(status="not_requested"),
+}
+for _name, _change in INCOMPLETE.items():
+    GUARDS[_name] = ("legacy15", _change, {"flavor": "b3"} if _name == "incomplete_legacy_only" else dict(LEGACY))
+GUARDS["incomplete_inventory"] = ("legacy15", INCOMPLETE["incomplete_inventory"],
+                                  dict(LEGACY, requests=("invariants[0]:State::another",)))
+GUARDS["b3_invariants_only"] = ("safe", lambda d: d["evidence"]["claims"][0]["key"].update(kind="temporal"),
+                                {"requests": ("properties[0]:State::no_lost_update",)})
+
+# Every check shared by the two flavors is damaged again on the legacy envelope. Only the checks about
+# a checker claim exist for B3 alone; the rest differ in what they damage.
+B3_ONLY = {"safe_claim", "violation_claim", "b3_invariants_only", *INCOMPLETE}
+LEGACY_CHANGE = {
+    "subject": lambda d: d["evidence"]["identity"]["model"]["binding"].update(model="other"),
+    "scope": lambda d: d["evidence"]["certification"].update(scope="source_model"),
+    "one_invocation": lambda d: d["evidence"]["identity"].update(invocation="another"),
+    "safe_engine": lambda d: d["engine"]["report"].update(outcome={"kind": "invariant", "name": "x"}),
+}
+LEGACY_GUARDS = {}
+for _name, (_base, _change, _kwargs) in list(GUARDS.items()):
+    if _name in B3_ONLY or _name in ("damaged_install", "host_guard"):
+        continue
+    _damage = LEGACY_CHANGE.get(_name, _change)
+    LEGACY_GUARDS[_name] = (_base, (lambda d, c=_damage: (legacy(d), c(d))), dict(_kwargs, flavor="legacy"))
+
+
 def guard_test(name: str, base: str, change, kwargs: dict):
     def run(self: unittest.TestCase) -> None:
         data, code = edited(base, change)
@@ -292,6 +336,38 @@ class Legacy(unittest.TestCase):
         self.assertEqual(score(data, code, pins=None).outcome, Outcome.VERIFIER_FAILURE)
 
 
+class Gates(unittest.TestCase):
+    def test_guard_readiness_gate(self):
+        data, code = fixture("scope")
+        result = score(data, code)
+        self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE)
+        self.assertTrue(result.detail.startswith("readiness_rejected: scope admission"), result.detail)
+
+    def test_a_failed_proof_after_readiness_is_not_a_readiness_rejection(self):
+        proof = ("B1/B2 verifier Some(1): RustSearchReadiness: 0.688s, 1041858560 bytes\nexecutable premises "
+                 "passed, kernel check pending\nRustSearchKernel: 16.590s\nrow theorem checked\n"
+                 "RustSearchFront exit 1: RustSearchFront.lean:132:94: error: unsolved goals")
+        data, code = edited("refused", lambda d: d.update(error=proof))
+        result = score(data, code)
+        self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE)
+        self.assertFalse(result.detail.startswith("readiness_rejected"), result.detail)
+
+    def test_the_gates_reason_is_kept(self):
+        for reason in ("unsupported value BitVec", "unknown Type Rational", "plain check"):
+            text = f"B1/B2 verifier Some(1): RustSearchReadiness exit 1: RustSearchReadiness.lean:25:0: error: {reason}\n{{}}"
+            data, code = edited("refused", lambda d: d.update(error=text))
+            self.assertEqual(score(data, code).detail, f"readiness_rejected: {reason}")
+
+    def test_a_legacy_run_may_certify_temporal_and_assumption_requests_that_b3_refuses(self):
+        for kind, name in (("temporal", "properties"), ("assumption", "assumptions")):
+            requests = (f"{name}[0]:State::no_lost_update",)
+            data, code = edited("safe", lambda d: (legacy(d), d["evidence"]["claims"][0]["key"].update(kind=kind)))
+            self.assertEqual(score(data, code, requests=requests, flavor="legacy").outcome,
+                             Outcome.ENGINE_CERTIFICATE, kind)
+            data, code = edited("safe", lambda d: d["evidence"]["claims"][0]["key"].update(kind=kind))
+            self.assertEqual(score(data, code, requests=requests).outcome, Outcome.VERIFIER_FAILURE, kind)
+
+
 class Guards(unittest.TestCase):
     def test_guard_host_guard(self):
         data, code = fixture("hostload")
@@ -304,6 +380,8 @@ class Guards(unittest.TestCase):
 
 for _name, (_base, _change, _kwargs) in GUARDS.items():
     setattr(Guards, f"test_guard_{_name}", guard_test(_name, _base, _change, _kwargs))
+for _name, (_base, _change, _kwargs) in LEGACY_GUARDS.items():
+    setattr(Guards, f"test_guard_legacy_{_name}", guard_test(_name, _base, _change, _kwargs))
 
 
 if __name__ == "__main__":

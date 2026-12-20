@@ -210,7 +210,7 @@ just dispatch-red BASE                    # the harness before this change score
 ### Strict run over both inventories (B3 installation)
 
 `results/strict/{pinned,current}` hold the retained output, rows and report of
-`just strict-baseline` with the installation at `/private/tmp/m8-rows.lKZXlV8k/checker24`:
+`just strict-baseline` with a sealed installation (`$INSTALL` in the manifests):
 `spock` sha256 `e5a2f5ab…`, built from `eaf9880e8` (`codex/m8-driver`, `experimental-rust-evidence`),
 checker seal `e10aa665…`. Each report's tool identity must equal those pins. `just strict-rescore
 SNAPSHOT OUT` reproduces rows and report byte for byte without running a checker. The published
@@ -225,3 +225,14 @@ SNAPSHOT OUT` reproduces rows and report byte for byte without running a checker
 
 The legacy flavor (in-tree envelope without a claim) has a parser with controls but no installation
 on this host, so it is recorded as unavailable and never scored from a B3 run.
+
+Pin binding covers certified answers and legacy incomplete reports only: those print the tools they
+ran under, and the scorer requires them to equal the installation's pins. A refusal or an evidence
+failure prints no tool identity, so those rows are bound only by the runner, which reads the
+installation before the run, right after each identity's run, and at the end. Host paths are
+replaced by `$OUT`, `$INSTALL` and `$HOME` (`just strict-publish`) before results are committed.
+
+`readiness_rejected` marks a checker refusal in its first process (`RustSearchReadiness`), before
+any proof ran. Each report counts those by reason (scope admission, `unsupported value BitVec`,
+`unknown Type Rational`, `plain check`); `scope_admission` is the first reason alone. A proof that
+fails later (`tcommit three_rms`, "unsolved goals") stays a plain verifier failure.

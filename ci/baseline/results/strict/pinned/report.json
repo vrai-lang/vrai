@@ -33,6 +33,15 @@
   "reason": "no installation prints the in-tree strict envelope: it needs `certified-check` built by formal/experimental/certified `build` (lake) beside a CLI built from the same commit, and none exists on this host",
   "status": "unavailable"
  },
+ "pin_binding": "A certified answer, and a legacy incomplete report, must name tools equal to the installation's pins. A refusal or failure prints no tool identity, so those rows are bound only by the runner's check of the installation before and after each identity's run.",
+ "readiness_rejected": {
+  "by_reason": {
+   "scope admission": 5,
+   "unsupported value BitVec": 1
+  },
+  "files": 4,
+  "identities": 6
+ },
  "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
  "scope_admission": {
   "files": 3,

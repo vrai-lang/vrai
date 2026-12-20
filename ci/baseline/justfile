@@ -1,9 +1,11 @@
 # #586 full-corpus certification baseline: identity inventories and result rows.
 # DUMP is a surface_ast_dump binary (an experimental-driver-install's proof-only/surface_ast_dump).
 # Every OUT path must not exist yet. Snapshots are never pooled: each has its own inventory,
-# rows and aggregate. Set PYTHON to a Python 3.10 or later when python3 is older.
+# rows and aggregate. Set PYTHON to override the Python 3.12 or later it looks for.
 
-python := env_var_or_default("PYTHON", "python3")
+# Python 3.12 or later (tarfile data filter). The default python3 may be older: look for a newer one,
+# and fail clearly when there is none.
+python := if env_var_or_default("PYTHON", "") != "" { env_var("PYTHON") } else { `for p in python3.14 python3.13 python3.12 python3.15; do command -v "$p" && exit 0; done; echo "no python3.12 or later on PATH: set PYTHON" >&2; exit 1` }
 
 default:
     @just --list
@@ -172,3 +174,7 @@ strict-rescore snapshot out:
     {{python}} -B strict_run.py score "$out" "results/{{snapshot}}" "$out/rows.jsonl" "$out/report.json"
     cmp "$out/rows.jsonl" "$from/rows.jsonl"
     cmp "$out/report.json" "$from/report.json"
+
+# Publish a strict run without host paths, rescored from the sanitized copy. DEST must not exist.
+strict-publish snapshot out dest:
+    {{python}} -B strict_run.py publish {{quote(out)}} results/{{snapshot}} {{quote(dest)}}

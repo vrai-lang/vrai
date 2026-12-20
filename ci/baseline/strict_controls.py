@@ -69,7 +69,7 @@ def main() -> int:
     found = guards(source)
     sys.path.insert(0, str(HERE))
     import test_strict
-    tested = set(test_strict.GUARDS) | {"damaged_install", "host_guard"}
+    tested = set(test_strict.GUARDS) | {"damaged_install", "host_guard", "readiness_gate"}
     bad = 0
     with tempfile.TemporaryDirectory(prefix="strict-controls.") as tmp:
         work = Path(tmp).resolve()
@@ -81,10 +81,12 @@ def main() -> int:
         for name, span in found.items():
             (work / "strict.py").write_text(mutate(source, span))
             code, failed = run_tests(work)
-            wanted = f"test_guard_{name}"
-            verdict = "red" if wanted in failed else "NOT RED"
+            wanted = {f"test_guard_{name}"}
+            if name in test_strict.LEGACY_GUARDS:
+                wanted.add(f"test_guard_legacy_{name}")
+            verdict = "red" if wanted <= failed else f"NOT RED: {sorted(wanted - failed)}"
             print(f"guard removed: {name:26} {verdict} ({len(failed)} failing)")
-            bad += wanted not in failed
+            bad += not wanted <= failed
         (work / "strict.py").write_text(source)
         code, failed = run_tests(work)
         print(f"restored: {'green' if code == 0 else 'RED ' + str(sorted(failed))}")

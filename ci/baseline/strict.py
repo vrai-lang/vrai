@@ -53,6 +53,8 @@ REFUSED = re.compile(
 # The installed checker's Lean guard could not sample the host (`ps` stalled under load). The model
 # was not judged either way.
 HOST = re.compile(r"TimeoutExpired: Command '\('/bin/ps'")
+# The checker's first process refused the input before any proof ran: a gate on the model, not a failed proof.
+READINESS = re.compile(r"B1/B2 verifier Some\(1\): RustSearchReadiness exit 1: \S+: error: ([^\n]*)")
 LOAD = re.compile(r"(the model did not load|the graph did not read)")
 BUDGET = re.compile(r"deadline|timed out|time limit|exceeded", re.I)
 REJECTED = re.compile(r"B1/B2 verifier|source claim rejected|source report rejected|reply differs"
@@ -96,17 +98,18 @@ def parse(stdout: bytes) -> dict[str, Any]:
     return value
 
 
-def request_name(key: dict[str, Any], flavor: str = "b3") -> str:
-    kinds = KINDS if flavor == "legacy" else {"invariant": "invariants"}
-    require(key.get("kind") in kinds and isinstance(key.get("name"), str)
-            and type(key.get("occurrence")) is int, "claim key is not a request this flavor certifies")
-    return f"{kinds[key['kind']]}[{key['occurrence']}]:{key['name']}"
-
-
 FLAVORS = ("b3", "legacy")
 SCOPE = {"b3": "source_model", "legacy": "typed_model"}
 KINDS = {"invariant": "invariants", "step_property": "step_properties", "temporal": "properties",
          "assumption": "assumptions"}
+
+
+def request_name(key: dict[str, Any], flavor: str = "b3") -> str:
+    require(flavor == "legacy" or key.get("kind") == "invariant",
+            "this flavor certifies only invariant requests")  # guard: b3_invariants_only
+    require(key.get("kind") in KINDS and isinstance(key.get("name"), str) and type(key.get("occurrence")) is int,
+            "claim key is not a request this flavor certifies")
+    return f"{KINDS[key['kind']]}[{key['occurrence']}]:{key['name']}"
 
 
 def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], entry: str, model: str,
@@ -191,6 +194,9 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
         return Strict(Outcome.LOAD_FAILURE, None, None, unrun, text, engine_exit)
     if REFUSED.search(error):
         return Strict(Outcome.UNSUPPORTED, None, None, unrun, text, engine_exit)
+    gate = READINESS.match(error)
+    if gate:  # guard: readiness_gate
+        return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"readiness_rejected: {gate[1]}"[:300], engine_exit)
     if HOST.search(error):  # guard: host_guard
         return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"host guard stalled: {text}", engine_exit)
     if REJECTED.search(error):
@@ -203,27 +209,30 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
 
 
 def incomplete(envelope: dict[str, Any], requests: tuple[str, ...], entry: str, model: str,
-               pins: dict[str, str]) -> Strict:
+               pins: dict[str, str], flavor: str) -> Strict:
     """A legacy exit 15: a report assembled and judged incomplete. Never an answer."""
+    require(flavor == "legacy", "only the legacy envelope carries a report with exit 15")  # guard: incomplete_legacy_only
     report, engine = envelope["evidence"], envelope["engine"]
     require(isinstance(report, dict) and report.get("schema") == REPORT_SCHEMA and envelope["error"] is None,
-            "an incomplete run lacks its report")
+            "an incomplete run lacks its report")  # guard: incomplete_report
     identity, cert = report["identity"], report["certification"]
     require(identity["model"]["entry"].rsplit("/", 1)[-1] == entry.rsplit("/", 1)[-1]
-            and identity["model"]["binding"] == {"model": model, "bindings": {}} and report["scope"] in ("model", "subset"),
-            "the report is about another entry or model")
+            and identity["model"]["binding"] == {"model": model, "bindings": {}},
+            "the report is about another entry or model")  # guard: incomplete_subject
+    require(report["scope"] in ("model", "subset"), "unknown run scope")  # guard: incomplete_scope
     require(pins and {k: identity["tools"].get(k) for k in pins} == pins,
-            "the report names tools other than the installation that ran")
-    require([request_name(c["key"], "legacy") for c in report["claims"]] == list(requests),
-            "the report's requests are not the inventory's")
-    require(all(c["certified"] != {"status": "established"} for c in report["claims"]) or cert["status"] != "unsupported",
-            "an unsupported run establishes a request")
-    engine_exit = engine.get("exit") if isinstance(engine, dict) else None
+            "the report names tools other than the installation that ran")  # guard: incomplete_pins
+    require([request_name(c["key"], flavor) for c in report["claims"]] == list(requests),
+            "the report's requests are not the inventory's")  # guard: incomplete_inventory
     status = cert["status"]
+    require(status != "unsupported" or all(c["certified"] != {"status": "established"} for c in report["claims"]),
+            "an unsupported run establishes a request")  # guard: incomplete_establishes
+    require(status in ("unsupported", "inconclusive", "safe", "violation"),
+            f"incomplete run with certification {status}")  # guard: incomplete_status
+    engine_exit = engine.get("exit") if isinstance(engine, dict) else None
     unrun = {r: Status.NOT_CHECKED for r in requests}
     if status == "unsupported":
         return Strict(Outcome.UNSUPPORTED, None, None, unrun, str(cert["reason"])[:300], engine_exit)
-    require(status in ("inconclusive", "safe", "violation"), f"incomplete run with certification {status}")
     reason = cert.get("obligation") or "certified evidence over an incomplete engine run"
     return Strict(Outcome.OPEN_OBLIGATION, None, None, {r: Status.OPEN for r in requests}, str(reason)[:300], engine_exit)
 
@@ -246,8 +255,8 @@ def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | 
         require(isinstance(envelope["files"], list), "files is not a list")
         if code in ENGINE_EXIT:
             return certified(envelope, code, requests, entry, model, pins or {}, flavor)
-        if code == 15 and flavor == "legacy" and envelope["evidence"] is not None:
-            return incomplete(envelope, requests, entry, model, pins or {})
+        if code == 15 and envelope["evidence"] is not None:
+            return incomplete(envelope, requests, entry, model, pins or {}, flavor)
         return refused(envelope, code, requests)
     except (Contract, KeyError, TypeError, AttributeError) as error:
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"report contract, exit {code}: {error}"[:300])

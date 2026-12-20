@@ -2,6 +2,7 @@
 
     strict_run.py run INVENTORY INSTALL OUT [KEY ...]   one run per identity, serially; resumes in OUT
     strict_run.py score OUT PUBLISHED ROWS REPORT       rows and report from the retained output
+    strict_run.py publish OUT PUBLISHED DEST            DEST: the run without host paths, rescored
 
 INSTALL is a sealed installation: `spock`, `surface_ast_dump`, `build.txt`, `seal` and `checker/`,
 built together. The scorer reads only retained output, and binds every report to the installation
@@ -19,8 +20,11 @@ serial and wait for the five-minute load average to drop under LOAD_LIMIT.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
+import tarfile
+import tempfile
 import subprocess
 import sys
 import time
@@ -116,6 +120,9 @@ def attempts(inventory_path: Path, install: Path, out: Path, only: set[str]) -> 
                 tries += 1
                 code, timed_out, seconds, peak = run_one(command, STRICT_WALL, output, stem)
                 data = (output / f"{stem}.stdout").read_bytes()
+                # Read the installation again before this attempt is recorded, so a swap during one
+                # identity's run cannot sit under a row.
+                require(installation(install) == meta, f"{identity.key}: the installation changed during its run")
                 # The checker's Lean guard samples the host with `ps`, which can stall under load. That
                 # says nothing about the model: wait for the load and run it again, at most twice.
                 if tries < 3 and code == 150 and b"TimeoutExpired: Command" in data and b"/bin/ps" in data:
@@ -176,7 +183,12 @@ def report(out: Path, published: Path, rows_path: Path, report_path: Path) -> No
             answers[f"{r.outcome.value}:{r.verdict.value}"] = answers.get(f"{r.outcome.value}:{r.verdict.value}", 0) + 1
         if r.identity in facts:
             wall[r.outcome.value] = round(wall.get(r.outcome.value, 0.0) + facts[r.identity]["wall"], 1)
-    scope = [r for r in strict if "scope admission" in r.detail]
+    gate = [r for r in strict if r.detail.startswith("readiness_rejected: ")]
+    reasons: dict[str, int] = {}
+    for r in gate:
+        reason = r.detail.removeprefix("readiness_rejected: ")
+        reasons[reason] = reasons.get(reason, 0) + 1
+    scope = [r for r in gate if r.detail == "readiness_rejected: scope admission"]
     disagreements, extra = [], []
     for r in strict:
         base = rust[r.identity]
@@ -198,9 +210,50 @@ def report(out: Path, published: Path, rows_path: Path, report_path: Path) -> No
         "snapshot": inv.snapshot, "revision": inv.revision, "identities": len(inv.identities),
         "b3": {"outcomes": dict(sorted(table.items())), "answers": dict(sorted(answers.items()))},
         "legacy": {"status": "unavailable", "reason": LEGACY_REASON, "identities": len(inv.identities)},
+        "readiness_rejected": {"identities": len(gate), "files": len({r.identity.split()[0] for r in gate}),
+                               "by_reason": dict(sorted(reasons.items()))},
         "scope_admission": {"identities": len(scope), "files": len({r.identity.split()[0] for r in scope})},
+        "pin_binding": ("A certified answer, and a legacy incomplete report, must name tools equal to the installation's "
+                        "pins. A refusal or failure prints no tool identity, so those rows are bound only by the "
+                        "runner's check of the installation before and after each identity's run."),
         "disagreements": disagreements, "certified_where_rust_has_no_answer": extra, "cost": cost})
     print(f"{inv.snapshot}: {dict(sorted(table.items()))}; disagreements {len(disagreements)}")
+
+
+def sanitized(data: bytes, replacements: list[tuple[bytes, bytes]]) -> bytes:
+    for old, new in replacements:
+        data = data.replace(old, new)
+    return data
+
+
+def publish(out: Path, published: Path, dest: Path) -> None:
+    """The run without host paths, rescored from the sanitized copy so the published rows match it."""
+    require(not dest.exists(), f"{dest} exists")
+    meta = json.loads((out / "manifest.json").read_text())
+    replacements = [(os.fsencode(str(out)), b"$OUT"), (os.fsencode(meta["install"]), b"$INSTALL"),
+                    (os.fsencode(str(Path.home())), b"$HOME")]
+    with tempfile.TemporaryDirectory(prefix="strict-publish.") as tmp:
+        stage = Path(tmp)
+        (stage / "output").mkdir()
+        meta["install"] = "$INSTALL"
+        (stage / "manifest.json").write_text(json.dumps(meta, indent=1, sort_keys=True) + "\n")
+        lines = []
+        for a in read_attempts(out):
+            data = sanitized((out / "output" / a["stdout"]).read_bytes(), replacements)
+            (stage / "output" / a["stdout"]).write_bytes(data)
+            err = out / "output" / a["stdout"].replace(".stdout", ".stderr")
+            (stage / "output" / err.name).write_bytes(sanitized(err.read_bytes(), replacements))
+            a = json.loads(sanitized(json.dumps(a, sort_keys=True).encode(), replacements))
+            a["stdout_sha256"] = sha256(data)
+            lines.append(json.dumps(a, sort_keys=True))
+        (stage / "attempts.jsonl").write_text("".join(line + "\n" for line in lines))
+        dest.mkdir()
+        report(stage, published, dest / "rows.jsonl", dest / "report.json")
+        for name in ("manifest.json", "attempts.jsonl"):
+            (dest / name).write_bytes((stage / name).read_bytes())
+        with tarfile.open(dest / "output.tgz", "w:gz") as archive:
+            for path in sorted((stage / "output").iterdir()):
+                archive.add(path, arcname=f"output/{path.name}", filter=lambda t: (setattr(t, "mtime", 0), t)[1])
 
 
 def main(argv: list[str]) -> None:
@@ -208,6 +261,8 @@ def main(argv: list[str]) -> None:
         attempts(Path(argv[1]), Path(argv[2]), Path(argv[3]).resolve(), set(argv[4:]))
     elif argv[:1] == ["score"] and len(argv) == 5:
         report(Path(argv[1]), Path(argv[2]), Path(argv[3]), Path(argv[4]))
+    elif argv[:1] == ["publish"] and len(argv) == 4:
+        publish(Path(argv[1]).resolve(), Path(argv[2]), Path(argv[3]))
     else:
         sys.exit(__doc__)
 
