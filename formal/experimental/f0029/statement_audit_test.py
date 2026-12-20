@@ -1,6 +1,7 @@
 """Controls for the reviewed obligation pin of the statement audit (#577)."""
 
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -100,6 +101,36 @@ class ObligationPin(unittest.TestCase):
                     "\n".join([ROWS[0], ROWS[1].replace("M = Bool.true", "M = Bool.false")]) + "\n")
                 with self.assertRaises(SystemExit):
                     statement_audit.check_stated({"c": work})
+
+
+class InstalledManifest(unittest.TestCase):
+    def install(self, root: Path) -> None:
+        (root / "modules").mkdir()
+        (root / "modules" / "SemCheck.olean").write_bytes(b"checked")
+        (root / "RustSearchVerify.lean").write_text("theorem t : True := trivial\n")
+        hashes = {str(f.relative_to(root)): hashlib.sha256(f.read_bytes()).hexdigest()
+                  for f in root.rglob("*") if f.is_file()}
+        hashes["/host/bin/lean"] = "0" * 64
+        (root / "manifest.json").write_text(json.dumps({"hashes": hashes}))
+
+    def test_recorded_installation_passes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            self.install(Path(tmp))
+            statement_audit.check_manifest(Path(tmp))
+
+    def test_rebuilt_module_is_refused(self) -> None:
+        with TemporaryDirectory() as tmp:
+            self.install(Path(tmp))
+            (Path(tmp) / "modules" / "SemCheck.olean").write_bytes(b"weakened")
+            with self.assertRaises(SystemExit):
+                statement_audit.check_manifest(Path(tmp))
+
+    def test_unlisted_module_is_refused(self) -> None:
+        with TemporaryDirectory() as tmp:
+            self.install(Path(tmp))
+            (Path(tmp) / "modules" / "Extra.olean").write_bytes(b"extra")
+            with self.assertRaises(SystemExit):
+                statement_audit.check_manifest(Path(tmp))
 
 
 if __name__ == "__main__":

@@ -535,6 +535,22 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool,
     return work
 
 
+def check_manifest(installation: Path) -> None:
+    """The installed checker is the build its manifest records: every file of
+    the installation is listed, with its SHA-256. The manifest itself is not
+    tied to a reviewed source revision, and the host paths it lists (the
+    toolchain, the runner) are not checked here."""
+    hashes = json.loads((installation / "manifest.json").read_text())["hashes"]
+    listed = {k: v for k, v in hashes.items() if not k.startswith("/")}
+    present = {str(f.relative_to(installation)) for f in installation.rglob("*", recurse_symlinks=True)
+               if f.is_file() and f.name != "manifest.json"}
+    differ = sorted(k for k, v in listed.items()
+                    if k not in present or hashlib.sha256((installation / k).read_bytes()).hexdigest() != v)
+    unlisted = sorted(present - set(listed))
+    require(not differ and not unlisted, "the installation differs from its manifest:\n"
+            + "\n".join([f"changed {k}" for k in differ] + [f"unlisted {k}" for k in unlisted]))
+
+
 def installed_case(lane: Lane, installation: Path, runs: Path, out: Path, case: Case,
                    strict: bool) -> Path:
     """Rebuild the checker's last leaf on its own compiled packet directory."""
@@ -1093,6 +1109,8 @@ def main() -> None:
         require(runner.name == "lane_lean.py" and (installation / "manifest.json").is_file()
                 and runs.is_dir(), "arguments")
         require(not out.exists(), f"{out} exists")
+        if strict:
+            check_manifest(installation)
         out.mkdir(parents=True)
         lane = Lane(runner, installation / "modules", out / "audit")
         build_audit(lane, out / "audit", strict)
