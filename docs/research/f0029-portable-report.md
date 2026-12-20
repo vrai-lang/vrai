@@ -70,6 +70,13 @@ checks the producer against that capture. Separately, a verifier
 distributor runs `package` on the trusted checkout with an absent
 output directory. Neither Python program is part of the reader.
 
+Before compiling the graph-dependent modules, the reader hashes the
+staged Lean sources under the same logical names used in M8.2. It
+compares the resulting template map and the separate endpoint checker
+against its own pins. The `input-test` gate checks imports-only copies,
+malformed inputs and resealed mutations in a separate scratch directory.
+Its test module does not ship in the verifier.
+
 Render `recheck` with the absolute lane runner, verifier directory,
 source, report and two absent absolute work directories under
 `/private/tmp`. Run the rendered script outside just. The required

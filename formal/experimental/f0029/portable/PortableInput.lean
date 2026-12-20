@@ -20,6 +20,8 @@ structure Policy where
   sourceHash : String
   exportHash : String
   templatesHash : String
+  aliases : List (String × String)
+  checker : String
   checkerHash : String
 
 def Policy.subject (p : Policy) : Json := Json.mkObj [
@@ -71,6 +73,27 @@ private def readInput (file : System.FilePath) : IO ByteArray := do
     throw (IO.userError "portable input too large")
   return bytes
 
+-- Reconstruct the M8 map from the actual proof sources before compiling
+-- any of them. Only the verifier distribution supplies module names.
+private def verifyProofInputs (p : Policy) : IO Unit := do
+  let inventory ← IO.FS.readFile "proof"
+  let names := (inventory.splitOn "\n").dropLast
+  unless inventory.endsWith "\n" && names.contains p.checker && decide names.Nodup do
+    throw (IO.userError "invalid proof inventory")
+  let mut templates : List (String × Json) := []
+  for name in names do
+    unless !name.isEmpty && name.toList.all (fun c => c.isAlphanum || c == '_') do
+      throw (IO.userError "invalid proof module")
+    let hash := sha256 (← IO.FS.readBinFile (name ++ ".lean"))
+    if name == p.checker then
+      unless hash == p.checkerHash do throw (IO.userError "stale endpoint checker")
+    else
+      let key := (p.aliases.lookup name).getD name
+      if (templates.lookup key).isSome then throw (IO.userError "duplicate proof alias")
+      templates := (key, .str hash) :: templates
+  unless sha256 (Json.mkObj templates).compress.toUTF8 == p.templatesHash do
+    throw (IO.userError "stale proof templates")
+
 /-- Exact canonical encoding rejects duplicates, extra fields and trailing
 data. Only the reviewed graph ever reaches the Surface decoder. -/
 def prepare (p : Policy) : IO Unit := do
@@ -87,6 +110,7 @@ def prepare (p : Policy) : IO Unit := do
     throw (IO.userError "wrong portable claim or seal")
   let surface := report.extract head.size (report.size - 1)
   unless sha256 surface == p.exportHash do throw (IO.userError "unreviewed Surface graph")
+  verifyProofInputs p
   IO.FS.writeBinFile "surface.json" surface
   IO.FS.writeFile "selection" p.model
   IO.FS.writeFile "family" p.carrier

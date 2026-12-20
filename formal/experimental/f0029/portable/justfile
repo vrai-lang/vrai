@@ -44,12 +44,30 @@ preflight runner bundle source report work:
     mkdir -m 700 "$work"
     head -c 65537 < "$source" > "$work/source.spock"
     head -c 65537 < "$report" > "$work/report.json"
+    origin="$PWD"
     cd "$work"
+    cp "$bundle/proof" proof
+    while IFS= read -r name; do
+        [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
+        cp "$bundle/$name.lean" "$name.lean"
+    done < proof
     for name in PortableDigest PortableInput PublishInput; do
         cp "$bundle/$name.lean" "$name.lean"
         python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     done
     test -s surface.json
+    cd "$origin"
+
+# The test module stays outside the distributed verifier.
+input-test runner bundle source report work: (preflight runner bundle source report work)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    work={{quote(work)}}
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    cp PublishControls.lean "$work/"
+    cd "$work"
+    python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PublishControls.olean PublishControls.lean
 
 # A continuation for a host that started bootstrap separately in the same clean run.
 finish runner bundle base source report work: (preflight runner bundle source report work)
@@ -65,10 +83,10 @@ finish runner bundle base source report work: (preflight runner bundle source re
     check_leaf() {
         local name="$1"
         [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]
-        cp "$bundle/$name.lean" "$name.lean"
         python3 -B "$runner" --lean-path "$work:$base" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
     }
-    while IFS= read -r name; do check_leaf "$name"; done < "$bundle/proof"
+    while IFS= read -r name; do check_leaf "$name"; done < proof
+    cp "$bundle/PortablePublish.lean" PortablePublish.lean
     check_leaf PortablePublish
     printf '%s\n' 'verified publish.spock workers Worker every positive N'
 
