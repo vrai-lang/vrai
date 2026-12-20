@@ -55,6 +55,41 @@ def cases(saved: Path) -> None:
     data = json.loads(packet)
     data["request"]["identity"]["model"]["binding"]["model"] = "other"
     reseal("selected model", data, deepcopy(row))
+    # Keep the redundant report copies consistent so a rejection must
+    # distinguish the mutation from the reviewed request itself.
+    data = json.loads(packet)
+    data["request"]["inductive"] = None
+    reseal("null inductive names", data, deepcopy(row))
+    for value in [{"witness": None}, [], ["unreviewed"]]:
+        data = json.loads(packet)
+        data["request"]["identity"]["certification"]["assumptions"] = value
+        reseal(f"certification assumptions {value!r}", data, deepcopy(row))
+    for field, value in [("witness", None), ("threads", True)]:
+        data = json.loads(packet)
+        limits = data["request"]["limits"]
+        limits[field] = value
+        changed = deepcopy(row)
+        changed["limits"] = changed["attempts"][0]["limits"] = limits
+        reseal("limits " + field, data, changed)
+    changed = deepcopy(row)
+    changed["attempts"][0]["limits"]["threads"] = True
+    reseal("boolean attempt threads", json.loads(packet), changed)
+    for part, field, value in [
+        ("site", "lo", 0), ("site", "hi", 1), ("site", "file", "other.spock"),
+        ("setting", "position", False), ("key", "occurrence", False),
+        ("key", "specialization", None), ("key", "witness", None),
+        ("request", "witness", None),
+    ]:
+        data = json.loads(packet)
+        request = data["request"]["requests"][0]
+        key = request["key"]
+        setting = key["origin"]["setting"]
+        target = {"request": request, "key": key, "setting": setting, "site": setting["site"]}
+        target[part][field] = value
+        changed = deepcopy(row)
+        changed["evidence"]["claims"][0]["subject"] = request
+        changed["evidence"]["conclusion"]["covered"][0] = key
+        reseal(f"invariant {part}.{field}", data, changed)
     for field, value in [("deadlock", not binding["deadlock"]), ("carrier", "Other"), ("anchor", 999),
                          ("invariants", []), ("model", "other"),
                          ("generated", [] if binding["generated"] else ["fake"])]:

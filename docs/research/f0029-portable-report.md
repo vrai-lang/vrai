@@ -52,8 +52,13 @@ Version 3 is reserved for `finite_only`. Relabeling the report or
 adding a typed stop fails. The sender checks the selected model, attempt
 and verification phases with the M8 reader, checks the ordered ledgers,
 and reconstructs the production binding from the reviewed family and
-source. It requires exact packet and binding fields, including a
-well-formed Lean digest, even for fields omitted from the projection.
+source. It checks the full canonical request, including the exact Rust
+certification assumptions, empty model assumption and induction lists,
+limits and ordered invariant identity. Each reviewed family has one
+invariant. Its file and byte offsets come from the matching method
+declaration in the pinned Surface export. The packet and production
+binding require exact fields, including a well-formed Lean digest,
+even for fields omitted from the projection.
 This checks consistency only. It cannot authenticate historical
 tool bytes, timings or the original host's settings. The portable reader
 receives none of those fields and consumes neither outer report version.
@@ -191,10 +196,12 @@ separate from the marginal reader policy.
 The three rechecks emitted 296 standard axiom reports including the
 shared build. Fifteen existing shared modules emitted linter or
 deprecation warnings. All family leaves passed with warnings treated
-as errors. Each family rejected 43 sender mutations, 44 input controls
-and 17 audit or graph controls. Publish also rejected the four original
-bounded packet substitutions. These are experimental checks of the
-three reviewed pairs, without a general source translation guarantee.
+as errors. Each family rejected 44 input controls and 17 audit or
+graph controls. Publish also rejected the four original bounded packet
+substitutions. The separate sender suite now rejects 58 mutations per
+family, including 15 resealed nested request and attempt mutations.
+These experimental checks cover the three reviewed pairs. General
+source translation remains outside the guarantee.
 
 ## Statement boundary with #577
 

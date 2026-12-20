@@ -10,7 +10,7 @@ import sys
 # or code from the producer enter the distributed Lean reader.
 PILOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PILOT))
-from driver import VERSION, check_request, decode, digest, inventory, safe
+from driver import VERSION, decode, digest, safe
 from driver_report import report_for
 from production import Family, FAMILIES
 
@@ -37,21 +37,46 @@ def project(saved: bytes, packet: bytes) -> bytes:
         raise ValueError("malformed production evidence") from error
 
 
+def reviewed_request(family: Family, surface: dict, graph: str, run: dict) -> dict:
+    """Reconstruct the complete Rust request for the reviewed single-invariant families."""
+    # Only the already pinned Surface AST supplies the declaration site.
+    unit, = surface["files"]
+    name, = family.invariants
+    owner, member = name.split("::")
+    span, = (method["span"] for item in unit["ast"]["items"]
+             if "Impl" in item and item["Impl"]["ty"]["text"] == owner
+             for method in item["Impl"]["items"] if method["name"]["text"] == member)
+    site = dict(file=unit["path"], lo=span["lo"], hi=span["hi"])
+    model = dict(entry=family.entry, binding=dict(model=family.model, bindings={}))
+    key = dict(model=model, kind="invariant", name=name, occurrence=0, specialization=[],
+               origin=dict(setting=dict(position=0, site=site)))
+    # CertificationSetup.assumptions is a BTreeSet in the Rust proof_only producer.
+    certification = dict(toolchain=VERSION, strategy="parametric", assumptions=[
+        "stock Lean kernel: propext, Classical.choice, Quot.sound",
+        "trusted CLI binding, templates and verifier installation",
+        "trusted Surface export and quotation",
+    ])
+    identity = dict(model=model, profile="standard", graph=graph, certification=certification,
+                    invocation=run["invocation"], settings=run["settings"],
+                    tools={k: run["tools"][k] for k in ("checker", "exporter", "spock")})
+    mandatory = ["initialization", "type_checks"] + (["deadlock"] if family.deadlock else [])
+    return dict(identity=identity, surface=surface, assumptions=[], inductive=[],
+                domain=dict(positive_atoms=dict(carrier=family.carrier)),
+                limits=dict(states=None, threads=1, memory_mib=16384), mandatory=mandatory,
+                requests=[dict(key=key, resolution="resolved")])
+
+
 def check_binding(family: Family, q: dict, artifact: dict) -> None:
-    identity = q["identity"]
-    tools = identity["tools"]
-    if (set(artifact) != {"proof", "subject", "production"}
-            or set(q) != {"assumptions", "domain", "identity", "inductive", "limits", "mandatory",
-                          "requests", "surface"}
-            or set(identity) != {"certification", "graph", "invocation", "model", "profile",
-                                 "settings", "tools"}
-            or set(identity["certification"]) != {"assumptions", "strategy", "toolchain"}
-            or set(tools) != {"checker", "exporter", "spock"}):
-        raise ValueError("unexpected parametric packet fields")
-    check_request(q)
-    inventory(q, family.subject())
+    if set(artifact) != {"proof", "subject", "production"}:
+        raise ValueError("unexpected parametric artifact fields")
     source = (PILOT / family.source).read_bytes()
+    if digest(source) != family.source_sha or digest(canonical(q["surface"])) != family.export_sha:
+        raise ValueError("unreviewed source or export")
     graph = digest(canonical([family.entry, {family.entry: source.decode()}, []]))
+    identity = q["identity"]
+    # Compare canonical bytes throughout: Python equates True with 1 and False with 0.
+    if canonical(q) != canonical(reviewed_request(family, q["surface"], graph, identity)):
+        raise ValueError("unexpected parametric request")
     binding = artifact["production"]
     expected = dict(schema="vrai.production-elab-safe/2", entry=family.entry, model=family.model,
                     carrier=family.carrier, anchor=family.anchor, deadlock=family.deadlock,
@@ -63,13 +88,11 @@ def check_binding(family: Family, q: dict, artifact: dict) -> None:
         raise ValueError("unexpected production binding fields")
     # Historical tool digests must be well formed. Only M8 replay checks the
     # actual installation. Source, export, templates and checker are pinned here.
-    digests = [identity["invocation"], identity["settings"], *tools.values(),
+    digests = [identity["invocation"], identity["settings"], *identity["tools"].values(),
                binding["lean"], *binding["templates"].values()]
     if not all(isinstance(item, str) and re.fullmatch("[0-9a-f]{64}", item) for item in digests):
         raise ValueError("invalid historical digest")
-    if (digest(source) != family.source_sha or digest(canonical(q["surface"])) != family.export_sha
-            or q["identity"]["graph"] != graph or digest(canonical(binding["templates"])) != family.templates_sha
-            or q["domain"] != dict(positive_atoms=dict(carrier=family.carrier))
+    if (digest(canonical(binding["templates"])) != family.templates_sha
             or canonical(artifact["subject"]) != canonical(family.subject()) or artifact["proof"] != "parametric"
             or canonical({key: binding[key] for key in expected}) != canonical(expected)):
         raise ValueError("inconsistent reviewed production binding")
@@ -106,6 +129,7 @@ def validated_projection(saved: bytes, packet: bytes, data: dict, family: Family
     if (canonical(data) != packet or canonical(artifact) != canonical(result["artifact"])
             or canonical(q["identity"]) != canonical(evidence["identity"])
             or canonical(q["limits"]) != canonical(result["limits"])
+            or canonical(q["limits"]) != canonical(result["attempts"][0]["limits"])
             or q["domain"] != evidence["domain"] or canonical(evidence["conclusion"]) != canonical(safe(q))):
         raise ValueError("inconsistent production report and packet")
     claim = dict(
