@@ -254,15 +254,15 @@ def read_f0029(result: dict) -> dict:
     return outcome("f0029", "error", detail=f"required violation {kind}", **extra)
 
 
-def inductive_of(graph: dict, model: str) -> set[str]:
-    """`Owner::member` of each predicate in the model's `inductive` list."""
+def listed(graph: dict, model: str, key: str) -> set[str]:
+    """`Owner::member` of each predicate in the model's KEY list (`invariants`, `inductive`)."""
     names = set()
     for item in graph["files"][0]["ast"]["items"]:
         body = item.get("Model")
         if body and body["name"]["text"] == model:
             for entry in body["entries"]:
                 s = entry.get("Set")
-                if s and s["key"]["text"] == "inductive":
+                if s and s["key"]["text"] == key:
                     for e in s["value"]["kind"].get("Seq", []):
                         segs = e["kind"].get("Path", {}).get("segments", [])
                         names.add("::".join(seg["text"] for seg in segs))
@@ -270,9 +270,11 @@ def inductive_of(graph: dict, model: str) -> set[str]:
 
 
 def annotate(o: dict, graph: dict, model: str) -> dict:
-    """Mark a Rust violation of an `inductive` strengthening: spock checks those predicates
-    on every reachable state; production's `SafeC` lists `inductive` as ignored."""
-    if o["backend"] == "rust" and o["status"] == "violation" and o["property"] in inductive_of(graph, model):
+    """Mark a Rust violation of a predicate listed only under `inductive`: spock checks those
+    on every reachable state, and production's `SafeC` ignores `inductive`. A predicate that
+    `invariants` also lists stays in scope, because production checks it there."""
+    if (o["backend"] == "rust" and o["status"] == "violation"
+            and o["property"] in listed(graph, model, "inductive") - listed(graph, model, "invariants")):
         return {**o, "inductive": True}
     return o
 

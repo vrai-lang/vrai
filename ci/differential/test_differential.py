@@ -86,6 +86,31 @@ class Cells(unittest.TestCase):
         with self.assertRaises(backends.Opaque):
             backends.canonical_f0029({"inl": {"v": {"number": {"i": 3}}}})
 
+    @staticmethod
+    def graph(**lists: list[str]) -> dict:
+        """The exporter's shape for `model m { KEY = [Owner::member, ..]; .. }`."""
+        def ref(name: str) -> dict:
+            return {"kind": {"Path": {"segments": [{"text": t} for t in name.split("::")]}}}
+        entries = [{"Set": {"key": {"text": key}, "value": {"kind": {"Seq": [ref(n) for n in names]}}}}
+                   for key, names in lists.items()]
+        return {"files": [{"ast": {"items": [{"Model": {"name": {"text": "m"}, "entries": entries}}]}}]}
+
+    def test_inductive_only_violation_is_out_of_scope(self):
+        g = self.graph(invariants=["S::ok"], inductive=["S::zero"])
+        rust = backends.annotate({"backend": "rust", "status": "violation", "property": "S::zero",
+                                  "trace": [{"n": 0}, {"n": 1}]}, g, "m")
+        prod = {"backend": "production", "status": "safe", "ignored": ["inductive"]}
+        self.assertEqual(compare.cell(rust, prod, {})["class"], "out_of_scope")
+
+    def test_predicate_also_listed_as_invariant_stays_in_scope(self):
+        # Production checks every `invariants` entry, so a safe verdict against a Rust
+        # violation of one is a real disagreement even when `inductive` repeats it.
+        g = self.graph(invariants=["S::zero"], inductive=["S::zero"])
+        rust = backends.annotate({"backend": "rust", "status": "violation", "property": "S::zero",
+                                  "trace": [{"n": 0}, {"n": 1}]}, g, "m")
+        prod = {"backend": "production", "status": "safe", "ignored": ["inductive"]}
+        self.assertEqual(compare.cell(rust, prod, {})["class"], "disagree:verdict")
+
     def test_production_is_coarse(self):
         rust = o("rust", "deadlock", trace=[{"x": 0}])
         self.assertEqual(compare.cell(rust, o("production", "unsafe"), ATOMS)["class"], "agree")
