@@ -32,11 +32,13 @@ For every endpoint the audit checks, in Lean:
    and head (`Evidence.closure#13 Eq`), with its own digest. Premises are
    classified only by the exact table `PREMISES` in `statement_audit.py`. A field
    weakened to another head enters no ledger, even after a full regeneration.
+   **This covers constructor and structure fields only** (see residual gap 1).
 3. Opaque, axiom, extern and `implemented_by` code is searched (new at CP14) in
    the field-precise form of the statement. In that form predicate definitions are
    unfolded, and each projection of a constructed value is reduced to the field it
-   reads. The form is checked `isDefEq` to the statement. A constant it no longer
-   mentions therefore cannot change what the statement says.
+   reads. The form is checked `isDefEq` to the statement by Meta, not by the
+   kernel. A constant the reduced form no longer reaches, even transitively,
+   therefore cannot change what the statement says.
 4. The statement stays inside the policy (`StatementAllowlist.lean`):
    - Constants are admitted by walking the meaning of the policy's entries, within
      its modules. That walk follows definition values, constructors, mutual
@@ -92,9 +94,10 @@ The weakening examples run against the detached builds, under
 - **`ElabSafe`'s predicate replaced by `M.plain = true ∧ (Safe M ∨ True)`** (mutated
   `Verify.olean`, no statement change). Rejected in all three families by a new
   unclassified `⊢>Pipeline.Surface.ElabSafe Or` conditional and stale `Safe` rows.
-  - Caveat: a weakening that adds no `Or`, for example dropping a `Safe` conjunct, is
-    caught by stale conditional keys. A weakening that changes only what an
-    already-keyed premise says would be caught only through digests.
+  - Caveat: replacing `M.plain = true` with `True` in the same predicate changes no
+    key. The strict audit rejects it, because 12 digests are stale, but a
+    regenerated ledger would accept it (`/private/tmp/vrai-577-a2/m82mut2inv`).
+    See residual gap 1.
 - **Disabling the field-precise opaque search.** `opaque Pipeline.Surface.Tr.retype`
   comes back as an unclassified finding in every M8.2 endpoint, and no rule
   discharges it any more.
@@ -159,7 +162,7 @@ Discharges:
 
 Discharges:
 
-- `NotDead Eq`: `checkStamp` states that the family model enables its deadlock
+- `NotDead Eq`: `checkedStamp` states that the family model enables its deadlock
   check, so here the deadlock clause is meaningful.
 - `stampAnchor`'s `Nat.decLt` is reduced by the stock kernel (`kernel`).
 
@@ -224,12 +227,24 @@ Still trusted for SI-05:
 
 ## Residual gaps (block graduation until closed or accepted)
 
-1. **The allowlist walk is not field-precise.** The opaque check now is, but the
+1. **Leaf obligations outside constructor fields have no key.** If a ledger is
+   regenerated, the audit rejects these weakenings only by digest, and the
+   regenerated ledger shows the same keys. Both cases were run:
+   - an implication's consequent weakened to `True`: Rust `Evidence.closure#7`,
+     `x ∈ xs` changed to `True`, regenerated with 109 digests moved and no key
+     changed (`/private/tmp/vrai-577-a2/refresh4`);
+   - a conjunct leaf of a predicate definition: `M.plain = true` in `ElabSafe`.
+
+   Other examples of the same shape are `fe.meaning name = .ok r` in `OfElab` and
+   `check xs = .ok s` in `Recorded`. Repair: key every atomic leaf of the
+   guarantee the way premises are keyed, with a digest of its own.
+2. **The allowlist walk is not field-precise.** The opaque check now is, but the
    M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
    field-precise statement with projections reduced, without unfolding the entry
    predicates.
-2. **Prose discharges are not mechanically checked.** This covers every
+3. **Prose discharges are not mechanically checked.** This covers every
    `.semantic` and `.domain` row, including both `NotDead` and `independence #5`.
-3. **The detached build revisions are not verified.**
-4. **The policies are implementation-derived.** Review them against the intended
-   claims.
+4. **The detached build revisions are not verified.**
+5. **The policies are implementation-derived.** Review them against the intended
+   claims. The minimality check makes each entry list a greedy generating set, so
+   the entries that remain are what the walk needs, not what the claim names.
