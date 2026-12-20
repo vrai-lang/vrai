@@ -20,3 +20,15 @@ capture install out guard:
         test -s "$out/$model/rust-run.json"
         test ! -e "$out/$model/claim.json"
     done
+
+# Run against the same installation without mutating it or dispatching an issuer.
+probe install out lane:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    install={{quote(install)}}
+    out={{quote(out)}}
+    [[ "$install" = /* && "$out" = /* ]]
+    checker="$install/checker"
+    file="$PWD/Preflight.lean"
+    cd "$out"
+    python3 -B {{quote(lane)}} --lean-path "$checker/modules" "$(cat "$checker/tools")" -j1 -s65536 "$file"
