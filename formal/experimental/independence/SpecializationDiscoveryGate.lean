@@ -1,3 +1,4 @@
+import SpecializationDiscoveryOutcome
 import SpecializationDiscoveryRelocation
 import SpecializationDiscoveryQueues
 import SpecializationDiscoveryReferences
@@ -32,7 +33,8 @@ run_cmd do
                ``execute_eq, ``execute_stable, ``executed, ``both_drains, ``execution_ok, ``execution_rejected,
                ``Hit.selected_key, ``references_sound,
                ``allocated_sound, ``queues_sound, ``Queues.cost,
-               ``tail_eq, ``reads_sound, ``installed_sound, ``jobs_sound, ``relocated, ``Installed.translate_eq, ``RecordedJobs.translation] do
+               ``tail_eq, ``reads_sound, ``installed_sound, ``jobs_sound, ``relocated, ``Installed.translate_eq, ``RecordedJobs.translation,
+               ``diagnostic_sound, ``reconcile_sound, ``assess_sound, ``agreement, ``rejection, ``exhausted_first, ``exhausted_second, ``exhausted_limit, ``Agreement.front, ``Agreement.complete, ``independence, ``rejection_iff] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -90,4 +92,16 @@ run_cmd do
 #print axioms relocated
 #print axioms Installed.translate_eq
 #print axioms RecordedJobs.translation
+#print axioms diagnostic_sound
+#print axioms reconcile_sound
+#print axioms assess_sound
+#print axioms agreement
+#print axioms rejection
+#print axioms exhausted_first
+#print axioms exhausted_second
+#print axioms exhausted_limit
+#print axioms Agreement.front
+#print axioms Agreement.complete
+#print axioms independence
+#print axioms rejection_iff
 end Independence.Discovery
