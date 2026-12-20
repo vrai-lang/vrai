@@ -27,6 +27,17 @@ def toFailure : Physical → Failure
 theorem toFailure_injective : ∀ a b : Physical, toFailure a = toFailure b → a = b := by
   intro a b h; cases a <;> cases b <;> simp_all [toFailure]
 
+/-- Every semantic failure has a physical name, so a new `Failure` constructor breaks the
+build here until `Physical` and `Binding.reads` cover it. -/
+def ofFailure : Failure → Physical
+  | .stepFault => .stepFault
+  | .predicateFault p => .predicateFault p
+  | .predicateFalse p => .predicateFalse p
+  | .deadlock => .deadlock
+
+theorem toFailure_surjective : ∀ f : Failure, ∃ p, toFailure p = f := by
+  intro f; exact ⟨ofFailure f, by cases f <;> rfl⟩
+
 /-- The semantics' check of a claim's evidence, start-first traces as Rust reports them. -/
 def evidence (g : Graph) (m : String) : Claim Val → Bool
   | .closure states => checkSafe g m states
@@ -108,6 +119,27 @@ theorem changed_guard :
     accepts lostUpdateGuard "two_procs" violationReceipt = false := by
   decide +kernel
 
+/-- The guarded graph's own binding: same model, same request, its own spans. -/
+def bindingGuard : Binding :=
+  { bindingTwo with
+    invariants := [⟨.invariants, 3, 0, ["State", "no_lost_update"], 1343, 1364⟩]
+    deadlock := .explicit 4 false 1382 1387 }
+
+/-- The changed guard, evidence alone: a receipt bound to the guarded graph itself is
+refused because the trace does not replay there. -/
+theorem changed_guard_evidence :
+    Bound lim lostUpdateGuard (engine "two_procs") bindingGuard ∧
+    bindingGuard.reads (.predicateFalse 0) =
+      some (.invariant ⟨.invariants, 3, 0, ["State", "no_lost_update"], 1343, 1364⟩) ∧
+    evidence lostUpdateGuard "two_procs" violationReceipt.claim = false := by
+  decide +kernel
+
+/-- The changed guard, binding alone: with an evidence check that accepts anything, the
+original binding is still refused on the guarded graph. -/
+theorem changed_guard_binding :
+    violationReceipt.accepts lim lostUpdateGuard (engine "two_procs") (fun _ => true) = false := by
+  decide +kernel
+
 /-- A dropped closure state. -/
 theorem dropped_closure_state :
     accepts lostUpdate "one_proc" ⟨bindingOne, .closure (oneProc.eraseIdx 1)⟩ = false := by
@@ -117,6 +149,23 @@ theorem dropped_closure_state :
 theorem substituted_model :
     accepts lostUpdate "two_procs" closureReceipt = false ∧
     accepts lostUpdate "two_procs" ⟨bindingTwo, .closure oneProc⟩ = false := by
+  decide +kernel
+
+def oneOcc : OccId := ⟨.invariants, 3, 0, ["State", "no_lost_update"], 1511, 1532⟩
+
+/-- The substituted model, binding alone: `one_proc`'s binding, with its own reading of the
+failure, on a trace that does replay for `two_procs`. -/
+theorem substituted_model_binding :
+    bindingOne.reads (.predicateFalse 0) = some (.invariant oneOcc) ∧
+    evidence lostUpdate "two_procs" (.failure (.predicateFalse 0) (.invariant oneOcc) twoProcs) = true ∧
+    accepts lostUpdate "two_procs" ⟨bindingOne, .failure (.predicateFalse 0) (.invariant oneOcc) twoProcs⟩ = false := by
+  decide +kernel
+
+/-- The substituted model, evidence alone: `two_procs`'s own binding with `one_proc`'s
+closure states. -/
+theorem substituted_model_evidence :
+    Bound lim lostUpdate (engine "two_procs") bindingTwo ∧
+    evidence lostUpdate "two_procs" (.closure oneProc) = false := by
   decide +kernel
 
 /-- A wrong slot: the same failure claimed at a slot the selection does not have. -/

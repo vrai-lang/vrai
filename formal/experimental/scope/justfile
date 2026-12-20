@@ -187,8 +187,8 @@ experimental-scope-joint runner out semantics:
 # experimental-driver-install recipe. For each case the installed CLI certifies the model;
 # the installation's exporter re-reads the input independently and must agree with the
 # report's graph; the ScopeBind leaf computes the admitted Binding from that export alone;
-# and the report's ordered requests, slot, mode and mandatory rows must match it. Tampered
-# reports (exchanged duplicates, a wrong slot, a substituted model) must not match.
+# and the report's ordered requests, slot, failure reason, mode and exact mandatory rows must
+# match it, a violation at its first failing slot. Tampered reports must not match.
 experimental-scope-bind runner out installation:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -216,12 +216,23 @@ experimental-scope-bind runner out installation:
     cases = [(repo / "spock/specs/lost_update.spock", "one_proc"),
              (repo / "spock/specs/lost_update.spock", "two_procs"),
              (here / "fixtures/joint.spock", "joint")]
+    VALUED = {"model", "root", "witness", "family", "max-distinct"}
+    def options_of(argv):
+        """The invocation's options, name without dashes, as the classifier reads them."""
+        opts, rest = [], list(argv[1:])
+        while rest:
+            a = rest.pop(0)
+            if not a.startswith("--"): continue
+            name, eq, value = a[2:].partition("=")
+            if not eq and name in VALUED: value = rest.pop(0)
+            opts.append([name, value])
+        return opts
     def certify(path, model):
-        run = subprocess.run([f"{inst}/spock", "check", "--experimental-certify=finite", "--json",
-                              "--model", model, path.name], cwd=path.parent, capture_output=True, text=True)
+        argv = ["check", "--experimental-certify=finite", "--json", "--model", model, path.name]
+        run = subprocess.run([f"{inst}/spock", *argv], cwd=path.parent, capture_output=True, text=True)
         report = json.loads(run.stdout.splitlines()[0])
         assert report["exit"] == run.returncode, (model, report["exit"], run.returncode)
-        return report
+        return argv, report
     def bind(path, model, options):
         work = pathlib.Path(tempfile.mkdtemp(prefix="bind-", dir=out))
         dump = subprocess.run([f"{inst}/proof-only/surface_ast_dump", path.name], cwd=path.parent,
@@ -233,15 +244,20 @@ experimental-scope-bind runner out installation:
         subprocess.run([py, "-B", runner, "--lean-path", f"{work}:{out}", lean, "-j1", "-M16384",
                         "-DwarningAsError=true", "ScopeBind.lean"], cwd=work, check=True, capture_output=True)
         binding = json.loads((work / "binding.json").read_text())
-        surface = json.loads(dump)
         shutil.rmtree(work)
-        return surface, binding
+        return json.loads(dump), binding
     def mismatch(report, surface, binding, model):
-        """The first disagreement between a report and the source binding, or None."""
+        """The first disagreement between a report and the source binding, or None.
+
+        The report names requests by occurrence and setting position, and by the site of the
+        resolved definition rather than the written element, so two equal requests share a
+        site there. It carries the mandatory rows but no per-check or per-assumption identity.
+        """
         ev, art = report["evidence"], report["artifact"]
         if art["surface"] != surface: return "graph"
         if art["selection"] != model or binding is None or binding["model"] != model: return "selection"
-        if binding["mode"] != "proof_only": return "mode"
+        ran = {("proof_only", "not_run"): "proof_only"}.get((ev["policy"], ev["engine"]), "engine_linked")
+        if binding["mode"] != ran: return "mode"
         keys = [c["subject"]["key"] for c in ev["claims"]]
         invs = binding["invariants"]
         if len(keys) != len(invs): return "request count"
@@ -249,44 +265,81 @@ experimental-scope-bind runner out installation:
             if (k["kind"] != "invariant" or k["name"] != "::".join(o["key"]) or k["occurrence"] != o["index"]
                     or k["origin"]["setting"]["position"] != o["index"]):
                 return f"request {o['index']}"
-        mandatory = [row["subject"] for row in ev["mandatory"]]
-        if ("assumptions" in mandatory) != bool(binding["assumptions"]): return "assumptions"
-        if ("deadlock" in mandatory) != binding["deadlock"]: return "deadlock"
+        expected = (["assumptions"] if binding["assumptions"] else []) + ["initialization", "type_checks"] + \
+            (["deadlock"] if binding["deadlock"] else [])
+        rows = ev["mandatory"]
+        if [r["subject"] for r in rows] != expected: return "mandatory"
         concl = ev["conclusion"]
-        if concl["status"] == "violation":
-            slots = binding["slots"]
-            k = concl["key"]
-            if not (0 <= concl["slot"] < len(slots)) or slots[concl["slot"]] != {"request": k["occurrence"]}:
-                return "slot"
-            if k != keys[k["occurrence"]]: return "violated request"
+        if report["verdict"] == "certified":
+            if concl["status"] != "safe" or any(r["status"] != "established" for r in rows): return "status"
+            return None
+        if concl["status"] != "violation": return "status"
+        slots = binding["slots"]
+        reason = art["evidence"]["failure"]["reason"]
+        slot = concl["slot"]
+        if "generated" in reason:
+            return None if binding["generated"] and slots[:1] == ["generated"] and slot == 0 else "generated"
+        k = concl["key"]
+        inv = reason.get("invariant")
+        if inv is None or [inv["owner"], inv["member"]] != invs[k["occurrence"]]["key"]: return "reason"
+        if inv["occurrence"] != k["occurrence"] or inv["slot"] != slot: return "reason"
+        if not (0 <= slot < len(slots)) or slots[slot] != {"request": k["occurrence"]}: return "slot"
+        if k != keys[k["occurrence"]]: return "violated request"
+        # First failure: an equal request at an earlier slot fails on the same state.
+        if any(o["key"] == invs[k["occurrence"]]["key"] for o in invs[:k["occurrence"]]):
+            return "not first failure"
         return None
     failed = []
     reports = {}
     for path, model in cases:
-        report = certify(path, model)
-        options = [["experimental-certify", "finite"], ["json", ""], ["model", model]]
-        surface, binding = bind(path, model, options)
+        argv, report = certify(path, model)
+        surface, binding = bind(path, model, options_of(argv))
         reports[model] = (report, surface, binding)
         why = mismatch(report, surface, binding, model)
-        print(f"{'bound' if why is None else 'UNBOUND'} {model}: {report['verdict']}, "
-              f"{len(binding['invariants']) if binding else 0} requests", flush=True)
+        print(f"{'bound' if why is None else 'UNBOUND'} {model}: {report['verdict']}, mode {binding['mode']}, "
+              f"{len(binding['invariants'])} requests", flush=True)
         if why: failed.append(f"{model}: {why}")
-    # Controls: each tampered report must disagree with the source binding.
-    def tamper(model, edit, expect):
+    # Controls: each tampered report must disagree with the source binding, for its reason.
+    def tamper(model, label, edit, expect):
         report, surface, binding = copy.deepcopy(reports[model])
         edit(report)
         why = mismatch(report, surface, binding, model)
-        print(f"{'red ' if why == expect else 'MISS'} {model}: {expect}", flush=True)
-        if why != expect: failed.append(f"control {model} {expect}: got {why}")
+        print(f"{'red ' if why == expect else 'MISS'} {model}: {label} -> {expect}", flush=True)
+        if why != expect: failed.append(f"control {model} {label}: got {why}")
     def swap(r):
         c = r["evidence"]["claims"]; c[0], c[2] = c[2], c[0]
     def slot(r):
         r["evidence"]["conclusion"]["slot"] += 1
-    tamper("joint", swap, "request 0")
-    tamper("two_procs", slot, "slot")
+        r["artifact"]["evidence"]["failure"]["reason"]["invariant"]["slot"] += 1
+    def reason_slot(r):
+        r["evidence"]["conclusion"]["slot"] += 1
+    def engine(r):
+        r["evidence"]["policy"], r["evidence"]["engine"] = "engine_linked", "ran"
+    def drop_type_checks(r):
+        r["evidence"]["mandatory"] = [m for m in r["evidence"]["mandatory"] if m["subject"] != "type_checks"]
+    def drop_assumptions(r):
+        r["evidence"]["mandatory"] = [m for m in r["evidence"]["mandatory"] if m["subject"] != "assumptions"]
+    def violation_at(occ):
+        def edit(r):
+            ev = r["evidence"]
+            key = ev["claims"][occ]["subject"]["key"]
+            owner, member = key["name"].split("::")
+            r["verdict"] = "certified_violation"
+            ev["conclusion"] = {"status": "violation", "key": key, "slot": occ + 1}
+            r["artifact"]["evidence"] = {"failure": {"reason": {"invariant": {
+                "owner": owner, "member": member, "occurrence": occ, "slot": occ + 1}}}}
+        return edit
+    tamper("joint", "exchanged duplicates", swap, "request 0")
+    tamper("two_procs", "wrong slot", slot, "slot")
+    tamper("two_procs", "slot disagreeing with the failure reason", reason_slot, "reason")
+    tamper("two_procs", "engine-linked policy", engine, "mode")
+    tamper("joint", "dropped type_checks", drop_type_checks, "mandatory")
+    tamper("joint", "dropped assumptions", drop_assumptions, "mandatory")
+    tamper("joint", "violation at the first duplicate", violation_at(0), None)
+    tamper("joint", "violation at the later duplicate", violation_at(2), "not first failure")
     one, two = reports["one_proc"], reports["two_procs"]
     why = mismatch(one[0], two[1], two[2], "two_procs")
-    print(f"{'red ' if why == 'selection' else 'MISS'} one_proc report for two_procs: selection", flush=True)
+    print(f"{'red ' if why == 'selection' else 'MISS'} one_proc report for two_procs -> selection", flush=True)
     if why != "selection": failed.append(f"control substituted model: got {why}")
     if failed:
         print("\n".join(failed), file=sys.stderr); sys.exit(1)
