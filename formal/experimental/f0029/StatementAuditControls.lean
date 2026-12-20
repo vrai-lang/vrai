@@ -546,6 +546,18 @@ run_cmd liftTermElabM do
   let mutants ← acceptedPolicyMutants [``readsPair] [main] padded
   unless mutants.contains "without consumed Pipeline.Exact" do
     throwError "policy mutants missed an unused consumed name"
+  -- A consumed name is admitted as a head only: where the reduced statement
+  -- still mentions it, it is walked and refused.
+  let stays : Reduced :=
+    { endpoint := ``readsPair, roots := #[``Pipeline.Safe, ``Pipeline.Exact], consumed := #[] }
+  expect "consumed name in the reduced statement"
+    (← allowlistErrorsWith #[stays] [main] { safePolicy with consumed := [``Pipeline.Exact] })
+    "F0029.StatementAudit.Controls.readsPair: forbidden Pipeline.Exact from Pipeline.Model"
+  -- A core head is admitted without the policy.
+  let coreHead : Reduced :=
+    { endpoint := ``readsPair, roots := #[``Pipeline.Safe], consumed := #[``Prod.snd] }
+  let ok ← allowlistErrorsWith #[coreHead] [main] safePolicy
+  unless ok.isEmpty do throwError "control core consumed head was refused: {ok}"
   -- The compiled replacement of a consumed head is still reported.
   unless (← opaques ``readsPairCompiled).contains
       ("implemented_by F0029.StatementAudit.Controls.pairImpl " ++

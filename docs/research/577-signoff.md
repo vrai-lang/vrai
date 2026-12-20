@@ -99,15 +99,19 @@ For every endpoint the audit checks, in Lean:
      refused; the same value outside a subject is refused as an unadmitted
      consumed head; an unused `consumed` name is refused and its mutant
      accepted; a compiled replacement of a consumed head is reported; a form
-     the kernel refuses consumes nothing; and a read field swapped for another
-     admitted definition passes the allowlist while `⊢ definitions` moves.
-     Single mutants of the rule (the precise roots replaced by the
-     statement's, the kernel check skipped, consumed heads admitted freely,
-     consumed mutants not run, opaque search without consumed heads, the
-     closure taken over the reduced form) each turn a control red.
+     the kernel refuses consumes nothing; a listed consumed name that the
+     reduced statement still mentions is refused; a core head needs no
+     policy; and a read field swapped for another admitted definition passes
+     the allowlist while `⊢ definitions` moves. Single mutants of the rule
+     (the precise roots replaced by the statement's, the kernel check skipped,
+     consumed heads admitted freely, consumed names admitted in the walk,
+     core heads refused, consumed mutants not run, opaque search without
+     consumed heads, the closure taken over the reduced form without the
+     endpoint) each turn a control red.
    - The request's own generated modules are subjects: followed, never admitted.
 7. The policy is minimal for its cases, and adding a loaded module is rejected.
-   Every policy mutant that withholds one listed module or entry is run, and
+   Every policy mutant that withholds one listed module, entry or consumed
+   name is run, and
    (new at CP15) each must fail for some case using the policy.
 8. Each detached build's own audit list is non-empty and equals the reviewed
    endpoints, apart from the listed extras.
@@ -177,10 +181,12 @@ the two heads between them as consumed, and adds as entries what the reduced
 statement reaches through `meaning`: `Pipeline.Safe`, `Pipeline.Model.plain`,
 `Tr.accept` and `Tr.TFull.meaning`. All other entries are unchanged.
 
-Twelve modules are removed. For each, the path by which the old entries
-reached it (the first constant met in it, then back to the entry). Every path
-starts at `Tr.Frontend.tr` and goes through a field other than `meaning`. The
-proposed policy reaches none of them, and the probe found no error without them.
+Twelve modules are removed. For each, the shortest path by which the old
+entries reached it (the first constant met in it, then back to the entry),
+and the `Frontend.tr` field that path goes through. The field names are
+checked against the structure literal in `Tr/Reading.lean`. The proposed
+policy reaches none of these modules, and the probe found no error without
+them.
 
 | Removed module | First constant reached | Through the field |
 | --- | --- | --- |
@@ -197,6 +203,17 @@ proposed policy reaches none of them, and the probe found no error without them.
 | `Pipeline.FxLink` | `Pipeline.Ops.hidden` ← `Tr.trFx` | `fxMeaning` |
 | `Pipeline.FreeVars` | `Pipeline.freeA` ← `Ops.okB` ← `FxModel.wfB` ← `Tr.checkSubstitution` ← `Tr.trFx` | `fxMeaning` |
 
+Three of them had a second route that does not pass through `Frontend.tr`.
+`ElabSafe` takes a `fe : Frontend`, and walking an entry walks the types it
+mentions, so the `Frontend` structure and its field types were admitted too:
+`Pipeline.SymModel` (the `symModel` field's type), `Pipeline.IR.RefineSymVerify`
+(`IR.SymRefine`, the `symRefined` field's type) and `Pipeline.FxModel` (through
+`FxMeaning`). A rerun of the path probe with `Frontend.tr` withheld from the
+old entries shows exactly these three, all from `ElabSafe` through
+`Frontend.mk`, and no other. Under the proposed rule `ElabSafe` is consumed, so
+its parameter types are not walked, and the reduced statement no longer
+mentions `Frontend` once `meaning` is projected out of the literal.
+
 `Pipeline.Fx` was in the old exceptional group but stays: the model semantics
 need it without `Frontend.tr`. No module is added.
 
@@ -204,10 +221,15 @@ What a reviewer signs changes with the rule: under (d), an entry is reviewed
 as meaning, and a consumed name only as a head the statement passes through.
 A consumed definition's unread fields are no longer constrained by the policy.
 They stay pinned by the `⊢ definitions` digest, which moves when any of them
-changes.
+changes. The rule applies to every policy, not only M8.2: in particular a
+subject's constructed value is no longer walked through the fields the
+statement does not read. No other policy changed, and every other case's
+inventory and policy check is as at CP8.
 
-The weakening examples run against the detached builds, under
-`/private/tmp/vrai-577-a2/extmut/`:
+The weakening examples below ran before CP9, against the CP4 tool and the old
+policy, on the detached builds under `/private/tmp/vrai-577-a2/extmut/`. They
+were not rerun under the proposed rule; at CP9 the rule's own mutants and the
+policy mutants were rerun instead:
 
 - **`ElabSafe`'s predicate replaced by `M.plain = true ∧ (Safe M ∨ True)`** (mutated
   `Verify.olean`, no statement change). Rejected in all three families by a new
