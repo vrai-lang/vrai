@@ -2,7 +2,8 @@
 
 [#585](https://github.com/vrai-lang/vrai/issues/585) checks the actual
 answer of a single explicit Rust search on each of the two unchanged
-[lost update models](../../spock/specs/lost_update.spock). B3 retains
+[Lost Update models](../../spock/specs/lost_update.spock) and
+[transaction commit at three managers](../../spock/specs/tcommit.spock). B3 retains
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
 
@@ -18,13 +19,25 @@ and an empty build directory. It restores no Lean or Rust build products.
   exporter and CLI in `out/install`, with Rust build products under `out/target`.
   Keep the host Python and Lean installations in place.
 * `b3-integration out` includes installation. It runs the negative controls,
-  preserves two private test captures in `out/captures`, checks them against
+  preserves three private test captures in `out/captures`, checks them against
   the independent #273 collector, damages copies of the installation and
-  certifies both selections with the installed CLI. It also runs the
+  checks all three selections with the installed CLI. It also runs the
   downstream receipt checks described below. The capture directories
-  contain the input and engine streams. Keep them private.
+  contain the input and engine streams. The CLI reports in `out/reports`
+  are from separate fresh searches. Keep both directories private.
+* The hosted job follows `b3-integration out` with `b3-tcommit-repeat out`.
+  For separate timings, run `b3-install out` on an empty destination,
+  then `b3-check out` and `b3-tcommit-repeat out`. The first installed
+  certification in the check is transaction commit. The repeat uses the
+  same installation, requires a fresh invocation and packet digest and
+  records a second report. Both runs recheck all input-dependent proofs.
+  Child RSS is a process high-water mark, cumulative within each harness
+  process. The first call and repeat start in separate harnesses.
 * `b3-negative` checks source substitutions, compiled import records,
   process output and response substitutions without launching a search.
+  The installed controls also change one byte of the transaction header
+  template, then try the edit again with a recomputed manifest and seal.
+  Both must fail before search with strict exit 150.
 
 The binary requires the opt-in Cargo feature `experimental-rust-evidence`.
 The strict invocation uses `check`, both `--experimental-certified-run` and
@@ -36,6 +49,7 @@ option, proof-only retry or search replay on verification failure.
 | --- | ---: | ---: | --- |
 | `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
 | `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
+| `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
 
 A capture-only development build has no embedded checker seal. Its
 incomplete verdict exits 15 and carries no evidence. A missing or mismatched
@@ -58,7 +72,13 @@ source scope, checker digest, invocation nonce and receipt together.
 2. The [installer](../../formal/experimental/f0029/rust_search_stage.py)
    checks the import inventories and the source digest including
    `RustSearchReadiness.lean`, `rust_search_check.py` and its embedded Lean
-   wrappers. It compiles 297 shared modules sequentially into an empty
+   wrappers and the [two production proof plans](f0029-rust-consumer.md#installed-proof-selection).
+   The [transaction manifest](../../ci/experimental/f0029/anchor.sha256)
+   pins `ParametricInput.lean` from the reviewed header repair at `c8dd16959`.
+   Relative to `5ae57aa9a`, only `front/family/ParametricInput.lean`
+   changes in the 390 staged inputs. The fixed-size proof checks the
+   packet's own graph and model at three managers.
+   The installer compiles 323 shared modules sequentially into an empty
    directory from the integrated checkout and checks those sources again.
    The manifest binds the source digest, fresh object bytes, local proof
    inputs, interpreter and Lean executable. Cargo embeds the manifest digest
@@ -101,6 +121,8 @@ source scope, checker digest, invocation nonce and receipt together.
 For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
 executes the installed proof path in a new directory, then imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
+For transaction commit the test stages [the family controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
+under that same module name.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or
 slot. `RustSearchStatements.lean` checks the unconditional endpoint and
@@ -108,10 +130,13 @@ the CI gate compares all eight statement module inventories with the
 [foundation policy](../../ci/experimental/f0029/statements.json).
 These inventory checks cannot freeze definitions by themselves.
 Extra reading dependencies stay outside the installed manifest.
-A separate test removes the terminal successor with `x = 1` from the genuine
-cover, adjusts its count and requires the installed checker to refuse with
-`cover not closed` and no claim. This exercises the semantic check separately
-from Rust's retained-row comparison.
+Separate tests remove the terminal successor with `x = 1` and the state
+with all three managers committed from their respective covers. Each test
+adjusts the count and requires the installed checker to refuse with
+`cover not closed` and no claim. The checker must also reject an altered
+occurrence and a selector incompatible with the graph and IR. Rust independently
+rejects replacements of complete packets, requests, family and cover rows
+against the original child observation.
 
 ## Performance evidence plan
 

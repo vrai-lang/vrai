@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "79be784987c9ee81527c0efff9935cf8cc6fee6465a4d388aa9baf81a2198723"
+PIN = "d2814591903e46281299e606dc3f87808ebef5e3aab8868a79a12e92a789bc64"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -77,10 +77,43 @@ def front_sources(out: Path, core: dict[str, list[str]], audit: dict,
             dest = out / "src" / (name.replace(".", "/") + ".lean")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(paths[name], dest)
-    require((len(shared), len(local)) == (58, 20), "unexpected production proof inventory")
+    require((len(shared), len(local)) == (58, 21), "unexpected production proof inventory")
     # Preserve dependency order for the per-capture compiler.
     (out / "front.json").write_text(json.dumps(dict(shared=shared, local=local)))
     return shared
+
+
+def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list[str]],
+                   audit: dict, parser: dict) -> dict[str, list[str]]:
+    """Stage the fixed-size transaction proof, excluding the retained-packet test leaf."""
+    anchor = runpy.run_path(str(FORMAL.parent / "ci/experimental/f0029/anchor.py"))
+    paths, graph = anchor["proof_plan"](out, core.keys() | shared.keys(), audit, parser)
+    require(core.keys() <= graph.keys() and len(graph) == 358, "unexpected family closure")
+    front = out / "front/family"
+    front.mkdir()
+    parents = {k: v for k, v in shared.items() if k in graph}
+    local: dict[str, list[str]] = {}
+    static: dict[str, list[str]] = {}
+    for name, deps in graph.items():
+        if name not in paths:
+            continue
+        if name in ("InductionSelect", "RustSearchKernel") or deps & local.keys():
+            local[name] = sorted(deps)
+            if name == "RustSearchKernel":
+                continue
+            dest = front
+        else:
+            static[name] = sorted(deps)
+            dest = out / "src"
+        shutil.copyfile(paths[name], dest / (name + ".lean"))
+    require((len(parents), len(static), len(local)) == (53, 26, 40),
+            "unexpected family proof inventory")
+    (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **static}, local=local)))
+    # Only the provider of Kernel.established changes. Pin both complete sources.
+    first, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
+    require(first == "import InstanceRustInventory", "unexpected verification entry point")
+    (front / "RustSearchVerify.lean").write_text("import RustFamilyEstablished\n" + body)
+    return static
 
 
 def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
@@ -115,8 +148,9 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
         shutil.copyfile(Path(__file__).with_name(name), out / name)
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
     shared = front_sources(out, edges, audit, parser, generic)
+    static = family_sources(out, edges, shared, audit, parser)
     reviewed(out)
-    return {**edges, **shared}
+    return {**edges, **shared, **static}
 
 
 def toolchain() -> Path:

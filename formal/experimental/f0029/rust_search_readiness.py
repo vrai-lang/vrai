@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import resource
 import runpy
 import shutil
 import subprocess
@@ -15,12 +16,18 @@ from time import monotonic
 CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
 SOURCE = CASES["SOURCE"]
 require = CASES["require"]
-MODELS = (("one_proc", 0), ("two_procs", 12))
+HEADER = "front/family/ParametricInput.lean"
+HEADER_ATTACKS = ("header", "resealed header")
+MODELS = {
+    "three_rms": (SOURCE.with_name("tcommit.spock"), 0, 34, "State::consistent"),
+    "one_proc": (SOURCE, 0, 3, "State::no_lost_update"),
+    "two_procs": (SOURCE, 12, 0, "State::no_lost_update"),
+}
 
 
 def invoke(directory: Path, model: str) -> dict:
     args = [directory / "spock", "check", "--experimental-certified-run",
-            "--experimental-require-certification", SOURCE, "--model", model]
+            "--experimental-require-certification", MODELS[model][0], "--model", model]
     child = subprocess.run(args, capture_output=True, timeout=1300)
     obj = CASES["parse"](child.stdout)
     require(child.returncode == obj["exit"], f"{model}: exit disagrees with report")
@@ -38,6 +45,8 @@ def failed(directory: Path, model: str) -> dict:
 def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
     for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+                 "front/family/plan.json", "front/family/RustSearchVerify.lean",
+                 "front/family/RustFamilyEstablished.lean", "modules/FamilyFrontRun.olean",
                  "front/InstanceRustReaders.lean", "modules/FamilyLookups.olean", "front.json",
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
@@ -54,7 +63,7 @@ def damaged(directory: Path) -> None:
 
 def substitute(copy: Path, original: Path, attack: str) -> None:
     checker = copy / "checker"
-    leaf = "RustSearchVerify.lean"
+    leaf = HEADER if attack in HEADER_ATTACKS else "RustSearchVerify.lean"
     target = checker / leaf
     if attack == "extra module":
         module = checker / "modules/RustSearchReadiness.olean"
@@ -66,9 +75,13 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
     if attack == "same bytes via symlink":
         target.symlink_to(original / "checker" / leaf)
         return
-    require(attack in ("imports only", "resealed imports only"), "unknown control")
-    target.write_bytes(b"import RustSearchQuote\n")
-    if attack == "resealed imports only":
+    if leaf == HEADER:
+        # A semantically inert edit still invalidates the reviewed bytes.
+        target.write_bytes((original / "checker" / leaf).read_bytes() + b"\n")
+    else:
+        require(attack in ("imports only", "resealed imports only"), "unknown control")
+        target.write_bytes(b"import RustSearchQuote\n")
+    if attack in ("resealed imports only", "resealed header"):
         manifest = checker / "manifest.json"
         data = CASES["parse"](manifest.read_bytes())
         data["hashes"][leaf] = sha256(target.read_bytes()).hexdigest()
@@ -81,8 +94,10 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
 
 def substitutions(directory: Path) -> None:
     pinned = {name: (directory / name).read_bytes() for name in
-              ("checker/RustSearchVerify.lean", "checker/manifest.json", "seal")}
+              ("checker/RustSearchVerify.lean", "checker/" + HEADER, "checker/manifest.json", "seal")}
     for attack, diagnostic in [
+        ("header", f"checker input changed: {HEADER}"),
+        ("resealed header", "checker manifest differs from installed CLI"),
         ("imports only", "checker input changed: RustSearchVerify.lean"),
         ("resealed imports only", "checker manifest differs from installed CLI"),
         ("same bytes via symlink", "checker input changed: RustSearchVerify.lean"),
@@ -94,23 +109,27 @@ def substitutions(directory: Path) -> None:
             substitute(copy, directory, attack)
             require(all((directory / name).read_bytes() == data for name, data in pinned.items()),
                     "control changed original installation")
-            result = failed(copy, "two_procs")
+            result = failed(copy, "three_rms" if attack in HEADER_ATTACKS else "two_procs")
             require(result["engine"] is None and diagnostic in result["error"],
                     f"{attack}: unexpected refusal {result}")
             print(f"rejected {attack} before search")
 
 
 def captures(directory: Path, scratch: Path) -> None:
-    runs = {CASES["compare"](directory, scratch, model, code) for model, code in MODELS}
-    require(len(runs) == 2, "reused nonce")
+    runs = {CASES["compare"](directory, scratch, model, code, source, entries)
+            for model, (source, code, entries, _) in MODELS.items()}
+    require(len(runs) == len(MODELS), "reused nonce")
     damaged(directory)
     substitutions(directory)
 
 
-def readiness(directory: Path) -> None:
+def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+    models = ("three_rms",) if repeat else tuple(MODELS)
     runs = set()
+    receipts = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
-    for model, code in MODELS:
+    for model in models:
+        source, code, entries, invariant = MODELS[model]
         start = monotonic()
         result = invoke(directory, model)
         elapsed = monotonic() - start
@@ -119,7 +138,7 @@ def readiness(directory: Path) -> None:
                 f"{model}: expected {verdict}, got {result.get('error') or result}")
         engine = result["engine"]
         require(engine and engine["exit"] == code and engine["report"]["model"] == model
-                and result["files"] == [SOURCE.name], f"lost engine tier: {result}")
+                and result["files"] == [source.name], f"lost engine tier: {result}")
         runs.add(result["invocation"])
         report = engine["report"]
         claim = result["claim"]
@@ -135,7 +154,7 @@ def readiness(directory: Path) -> None:
         require(claim["schema"] == "vrai.rust-search-claim/1" and
                 evidence["schema"] == "vrai.evidence-report/1" and
                 identity["tools"]["checker"] == seal and
-                identity["model"]["entry"] == SOURCE.name and
+                identity["model"]["entry"] == source.name and
                 identity["model"]["binding"]["model"] == claim["model"] == model and
                 identity["invocation"] == claim["run"] == result["invocation"] and
                 evidence["raw"] == dict(exit=code, cached=False) and
@@ -143,12 +162,14 @@ def readiness(directory: Path) -> None:
                 f"{model}: engine, source claim or receipt mismatch")
         key, = [row["key"] for row in evidence["claims"]]
         require(key["model"] == identity["model"] and key["occurrence"] == 0 and
-                key["name"] == "State::no_lost_update", "wrong source request")
+                key["name"] == invariant, "wrong source request")
+        receipts.add(claim["input"])
         if code == 0:
-            require(report["distinct"] == 3 and report["outcome"]["kind"] == "ok", "wrong closure")
-            require(cert["status"] == "safe" and cert["obligations"] == 3 and
+            require(report["distinct"] == entries and report["outcome"]["kind"] == "ok",
+                    "wrong closure")
+            require(cert["status"] == "safe" and cert["obligations"] == entries and
                     evidence["outcome"] == "complete" and
-                    claim["result"] == dict(kind="closure", entries=3), "uncertified closure")
+                    claim["result"] == dict(kind="closure", entries=entries), "uncertified closure")
         else:
             require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
                     "wrong replay")
@@ -156,13 +177,31 @@ def readiness(directory: Path) -> None:
                     evidence["outcome"] == "failure" and
                     claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
                                            slot=0, traceStates=5), "uncertified named replay")
+        if reports is not None:
+            if repeat:
+                prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
+                require(prior["claim"]["run"] != claim["run"] and
+                        prior["claim"]["input"] != claim["input"] and
+                        prior["evidence"]["identity"]["tools"]["checker"] == seal,
+                        "expected a fresh search on the same installation")
+            path = reports / (model + (".repeat.json" if repeat else ".json"))
+            with path.open("x") as output:
+                json.dump(result, output)
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         print(f"{model}: engine {code}, {verdict}, strict {strict}, "
-              f"installed wall {elapsed:.3f}s, receipt {claim['input']}", flush=True)
-    require(len(runs) == 2 and None not in runs, "missing or repeated invocation")
+              f"installed wall {elapsed:.3f}s, child peak so far "
+              f"{peak * (1 if sys.platform == 'darwin' else 1024)} bytes, "
+              f"run {claim['run']}, receipt {claim['input']}", flush=True)
+    require(len(runs) == len(receipts) == len(models) and None not in runs,
+            "missing or repeated invocation or receipt")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3:
+    if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
+        readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    elif len(sys.argv) == 3:
         captures(Path(sys.argv[1]), Path(sys.argv[2]))
-    else:
+    elif len(sys.argv) == 2:
         readiness(Path(sys.argv[1]))
+    else:
+        sys.exit("expected installation and optional captures or --reports/--repeat directory")

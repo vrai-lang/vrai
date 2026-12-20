@@ -1,3 +1,4 @@
+import RustSearchInventory
 import InstanceRustGraph
 import InstanceDerivation
 
@@ -39,15 +40,6 @@ theorem TranslationInputs.lookups {s : St} (inputs : TranslationInputs s) (cx : 
   subst s
   exact ordinary_reads (cx := cx) inputs.ordinary inputs.book p
 
-/-- A successful translator lookup alone would allow a fallback. Require
-    the written path's resolution and the definition table as well. -/
-theorem resolveLinked {s : St} {p : Frame.Ref} (hit : linked s p) :
-    CertifiedRun.resolve s p.expr = Tr.refFn s p.expr := by
-  obtain ⟨recorded,f,fn⟩ := hit
-  unfold site at recorded
-  simp only [CertifiedRun.resolve,Tr.refFn,Tr.pathKey,Tr.refPath,Frame.Ref.expr,Bind.bind,
-    Except.bind,pure,Except.pure,recorded,fn]
-
 def finalLog (v : Log) := output true (putLog Instance.Run.declared v)
 
 private theorem modelAfterClear {s t : St} {v : Log} {hs h}
@@ -60,16 +52,6 @@ theorem readFinal (v : Log) : Family.Reads (finalLog v) Instance.Run.frame := by
   have eq : (finalLog v).model = Instance.Run.declared.model :=
     modelAfterClear (resolves v)
   exact (congrArg ResolvedModel.entries (eq.trans Instance.Run.tables.model)).trans (by kernel_rfl)
-
-theorem resolvedAfterClear {s : St} {p : Frame.Ref} {d : Tr.ResolvedFn}
-    (hit : linked s p) (read : Tr.refFn s p.expr = .ok d) :
-    Tr.refFn (clearEffects s) p.expr = .ok d ∧
-    CertifiedRun.resolve (clearEffects s) p.expr = .ok d := by
-  have same : Tr.refFn (clearEffects s) p.expr = Tr.refFn s p.expr := by
-    simp only [Tr.refFn,Tr.pathKey,Tr.refPath,Frame.Ref.expr,Bind.bind,Except.bind,pure,
-      Except.pure,clearEffects]
-  have kept : linked (clearEffects s) p := hit
-  exact ⟨same.trans read,(resolveLinked kept).trans (same.trans read)⟩
 
 theorem resolution (v : Log) {p : Frame.Ref} (mem : p ∈ refs header) :
     ∃ m, source methods p = some m ∧

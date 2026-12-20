@@ -24,8 +24,10 @@ b3-install out:
     cp "$CARGO_TARGET_DIR/gate/spock" "$install/"
     { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
 
+b3-integration out: b3-negative (b3-install out) (b3-check out)
+
 # The engine tests save their actual observed packets for independent checking.
-b3-integration out: b3-negative (b3-install out)
+b3-check out:
     #!/usr/bin/env bash
     set -euo pipefail
     out=$(cd {{quote(out)}} && pwd -P)
@@ -33,13 +35,21 @@ b3-integration out: b3-negative (b3-install out)
     export VRAI_B3_SEAL
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     unset VRAI_CAPTURE
-    mkdir -m 700 "$VRAI_B3_SCRATCH"
+    mkdir -m 700 "$VRAI_B3_SCRATCH" "$out/reports"
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
-    python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL"
+    python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
     python3 -IB rust_search_receipts.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
+
+# A new verifier process and nonce, reusing only the installed shared parents.
+b3-tcommit-repeat out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=$(cd {{quote(out)}} && pwd -P)
+    unset VRAI_CAPTURE
+    python3 -IB rust_search_readiness.py "$out/install" --repeat "$out/reports"
 
 # Run the same harness for both releases. The reference is a separate checkout.
 b3-perf before out:

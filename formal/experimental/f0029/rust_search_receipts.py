@@ -1,6 +1,7 @@
-"""CI only. Consume the installed verifier's theorem for both retained Rust captures."""
+"""CI only. Consume the installed verifier's theorem on each retained Rust capture."""
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import runpy
@@ -13,15 +14,7 @@ HERE = Path(__file__).resolve().parent
 require = runpy.run_path(str(HERE / "rust_search_stage.py"))["require"]
 
 
-def missing_successor(checker: Path, capture: Path) -> None:
-    packet = json.loads(capture.read_bytes())
-    require(packet["distinct"] == len(packet["cover"]) == 3, "expected a three-state capture")
-    # Retain initialization and its first successor. Repair the count, so a
-    # structural mismatch cannot stand in for checking the remaining edge.
-    # Only the final state of this fixture has x = 1. Capture order is immaterial.
-    final, = [row for row in packet["cover"] if row["Struct"][1][0] == {"Int": 1}]
-    packet["cover"].remove(final)
-    packet["distinct"] = 2
+def refuse(checker: Path, packet: dict, label: str, reason: str) -> None:
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "rust-run.json").write_text(json.dumps(packet))
@@ -29,9 +22,40 @@ def missing_successor(checker: Path, capture: Path) -> None:
                                cwd=work, capture_output=True, timeout=1200)
         require(child.returncode == 1 and not child.stdout and not (work / "claim.json").exists()
                 and b"RustSearchReadiness exit 1:" in child.stderr
-                and b"error: cover not closed" in child.stderr,
-                f"missing successor: unexpected checker response {child.stderr[-1500:]!r}")
-    print("rejected missing successor with adjusted count: cover not closed", flush=True)
+                and ("error: " + reason).encode() in child.stderr,
+                f"{label}: unexpected checker response {child.stderr[-1500:]!r}")
+    print(f"rejected {label}: {reason}", flush=True)
+
+
+def corruptions(checker: Path, captures: Path) -> None:
+    packet = json.loads((captures / "one_proc/rust-run.json").read_bytes())
+    require(packet["distinct"] == len(packet["cover"]) == 3, "expected a three-state capture")
+    # Remove a noninitial successor and repair the count in both closures.
+    final, = [row for row in packet["cover"] if row["Struct"][1][0] == {"Int": 1}]
+    packet["cover"].remove(final)
+    packet["distinct"] = 2
+    refuse(checker, packet, "missing successor with adjusted count", "cover not closed")
+
+    data = json.loads((captures / "three_rms/rust-run.json").read_bytes())
+    require(data["distinct"] == len(data["cover"]) == 34, "expected a 34-state capture")
+    missing = deepcopy(data)
+    # All managers Committed, regardless of the order of states or map entries.
+    committed, = [row for row in missing["cover"] if all(
+        state == {"Ctor": [1, 2, []]} for _, state in row["Struct"][1][0]["Map"])]
+    missing["cover"].remove(committed)
+    missing["distinct"] = 33
+    refuse(checker, missing, "missing commit with adjusted count", "cover not closed")
+    changed = deepcopy(data)
+    request, = changed["requests"]
+    request["key"]["occurrence"] += 1
+    refuse(checker, changed, "changed tcommit occurrence", "declaration mismatch at request 0")
+    # Make every outer selector agree while retaining the actual graph and executed IR.
+    wrong = deepcopy(data)
+    for key in ("requested", "observed"):
+        wrong[key]["model"] = "one_proc"
+    wrong["options"] = packet["options"]
+    wrong["requests"][0]["key"]["model"]["binding"]["model"] = "one_proc"
+    refuse(checker, wrong, "wrong family selection", "wrong model, entry or IR layout")
 
 
 def reading_sources(modules: Path) -> dict[str, Path]:
@@ -67,14 +91,17 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         flags = ["-DwarningAsError=true"] if stem.startswith("RustSearch") else []
         subprocess.run([lean, "-j1", "-M16384", *flags, "-o", stem + ".olean", stem + ".lean"],
                        cwd=shared, env={"LEAN_PATH": str(shared)}, check=True)
-    for model in ("one_proc", "two_procs"):
+    results = {
+        "one_proc": dict(kind="closure", entries=3),
+        "two_procs": dict(kind="invariant", name="State::no_lost_update", occurrence=0,
+                          slot=0, traceStates=5),
+        "three_rms": dict(kind="closure", entries=34),
+    }
+    for model, expected in results.items():
         folder = work / model
         folder.mkdir()
         data = (captures / model / "rust-run.json").read_bytes()
         result = verify(folder, data)
-        expected = (dict(kind="closure", entries=3) if model == "one_proc" else
-                    dict(kind="invariant", name="State::no_lost_update", occurrence=0,
-                         slot=0, traceStates=5))
         reply = dict(model=model, run=json.loads(data)["requested"]["run"], result=expected)
         require(json.dumps(result, sort_keys=True) == json.dumps(reply, sort_keys=True),
                 "rendered result differs from expected capture")
@@ -82,7 +109,9 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         # verified.receipt and checks the expected production reading.
         for leaf in ("RustSearchReceiptControls", "RustSearchStatements"):
             src = leaf + ".lean"
-            shutil.copyfile(HERE / src, folder / src)
+            control = ("RustFamilyReceiptControls.lean"
+                       if model == "three_rms" and leaf == "RustSearchReceiptControls" else src)
+            shutil.copyfile(HERE / control, folder / src)
             subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true",
                             "-o", leaf + ".olean", src], cwd=folder,
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)
@@ -93,6 +122,6 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
 if __name__ == "__main__":
     installation, captures = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     checker = installation / "checker"
-    missing_successor(checker, captures / "one_proc/rust-run.json")
+    corruptions(checker, captures)
     with TemporaryDirectory() as tmp:
         receipts(checker, captures, Path(tmp))
