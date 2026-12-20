@@ -202,3 +202,23 @@ slice-report snapshot json md:
 # Remove each guard of the slice classifier in turn: its test must go red.
 slice-controls:
     {{python}} -B strict_controls.py slice_blockers
+
+# #607. The fresh path is restricted to GitHub-hosted Linux, including setup.
+hosted-tools:
+    python3 -B hosted_install.py guard
+    elan toolchain install "$(cat ../../formal/TypedTLA/lean-toolchain)"
+
+hosted-build: hosted-tools
+    rustup toolchain install 1.97 --profile minimal
+    python3 -B hosted_install.py build
+
+hosted-shard: hosted-tools
+    python3 -B hosted_shard.py
+
+hosted-aggregate:
+    python3 -B hosted_report.py "$RUNNER_TEMP/results/evidence" "$RUNNER_TEMP/results/reports" "$RECEIPT" hosted
+    test "$SHARD_STATUS" = success
+
+# Score published evidence only. No installed code is executed.
+hosted-replay evidence out receipt:
+    {{python}} -B hosted_report.py {{quote(evidence)}} {{quote(out)}} {{quote(receipt)}}

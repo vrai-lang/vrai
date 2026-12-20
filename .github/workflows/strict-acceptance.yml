@@ -1,0 +1,147 @@
+name: Strict installation acceptance
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/strict-acceptance.yml"
+      - ".github/actions/lean/**"
+      - "ci/baseline/**"
+      - "formal/experimental/**"
+      - "formal/TypedTLA/**"
+      - "spock/crates/**"
+      - "spock/.cargo/**"
+      - "spock/Cargo.*"
+      - "spock/rust-toolchain*"
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Shard count (12 initially, increase for slower measured runs)
+        type: number
+        default: 12
+        required: true
+
+concurrency:
+  group: >-
+    strict-acceptance-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON: python3
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    outputs:
+      matrix: ${{ steps.cold.outputs.matrix }}
+      receipt: ${{ steps.cold.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just -f ci/baseline/justfile hosted-test
+      - uses: ./.github/actions/lean
+        with:
+          key: strict
+          save: "off"
+      - id: cold
+        env:
+          SHARDS: ${{ inputs.shards || 12 }}
+        run: just -f ci/baseline/justfile hosted-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict/install.tar
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict/receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: strict
+          save: "off"
+      - uses: actions/download-artifact@v4
+        with:
+          name: install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - uses: actions/download-artifact@v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - env:
+          SLOT: ${{ matrix.slot }}
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+        run: just -f ci/baseline/justfile hosted-shard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}
+          path: ${{ runner.temp }}/strict/shard-${{ matrix.slot }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    if: always()
+    needs: [build, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: strict-${{ github.run_attempt }}-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results/evidence
+      - env:
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+          SHARD_STATUS: ${{ needs.verify.result }}
+        run: just -f ci/baseline/justfile hosted-aggregate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-acceptance-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 30
+
+  scan-logs:
+    if: always()
+    needs: [build, verify, aggregate]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
