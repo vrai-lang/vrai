@@ -13,6 +13,12 @@ the claim and the engine's own report agree with each other and with the identit
 Anything else scores as a refusal class, never as success. A reading that does not fit the
 contract is a verifier failure, never a refusal.
 
+Two flavors, each scored only with the installation that prints it. `b3` is the installed
+envelope above (a `claim`, scope `source_model`). `legacy` is the strict envelope of the
+in-tree consumer (`certified_strict.rs`): no `claim`, scope `typed_model`, the same report.
+The caller passes the tool pins of the installation it ran; a report whose identity names other
+tools is never an answer.
+
 Every `# guard:` line is one check whose removal `strict_controls.py` must turn red.
 """
 
@@ -44,6 +50,9 @@ DAMAGED = re.compile(
 REFUSED = re.compile(
     r"outside the explicit invariant capture slice|unsupported engine-linked option"
     r"|unsupported outcome or conflicting search exit|unsupported invocation")
+# The installed checker's Lean guard could not sample the host (`ps` stalled under load). The model
+# was not judged either way.
+HOST = re.compile(r"TimeoutExpired: Command '\('/bin/ps'")
 LOAD = re.compile(r"(the model did not load|the graph did not read)")
 BUDGET = re.compile(r"deadline|timed out|time limit|exceeded", re.I)
 REJECTED = re.compile(r"B1/B2 verifier|source claim rejected|source report rejected|reply differs"
@@ -87,59 +96,73 @@ def parse(stdout: bytes) -> dict[str, Any]:
     return value
 
 
-def request_name(key: dict[str, Any]) -> str:
-    require(key.get("kind") == "invariant" and isinstance(key.get("name"), str)
-            and type(key.get("occurrence")) is int, "claim key is not a named invariant occurrence")
-    return f"invariants[{key['occurrence']}]:{key['name']}"
+def request_name(key: dict[str, Any], flavor: str = "b3") -> str:
+    kinds = KINDS if flavor == "legacy" else {"invariant": "invariants"}
+    require(key.get("kind") in kinds and isinstance(key.get("name"), str)
+            and type(key.get("occurrence")) is int, "claim key is not a request this flavor certifies")
+    return f"{kinds[key['kind']]}[{key['occurrence']}]:{key['name']}"
 
 
-def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], entry: str, model: str) -> Strict:
+FLAVORS = ("b3", "legacy")
+SCOPE = {"b3": "source_model", "legacy": "typed_model"}
+KINDS = {"invariant": "invariants", "step_property": "step_properties", "temporal": "properties",
+         "assumption": "assumptions"}
+
+
+def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], entry: str, model: str,
+              pins: dict[str, str], flavor: str) -> Strict:
     """An exit 0 or 1 envelope, accepted only when every part names the same run and answer."""
     report, claim, engine = envelope["evidence"], envelope.get("claim"), envelope["engine"]
+    b3 = flavor == "b3"
     require(envelope["error"] is None, "an answer carries an error")  # guard: answer_without_error
-    require(isinstance(report, dict) and isinstance(claim, dict) and isinstance(engine, dict),
-            "an answer lacks its report, claim or engine run")
-    require(report.get("schema") == REPORT_SCHEMA and claim.get("schema") == CLAIM_SCHEMA,
+    require(isinstance(report, dict) and isinstance(engine, dict) and (isinstance(claim, dict) if b3 else claim is None),
+            "an answer lacks its report or engine run, or carries a claim the flavor does not")
+    require(report.get("schema") == REPORT_SCHEMA and (not b3 or claim.get("schema") == CLAIM_SCHEMA),
             "unknown report or claim schema")  # guard: schemas
     identity, raw, cert = report["identity"], report["raw"], report["certification"]
     run = envelope["invocation"]
-    require(isinstance(run, str) and run == identity["invocation"] == claim.get("run"),
+    require(isinstance(run, str) and run == identity["invocation"] and (not b3 or run == claim.get("run")),
             "the report, claim and envelope name different invocations")  # guard: one_invocation
     key_model = identity["model"]
     require(key_model["entry"].rsplit("/", 1)[-1] == entry.rsplit("/", 1)[-1]
-            and key_model["binding"] == {"model": model, "bindings": {}} and claim.get("model") == model,
+            and key_model["binding"] == {"model": model, "bindings": {}} and (not b3 or claim.get("model") == model),
             "the certificate is about another entry or model")  # guard: subject
     require(report["scope"] == "model" and identity["profile"] == "standard",
             "not a whole-model standard run")  # guard: whole_model
-    require(cert["scope"] == "source_model" and identity["certification"] is not None
-            and identity["tools"].get("checker"),
-            "no source-model certificate from a named checker")  # guard: checker_bound
+    require(cert.get("scope") == SCOPE[flavor],
+            "the certificate is not of this flavor's scope")  # guard: scope
+    require(identity["certification"] is not None and identity["tools"].get("checker"),
+            "no certification from a named checker")  # guard: checker_bound
+    require(pins and {k: identity["tools"].get(k) for k in pins} == pins,
+            "the report names tools other than the installation that ran")  # guard: tool_pins
     require(raw["cached"] is False and raw["exit"] == ENGINE_EXIT[code] == engine.get("exit"),
             "the engine run behind the certificate is not this answer's search")  # guard: engine_run
-    result, public = claim["result"], engine.get("report")
+    result, public = (claim["result"] if b3 else None), engine.get("report")
     require(isinstance(public, dict) and public.get("model") == model,
             "the engine's report is about another model")  # guard: engine_report
-    names = [request_name(c["key"]) for c in report["claims"]]
+    names = [request_name(c["key"], flavor) for c in report["claims"]]
     require(names == list(requests),
             f"the report's requests are not the inventory's: {names} against {list(requests)}")  # guard: inventory
     certified_status = [c["certified"] for c in report["claims"]]
     if code == 0:
         require(cert["status"] == "safe" and report["outcome"] == "complete"
                 and report["engine_outcome"] == "engine_complete", "exit 0 without a complete safe report")  # guard: safe_report
-        require(result == {"kind": "closure", "entries": cert["obligations"]}
-                and cert["receipt"] == claim["input"], "the safe certificate is not the checker's closure")  # guard: safe_claim
-        require(public["outcome"] == {"kind": "ok"} and public["distinct"] == result["entries"],
+        require(not b3 or (result == {"kind": "closure", "entries": cert["obligations"]}
+                           and cert["receipt"] == claim["input"]),
+                "the safe certificate is not the checker's closure")  # guard: safe_claim
+        require(public["outcome"] == {"kind": "ok"} and (not b3 or public["distinct"] == result["entries"]),
                 "the engine's closure is not the one checked")  # guard: safe_engine
         require(all(s == {"status": "established"} for s in certified_status)
                 and report["certified_claims"] == report["named_claims"] == len(requests),
                 "a request is not certified")  # guard: every_request
         return Strict(Outcome.ENGINE_CERTIFICATE, Verdict.SAFE, None,
-                      {r: Status.ESTABLISHED for r in requests}, f"{result['entries']} states, closure checked", 0)
-    failing = request_name(cert["key"])
+                      {r: Status.ESTABLISHED for r in requests},
+                      f"{public['distinct']} states, closure checked" if b3 else "typed model certified", 0)
+    failing = request_name(cert["key"], flavor)
     require(cert["status"] == "violation" and report["outcome"] == "failure"
             and failing in requests, "exit 1 without a certified violation of a request")  # guard: violation_report
-    require(result["kind"] == "invariant" and result["name"] == cert["key"]["name"]
-            and result["occurrence"] == cert["key"]["occurrence"] and cert["receipt"] == claim["input"],
+    require(not b3 or (result["kind"] == "invariant" and result["name"] == cert["key"]["name"]
+                       and result["occurrence"] == cert["key"]["occurrence"] and cert["receipt"] == claim["input"]),
             "the violation certificate is not the checker's replay")  # guard: violation_claim
     require(public["outcome"] == {"kind": "invariant", "name": cert["key"]["name"]},
             "the engine violated another invariant")  # guard: violation_engine
@@ -147,7 +170,7 @@ def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], en
     refuted = [s == {"status": "refuted"} for r, s in zip(requests, certified_status) if r == failing]
     require(refuted == [True], "the failing request is not refuted")  # guard: refuted_request
     return Strict(Outcome.ENGINE_CERTIFICATE, Verdict.VIOLATION, failing, statuses,
-                  f"{result['traceStates']} state trace replayed", 12)
+                  f"{result['traceStates']} state trace replayed" if b3 else "typed model violation replayed", 12)
 
 
 def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> Strict:
@@ -168,6 +191,8 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
         return Strict(Outcome.LOAD_FAILURE, None, None, unrun, text, engine_exit)
     if REFUSED.search(error):
         return Strict(Outcome.UNSUPPORTED, None, None, unrun, text, engine_exit)
+    if HOST.search(error):  # guard: host_guard
+        return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"host guard stalled: {text}", engine_exit)
     if REJECTED.search(error):
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, text, engine_exit)
     if DAMAGED.match(error):  # guard: damaged_install
@@ -177,8 +202,35 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
     return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"unclassified: {text}", engine_exit)
 
 
+def incomplete(envelope: dict[str, Any], requests: tuple[str, ...], entry: str, model: str,
+               pins: dict[str, str]) -> Strict:
+    """A legacy exit 15: a report assembled and judged incomplete. Never an answer."""
+    report, engine = envelope["evidence"], envelope["engine"]
+    require(isinstance(report, dict) and report.get("schema") == REPORT_SCHEMA and envelope["error"] is None,
+            "an incomplete run lacks its report")
+    identity, cert = report["identity"], report["certification"]
+    require(identity["model"]["entry"].rsplit("/", 1)[-1] == entry.rsplit("/", 1)[-1]
+            and identity["model"]["binding"] == {"model": model, "bindings": {}} and report["scope"] in ("model", "subset"),
+            "the report is about another entry or model")
+    require(pins and {k: identity["tools"].get(k) for k in pins} == pins,
+            "the report names tools other than the installation that ran")
+    require([request_name(c["key"], "legacy") for c in report["claims"]] == list(requests),
+            "the report's requests are not the inventory's")
+    require(all(c["certified"] != {"status": "established"} for c in report["claims"]) or cert["status"] != "unsupported",
+            "an unsupported run establishes a request")
+    engine_exit = engine.get("exit") if isinstance(engine, dict) else None
+    status = cert["status"]
+    unrun = {r: Status.NOT_CHECKED for r in requests}
+    if status == "unsupported":
+        return Strict(Outcome.UNSUPPORTED, None, None, unrun, str(cert["reason"])[:300], engine_exit)
+    require(status in ("inconclusive", "safe", "violation"), f"incomplete run with certification {status}")
+    reason = cert.get("obligation") or "certified evidence over an incomplete engine run"
+    return Strict(Outcome.OPEN_OBLIGATION, None, None, {r: Status.OPEN for r in requests}, str(reason)[:300], engine_exit)
+
+
 def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | None, timed_out: bool,
-                 stdout: bytes, wall_limit: int) -> Strict:
+                 stdout: bytes, wall_limit: int, pins: dict[str, str] | None = None,
+                 flavor: str = "b3") -> Strict:
     """The outcome of one retained strict run. Never raises: a misfit is a verifier failure."""
     if timed_out:
         return Strict(Outcome.RESOURCE_EXHAUSTED, None, None, {r: Status.OPEN for r in requests},
@@ -186,12 +238,16 @@ def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | 
     unrun = {r: Status.NOT_CHECKED for r in requests}
     try:
         envelope = parse(stdout)
-        require(set(envelope) - {"claim"} == ENVELOPE, f"envelope fields differ: {sorted(set(envelope) ^ ENVELOPE)}")
+        require(flavor in FLAVORS, f"unknown flavor {flavor}")
+        require(set(envelope) - ({"claim"} if flavor == "b3" else set()) == ENVELOPE,
+                f"envelope fields differ: {sorted(set(envelope) ^ ENVELOPE)}")
         require(type(envelope["exit"]) is int and envelope["exit"] == code and code in VERDICTS
                 and envelope["verdict"] == VERDICTS[code], "exit and verdict disagree")  # guard: exit_verdict
         require(isinstance(envelope["files"], list), "files is not a list")
         if code in ENGINE_EXIT:
-            return certified(envelope, code, requests, entry, model)
+            return certified(envelope, code, requests, entry, model, pins or {}, flavor)
+        if code == 15 and flavor == "legacy" and envelope["evidence"] is not None:
+            return incomplete(envelope, requests, entry, model, pins or {})
         return refused(envelope, code, requests)
     except (Contract, KeyError, TypeError, AttributeError) as error:
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"report contract, exit {code}: {error}"[:300])

@@ -134,3 +134,14 @@ dispatch-red base:
     cp -R fixtures strict.py test_strict.py "$dest/"
     cd "$dest"
     {{python}} -B -m unittest test_strict.Baseline
+
+# One snapshot through the strict certified-run path of a sealed installation (spock, surface_ast_dump,
+# build.txt, seal, checker/), one identity at a time, waiting for the five-minute load under 14.
+# The CLI spawns Lean itself, so this cannot go through lane_lean.py. Resumes in OUT; KEYs narrow it.
+[positional-arguments]
+strict-run snapshot install out *keys:
+    {{python}} -B strict_run.py run "snapshots/$1.json" "$2" "$3" "${@:4}"
+
+# Rows (published rust and certify rows kept, certified_run replaced) and the report of a strict run.
+strict-score snapshot out rows report:
+    {{python}} -B strict_run.py score {{quote(out)}} results/{{snapshot}} {{quote(rows)}} {{quote(report)}}

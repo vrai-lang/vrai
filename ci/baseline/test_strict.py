@@ -27,8 +27,14 @@ def fixture(name: str) -> tuple[dict, int]:
     return json.loads((REAL / f"{name}.json").read_text()), int((REAL / f"{name}.exit").read_text())
 
 
-def score(data: dict, code: int, requests=REQ, entry=ENTRY, model=MODEL, timed_out=False) -> strict.Strict:
-    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600)
+PINS = {"spock": "e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec740b",
+        "exporter": "1e735eaf4bc487f4d820fe39cef5e7e5517388cf5f840cb32889e371dbafde1e",
+        "checker": "e10aa6651f416da8a00b770481ec677be3fcef02e75f34cb13fc0c970dad9e1a"}
+
+
+def score(data: dict, code: int, requests=REQ, entry=ENTRY, model=MODEL, timed_out=False, pins=PINS,
+          flavor="b3") -> strict.Strict:
+    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600, pins, flavor)
 
 
 def edited(name: str, change) -> tuple[dict, int]:
@@ -68,6 +74,12 @@ class RealRuns(unittest.TestCase):
         self.assertEqual((code, result.outcome, result.verdict), (150, Outcome.VERIFIER_FAILURE, None))
         self.assertIn("scope admission", result.detail)
 
+    def test_a_stalled_host_guard_is_unavailable_not_a_verdict_on_the_model(self):
+        data, code = fixture("hostload")
+        result = score(data, code)
+        self.assertEqual((code, result.outcome, result.verdict), (150, Outcome.UNAVAILABLE, None))
+        self.assertTrue(result.detail.startswith("host guard stalled"), result.detail)
+
     def test_a_model_that_does_not_load_is_a_load_failure(self):
         data, code = fixture("unloaded")
         result = score(data, code, model="unloadable")
@@ -88,7 +100,7 @@ class RealRuns(unittest.TestCase):
         self.assertTrue(result.detail.startswith("damaged installation: "), result.detail)
 
     def test_no_failed_run_establishes_anything(self):
-        for name in ("refused", "unloaded", "scope", "damaged", "missing"):
+        for name in ("refused", "unloaded", "scope", "damaged", "missing", "hostload"):
             data, code = fixture(name)
             result = score(data, code)
             self.assertNotIn(Status.ESTABLISHED, result.requests.values(), name)
@@ -140,16 +152,25 @@ class Shapes(unittest.TestCase):
 
     def test_garbage_and_crashes_fail_closed(self):
         for stdout, code in ((b"", 150), (b"not json", 0), (b"[]", 0), (b"{}", 0), (b'{"exit":0,"exit":0}', 0)):
-            result = strict.score_strict(REQ, ENTRY, MODEL, code, False, stdout, 3600)
+            result = strict.score_strict(REQ, ENTRY, MODEL, code, False, stdout, 3600, PINS)
             self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE, stdout)
         data, _ = fixture("safe")
         for code in (None, 2, -9, 10):
-            result = strict.score_strict(REQ, ENTRY, MODEL, code, False, json.dumps(data).encode(), 3600)
+            result = strict.score_strict(REQ, ENTRY, MODEL, code, False, json.dumps(data).encode(), 3600, PINS)
             self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE, code)
 
     def test_an_unknown_envelope_field_is_refused(self):
         data, code = edited("safe", lambda d: d.update(extra=1))
         self.assertEqual(score(data, code).outcome, Outcome.VERIFIER_FAILURE)
+
+
+def legacy(data: dict) -> None:
+    """The in-tree strict envelope, as no installation here prints it: B3's report without a claim, scope
+    typed_model. Synthetic: no legacy installation exists on this host, so these shapes are derived
+    from the real B3 ones and the in-tree consumer's source (certified_strict.rs)."""
+    data.pop("claim", None)
+    if data["evidence"] is not None:
+        data["evidence"]["certification"]["scope"] = "typed_model"
 
 
 # Each guard of strict.py: the fixture to damage, the damage, and the scoring arguments. A damaged
@@ -159,8 +180,10 @@ GUARDS = {
     "schemas": ("safe", lambda d: d["evidence"].update(schema="vrai.evidence-report/2"), {}),
     "one_invocation": ("safe", lambda d: d["claim"].update(run="another"), {}),
     "subject": ("safe", lambda d: d["claim"].update(model="other"), {}),
+    "scope": ("safe", lambda d: d["evidence"]["certification"].update(scope="typed_model"), {}),
+    "tool_pins": ("safe", lambda d: d["evidence"]["identity"]["tools"].update(spock="0" * 64), {}),
     "whole_model": ("safe", lambda d: d["evidence"].update(scope="subset"), {}),
-    "checker_bound": ("safe", lambda d: d["evidence"]["identity"]["tools"].update(checker=None), {}),
+    "checker_bound": ("safe", lambda d: d["evidence"]["identity"].update(certification=None), {}),
     "engine_run": ("safe", lambda d: d["evidence"]["raw"].update(cached=True), {}),
     "engine_report": ("safe", lambda d: d["engine"]["report"].update(model="other"), {}),
     "inventory": ("safe", lambda d: None, {"requests": ("invariants[0]:State::another",)}),
@@ -204,7 +227,8 @@ class Baseline(unittest.TestCase):
             (out / "output").mkdir()
             (out / "output/000.stdout").write_bytes(stdout)
             (out / "manifest.json").write_text(json.dumps(
-                {"snapshot": "current", "inventory_sha256": inventory.load(snapshot).digest()}))
+                {"snapshot": "current", "inventory_sha256": inventory.load(snapshot).digest(),
+                 "strict_pins": PINS}))
             attempt = dict(identity=key, path="certified_run", command=[], exit=code, timed_out=False, wall=1.5,
                            peak_bytes=7, stdout_sha256=hashlib.sha256(stdout).hexdigest(), stdout="000.stdout",
                            detail="")
@@ -228,7 +252,51 @@ class Baseline(unittest.TestCase):
         self.assertEqual((row.outcome, row.verdict), (Outcome.VERIFIER_FAILURE, None))
 
 
+class Legacy(unittest.TestCase):
+    def test_a_legacy_certified_closure_and_replay_are_answers(self):
+        data, code = edited("safe", legacy)
+        result = score(data, code, flavor="legacy")
+        self.assertEqual((result.outcome, result.verdict), (Outcome.ENGINE_CERTIFICATE, Verdict.SAFE))
+        data, code = edited("violation", legacy)
+        result = score(data, code, model="two_procs", flavor="legacy")
+        self.assertEqual((result.outcome, result.verdict, result.failing), (Outcome.ENGINE_CERTIFICATE,
+                                                                             Verdict.VIOLATION, REQ[0]))
+
+    def test_each_flavor_refuses_the_others_envelope(self):
+        safe, code = edited("safe", legacy)
+        self.assertEqual(score(safe, code, flavor="b3").outcome, Outcome.VERIFIER_FAILURE)
+        real, code = fixture("safe")
+        self.assertEqual(score(real, code, flavor="legacy").outcome, Outcome.VERIFIER_FAILURE)
+
+    def test_legacy_refusals_score_like_b3_refusals(self):
+        for name, model, outcome in (("refused", "with_temporal", Outcome.UNSUPPORTED),
+                                     ("damaged", MODEL, Outcome.UNAVAILABLE)):
+            data, code = fixture(name)
+            self.assertEqual(score(data, code, model=model, flavor="legacy").outcome, outcome, name)
+
+    def test_a_legacy_incomplete_report_is_a_non_answer(self):
+        data, _ = edited("safe", legacy)
+        data.update(verdict="incomplete", exit=15)
+        data["evidence"]["certification"] = {"status": "unsupported", "reason": "expect is set", "affected": []}
+        for claim in data["evidence"]["claims"]:
+            claim["certified"] = {"status": "unchecked", "why": {"reason": "prerequisite_unavailable"}}
+        result = score(data, 15, flavor="legacy")
+        self.assertEqual((result.outcome, result.verdict), (Outcome.UNSUPPORTED, None))
+        self.assertNotIn(Status.ESTABLISHED, result.requests.values())
+        data["evidence"]["certification"] = {"status": "inconclusive", "obligation": "closure"}
+        self.assertEqual(score(data, 15, flavor="legacy").outcome, Outcome.OPEN_OBLIGATION)
+
+    def test_a_report_from_other_tools_is_never_an_answer(self):
+        data, code = fixture("safe")
+        self.assertEqual(score(data, code, pins=dict(PINS, checker="0" * 64)).outcome, Outcome.VERIFIER_FAILURE)
+        self.assertEqual(score(data, code, pins=None).outcome, Outcome.VERIFIER_FAILURE)
+
+
 class Guards(unittest.TestCase):
+    def test_guard_host_guard(self):
+        data, code = fixture("hostload")
+        self.assertEqual(score(data, code).outcome, Outcome.UNAVAILABLE)
+
     def test_guard_damaged_install(self):
         data, code = fixture("damaged")
         self.assertEqual(score(data, code).outcome, Outcome.UNAVAILABLE)

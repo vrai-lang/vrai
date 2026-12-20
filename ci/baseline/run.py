@@ -351,7 +351,7 @@ def score(out: Path, rows_path: Path) -> None:
         elif path is RunPath.CERTIFIED_RUN:
             # The strict consumer's own contract: the proof-only reader requires engine == not_run.
             strict = score_strict(identity.requests, identity.entry, identity.model, a["exit"], a["timed_out"],
-                                  stdout, CERTIFY_WALL)
+                                  stdout, CERTIFY_WALL, meta.get("strict_pins"), meta.get("strict_flavor", "b3"))
             outcome, verdict, failing, requests, detail, stages = (
                 strict.outcome, strict.verdict, strict.failing, strict.requests, strict.detail, [])
         elif path is RunPath.RUST:

@@ -69,7 +69,7 @@ def main() -> int:
     found = guards(source)
     sys.path.insert(0, str(HERE))
     import test_strict
-    tested = set(test_strict.GUARDS) | {"damaged_install"}
+    tested = set(test_strict.GUARDS) | {"damaged_install", "host_guard"}
     bad = 0
     with tempfile.TemporaryDirectory(prefix="strict-controls.") as tmp:
         work = Path(tmp).resolve()
