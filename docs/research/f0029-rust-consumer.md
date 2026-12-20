@@ -115,11 +115,13 @@ ordered trace as a unit.
 The installation builds 324 shared modules, including 26 family parents
 that do not depend on either input quotation. The sealed checker compares
 the requested model with the executable proposal. `three_rms` selects the
-fixed-size family proof. Other selections attempt the existing direct
-proof. The selector confers no authority. In both paths the kernel checks
+fixed-size family proof with deadlock disabled. Other disabled selections
+attempt the existing direct proof. In the isolated candidate only the
+reviewed handshake selection, source graph and export qualify for the
+enabled scalar proof. The selector confers no authority. The kernel checks
 the quoted packet and candidate, and the final theorem checks a second
 quotation against that same packet. Only the first import of
-`RustSearchVerify` changes between paths. Both end at
+`RustSearchVerify` changes between paths. All end at
 `Run.verified : Established capture.1 capture.2`.
 
 The scheduled plain pass, the request inventory lemmas and the final
@@ -187,11 +189,12 @@ input bytes, never a reserialization of the typed packet.
 [Links](../../formal/experimental/f0029/RustSearchLinks.lean) requires
 the plain checker, recording pass, production translation, executed
 program load, F0020 validation, F0029 producer and initialization, and
-an engine-linked `Scope.Bound` on the actual parent options. This slice
-admits atom declarations, init, next, an invariant list and disabled
-deadlock. It refuses additional obligations. In particular, the two
-mandatory entries remain initialization and type checks even with zero
-generated predicates.
+an engine-linked `Scope.Bound` on the actual parent options.
+`Links.deadlockPolicy` connects the ordered inventory to the executed
+IR, Scope, translation and source header. Initialization and type checks
+are mandatory even with zero generated predicates. Enabled closures
+also require deadlock as the third entry. Named invariant replay
+requires the disabled policy. See the [wire contract](f0029-rust-evidence.md).
 
 Each occurrence is aligned by position, before comparing names. Resolve
 the written path with the path span. Match the whole expression span and

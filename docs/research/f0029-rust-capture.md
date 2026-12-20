@@ -7,6 +7,12 @@ answer of a single explicit Rust search on each of the two unchanged
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
 
+The isolated [deadlock closure candidate](../../formal/experimental/deadlock/README.md)
+also checks `two_phase_handshake.spock` model `mc`. Its four-state closure
+requires initialization, type checks and deadlock in that order. The
+three selections below disable deadlock and require only the first two
+checks. The shared installation has not adopted the candidate.
+
 ## Install and check
 
 Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
@@ -58,6 +64,13 @@ with no claim. When the engine ran, the report retains its separate exit.
 The gate checks the process exit, JSON verdict, request identity, result,
 source scope, checker digest, invocation nonce and receipt together.
 
+In the isolated candidate, enabled searches with engine exit 11 retain
+the deadlock trace and return strict exit 15 without certification.
+Unsupported enabled closures **within the capture slice** also return 15
+before a verifier launch. The existing [explicit-invariant filter](../../spock/crates/spock/src/certified_strict/search/input.rs#L150-L170)
+still returns 150 for inputs outside that slice. Changing this earlier
+refusal is out of scope.
+
 ## Issuance and trust boundary
 
 1. The Rust parent freezes the files, import edges, requested selection,
@@ -97,7 +110,7 @@ source scope, checker digest, invocation nonce and receipt together.
    starts from a `Lean.Json` value and is not applied to this input.
 4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
-   that deadlock checking is disabled in the scope binding, executed IR,
+   that the deadlock policy agrees across the scope binding, executed IR,
    translated model and checked machine, and that `Tr.deadlockOf` on the
    recorded frontend agrees with the IR. `Links.inventory` requires this
    check to succeed. The Rust path does not call `driver.py` for it.
@@ -105,7 +118,7 @@ source scope, checker digest, invocation nonce and receipt together.
    Lean's compiled `#eval` applies
    [`F0029.RustSearch.response`](../../formal/experimental/f0029/RustSearchReadiness.lean)
    to that same pair and writes `verified.json`. The theorem covers the
-   typed capture and result. Both receipts disclose compiled input
+   typed capture and result. All receipts disclose compiled input
    quotation and output rendering under
    `evidence.identity.certification.assumptions`.
    The earlier executable, row and frontend summaries must agree byte for

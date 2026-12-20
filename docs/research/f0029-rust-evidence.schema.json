@@ -42,7 +42,12 @@
         "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
         "tys": { "type": "array" }, "types": { "type": "array" }, "consts": { "type": "array" },
         "state": { "$ref": "#/$defs/index" }, "actions": { "type": "array" },
-        "fns": { "type": "array" }, "model": { "type": "object" },
+        "fns": { "type": "array" },
+        "model": {
+          "type": "object",
+          "required": ["deadlock"],
+          "properties": { "deadlock": { "type": "boolean" } }
+        },
         "derived": { "type": "object" }, "traits": { "type": "array" }, "opaque_fields": { "type": "array" }
       }
     },
@@ -57,7 +62,10 @@
       "description": "Ordered effective inventory including repeated requests. Match each to its written Scope.OccId in the graph.",
       "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/request" }
     },
-    "mandatory": { "const": ["initialization", "type_checks"] },
+    "mandatory": {
+      "type": "array",
+      "description": "Exact ordered checks determined by the executed program.model.deadlock policy."
+    },
     "capture": { "$ref": "#/$defs/digest" },
     "cached": { "const": false },
     "unchecked": { "const": [] },
@@ -71,6 +79,22 @@
     },
     "name": { "type": "string" },
     "origin": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/identity" }] }
+  },
+  "if": {
+    "properties": {
+      "program": { "properties": {
+        "model": { "properties": { "deadlock": { "const": true } } }
+      } }
+    }
+  },
+  "then": {
+    "properties": {
+      "mandatory": { "const": ["initialization", "type_checks", "deadlock"] },
+      "kind": { "const": "ok" }
+    }
+  },
+  "else": {
+    "properties": { "mandatory": { "const": ["initialization", "type_checks"] } }
   },
   "oneOf": [
     {

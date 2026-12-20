@@ -27,7 +27,9 @@ bytes and import edges). The checker independently restricts the scalar
 plan to that selection and the reviewed export. Selection earns no
 evidence. Other enabled closures in the capture slice retain their
 engine result with strict exit 15, including a byte-only change and a
-different transition with the same four states.
+different transition with the same four states. The earlier
+[explicit-invariant filter](../../../spock/crates/spock/src/certified_strict/search/input.rs#L150-L170)
+still returns 150 outside the capture slice. That exception is out of scope.
 
 The only issuance endpoint is Run.verified. Its downstream test derives
 ReceiptFor and ElabSafe, checks the absent setting and mandatory list,
@@ -36,7 +38,11 @@ response rendering, process custody and the build of installed objects
 remain trusted. A diagnostic reconstruction cannot attest to Rust custody.
 
 The closure-capture recipe uses an installed child for the Rust parent
-tests. The closure-controls and closure-proof recipes stage data for
+tests. Run `closure-schema captures` with that capture directory to check
+the [private wire schema](../../../docs/research/f0029-rust-evidence.md)
+against all four packets and their malformed variants. This test uses
+uv and jsonschema 4.26.0. The installed checker has no dependency on them.
+The closure-controls and closure-proof recipes stage data for
 separate guarded Lean invocations. The closure-refusals recipe requires
 engine exit 11 to remain visible with strict exit 15 and no evidence.
 A fault on the same three states fails with strict exit 150. Enabled

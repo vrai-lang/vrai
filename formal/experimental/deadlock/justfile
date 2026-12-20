@@ -48,6 +48,10 @@ closure-controls captures out:
 closure-refusals install:
     python3 -IB refusals.py {{quote(install)}}
 
+# Draft 2020-12 validation only. Use the private packets retained by closure-capture.
+closure-schema captures:
+    uv run --no-project --with jsonschema==4.26.0 python -IB packet_schema.py {{quote(captures)}}
+
 # Compile separately on a guarded host. The production and test leaves
 # consume the same input. This diagnostic route cannot render claim.json.
 closure-proof captures out:
