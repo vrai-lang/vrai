@@ -122,6 +122,80 @@ statements and kernel replay. The split `bootstrap` and `finish`
 recipes are for continuing a single controlled build. Never accept
 someone else's compiled base as an input to a clean recheck.
 
+## Detached reproduction
+
+In a clean checkout use the portable justfile's `cohort` recipe with
+the host runner and an absent absolute output directory under
+`/private/tmp`. An optional third argument is the M8.2 acceptance
+directory for sender and original packet tests. The reader works
+without that directory. Run the generated `gate.sh` outside just,
+then give the output directory to `costs`. The gate shares a single
+new base build across three private proof directories. Tests run in
+separate directories and contribute no modules to verification.
+
+Only the trusted verifier, one source file and one report cross into
+the reader. The distribution contains Lean source, inventories and
+`stage.sh`, emitted by the distributor's recipe. The staging script
+runs with an empty environment except for an unusable search path.
+It uses Bash and absolute paths to standard file utilities. Its
+`base.plan`, `input.plan` and `proof.plan` contain one stock Lean
+argument vector per line. All module names come from the verifier.
+Run in that order, stopping on the first failure. The first two plans
+use only their respective fresh directory as the project search path.
+The last uses the proof directory followed by the new base directory.
+
+The fleet host runs each vector through its required external Python
+monitor. Stock Lean runs with networking and child processes denied.
+The verifier uses no Python, Spock, installation, package manager,
+network access or precompiled project modules. This demonstrates a
+clean project build on the supervised host. It does not establish
+that Python is absent from the host OS.
+
+## Cold reconstruction measurements
+
+On the fleet Mac with stock Lean 4.37.0, the verifier at `3ca07d40a`
+built 278 shared modules plus the digest and base checks in 525.04 s,
+peaking at 1,431,470,080 bytes. The separately staged base matched
+every source byte and the order of the detached checkout's plan.
+The same run used that fresh base for all three proofs. No prior
+project build, installation or Spock process supplied a module.
+
+| Family | Report bytes | Verifier bytes | Family phase (s) | Final check (s) | Cold total (s) | Peak RSS (bytes) | Replayed declarations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| publish | 12,054 | 4,221,046 | 102.70 | 29.35 | 627.73 | 4,296,687,616 | 8,390 |
+| tcommit | 20,286 | 4,226,976 | 127.81 | 40.32 | 652.84 | 4,301,930,496 | 8,663 |
+| bounded_publish | 11,465 | 4,226,084 | 104.35 | 29.51 | 629.39 | 4,295,983,104 | 8,398 |
+
+The `costs` recipe sums the monitor's per-process wall times and
+takes the largest single-process resident set. Each cold total charges
+the entire shared build once, before rounding. Independent work could
+overlap. These are reconstruction costs excluding queue time, staging,
+monitor startup and negative tests. The family phase includes input
+checks, proof construction and the final `Verify` module, which loads
+the target, audits statements and replays the proofs. Verifier bytes
+include inventories and staging code. Report and source are separate.
+
+| Family | New reader policy lines | Existing exclusive M8 proof lines | Family phase Lean processes |
+| --- | ---: | ---: | ---: |
+| publish | 43 | 136 | 51 |
+| tcommit | 42 | 936 | 46 |
+| bounded_publish | 43 | 266 | 51 |
+
+Policy lines count both `ReviewedInput` and `ReviewedEndpoints`,
+including imports and blank lines. The sender also registers one
+endpoint per family and reuses the existing M8 family table. The
+exclusive counts use module name and file bytes to exclude proof
+inputs shared by two or more families. They are existing proof costs,
+separate from the marginal reader policy.
+
+The three rechecks emitted 296 standard axiom reports including the
+shared build. Fifteen existing shared modules emitted linter or
+deprecation warnings. All family leaves passed with warnings treated
+as errors. Each family rejected 43 sender mutations, 44 input controls
+and 17 audit or graph controls. Publish also rejected the four original
+bounded packet substitutions. These are experimental checks of the
+three reviewed pairs, without a general source translation guarantee.
+
 ## Statement boundary with #577
 
 The roots in `F0029.Induction.Run` are `checkedExport` and the family

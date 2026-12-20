@@ -27,17 +27,24 @@ def summarize(root: Path) -> None:
     base = measurements(root, "base", 2 + len((root / "base/base").read_text().splitlines()))
     common = sum(row["wall"] for row in base)
     print(f"base leaves={len(base)} wall_s={common:.2f} peak_bytes={max(r['peak_bytes'] for r in base)}")
+    proofs = {}
     for name in ("publish", "tcommit", "bounded_publish"):
+        verifier = root / name / "verifier"
+        proofs[name] = {(module, (verifier / f"{module}.lean").read_bytes())
+                        for module in (verifier / "proof").read_text().splitlines()}
+    for name, modules in proofs.items():
+        exclusive = modules.difference(*(other for key, other in proofs.items() if key != name))
+        existing = sum(len(data.splitlines()) for _, data in exclusive)
         package = root / name
         verifier = package / "verifier"
-        proof = measurements(root, name, 7 + len((verifier / "proof").read_text().splitlines()))
+        proof = measurements(root, name, 7 + len(modules))
         wall = sum(row["wall"] for row in proof)
         size = sum(path.stat().st_size for path in verifier.rglob("*") if path.is_file())
         lines = sum((verifier / f"Reviewed{part}.lean").read_bytes().count(b"\n")
                     for part in ("Input", "Endpoints"))
         report = (package / f"{name}.json").stat().st_size
         print(f"{name} report_bytes={report} verifier_bytes={size} policy_lines={lines} "
-              f"leaves={len(proof)} proof_s={wall:.2f} replay_s={proof[-1]['wall']:.2f} "
+              f"exclusive_m8_lines={existing} leaves={len(proof)} proof_s={wall:.2f} final_check_s={proof[-1]['wall']:.2f} "
               f"cold_s={common + wall:.2f} peak_bytes={max(r['peak_bytes'] for r in base + proof)}")
 
 
