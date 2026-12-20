@@ -77,7 +77,7 @@ private theorem someOk {α : Type} (why : String) {r : Option α} {x : α} (h : 
     checkedSome why r = .ok ⟨x,h⟩ := by subst r; rfl
 
 def rawRows : Answer → List SpockIR.Val
-  | .closure xs | .invariant _ xs => xs
+  | .closure xs | .invariant _ xs | .deadlock xs => xs
 
 /-- Supply separate proofs to the original validator. Relate the cheap
     projection used by IR chunks to the exact F0020 input by load uniqueness. -/

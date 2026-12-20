@@ -51,7 +51,8 @@ def align (p : Packet) (st : St) (t : Tr.TFull) (b : _root_.Scope.Binding)
   let m := ir.model
   let M := t.model.M
   unless b.model == p.id.model && b.options == p.options && b.assumptions.isEmpty &&
-      !b.deadlock.enabled && !m.deadlock && !M.deadlock && !c.model.deadlock &&
+      b.deadlock.enabled == m.deadlock && M.deadlock == m.deadlock &&
+      c.model.deadlock == m.deadlock &&
       !t.assumptionsOnly && t.ignored.isEmpty && t.propErrs.isEmpty && st.effects.isEmpty &&
       t.props.isEmpty && M.fairness.isEmpty && M.assumes.isEmpty && M.constraints.isEmpty &&
       M.stepConstraints.isEmpty && M.stepProps.isEmpty && M.terminal.isNone &&
@@ -108,6 +109,26 @@ structure Links (p : Packet) where
   bound : _root_.Scope.Bound limits p.graph p.call binding
   engine : binding.mode = .engineLinked
   inventory : align p recorded translation binding core = .ok ()
+
+/-- The observed inventory, Scope, production translation and F0029 source
+    header all use the executed policy. The core projects its header by definition.
+    The independent source reader additionally checks Agrees in Evidence. -/
+theorem Links.deadlockPolicy {p} (a : Links p) :
+    p.observed.mandatory = requiredChecks p.program.model.deadlock ∧
+    a.binding.deadlock.enabled = p.program.model.deadlock ∧
+    a.translation.model.M.deadlock = p.program.model.deadlock ∧
+    a.core.source.frame.header.deadlock = p.program.model.deadlock := by
+  refine ⟨a.observation.2.2.2.2.1, ?_⟩
+  have ok := a.inventory
+  unfold align at ok
+  simp only [bind, Except.bind] at ok
+  split at ok
+  · rename_i guard
+    simp only [Bool.and_eq_true] at guard
+    repeat cases ‹_ ∧ _›
+    change _ ∧ _ ∧ a.core.model.deadlock = _
+    exact ⟨eq_of_beq (by assumption), eq_of_beq (by assumption), eq_of_beq (by assumption)⟩
+  · contradiction
 
 /-- Everything needed to check the rows against a candidate model M.
     Its provenance is a separate obligation, never inferred from lowering. -/

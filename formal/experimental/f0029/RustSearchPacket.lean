@@ -66,6 +66,7 @@ def request (id : CertifiedRun.Identity) (raw : Json) : Except String Request :=
 inductive Answer where
   | closure (cover : List SpockIR.Val)
   | invariant (name : String) (rows : List SpockIR.Val)
+  | deadlock (rows : List SpockIR.Val)
 
 structure Observation where
   id : CertifiedRun.Identity
@@ -102,15 +103,21 @@ def strict (model : String) (opts : List (String × String)) : Bool :=
     ["experimental-certified-run","experimental-require-certification","model"].contains k ||
       (k == "root" && !v.isEmpty)
 
+/-- Exact Rust Mandatory order. Derive this from the executed IR again
+    in the kernel, independently of the transport decoder. -/
+def requiredChecks (enabled : Bool) : List String :=
+  if enabled then ["initialization","type_checks","deadlock"] else ["initialization","type_checks"]
+
 /-- Custody of the byte stream belongs to B3. Retain the engine's own
     identity, witness origin and mandatory inventory in the theorem. -/
 def Observed (p : Packet) : Prop :=
   p.id = p.observed.id ∧ p.id.entry = p.graph.entry ∧ p.id.model = p.program.model.name ∧
-  strict p.id.model p.options = true ∧ p.observed.mandatory = ["initialization","type_checks"] ∧
+  strict p.id.model p.options = true ∧ p.observed.mandatory = requiredChecks p.program.model.deadlock ∧
   p.observed.cached = false ∧ p.observed.unchecked = [] ∧
   match p.answer with
   | .closure _ => p.observed.origin = none ∧ p.observed.exit = 0
-  | .invariant .. => p.observed.origin = some p.id ∧ p.observed.exit = 12
+  | .deadlock xs => p.program.model.deadlock = true ∧ p.observed.origin = some p.id ∧ p.observed.exit = 11 ∧ xs ≠ []
+  | .invariant .. => p.program.model.deadlock = false ∧ p.observed.origin = some p.id ∧ p.observed.exit = 12
 
 instance (p : Packet) : Decidable (Observed p) := by
   unfold Observed
@@ -119,18 +126,19 @@ instance (p : Packet) : Decidable (Observed p) := by
 def decode (raw : Json) : Except String Packet := do
   let w : Wire ← fromJson? raw
   let id := w.requested
-  unless w.schema == "vrai.rust-search/1" && toJson w == raw do throw "invalid wire record"
+  let schema := if w.kind == "deadlock" then "vrai.rust-search/2" else "vrai.rust-search/1"
+  unless w.schema == schema && toJson w == raw do throw "invalid wire record"
   unless !id.entry.isEmpty && !id.model.isEmpty && id == w.observed &&
       [id.bindings,id.graph,id.sources,id.settings,id.tools,id.run,
       w.capture].all digest do throw "bad observation identity"
   unless strict id.model w.options && w.settings == settings && !w.cached &&
       w.unchecked.isEmpty && w.distinct > 0 do throw "unsupported search or incomplete observation"
-  unless !w.requests.isEmpty && w.mandatory == ["initialization","type_checks"] do
-    throw "missing requests or mandatory checks"
   let requests ← w.requests.mapM (request id)
   let graph ← _root_.Surface.decodeGraph w.graph
   let files : List String ← w.program.getObjValAs? _ "files"
   let program ← SpockIR.decodeProgram w.program
+  unless !w.requests.isEmpty && w.mandatory == requiredChecks program.model.deadlock do
+    throw "missing requests or mandatory checks"
   unless graph.root == "." && graph.entry == id.entry && graph.models.count id.model == 1 &&
       graph.lowered.lookup id.model == some none && program.model.name == id.model &&
       files == graph.files.map (·.path) do throw "wrong model, entry or IR layout"
@@ -148,7 +156,12 @@ def decode (raw : Json) : Except String Packet := do
       let xs ← CertifiedRun.readRows program raw "cover"
       unless xs.length == w.distinct && decide xs.Nodup do throw "invalid cover count or duplicates"
       pure (Answer.closure xs)
+    | "deadlock", 11 => do
+      unless program.model.deadlock && w.cover.isEmpty && !w.rows.isEmpty &&
+          w.name.isEmpty && w.origin == toJson id do throw "invalid mandatory deadlock trace"
+      pure (Answer.deadlock (← CertifiedRun.readRows program raw "rows"))
     | "invariant", 12 => do
+      if program.model.deadlock then throw "unsupported enabled invariant replay"
       unless w.cover.isEmpty && !w.rows.isEmpty && !w.name.isEmpty && w.origin == toJson id do
         throw "missing or foreign trace"
       pure (Answer.invariant w.name (← CertifiedRun.readRows program raw "rows"))

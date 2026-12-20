@@ -120,6 +120,8 @@ issue a receipt.
 In the current `b3-row-stage` recipe, `CostMonolithic` runs the old
 whole decision on the same preflight, `RustSearchKernel` runs the
 installed row code, and `CostBoundary` runs the separate suffix tests.
+`CostMissing` now probes empty evidence. The historical measurement
+above used row 1 deletion, which the transaction receipt control retains.
 The monolithic comparison and boundary probes remain outside the
 installation.
 
