@@ -12,7 +12,8 @@ def layout : Shape → Build Cell
   | .pair a b => return .pair (← layout a) (← layout b)
   | .set _ => return .symbolicSet ""
   | .named _ (.sum ..) => return .value ""
-  | _ => throw "expected variant or set column after the atom table"
+  | .int => return .number ""
+  | _ => throw "expected variant, integer or set column after the atom table"
 
 def context (row : Cell) (env : Locals) (logical : Bool) : Env :=
   (env.map fun (x,i) => (x,Cell.value (if logical then "(key i" ++ i ++ ")" else "v" ++ i))) ++

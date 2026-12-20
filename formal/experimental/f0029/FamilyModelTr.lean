@@ -10,7 +10,7 @@ set_option Elab.async false
 def familyModel (n : Nat) : Pipeline.Model where
   init := (initialAction n).a
   next := (translatedAction n).a
-  invs := [(goalTm n).e]
+  invs := (generatedTm.toList ++ [goalTm n]).map (·.e)
   deadlock := header.deadlock
   cfg := elabCfg
 
@@ -18,15 +18,15 @@ def familyTyped (n : Nat) : TModel :=
   ⟨familyModel n,stateShape,by
     refine ⟨(initialAction n).ok,(translatedAction n).ok,?_,?_,?_,?_,?_,?_,?_⟩
     · intro φ h
-      obtain rfl := List.mem_singleton.mp h
-      exact (goalTm n).ok
+      obtain ⟨t,_,rfl⟩ := List.mem_map.mp h
+      exact t.ok
     all_goals simp [familyModel]⟩
 
 theorem modelTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Settings s) :
     trModel s = .ok (familyTyped n) := by
   have inv := r.invs
   unfold Family.requests at inv
-  have ranges : typeOkOf s (.def_ stateId) stateShape route.init.2.1 = .ok none := c.ranges
+  have ranges : typeOkOf s (.def_ stateId) stateShape route.init.2.1 = .ok generatedTm := c.ranges
   simp only [trModel,r.stateful,Bool.false_eq_true,↓reduceIte,c.state,c.behavior,r.assumptions,
     r.constraints,r.steps,r.props,r.terminal,r.deadlock,inv,Option.map_none,Option.getD_none,
     List.mapM_nil,List.mapM_cons,Option.mapM_none,Bind.bind,Except.bind,pure,Except.pure,

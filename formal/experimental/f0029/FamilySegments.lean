@@ -59,17 +59,17 @@ def Segment.join {ns id t xs ys} (a : Segment ns id t xs) (b : Segment ns id t y
       rw [rest,graph,List.append_assoc]
 
 theorem Segment.recordings {ns id t hs} (a : Segment ns id t hs)
-    (empty : t.tyAt = {} ∧ t.refs = {}) (nd : a.sites.Nodup) :
+    (empty : t.refs = {}) (free : Free (capture t) a.sites) (nd : a.sites.Nodup) :
     ∃ u, Visits ns id t hs (capture t) u ∧ Tracks a.summary (capture t) u ∧
       ∀ x, u.refs.getD x [] = a.outgoing x := by
-  obtain ⟨u,checked,tracking,_,graph⟩ := a.run (capture t) nd (by intro x _; simp [capture,empty.1])
-  exact ⟨u,checked,tracking,fun x => by rw [graph]; simp [capture,empty.2]⟩
+  obtain ⟨u,checked,tracking,_,graph⟩ := a.run (capture t) nd free
+  exact ⟨u,checked,tracking,fun x => by rw [graph]; simp [capture,empty]⟩
 
 
 theorem Segment.replay {ns id t hs} (a : Segment ns id t hs)
-    (empty : t.tyAt = {} ∧ t.refs = {}) (nd : a.sites.Nodup) :
+    (empty : t.refs = {}) (free : Free (capture t) a.sites) (nd : a.sites.Nodup) :
     ∃ u, Visits ns id t hs (capture t) u ∧ ∀ x, u.refs.getD x [] = a.outgoing x := by
-  obtain ⟨u,checked,_,graph⟩ := a.recordings empty nd
+  obtain ⟨u,checked,_,graph⟩ := a.recordings empty free nd
   exact ⟨u,checked,graph⟩
 
 run_cmd Induction.audit ``Segment.single

@@ -22,6 +22,11 @@ theorem member {xs : List Ident} {h : Header}
 def fieldType (x : Ident) :=
   ((stateFields.find? (·.name == x.text)).map Check.Field.ty).getD .bool
 
+def fieldEqInt {s k env d a sp w n p q} {x : Ident} (r : Root s)
+    (lhs : Eval s k env (d+3) (.mk (.field a x) q) none (interval (fieldType x))) :
+    Raw s k env (d+6) (.mk (.binary .eq (.mk (.field a x) q) (.mk (.int n) p)) sp) w .bool :=
+  equalInt r rfl _ _ lhs
+
 def leftId : Expr → Nat
   | .mk (.index (.mk (.field _ x) _) _) _ => typeIndex (valueType (fieldType x))
   | .mk (.field _ x) _ => typeIndex (fieldType x)
@@ -157,6 +162,7 @@ local macro "deriveBody" : tactic => `(tactic| (
     | refine guarded ?_ ?_
     | refine stateStep (Replay.record r (.inr rfl) (selfLiteral m bodyScope bodyState (by kernel_rfl) ?_ ?_))
     | refine spread ?_
+    | refine assignInt r (by kernel_rfl) (by dsimp only; kernel_rfl) (by kernel_rfl) ?_
     | refine assign (by kernel_rfl) (by kernel_rfl) (Replay.record r (.inr rfl) ?_) ?_
     | exact noFields
     | refine asSet (by kernel_rfl) (Replay.union ?_ ?_)
@@ -177,6 +183,7 @@ local macro "deriveBody" : tactic => `(tactic| (
         (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) ?_
     | refine membership ?_ ?_
     | refine negate ?_
+    | refine fieldEqInt r ?_
     | refine equality r (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) ?_ ?_
     | refine Replay.index (a := .def_ carrierId) ?_ ?_
     | refine selectField bodyState m.plain (by kernel_rfl) ?_

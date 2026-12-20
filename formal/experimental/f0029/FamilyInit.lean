@@ -1,5 +1,5 @@
 import FamilySetup
-import FamilyLiteral
+import FamilyNumbers
 
 namespace F0029.Induction.Run
 open _root_.Surface Family.Decl Family.Decl.Replay
@@ -49,6 +49,7 @@ def initProof (xs : List Ident) :
   refine bodyStep (stateStep (Replay.record r (.inr rfl) (literal r bodyScope bodyState
     (by rw [ite_eq_right (by decide)]; kernel_rfl) ?_ (complete (by kernel_rfl)))))
   repeat' first
+    | refine assignInt r (by kernel_rfl) (by dsimp only; kernel_rfl) (by kernel_rfl) ?_
     | refine assign (by kernel_rfl) (by kernel_rfl) (Replay.record r (.inr rfl) ?_) ?_
     | exact noFields
     | refine asMap (by kernel_rfl) (mapInit bodyScope r bodyAtoms (by kernel_rfl) (by kernel_rfl) (Replay.record r (.inr rfl) ?_))
@@ -66,11 +67,8 @@ theorem initChecked (xs : List Ident) :
       .ok ((),putLog (declared xs) u) ∧ ∀ x, u.refs.getD x [] = [] := by
   have mem : initHeader ∈ methods :=
     List.mem_of_find?_eq_some (by kernel_rfl : source methods header.init = some initHeader)
-  have empty : (declared xs).tyAt = {} ∧ (declared xs).refs = {} := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    exact ⟨rfl,rfl⟩
-  obtain ⟨u,v,graph⟩ := (initializer xs).replay empty (of_decide_eq_true (by kernel_rfl))
+  obtain ⟨u,v,graph⟩ := (initializer xs).replay (noCalls xs)
+    (unused (of_decide_eq_true (by kernel_rfl))) (of_decide_eq_true (by kernel_rfl))
   have checked := visit_one (tablesAt xs) (startAt xs) mem v
   rw [put_capture] at checked
   refine ⟨u,checked,fun x => ?_⟩

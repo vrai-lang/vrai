@@ -63,11 +63,8 @@ def Routed (n : Nat) (last : Log) : Prop :=
 theorem routed (n : Nat) (pos : 0 < n) :
     ∃ last, Routed n last ∧ Tracks (program (labels n)).summary (capture (declared (labels n))) last := by
   let xs := labels n
-  have empty : (declared xs).tyAt = {} ∧ (declared xs).refs = {} := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    exact ⟨rfl,rfl⟩
-  obtain ⟨last,blocks,tracking,out⟩ := (program xs).recordings empty (distinctSites xs)
+  obtain ⟨last,blocks,tracking,out⟩ := (program xs).recordings (noCalls xs)
+    (unused (of_decide_eq_true (by kernel_rfl))) (distinctSites xs)
   rw [sourceOrder] at blocks
   obtain ⟨accepted,run⟩ := acceptAt n pos last blocks _ out 16 (by decide) (safeGraph xs)
   exact ⟨last,⟨run,behaviorAt accepted,state_ok last (layoutAt xs)⟩,tracking⟩

@@ -30,11 +30,8 @@ theorem checkerAcceptance (n : Nat) (pos : 0 < n) :
       Check.checkModelInfo (graphAt n) request.2 true false =
         .ok ({invariants := h.invs.map key, deadlock := h.deadlock}, {v with effects := []}) := by
   let xs := labels n
-  have empty : (declared xs).tyAt = {} ∧ (declared xs).refs = {} := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    exact ⟨rfl,rfl⟩
-  obtain ⟨last,blocks,out⟩ := (program xs).replay empty (distinctSites xs)
+  obtain ⟨last,blocks,out⟩ := (program xs).replay (noCalls xs)
+    (unused (of_decide_eq_true (by kernel_rfl))) (distinctSites xs)
   rw [sourceOrder] at blocks
   exact ⟨_,_,acceptAt n pos last blocks _ out 16 (by decide) (safeGraph xs)⟩
 

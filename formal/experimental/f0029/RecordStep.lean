@@ -11,7 +11,7 @@ set_option linter.unusedSimpArgs false
 -- Expose membership under set union and aliasing at each table write.
 -- Keep an unclosed VC as an unsolved goal for the proposal diagnostic.
 macro "preserve_record" : tactic => `(tactic| (
-  simp [invariant,write,mem_canonSet,key_inj] at *
+  simp [invariant,write,mem_canonSet,key_inj,int_mem_range] at *
   repeat' apply And.intro
   all_goals first | (solve | grind) | skip))
 

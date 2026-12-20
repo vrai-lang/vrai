@@ -7,6 +7,8 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 set_option Elab.async false
 
+attribute [local simp] int_mem_range
+
 run_cmd do
   let (code,count) ← Lean.ofExcept (Record.generate checked false)
   Lean.logInfo m!"{count} symbolic record returns"

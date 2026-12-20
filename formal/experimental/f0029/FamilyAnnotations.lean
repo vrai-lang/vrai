@@ -14,16 +14,18 @@ theorem recorded {a : Summary} {l u} (h : Tracks a l u) (yes : a.isSome = true) 
   | some f => exact h f rfl
 
 def recordedAt (xs : List Ident) : Notes :=
-  (program xs).summary.getD (fun a => a) ⟨fun _ => none,fun _ => none,fun _ => none⟩
+  (program xs).summary.getD (fun a => a) ⟨seedTypes,fun _ => none,fun _ => none⟩
 
 theorem annotationsAt (xs : List Ident) (last : Log)
     (tracking : Tracks (program xs).summary (capture (declared xs)) last) :
     notes last = recordedAt xs := by
-  have clean : notes (capture (declared xs)) = ⟨fun _ => none,fun _ => none,fun _ => none⟩ := by
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    change notes (capture (initial xs)) = _
-    simp [notes,capture,funext_iff,initial,Family.start]
+  have clean : notes (capture (declared xs)) = ⟨seedTypes,fun _ => none,fun _ => none⟩ := by
+    have ty : (declared xs).tyAt.get? = seedTypes := funext (priorTypes xs)
+    have rest : (declared xs).resAt = {} ∧ (declared xs).patTy = {} := by
+      unfold declared
+      rw [Methods.frame,(typedAt _).frame]
+      exact ⟨rfl,rfl⟩
+    simp [notes,capture,ty,rest.1,rest.2,funext_iff]
   have eq := recorded tracking (by kernel_rfl)
   rw [clean] at eq
   exact eq

@@ -8,6 +8,8 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 450000
 set_option Elab.async false
 
+def generatedTm : Option (Tm .empty (Pipeline.Model.selfTy stateShape) .bool) := none
+
 def tagTy := TypedTLA.Ty.sum .bool (.sum .bool (.sum .bool .bool))
 def mapShape := TypedTLA.Ty.map .atom tagTy
 

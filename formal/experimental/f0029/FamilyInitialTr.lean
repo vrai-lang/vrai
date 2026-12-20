@@ -8,11 +8,11 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def startSet := (startField 1).get (by kernel_rfl)
+def extraStart := (startField 1).get (by kernel_rfl)
 def mapTm (n : Nat) : Tm .empty (fun _ => none) mapShape :=
   Tm.mapOf startVar (actorSet n) (Tm.inl .bool (Tm.boolLit false))
 
-def initialTm (n : Nat) := Tm.pair (mapTm n) (setLit .atom [])
+def initialTm (n : Nat) := Tm.pair (mapTm n) initialColumn
 def initialAction (n : Nat) := Ta.ret ((initialTm n).cast pairLayout)
 
 variable {s : Check.St} {n : Nat}
@@ -29,21 +29,23 @@ theorem initialMapTr (r : Recorded (startCx s) (declared (labels n)) (annotation
 
 theorem startLayout {xs : List Ident} {cx : Cx}
     (r : Recorded cx (declared xs) (annotations xs)) :
-    stateFields.mapM (fun fd => cx.lay fd.ty) = .ok [mapShape,setShape] :=
-  two_fields (j := firstSlot.name) (k := secondSlot.name) (u := cMap) (v := cSet)
-    r (by kernel_rfl) (mapLayout _) (setLayout _)
+    stateFields.mapM (fun fd => cx.lay fd.ty) = .ok [mapShape,extraShape] :=
+  two_fields (j := firstSlot.name) (k := secondSlot.name) (u := cMap) (v := extraType)
+    r (by kernel_rfl) (mapLayout _) (extraLayout _)
 
 theorem initialTranslation
     (r : Recorded (startCx s) (declared (labels n)) (annotations (labels n))) :
     stepActOf s stateShape route.init (fun _ => none) false = .ok (initialAction n) := by
   unfold initialAction initialTm
   refine init_return initHeader.2 pairLayout rfl ?_
-  refine initial_pair (f := firstSlot) (g := secondSlot) (i := startMap.1) (j := startSet.1)
-    (l := startMap.2) (b := startSet.2) r (by kernel_rfl) ((layoutAt _).trans (congrArg some pairLayout.symm))
+  refine initial_pair (f := firstSlot) (g := secondSlot) (i := startMap.1) (j := extraStart.1)
+    (l := startMap.2) (b := extraStart.2) r (by kernel_rfl) ((layoutAt _).trans (congrArg some pairLayout.symm))
     (declFields _) (startLayout r) (by kernel_rfl) (by kernel_rfl) (by kernel_rfl) ?_ ?_
   · exact destination r (by kernel_rfl) (by kernel_rfl) rfl (initialMapTr r)
   · refine destination r (by kernel_rfl) (by kernel_rfl) rfl ?_
-    exact empty_term r (by kernel_rfl) (setLayout _)
+    first
+    | exact empty_term r (by kernel_rfl) (extraLayout _)
+    | exact int_term r (noBits r (by kernel_rfl))
 
 theorem startTranslated (n : Nat) (pos : 0 < n) :
     ∃ last, Routed n last ∧

@@ -1,4 +1,4 @@
-import FamilyFields
+import FamilyBounds
 
 /- Simulate Check.defineTypes by a list of table updates. Unlike the
 nullary tags in FragmentDefine, a constructor may have a checked record
@@ -27,7 +27,8 @@ def install (id : Nat) (kind : DefKind) (s : St) : St :=
 def edit (ns : Names) : Item → Option (St → St)
   | .struct r => do
     let id ← ns.lookup r.name.text
-    return install id (.struct (← layout ns r.fields))
+    let fields ← recordLayout ns r.fields
+    return fun s => install id (.struct fields) (r.fields.foldl noteField s)
   | .type t => do
     if !t.typeParams.isEmpty then none else match t.def_ with
     | .atoms => return id
@@ -40,7 +41,9 @@ def edit (ns : Names) : Item → Option (St → St)
   | _ => some id
 
 def Changes (s last : St) : Prop :=
-  last = {s with types := last.types, ctors := last.ctors}
+  last = {s with
+    types := last.types, ctors := last.ctors, typed := last.typed, tyAt := last.tyAt,
+    boundNames := last.boundNames, boundExprs := last.boundExprs}
 
 theorem Changes.scope {s last ns} (h : Changes s last) (a : Scope ns s) : Scope ns last := by
   rw [h]
@@ -56,19 +59,63 @@ theorem registered (id : Nat) (ds : List Tag) (s : St) :
   | nil => rfl
   | cons d ds ih => exact Changes.trans (t := register id s d) rfl (ih _)
 
-private theorem plain_fields {ns ds fs} (ok : layout ns ds = some fs)
+theorem noted (ds : List FieldDecl) (s : St) : Changes s (ds.foldl noteField s) := by
+  induction ds generalizing s with
+  | nil => rfl
+  | cons d ds ih =>
+    apply Changes.trans (t := noteField s d) _ (ih _)
+    unfold noteField
+    split
+    · unfold remember noteInt; rfl
+    · rfl
+
+theorem edit_ready {i e ns s} (a : BoundReady s) (h : edit ns i = some e) : BoundReady (e s) := by
+  cases i <;> try (cases h; exact a)
+  · rename_i t
+    unfold edit at h
+    cases hp : t.typeParams <;> simp [hp] at h
+    cases hc : t.def_ <;> simp [hc] at h
+    · subst e; exact a
+    rename_i cs
+    cases hit : ns.lookup t.name.text <;> simp [hit] at h
+    rename_i id
+    cases parsed : tags ns (cs.zip (List.range cs.length)) <;> simp [parsed] at h
+    subst e
+    suffices ∀ ds : List Tag, BoundReady (ds.foldl (register id) s) by
+      have r := this (cs.zip (List.range cs.length))
+      exact ⟨r.cur,r.record,r.mono,r.synth,r.types⟩
+    intro ds
+    induction ds generalizing s with
+    | nil => exact a
+    | cons d ds ih => exact ih ⟨a.cur,a.record,a.mono,a.synth,a.types⟩
+  · rename_i r
+    unfold edit at h
+    cases hit : ns.lookup r.name.text <;> simp [hit] at h
+    cases parsed : recordLayout ns r.fields <;> simp [parsed] at h
+    subst e
+    suffices ∀ ds : List FieldDecl, BoundReady (ds.foldl noteField s) by
+      have b := this r.fields
+      exact ⟨b.cur,b.record,b.mono,b.synth,b.types⟩
+    intro ds
+    induction ds generalizing s with
+    | nil => exact a
+    | cons d ds ih => exact ih (note_ready _ d a)
+
+private theorem plain_fields {ns ds fs} (ok : recordLayout ns ds = some fs)
     (step : FieldDecl → PUnit → Check.M (ForInStep PUnit))
     (idle : ∀ x p t args, ∀ y sp,
-      step ⟨y,.mk (.path ⟨[x],p⟩ args) t,sp⟩ .unit = pure (.yield .unit)) :
+      step ⟨y,.mk (.path ⟨[x],p⟩ args) t,sp⟩ .unit = pure (.yield .unit))
+    (interval : ∀ lo hi t y sp,
+      step ⟨y,.mk (.range lo hi true) t,sp⟩ .unit = pure (.yield .unit)) :
     forIn ds PUnit.unit step = pure PUnit.unit := by
   have plain : ∀ d ∈ ds, step d .unit = pure (.yield .unit) := by
-    unfold layout collect at ok
+    unfold recordLayout collect at ok
     split at ok <;> try contradiction
     rename_i nodup
     clear nodup
     intro d hd
-    have one : ∃ f, field ns d = some f := by
-      cases bad : field ns d
+    have one : ∃ f, boundField ns d = some f := by
+      cases bad : boundField ns d
       case some f => exact ⟨f,rfl⟩
       induction ds generalizing fs with
       | nil => contradiction
@@ -76,11 +123,15 @@ private theorem plain_fields {ns ds fs} (ok : layout ns ds = some fs)
         rw [List.mapM_cons] at ok
         rcases List.mem_cons.mp hd with rfl | ht
         · simp [bad] at ok
-        cases hx : field ns x <;> simp [hx] at ok
-        cases tail : xs.mapM (field ns) <;> simp [tail] at ok
+        cases hx : boundField ns x <;> simp [hx] at ok
+        cases tail : xs.mapM (boundField ns) <;> simp [tail] at ok
         exact ih tail ht
     obtain ⟨f,hf⟩ := one
     obtain ⟨y,ty,sp⟩ := d
+    unfold boundField at hf
+    dsimp only at hf
+    split at hf
+    · subst_vars; apply interval
     obtain ⟨t, h, _⟩ := Option.map_eq_some_iff.mp hf
     change column ns ty = some t at h
     unfold column at h
@@ -99,9 +150,9 @@ private theorem plain_fields {ns ds fs} (ok : layout ns ds = some fs)
 def applyEdits (s : St) (es : List (St → St)) := es.foldl (fun st e => e st) s
 
 private theorem walk {ns : Names} (step : Item → PUnit → Check.M (ForInStep PUnit))
-    (act : ∀ i e s, Scope ns s → edit ns i = some e →
+    (act : ∀ i e s, Scope ns s → BoundReady s → edit ns i = some e →
       (step i .unit).run s = .ok (.yield .unit,e s) ∧ Changes s (e s))
-    {xs : List Item} {es} (ok : xs.mapM (edit ns) = some es) {s} (a : Scope ns s) :
+    {xs : List Item} {es} (ok : xs.mapM (edit ns) = some es) {s} (a : Scope ns s) (b : BoundReady s) :
     (forIn xs PUnit.unit step).run s = .ok (.unit, applyEdits s es) ∧
       Changes s (applyEdits s es) := by
   induction xs generalizing es s with
@@ -111,12 +162,12 @@ private theorem walk {ns : Names} (step : Item → PUnit → Check.M (ForInStep 
     cases first : edit ns i <;> simp [first] at ok
     cases more : xs.mapM (edit ns) <;> simp [more] at ok
     subst es
-    obtain ⟨run,h⟩ := act _ _ _ a first
-    obtain ⟨tail,done⟩ := ih more (h.scope a)
+    obtain ⟨run,h⟩ := act _ _ _ a b first
+    obtain ⟨tail,done⟩ := ih more (h.scope a) (edit_ready b first)
     rw [List.forIn_cons,StateT.run_bind,run]
     exact ⟨tail,h.trans done⟩
 
-theorem define_types {ns s es} (scope : Scope ns s) (size : s.units.size = 1)
+theorem define_types {ns s es} (scope : Scope ns s) (ready : BoundReady s) (size : s.units.size = 1)
     (ok : s.units[0]!.file.items.mapM (edit ns) = some es) :
     Check.defineTypes.run s = .ok ((),applyEdits s es) ∧ Changes s (applyEdits s es) := by
   unfold Check.defineTypes
@@ -124,9 +175,9 @@ theorem define_types {ns s es} (scope : Scope ns s) (size : s.units.size = 1)
   dsimp only
   rw [size, show List.range 1 = [0] by rfl, List.forIn_cons]
   generalize stepEq : (fun (item : Item) (_ : PUnit) => _) = step
-  have act : ∀ i e st, Scope ns st → edit ns i = some e →
+  have act : ∀ i e st, Scope ns st → BoundReady st → edit ns i = some e →
       (step i PUnit.unit).run st = .ok (.yield .unit,e st) ∧ Changes st (e st) := by
-    intro i e st a valid
+    intro i e st a b valid
     rw [← stepEq]
     cases i <;> try (cases valid; exact ⟨rfl,rfl⟩)
     · rename_i t
@@ -178,16 +229,17 @@ theorem define_types {ns s es} (scope : Scope ns s) (size : s.units.size = 1)
     · rename_i r
       unfold edit at valid
       cases hit : ns.lookup r.name.text <;> simp [hit] at valid
-      cases parsed : layout ns r.fields <;> simp [parsed] at valid
+      cases parsed : recordLayout ns r.fields <;> simp [parsed] at valid
       subst e
-      refine ⟨?_,rfl⟩
+      refine ⟨?_,Changes.trans (noted r.fields st) rfl⟩
       simp only [Check.q, Check.unit, StateT.run_bind, StateT.run_get, pure_bind, StateT.run_pure,
-        a.cur, a.root, String.empty_append, a.names, hit, Option.map_some, fields_run a parsed,
+        a.cur, a.root, String.empty_append, a.names, hit, Option.map_some, record_fields a b parsed,
         beq_self_eq_true, ↓reduceIte]
       rw [plain_fields parsed]
       · rfl
       · intros; rfl
-  obtain ⟨loop,result⟩ := walk step act ok scope
+      · intros; rfl
+  obtain ⟨loop,result⟩ := walk step act ok scope ready
   refine ⟨?_,result⟩
   rw [StateT.run_bind, StateT.run_bind, StateT.run_bind, run_root () _ s (applyEdits s es)
       scope.cur (result.scope scope).cur]

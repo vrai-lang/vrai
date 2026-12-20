@@ -12,7 +12,7 @@ variable {s : Check.St} {xs : List Ident}
 theorem getField {p q d i} {x : Ident} {τ} {v : Tm .empty updateEnv τ}
     (r : ReadyBody s xs) (ty : (annotations xs).ty (slot p) = some (.def_ stateId))
     (idx : stateFields.findIdx? (·.name == x.text) = some i)
-    (project : Tm.field [mapShape,setShape] i recordTm = .ok ⟨τ,v⟩) :
+    (project : Tm.field [mapShape,extraShape] i recordTm = .ok ⟨τ,v⟩) :
     Family.Decl.Term (bodyCx s) (d+3) (.mk (.field (.mk .selfValue p) x) q) v := by
   refine field_term r ty (declFields xs) (visibleState xs) (fieldsLay r) idx ?_ project
   exact (self_term (Φ := .empty) (p := p) (d := d) r rfl viewSelf).expect rfl
@@ -48,10 +48,15 @@ theorem condition (r : ReadyBody s xs) :
       · exact getField (i := 0) r (by kernel_rfl) (by kernel_rfl) rfl
       · exact getWorker r (by kernel_rfl) (by kernel_rfl)
     · exact getTag (i := 0) r (by kernel_rfl) rfl
-  · refine member_term r ?_ ?_ ?_
-    · binaryTypes r
-    · exact getWorker r (by kernel_rfl) (by kernel_rfl)
-    · exact getField (i := 1) r (by kernel_rfl) (by kernel_rfl) rfl
+  · first
+    | refine member_term r ?_ ?_ ?_
+      · binaryTypes r
+      · exact getWorker r (by kernel_rfl) (by kernel_rfl)
+      · exact getField (i := 1) r (by kernel_rfl) (by kernel_rfl) rfl
+    | refine equal_term r ?_ rfl ?_ ?_
+      · binaryTypes r
+      · exact getField (i := 1) r (by kernel_rfl) (by kernel_rfl) rfl
+      · exact int_term r (noBits r (by kernel_rfl))
 
 #print axioms condition
 run_cmd audit ``condition

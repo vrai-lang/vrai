@@ -27,7 +27,7 @@ def innerTm :=
   let w := variableAt (Φ := .empty) goalWorker
   let v := variableAt (Φ := .empty) goalSelf
   Tm.or (Tm.eq (Tm.mapIdx (Tm.fst v) w) (Tm.inl .bool (Tm.boolLit false)))
-    (Tm.mem w (Tm.snd v))
+    (columnTest w (Tm.snd v))
 
 def goalTm (n : Nat) := Tm.forallIn goalVar (actorSet n) innerTm
 
@@ -38,7 +38,7 @@ theorem innerTranslation (r : Recorded (innerCx s) (declared xs) (annotations xs
   have field {p q d i} {x : Ident} {τ} {v : Tm .empty goalEnv τ}
       (ty : (annotations xs).ty (slot p) = some (.def_ stateId))
       (idx : stateFields.findIdx? (·.name == x.text) = some i)
-      (project : Tm.field [mapShape,setShape] i (variableAt goalSelf) = .ok ⟨τ,v⟩) :
+      (project : Tm.field [mapShape,extraShape] i (variableAt goalSelf) = .ok ⟨τ,v⟩) :
       Family.Decl.Term (innerCx s) (d+3) (.mk (.field (.mk .selfValue p) x) q) v := by
     refine field_term r ty (declFields xs) (visibleState xs) (startLayout r) idx ?_ project
     exact (self_term (Φ := .empty) (p := p) (d := d) r rfl goalSelf).expect rfl
@@ -52,10 +52,15 @@ theorem innerTranslation (r : Recorded (innerCx s) (declared xs) (annotations xs
       · exact field (i := 0) (by kernel_rfl) (by kernel_rfl) rfl
       · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
     · exact tag_term (i := 0) r (by kernel_rfl) (declTags _) (by kernel_rfl) rfl
-  · refine member_term r ?_ ?_ ?_
-    · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
-    · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
-    · exact field (i := 1) (by kernel_rfl) (by kernel_rfl) rfl
+  · first
+    | refine member_term r ?_ ?_ ?_
+      · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
+      · exact local_term r (by kernel_rfl) (by kernel_rfl) goalWorker
+      · exact field (i := 1) (by kernel_rfl) (by kernel_rfl) rfl
+    | refine equal_term r ?_ rfl ?_ ?_
+      · exact Binary.mk (noBits r (by kernel_rfl)) (noBits r (by kernel_rfl))
+      · exact field (i := 1) (by kernel_rfl) (by kernel_rfl) rfl
+      · exact int_term r (noBits r (by kernel_rfl))
 
 #print axioms innerTranslation
 run_cmd audit ``innerTranslation

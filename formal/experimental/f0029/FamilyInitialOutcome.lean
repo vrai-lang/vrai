@@ -1,5 +1,6 @@
+import RecordRules
 import FamilyInitialTr
-import FamilyEffect
+import FamilyAgreement
 
 namespace F0029.Induction.Run
 open Machine Family.Decl Pipeline TypedTLA
@@ -8,11 +9,12 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def starting (n : Nat) := recordValue (Parametric.initialMap n waiting) []
+def starting (n : Nat) :=
+  Val.pair (.map (Parametric.initialMap n (.inl (.bool false)))) columnValue
 
 theorem initialShape (n : Nat) :
     (initialAction n).a = .ret (.pair
-      (.mapOf startVar (Machine.atoms (List.range n)) (.inl (.boolLit false))) .setEmpty) := by
+      (.mapOf startVar (Machine.atoms (List.range n)) (.inl (.boolLit false))) initialColumn.e) := by
   have dom := actor_elements (Φ := .empty) (Γ := fun _ => none) (List.range n)
   rw [← dom]
   rfl
@@ -20,7 +22,7 @@ theorem initialShape (n : Nat) :
 theorem initialOutcomes (n : Nat) :
     evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a = ([starting n],false) := by
   rw [initialShape]
-  refine Eq.trans ?_ (Parametric.Record.initialRecord_eq n waiting (.set []))
+  refine Eq.trans ?_ (Parametric.Record.initialRecord_eq n (.inl (.bool false)) columnValue)
   change evalActionM machineCfg _ _ = _
   simp only [evalActionM,evalM,atoms_eval,rows_eq]
   rfl
@@ -29,7 +31,7 @@ theorem initialAgreement (n : Nat) (pos : 0 < n) :
     evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
       (instanceAtSize n pos).source.initial := by
   rw [initialOutcomes]
-  refine (Parametric.Record.initialRecord_eq n waiting (.set [])).symm.trans ?_
+  refine (Parametric.Record.initialRecord_eq n (.inl (.bool false)) columnValue).symm.trans ?_
   unfold Source.initial
   rw [instanceSize]
   kernel_rfl

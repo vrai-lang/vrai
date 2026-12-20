@@ -8,7 +8,7 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
-def sourceQuant := (emitPreds 0 checked.proof.invs).head (of_decide_eq_true (by kernel_rfl))
+def sourceQuant := (emitPreds 0 checked.proof.invs)[checked.source.index 0]'(of_decide_eq_true (by kernel_rfl))
 def sourceVar := match sourceQuant with
   | .forallIn x _ _ => x
   | _ => ""
@@ -18,7 +18,7 @@ def sourceTest := match sourceQuant with
 
 theorem predicateShape (n : Nat) :
     emitPreds n checked.proof.invs =
-      [.forallIn sourceVar (Machine.atoms (List.range n)) sourceTest] := by kernel_rfl
+      generatedTm.toList.map (·.e) ++ [.forallIn sourceVar (Machine.atoms (List.range n)) sourceTest] := by kernel_rfl
 
 theorem pointwise (v w : Val) :
     evalM machineCfg .empty ((Model.env v).extend goalVar w) innerTm.e =
@@ -35,12 +35,12 @@ theorem quantifiedAgreement (n : Nat) (v : Val) :
   rw [evalM,evalM,funext (pointwise v)]
 
 theorem observationsAgreement (n : Nat) (pos : 0 < n) (v : Val) :
-    [evalM Surface.elabCfg .empty (Model.env v) (goalTm n).e] =
+    ((generatedTm.toList ++ [goalTm n]).map (·.e)).map (evalM Surface.elabCfg .empty (Model.env v)) =
       (instanceAtSize n pos).source.observations v := by
   unfold Source.observations
   rw [instanceSize]
   refine Eq.trans ?_ (emit_preserves (ρ := Model.env v) (n := n) checked.proof.invs)
-  rw [predicateShape,quantifiedAgreement]
+  rw [predicateShape,List.map_append,List.map_append,List.map_append,List.map_singleton,List.map_singleton,quantifiedAgreement]
   rfl
 
 #print axioms observationsAgreement
