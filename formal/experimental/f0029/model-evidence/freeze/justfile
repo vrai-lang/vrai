@@ -1,0 +1,132 @@
+# #587 only. Audit the three external imports without loading a model.
+audit runner modules out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /private/tmp/* && "$modules$out" != *:* ]]
+    just --justfile ../../action-controls/justfile audit-input "$out"
+    version=$(cat ../../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    df -k . /private/tmp | awk 'NR > 1 && ($4 !~ /^[0-9]+$/ || $4 < 14680064) { exit 1 } END { if (NR != 3) exit 1 }'
+    (cd "$out" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$out/AuditImports.olean" AuditImports.lean)
+
+# Hash only the selected imports and the fixed tools. No source graph is read.
+fingerprint runner modules dump audit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(audit)}} <<'PY'
+    import hashlib
+    import json
+    from pathlib import Path
+    import shutil
+    import sys
+
+    runner, modules, dump, audit = map(Path, sys.argv[1:])
+    here = Path.cwd()
+    gate = here.parent
+    src = gate.parent
+    formal = src.parents[1]
+    version = formal / "TypedTLA/lean-toolchain"
+    release = version.read_text().strip().split(":")[-1]
+    lean = Path.home() / ".elan/toolchains" / f"leanprover--lean4---{release}" / "bin/lean"
+    tool = shutil.which("just")
+    if tool is None:
+        raise SystemExit("missing just")
+
+    def digest(path: Path) -> str:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def group(files: dict[str, Path]) -> str:
+        result = hashlib.sha256()
+        for name, path in sorted(files.items()):
+            result.update(f"{digest(path)}  {name}\n".encode())
+        return result.hexdigest()
+
+    selector = {"InductionSelect": src / "DriverSelect.lean",
+                "ParametricInput": src / "ParametricInput.lean",
+                "FamilyActionEvidence": src / "FamilyActionEvidence.lean"}
+    if any((gate / f"{name}.lean").exists() for name in selector):
+        raise SystemExit("local file shadows an exported template")
+    leaves = {**selector, **{name: gate / f"{name}.lean" for name in
+              ("FamilyStartEvidence", "FamilyPredicateEvidence", "FamilyModelEvidence", "FamilyStartReady")}}
+    imports = audit / "imports.txt"
+    names = imports.read_text().splitlines()
+    if len(names) != 100 or len(set(names)) != 100 or set(names).intersection(leaves):
+        raise SystemExit("unexpected graph-free dependency inventory")
+    external = {line.split()[1] for path in leaves.values() for line in path.read_text().splitlines()
+                if line.startswith("import ")} - leaves.keys()
+    if external != {"DriverInput", "Pipeline.SymEval", "ParametricGenerator"} or not external.issubset(names):
+        raise SystemExit("audit roots differ from trial imports")
+    sources = {}
+    objects = {}
+    for name in names:
+        if not all(part.isidentifier() for part in name.split(".")):
+            raise SystemExit("invalid module name")
+        leaf = Path(*name.split("."))
+        local = src / leaf.with_suffix(".lean")
+        sources[name] = local if local.is_file() else formal / leaf.parts[0] / leaf.with_suffix(".lean")
+        objects[name] = modules / leaf.with_suffix(".olean")
+    probe = src / "action-controls/AuditImports.lean"
+    if digest(audit / probe.name) != digest(probe):
+        raise SystemExit("audit source mismatch")
+    tools = {"sheet": formal.parent / "docs/research/f0029-model-variations.md",
+             "runner": runner, "guard": runner.with_name("lean_guard.py"), "exporter": dump,
+             "toolchain": version, "lean": lean, "python": Path(sys.executable), "just": Path(tool),
+             "audit": probe, "audit_recipe": probe.with_name("justfile"), "imports": imports,
+             "export_recipe": src / "justfile", "gate_recipe": gate / "justfile",
+             "trial_recipe": here / "justfile"}
+    print(json.dumps({"sha256": {key: digest(path) for key, path in tools.items()},
+          "leaves": {key: digest(path) for key, path in leaves.items()},
+          "implementation": group(leaves), "sources": group(sources), "objects": group(objects),
+          "all_sources": group({**sources, **leaves})}, sort_keys=True, indent=2))
+    PY
+
+verify runner modules dump audit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just fingerprint {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(audit)}} | diff -u pins.json -
+
+# After disclosure only. Bind the original source bytes before export.
+preflight runner modules dump audit source sha256 out mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source={{quote(source)}}
+    out={{quote(out)}}
+    mode={{quote(mode)}}
+    [[ "$source" = /* && -f "$source" && "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" && ! -L "$out" ]]
+    [[ "$mode" = ready || "$mode" = preserve ]]
+    python3 -B - "$source" {{quote(sha256)}} <<'PY'
+    import hashlib
+    from pathlib import Path
+    import sys
+    if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
+        raise SystemExit("sealed #587 variation digest mismatch")
+    PY
+    just verify {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(audit)}}
+
+trial runner modules dump audit source sha256 model out mode:
+    just preflight {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(audit)}} {{quote(source)}} {{quote(sha256)}} {{quote(out)}} {{quote(mode)}}
+    just --justfile ../justfile check {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}} {{quote(mode)}}
+
+# Change only the graph-free import order. The same 100 files must fail
+# verification specifically on the inventory digest.
+test-audit runner modules dump audit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    audit={{quote(audit)}}
+    args=({{quote(runner)}} {{quote(modules)}} {{quote(dump)}})
+    just verify "${args[@]}" "$audit"
+    tmp=$(mktemp -d /private/tmp/model-imports.XXXXXXXX)
+    trap 'rm -f "$tmp/AuditImports.lean" "$tmp/imports.txt" "$tmp/diff"; rmdir "$tmp"' EXIT
+    cp "$audit/AuditImports.lean" "$tmp/"
+    LC_ALL=C sort "$audit/imports.txt" > "$tmp/imports.txt"
+    if just verify "${args[@]}" "$tmp" > "$tmp/diff" 2>&1; then
+        echo "reordered import inventory passed" >&2
+        exit 1
+    fi
+    grep -E '^[-+] +"imports":' "$tmp/diff"
+    [[ $(grep -Ec '^[-+] +"' "$tmp/diff") = 2 ]]

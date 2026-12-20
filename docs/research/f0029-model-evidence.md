@@ -122,3 +122,62 @@ outside these timings.
 The [variation interface](f0029-model-variations.md) describes the inputs
 for separate authorship. The same templates must handle each variation
 without handwritten target terms, family-specific proofs or added hints.
+
+## Checkpoint 13 freeze
+
+Checkpoint 12 received independent review at `236231c69e37d55ab6c010046d1ec03b386dae7d`
+(tree `85c77aa4206f1ad0ebedbb8d71de5382bef73c7c`). Freeze its implementation,
+variation sheet and gate unchanged. The [trial recipe](../../formal/experimental/f0029/model-evidence/freeze/justfile)
+and [pin manifest](../../formal/experimental/f0029/model-evidence/freeze/pins.json)
+belong to #587 alone. The coordinator seals the three original file digests
+on #587 before disclosure.
+
+| Local input | SHA-256 |
+| --- | --- |
+| Author sheet | `78ecf0ee80baa2d5d9678625a16033c526f42c45def39932dd5eab946675d2c8` |
+| Seven implementation leaves | `71646336c8a3106c9860f620ab7830f1cbd06663aedcbe7d66e5e83cfc6444c4` |
+| 100 imported project sources | `3fbaa72da40f58dc142a143736be8567e81c6cd83400a6fb10bfb527dc2d3b88` |
+| 100 cached project objects | `252b770ee7e68fdc0970a1b7979e57419cfd1cc131410ab22dc41cdf7da7e7b0` |
+| All 107 project sources | `82052a643947a807664ff7ef2592e6e9992340b2b77865365618e354f929f973` |
+| Trial justfile | `a5359e4e41d1aae51ae0064108a906eed69a6df864824878d5a362d8b8d3adf9` |
+| Gate justfile | `fc393c23f29c0c2ec72de0589f09bbd341ffd2f5a6dbf99a5b4549a0ab115ef4` |
+| Complete pin manifest | `53eef5e178b90e2a4af8b31aae981726dda8b9497abb96cd8e8214efa9327bea` |
+
+Group hashes use the #579 convention. Sort by dotted module name, then
+hash the concatenated UTF-8 lines containing the lowercase file SHA-256,
+two spaces, module name and LF. The manifest also pins the individual
+leaves, export recipe, exporter, toolchain file, Lean, runner, guard,
+Python, just, audit probe, audit recipe and observed import order.
+These are local byte identities. They do not attest cache provenance.
+
+The graph-free `audit` uses the existing probe for the same three external
+roots, `DriverInput`, `Pipeline.SymEval` and `ParametricGenerator`. It observed
+100 distinct project imports and four standard-only axiom reports.
+`verify` matched the manifest. `test-audit` rejected a reordered copy of
+the inventory on its digest alone. No model input entered these checks.
+
+### Invocation and first result
+
+Use the `trial` sequence once per sealed file. Arguments in order are the
+absolute runner, module directory, exporter, graph-free audit directory,
+absolute source path, sealed SHA-256, selection, fresh private output path
+and mode. Use `ready` for the total-initialization cases and `preserve`
+for a designated partial initializer. A predicate fault alone does not
+change the mode. Fix the mode before execution and never retry in another.
+
+Run `preflight` before export. Verify the sealed bytes and all pins,
+then use the unchanged `check` sequence. Run `input` once on the original
+source and selection. In order compile `InductionSelect`, `ParametricInput`,
+`FamilyActionEvidence`, `FamilyStartEvidence`, `FamilyPredicateEvidence`
+and `FamilyModelEvidence`. Append `FamilyStartReady` only for `ready`.
+The local lane runs the wrapper directly from each recipe-selected source
+directory because nested lock acquisition is blocked. Use the output
+directory first on the module path, one thread, 16,384 MiB, warnings as
+errors and the exact output paths from `check`. Check the 14 GiB floor
+on both volumes before every leaf. Run sequentially with #585 priority.
+
+Preserve the first log, status and available artifacts for each file.
+Stop that file at its first failed stage. Report refusals, proof failures
+and infrastructure stops separately. Do not edit or reformat the sources,
+add hints or change the frozen proof after disclosure. Keep any later
+corruption controls separate from the original trial outputs.
