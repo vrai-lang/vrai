@@ -1280,6 +1280,23 @@ bodies changed. The isolated gate and independent review are pending.
 The production checker proofs for `next` and `positive` and all three
 body translations remain open.
 
+## Translating the range initializer
+
+Checkpoint 11 uses the pattern type in the production log to translate
+the domain of the map comprehension. [The generic rule](../../formal/experimental/f0029/InstanceRangeMapTr.lean)
+reads both endpoints and the exclusive flag. [The application](../../formal/experimental/f0029/InstanceRangeInitTr.lean)
+proves the selected alias has normalized keys `"0"` and `"1"` while
+the domain is still `0..<2`. The first attempt failed to identify
+these keys by unification. An explicit kernel equality now links the
+recorded pattern and the interval. The proof uses the actual initializer
+visit and only the recordings read by the translation.
+
+The three additional guarded checks for the shared rule, `guarded`
+and `exposed` passed with cached imports in 4.14 summed wall seconds.
+Peak RSS was 1,220,296,704 bytes. The six printed axiom reports contained
+only `propext`, `Classical.choice` and `Quot.sound`. Seven new theorems
+and no prior proof edits. The recipe is `experimental-instance-range-settings`.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.
