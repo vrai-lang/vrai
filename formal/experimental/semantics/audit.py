@@ -9,11 +9,17 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ["SemVerdict", "SemVerdictControls", "SemOutcome", "SemOutcomeLostUpdate"]
+MODULES = [
+    "SemVerdict", "SemVerdictControls", "SemEngine", "SemEngineControls", "SemOutcome",
+    "SemOutcomeLostUpdate",
+]
 DEFINITIONS = [
     "SourceSem.Diagnosis", "SourceSem.Closure", "SourceSem.Checks", "SourceSem.closedSafe",
     "SourceSem.checkSafe", "SourceSem.Path", "SourceSem.Replay", "SourceSem.pathB",
     "SourceSem.checkReplay", "SourceSem.Failure.slot?", "SourceSem.namesSlot",
+    "SourceSem.firstFailing", "SourceSem.pick", "SourceSem.enginePick",
+    "SourceSem.engineDiagnose", "SourceSem.ordersAgree", "SourceSem.engineNames",
+    "SourceSem.EngineNames", "SourceSem.checkReported",
     "SourceSem.Safe", "SourceSem.Violation", "SourceSem.IsTrace",
     "SourceSem.Domain.FiniteClaim", "SourceSem.Outcome.FiniteViolation",
     "SourceSem.Outcome.toPhysical", "SourceSem.Outcome.ofPhysical",
@@ -29,7 +35,7 @@ def theorems(module: str) -> list[str]:
 
 
 def main() -> None:
-    lines = ["import SemOutcomeLostUpdate", "", "set_option pp.proofs false", ""]
+    lines = ["import SemOutcomeLostUpdate", "import SemEngineControls", "", "set_option pp.proofs false", ""]
     lines += [f"#print {d}" for d in DEFINITIONS]
     for module in MODULES:
         for name in theorems(module):

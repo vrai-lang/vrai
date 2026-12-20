@@ -11,6 +11,8 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemSystem` | Load order, initialization, steps, predicate slots, diagnosis, `Safe`, `Violation` |
 | `SemCheck` | Checks with soundness proofs that turn a closed state list or a trace into `Safe` or `Violation` |
 | `SemVerdict` | Source verdicts (#581): `Diagnosis` explains each failure case by case, `Closure` and `closure_safe` for a finite certificate, `Replay` and `checkReplay` for a reported trace start first, `replay_violation` back to `Violation` |
+| `SemEngine` | The engine's order of failures at a state (`engineDiagnose`), exactly when it agrees with `diagnose` (`orders_agree_iff`), and `checkReported`, which certifies a reported failure only when both orders name it. Imports no fixture or control module. Built by `experimental-semantics-domain` |
+| `SemEngineControls` | Simultaneous failures, generated checks, duplicates and competing faults, each against the engine's report |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
 | `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
 | `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Imports no fixture or control module. Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
@@ -82,7 +84,25 @@ Remaining trusted steps:
 
 ## Which failure is named
 
-The fragment leaves open which failure is reported first when a state has several, and `diagnose` differs from the Rust engine here. `diagnose` names a step fault, then the lowest faulting slot, then the lowest false slot, then a deadlock. The engine checks a state's type (slot 0), then its invariants in list order, reporting the first that is false or faults, before it computes the state's successors. So for a state outside its range with a faulting invariant, the engine reports slot 0 and `diagnose` the fault; for a false invariant before a faulting one, the engine reports the false one; and for a false invariant beside a faulting step, the engine reports the invariant. Whether some mandatory failure exists, and so `Safe` and the existence of a `Violation`, does not depend on the order.
+The fragment leaves open which failure is reported first when a state has several, and `diagnose` differs from the Rust engine here. `diagnose` names a step fault, then the lowest faulting slot, then the lowest false slot, then a deadlock. The engine checks a state's type (slot 0), then its invariants in list order, reporting the first that is false or faults, before it computes the state's successors, where it reports a step fault and then a deadlock. `SemEngine` states that order as `engineDiagnose`, over the same slots and step, and leaves `diagnose` as it is.
+
+Whether some failure exists does not depend on the order (`engine_none_iff`), so neither do `Safe` and the existence of a `Violation`. Where nothing is a gap, the two orders name the same failure exactly when `ordersAgree` holds (`orders_agree_iff`): no slot fails, or the step does not fault and the first failing slot faults or no slot faults. They differ in two shapes only: a failing slot beside a faulting step, where the engine names the slot, and a false slot before a faulting one, where the engine names the false slot.
+
+Since the receipt certifies the engine's answer, `checkReported` accepts a failure only when the trace replays to it under `diagnose` and `engineDiagnose` names it at the last state. Where the orders disagree, no failure is certified for the trace (`reported_agree`), and `evidence` in `SemOutcome` withholds the receipt. `source_reported` and `receipt_sound` carry `EngineNames` beside the replay.
+
+The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures/orders_range.spock`. Each records the failure `spock check --json` reported.
+
+| Control | Failures at the last state | Engine | `diagnose` | Certified |
+| --- | --- | --- | --- | --- |
+| `two_false` | two false invariants | first | first | yes |
+| `fault_then_false` | faulting invariant, then a false one | the fault | the fault | yes |
+| `deadlock_and_false` | false invariant, no successors | invariant | invariant | yes |
+| `step_fault`, `deadlock_only` | one failure | it | it | yes |
+| `duplicates` | the same invariant listed twice | occurrence 0 | occurrence 0 | yes, occurrence 1 is not |
+| `lost_update` | `State::no_lost_update` | it | it | yes |
+| `false_then_fault` | false invariant, then a faulting one | the false one | the fault | no |
+| `step_fault_and_false` | false invariant, faulting step | invariant | step fault | no |
+| `range_and_fault` | generated range check false, faulting invariant | slot 0 | the fault | no |
 
 ## Declared types meeting values
 

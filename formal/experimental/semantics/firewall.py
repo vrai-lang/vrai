@@ -33,7 +33,7 @@ ALLOWED = {
 # The generic domain modules: no fixture, control or joint module, directly or through
 # these imports.
 GENERIC_ALLOWED = {
-    "SemSystem", "SemCheck", "SemVerdict", "SemDomain", "ScopeClassify", "ScopeReceipt",
+    "SemSystem", "SemCheck", "SemVerdict", "SemEngine", "SemDomain", "ScopeClassify", "ScopeReceipt",
     "Surface.Check.Model",
 }
 # The instances and controls on top of them.
