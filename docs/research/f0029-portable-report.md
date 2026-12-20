@@ -97,7 +97,11 @@ staged Lean sources under the same logical names used in M8.2. It
 compares the resulting template map and the separate endpoint checker
 against its own pins. The `input-test` gate checks imports-only copies,
 malformed inputs and resealed mutations in a separate scratch directory.
-Its test module does not ship in the verifier.
+The `cross-test` gate includes `input-test` and takes an additional
+M8.2 `bounded_publish/packet.json` as test data. It validates the
+bounded export against the reviewed pin before substituting the
+source, export and resealed pair for publish. No test module or M8
+packet ships in the verifier.
 
 Render `recheck` with the absolute lane runner, verifier directory,
 source, report and two absent absolute work directories under

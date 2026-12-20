@@ -80,6 +80,7 @@ input-test runner bundle source report work: (preflight runner bundle source rep
     bundle={{quote(bundle)}}
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
     cp PublishControls.lean "$work/"
+    origin="$PWD"
     cd "$work"
     python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PublishControls.olean PublishControls.lean
     cp "$bundle/PortableBase.lean" "$bundle/Frame.lean" .
@@ -90,6 +91,19 @@ input-test runner bundle source report work: (preflight runner bundle source rep
     fi
     grep -Fq 'error: stale base sources' negative.log || { cat negative.log >&2; exit 1; }
     echo 'rejected incomplete base'
+    cd "$origin"
+
+# Additional test data only. The reader never consumes an M8 packet.
+cross-test runner bundle source report work bounded_packet: (input-test runner bundle source report work)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    work={{quote(work)}}
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    cp tests/CrossControls.lean ../fixtures/bounded_publish.spock "$work/"
+    cp {{quote(bounded_packet)}} "$work/bounded.json"
+    cd "$work"
+    python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o CrossControls.olean CrossControls.lean
 
 # A continuation for a host that started bootstrap separately in the same clean run.
 finish runner bundle base source report work: (preflight runner bundle source report work)
