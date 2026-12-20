@@ -80,6 +80,61 @@ cannot close this gate. The proof composes the production passes with
 the packet proof and checks equality to the final quotation. An opaque
 operation or exhausted budget leaves the input uncertified.
 
+## Downstream receipt interface
+
+The B3 proof target stays `Run.verified : Established capture.1 capture.2`.
+Import [RustSearchReceipt](../../formal/experimental/f0029/RustSearchReceipt.lean)
+downstream of that proof. The statement lives in `F0029.RustSearch`.
+
+```lean
+theorem Established.receipt {p : Packet} {r : Result} (h : Established p r) :
+    ∃ s : _root_.Scope.Receipt SourceSem.Val, ReceiptFor p r s
+```
+
+Use `obtain ⟨s, h⟩ := Run.verified.receipt`. Keep the packet and result
+indices. The source receipt alone cannot identify a Rust invocation.
+
+* `h.checked` retains the same engine-linked binding, production
+  translation, F0020 validation, F0029 producer, ordered inventory and
+  original rows. `h.accepted` proves #581's own receipt check succeeds.
+  `h.source` gives the finite source claim or the replay, engine diagnosis
+  and source reading of the failure. For a fixed packet and receipt,
+  `h.result_eq` rules out a different result summary.
+* **Effects generation** can use the recorded state, `Links.translated`
+  and `Tr.accept_iff` on `Links.accepted` for the selected graph.
+  `Links.restrictions` proves the recorded effects table is empty.
+  A generated plain model needs its own evidence. Transferring its
+  result to an effectful input requires a separate correspondence proof.
+* **#576** can also import [RustSearchReading](../../formal/experimental/f0029/RustSearchReading.lean).
+  `h.production` gives `ElabSafe` or `ElabUnsafe` on the selected graph
+  and model only. A family consumer must identify its exact anchor,
+  including options and ordered requests. Every positive size still
+  needs the family theorem. A mutant needs its own replay.
+
+**B3 checkpoint 24.** [eaf9880e8](https://github.com/vrai-lang/vrai/blob/eaf9880e8db90a9609b1385e4f6eab9b69958908/docs/research/f0029-rust-capture.md#24-installed-source-verdicts)
+pins `50917b9b7`. Keep that endpoint and the [frozen private wire contract](https://github.com/vrai-lang/vrai/blob/b015b197f3c85753f8925c5fbe52e0f41db744ad/docs/research/f0029-rust-evidence.md#semantic-check-by-f0029).
+B3 binds the exact packet bytes, nonce and model and compares the
+projected result to its observed run. JSON, counts and executable
+proposals cannot supply `Established`. The projection adds no verifier
+imports and writes no claim. Issuance awaits review and host acceptance.
+
+| Gate | Downstream check on retained captures | Outstanding |
+| --- | --- | --- |
+| B3-01 | Three-state closure gives `ElabSafe`. Changing the count to two is refused. | Installed acceptance |
+| B3-02 | Five-state replay gives `ElabUnsafe`. Changing occurrence or slot alone is refused. | Installed acceptance |
+| B3-03 to B3-06 | Both receipts exclude proof-only mode. | B3 owns custody, inventory, refusal, CI and cost checks. |
+
+[Controls](../../formal/experimental/f0029/RustSearchReceiptControls.lean)
+run under `experimental-rust-search-receipt` with the arguments of
+`experimental-rust-search-controls` and shared `Pipeline.Surface.Tr.Reading`
+and `Pipeline.Surface.Verify`. Four guarded invocations with both verifier
+proofs cached took 3.42 s total wall, peak RSS 1,027,883,008 bytes.
+All seven axiom reports used only the three standard axioms.
+Two separate import checks found identical graphs. The receipt and
+optional production reader add two downstream modules and 18 library
+modules beyond the 318 in the verifier. This does not close the
+[#577 statement audit](https://github.com/vrai-lang/vrai/issues/577).
+
 ## Fixture boundary
 
 The original #581 firewall covered the staged sources only. At
@@ -641,14 +696,15 @@ were identical. Separate negative checks rejected a planted fixture
 through `FamilyLookups`, a repeated compiled module and an extra
 `SemCorrupt` edge.
 
-**B3 integration.** At m8-driver `c98ada23a` the front build stops
-at `InstanceRustReaders`. Stage through `InstanceRustInventory`,
-emitting oleans for the readers and every following proof module.
+**B3 integration.** [Checkpoint 24](#downstream-receipt-interface)
+extends the front build from `InstanceRustReaders` at `c98ada23a`
+through `InstanceRustInventory`, emitting oleans for the readers and
+every following proof module.
 The four additional local modules are `InstanceRustInputs`,
 `InstanceRustParts`, `InstanceRustProduction` and `InstanceRustInventory`.
 This gives 58 shared and 20 local modules beyond the generic base,
-before `RustSearchVerify`. Account for the whole imported proof in
-the launcher's graph check and refresh its reviewed source pin.
+before `RustSearchVerify`. The launcher's graph check must account
+for the whole imported proof.
 Keep the separate executable proposal, fresh quotation and byte
 rechecks. No installed run or issuance is claimed here.
 
