@@ -1,0 +1,18 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action callee(self) -> S {
+        any { S { n: 1 }, S { n: 2 } }
+    }
+    action next(self) -> S {
+        let t = self.callee();
+        S { n: t.n + 10 }
+    }
+    fn small(self) -> Bool { self.n < 11 }
+}
+model test {
+    init = S::init;
+    next = S::next;
+    deadlock = false;
+    invariants = [S::small];
+}

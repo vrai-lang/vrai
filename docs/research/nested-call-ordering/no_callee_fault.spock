@@ -1,0 +1,17 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 9223372036854775807 } }
+    action callee(self) -> S {
+        any { S { n: 0 }, S { n: 0 } }
+    }
+    action next(self) -> S {
+        let t = self.callee();
+        S { n: 1 / t.n }
+    }
+    fn positive(self) -> Bool { self.n > 0 }
+}
+model test {
+    init = S::init;
+    next = S::next;
+    deadlock = false;
+}

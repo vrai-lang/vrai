@@ -1,0 +1,10 @@
+spec	exit	kind	cause	detail	line:column	generated	distinct	trace
+caller_fault_first.spock	150	error	undefined	computing the successors of a state: division by zero	9:16	1	1	init:9223372036854775807
+invariant_no_callee_fault.spock	12	invariant	-	S::positive	-	2	2	init:9223372036854775807 S::callee:0
+invariant_reversed_arms.spock	150	error	undefined	computing the successors of a state: integer overflow	5:22	1	1	init:9223372036854775807
+invariant_vs_callee_fault.spock	12	invariant	-	S::positive	-	2	2	init:9223372036854775807 S::callee:0
+no_callee_fault.spock	150	error	undefined	computing the successors of a state: division by zero	9:16	1	1	init:9223372036854775807
+no_caller_fault.spock	150	error	undefined	computing the successors of a state: integer overflow	5:34	2	2	init:9223372036854775807
+order_ab.spock	12	invariant	-	S::small	-	2	2	init:0 S::next:11
+order_ba.spock	12	invariant	-	S::small	-	2	2	init:0 S::next:12
+reversed_arms.spock	150	error	undefined	computing the successors of a state: integer overflow	5:22	1	1	init:9223372036854775807
