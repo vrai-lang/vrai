@@ -15,7 +15,8 @@ Admission: for every fixture and corpus effect model, Rust admits a model unless
 statically (an error with no runtime cause). `SemAdmission.lean` states, for each, that `load`
 does not refuse (it is ready, or stops at a failure found while loading) exactly when Rust
 admits it, except for the models in `EXCEPTIONS`, which load refuses on purpose (each with its
-reason). The check fails if `SemAdmission.lean` is not what this script generates from Rust's
+reason). For a model that binds an effect it is exact: `load` is ready when Rust admits, and
+otherwise refuses by the handle discipline or the record-literal check. The check fails if `SemAdmission.lean` is not what this script generates from Rust's
 outcomes, and the Lean gate proves it.
 """
 import json
@@ -100,8 +101,10 @@ def admission(seen: dict) -> str:
                 continue
             why = EXCEPTIONS.get((Path(name).name, model))
             ready = admitted(o) and why is None
+            effect = "\neffect " in "\n" + (cwd / name).read_text()
             note = f"  -- exception: {why}\n" if why else ""
-            rows.append(f"{note}    ({graph}, {json.dumps(model)}, {'true' if ready else 'false'})")
+            rows.append(f"{note}    ({graph}, {json.dumps(model)}, {'true' if ready else 'false'}, "
+                        f"{'true' if effect else 'false'})")
     return "\n".join([
         "import SemVerdictControls",
         "",
@@ -114,17 +117,24 @@ def admission(seen: dict) -> str:
         "namespace SourceSem.Admission",
         "open SourceSem SourceSem.Fixtures",
         "",
-        "/-- `load` refuses (a gap) exactly when the model is not `admitted`. -/",
-        "def agrees (g : Surface.Graph) (m : String) (admitted : Bool) : Bool :=",
-        "  match load g m, admitted with",
-        "  | .gap _, admitted => !admitted",
-        "  | _, admitted => admitted",
+        "/-- `load` refuses (a gap) exactly when the model is not `admitted`. For a model that binds",
+        "an effect the outcome is exact: ready when admitted, and when not, a handle-discipline frame",
+        "gap or a record literal naming the wrong struct. -/",
+        "def agrees (g : Surface.Graph) (m : String) (admitted effect : Bool) : Bool :=",
+        "  match load g m, admitted, effect with",
+        "  | .ready _ _, true, _ => true",
+        "  | .stop _, true, false => true",
+        "  | .gap (.frame w), false, true => w.startsWith \"handle discipline: \"",
+        "  | .gap (.construct \"record type\" _), false, true => true",
+        "  | .gap _, false, false => true",
+        "  | _, _, _ => false",
         "",
-        "def table : List (Surface.Graph × String × Bool) := [",
+        "def table : List (Surface.Graph × String × Bool × Bool) := [",
         ",\n".join(rows),
         "  ]",
         "",
-        "theorem admission_agrees : table.all (fun (g, m, r) => agrees g m r) = true := by decide +kernel",
+        "theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true := by",
+        "  decide +kernel",
         "",
         "end SourceSem.Admission",
         "",

@@ -200,10 +200,12 @@ An action's body is statements and a tail.
   - `x`, a live local instance, moved to the pattern's one name;
   - a pure expression.
 
-  No pattern rebinds an instance name, or a key an instance was taken at.
+  No pattern names a name twice, or rebinds an instance name or a key an instance was taken
+  at.
 * The tail is one of these:
   - a record literal whose base, if any, is `..self`. A field that holds instances gets a live
-    instance `x`, or `F: self.F.update(k, x)`, or `{k -> x for k: T}`; any other field gets a
+    instance `x`, or `F: self.F.update(k, x)`, or `{k -> x for k: T}` (one binder over a
+    type, whose name is the key); any other field gets a
     pure value. Every live instance is placed exactly once: back at its origin (`F: x` for
     `self.F`, `F: self.F.update(k, x)` at the key it was taken from), or, if fresh, in an
     instance field or a whole table;
@@ -215,6 +217,8 @@ An action's body is statements and a tail.
 * A function touches no instance.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
+* Each state field is typed `any I`, `Map<K, any I>`, or neither, with no instance or handler
+  struct inside `K` or the field's type; each handler struct field holds no instance.
 -/
 
 inductive Origin where
@@ -323,6 +327,7 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
   match patternNames p with
   | none => refuse
   | some xs =>
+  if xs.eraseDups.length ≠ xs.length then refuse else
   if xs.any fun x => hs.insts.any (·.1 = x) || x ∈ hs.keys then .error "instance name rebound" else
   -- An operation's receiver: `self.F`, `self.F[k]` or a live local instance.
   let receiver : Expr → Option (String × Origin × List String) := fun r =>
@@ -384,9 +389,10 @@ def placement (c : HCtx) (hs : Handles) (n : String) (e : Expr) : Option (String
     | some f, some kx, some x =>
       if u.text = "update" ∧ f = n ∧ f ∈ c.keyed ∧ isLive x then some (x, f, .key kx) else none
     | _, _, _ => none
-  | .mk (.mapOf _ v _) _ => match localName v with
-    | some x => if isLive x then some (x, n, .all) else none
-    | none => none
+  | .mk (.mapOf k v [.mk (.mk (.path ⟨[b], _⟩) _) (.type _) _]) _ =>
+    match localName k, localName v with
+    | some kx, some x => if kx = b.text ∧ isLive x then some (x, n, .all) else none
+    | _, _ => none
   | _ => none
 
 def placedOk (c : HCtx) (hs : Handles) : String × String × Place → Bool
@@ -539,8 +545,17 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
     (es.filterMap ModelEntry.handler?)
   let names := bound.map (·.1)
+  let handlers := bound.map (·.2.struct.name.text)
+  let plainType := typeOk (names ++ handlers) 64
+  let fieldOk := fun (d : FieldDecl) => (ifaceOf names d.ty).isSome || plainType d.ty ||
+    match d.ty with
+    | .mk (.path ⟨[m], _⟩ [k, v]) _ => m.text = "Map" && (ifaceOf names v).isSome && plainType k
+    | _ => false
   -- A model that binds no effect has no instances to discipline.
   match if names = [] then none
+      else if !(state.fields.all fieldOk) ∨
+          !(bound.all fun b => b.2.struct.fields.all (plainType ·.ty)) then
+        some "instance in an unsupported field"
       else methodsHandles names (plainHandles names state) (keyedHandles names state)
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
         nm.text with

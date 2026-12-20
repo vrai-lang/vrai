@@ -668,6 +668,13 @@
    "message": "field x is given twice"
   }
  },
+ "var_dup_pattern.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "expected `Cell`, found `Int`"
+  }
+ },
  "var_field_fresh_in_step.spock": {
   "exit": 150,
   "good": {
@@ -738,6 +745,14 @@
    "message": "cells[..] is a Counter that an operation already used: the next operation takes the Counter the last one returned"
   }
  },
+ "var_key_nested_let.spock": {
+  "exit": 1,
+  "good": {
+   "kind": "invariant",
+   "name": "State::cell_ok",
+   "trace": 3
+  }
+ },
  "var_key_param_rebound.spock": {
   "exit": 1,
   "good": {
@@ -767,6 +782,27 @@
    "message": "this key is not the one the instance was taken at: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
   }
  },
+ "var_mapof_const_key.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "cells holds a Counter per key: give it `{ k -> h for k: K }` with h from Counter::new()"
+  }
+ },
+ "var_mapof_set_domain.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a per-key field is made as `{ k -> h for k: K }`: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var_nested_block_let.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 70,
+   "kind": "ok"
+  }
+ },
  "var_nested_block_rebind.spock": {
   "exit": 150,
   "good": {
@@ -779,6 +815,27 @@
   "good": {
    "kind": "error",
    "message": "Counter::new is an action: bind it with `let h = Counter::new(..);`"
+  }
+ },
+ "var_nested_if_let.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 70,
+   "kind": "ok"
+  }
+ },
+ "var_nested_use.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 70,
+   "kind": "ok"
+  }
+ },
+ "var_quant_binder.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 70,
+   "kind": "ok"
   }
  },
  "var_self_blockalias.spock": {
@@ -821,6 +878,20 @@
   "good": {
    "kind": "error",
    "message": "this State holds a Counter in a field: use it only to read a field, call a method, or as `..base` of the state the action yields"
+  }
+ },
+ "var_seq_field.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
+  }
+ },
+ "var_tuple_field.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
   }
  },
  "variant.spock": {

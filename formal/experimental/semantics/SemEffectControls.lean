@@ -133,16 +133,18 @@ each refused at load with the handle discipline: fresh instances in a step or pl
 dropped, rebinding through tuple patterns or nested blocks, constant keys, operations in nested
 branches, and `self` reached through blocks, branches, tuples and function arguments. So are a
 field copy (`right: self.left`), a field of a bound state record copied, a key's name reused for
-the instance taken at it, and two shapes Rust admits (listed exceptions in `SemAdmission`): a
-key parameter rebound to a constant, and an unused function with a state parameter. A handler
-record in an instance field, and a handler parameter given a handler record, are refused
-earlier, by the record-literal check. -/
+the instance taken at it, one name bound twice by a pattern, a table comprehension with a
+constant key or over a set, state fields holding instances in a tuple or a sequence, and two
+shapes Rust admits (listed exceptions in `SemAdmission`): a key parameter rebound to a constant,
+and an unused function with a state parameter. A handler record in an instance field, and a
+handler parameter given a handler record, are refused earlier, by the record-literal check. -/
 theorem variant_refusals :
     [varFieldFreshInStep, varFreshWholeRecord, varInitFreshDroppedTuple, varInitFreshTuple,
       varInitFreshTwice, varInstRebindTuplepat, varKeyAliasTwoTakes, varKeyRebindInnerQuant,
       varKeyTupleRebind, varNestedBlockRebind, varNestedIf, varSelfBlockalias, varSelfFnarg,
       varSelfIfalias, varSelfTuple, varSelfTupleNested, countersCopy, varKeyParamRebound,
-      varSelfRecordLocal, varKeyPatternReuse, varFnStateUnused].all
+      varSelfRecordLocal, varKeyPatternReuse, varFnStateUnused, varDupPattern, varMapofConstKey,
+      varMapofSetDomain, varTupleField, varSeqField].all
       (fun g => (frameGap (load g "good")).any (·.startsWith "handle discipline: ")) = true ∧
     [varHandlerLiteral, varFnHandlerParam].all
       (fun g => match load g "good" with | .gap (.construct "record type" _) => true | _ => false) =
