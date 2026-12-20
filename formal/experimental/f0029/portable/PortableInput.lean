@@ -79,8 +79,8 @@ def prepare (p : Policy) : IO Unit := do
   unless sha256 source == p.sourceHash do throw (IO.userError "unreviewed source")
   let some text := String.fromUTF8? source | throw (IO.userError "source encoding")
   let claim := (p.claim text).compress
-  let seal := sha256 claim.toUTF8
-  let head := ("{\"claim\":" ++ claim ++ ",\"seal\":\"" ++ seal ++ "\",\"surface\":").toUTF8
+  let claimHash := sha256 claim.toUTF8
+  let head := ("{\"claim\":" ++ claim ++ ",\"seal\":\"" ++ claimHash ++ "\",\"surface\":").toUTF8
   let report ← readInput "report.json"
   unless report.size > head.size + 1 && report.extract 0 head.size == head &&
       report.extract (report.size - 1) report.size == "}".toUTF8 do
