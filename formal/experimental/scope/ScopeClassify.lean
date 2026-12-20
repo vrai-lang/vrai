@@ -344,14 +344,15 @@ def elementTest (o : RequestOcc) (d : Decls) : Option Refusal :=
 def engineFlags : List String := ["experimental-certified-run", "experimental-require-certification"]
 
 /-- The mode an invocation selects, if exactly one. The engine-linked run is admitted only
-in its strict form, without the proof-only flag, and with no option repeated. -/
+in its strict form, without the proof-only flag, with exactly one `model` option (the
+strict CLI and the collector both require it), and with no option repeated. -/
 def modeOf (opts : List (String × String)) : Option Mode :=
   let names := opts.map (·.1)
   let proof := names.contains "experimental-certify"
   let run := names.contains "experimental-certified-run"
   let strict := names.contains "experimental-require-certification"
   if proof && !run && !strict then some .proofOnly
-  else if !proof && run && strict && distinct names then some .engineLinked
+  else if !proof && run && strict && names.contains "model" && distinct names then some .engineLinked
   else none
 
 /-- One option of the invocation, as the certify command parses it. The strategy is

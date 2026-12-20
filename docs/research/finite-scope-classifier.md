@@ -37,7 +37,7 @@ Every option is a site of the catalog. `covered_invocation` proves that an input
 - **Proof-only**: `--experimental-certify`. The search is the Lean pilot's own, with no engine.
 - **Engine-linked**: `--experimental-certified-run --experimental-require-certification`, the strict certified run on main (`certified_strict.rs`). The engine's explicit search runs, and its result is then checked.
 
-`modeOf` gives the mode: proof-only when the proof-only flag is present and neither engine flag is, engine-linked when both engine flags are present, the proof-only flag is not, and no option repeats. Anything else selects no mode, and the options are then tested as proof-only ones, so an engine flag is the first refusal.
+`modeOf` gives the mode: proof-only when the proof-only flag is present and neither engine flag is, engine-linked when both engine flags and `--model` are present, the proof-only flag is not, and no option repeats. Anything else selects no mode, and the options are then tested as proof-only ones, so an engine flag is the first refusal.
 
 ### Proof-only
 
@@ -64,7 +64,7 @@ The strict path removes `--experimental-require-certification` and hands the res
 |---|---|
 | `--experimental-certified-run`, `--experimental-require-certification`, both bare | in scope together. Either alone selects no mode: the run flag alone is the legacy collector, whose exit is the search's. |
 | either flag with a value | refused, `setting` with the flag's name |
-| `--model NAME` | in scope when it names the selected model, else refused |
+| `--model NAME` | required, exactly once. In scope when it names the selected model, else refused. Without it no mode is selected; refused at the engine flag. |
 | `--root DIR` | in scope |
 | `--experimental-certify` as well | no mode; refused at the engine flag |
 | any option repeated | no mode; refused at the engine flag |

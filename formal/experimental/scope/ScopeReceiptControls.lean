@@ -135,6 +135,12 @@ def engineRefuses (c : Invocation) (name : String) : Bool :=
 -- select no mode, so the options are read as proof-only ones and the engine flag is the
 -- first refusal.
 #guard modeOf (engine "two_procs" [("model", "two_procs")]).options = none
+-- A missing `model`: the collector requires it, so no mode is selected.
+#guard modeOf [("experimental-certified-run", ""), ("experimental-require-certification", "")] = none
+#guard engineRefuses ⟨"two_procs", [("experimental-certified-run", ""),
+  ("experimental-require-certification", "")]⟩ "experimental-certified-run"
+#guard engineRefuses ⟨"two_procs", [("experimental-certified-run", ""),
+  ("experimental-require-certification", ""), ("root", "spock/specs")]⟩ "experimental-certified-run"
 #guard modeOf (engine "two_procs" [("experimental-certify", "finite")]).options = none
 #guard engineRefuses ⟨"two_procs", [("experimental-certified-run", ""), ("model", "two_procs")]⟩
   "experimental-certified-run"
