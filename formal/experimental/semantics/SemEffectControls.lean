@@ -885,11 +885,11 @@ theorem builtin_owner_admission :
 /-- Calls must supply one well-typed positional argument per parameter. -/
 theorem action_arguments {c : ActionTypes.Context} {ev : Surface.Expr → Option ActionTypes.Ty}
     {pos : ActionTypes.Position} {kind : Surface.FnKind}
-    {self result : ActionTypes.Ty} {params : List Surface.Param} {args : List Surface.Arg}
+    {self : Option ActionTypes.Ty} {result : ActionTypes.Ty} {params : List Surface.Param} {args : List Surface.Arg}
     {ret : Surface.TypeExpr} (h : ActionTypes.call c ev pos kind self params ret args = some result) :
     params.length = args.length ∧
     (∀ p ∈ params.zip args, ActionTypes.argument c ev self p = true) ∧
-    ActionTypes.resolve c.aliases self 64 ret = some result := by
+    c.types.ty self ret = some result := by
   unfold ActionTypes.call at h
   split at h <;> try contradiction
   rename_i ok
@@ -956,7 +956,7 @@ theorem action_type_admission :
 /-- Ordinary expression calls cannot resolve to actions, regardless of the
 receiver or the result type of the declaration. -/
 theorem value_call_is_function {c : ActionTypes.Context} {ev : Surface.Expr → Option ActionTypes.Ty}
-    {kind : Surface.FnKind} {self result : ActionTypes.Ty} {params : List Surface.Param}
+    {kind : Surface.FnKind} {self : Option ActionTypes.Ty} {result : ActionTypes.Ty} {params : List Surface.Param}
     {args : List Surface.Arg} {ret : Surface.TypeExpr}
     (ok : ActionTypes.call c ev .value kind self params ret args = some result) :
     kind = .fn := by
@@ -1054,10 +1054,22 @@ theorem admitted_type_domain {c : ActionTypes.Context} {go : ActionTypes.Infer}
     {before after : ActionTypes.BinderScope} {p : Surface.Pattern}
     {a : Surface.TypeExpr} {s : Surface.Span}
     (ok : ActionTypes.binder c go before (.mk p (.type a) s) = some after) :
-    ActionTypes.finiteType c.integerConsts c.finiteNames 64 a = true := by
-  cases h : ActionTypes.finiteType c.integerConsts c.finiteNames 64 a with
-  | true => rfl
-  | false => simp [ActionTypes.binder, h, guard] at ok; contradiction
+    ∃ t, c.types.resolve c.owner.ty 64 a = some t ∧ t.finite = true := by
+  cases h : c.types.resolve c.owner.ty 64 a with
+  | none => simp [ActionTypes.binder, ActionTypes.Context.domain, h] at ok
+  | some r =>
+    refine ⟨r, rfl, ?_⟩
+    cases fin : r.finite with
+    | true => rfl
+    | false => simp [ActionTypes.binder, ActionTypes.Context.domain, h, fin, guard] at ok; contradiction
+
+/-- No declaration or alias can give a free callable an owner, including
+when the alias has the reserved spelling. -/
+theorem self_domain_owner (ts : ActionTypes.Types) (owner : Option ActionTypes.Ty)
+    (a b d : Surface.Span) (fuel : Nat) :
+    ts.resolve owner (fuel + 1) (.mk (.path ⟨[⟨"Self", a⟩], b⟩ []) d) =
+      owner.map ts.ofOwner := by
+  cases owner <;> simp [ActionTypes.Types.resolve]
 
 /-- Every part of a destructured binder is unavailable to later domains.
 A repeated name also hides outer locals and model constants. -/
@@ -1163,6 +1175,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.guard_position_admission
 #print axioms SourceSem.EffectControls.wildcard_not_binder
 #print axioms SourceSem.EffectControls.admitted_type_domain
+#print axioms SourceSem.EffectControls.self_domain_owner
 #print axioms SourceSem.EffectControls.domain_part_hidden
 #print axioms SourceSem.EffectControls.binder_admission
 #print axioms SourceSem.EffectControls.pilot_ready

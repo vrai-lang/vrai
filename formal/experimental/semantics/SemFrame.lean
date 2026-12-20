@@ -1338,6 +1338,16 @@ def storedInterfaces (g : Graph) : List String :=
       | .struct s => s.fields.filterMap (EffectTypes.fieldIface names ·.ty)
       | _ => []
 
+def admissionTypes (items : List Item) (fr : Frame) : ActionTypes.Types :=
+  let definitions := items.filterMap fun
+    | .struct s => if s.typeParams.isEmpty then some (s.name.text, s.fields.map (·.ty)) else none
+    | .type ⟨x, [], .atoms, _⟩ =>
+      if (fr.domains.lookup x.text).isSome then some (x.text, []) else none
+    | .type ⟨_, _, .alias _, _⟩ => none
+    | .type ⟨x, [], d, _⟩ => some (x.text, EffectTypes.payloads d)
+    | _ => none
+  ActionTypes.typesFor fr.aliases fr.constTys definitions
+
 /-- Check all methods and derived fields of the selected effect state and
 each concrete local handler, including unselected implementations and
 private helpers. Generic templates supply no methods here. -/
@@ -1352,25 +1362,16 @@ def actionIssue (items : List Item) (fr : Frame) : Option String :=
         | _ => false) then some i else none
     | _ => none
   let handlers := blocks.filterMap fun i => if i.traitPath.isSome then some i.ty.text else none
-  let consts := fr.constTys.filterMap fun (name, t) =>
-    if ActionTypes.resolve fr.aliases (.named "Self") 64 t == some .integer then some name else none
-  let definitions := items.filterMap fun
-    | .struct s => if s.typeParams.isEmpty then some (s.name.text, s.fields.map (·.ty)) else none
-    | .type ⟨x, [], .atoms, _⟩ =>
-      if (fr.domains.lookup x.text).isSome then some (x.text, []) else none
-    | .type ⟨x, [], d, _⟩ => some (x.text, EffectTypes.payloads d)
-    | _ => none
-  let finite := ActionTypes.finiteClosure consts definitions
+  let types := admissionTypes items fr
   items.findSome? fun
     | .struct s =>
       let handler : Bool := s.name.text ∈ handlers
       if !s.typeParams.isEmpty || (!handler && (fr.bound.isEmpty || s.name.text != fr.state.name.text))
       then none else
       let methods := (blocks.filter (·.ty.text == s.name.text)).flatMap (·.items)
-      let domainNames := if s.name.text ∈ finite then "Self" :: finite else finite
-      let c : ActionTypes.Context :=
-        ⟨s, fr.aliases, fr.constTys, methods ++ s.derived, fr.functions, effects, consts, domainNames⟩
-      c.methods.findSome? fun f =>
+      (methods ++ s.derived).findSome? fun f =>
+        let c : ActionTypes.Context :=
+          ⟨.record s, f.selfParam.isSome, types, fr.constTys, methods ++ s.derived, fr.functions, effects⟩
         if !ActionTypes.accepts c f then
           some ("unsupported action types in " ++ s.name.text ++ "::" ++ f.name.text)
         else none

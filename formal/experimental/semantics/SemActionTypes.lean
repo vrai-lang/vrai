@@ -35,46 +35,16 @@ inductive Ty where
 the same binder list. A masked name must also hide outer names and constants. -/
 abbrev Env := List (String × Option Ty)
 
-structure Context where
-  owner : StructItem
+/-- A source type is resolved once, before erasing ranges for expression
+comparison. Only nominal declarations are keys in the finiteness table. -/
+structure Resolved where
+  ty : Ty
+  finite : Bool
+
+structure Types where
   aliases : List (String × TypeExpr)
-  consts : List (String × TypeExpr)
-  methods : List FnItem
-  functions : List FnItem
-  effects : List TraitItem
+  nominal : List (String × Bool)
   integerConsts : List String
-  finiteNames : List String
-
-def Context.selfTy (c : Context) : Ty := .named c.owner.name.text
-
-/-- Resolve aliases before comparing types. `Self` in an operation signature
-denotes the interface at a call site and the concrete owner in an impl. -/
-def resolve (aliases : List (String × TypeExpr)) (self : Ty) : Nat → TypeExpr → Option Ty
-  | 0, _ => none
-  | n + 1, .mk k _ => do
-    let go := resolve aliases self n
-    match k with
-    | .range .. => return .integer
-    | .tuple [a, b] => return .pair (← go a) (← go b)
-    | .anyTrait ⟨[x], _⟩ [] => return .handle x.text
-    | .path ⟨[x], _⟩ ts =>
-      match x.text, ts with
-      | "Self", [] => return self
-      | "Bool", [] => return .boolean
-      | "Int", [] | "Nat", [] => return .integer
-      | "Seq", [t] => return .seq (← go t)
-      | "Set", [t] => return .set (← go t)
-      | "Map", [a, b] => return .map (← go a) (← go b)
-      | name, [] =>
-        if self == .handle name then return self
-        guard (!fixedWidthName name)
-        match aliases.lookup name with
-        | some t => go t
-        | none => return .named name
-      | _, _ => none
-    | _ => none
-
-def Context.ty (c : Context) (t : TypeExpr) : Option Ty := resolve c.aliases c.selfTy 64 t
 
 /-- Type domains keep the distinction between a range and the unbounded
 integer types that expression comparison erases. Bounds use a constant
@@ -90,34 +60,96 @@ def integerBound (consts : List String) : Nat → Expr → Bool
     | .binary op a b => [BinaryOp.add, .sub, .mul, .div, .rem].contains op && go a && go b
     | _ => false
 
-def finiteType (consts known : List String) : Nat → TypeExpr → Bool
-  | 0, _ => false
-  | n + 1, .mk k _ =>
-    let go := finiteType consts known n
+def Types.ofOwner (ts : Types) : Ty → Resolved
+  | .named x => ⟨.named x, (ts.nominal.lookup x).getD false⟩
+  | t => ⟨t, false⟩
+
+/-- The owner of a type occurrence belongs to its declaration. A global
+alias, constant, or free signature has no implicit owner. In particular a
+declaration spelled `Self` cannot bind an occurrence of the reserved name. -/
+def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option Resolved
+  | 0, _ => none
+  | n + 1, .mk k _ => do
+    let go := ts.resolve owner n
     match k with
-    | .range lo hi _ => integerBound consts 64 lo && integerBound consts 64 hi
-    | .tuple [a, b] => go a && go b
+    | .range lo hi _ =>
+      return ⟨.integer, integerBound ts.integerConsts 64 lo && integerBound ts.integerConsts 64 hi⟩
+    | .tuple [x, y] =>
+      let a ← go x
+      let b ← go y
+      return ⟨.pair a.ty b.ty, a.finite && b.finite⟩
+    | .anyTrait ⟨[x], _⟩ [] => return ⟨.handle x.text, false⟩
     | .path ⟨[x], _⟩ args =>
       match x.text, args with
-      | "Bool", [] => true
-      | "Set", [a] => go a
-      | "Map", [a, b] => go a && go b
-      | name, [] => !fixedWidthName name && name ∈ known
-      | _, _ => false
-    | _ => false
+      | "Self", [] => return ts.ofOwner (← owner)
+      | "Bool", [] => return ⟨.boolean, true⟩
+      | "Int", [] | "Nat", [] => return ⟨.integer, false⟩
+      | "Seq", [t] => return ⟨.seq (← go t).ty, false⟩
+      | "Set", [t] =>
+        let a ← go t
+        return ⟨.set a.ty, a.finite⟩
+      | "Map", [k, v] =>
+        let a ← go k
+        let b ← go v
+        return ⟨.map a.ty b.ty, a.finite && b.finite⟩
+      | name, [] =>
+        guard (!fixedWidthName name)
+        if owner == some (.handle name) then return ⟨.handle name, false⟩
+        match ts.aliases.lookup name with
+        | some t => ts.resolve none n t
+        | none => return ⟨.named name, ← ts.nominal.lookup name⟩
+      | _, _ => none
+    | _ => none
 
-/-- Add a name only after all of its components are finite. A pass per
-declaration suffices for any acyclic chain, without unfolding shared fields
-repeatedly or treating a recursive component as finite. -/
-def finiteClosure (consts : List String) (defs : List (String × List TypeExpr)) : List String :=
-  let pass := fun (known : List String) => defs.foldl (fun names (name, ts) =>
-    if name ∉ names && ts.all (finiteType consts names 64) then name :: names else names) known
-  (List.range defs.length).foldl (fun names _ => pass names) []
+def Types.ty (ts : Types) (owner : Option Ty) (t : TypeExpr) :=
+  (ts.resolve owner 64 t).map Resolved.ty
+
+/-- The least fixed point on declared nominal types. Recursive components
+cannot justify their own finiteness. Aliases are expanded by the same
+resolver used at every use site and never contribute a nominal identity. -/
+def typesFor (aliases consts : List (String × TypeExpr))
+    (defs : List (String × List TypeExpr)) : Types :=
+  let initial : Types := ⟨aliases, defs.map (·.1, false), []⟩
+  let ints := consts.filterMap fun (x, t) =>
+    if initial.ty none t == some .integer then some x else none
+  let pass := fun (ts : Types) =>
+    let table := defs.map fun (x, fields) =>
+      (x, fields.all fun t => (ts.resolve none 64 t).any (·.finite))
+    { ts with nominal := table }
+  (List.range defs.length).foldl (fun ts _ => pass ts) { initial with integerConsts := ints }
+
+/-- Owner and receiver are distinct: a static method can use the type
+`Self`, while only a method taking a receiver can read the value `self`. -/
+inductive Owner where
+  | free
+  | record (st : StructItem)
+  | nominal (name : String)
+
+def Owner.ty : Owner → Option Ty
+  | .free => none
+  | .record st => some (.named st.name.text)
+  | .nominal name => some (.named name)
+
+structure Context where
+  owner : Owner
+  receiver : Bool
+  types : Types
+  consts : List (String × TypeExpr)
+  methods : List FnItem
+  functions : List FnItem
+  effects : List TraitItem
+
+def Context.ty (c : Context) := c.types.ty c.owner.ty
+
+def Context.domain (c : Context) (t : TypeExpr) : Option Ty := do
+  let r ← c.types.resolve c.owner.ty 64 t
+  guard r.finite
+  return r.ty
 
 def lookup (c : Context) (env : Env) (x : String) : Option Ty :=
   match env.lookup x with
   | some t => t
-  | none => c.consts.lookup x >>= c.ty
+  | none => c.consts.lookup x >>= c.types.ty none
 
 abbrev Infer := Env → Expr → Option Ty
 
@@ -178,9 +210,7 @@ structure BinderScope where
 def binder (c : Context) (go : Infer) (scope : BinderScope) : Binder → Option BinderScope
   | .mk p dom _ => do
     let t ← match dom with
-      | .type a => do
-        guard (finiteType c.integerConsts c.finiteNames 64 a)
-        c.ty a
+      | .type a => c.domain a
       | .in_ e => do
         let .set a ← go scope.domains e | none
         pure a
@@ -217,15 +247,15 @@ def binary (op : BinaryOp) (a b : Ty) : Option Ty :=
   | .in_, _, .set t => if a == t then some .boolean else none
   | _, _, _ => none
 
-def argument (c : Context) (ev : Expr → Option Ty) (self : Ty) : Param × Arg → Bool
-  | (.mk _ t _, .mk none e) => (resolve c.aliases self 64 t).any (fits ev · e)
+def argument (c : Context) (ev : Expr → Option Ty) (self : Option Ty) : Param × Arg → Bool
+  | (.mk _ t _, .mk none e) => (c.types.ty self t).any (fits ev · e)
   | _ => false
 
-def call (c : Context) (ev : Expr → Option Ty) (pos : Position) (kind : FnKind) (self : Ty)
+def call (c : Context) (ev : Expr → Option Ty) (pos : Position) (kind : FnKind) (self : Option Ty)
     (params : List Param) (result : TypeExpr) (args : List Arg) : Option Ty :=
   if (pos != .value || kind == .fn) &&
       params.length == args.length && (params.zip args).all (argument c ev self) then
-    resolve c.aliases self 64 result
+    c.types.ty self result
   else none
 
 def operation (c : Context) (ev : Expr → Option Ty) (pos : Position) (name op : String)
@@ -233,17 +263,17 @@ def operation (c : Context) (ev : Expr → Option Ty) (pos : Position) (name op 
   let iface ← c.effects.find? (·.name.text == name)
   let t ← iface.items.find? (·.name.text == op)
   guard (t.selfParam.isSome == receiver)
-  call c ev pos t.kind (.handle name) t.params t.ret args
+  call c ev pos t.kind (some (.handle name)) t.params t.ret args
 
 def method (c : Context) (ev : Expr → Option Ty) (pos : Position) (recv : Ty) (name : String)
     (args : List Arg) : Option Ty := do
   match recv, name, args with
   | .handle i, _, _ => operation c ev pos i name true args
   | .named owner, _, _ =>
-    guard (owner == c.owner.name.text)
+    guard (c.owner.ty == some (.named owner))
     let f ← c.methods.find? (·.name.text == name)
     guard f.selfParam.isSome
-    call c ev pos f.kind c.selfTy f.params f.ret args
+    call c ev pos f.kind c.owner.ty f.params f.ret args
   | .seq _, "len", [] => return .integer
   | .map k v, "update", [.mk none x, .mk none y] =>
     guard (fits ev k x && fits ev v y)
@@ -253,14 +283,15 @@ def method (c : Context) (ev : Expr → Option Ty) (pos : Position) (recv : Ty) 
 def record (c : Context) (ev : Expr → Option Ty) (env : Env)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Option Ty := do
   -- SemFrame.recordGap checks the owner, coverage and uniqueness of fields.
-  if let some b := base then guard (ev b == some c.selfTy)
+  let .record st := c.owner | none
+  if let some b := base then guard (ev b == c.owner.ty)
   for (name, value) in fs do
-    let field ← c.owner.fields.find? (·.name.text == name.text)
+    let field ← st.fields.find? (·.name.text == name.text)
     let want ← c.ty field.ty
     match value with
     | some e => guard (fits ev want e)
     | none => guard (lookup c env name.text == some want)
-  return c.selfTy
+  c.owner.ty
 
 def same (ev : Expr → Option Ty) : List Expr → Option Ty
   | [] => none
@@ -283,13 +314,14 @@ def infer (c : Context) : Nat → Position → Infer
     | .bool _ => return .boolean
     | .int _ => return .integer
     | .path ⟨[x], _⟩ => lookup c env x.text
-    | .selfValue => return c.selfTy
+    | .selfValue => guard c.receiver; c.owner.ty
     | .field base f =>
-      guard (ev base == some c.selfTy)
-      match c.owner.fields.find? (·.name.text == f.text) with
+      let .record st := c.owner | none
+      guard (ev base == c.owner.ty)
+      match st.fields.find? (·.name.text == f.text) with
       | some d => c.ty d.ty
       | none =>
-        let d ← c.owner.derived.find? (·.name.text == f.text)
+        let d ← st.derived.find? (·.name.text == f.text)
         c.ty d.ret
     | .struct _ [] fs base => record c ev env fs base
     | .tuple [a, b] => return .pair (← ev a) (← ev b)
@@ -339,7 +371,7 @@ def infer (c : Context) : Nat → Position → Infer
       | "one_of", _ => none
       | _, _ =>
         let f ← c.functions.find? (·.name.text == name.text)
-        call c ev pos f.kind c.selfTy f.params f.ret args
+        call c ev pos f.kind none f.params f.ret args
     | _ => none
 
 def parameters (c : Context) (f : FnItem) : Option Env :=
