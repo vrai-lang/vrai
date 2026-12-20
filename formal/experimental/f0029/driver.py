@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 VERSION = "leanprover/lean4:v4.37.0"
 LEAN = Path.home() / ".elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
 MODULES = HERE / "modules"
+SCRATCH = "/private/tmp" if sys.platform == "darwin" else "/tmp"
 
 
 def require(condition: bool, reason: str) -> None:
@@ -44,14 +45,22 @@ def digest(data: bytes) -> str:
 
 
 def runner() -> Path:
+    """The guard: the Mac host's delivery-v2/lane_lean.py, or ci/guard/linux_lean.py on Linux."""
     path = Path((HERE / "runner").read_text().strip())
-    require(path.is_absolute() and path.parts[-2:] == ("delivery-v2", "lane_lean.py"),
-            "expected lane_lean.py")
+    mac = sys.platform == "darwin" and path.parts[-2:] == ("delivery-v2", "lane_lean.py")
+    linux = sys.platform.startswith("linux") and path.parts[-3:] == ("ci", "guard", "linux_lean.py")
+    require(path.is_absolute() and (mac or linux), "expected lane_lean.py or ci/guard/linux_lean.py")
     return path
 
 
+def guard_files() -> list[Path]:
+    """Every file of the guard, pinned with it. The Mac runner wraps lean_guard.py."""
+    path = runner()
+    return [path, path.with_name("lean_guard.py")] if path.name == "lane_lean.py" else [path]
+
+
 def pins() -> str:
-    files = [LEAN, runner(), runner().with_name("lean_guard.py"), HERE / "runner"]
+    files = [LEAN, *guard_files(), HERE / "runner"]
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
@@ -362,7 +371,7 @@ def main(phase: str) -> None:
     data = decode(raw)
     q = data["request"]
     check_request(q)
-    with TemporaryDirectory(dir="/private/tmp") as directory:
+    with TemporaryDirectory(dir=SCRATCH) as directory:
         work = Path(directory)
         prepare(work, q)
         if phase == "propose":

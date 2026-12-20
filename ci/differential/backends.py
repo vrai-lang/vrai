@@ -32,6 +32,14 @@ ROOT = Path(__file__).resolve().parents[2]
 F0029 = ROOT / "formal" / "experimental" / "f0029"
 TEMPLATE = ROOT / "formal" / "experimental" / "differential" / "ProductionVerdict.lean"
 sys.path.insert(0, str(F0029))
+# Scratch space the guards allow: the Mac seatbelt writes only under /private/tmp.
+SCRATCH = "/private/tmp" if sys.platform == "darwin" else "/tmp"
+
+
+def trusted_runner(path: Path) -> bool:
+    """The Mac host's delivery-v2/lane_lean.py, or this checkout's Linux guard."""
+    return path.is_absolute() and (path.parts[-2:] == ("delivery-v2", "lane_lean.py")
+                                   or path.parts[-3:] == ("ci", "guard", "linux_lean.py"))
 
 DECIDED = ("safe", "violation", "range", "fault", "deadlock", "empty_init", "unsafe")
 UNSAFE = ("violation", "range", "fault", "deadlock", "unsafe")
@@ -153,7 +161,7 @@ def production_one(tools: Tools, key: str, graph: Path, model: str, work: Path, 
     work.mkdir(parents=True, exist_ok=True)
     (work / "ProductionVerdict.lean").write_text(TEMPLATE.read_text())
     (work / "batch.tsv").write_text(f"{key}\t{graph}\t{model}\n")
-    cmd = ["/opt/homebrew/bin/python3", "-B", str(tools.runner), "--lean-path", str(tools.production),
+    cmd = [sys.executable, "-B", str(tools.runner), "--lean-path", str(tools.production),
            str(tools.lean), "-j1", "-M16384", "-DwarningAsError=true", "ProductionVerdict.lean"]
     started = time.monotonic()
     try:

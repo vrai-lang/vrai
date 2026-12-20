@@ -18,12 +18,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import backends  # noqa: E402
+
 FORMAL = Path(__file__).resolve().parents[2] / "formal"
 PACKAGES = ("Pipeline", "TypedTLA", "Surface", "SpockIR", "Cert", "Composed")
 # Accept first: its closure suffices for a fallback if a Cli-only leaf fails.
 ROOTS = ("Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Cli")
 CORE = ("Init", "Lean", "Std", "Lake")
-PYTHON = "/opt/homebrew/bin/python3"
+PYTHON = sys.executable
 IMPORT = re.compile(r"^import\s+(\S+)")
 
 
@@ -65,8 +68,8 @@ def main() -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--plan", action="store_true")
     a = ap.parse_args()
-    if a.runner.parts[-2:] != ("delivery-v2", "lane_lean.py") or not a.runner.is_absolute():
-        raise SystemExit("expected an absolute delivery-v2/lane_lean.py")
+    if not backends.trusted_runner(a.runner):
+        raise SystemExit("expected an absolute delivery-v2/lane_lean.py or ci/guard/linux_lean.py")
     installed = a.installation / "proof-only" / "modules"
     if not (installed / "Pipeline" / "Surface" / "Tr" / "Model.olean").is_file():
         raise SystemExit(f"{installed}: not an installed driver with production modules")
