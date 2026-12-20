@@ -1,12 +1,21 @@
 python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
 export PATH := python_bin + ":" + env("PATH")
 
-pair-test safe mutant:
+fixtures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../fixtures/barrier
+    shasum -a 256 -c - <<'PINS'
+    a448dea317250bb59e5db2a5a95b13b9474c60f6fcaacdf6f26af6d3be88de5b  safe.spock
+    4e08ce27d967503ea77c00b15f5dee3694e9259e3f0410592c40f88bb12d33cd  mutant.spock
+    PINS
+
+pair-test safe mutant: fixtures
     just --justfile ../challenge/justfile preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m generator.test_pair {{quote(safe)}} {{quote(mutant)}}
 
 # Host only. Do not reuse an installation or a retained CLI result.
-acceptance delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2":
+acceptance delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2": fixtures
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
@@ -72,14 +81,14 @@ audit safe mutant: (pair-test safe mutant)
     grep -Fx '{"outcome":"candidate"}' "$safe/proposal.json"
     grep -Fx '7 record preservation obligations' "$safe/ParametricStep.log"
     for dir in "$safe" "$mutant"; do
-        expected=25
+        expected=27
         if [[ "$dir" = "$mutant" ]]; then expected=4; fi
         [[ $(grep -hF 'depends on axioms:' "$dir"/*.log | wc -l) -eq $expected ]]
         if grep -hF 'depends on axioms:' "$dir"/*.log | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
     done
     grep -Fx "'F0029.Induction.Run.agreedEverySize' depends on axioms: [propext, Classical.choice, Quot.sound]" "$safe/DriverUniversal.log"
     grep -Fx "'F0029.Finite.Run.Barrier.reached' depends on axioms: [propext, Classical.choice, Quot.sound]" "$mutant/BarrierViolation.log"
-    echo 'PASS structural family and exact six-state violation, 29 standard axiom reports'
+    echo 'PASS structural family and exact six-state violation, 31 standard axiom reports'
 
 # Print a guarded direct command to run from this directory.
 leaf shared out module:

@@ -21,10 +21,11 @@ theorem reached :
   obtain ⟨_,_,_,_,⟨_,_,violation⟩,_,_⟩ := validated
   exact ⟨found,violation,by decide +kernel⟩
 
--- Omitting the arrival invents a direct jump to release. Misnaming the
--- satisfied strengthening would report a different failed occurrence.
+-- Replacing the arrival with a stutter preserves the length but invents
+-- a direct jump to release. The strengthening also cannot replace the
+-- actual failed occurrence.
 theorem rejectsShortcut :
-    accepts checked (.failure reason [early,started,F0029.Barrier.ready,first,start]) = false := by
+    accepts checked (.failure reason [early,started,started,F0029.Barrier.ready,first,start]) = false := by
   decide +kernel
 
 theorem rejectsRedirect :
