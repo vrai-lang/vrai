@@ -2,8 +2,8 @@
 
 B3 implementation notes for [#585](https://github.com/vrai-lang/vrai/issues/585).
 The [interface](f0029-rust-evidence.md) and [schema](f0029-rust-evidence.schema.json)
-are frozen at `b015b197f`. These are design decisions and acceptance
-tests to implement. No capture or certification is claimed here.
+are frozen at `b015b197f`. The design below distinguishes the planned
+acceptance tests from the [observed readiness result](#16-installed-readiness).
 
 ## 5. Select the installed path before search
 
@@ -207,3 +207,65 @@ throughout. Do not issue a finite-only report.
   Record exits, counters, timing and peak memory. Measure capture and
   full checking separately. Keep verification sequential and clean
   private output after each run.
+
+## 16. Installed readiness
+
+The [readiness recipe](../../formal/experimental/f0029/justfile)
+`experimental-rust-search-readiness` takes the delivery directory and
+a fresh absolute output path under `/private/tmp`. It generates `host.sh`
+for execution outside just. The checkout must have the Git objects for
+the [B1/B2 consumer](https://github.com/vrai-lang/vrai/tree/c5cf356588c559f8941cec2e58ac6a1e95d60dc9)
+and [#581](https://github.com/vrai-lang/vrai/tree/36d3795fad5bb2d26221f67d5f74cfec8208754e).
+The plan stages their sources, checks the import firewall and builds
+239 generic modules sequentially with the lane guard. It installs the
+opt-in binary, runs capture controls and checks both selections through
+the installed CLI. Keep the captures private and remove the output
+directory after diagnosis.
+
+The trusted builder must use fresh outputs from this guarded build.
+The [stager](../../formal/experimental/f0029/rust_search_stage.py)
+checks an independent digest of the source closure, its edges and the
+unchanged concrete proof template. The CLI embeds a digest of the
+installation manifest at compile time. That manifest binds the checker,
+compiled modules, proof inputs, interpreter, guard and stock Lean binary.
+This assumes a trusted compiler, toolchain libraries and build environment.
+File hashes and the runtime import audit cannot establish how an arbitrary
+prebuilt module was compiled. The capture-only profile has no verifier
+pin and cannot certify. Removing a required module from a sealed build
+fails before search.
+
+The [checker](../../formal/experimental/f0029/rust_search_check.py)
+runs two guarded processes. First it evaluates the complete consumer on
+the staged bytes. Then it requires the quoted pair's concrete theorem
+`F0029.RustSearch.Run.verified`, its exact type, the dependency audit,
+the same result as the first process and the expected import closures.
+Lean can evaluate later commands after an elaboration error. Intermediate
+JSON has no authority. Only successful completion of both processes can
+write the claim and emit the acceptance marker. The parent requires the
+reply digest from that process, checks the closed reply schema and
+revalidates custody before source-tier report assembly.
+
+### Observations at 9a73cff32
+
+The clean generic build took 230.0 summed guard seconds with peak
+1,168,654,336 bytes. On private Rust captures both executable checks
+passed, including `checkLowering`, engine-linked scope and the independent
+source verdict. The loaded import graphs matched. These are evaluation
+results only.
+
+| Selection | Engine exit | Executable proposal | Concrete kernel check |
+| --- | --- | --- | --- |
+| `one_proc` | 0 | Closure, 3 entries | Rejected |
+| `two_procs` | 12 | `State::no_lost_update`, occurrence 0, slot 0, 5 chronological states | Rejected |
+
+On both inputs the unchanged upstream `RustSearchVerify.lean` at line
+15 gets stuck reducing `match inspect capture.fst with` in
+`by decide +kernel`. The axiom audit rejects the resulting `sorryAx`.
+The installed template produced the same error under direct guarded
+checks. Neither input has a concrete proof. A failed verifier requires
+strict 150, with the engine result preserved and no claim. The
+[host check](../../formal/experimental/f0029/rust_search_readiness.py)
+requires this exact refusal. Local nested process permissions prevented
+the installed parent from acquiring the lane slot in the author sandbox.
+The host check rejects that earlier failure. Positive acceptance and the
+ordinary performance comparison remain open.

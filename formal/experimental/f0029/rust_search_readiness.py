@@ -1,0 +1,78 @@
+"""#585 checkpoint 16. The pinned consumer is not yet kernel-reducible."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
+SOURCE = CASES["SOURCE"]
+require = CASES["require"]
+MODELS = (("one_proc", 0), ("two_procs", 12))
+
+
+def failed(directory: Path, model: str) -> dict:
+    args = [directory / "spock", "check", "--experimental-certified-run",
+            "--experimental-require-certification", SOURCE, "--model", model]
+    child = subprocess.run(args, capture_output=True, timeout=1300)
+    obj = CASES["parse"](child.stdout)
+    require(child.returncode == obj["exit"] == 150 and obj["verdict"] == "evidence_failure"
+            and obj["evidence"] is None and "claim" not in obj,
+            f"{model}: expected evidence failure, got {obj}")
+    return obj
+
+
+def damaged(directory: Path) -> None:
+    # Unlink only the test copy, never write through a shared inode.
+    for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+                 "RustSearchVerify.lean", "rust_search_check.py", "manifest.json"):
+        with TemporaryDirectory(dir="/private/tmp") as root:
+            copy = Path(root) / "install"
+            shutil.copytree(directory, copy, copy_function=os.link)
+            (copy / "checker" / leaf).unlink()
+            result = failed(copy, "one_proc")
+            require(result["engine"] is None and result["error"], f"searched without {leaf}")
+            print(f"rejected missing {leaf} before search")
+
+
+def captures(directory: Path, scratch: Path) -> None:
+    runs = {CASES["compare"](directory, scratch, model, code) for model, code in MODELS}
+    require(len(runs) == 2, "reused nonce")
+    damaged(directory)
+
+
+def readiness(directory: Path) -> None:
+    runs = set()
+    for model, code in MODELS:
+        result = failed(directory, model)
+        engine = result["engine"]
+        require(engine and engine["exit"] == code and engine["report"]["model"] == model
+                and result["files"] == [SOURCE.name], f"lost engine tier: {result}")
+        runs.add(result["invocation"])
+        report = engine["report"]
+        if code == 0:
+            require(report["distinct"] == 3 and report["outcome"]["kind"] == "ok", "wrong closure")
+        else:
+            require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
+                    "wrong replay")
+        message = result["error"]
+        # A sandbox denial, stale installation or failed executable premise must
+        # not count as evidence that the kernel withheld this specific proof.
+        for fragment in ("executable premises passed, kernel check pending",
+                         "RustSearchVerify exit 1", "Tactic `decide` failed to reduce",
+                         "match inspect capture.fst", "sorryAx",
+                         "unapproved dependency in Rust search verification"):
+            require(fragment in message, f"{model}: unexpected refusal: {message}")
+        print(f"{model}: engine {code}, F0020 and #581 evaluated, kernel refused, strict 150")
+    require(len(runs) == 2 and None not in runs, "missing or repeated invocation")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        captures(Path(sys.argv[1]), Path(sys.argv[2]))
+    else:
+        readiness(Path(sys.argv[1]))

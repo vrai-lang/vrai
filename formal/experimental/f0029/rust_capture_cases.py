@@ -49,6 +49,9 @@ def compare(directory: Path, scratch: Path, model: str, code: int) -> str:
     execution = one(events["execution"], "compiler input")
     pins = {key: sha256((directory / key).read_bytes()).hexdigest()
             for key in ("spock", "surface_ast_dump", "build.txt")}
+    manifest = directory / "checker/manifest.json"
+    if manifest.is_file():
+        pins["checker"] = sha256(manifest.read_bytes()).hexdigest()
     expected = read_child(directory, model, run, pins, (folder / "stdout").read_bytes(), raw, code)
     for key in ("requested", "observed", "graph", "program", "kind", "name", "rows", "origin",
                 "cached", "unchecked", "distinct", "cover", "exit", "capture"):

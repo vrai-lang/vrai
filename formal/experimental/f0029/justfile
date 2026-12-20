@@ -1701,6 +1701,42 @@ experimental-rust-search-install delivery work out: (experimental-rust-search-pa
     cp "$target/spock" "$out/"
     { git rev-parse HEAD; rustc +1.97 -Vv; shasum -a 256 ../../../spock/Cargo.lock "$delivery/cargo_guard.py"; } > "$out/build.txt"
 
+# Keep the fresh captures private for B1/B2 diagnostics. No packet-import CLI.
+experimental-rust-search-captures delivery install scratch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    install={{quote(install)}}
+    scratch={{quote(scratch)}}
+    [[ "$install" = /private/tmp/* && "$scratch" = /private/tmp/* ]]
+    mkdir -m 700 "$scratch"
+    seal=$(cat "$install/seal")
+    [[ "$seal" =~ ^[a-f0-9]{64}$ ]]
+    python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- test --locked -p spock-cli \
+        --bin spock --features experimental-rust-evidence --config "env.VRAI_B3_SEAL=\"$seal\"" \
+        --config "env.VRAI_B3_INSTALL=\"$install\"" --config "env.VRAI_B3_SCRATCH=\"$scratch\"" \
+        certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+    python3 -IB rust_search_readiness.py "$install" "$scratch"
+
+# Run the resulting host.sh outside just. No Lean process is launched by a recipe.
+experimental-rust-search-readiness delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    delivery={{quote(delivery)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    just experimental-rust-search-stage "$delivery" "$out/work"
+    {
+        echo '#!/usr/bin/env bash'
+        echo 'set -euo pipefail'
+        printf 'cd %q\n' "$PWD"
+        printf 'bash %q\n' "$out/work/guarded.sh"
+        printf 'just experimental-rust-search-install %q %q %q\n' "$delivery" "$out/work" "$out/install"
+        printf 'just experimental-rust-search-captures %q %q %q\n' "$delivery" "$out/install" "$out/captures"
+        printf 'python3 -IB rust_search_readiness.py %q\n' "$out/install"
+    } > "$out/host.sh"
+
 # #585. Only the staged B3 CLI asks the engine for its compiler input.
 experimental-rust-evidence-tools delivery out:
     #!/usr/bin/env bash
