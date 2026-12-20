@@ -23,7 +23,7 @@ def stage(observed: Path, out: Path) -> None:
         with (out / f"{name}.json").open("xb") as dest:
             dest.write(packet)
     for package, leaves in [("Composed", ["Act"]),
-                            ("SpockIR", ["Syntax", "Value", "Json", "ValueJson", "Eval"])]:
+                            ("SpockIR", ["Syntax", "Value", "Json", "ValueJson", "Eval", "Constraint"])]:
         (out / package).mkdir()
         for leaf in leaves:
             path = f"{package}/{leaf}.lean"
@@ -59,6 +59,10 @@ def stage(observed: Path, out: Path) -> None:
         "CapturedClosure": ["EffectRows", "IndexedRows"],
         "TwoRustClosure": ["CapturedClosure", "EffectFrontiers"],
         "OrderRustClosure": ["CapturedClosure", "EffectFrontiers"],
+        "TransitionCheck": ["EffectRows", "CaptureIREq", "ChunkPlan"],
+        "TransitionRows": ["TransitionCheck"],
+        "TransitionAgreement": ["TransitionRows", "CapturedClosure", "SpockIR.Constraint"],
+        "StepControls": ["TransitionRows", "EffectFrontiers"],
     }.items():
         if imports((out / f"{leaf}.lean").read_text()) != allowed:
             raise ValueError(f"unexpected {leaf} imports")
