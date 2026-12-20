@@ -7,6 +7,13 @@ experimental-effects-stage exporter out:
 
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
+
+# Prove the two_counters closure on a freshly quoted cover.
+experimental-effects-two runner exporter out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} two
+
+_effects runner exporter out target:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -16,8 +23,14 @@ experimental-effects-inputs runner exporter out:
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     cd "$out"
-    for leaf in Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem \
-        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote EffectGraphs EffectInputs EffectProbe; do
+    leaves=(Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem
+        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote EffectGraphs EffectInputs)
+    case {{quote(target)}} in
+        inputs) leaves+=(EffectProbe) ;;
+        two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
+        *) exit 2 ;;
+    esac
+    for leaf in "${leaves[@]}"; do
         python3 -IB -c 'import os, time
     while max(os.getloadavg()) >= 14:
         print("waiting for load", os.getloadavg(), flush=True)

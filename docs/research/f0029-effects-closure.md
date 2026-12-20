@@ -50,3 +50,45 @@ checks held and executable `checkSafe` returned true. This probe is not
 imported by the proofs. The 16 sequential runner calls including this
 probe took 38.9 s of summed process wall time, peaking at 636 MiB RSS.
 These are development measurements, with changing host load.
+
+## First bounded-key closure (CP4–6)
+
+`TwoClosure.lean` proves `checkSafe twoCounters "m" cover = true`.
+The original `checkSafe_sound` yields `Safe`. The separate `count`
+theorem proves 625 distinct rows. `mandatory` gives the original
+`SourceSem.Closure` and, at **every member** of the cover, both
+`Checks` and `generated = .ok (some (.verdict .holds))`. In particular
+the case where the slot is absent has been excluded. Closure includes
+the starts and every successor, so `reachable_mem` extends this to all
+reachable states. No converse reachability claim is needed or proved.
+These two models declare no user invariants and disable deadlock
+checking. The meaningful obligations here include clean steps, handler
+field bounds and the generated check of bounded table keys.
+
+The search and planner are untrusted. Search proposes rows and sorts
+them by reading integer leaves of record and table values as base-five
+digits. The kernel checks that applying this projection to the cover
+gives exactly `List.range 625`, which proves both size and distinctness
+without pairwise comparison of all the nested records. For closure,
+the projection only proposes an index. For **every** source successor
+`w`, `indexedAt` checks `cover[position w]? = some w`, including field
+names, table keys and values. `checkedRows` derives membership by
+`List.mem_of_getElem?`, independently of the projection or the
+distinctness theorem. It also requires the original clean diagnosis.
+
+The unchanged `finish` and `prepend` consume these proofs. There were
+78 blocks of eight rows, then the **entire** residual suffix, in this
+case one row. An empty or truncated schedule would leave a larger
+suffix. The diagnostic counted 3,125 successor edges, 1,812 crossing
+blocks in this order. The earlier 2,484 count used discovery order.
+The counts describe the schedule. No edge list or count is trusted.
+
+Use `just experimental-effects-two RUNNER EXPORTER OUT` for a clean
+19-module replay. The guard runs one stock Lean process at a time, after
+all three load averages fall below 14. The development check reused
+the 15 matching prerequisites from CP3 and ran the four new modules
+sequentially. The count, closure, safety and mandatory-check endpoints
+used only the three standard axioms above. Staging rejected both a
+different exported graph and a planted import of `SemEffectControls`
+in the indexed checker. The sub-4 GiB target awaits quiet-host
+measurement. The admission and substitution work remain separate.
