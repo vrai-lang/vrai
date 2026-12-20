@@ -1,8 +1,6 @@
 import Lean
-import Velvet.Core.NonDet.WP
-import Velvet.Core.Partial.Instances
-import Composed.Velvet
-import Composed.Finite
+import Velvet.Core.NonDet.Soundness
+import Composed.DecideVelvet
 
 /-!
 # The Velvet transcription is Velvet
@@ -36,13 +34,12 @@ translation and theorems, not `rfl`:
   package compiles `Composed/Finite.lean`; its other theorems about `Composed.Velvet.wp` are
   not restated and transfer by `wp_eq`.
 
-**Scope.** Only Velvet's `wp` is related to the transcription. The image `ofVelvet` in the
-step layer is defined in `Composed/Velvet.lean`; nothing here relates it to Velvet's
-executable semantics `NonDetT.run` or to Velvet's soundness theorems. So `wp_sound` and
-`wp_iff` relate Velvet's `wp` to that image, and the incompleteness results
-(`wp_false_incomplete_state`, `wp_false_incomplete`, `naive_false_spin`) say that Velvet's
-`wp` is incomplete for total correctness of the image. They are statements about Velvet's
-programs as far as the image is their intended semantics, which is not proved here.
+**Scope.** `run_sound` relates every successful execution selected by Velvet's `NonDetT.run`
+to the step image, including for loops. With a listing, `run_mem_eval` gives membership at
+some fuel. With finite loop bounds and decidable state equality, `run_mem_evalF` gives
+membership without fuel and `run_decToTransition` gives a positive transition decision.
+A single selection says nothing about the other branches or the reason for a `none`.
+The incompleteness results concern total correctness of the whole image.
 -/
 
 open Std.WP Lean.Order
@@ -177,7 +174,72 @@ theorem wp_iff (x : VProg σ α) (post : α → σ → Prop) (epost : Unit → P
       (ofVelvet (toTrans x)).wpD (epost ()) post (fun _ _ => epost ()) s :=
   (wp_iff_trans x post epost s).trans (Composed.Velvet.wp_iff _ _ hx _ _)
 
+/-! ## Selected execution -/
+
+/-- Use the image's own successful runs as the postcondition. Accepting failure and
+divergence lets us apply `wp_iff` even when the program contains loops. -/
+theorem run_sound {x : VProg σ α} {s t : σ} {a : α} (h : x.run s = some (a, t)) :
+    (ofVelvet (toTrans x)).Run s (.ok a t) := by
+  let post := fun b u => (ofVelvet (toTrans x)).Run s (.ok b u)
+  have hw : NonDetT.wp x post (fun _ => True) s := by
+    apply (wp_iff x post (fun _ => True) (.inl trivial) s).mpr
+    refine ⟨.inl trivial, ?_⟩
+    intro o ho
+    cases o with
+    | ok => exact ho
+    | err => trivial
+  have hr : Std.WP.wp x.run post (fun _ => True) s :=
+    Soundness.DemonicChoice.ExtractNonDet.extract_refines_wp x post (fun _ => True) s hw
+  rw [StateT.wp_apply_eq, StateT.run, h] at hr
+  exact hr
+
+section
+open Composed (Act)
+open Composed.Velvet (Listing ofVelvetL run_ofVelvet_iff_eval run_ofVelvet_iff_evalF)
+
+variable {x : VProg σ α} {s t : σ} {a : α}
+
+/-- Any listing finds the selected outcome at some fuel. -/
+theorem run_mem_eval (w : Listing (toTrans x)) (h : x.run s = some (a, t)) :
+    ∃ n, some (.ok a t) ∈ Act.eval n (ofVelvetL w) s :=
+  (run_ofVelvet_iff_eval w).mp (run_sound h)
+
+variable [DecidableEq σ] {w : Listing (toTrans x)} (fw : w.FinLoops)
+
+/-- With finite loop bounds the graph evaluator finds it without a fuel guess,
+even if a different branch diverges. -/
+theorem run_mem_evalF (h : x.run s = some (a, t)) :
+    some (.ok a t) ∈ Act.evalF fw.finitary s :=
+  (run_ofVelvet_iff_evalF fw).mp (run_sound h)
+
+/-- The existing exact transition decision accepts the selected successor. -/
+theorem run_decToTransition (h : x.run s = some (a, t)) :
+    @decide ((ofVelvet (toTrans x)).toTransition s t) fw.exact.decToTransition = true := by
+  refine decide_eq_true (inst := fw.exact.decToTransition) ?_
+  apply Act.toTransition_iff_wpA.mpr
+  exact fw.exact.wpA_iff.mpr ⟨.ok a t, run_mem_evalF fw h, rfl⟩
+
+end
+
 /-! ## The counterexamples, as Velvet programs -/
+
+/-- The `Finite.lean` example with Velvet's computable finite search. -/
+def pickNotOne : VProg Nat Unit :=
+  .pickCont (Fin 3) (fun i => i.val ≠ 1) fun i =>
+    .vis (m := StateT Nat Option) (fun _ => some ((), i.val)) fun _ => .pure ()
+
+/-- Reuse Vrai's listing unchanged. Velvet selects 0. The exact decision also accepts
+the unselected 2 and rejects the excluded 1, from any initial state. -/
+theorem pickNotOne_control (s : Nat) :
+    let fw : Composed.Velvet.pickNotOneL.FinLoops := fun _ _ => ()
+    let accepts := fun t => @decide ((ofVelvet (toTrans pickNotOne)).toTransition s t)
+      fw.exact.decToTransition
+    pickNotOne.run s = some ((), 0) ∧ accepts 0 = true ∧
+      accepts 2 = true ∧ pickNotOne.run s ≠ some ((), 2) ∧ accepts 1 = false := by
+  intro fw accepts
+  have h : pickNotOne.run s = some ((), 0) := rfl
+  exact ⟨h, run_decToTransition (x := pickNotOne) (w := Composed.Velvet.pickNotOneL) fw h,
+    rfl, by rw [h]; decide, rfl⟩
 
 /-- `while state ≠ 0 do state := state - 1`, with loop variable `Unit`: a Velvet program
 without `pickCont`. -/
