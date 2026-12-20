@@ -23,6 +23,10 @@ result-patterns-test:
     cd spock && cargo +1.97 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
     python3 -B -OO ci/result_patterns_test.py
 
+# Occurrence-level refusal ledger (#536): reconcile both snapshots, then run the dropped, duplicated and filtered controls.
+refusal-ledger:
+    cd ci/refusal_ledger && just check && just test
+
 # Experimental. List translation-rule mutants without building either implementation.
 experimental-rule-list:
     python3 -B ci/rule_mutation.py --experimental

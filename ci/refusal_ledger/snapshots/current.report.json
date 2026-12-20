@@ -1,0 +1,1671 @@
+{
+ "admitted_identities": 6,
+ "deferred_constant_initializers": {
+  "by_declaration": [
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock exact_split",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock exact_split",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock exact_split",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock rounding_dust",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock rounding_dust",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "FEE_RATE",
+    "identity": "examples/fee_split_rational.spock rounding_dust",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "form",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock bounded_bucket",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "form",
+    "sites": 1
+   },
+   {
+    "declaration": "CAP",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "LARGE_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "REFILL",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "call",
+    "sites": 1
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SMALL_REQ",
+    "identity": "examples/token_bucket_rational.spock uncapped_burst",
+    "rule": "path",
+    "sites": 1
+   },
+   {
+    "declaration": "PEER_OPTIONS",
+    "identity": "examples/write_options.spock seek_changed",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "PEER_OPTIONS",
+    "identity": "examples/write_options.spock seek_equal",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "PEER_OPTIONS",
+    "identity": "examples/write_options.spock seek_normal",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "PEER_OPTIONS",
+    "identity": "examples/write_options.spock seek_quiet",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "PEER_OPTIONS",
+    "identity": "examples/write_options.spock two_keys",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/async_termination_detection.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/async_termination_detection.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_byz.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_byz.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_byz.spock no_bcast",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_byz.spock no_bcast",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_folklore.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/bcast_folklore.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "VALUES",
+    "identity": "specs/binary_search.spock five_values",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "tuple",
+    "sites": 1
+   },
+   {
+    "declaration": "BYZ_MSGS",
+    "identity": "specs/bosco.spock four",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "CORR",
+    "identity": "specs/bosco.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "CORR",
+    "identity": "specs/bosco.spock four",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "CORR",
+    "identity": "specs/bosco.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "LEASE_RULE",
+    "identity": "specs/checkpoint_coordination.spock failure",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "LEASE_RULE",
+    "identity": "specs/checkpoint_coordination.spock three",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "OFFERS",
+    "identity": "specs/cigarette_smokers.spock three_ingredients",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CAPACITY",
+    "identity": "specs/die_harder.spock three_and_five",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "CAPACITY1",
+    "identity": "specs/die_hardest.spock five_three_three",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "CAPACITY2",
+    "identity": "specs/die_hardest.spock five_three_three",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "INITIATOR",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "INITIATOR",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "component",
+    "sites": 2
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "form",
+    "sites": 5
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "table",
+    "sites": 1
+   },
+   {
+    "declaration": "R",
+    "identity": "specs/echo.spock three_nodes",
+    "rule": "tuple",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_large",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_large",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_large",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_large",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_large",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_medium",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_medium",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_medium",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_medium",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock liveness_medium",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_large",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_large",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_large",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_large",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_large",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_medium",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_medium",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_medium",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_medium",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_medium",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_small",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_small",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_small",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_small",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "CALLS",
+    "identity": "specs/elevator.spock safety_small",
+    "rule": "variant",
+    "sites": 2
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/ewd687a.spock mc",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/ewd687a.spock mc",
+    "rule": "tuple",
+    "sites": 5
+   },
+   {
+    "declaration": "OTHERS",
+    "identity": "specs/ewd687a.spock mc",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "OTHERS",
+    "identity": "specs/ewd687a.spock mc",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "BALLOTS",
+    "identity": "specs/fast_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "FAST_BALLOTS",
+    "identity": "specs/fast_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "FAST_QUORUMS",
+    "identity": "specs/fast_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/fast_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "ONE",
+    "identity": "specs/huang.spock five",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "OTHERS",
+    "identity": "specs/huang.spock five",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "OTHERS",
+    "identity": "specs/huang.spock five",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "ZERO",
+    "identity": "specs/huang.spock five",
+    "rule": "record",
+    "sites": 1
+   },
+   {
+    "declaration": "INIT_VAL",
+    "identity": "specs/inner_serial.spock mc",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "INIT_VAL",
+    "identity": "specs/inner_serial.spock mc",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "ACTIONS",
+    "identity": "specs/mc_reachability.spock graph_7",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "ACTIONS",
+    "identity": "specs/mc_reachability.spock graph_7",
+    "rule": "set",
+    "sites": 49
+   },
+   {
+    "declaration": "INITIALS",
+    "identity": "specs/mc_reachability.spock graph_7",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "VIOLATIONS",
+    "identity": "specs/mc_reachability.spock graph_7",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "form",
+    "sites": 4
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "method",
+    "sites": 2
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock mc",
+    "rule": "set comprehension",
+    "sites": 2
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "MAJORITY",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "form",
+    "sites": 4
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "method",
+    "sites": 2
+   },
+   {
+    "declaration": "NUM_COMMANDS",
+    "identity": "specs/multi_paxos.spock small",
+    "rule": "set comprehension",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/nbacc_ray97.spock two",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/nbacc_ray97.spock two",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/nbacg_guer01.spock three",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PROCS",
+    "identity": "specs/nbacg_guer01.spock three",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "SUCC",
+    "identity": "specs/par_reach.spock mc",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/paxos.spock one_acceptor",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/paxos.spock three_acceptors",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/paxos.spock three_ballots",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "MAJORITIES",
+    "identity": "specs/paxos_commit.spock two_rms",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/pcon_proof.spock mc",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock solo_light_unknown",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock three",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock three",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock three",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock three",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "form",
+    "sites": 3
+   },
+   {
+    "declaration": "DESIGNATED_COUNTER",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "quantifier",
+    "sites": 1
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NORMAL_PRISONERS",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "SIGNAL_LIMIT",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "VICTORY_THRESHOLD",
+    "identity": "specs/prisoner.spock three_light_unknown",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "OTHER_PRISONERS",
+    "identity": "specs/prisoners.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "OTHER_PRISONERS",
+    "identity": "specs/prisoners.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoners.spock four",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoners.spock four",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "PRISONERS",
+    "identity": "specs/prisoners.spock four",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "VALUES",
+    "identity": "specs/quicksort.spock three_values",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "SUCC",
+    "identity": "specs/reachable.spock mc",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "BLOCKING",
+    "identity": "specs/sailfish.spock three_nodes",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "CORRECT",
+    "identity": "specs/sailfish.spock three_nodes",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "CORRECT",
+    "identity": "specs/sailfish.spock three_nodes",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/sailfish.spock three_nodes",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "SCHEDULE",
+    "identity": "specs/sailfish.spock three_nodes",
+    "rule": "sequence",
+    "sites": 1
+   },
+   {
+    "declaration": "BALLOTS",
+    "identity": "specs/simplified_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/simplified_paxos.spock four_replicas",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "BRIDGE",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "END_BRIDGE",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "END_POS",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "POSITIONS",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "range",
+    "sites": 1
+   },
+   {
+    "declaration": "START_BRIDGE",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "START_POS",
+    "identity": "specs/single_lane_bridge.spock two_each_way",
+    "rule": "method",
+    "sites": 1
+   },
+   {
+    "declaration": "DIRS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "DIRS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "tuple",
+    "sites": 4
+   },
+   {
+    "declaration": "POS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "POS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "range",
+    "sites": 2
+   },
+   {
+    "declaration": "POS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "POS",
+    "identity": "specs/sliding_puzzles.spock klotski",
+    "rule": "tuple",
+    "sites": 1
+   },
+   {
+    "declaration": "HOSTS",
+    "identity": "specs/slush.spock medium",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "HOSTS",
+    "identity": "specs/slush.spock medium",
+    "rule": "tuple",
+    "sites": 3
+   },
+   {
+    "declaration": "HOSTS",
+    "identity": "specs/slush.spock small",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "HOSTS",
+    "identity": "specs/slush.spock small",
+    "rule": "tuple",
+    "sites": 3
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/span_tree.spock five_nodes",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "NBRS",
+    "identity": "specs/spanning.spock mc",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "NBRS",
+    "identity": "specs/spanning.spock mc",
+    "rule": "tuple",
+    "sites": 2
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "RULE",
+    "identity": "specs/stale_shrink.spock patient",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "RULE",
+    "identity": "specs/stale_shrink.spock patient_too_short",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "RULE",
+    "identity": "specs/stale_shrink.spock patient_waits_twice",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "block",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "if",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "HORIZON",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "RULE",
+    "identity": "specs/stale_shrink.spock tie_break_cascade",
+    "rule": "variant",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/sync_termination_detection.spock seven",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/sync_termination_detection.spock seven",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "ACTIONS",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "map literal",
+    "sites": 1
+   },
+   {
+    "declaration": "ACTIONS",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "set",
+    "sites": 49
+   },
+   {
+    "declaration": "COUNTEREXAMPLES",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "sequence",
+    "sites": 4
+   },
+   {
+    "declaration": "COUNTEREXAMPLES",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "INITIALS",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "VIOLATIONS",
+    "identity": "specs/tlcmc.spock graph_7",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/vote_proof.spock three_acceptors",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/voting.spock three_acceptors",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "QUORUMS",
+    "identity": "specs/voting.spock three_ballots",
+    "rule": "set",
+    "sites": 1
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/yo_yo.spock five_nodes",
+    "rule": "set",
+    "sites": 6
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/yo_yo.spock five_nodes",
+    "rule": "range",
+    "sites": 1
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/yo_yo_pruning.spock all_graphs",
+    "rule": "form",
+    "sites": 2
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/yo_yo_pruning.spock all_graphs",
+    "rule": "operator",
+    "sites": 1
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/yo_yo_pruning.spock all_graphs",
+    "rule": "set comprehension",
+    "sites": 1
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/yo_yo_pruning.spock all_graphs",
+    "rule": "range",
+    "sites": 1
+   },
+   {
+    "declaration": "EDGES",
+    "identity": "specs/yo_yo_pruning.spock five_nodes",
+    "rule": "set",
+    "sites": 6
+   },
+   {
+    "declaration": "NODES",
+    "identity": "specs/yo_yo_pruning.spock five_nodes",
+    "rule": "range",
+    "sites": 1
+   }
+  ],
+  "by_rule": {
+   "block": 12,
+   "call": 10,
+   "component": 2,
+   "form": 149,
+   "if": 12,
+   "map literal": 7,
+   "method": 15,
+   "operator": 8,
+   "path": 10,
+   "quantifier": 6,
+   "range": 6,
+   "record": 7,
+   "sequence": 5,
+   "set": 152,
+   "set comprehension": 40,
+   "table": 1,
+   "tuple": 20,
+   "variant": 22
+  },
+  "identities": 68,
+  "sites": 484
+ },
+ "first_refusal": {
+  "declaration": 34,
+  "expression": 5,
+  "frame": 86,
+  "order": 31,
+  "request": 87,
+  "strengthening": 2,
+  "units": 43
+ },
+ "identities": 294,
+ "inheritance": {
+  "based": 55
+ },
+ "inventory_sha256": "04fd61b5dd634768da043e5659512a6c8b7840f29cdf7f341f92d068dcc50cce",
+ "request_entries_refused": {
+  "constraints": 36,
+  "expect": 46,
+  "fairness": 67,
+  "hidden": 1,
+  "invariants": 91,
+  "log": 1,
+  "properties": 102,
+  "rankings": 4,
+  "refines": 33,
+  "step_constraints": 1,
+  "step_properties": 37,
+  "symmetry": 15,
+  "terminal": 6
+ },
+ "revision": "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c",
+ "snapshot": "current",
+ "stateless": {
+  "no_requests": 20
+ }
+}
