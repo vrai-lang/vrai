@@ -1,0 +1,9 @@
+type u16 = S;
+type Inner = u16;
+type Outer = Inner;
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Outer { 0 }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

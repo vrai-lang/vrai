@@ -1,0 +1,7 @@
+type i64 = S;
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> i64 { 0 }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

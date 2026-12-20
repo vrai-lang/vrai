@@ -701,6 +701,30 @@ theorem interface_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- Integer names take precedence over both the owner and local aliases at
+every step of the chain, including the final comparison at zero fuel. -/
+theorem fixed_width_precedence (state : String) (aliases : List (String × Surface.TypeExpr))
+    (fuel : Nat) (name : String) (fixed : fixedWidthName name = true) :
+    returnsState.resolves state aliases fuel name = false := by
+  rw [returnsState.resolves.eq_def, ite_eq_left fixed]
+
+/-- Both entry actions use the same rule. Ordinary aliases and explicit
+`Self` on an owner named like an integer still reach the evaluator. -/
+theorem fixed_width_admission :
+    ([
+      ([var7WidthInitI8, var7WidthInitU16, var7WidthChainInitI8, var7WidthChainInitU16],
+        "init must return the state"),
+      ([var7WidthNextI8, var7WidthNextI16, var7WidthNextI32, var7WidthNextI64,
+        var7WidthNextU8, var7WidthNextU16, var7WidthNextU32, var7WidthNextU64,
+        var7WidthChainI8, var7WidthChainU16, var7WidthOwnerI8, var7WidthOwnerAliasU16],
+        "next must return the state")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7WidthOkAlias, var7WidthChainOk, var7WidthOkI08, var7WidthOkI128, var7WidthOkF32,
+     var7WidthOkI8, var7WidthOwnerSelfI8, var7WidthUnused].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -742,6 +766,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.interface_lookup_agrees
 #print axioms SourceSem.EffectControls.generic_effect_names_unique
 #print axioms SourceSem.EffectControls.interface_admission
+#print axioms SourceSem.EffectControls.fixed_width_precedence
+#print axioms SourceSem.EffectControls.fixed_width_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

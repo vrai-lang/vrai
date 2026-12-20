@@ -1070,6 +1070,12 @@ def blocking (items : List Item) (bound : List (String × EffectBinding)) : List
 
 end Commitment
 
+/-- Rust parses these exact names as integers before consulting local types
+(lower.rs, BitVecType::from_str). Float names allow local declarations. -/
+def fixedWidthName : String → Bool
+  | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => true
+  | _ => false
+
 /-- The single entry unit's state, spelled directly, as `Self` on its
 impl, or through local aliases. A simple chain visits at most every alias. -/
 def returnsState (state : String) (aliases : List (String × TypeExpr)) (ret : TypeExpr) : Bool :=
@@ -1077,10 +1083,13 @@ def returnsState (state : String) (aliases : List (String × TypeExpr)) (ret : T
   | .mk (.path ⟨[x], _⟩ []) _ => x.text == "Self" || resolves aliases.length x.text
   | _ => false
 where
-  resolves : Nat → String → Bool
-    | 0, name => name == state
-    | n + 1, name =>
-      name == state || match Ident.lookup name aliases with
+  resolves (fuel : Nat) (name : String) : Bool :=
+    if fixedWidthName name then false
+    else if name == state then true
+    else match fuel with
+      | 0 => false
+      | n + 1 =>
+        match Ident.lookup name aliases with
         | some (.mk (.path ⟨[x], _⟩ []) _) => resolves n x.text
         | _ => false
 

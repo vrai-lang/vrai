@@ -1,0 +1,7 @@
+type i08 = S;
+struct S { n: Int }
+impl S {
+  action start() -> i08 { S { n: 0 } }
+  action go(self) -> i08 { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

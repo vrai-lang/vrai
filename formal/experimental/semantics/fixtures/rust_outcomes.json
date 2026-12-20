@@ -3051,6 +3051,174 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_width_chain_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_chain_init_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start must return a struct to be init"
+  }
+ },
+ "var7_width_chain_init_u16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start must return a struct to be init"
+  }
+ },
+ "var7_width_chain_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_chain_u16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_init_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start must return a struct to be init"
+  }
+ },
+ "var7_width_init_u16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start must return a struct to be init"
+  }
+ },
+ "var7_width_next_i16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_i32.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_i64.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_u16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_u32.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_u64.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_next_u8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_ok_alias.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_ok_f32.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_ok_i08.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_ok_i128.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_ok_i8.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_owner_alias_u16.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "u16::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_owner_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "i8::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_width_owner_self_i8.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_width_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_wrong_iface.spock": {
   "exit": 150,
   "m": {

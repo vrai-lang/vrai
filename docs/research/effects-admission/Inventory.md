@@ -315,12 +315,38 @@ At `1d32e2f47`, Lean loaded 13 of the 14 new Rust negatives.
 The invalid result in the last declaration already refused. All 14 now
 refuse. Nine positive controls load in both implementations. Five Rust
 successes are explicit conservative exceptions. All 468 previous rows
-are unchanged. The table now covers 496 selections in 419 files, including
+are unchanged. At `36a93ab68` the table covered 496 selections in 419 files, including
 330 effect selections.
 
 In the original 466 runs all four READY cases from these rows now refuse.
 The two GAP cases still refuse and report the duplicate interface earlier.
 The totals are 9 READY, 71 GAP, 329 REFUSE, 55 PASS and two PARSE.
+
+### Fixed-width action results (row 142)
+
+[Rust resolves fixed-width integers](../../../spock/crates/spock_types/src/lower.rs#L2152-L2161)
+before looking up a local declaration. The [eight exact names](../../../spock/crates/spock_ir/src/bitvec/codec.rs#L33-L52)
+therefore denote scalars even when a state or an alias uses the same
+spelling. This rule applies at each step of an alias chain. A locally
+declared float name still takes precedence over the built-in float type.
+
+At `1d32e2f47`, `returnsState` compared the name to the state and followed
+aliases without this check. `fixed_width_precedence` proves that a fixed-width
+name fails that test for every state, alias table and remaining depth.
+`fixed_width_admission` checks the resulting diagnostics and positive controls.
+
+| Position | Both refuse | Both accept |
+|---|---|---|
+| Direct next result | [i8](../../../formal/experimental/semantics/fixtures/var7_width_next_i8.spock), [i16](../../../formal/experimental/semantics/fixtures/var7_width_next_i16.spock), [i32](../../../formal/experimental/semantics/fixtures/var7_width_next_i32.spock), [i64](../../../formal/experimental/semantics/fixtures/var7_width_next_i64.spock), [u8](../../../formal/experimental/semantics/fixtures/var7_width_next_u8.spock), [u16](../../../formal/experimental/semantics/fixtures/var7_width_next_u16.spock), [u32](../../../formal/experimental/semantics/fixtures/var7_width_next_u32.spock), [u64](../../../formal/experimental/semantics/fixtures/var7_width_next_u64.spock) | [ordinary alias](../../../formal/experimental/semantics/fixtures/var7_width_ok_alias.spock), [i08](../../../formal/experimental/semantics/fixtures/var7_width_ok_i08.spock), [i128](../../../formal/experimental/semantics/fixtures/var7_width_ok_i128.spock), [I8](../../../formal/experimental/semantics/fixtures/var7_width_ok_i8.spock), [f32](../../../formal/experimental/semantics/fixtures/var7_width_ok_f32.spock) |
+| Chained next result | [i8](../../../formal/experimental/semantics/fixtures/var7_width_chain_i8.spock), [u16](../../../formal/experimental/semantics/fixtures/var7_width_chain_u16.spock) | [chain to the state](../../../formal/experimental/semantics/fixtures/var7_width_chain_ok.spock) |
+| Init result | [i8](../../../formal/experimental/semantics/fixtures/var7_width_init_i8.spock), [u16](../../../formal/experimental/semantics/fixtures/var7_width_init_u16.spock), [chain to i8](../../../formal/experimental/semantics/fixtures/var7_width_chain_init_i8.spock), [chain to u16](../../../formal/experimental/semantics/fixtures/var7_width_chain_init_u16.spock) | [unused i8 alias](../../../formal/experimental/semantics/fixtures/var7_width_unused.spock) |
+| Owner with an integer name | [i8 result](../../../formal/experimental/semantics/fixtures/var7_width_owner_i8.spock), [alias to u16 at zero remaining depth](../../../formal/experimental/semantics/fixtures/var7_width_owner_alias_u16.spock) | [Self on i8](../../../formal/experimental/semantics/fixtures/var7_width_owner_self_i8.spock) |
+
+At `36a93ab68` Lean loaded all 24 cases. Rust rejected 16 with exit 150.
+Lean now refuses those 16 at the corresponding action and admits the other
+eight. All 496 prior selections and all 466 original probe outcomes are
+unchanged. The table covers 520 selections in 443 files, including 330
+effect selections.
 
 ### Remaining READY cases
 

@@ -105,6 +105,7 @@ experimental-semantics-domain runner out:
         free_callables_receiverless free_receiver_admission default_feature_boundary default_feature_admission \
         behavior_signature body_receiver_scope receiver_admission \
         interface_lookup_agrees generic_effect_names_unique interface_admission \
+        fixed_width_precedence fixed_width_admission \
         admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"

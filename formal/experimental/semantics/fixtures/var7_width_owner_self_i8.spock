@@ -1,0 +1,6 @@
+struct i8 { n: Int }
+impl i8 {
+  action start() -> Self { Self { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = i8::start; next = i8::go; deadlock = false; }

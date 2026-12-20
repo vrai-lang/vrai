@@ -1,0 +1,7 @@
+type Alias = u16;
+struct u16 { n: Int }
+impl u16 {
+  action start() -> Self { Self { n: 0 } }
+  action go(self) -> Alias { 0 }
+}
+model m { init = u16::start; next = u16::go; deadlock = false; }

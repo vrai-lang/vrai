@@ -1,0 +1,7 @@
+type u16 = S;
+struct S { n: Int }
+impl S {
+  action start() -> u16 { 0 }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

@@ -1,0 +1,7 @@
+type f32 = S;
+struct S { n: Int }
+impl S {
+  action start() -> f32 { S { n: 0 } }
+  action go(self) -> f32 { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

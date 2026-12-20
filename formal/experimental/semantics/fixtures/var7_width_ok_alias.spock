@@ -1,0 +1,7 @@
+type Alias = S;
+struct S { n: Int }
+impl S {
+  action start() -> Alias { S { n: 0 } }
+  action go(self) -> Alias { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }
