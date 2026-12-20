@@ -1,6 +1,8 @@
 import RustSearchLinks
 import RustSearchRows
 import RustSearchIR
+import SemVerdict
+import SemDomain
 import SemOutcome
 
 /- One search, checked at the executed IR, the production translation,

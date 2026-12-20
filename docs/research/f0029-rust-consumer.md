@@ -67,13 +67,19 @@ budget leaves the input uncertified.
 ## Checks after disk recovery
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
-sequentially under the lane guard. `experimental-rust-search-modules`
-expects a fresh output directory, shared dependencies including
-`CertifiedRun.Driver`, `FiniteVerdict` and `SurfaceQuote`, and the
-compatible #581 modules. The design uses the classifier at
-`50e0c4d45` merged into the [source API at 3ca4e5b4a](https://github.com/vrai-lang/vrai/blob/3ca4e5b4ac567f132a97857d116561ab1463665a/formal/experimental/semantics/SemOutcome.lean).
-That module still imports fixture proofs. Require a clean generic
-dependency closure before installation.
+sequentially under the lane guard. `experimental-rust-search-generic`
+stages the 16 generic scope and semantics modules from
+[#581 at 35d4f982c](https://github.com/vrai-lang/vrai/blob/35d4f982ce8fde852b3dfe9e1c98128a0f38c226/formal/experimental/semantics/SemOutcome.lean).
+It runs the source firewall on the core and on `SemVerdict`, `SemDomain`
+and `SemOutcome`. The generic firewall rejected the previous API at
+`3ca4e5b4a`, including both fixture imports. It accepts the split API.
+No Lost Update proof module enters the staged sources.
+
+`experimental-rust-search-modules` takes the lane runner, shared
+dependencies including `CertifiedRun.Driver`, `FiniteVerdict`,
+`SurfaceQuote` and `Surface.Check.Model`, and a fresh output directory.
+It includes the staging step and rebuilds #581 before the consumer.
+The repository must have the pinned Git object locally.
 
 `experimental-rust-search-controls` includes the module build and takes
 a private B3 capture directory with `one_proc/rust-run.json` and
