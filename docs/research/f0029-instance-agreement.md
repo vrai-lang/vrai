@@ -596,8 +596,9 @@ control runs, including the signed 64-bit limits.
 
 Run `experimental-instance-schedules` with the same five arguments as
 `experimental-instance-calls` and a fresh output directory. It rebuilds
-the callable gate first. Independent review and the combined isolated
-host gate are pending.
+the callable gate first. The isolated host gate passed at `682ddc918`
+with exit 0, only the standard axioms and no `sorry`. Independent
+review is pending.
 
 ## Collection constant values
 
@@ -795,6 +796,60 @@ checked the retained artifacts and rejected changed report digests
 under Python `-OO`. The isolated combined host gate with fresh CLI
 results passed at `6d1b17667` with exit 0 and only the standard axioms.
 Independent review is pending.
+
+## Production translation assembly
+
+[InstanceAssembly](../../formal/experimental/f0029/InstanceAssembly.lean)
+reduces production `Tr.accept` to five computations on the recording
+checker state. They are `stateOf`, `stepActOf` for each of init and
+next, `typeOkOf`, and the ordered traversal of user predicates with
+`statePred`. The equations for `trModel` and `trFull` are equalities
+of `Except` results. They preserve the first error, including its
+message. On success the result contains the typed init and step,
+selected owner, deadlock policy, and the generated test if present
+followed by all user tests. There are no ignored entries or property
+errors in this frame.
+
+The proof uses the actual production references and definitions.
+It derives the absent settings from a single atom domain, no supplied
+constants, no assumptions and the selected frame's tail. The effects
+list is empty. For every position in the request, `positions` locates
+the corresponding production term and name at that position plus the
+length of the generated prefix. It also fixes the total test count.
+Repeated references occupy separate positions.
+
+[InstanceAssemblyCase](../../formal/experimental/f0029/InstanceAssemblyCase.lean)
+discharges the reader, checker, reference and settings hypotheses
+on each certified input. It pairs the equations with the experimental
+finite certificate on that graph and selector. It requires no premise
+that translation succeeded. Removing the first name fails even in
+Dial's `stable` request, where another `bounded` remains.
+
+Direct guarded checks reused the retained inputs, certificates and
+compiled dependencies from the numeric gate. Both Dial selections,
+Reading, tcommit, two_phase and both Lost Update selections passed
+(five closures and two replays). The seven case invocations took
+1.82 to 4.06 seconds each, peaking at 1,260,945,408 bytes RSS.
+The shared module also built separately against the numeric family
+revision, and both Lost Update cases passed again with that build.
+Only `propext`, `Classical.choice` and `Quot.sound` appeared in the
+axiom reports. This adds 14 theorem declarations including private
+lemmas and controls, with zero changes to existing proof bodies and
+zero model-specific Lean.
+
+A separate executable check ran the nonrecording checker and actual
+production `Tr.accept` on all seven inputs. It checked success, owner,
+names including the generated prefix, count, policy and absence of
+ignored entries and property errors. No result of this computation
+is used as a proof. The equations leave successful translation of
+the individual computations to prove. The numeric gate already
+supplies the layout for Lost Update. Agreement of the translated
+semantics with the experimental certificate remains open.
+
+Run `experimental-instance-assembly` with the same arguments as
+`experimental-instance-numeric` and a fresh output directory. It
+rebuilds that gate first. The combined run with fresh installed CLI
+outputs and independent review are pending.
 
 ## Boundary of the full checker proofs
 

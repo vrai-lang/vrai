@@ -1530,6 +1530,31 @@ experimental-instance-numeric installation family numeric_family current pinned 
         )
     done
 
+# Reduce production acceptance for the seven fixed packets. Each family
+# checkout supplies its own recording and resolution dependencies.
+experimental-instance-assembly installation family numeric_family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-numeric {{quote(installation)}} {{quote(family)}} {{quote(numeric_family)}} \
+        {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for modules in "$out/shared/modules" "$out/numeric"; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/InstanceAssembly.olean" InstanceAssembly.lean
+    done
+    for name in stable broken routine tcommit two_phase proof-current-{18,19}; do
+        modules="$out/shared/modules"
+        if [[ "$name" == proof-* ]]; then modules="$out/numeric"; fi
+        dir="$out/$name"
+        python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$dir/InstanceAssemblyCase.olean" InstanceAssemblyCase.lean
+    done
+
 # Check the production selection prefix for both retained G2 snapshots.
 # The two report directories are read-only. No new driver verdicts.
 experimental-instance-readers installation family current pinned out:

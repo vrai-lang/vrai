@@ -330,7 +330,15 @@ annotation readers, including absence of conversions. The finite proof
 checks a three-state closure or a five-state violation trace on the
 same input. This additional check runs outside the installed driver.
 The installed receipt still covers the experimental semantics and
-coverage remains 20/42. The next shared work concerns
+coverage remains 20/42.
+[Production translation assembly](research/f0029-instance-agreement.md#production-translation-assembly)
+now reduces `Tr.accept` on all seven paired finite examples to state
+layout, init, next, the generated type test and the ordered user
+predicates. The equations preserve errors and each request position,
+including duplicates. Production translation succeeded in executable
+checks on the seven graphs. The kernel proof of success for all the
+individual computations and the link to execution remain open.
+The next shared work concerns
 range and alias definitions, body checking, translation and execution
 agreement, and user strengthening.
 
