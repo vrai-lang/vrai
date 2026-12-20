@@ -126,10 +126,48 @@ a supported closed request. The fixed host layout, method interface
 and lexical grammar for the blind trial are explicit in the
 [author sheet](f0029-action-grammar.md). Give the author only that sheet.
 
-At checkpoint 12 account for all remaining handwritten information,
-including any harness choices. Keep the digest sealed before checkpoint
-17 and freeze the implementation, lemmas and invocation template before
-reveal. Preserve the first result. A repair after reveal counts as a miss
-and requires a new holdout. This gate concerns action generation only.
+## Checkpoint 12 reassessment
+
+**Continue with structural evidence for the blind trial.** On
+[withdraw](../../formal/experimental/f0029/fixtures/withdraw.action) the
+standalone path needed zero handwritten typed terms and zero new proof
+obligations per action. The three Lean inputs are byte-identical to
+checkpoint 4. This covers the entire worker choice, call, guard, map
+write, unchanged set and record return at every positive size. The
+existing producer and preservation lemmas do the work without a tactic.
+
+| Boundary | Handwritten information remaining |
+|---|---|
+| Independent author | One UTF-8 declaration under the frozen grammar. The coordinator supplies its SHA-256 over the exact bytes. The existing `ModelResolve.visit` budget is 256 per expression, consumed recursively. |
+| Fixed trial harness | The worker and phase types, record layout, all-Waiting initializer, two-worker anchor, `workers` selection, call from `next`, `recorded` invariant and default deadlock policy come from `fixtures/publish.spock`. The harness replaces the method and dispatch name. It checks the interface and export. Grammar membership and novelty are reviewed separately. |
+| Checked generation | `DriverSelect` as `InductionSelect`, `ParametricInput` and `FamilyActionEvidence` use the selected graph. No action-specific hint, branch, lookup table, proof edit or target term enters this path. |
+| Development observations | [FamilyWithdrawControls](../../formal/experimental/f0029/FamilyWithdrawControls.lean) supplies concrete inputs and expected outcomes only after generation. It is absent from the blind recipe. |
+| Current recording translator | The separate publish comparison still requires the handwritten checker facts and production term described above. There is **no** new `stepActOf` success theorem for withdraw or an arbitrary declaration. The durable comparison is with the structural source interpreter. |
+
+At `b4775db52` a fresh local sequential run with the same wrapper and
+cached modules took 2.75 s for the three generation modules (1,070 MB
+peak), including 0.80 s for the action theorem. The development controls
+added 1.59 s (1,073 MB peak). All ten axiom reports used only the
+standard three. These figures exclude export and host installation.
+The initial state really deadlocks. Enabled inputs distinguish order
+and exercise an invariant violation. A partial map produces a successor
+and a fault together. The semantic clause rejects guard removal, reversal,
+duplication and a size change that preserves that successor but loses the
+fault. Generating this action establishes no safety certificate.
+
+The recipes live in `formal/experimental/f0029`. The seven
+`experimental-action-trial-test` tests use the real exporter. The host
+development regression is `experimental-action-withdraw`. The separate
+`experimental-action-trial` recipe takes the lane runner, module directory,
+exporter, declaration path, committed digest and unused absolute output
+path in that order. It creates a fresh directory, captures the combined
+log and exit status, and refuses reuse. After export, `input/input.json`
+identifies the declaration, assembled source, graph, selection and three
+Lean inputs. The harness checks a second export byte for byte. These
+checks are operational evidence outside the Lean theorem.
+
+Seal the digest before checkpoint 17 and freeze the implementation,
+lemmas and invocation template before reveal. Preserve the first result.
+A repair after reveal counts as a miss and requires a new holdout.
 Independent full-family certification through the installed driver (#576),
 the Rust evidence bridge and signed claims remain separate.
