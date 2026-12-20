@@ -235,6 +235,22 @@ class RustScoring(unittest.TestCase):
         self.assertEqual(requests["properties[0]:S::live"], Status.NOT_CHECKED)
         self.assertEqual(requests["invariants[0]:S::a"], Status.ESTABLISHED)
 
+    def test_safe_leaves_what_the_engine_ignores_and_unchecked_refinements_unchecked(self):
+        identity = ident("x.spock", "m", "1" * 64,
+                         ("inductive[0]:S::ind", "rankings[0]:ast:00", "refines[0]:spec::main via S::f",
+                          "invariants[0]:S::a"))
+        line = json.dumps({"model": "m", "outcome": {"kind": "ok"},
+                           "unchecked": ["refines spec::main via S::f: fairness"]}).encode()
+        requests = run.score_rust(identity, {"timed_out": False, "exit": 0}, line)[3]
+        self.assertEqual(requests, {"inductive[0]:S::ind": Status.NOT_CHECKED,
+                                    "rankings[0]:ast:00": Status.NOT_CHECKED,
+                                    "refines[0]:spec::main via S::f": Status.NOT_CHECKED,
+                                    "invariants[0]:S::a": Status.ESTABLISHED})
+
+    def test_an_unchecked_entry_must_name_a_request(self):
+        with self.assertRaisesRegex(InventoryError, "not a request"):
+            self.score({"kind": "ok"}, unchecked=["S::elsewhere"])
+
     def test_violation_refutes_its_request_and_leaves_the_rest_open(self):
         _, verdict, failing, requests, _ = self.score({"kind": "invariant", "name": "S::a"})
         self.assertEqual((verdict, failing), (Verdict.VIOLATION, "invariants[0]:S::a"))

@@ -104,7 +104,7 @@
    "requests": {
     "assumptions:established": 95,
     "assumptions:open": 67,
-    "inductive:established": 12,
+    "inductive:not_checked": 12,
     "inductive:open": 12,
     "invariants:established": 171,
     "invariants:open": 129,
@@ -112,7 +112,7 @@
     "properties:established": 35,
     "properties:open": 100,
     "properties:refuted": 16,
-    "rankings:established": 2,
+    "rankings:not_checked": 2,
     "rankings:open": 6,
     "refines:established": 23,
     "refines:open": 13,

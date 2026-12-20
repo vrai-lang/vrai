@@ -227,11 +227,19 @@ def score_rust(identity: Identity, a: dict[str, Any], stdout: bytes) -> tuple[Ou
                 f"proof {kind}: {report.get('failed')} failed, {report.get('unknown')} unknown " \
                 f"of {report.get('obligations')} obligations, no reachable witness"
     if kind == "ok":
-        unchecked = set(report.get("unchecked", []))
-        statuses = {r: Status.ESTABLISHED for r in identity.requests}
-        for (key, item), names in index.items():
-            if item in unchecked:
-                statuses.update({n: Status.NOT_CHECKED for n in names})
+        # The engine ignores `rankings` and checks `inductive` only when it proves the model.
+        ignored = {"rankings"} if "obligations" in report else {"inductive", "rankings"}
+        statuses = {r: Status.NOT_CHECKED if r.split("[", 1)[0] in ignored else Status.ESTABLISHED
+                    for r in identity.requests}
+        for entry in report.get("unchecked", []):
+            if entry.startswith("refines "):
+                # A refinement's unchecked part reads `refines SPEC via MAP: fairness`.
+                keys, item = ("refines",), entry.removeprefix("refines ").split(": ", 1)[0]
+            else:
+                keys, item = tuple(key for key, _ in index), entry
+            names = [n for key in keys for n in index.get((key, item), [])]
+            require(names, f"{identity.key}: Rust left {entry!r} unchecked, which is not a request")
+            statuses.update({n: Status.NOT_CHECKED for n in names})
         return Outcome.ORDINARY_RUST, Verdict.SAFE, None, statuses, f"{report.get('distinct')} states"
     if kind in RUST_KINDS:
         name = o["name"]

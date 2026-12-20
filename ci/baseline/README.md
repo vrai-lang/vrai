@@ -106,7 +106,10 @@ requires identical bytes.
 * Host: macOS on arm64, 2026-12-20.
 * Driver installation: pins `c83d172dc6e70c8c`, mise Python 3.14.7 and the host guard
   `delivery-v2/lane_lean.py`. Its Lean leaves are byte-identical to `f19054b8c`.
-* Spock CLI: `bb2128eef4f7596f`.
+* Spock CLI: `bb2128eef4f7596f`, reporting `spock 0.18.0 (bf4993d60)`. That commit is on
+  `codex/m8-driver`, which forked from main at `cd6d7eb87`, 52 commits before the current
+  revision. Main still refuses the six current Rust load failures (ghost fields, generic
+  functions, struct patterns in `let`), so they are not tool lag.
 * Exporter: `bcfd7cf35db08bb9`.
 * Budgets:
   * Rust: 600 s and 5,000,000 states, one worker.
@@ -130,12 +133,16 @@ requires identical bytes.
 | certify | verifier_failure | 24 | 37 |
 | certify | load_failure | 82 | 7 |
 
-Requests on the certify path, with 751 pinned and 817 current requests in all:
+Request statuses, with 751 pinned and 817 current requests in all. A safe Rust answer leaves
+`inductive` and `rankings` not checked, because the engine ignores them (only `spock prove`
+uses them):
 
-| Snapshot | Established | Refuted | Open | Refused | Not checked |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Pinned | 31 | 8 | 79 | 224 | 409 |
-| Current | 31 | 8 | 79 | 487 | 212 |
+| Snapshot | Path | Established | Refuted | Open | Refused | Not checked |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Pinned | rust | 350 | 51 | 336 | 0 | 14 |
+| Pinned | certify | 31 | 8 | 79 | 224 | 409 |
+| Current | rust | 601 | 72 | 129 | 0 | 15 |
+| Current | certify | 31 | 8 | 79 | 487 | 212 |
 
 Cost by stage (pinned / current):
 
@@ -144,7 +151,8 @@ Cost by stage (pinned / current):
 | Rust processes | 3,137 s / 4,472 s | 2.6 / 3.3 GB |
 | Certify processes | 812 s / 731 s | 11.0 GB, both on FiniteVerify |
 
-**Agreement.** 24 identities in each snapshot have both a Rust answer and a proof-only
+**Agreement.** The 152 identities whose sources did not change have identical rows on
+both paths in both snapshots. 24 identities in each snapshot have both a Rust answer and a proof-only
 answer. The verdicts and failing checks agree on every one. The 42 G2 cohort identities
 give 13 safe, 7 violations and 22 caps on both snapshots, matching the
 [published G2 result](https://github.com/vrai-lang/vrai/blob/f19054b8c/docs/research/f0029-g2.md#installed-automatic-retry-results).
@@ -166,6 +174,10 @@ give 13 safe, 7 violations and 22 caps on both snapshots, matching the
 * **Most refusals are by request kind.** The largest current refusals are
   "only state invariant requests are supported" (123), "model frame or policy" (51) and
   fairness (14).
+* **#584 still splits production.** `just one` on the three
+  `ci/differential/regressions/range-endpoint-*` files, using this installation and the
+  CL-diff production build: Rust and F0029 both reach `0 -> 1` on all three. Production
+  calls `range-endpoint-reuse` safe and agrees on the other two.
 * **One Rust run needs proof.** `ddmin.ddmin_unbounded` makes `spock check` prove the
   unbounded model by induction. Five well-definedness obligations fail without a reachable
   witness, so the row is `open_obligation`.
