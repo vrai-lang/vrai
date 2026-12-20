@@ -17,13 +17,14 @@ def check(captures: Path) -> None:
     schema = json.loads(SCHEMA.read_bytes())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
-    for model in ("mc", "one_proc", "three_rms", "two_procs"):
+    for model in ("mc", "one_proc", "three_rms", "two_procs", "halt"):
         packet = json.loads((captures / model / "rust-run.json").read_bytes())
         ir = packet["program"]["model"]
-        enabled = model == "mc"
+        enabled = model in ("mc", "halt")
+        kind = {"halt": "deadlock", "two_procs": "invariant"}.get(model, "ok")
         if (ir["name"] != model or ir["deadlock"] is not enabled
                 or packet["mandatory"] != (ENABLED if enabled else BASE)
-                or packet["kind"] != ("invariant" if model == "two_procs" else "ok")):
+                or packet["kind"] != kind):
             raise ValueError(f"{model}: unexpected input capture")
         for error in validator.iter_errors(packet):
             raise ValueError(f"{model}: genuine packet rejected at {error.json_path}: {error.message}")
@@ -48,7 +49,17 @@ def check(captures: Path) -> None:
             ("substituted policy", dict(ir, deadlock=not enabled)),
         ):
             reject(label, dict(packet, program=dict(packet["program"], model=changed)))
-        if packet["kind"] == "invariant":
+        reject("wrong wire version", dict(packet, schema="vrai.rust-search/1" if model == "halt"
+                                          else "vrai.rust-search/2"))
+        if kind == "deadlock":
+            program = dict(packet["program"], model=dict(ir, deadlock=False))
+            reject("disabled replay", dict(packet, program=program, mandatory=BASE))
+            reject("empty trace", dict(packet, rows=[]))
+            reject("mixed cover", dict(packet, cover=packet["rows"]))
+            reject("named deadlock", dict(packet, name="State::bounded"))
+            reject("invariant exit", dict(packet, exit=12))
+            reject("missing origin", dict(packet, origin=None))
+        if kind == "invariant":
             program = dict(packet["program"], model=dict(ir, deadlock=True))
             reject("enabled replay with matching inventory", dict(packet, program=program, mandatory=ENABLED))
 

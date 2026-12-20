@@ -123,7 +123,7 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
             ensure!(u64::try_from(cover.len())? == report.distinct, "incomplete cover")
         }
         (Outcome::Deadlock { trace }, Some(11)) => {
-            // Preserve the observation for the caller. It has no typed replay packet.
+            // Replay requires the exact chronological trace from this observed exit.
             ensure!(
                 program.model.deadlock
                     && cover.is_empty()
