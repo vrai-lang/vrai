@@ -24,6 +24,18 @@ installed installation out: preflight
     cd ..
     "$tools/python" -B -OO -m challenge.development {{quote(installation)}} {{quote(out)}}
 
+# Continue only the public development cohort, leaving prior results intact.
+continue-development host: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    host={{quote(host)}}
+    [[ "$host" = /private/tmp/whole576-host.* && "$host/driver/proof-only/python" -ef "{{python_bin}}/python3" ]]
+    out=$(mktemp -d /private/tmp/whole576-continue.XXXXXXXX)
+    echo "Host continuation $out"
+    cd ..
+    "$host/driver/proof-only/python" -B -OO -m challenge.development "$host/driver" "$out/results" \
+        "$host/results" 2>&1 | tee "$out/results.log"
+
 development delivery="/Users/vera/github/vrai/.codex-fleet/delivery-v2": preflight
     #!/usr/bin/env bash
     set -euo pipefail
