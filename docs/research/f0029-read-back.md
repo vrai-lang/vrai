@@ -264,14 +264,46 @@ plan and instantiation, with zero additional body or operation proof rules.
 This is evidence for these inputs only. There is no general completeness
 claim for effects.
 
+## CP15–17 production translation and F0020
+
+The [shared template](../../formal/experimental/readback/ReadBackTranslate.lean.in)
+applies `Tr.trFull` to the complete recorded state. The one field quoted
+for compact evaluation, the operation table, is checked by equality of the
+whole state. Both `Tr.accept` equations include the production discipline
+premise on the erased entry. That check skips this keyed layout. The
+independent source checks and IR provenance checks stay mandatory.
+
+The executable proposes a model. The kernel proves exact equality of
+**the entire model** to the result of the accepted translation, then
+[checks F0020](../../formal/experimental/readback/ReadBackLowering.lean)
+on the IR loaded from the same packet. The comparison needed two
+kernel-proved alias normalizations, at init and next. Rewriting those
+subterms preserves all alternatives in `checkLowering`. The resulting
+`Translated.fromIR` includes typing and the conditional transfer
+`IRSafe a.ir → SafeC m`. No IR safety premise is asserted.
+
+Both crossed translations fail. All six individual operation edits
+(replace the scalar result of each selected constructor, write or read
+by 7) still load and fail the comparison. The constructor changes the
+initial state. Both other edits per program pass admission, isolating
+the additional guarantee of F0020. These controls concern the selected
+operations. They make no claim about a change to unused code.
+
+The [cp17 recipe](../../formal/experimental/readback/justfile) extends
+`cp14` with six modules and 17 audit targets. Those modules passed locally
+against the retained CP14 overlay, with identical staged sources and all
+five packet digests checked. Sequential guarded wall time was 52.38 s,
+including 22.29 s for Tail and 22.21 s for Zero. Peak process RSS was
+1,473,036,288 bytes. The largest new object was 32,289,744 bytes. No
+checker object was enlarged. The second handler added no proof rules or
+body partitions. Each instantiation checks its own state, translation,
+discipline, candidate, normalization and lowering equations.
+
 ## Remaining proof and integration work
 
-* Carry the checked graph and both full post-states into a proof of
-  `Tr.trFull`, production acceptance of the translation and exact candidate
-  equality for each selector. Check F0020 against each captured IR. The
-  selected handler bodies differ in the payload update and returned value.
-  The common workload still requires keyed operation discipline beyond
-  `Tr.carrierOf`.
+* Carry the accepted translations and their F0020 proofs into the keyed
+  receipt boundary. Keep the independent operation discipline and
+  handler identity checks beyond `Tr.carrierOf`.
 * Reconcile one sealed source snapshot. Extend the producer and scope
   reader for the declaration inventory, keyed field, effect calls and
   destructuring. Prove origin, readiness, the complete request inventory

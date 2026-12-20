@@ -180,3 +180,25 @@ cp14 install retained plain out guards: (cp10 install retained plain out guards)
     report("Production", plans)
     report("Full replay", [p.stem for p in Path(".").glob("*.log")])
     PY
+
+# Add proof modules to a fresh overlay, never to the installation.
+[private]
+verify install out guards audit count +modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    checker={{quote(install)}}/checker
+    out={{quote(out)}}
+    cd "$out"
+    read -r -a modules <<< {{quote(modules)}}
+    for mod in "${modules[@]}"; do
+        echo "Checking $mod"
+        python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$out:$checker/modules" \
+            "$(cat "$checker/tools")" -j1 -s65536 -o "$mod.olean" "$mod.lean" 2>&1 | tee "$mod.log"
+        test -s "$mod.olean"
+    done
+    shasum -a 256 --check inputs.sha256 > inputs.checked
+    test "$(grep -hc '^audited ' {{quote(audit)}}.log)" = {{quote(count)}}
+    grep '^PASS ' {{quote(audit)}}.log
+
+cp17 install retained plain out guards: (cp14 install retained plain out guards) \
+    (verify install out guards "ReadBackTranslationChecks" "17" "ReadBackProposal" "ReadBackTranslateTail" "ReadBackTranslateZero" "ReadBackLowering" "ReadBackTranslationControls" "ReadBackTranslationChecks")
