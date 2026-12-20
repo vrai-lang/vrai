@@ -252,14 +252,16 @@ have no lowered model and are not classified; the 12 current (9 pinned) past the
 "Admitted" means the model passes the slice test. "Certifiable" means the checker would plausibly
 issue a certificate. The only measured conversion is the 12 current identities already past the slice:
 2 certified, 10 refused later (5 scope admission, 2 `Rational`, 1 `BitVec`, 1 `plain check`, 1 `three_rms`
-unsolved goals). That is about 17%, so certifiable counts below are estimates, not measurements.
+unsolved goals). That is about 17%, so certifiable counts below are estimates, not measurements. That 12 all have `deadlock = false`
+and none is refused for a missing capability, so they do not represent the deadlock-on models options 1 to 3
+would admit. Options 1 to 3 also assume the deadlock-closure project below is done; option 0 does not.
 Identities admitted of the 275 current refusals (173 pinned), best sets:
 
 | option | admitted (current / pinned) | est. certifiable | cost | note |
 |---|---|---|---|---|
-| 0. none: fix the 10 identities already past the slice | 0 new | up to +9 (5 scope admission, 3 type, 1 proof) | M | checker-side: sibling-model scope admission (5), `Rational` and `BitVec` support (3), `three_rms` proof (1). No Rust change. |
+| 0. none: fix the 10 identities already past the slice | 0 new | up to +10 (5 scope admission, 3 type, 1 `plain check`, 1 proof) | M | checker-side: sibling-model scope admission (5), `Rational` and `BitVec` support (3), the `plain check` refusal (1), `three_rms` proof (1). No Rust change. |
 | 1. deadlock checking | 16 / 15 | about 3 of 16 | L | see feasibility |
-| 2. 1 + assumptions | 38 / 37 | about 6 | L | needs `Mandatory::Assumptions` handling and relaxing `Minimal` (`Tr.setting "assumptions" = none`). |
+| 2. 1 + assumptions | 38 / 37 | about 6 | L | needs the slice's `m.assumptions.is_empty()` conjunct lifted and a checker obligation for assumptions (not located in the sources at `eaf9880e8`). |
 | 3. 2 + models without invariants | 55 / 49 | about 9 | L | no-invariant models only check deadlock, so they need option 1. |
 
 Admitted counts are exhaustive best sets of the capability overlap, so the 4 and 5 capability bests
@@ -281,26 +283,26 @@ corpus. Certifying models that leave deadlock checking on is the project describ
 Deadlock feasibility (read-only, `eaf9880e8`):
 
 - The slice excludes it with one conjunct, `!m.deadlock` (`search/input.rs:154`). The default is true
-  (`lower.rs:7721`), so every model that never wrote `deadlock = false` is refused; 15 current identities
-  have it as their only blocker.
+  (`lower.rs:7721`), so every model that never wrote `deadlock = false` is refused; 16 current (15 pinned)
+  identities have it as their only blocker.
 - Widening that test alone is not enough. The engine reports a deadlock as `Outcome::Deadlock` (exit 11,
   `spock_engine/src/report.rs:255`, produced at `search.rs:4332`). `observe.rs:134` bails on anything but
   `(Ok, 0)` and `(InvariantViolated, 12)`, `acceptance.rs:130` bails on any other answer, and
   `checker.rs:141` has only `Answer::Closure` and `Answer::Invariant`. A deadlock trace has no answer kind.
 - A deadlock-free closure with `deadlock = true` needs an obligation that every reachable state has a
-  successor. The Lean search packet records the policy as a Bool and checks that it agrees with the source
-  (`RustSearchKernel.lean:18`, `Minimal` takes `Tr.deadlockOf s = .ok d`, and `rejectPolicy` shows a flipped
-  policy is rejected), but I found no successor-nonempty obligation for it in the RustSearch front. The
-  predecessor kernel does have one: `formal/experimental/invocation/Proof.lean:135`
-  (`!deadlock || !ys.isEmpty`), with a negative control at `:419`. I could not read `RowEvidence`, which is
-  only in the compiled checker, so whether f0029 enforces it is unverified.
-- The Rust inventory already counts it: `certified_strict.rs:634` adds `Mandatory::Deadlock` when
-  `m.deadlock` holds, so the claim side has a place for it.
+  successor. I found none in the sources at `eaf9880e8`. The predecessor kernel has one:
+  `formal/experimental/invocation/Proof.lean:135` (`!deadlock || !ys.isEmpty`), with a negative control at
+  `:419`. Whether the B3 checker (`RustSearchReadiness.lean` and the compiled modules) enforces anything
+  like it is unverified.
+- The B3 search path carries no deadlock obligation. It builds its own inventory in `search/input.rs`
+  with only the initialization and type-check mandatories. The `Mandatory::Deadlock` insert at
+  `certified_strict.rs:634` is in `inventory` (:622), the in-tree legacy typed-model path, where an exit 0
+  marks mandatories engine-established with no Lean evidence, so it is no evidence that B3 could certify one.
 - Verdict: a project, not a one-line widening. Closure with deadlock needs a Lean obligation plus a
   regenerated seal. Deadlock violations need a new `Answer` kind, an exit 11 arm in `observe.rs`, and a
   trace-checking theorem. Most models that default to `deadlock = true` and have terminal states would
   exit 11, so the first half alone certifies only the cyclic ones.
 
-Ranking by expected certificates per unit cost: option 0 first (up to 9 certificates, no new proof
+Ranking by expected certificates per unit cost: option 0 first (up to 10 certificates, no new proof
 surface, but it is checker work, not a slice change), then the closure half of option 1 (about 3 for
 a bounded Lean obligation), then assumptions.
