@@ -11,16 +11,20 @@ list is the passing result.
 
 The corruptions:
 
-* rows: each row dropped, each row repeated, each adjacent pair swapped, the trace
-  reversed, the last row dropped;
+* rows: each row dropped, each row repeated, each adjacent pair swapped, every proper
+  prefix (the empty trace included), the trace reversed;
 * physical failure: every other failure kind and slot, with its source reading taken from
   the binding so that only the semantics can refuse it;
 * source failure: every other invariant occurrence, the generated checks, and a claimed
   occurrence with a corrupted name or span;
 * binding: a claimed occurrence renamed or its span shifted (with the claim renamed to
   match), the generated checks renamed or their spans shifted, an occurrence dropped or
-  repeated, and the generated slot offset shifted by one (with the claimed slot shifted to
-  match).
+  repeated, the requests or slots reordered, the generated slot offset shifted by one
+  (with the claimed slot shifted to match), and the model, options, mode, assumptions or
+  deadlock policy changed.
+
+Mutants that would equal the receipt are left out, so a valid receipt has an empty
+`refusals`.
 
 A different valid trace to the same failure is not a corruption the receipt can detect:
 `Receipt.accepts` checks that the rows replay, not that they are the rows the engine
@@ -43,8 +47,8 @@ def traceMutants (tr : List Val) : List (String × List Val) :=
   let repeats := (List.range n).map fun i => (s!"row {i} repeated", tr.take (i + 1) ++ tr.drop i)
   let swaps := (List.range (n - 1)).map fun i =>
     (s!"rows {i} and {i + 1} swapped", tr.take i ++ ((tr.drop i).take 2).reverse ++ tr.drop (i + 2))
-  (drops ++ repeats ++ swaps ++ [("reversed", tr.reverse), ("last row dropped", tr.dropLast)]).filter
-    (·.2 != tr)
+  let prefixes := (List.range n).map fun k => (s!"first {k} rows only", tr.take k)
+  (drops ++ repeats ++ swaps ++ prefixes ++ [("reversed", tr.reverse)]).filter (·.2 != tr)
 
 def physicalMutants (b : Scope.Binding) (f : Scope.Physical) : List Scope.Physical :=
   let slots := List.range (b.slots.length + 1)
@@ -98,12 +102,33 @@ def mutants (r : Scope.Receipt Val) : List Mutant :=
        ⟨"generated check span shifted",
          ⟨{ b with generated := b.generated.map fun c => { c with lo := c.lo + 1, hi := c.hi + 1 } },
            .failure f why tr⟩⟩]
-    let binding : List Mutant := renamed ++ checks ++
+    let occurrences : List Mutant := if b.invariants.isEmpty then [] else
       [⟨"occurrence dropped", ⟨{ b with invariants := b.invariants.dropLast }, .failure f why tr⟩⟩,
        ⟨"occurrence repeated",
-         ⟨{ b with invariants := b.invariants ++ b.invariants.take 1 }, .failure f why tr⟩⟩,
-       ⟨"generated offset shifted",
-         ⟨{ b with slots := slotsShifted.1 }, .failure (shiftSlot slotsShifted.2 f) why tr⟩⟩]
+         ⟨{ b with invariants := b.invariants ++ b.invariants.take 1 }, .failure f why tr⟩⟩]
+    let reordered : List Mutant :=
+      (if b.invariants.reverse != b.invariants then
+        [⟨"requests reordered", ⟨{ b with invariants := b.invariants.reverse }, .failure f why tr⟩⟩]
+      else []) ++
+      (if b.slots.reverse != b.slots then
+        [⟨"slots reversed", ⟨{ b with slots := b.slots.reverse }, .failure f why tr⟩⟩]
+      else [])
+    let call : List Mutant :=
+      [⟨"model changed", ⟨{ b with model := b.model ++ "_" }, .failure f why tr⟩⟩,
+       ⟨"option added", ⟨{ b with options := b.options ++ [("model", b.model)] }, .failure f why tr⟩⟩,
+       ⟨"options reversed", ⟨{ b with options := b.options.reverse }, .failure f why tr⟩⟩,
+       ⟨"mode changed", ⟨{ b with mode := match b.mode with
+          | .engineLinked => .proofOnly
+          | .proofOnly => .engineLinked }, .failure f why tr⟩⟩,
+       ⟨"assumption added", ⟨{ b with assumptions :=
+          b.assumptions ++ [⟨.assumptions, 0, 0, ["_"], 0, 0⟩] }, .failure f why tr⟩⟩,
+       ⟨"deadlock policy changed", ⟨{ b with deadlock := match b.deadlock with
+          | .absent => .explicit 0 false 0 0
+          | .explicit .. => .absent }, .failure f why tr⟩⟩]
+    let binding : List Mutant := renamed ++ checks ++ occurrences ++ reordered ++
+      [⟨"generated offset shifted",
+         ⟨{ b with slots := slotsShifted.1 }, .failure (shiftSlot slotsShifted.2 f) why tr⟩⟩] ++
+      call.filter (·.receipt.binding != b)
     rows ++ physical ++ source ++ binding
 
 /-- `Receipt.accepts` with the classifier's admitted binding supplied, so that it is computed

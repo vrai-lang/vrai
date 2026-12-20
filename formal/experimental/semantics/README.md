@@ -13,8 +13,8 @@ The observable behavior of a selected model, defined on the surface syntax alone
 | `SemVerdict` | Source verdicts (#581): `Diagnosis` explains each failure case by case, `Closure` and `closure_safe` for a finite certificate, `Replay` and `checkReplay` for a reported trace start first, `replay_violation` back to `Violation` |
 | `SemEngine` | The engine's order of failures at a state (`engineDiagnose`), exactly when it agrees with `diagnose` (`orders_agree_iff`), and `checkReported`, which certifies a reported failure only when both orders name it. Imports no fixture or control module. Built by `experimental-semantics-domain` |
 | `SemEngineControls` | Simultaneous failures, generated checks, duplicates and competing faults, each against the engine's report |
-| `SemCorrupt` | Executable corruption controls for a consumer's own receipt: `mutants` derives corrupted rows, failures, names, spans, occurrences and generated offsets, and `refusals` lists any still accepted. Imports no fixture or control module. Built by `experimental-semantics-domain` |
-| `SemCorruptControls` | `refusals` is empty on the lost update, duplicate-invariant and generated-check receipts; a second interleaving is not detected |
+| `SemCorrupt` | Executable corruption controls for a consumer's own receipt: `mutants` derives corrupted receipts (listed in its header) and `refusals` lists any still accepted. Imports `SemOutcome` and no fixture or control module. Built by `experimental-semantics-domain` |
+| `SemCorruptControls` | `refusals` is empty on the lost update, duplicate-invariant and generated-check receipts (39, 36 and 32 mutants); a second interleaving is not detected |
 | `SemControls` | Discriminating controls on quoted fixture graphs |
 | `SemVerdictControls` | The lost update as the first verdict instances, and the controls that must reject |
 | `SemDomain` | The domain: a `Safe` result composed with the plain checker's acceptance and the classifier's admission into the joint finite claim (`finite_claim`). Imports no fixture or control module. Built by `experimental-semantics-domain` after the classifier's joint recipe, outside the core |
@@ -118,11 +118,11 @@ For one engine-linked failure, the semantics establishes the following from the 
 
 * The rows replay from a start to the reported failure, each prefix state clean, and both orders of failure name it at the last state (`checkReported`, through `evidence`).
 * The physical slot reads, under the classifier's admitted binding, as the claimed source failure: the written occurrence, by index, with its name and span, or the generated checks (`Receipt.accepts`, `Bound`).
-* Every corruption in `SemCorrupt.mutants` is refused. That includes a dropped, repeated or swapped row, another failure kind or slot, another occurrence of a repeated name, a corrupted name or span on either side, a dropped or repeated occurrence, and a generated offset shifted by one. A consumer runs `refusals` on the receipt built from its own capture and requires the empty list.
+* Every corruption in `SemCorrupt.mutants` is refused on the controls. Rows: each dropped, repeated or adjacent pair swapped, every proper prefix including the empty trace, and the reversal. Failure: every other kind and slot. Source reading: every other occurrence of a repeated name, the generated checks, a corrupted name or span. Binding: the claimed occurrence or generated checks renamed or shifted, an occurrence dropped or repeated, requests or slots reordered, the generated offset shifted by one, and the model, options, mode, assumptions or deadlock policy changed. A consumer runs `refusals` on the receipt built from its own capture and requires the empty list.
 
 What it does not establish, and the consumer's custody must:
 
-* **The rows are the engine's.** A second valid interleaving to the same failure, of the same length, is accepted with the same failure, source reading and length (`interleaving_not_detected`). Only binding the staged rows to the retained engine observation rules it out. Returning counts or a digest from the checker does not.
+* **The rows are the engine's.** A second valid interleaving to the same failure, of the same length, is accepted with the same failure, source reading and length (`interleaving_not_detected`). Only #585 B3, which binds the staged rows to the retained engine observation, rules it out. Returning counts or a digest from the checker does not.
 * **The failure is the engine's.** The checker takes the reported name and derives the slot by evaluation. That `engineDiagnose` matches the engine at the reported last state is the trusted step above, checked by probes only.
 * **Cross-state reports.** Where the engine reports a successor's failure before a later action of the parent faults, the trace does not replay and certification is refused (`successor_first`).
 

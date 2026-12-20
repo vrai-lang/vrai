@@ -2,14 +2,16 @@
 
 Usage: python3 -B firewall.py MODULE...
        python3 -B firewall.py --generic MODULE...
+       python3 -B firewall.py --consumer MODULE...
        python3 -B firewall.py --domain MODULE...
        python3 -B firewall.py --self-test
 
 `--generic` checks the generic #581 modules, which may import only the semantics'
-`SemSystem`, `SemCheck`, `SemVerdict` and `SemDomain`, the classifier's `ScopeClassify` and
-`ScopeReceipt`, and the production checker: no fixture, control or joint module.
-`--domain` checks the instance modules, which may also import `SemOutcome`,
-`SemVerdictControls` and the classifier's `ScopeReceiptJoint`.
+`SemSystem`, `SemCheck`, `SemVerdict`, `SemEngine` and `SemDomain`, the classifier's
+`ScopeClassify` and `ScopeReceipt`, and the production checker: no fixture, control or
+joint module. `--consumer` checks the generic modules built on the receipt API, which may
+also import `SemOutcome`. `--domain` checks the instance modules, which may also import
+`SemCorrupt`, `SemVerdictControls` and the classifier's `ScopeReceiptJoint`.
 
 Comments are removed (block comments nest), then every `import` keyword anywhere in the
 file, indented or not and with or without `public` or `meta` before it, contributes the
@@ -33,11 +35,13 @@ ALLOWED = {
 # The generic domain modules: no fixture, control or joint module, directly or through
 # these imports.
 GENERIC_ALLOWED = {
-    "SemSystem", "SemCheck", "SemVerdict", "SemEngine", "SemDomain", "SemOutcome", "ScopeClassify",
-    "ScopeReceipt", "Surface.Check.Model",
+    "SemSystem", "SemCheck", "SemVerdict", "SemEngine", "SemDomain", "ScopeClassify", "ScopeReceipt",
+    "Surface.Check.Model",
 }
+# Generic modules on top of the receipt API.
+CONSUMER_ALLOWED = GENERIC_ALLOWED | {"SemOutcome"}
 # The instances and controls on top of them.
-DOMAIN_ALLOWED = GENERIC_ALLOWED | {"SemCorrupt", "SemVerdictControls", "ScopeReceiptJoint"}
+DOMAIN_ALLOWED = CONSUMER_ALLOWED | {"SemCorrupt", "SemVerdictControls", "ScopeReceiptJoint"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}
@@ -101,10 +105,22 @@ SELF_TEST = [
 ]
 
 
+# Planted imports each allow set must refuse.
+PLANTED = [
+    ("import SemOutcome\nnamespace X", GENERIC_ALLOWED, ["SemOutcome"]),
+    ("import SemVerdict\nimport SemCorrupt", GENERIC_ALLOWED, ["SemCorrupt"]),
+    ("import SemOutcome\nimport SemFixtures", CONSUMER_ALLOWED, ["SemFixtures"]),
+    ("import SemOutcome\nimport SemVerdictControls", CONSUMER_ALLOWED, ["SemVerdictControls"]),
+    ("import SemOutcome\nimport ScopeReceiptJoint", CONSUMER_ALLOWED, ["ScopeReceiptJoint"]),
+    ("import SemCorrupt\nimport SemFixtures", DOMAIN_ALLOWED, ["SemFixtures"]),
+]
+
+
 def self_test() -> int:
     bad = 0
-    for text, want in SELF_TEST:
-        got = [name for name in imports(text) if name not in ALLOWED]
+    cases = [(text, ALLOWED, want) for text, want in SELF_TEST] + PLANTED
+    for text, allowed, want in cases:
+        got = [name for name in imports(text) if name not in allowed]
         if got != want:
             print(f"firewall self-test: {text!r} gave {got}, expected {want}", file=sys.stderr)
             bad += 1
@@ -119,6 +135,8 @@ def main() -> int:
         allowed, modules = DOMAIN_ALLOWED, modules[1:]
     elif modules[:1] == ["--generic"]:
         allowed, modules = GENERIC_ALLOWED, modules[1:]
+    elif modules[:1] == ["--consumer"]:
+        allowed, modules = CONSUMER_ALLOWED, modules[1:]
     bad = False
     for module in modules:
         for name in imports(Path(f"{module}.lean").read_text()):

@@ -5,8 +5,8 @@ import ScopeReceiptJoint
 # Corruption controls on actual receipts (#581, #585)
 
 `SemCorrupt.refusals` is empty on the lost update receipt, on a duplicate-invariant receipt
-and on a generated-check receipt, so every corrupted row list, failure, name, span,
-occurrence and generated offset is refused. The receipts use the classifier's admitted
+and on a generated-check receipt (39, 36 and 32 mutants), so every corruption that
+`SemCorrupt` lists is refused. The receipts use the classifier's admitted
 bindings, decided by the kernel. A consumer that builds a receipt from its own capture runs
 the same `refusals` on it.
 
@@ -23,7 +23,7 @@ open SourceSem.Outcome.Corrupt
 
 theorem lost_update_refusals :
     refusals lim lostUpdate (engine "two_procs") violationReceipt = [] ∧
-    (mutants violationReceipt).length = 29 := by
+    (mutants violationReceipt).length = 39 := by
   rw [refusals_with, show admitted lim lostUpdate (engine "two_procs") = some bindingTwo from
     two_procs_bound]
   decide +kernel
@@ -77,7 +77,8 @@ theorem twice_refusals :
       (Outcome.evidence dupRequests "twice" twiceBinding) = true ∧
     twiceSecond.accepts lim dupRequests (engine "twice")
       (Outcome.evidence dupRequests "twice" twiceBinding) = false ∧
-    refusals lim dupRequests (engine "twice") twiceReceipt = [] := by
+    refusals lim dupRequests (engine "twice") twiceReceipt = [] ∧
+    (mutants twiceReceipt).length = 36 := by
   have a := accepts_with lim dupRequests (engine "twice") twiceReceipt
   have b := accepts_with lim dupRequests (engine "twice") twiceSecond
   rw [show (engine "twice").model = "twice" from rfl,
@@ -108,7 +109,8 @@ def pastBoundReceipt : Receipt Val := ⟨pastBoundBinding, .failure (.predicateF
 theorem past_bound_refusals :
     pastBoundReceipt.accepts lim rangeTrace (engine "past_bound")
       (Outcome.evidence rangeTrace "past_bound" pastBoundBinding) = true ∧
-    refusals lim rangeTrace (engine "past_bound") pastBoundReceipt = [] := by
+    refusals lim rangeTrace (engine "past_bound") pastBoundReceipt = [] ∧
+    (mutants pastBoundReceipt).length = 32 := by
   have a := accepts_with lim rangeTrace (engine "past_bound") pastBoundReceipt
   rw [show (engine "past_bound").model = "past_bound" from rfl,
     show pastBoundReceipt.binding = pastBoundBinding from rfl] at a

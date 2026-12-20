@@ -74,7 +74,8 @@ experimental-semantics-domain runner out:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
-    "$py" -B firewall.py --generic SemVerdict SemEngine SemDomain SemOutcome SemCorrupt
+    "$py" -B firewall.py --generic SemVerdict SemEngine SemDomain SemOutcome
+    "$py" -B firewall.py --consumer SemCorrupt
     "$py" -B firewall.py --domain SemOutcomeLostUpdate SemEngineControls SemCorruptControls
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
