@@ -1,7 +1,7 @@
 # Pull requests into main, merge groups and pushes to main run this workflow. Its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy). The experimental fragment always needs a successful run at the exact head.
+# copy). The queue alone may reuse a full fragment build with identical inputs.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -49,6 +49,7 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
+      fragment-reuse: ${{ steps.fragment.outputs.reuse }}
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
@@ -151,6 +152,14 @@ jobs:
             test "$?" -eq 1
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Verify the queue base fragment build and compare all inputs
+        if: github.event_name == 'merge_group'
+        id: fragment
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_NO_REPLACE_OBJECTS: "1"
+        run: python3 -I ci/fragment_inputs.py lookup
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
@@ -500,6 +509,8 @@ jobs:
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
+    needs: changes
+    if: github.event_name != 'merge_group' || !needs.changes.outputs.fragment-reuse
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -515,16 +526,21 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
-      - name: fragment passed at this head and every other suite passed or was skipped
+      - name: Verify exact fragment build or queue input equality and all suite results
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha }}
           EXPECTED: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
+          echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" --arg base "$BASE" '
             ($head | test("^[0-9a-f]{40}$")) and
-            .fragment.result == "success" and .fragment.outputs.checked == $head and
+            ((.fragment.result == "success" and .fragment.outputs.checked == $head) or
+              ($event == "merge_group" and .fragment.result == "skipped" and
+               ($base | test("^[0-9a-f]{40}$")) and
+               (.changes.outputs["fragment-reuse"] // "" |
+                test("^" + $base + ":" + $head + ":[1-9][0-9]*$")))) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
             .changes.result == "success" and
