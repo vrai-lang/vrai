@@ -12,7 +12,7 @@ check runner modules dump source model out:
     just input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence; do
+    for leaf in InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence FamilyStartReady; do
         df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
         sourceDir="$out"
         if [[ -f "$leaf.lean" ]]; then sourceDir="$PWD"; fi
