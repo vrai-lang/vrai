@@ -1,0 +1,109 @@
+probe	before	after	old_exit	new_exit	old_seconds	new_seconds	saved_seconds	old_detail	new_detail
+reference	certified-production	certified-production	0	0	130.013929792	144.520203875	-14.506274083	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+nonconsecutive	unsupported	unsupported	15	15	2.008478041	2.364471583	-0.355993542	expected numbered labels starting at 1	expected numbered labels starting at 1
+future-name	unsupported	unsupported	15	15	2.042495125	2.318530917	-0.276035792	a generated family label conflicts with a declaration	a generated family label conflicts with a declaration
+future-param	unsupported	unsupported	15	15	2.073566209	2.233197167	-0.159630958	a generated family label conflicts with a declaration	a generated family label conflicts with a declaration
+second-domain	unsupported	unsupported	15	15	2.051723416	2.19964775	-0.147924334	expected the sole atom carrier	expected the sole atom carrier
+setting-order	unsupported	unsupported	15	15	2.104916084	2.229756833	-0.124840749	requested model frame, declarations or typing	requested model frame, declarations or typing
+empty-requests	unsupported	unsupported	15	15	2.097806291	2.107954875	-0.010148584	requested model frame, declarations or typing	requested model frame, declarations or typing
+hint	unsupported	unsupported	15	15	0.012055458	0.011325333	0.000730125	explicit strengthening requires induction	explicit strengthening requires induction
+constraint	unsupported	unsupported	15	15	2.451806709	2.079996708	0.371810001	requested model frame, declarations or typing	requested model frame, declarations or typing
+fairness	unsupported	unsupported	15	15	0.012400292	0.010904083	0.001496209	fairness is outside the safety fragment	fairness is outside the safety fragment
+terminal	unsupported	unsupported	15	15	2.375911667	2.191328875	0.184582792	requested model frame, declarations or typing	requested model frame, declarations or typing
+step_constraints	unsupported	unsupported	15	15	2.21587125	2.237077167	-0.021205917	requested model frame, declarations or typing	requested model frame, declarations or typing
+step_properties	unsupported	unsupported	15	15	0.011275875	0.01134875	-7.2875e-05	only state invariant requests are supported	only state invariant requests are supported
+type-alias	unsupported	unsupported	15	15	2.231590167	2.306654667	-0.0750645	requested model frame, declarations or typing	requested model frame, declarations or typing
+constant	unsupported	unsupported	15	15	2.128722292	2.34762975	-0.218907458	requested model frame, declarations or typing	requested model frame, declarations or typing
+assumption	unsupported	unsupported	15	15	2.2642555	2.390273458	-0.126017958	family header	family header
+current-state	unsupported	unsupported	15	15	2.270638875	2.410058959	-0.139420084	expected leading atom table	expected leading atom table
+map-only	unsupported	unsupported	15	15	2.520324916	2.398463667	0.121861249	expected leading atom table	expected leading atom table
+split-impl	unsupported	unsupported	15	15	2.391879791	2.465091916	-0.073212125	requested model frame, declarations or typing	requested model frame, declarations or typing
+unary-enum	unsupported	unsupported	15	15	2.240511792	2.418993666	-0.178481874	requested model frame, declarations or typing	requested model frame, declarations or typing
+scalar-first	unsupported	unsupported	15	15	2.202330541	2.387396792	-0.185066251	expected leading atom table	expected leading atom table
+two-tables	unsupported	unsupported	15	15	2.559914209	2.430195333	0.129718876	expected variant, integer or set column after the atom table	expected variant, integer or set column after the atom table
+boolean	unsupported	unsupported	15	15	2.227956333	2.381988791	-0.154032458	expected variant, integer or set column after the atom table	expected variant, integer or set column after the atom table
+sequence	unsupported	unsupported	15	15	2.482693708	2.364526125	0.118167583	expected variant, integer or set column after the atom table	expected variant, integer or set column after the atom table
+bounded	certified-structural	certified-structural	0	0	28.27250425	34.388670625	-6.116166375	F0029.Induction.Run.structuralEverySize	F0029.Induction.Run.structuralEverySize
+plain-int	evidence_failure	unsupported	150	15	41.221896875	2.653703625	38.56819325	FamilyInit exit 1	production proof capability: unbounded Int state fields
+natural	unsupported	unsupported	15	15	2.102771709	2.586683958	-0.483912249	expected variant, integer or set column after the atom table	expected variant, integer or set column after the atom table
+optional	unsupported	unsupported	15	15	2.044309583	2.809386834	-0.765077251	expected variant, integer or set column after the atom table	expected variant, integer or set column after the atom table
+tuple	evidence_failure	unsupported	150	15	33.664969916	2.705610458	30.959359458	FamilyPasses exit 1	production proof capability: tuple-valued state fields
+actor-label	evidence_failure	evidence_failure	150	150	0.008809375	0.011142125	-0.00233275	Missing: the model did not load: a1 is an atom of the model; a spec can't name atoms	Missing: the model did not load: a1 is an atom of the model; a spec can't name atoms
+nonuniform	unsupported	unsupported	15	15	2.016678541	2.7011625	-0.684483959	expected closed value	expected closed value
+initial-choice	unsupported	unsupported	15	15	2.053699	2.648976458	-0.595277458	expected uniform initial table	expected uniform initial table
+nested-actor	unsupported	unsupported	15	15	2.168321959	2.714634542	-0.546312583	nested record actor choice	nested record actor choice
+restricted-choice	unsupported	unsupported	15	15	2.148046125	2.708425584	-0.560379459	expected a guarded record return	expected a guarded record return
+direct-return	unsupported	unsupported	15	15	1.987478583	2.596222333	-0.60874375	requested model frame, declarations or typing	requested model frame, declarations or typing
+unguarded	unsupported	unsupported	15	15	1.995812166	2.757474458	-0.761662292	expected a guarded record return	expected a guarded record return
+double-guard	unsupported	unsupported	15	15	2.020114333	2.698943625	-0.678829292	expected a guarded record return	expected a guarded record return
+let-value	unsupported	unsupported	15	15	2.004022333	2.680380583	-0.67635825	expected index binder	expected index binder
+bare-state	unsupported	unsupported	15	15	2.01123825	2.713652792	-0.702414542	expected a guarded record return	expected a guarded record return
+conditional	unsupported	unsupported	15	15	2.004389875	2.674836416	-0.670446541	expected a guarded record return	expected a guarded record return
+two-stores	unsupported	unsupported	15	15	2.060017708	2.654908084	-0.594890376	expected unchanged table or one key update	expected unchanged table or one key update
+dynamic-store	unsupported	unsupported	15	15	2.1865375	2.582150584	-0.395613084	expected closed value	expected closed value
+conditional-value	unsupported	unsupported	15	15	2.221242333	2.656690583	-0.43544825	expected closed value	expected closed value
+map-rebuild	unsupported	unsupported	15	15	2.196938166	2.740901542	-0.543963376	expected unchanged table or one key update	expected unchanged table or one key update
+literal-bool	unsupported	unsupported	15	15	2.172605417	2.633226458	-0.460621041	unsupported record predicate	unsupported record predicate
+compare-cells	unsupported	unsupported	15	15	2.074691875	2.67194525	-0.597253375	expected closed value	expected closed value
+reverse-test	unsupported	unsupported	15	15	2.056604667	2.675942375	-0.619337708	expected total map	expected total map
+implies	unsupported	unsupported	15	15	2.070725417	2.641529167	-0.57080375	unsupported record predicate	unsupported record predicate
+restricted-all	unsupported	unsupported	15	15	2.045370792	2.617551042	-0.57218025	unsupported record predicate	unsupported record predicate
+size	unsupported	unsupported	15	15	2.065072459	2.546644708	-0.481572249	unsupported record predicate	unsupported record predicate
+predicate-parameter	unsupported	unsupported	15	15	2.06372175	2.331070667	-0.267348917	requested model frame, declarations or typing	requested model frame, declarations or typing
+quantified-depth	evidence_failure	evidence_failure	150	150	0.659917833	0.7080155	-0.048097667	"Malformed(""recursion limit exceeded at line 1 column 4684""): recursion limit exceeded at line 1 column 4684"	"Malformed(""recursion limit exceeded at line 1 column 4684""): recursion limit exceeded at line 1 column 4684"
+named-domain	unsupported	unsupported	15	15	2.037276834	2.440622542	-0.403345708	unsupported expression	unsupported expression
+guard-if	unsupported	unsupported	15	15	2.066948875	2.426230292	-0.359281417	unsupported record predicate	unsupported record predicate
+math	unsupported	unsupported	15	15	2.145572458	2.641159417	-0.495586959	unsupported record predicate	unsupported record predicate
+body-let	unsupported	unsupported	15	15	2.04092825	2.561204542	-0.520276292	requested model frame, declarations or typing	requested model frame, declarations or typing
+initial-false	inconclusive	inconclusive	15	15	2.163720125	2.504168083	-0.340447958	initialization: start[0] slot 0 invariants[0] State::valid is false	initialization: start[0] slot 0 invariants[0] State::valid is false
+blocked	inconclusive	inconclusive	15	15	8.008095166	8.933699458	-0.925604292	ParametricStep (RecordStep.lean): case live	ParametricStep (RecordStep.lean): case live
+broken-step	inconclusive	inconclusive	15	15	8.18759475	9.177474125	-0.989879375	ParametricStep (RecordStep.lean): case right	ParametricStep (RecordStep.lean): case right
+deadlock-off	unsupported	unsupported	15	15	2.067324875	2.505868708	-0.438543833	expected one binary universal	expected one binary universal
+init-not-first	evidence_failure	unsupported	150	15	45.788330584	2.564916083	43.223414501	FamilyActions exit 1	production proof capability: the initializer must be the first method
+init-set	evidence_failure	evidence_failure	150	150	45.747510083	51.929290042	-6.181779959	FamilyInit exit 1	FamilyInit exit 1
+payload	unsupported	unsupported	15	15	2.291341417	2.863519459	-0.572178042	requested model frame, declarations or typing	requested model frame, declarations or typing
+actor-dispatch	evidence_failure	unsupported	150	15	76.707724666	3.532747042	73.174977624	DerivedMoves exit 1	production proof capability: next must have an outer list of alternatives
+global-dispatch	evidence_failure	unsupported	150	15	75.778063375	3.006536125	72.77152725	DerivedMoves exit 1	production proof capability: next must have an outer list of alternatives
+tree-dispatch	evidence_failure	unsupported	150	15	96.334541542	2.437294333	93.897247209	DerivedMoves exit 1	production proof capability: nested lists of alternatives
+inequality	evidence_failure	evidence_failure	150	150	108.756419541	119.135400583	-10.378981042	DerivedMoves exit 1	DerivedMoves exit 1
+exists	evidence_failure	evidence_failure	150	150	35.940916667	41.285950084	-5.345033417	ReceiptGenerated exit 1	ReceiptGenerated exit 1
+two-binders	inconclusive	inconclusive	15	15	10.546761875	9.90012175	0.646640125	ParametricStep (RecordStep.lean): case right	ParametricStep (RecordStep.lean): case right
+member-expression	evidence_failure	evidence_failure	150	150	63.158026125	62.113838833	1.044187292	FamilyActions exit 1	FamilyActions exit 1
+member-literal	evidence_failure	evidence_failure	150	150	111.840084209	114.951455208	-3.111370999	DerivedMoves exit 1	DerivedMoves exit 1
+set-difference	evidence_failure	evidence_failure	150	150	63.932320583	56.86506875	7.067251833	FamilyActions exit 1	FamilyActions exit 1
+set-intersection	evidence_failure	evidence_failure	150	150	55.663470166	53.422595875	2.240874291	FamilyActions exit 1	FamilyActions exit 1
+set-many	evidence_failure	evidence_failure	150	150	55.184194208	54.5017285	0.682465708	FamilyActions exit 1	FamilyActions exit 1
+set-clear	evidence_failure	evidence_failure	150	150	47.220731709	53.482689208	-6.261957499	FamilyActions exit 1	FamilyActions exit 1
+set-subset	evidence_failure	evidence_failure	150	150	36.162006625	48.522811084	-12.360804459	ReceiptGenerated exit 1	ReceiptGenerated exit 1
+set-empty	evidence_failure	evidence_failure	150	150	8.605221542	10.329517875	-1.724296333	ParametricStep exit 1	ParametricStep exit 1
+field-compare	evidence_failure	evidence_failure	150	150	53.706846541	70.887456167	-17.180609626	FamilyActions exit 1	FamilyActions exit 1
+two-arguments	evidence_failure	unsupported	150	15	43.988721792	4.457240708	39.531481084	FamilyDispatcher exit 1	production proof capability: dispatch calls with multiple arguments
+init-conditional	evidence_failure	evidence_failure	150	150	61.774906667	57.603519459	4.171387208	FamilyInit exit 1	FamilyInit exit 1
+helper-call	evidence_failure	evidence_failure	150	150	128.965005167	110.113255542	18.851749625	DerivedMoves exit 1	DerivedMoves exit 1
+tag-qualified	evidence_failure	evidence_failure	150	150	55.419529375	88.103818083	-32.684288708	FamilyActions exit 1	FamilyActions exit 1
+actor-eq	evidence_failure	evidence_failure	150	150	56.652418417	59.929431334	-3.277012917	FamilyActions exit 1	FamilyActions exit 1
+full-update	evidence_failure	evidence_failure	150	150	140.5736895	59.134654459	81.439035041	FamilyActions exit 1	FamilyActions exit 1
+free-fn	evidence_failure	unsupported	150	15	50.735791291	2.620967792	48.114823499	FamilyDispatcher exit 1	production proof capability: free functions
+inherit	unsupported	unsupported	15	15	2.230727	2.510454042	-0.279727042	requested model frame, declarations or typing	requested model frame, declarations or typing
+spec	unsupported	unsupported	15	15	2.18684725	2.473090084	-0.286242834	requested model frame, declarations or typing	requested model frame, declarations or typing
+temporal	unsupported	unsupported	15	15	0.010631416	0.012046292	-0.001414876	only state invariant requests are supported	only state invariant requests are supported
+ranking	unsupported	unsupported	15	15	0.011526	0.013127541	-0.001601541	only state invariant requests are supported	only state invariant requests are supported
+constant-binding	unsupported	unsupported	15	15	2.046328	2.413434875	-0.367106875	family header	family header
+pattern	unsupported	unsupported	15	15	2.041638209	2.403142084	-0.361503875	requested model frame, declarations or typing	requested model frame, declarations or typing
+choose	unsupported	unsupported	15	15	2.229176292	2.412934333	-0.183758041	unsupported expression	unsupported expression
+sum	unsupported	unsupported	15	15	2.193607292	2.484477208	-0.290869916	requested model frame, declarations or typing	requested model frame, declarations or typing
+random	unsupported	unsupported	15	15	2.224457041	2.380820125	-0.156363084	requested model frame, declarations or typing	requested model frame, declarations or typing
+match	unsupported	unsupported	15	15	2.222826875	2.451163875	-0.228337	unsupported record predicate	unsupported record predicate
+guarded-match	unsupported	unsupported	15	15	2.268105292	2.725713666	-0.457608374	requested model frame, declarations or typing	requested model frame, declarations or typing
+range	unsupported	unsupported	15	15	2.337237	2.46305725	-0.12582025	unsupported record predicate	unsupported record predicate
+computed-index	unsupported	unsupported	15	15	2.140787209	2.421567166	-0.280779957	expected index binder	expected index binder
+union-order	evidence_failure	evidence_failure	150	150	50.668733292	53.318213583	-2.649480291	FamilyActions exit 1	FamilyActions exit 1
+literal-update	certified-production	certified-production	0	0	113.061422083	116.101034959	-3.039612876	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+value-block	unsupported	unsupported	15	15	2.166449541	2.173858708	-0.007409167	unsupported record predicate	unsupported record predicate
+duplicate	certified-production	certified-production	0	0	116.984891708	120.103450542	-3.118558834	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+explicit-policy	certified-production	certified-production	0	0	107.7986865	132.941695209	-25.143008709	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+nested-union	evidence_failure	evidence_failure	150	150	44.105468709	58.345732833	-14.240264124	FamilyActions exit 1	FamilyActions exit 1
+set-copy	certified-production	certified-production	0	0	109.784009291	156.238499708	-46.454490417	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+set-tag	certified-production	certified-production	0	0	122.70012775	151.331739792	-28.631612042	F0029.Bridge.Generated.everyPositive	F0029.Bridge.Generated.everyPositive
+no-list	evidence_failure	unsupported	150	15	32.1844835	2.125315208	30.059168292	FamilyPasses exit 1	production proof capability: an explicit invariant list is required
+nested-all	inconclusive	inconclusive	15	15	7.916269916	7.711102708	0.205167208	ParametricStep (RecordStep.lean): case right	ParametricStep (RecordStep.lean): case right
