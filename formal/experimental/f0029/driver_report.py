@@ -122,7 +122,7 @@ def row_reason(row: object) -> tuple[str, str, object]:
     return row["status"], why["reason"], why.get("resource")
 
 
-def rows_v3(conclusion: dict, report: dict) -> None:
+def rows_v3(conclusion: dict, report: dict, cap: dict | None) -> None:
     """Contract 3.3: every claim and mandatory row carries the conclusion's own status."""
     status = conclusion["status"]
     claims, mandatory = report["claims"], report["mandatory"]
@@ -144,27 +144,38 @@ def rows_v3(conclusion: dict, report: dict) -> None:
         require(row_reason(row)[:2] == ("unsupported", "unresolved"),
                 "finite-only rows disagree with the conclusion")
     resolved = [row for row in claims if row["subject"].get("resolution") == "resolved"]
-    if status == "unsupported":
-        affected = conclusion["affected"]
-        require(isinstance(affected, list), "malformed refusal")
-        if not affected:
-            expected = dict.fromkeys(map(id, resolved + mandatory), ("unsupported", "refused"))
-        else:
-            # The refusal names the unresolved requests that decided it, and nothing else ran.
-            keys = [row["subject"].get("key") for row in unresolved]
-            require(all(key in keys for key in affected), "finite-only rows disagree with the conclusion")
-            expected = {id(row): ("unsupported", "refused") if row["subject"].get("key") in affected
-                        else ("unchecked", "prerequisite_unavailable") for row in resolved}
-            expected.update(dict.fromkeys(map(id, mandatory), ("unchecked", "prerequisite_unavailable")))
-    else:
+    reasons = [row_reason(row) for row in resolved + mandatory]
+    if status != "unsupported":
         require(not unresolved, "finite-only rows disagree with the conclusion")
-        reason = (("unchecked", "prerequisite_unavailable") if status == "load_failure"
-                  else ("unknown", "budget"))
-        expected = dict.fromkeys(map(id, resolved + mandatory), reason)
-    for row in resolved + mandatory:
-        got = row_reason(row)
-        require(got[:2] == expected[id(row)] and (resource is None or got[2] == resource),
+        expected = (("unchecked", "prerequisite_unavailable") if status == "load_failure"
+                    else ("unknown", "budget"))
+        require(all(got[:2] == expected and (resource is None or got[2] == resource) for got in reasons),
                 "finite-only rows disagree with the conclusion")
+        return
+    affected = conclusion["affected"]
+    require(isinstance(affected, list), "malformed refusal")
+    keys = [row["subject"].get("key") for row in claims]
+    # Rust checks that every affected key names a request in the inventory.
+    require(all(key in keys for key in affected), "finite-only rows disagree with the conclusion")
+    # Rust derives rows from the candidate before the first unresolved request prevails, so a
+    # refusal has one of the row sets in contract 3.3, each accepted as Rust writes it.
+    refused = ("unsupported", "refused")
+    unchecked = ("unchecked", "prerequisite_unavailable")
+    # 1. The candidate was this refusal: affected resolved rows are refused, and the rest are
+    #    unchecked, or every row is refused when no request is named.
+    candidate = [refused if not affected or row["subject"].get("key") in affected else unchecked
+                 for row in resolved] + [refused if not affected else unchecked] * len(mandatory)
+    if [got[:2] for got in reasons] == candidate:
+        return
+    # 2 and 3. The first unresolved request prevailed over a load failure or over a stop.
+    prevailed = bool(unresolved) and affected == [unresolved[0]["subject"].get("key")]
+    if prevailed and all(got[:2] == unchecked for got in reasons):
+        return
+    budgets = {got[2] for got in reasons}
+    require(prevailed and all(got[:2] == ("unknown", "budget") for got in reasons)
+            and len(budgets) == 1 and budgets <= set(EXHAUSTION)
+            and (cap is not None) == (budgets == {"states"}),
+            "finite-only rows disagree with the conclusion")
 
 
 def incomplete_v3(conclusion: dict, result: dict) -> None:
@@ -200,7 +211,7 @@ def incomplete_v3(conclusion: dict, result: dict) -> None:
             require(stop["limit_ms"] == limits["wall_ms"] and type(stop["observed_ms"]) is int
                     and stop["observed_ms"] >= stop["limit_ms"] and cap is None,
                     "finite-only stop disagrees with its limits or cap")
-    rows_v3(conclusion, result["evidence"])
+    rows_v3(conclusion, result["evidence"], cap)
 
 
 def report_for(stdout: bytes, exit_code: int, entry: str, model: str, requested: str) -> dict:

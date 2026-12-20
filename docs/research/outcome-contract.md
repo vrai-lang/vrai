@@ -105,10 +105,16 @@ The filtered search, which the fragment defers, keeps its stops as `open_goal` t
 
 Unresolved request rows stay `unsupported`, `unresolved`, whatever the conclusion.
 
-| `unsupported` | `affected` empty: every resolved claim row and every mandatory row `unsupported`, `refused` | `affected` names unresolved requests only: affected resolved rows (none today) `unsupported`, `refused`, every other resolved and mandatory row `unchecked`, `prerequisite_unavailable` |
-|---|---|---|
+Rows are derived from the candidate conclusion, before the first unresolved request prevails in the summary (3.4). A reported `unsupported` therefore carries one of these row sets on its resolved claim and mandatory rows:
 
-A `load_failure` or `inconclusive` conclusion has no unresolved request row, because the first unresolved request prevails (3.4). The `/3` reader enforces this table and reports a row it cannot read as malformed.
+| Candidate | Reported `affected` | Resolved claim rows | Mandatory rows |
+|---|---|---|---|
+| this refusal | empty | `unsupported`, `refused` | `unsupported`, `refused` |
+| this refusal | any requested keys | `unsupported`, `refused` if named, otherwise `unchecked`, `prerequisite_unavailable` | `unchecked`, `prerequisite_unavailable` |
+| `load_failure` | the first unresolved request | `unchecked`, `prerequisite_unavailable` | same |
+| `inconclusive` with a stop | the first unresolved request | `unknown`, `budget`, one resource | same; a `states` budget exactly when the attempt has a cap |
+
+A reported `load_failure` or `inconclusive` has no unresolved request row, since one would have prevailed. Every affected key must name a requested key, as Rust checks. The `/3` reader accepts exactly these row sets and reports a row it cannot read as malformed.
 
 ### 3.4 Summary precedence
 

@@ -238,6 +238,17 @@ def reader_cross_checks(result: dict) -> None:
     rejected(edited(result, relabel(named, dict(status="unsupported", diagnostic=named["reason"], cap=None))),
              LOST.name, "one_proc", 15, "finite-only rows disagree with the conclusion",
              "a cap relabeled as a refusal of one request")
+    # Rust's unresolved_request_precedes_an_open_obligation, through a typed stop: the
+    # unresolved request prevails and every other row keeps its budget. Hand-edited, since
+    # the CLI emits no unresolved requests yet.
+    report_for_ok(edited(result, unresolved_refusal(named)), LOST.name, "one_proc")
+
+    def without_cap(r: dict) -> None:
+        unresolved_refusal(named)(r)
+        r["attempts"][0]["cap"] = None
+
+    rejected(edited(result, without_cap), LOST.name, "one_proc", 15,
+             "finite-only rows disagree with the conclusion", "a prevailed states budget with no cap")
 
     def stop_without_resource(r: dict) -> None:
         del r["evidence"]["conclusion"]["stop"]["resource"]
@@ -370,8 +381,12 @@ def relabel_checks(result: dict, entry: str, model: str) -> None:
     rejected(edited(result, relabel(named, dict(status="unsupported", diagnostic=named["reason"]))),
              entry, model, 15, "finite-only rows disagree with the conclusion",
              "a load failure relabeled as a refusal of one request")
-    # The same refusal is accepted once its rows say what a real unresolved request says.
+    # Positive controls, hand-edited from CLI output because the CLI emits no unresolved
+    # requests yet. Each follows the rows Rust derives from the candidate conclusion.
+    # An unresolved request that prevailed over this load failure.
     report_for_ok(edited(result, unresolved_refusal(named)), entry, model)
+    # A candidate refusal naming a resolved request: Rust marks only that row refused.
+    report_for_ok(edited(result, resolved_refusal(named)), entry, model)
     malformed_row_checks(result, entry, model)
 
 
@@ -386,6 +401,14 @@ def unresolved_refusal(named: dict):
         row = r["evidence"]["claims"][0]
         row["subject"]["resolution"] = dict(unresolved=dict(reason=named["reason"]))
         row.update(status="unsupported", why=dict(reason="unresolved", detail=named["reason"]))
+    return change
+
+
+def resolved_refusal(named: dict):
+    def change(r: dict) -> None:
+        relabel(named, dict(status="unsupported", diagnostic=named["reason"]))(r)
+        r["evidence"]["claims"][0].update(status="unsupported",
+                                          why=dict(reason="refused", detail=named["reason"]))
         for other in r["evidence"]["claims"][1:] + r["evidence"]["mandatory"]:
             other["why"]["detail"] = named["reason"]
     return change
