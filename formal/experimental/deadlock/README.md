@@ -21,6 +21,14 @@ references. RustScalarEstablished joins these facts to the plain pass and
 the existing row theorem. No atom domain, specialized model name or
 handwritten transition relation enters these proof templates.
 
+The experimental parent only sends an enabled closure to the verifier
+for the reviewed handshake selection and graph digest (entry, source
+bytes and import edges). The checker independently restricts the scalar
+plan to that selection and the reviewed export. Selection earns no
+evidence. Other enabled closures in the capture slice retain their
+engine result with strict exit 15, including a byte-only change and a
+different transition with the same four states.
+
 The only issuance endpoint is Run.verified. Its downstream test derives
 ReceiptFor and ElabSafe, checks the absent setting and mandatory list,
 and rejects a count of three. Capture decoding and quotation, compiled

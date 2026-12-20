@@ -52,7 +52,37 @@ def run(binary: Path, directory: Path, fault: bool) -> None:
           f"strict {strict.returncode}, no receipt")
 
 
+def unsupported(binary: Path) -> None:
+    source = HALT.parents[3] / "spock/specs/two_phase_handshake.spock"
+    original = source.read_bytes()
+    cycle = HALT.read_bytes().replace(b"require self.x < 2;", b"").replace(
+        b"self.x + 1", b"(self.x + 1) % 3")
+    for label, model, body, states in (
+        ("unrelated explicit policy", "halt", cycle, 3),
+        ("different selection", "three_rms", original.replace(b"model mc", b"model three_rms"), 4),
+        ("different transition", "mc", original.replace(b"p: (self.p + 1)", b"p: (self.p + 3)"), 4),
+        ("byte-only change", "mc", original + b"\n", 4),
+    ):
+        require(body != original, "vacuous routing control")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / source.name
+            path.write_bytes(body)
+            child = subprocess.run([binary, "check", "--experimental-certified-run",
+                                    "--experimental-require-certification", path, "--model", model],
+                                   env={}, capture_output=True, timeout=90)
+            reply = json.loads(child.stdout)
+            require(child.returncode == reply["exit"] == 15 and reply["verdict"] == "incomplete"
+                    and reply["error"] == "no reviewed deadlock-enabled closure proof for this source and model"
+                    and reply["evidence"] is None and "claim" not in reply
+                    and reply["engine"]["exit"] == 0 and reply["engine"]["report"]["model"] == model
+                    and reply["engine"]["report"]["outcome"]["kind"] == "ok"
+                    and reply["engine"]["report"]["distinct"] == states,
+                    f"{label}: expected unsupported {states}-state closure, got {reply}")
+            print(f"{label}: engine 0, strict 15, no receipt")
+
+
 if __name__ == "__main__":
+    unsupported(Path(sys.argv[1]).resolve(strict=True) / "spock")
     for fault in (False, True):
         with TemporaryDirectory() as tmp:
             run(Path(sys.argv[1]).resolve(strict=True) / "spock", Path(tmp).resolve(), fault)

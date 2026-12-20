@@ -17,6 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Identity::graph commits to the entry, all original file bytes and import
+// edges. This selects the one reviewed enabled closure, never a verdict.
+const HANDSHAKE_GRAPH: &str = "01e3a918d72418073999f6de43118e6bd88e8963c5f038a7f76b8e8bd3e5fe39";
+
 fn failure(error: Failure) -> anyhow::Error {
     anyhow!(error.detail)
 }
@@ -79,6 +83,17 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         }
         let staged = capture.stage()?;
         let input = staged.check(&capture)?;
+        if capture.frozen.inputs.program.model.deadlock
+            && (capture.frozen.selection.model != "mc"
+                || capture.observed.identity.graph.as_str() != HANDSHAKE_GRAPH)
+        {
+            capture.frozen.recheck()?;
+            return Ok(incomplete(
+                &capture.frozen.run,
+                engine.clone(),
+                "no reviewed deadlock-enabled closure proof for this source and model",
+            ));
+        }
         let reply = capture
             .frozen
             .checker
