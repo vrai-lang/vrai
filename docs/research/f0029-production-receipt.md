@@ -42,3 +42,29 @@ experimental route and its refusal rules. They cannot attach production
 evidence. The existing `surface_and_core` scope and method stay unchanged.
 Absence of the extra field means no production claim. An incomplete
 result (15) has no receipt.
+
+## Installed acceptance
+
+Use the [pilot justfile](../../formal/experimental/f0029/justfile) in a
+clean checkout. Render `experimental-production-check` with the absolute
+delivery-v2 directory and an unused absolute output under `/private/tmp`.
+Run the rendered Bash recipe from the pilot directory so the guard runs
+outside just. It builds the two tools separately, builds the shared
+modules and family gate, and passes **family/modules** to
+`experimental-driver-install`. The smaller driver module set still
+installs the original experimental capability.
+
+The installed check uses `--experimental-certify --family Worker` and
+selects `workers` on the unchanged fixture. Verification rebuilds 35
+additional production modules after the five family phases. Their
+summed guard time and maximum RSS are included in `DriverUniversal`.
+The installed templates are the existing M4 proofs, including the M5
+shared assembly. Neither a compiled fixture nor user Lean is an input.
+
+`experimental-production-test` saves the CLI report, reconstructed
+packet and independent verifier output under `acceptance`. It requires
+a matching replay, ten specific refusals and an experimental-only
+receipt after appending a newline to a copy of the source.
+`experimental-production-transport` substitutes only the guard in a
+disposable install. It exercises the CLI, pins, template dependencies
+and error handling but supplies no kernel evidence.

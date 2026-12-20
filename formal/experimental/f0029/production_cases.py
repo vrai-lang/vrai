@@ -1,6 +1,7 @@
 """Installed publish acceptance and independent replay of the exact CLI packet."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -61,6 +62,9 @@ def corruptions(tools: Path, packet: dict, out: Path) -> None:
     changed["request"]["identity"]["model"]["binding"]["model"] = "elsewhere"
     reject("selection", changed, "selection")
     changed = deepcopy(packet)
+    changed["artifact"]["production"]["model"] = "elsewhere"
+    reject("model", changed)
+    changed = deepcopy(packet)
     changed["request"]["requests"][0]["key"]["name"] = "State::replacement"
     reject("invariant", changed)
     changed = deepcopy(packet)
@@ -84,6 +88,7 @@ def cases(installation: Path, out: Path) -> None:
     tools = installation / "proof-only"
     out.mkdir(mode=0o700)
     row = certify(installation, PUBLISH)
+    (out / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
     packet = replay(installation, row, out)
     print("rechecked", row["evidence"]["receipt"], len(COMMON + LEAVES), "templates")
     corruptions(tools, packet, out)

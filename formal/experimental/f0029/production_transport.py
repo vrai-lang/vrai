@@ -34,6 +34,10 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
 
 
 def transport(installation: Path, root: Path) -> None:
+    from blind_evidence import wire
+    from blind_review import verify
+    from cohort_induction import installed_tools
+    from driver import decode, digest, encode, require
     from driver_cases import contains
     from production_cases import PUBLISH, cases, certify
 
@@ -53,6 +57,15 @@ def transport(installation: Path, root: Path) -> None:
             (tools / item.name).symlink_to(item)
     shutil.copy(__file__, tools / "driver.py")
     cases(stage, root / "replay")
+    # The original isolated entry point must reject before invoking any guard.
+    packet = decode((root / "replay/packet.json").read_bytes())
+    packet["request"]["identity"]["tools"] = installed_tools(installation)
+    packet["artifact"]["production"]["request"] = digest(encode(packet["request"]))
+    packet["artifact"]["production"]["model"] = "elsewhere"
+    result = verify(installation / "proof-only", wire(packet), root / "wrong-model")
+    require(result.returncode != 0 and not result.stdout
+            and b"ValueError: wrong production binding" in result.stderr,
+            f"isolated verifier failed to reject the wrong model: {result.stderr[-500:]!r}")
     (tools / "stop").touch()
     contains(certify(stage, PUBLISH, 150)["error"], "FamilyPublishSafe exit 1")
     (tools / "stop").unlink()

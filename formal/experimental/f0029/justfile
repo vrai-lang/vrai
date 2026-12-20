@@ -1580,3 +1580,20 @@ experimental-production-transport installation:
 
 experimental-production-test installation out:
     {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}}
+
+_production-scratch out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    mkdir "$out/modules"
+
+# Render with just --dry-run for a host that must invoke the lane runner directly.
+experimental-production-check delivery out: (_production-scratch out) \
+    (experimental-record-tools delivery join(out, "tools")) \
+    (experimental-induction-modules join(delivery, "lane_lean.py") join(out, "modules")) \
+    (experimental-driver-modules join(delivery, "lane_lean.py") join(out, "modules")) \
+    (experimental-family-passes join(delivery, "lane_lean.py") join(out, "modules") join(out, "tools/surface_ast_dump") join(out, "family")) \
+    (experimental-driver-install join(delivery, "lane_lean.py") join(out, "family/modules") join(out, "tools/surface_ast_dump") join(out, "tools/spock") join(out, "driver")) \
+    (experimental-production-test join(out, "driver") join(out, "acceptance"))
