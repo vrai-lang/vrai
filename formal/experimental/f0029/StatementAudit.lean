@@ -20,10 +20,11 @@ inductive Kind where
   | opaque
   /-- The head of a `Decidable` instance reduced by `decide` in the proof. -/
   | decidable
-  /-- A Prop field of a constructor or structure the conclusion opens that
-  opens to no other finding, such as an equation: one obligation the
-  guarantee states, keyed by its constructor field and head. -/
-  | premise
+  /-- A leaf of the guarantee the walk does not open further, such as an
+  equation: one obligation the statement states, keyed by its occurrence
+  (the conjunct, implication conclusion, quantified body, existential or
+  constructor field it sits in) and head, with a digest of its own. -/
+  | obligation
   /-- A closed premise that is false, so the statement says nothing. -/
   | vacuous
   /-- The whole statement with its non-core definitions. One per endpoint. -/
@@ -36,14 +37,15 @@ def Kind.tag : Kind → String
   | .conditional => "conditional"
   | .opaque => "opaque"
   | .decidable => "decidable"
-  | .premise => "premise"
+  | .obligation => "obligation"
   | .vacuous => "vacuous"
   | .statement => "statement"
 
 /-- `key` names the premise by position and head symbol. `detail` is
 its printed type, for review only. `hash` is the structural hash of the
 premise itself, mixed with the hash of the endpoint's non-core definition
-closure, and the ledger pins it. Zero means the key alone identifies it. -/
+closure, and the ledger pins it. An obligation's hash is its own, unmixed.
+Zero means the key alone identifies it. -/
 structure Finding where
   kind : Kind
   key : String
@@ -130,12 +132,26 @@ def finding (kind : Kind) (key : String) (t : Expr) : MetaM Finding := do
 
 /-! ### Binder types -/
 
+/-- The kernel's verdict that two terms are definitionally equal. Meta's
+reduction may take a smart-unfolding auxiliary that the kernel never
+reads, so a reduct the walk opens is checked here first. -/
+def kernelAgrees (a b : Expr) : MetaM Bool := do
+  return Kernel.isDefEqGuarded (← getEnv) (← getLCtx) a b
+
+/-- `whnfD` of a type, checked by the kernel. A type whose head Meta reads
+differently from the kernel would hide the fields of its structure. -/
+def whnfKernel (e : Expr) : MetaM Expr := do
+  let e' ← whnfD e
+  unless e' == e || (← kernelAgrees e e') do
+    throwError "the kernel does not reduce {e} to {e'}"
+  return e'
+
 /-- Prop fields and indexed evidence fields of a structure type, recursively
 through structure-typed fields. A `Checked` binder carries its typing
 derivations this way, so they count as premises too. -/
 partial def structureFields (path : String) (t : Expr) (seen : List Name) :
     MetaM (Array Finding) := do
-  let t ← whnfD t
+  let t ← whnfKernel t
   let .const s _ := t.getAppFn | return #[]
   let env ← getEnv
   unless isStructure env s && !seen.contains s && !inCore env s do return #[]
@@ -152,7 +168,7 @@ partial def structureFields (path : String) (t : Expr) (seen : List Name) :
       if ← isProp ft then
         out := out.push (← finding .field here ft)
       else
-        let fh ← whnfD ft
+        let fh ← whnfKernel ft
         if let .const i _ := fh.getAppFn then
           if let some (.inductInfo ii) := env.find? i then
             if !isStructure env i && ii.numIndices > 0 then
@@ -168,6 +184,13 @@ def atomic : List Name :=
   [``Eq, ``Ne, ``Not, ``HEq, ``Iff, ``True, ``False, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge,
     ``Membership.mem, ``Nonempty]
 
+/-- An application of an inductive whose constructors the walk is already
+opening. It repeats the guarantees listed there. -/
+def recursiveOccurrence (e : Expr) (seen : NameSet) : Bool :=
+  match e.consumeMData.headBeta.getAppFn with
+  | .const c _ => seen.contains c
+  | _ => false
+
 /-- Walk the guarantee side. Conjunctions, disjunctions, existentials,
 Prop structures, the constructors of other Prop inductives and Prop-valued
 definitions are opened. Every Prop antecedent met on the way is a
@@ -175,114 +198,121 @@ conditional finding. A head that cannot be opened, such as a match or
 recursion stuck on a variable, is a `stuck` conditional, so it needs a
 ledger entry too. Its digest records a match's discriminants and branches,
 and each branch is then opened under its own fields as well. A disjunction
-is such a split too: it is a finding, and both sides are opened. -/
-partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
+is such a split too: it is a finding, and both sides are opened.
+
+Every leaf the walk does not open, such as an equation, is an obligation.
+`path` names the conditionals, as reviewed. `occ` is the same path with
+the position of each conjunct (`∧1`), disjunct (`∨1`), implication
+conclusion (`→`), quantified body (`∀`) and existential (`∃`, its witness
+`∃0`) as well, so each leaf has a key of its own. -/
+partial def conclusion (path occ : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
     MetaM (Array Finding) := do
-  if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
-  let e ← instantiateMVars e
-  -- A `let` or an applied lambda, such as `OfElab`'s predicate applied to
-  -- the model, states what its body states once substituted.
-  let e := e.consumeMData.headBeta
-  if let .letE _ _ v b _ := e then return ← conclusion path (b.instantiate1 v) fuel seen
-  if let .forallE .. := e then
-    return ← forallBoundedTelescope e (some 1) fun xs body => do
-      let some x := xs[0]? | return #[]
-      let t ← inferType x
-      if ← isProp t then
-        let here := #[← finding .conditional s!"{path} {head t}" t]
-        return here ++ (← conclusion path body (fuel - 1) seen)
-      conclusion path body (fuel - 1) seen
-  let stuck := fun (what : String) => do
-    return #[← finding .conditional s!"{path} stuck {what}" e]
-  let .const head us := e.getAppFn | stuck (StatementAudit.head e)
-  let args := e.getAppArgs
-  let env ← getEnv
-  -- An atom or core head stays closed only if no argument is a Prop, such
-  -- as `¬ P` or `id (P → Q)`, and no instance argument is outside the core,
-  -- such as a user `≤` that unfolds to an implication.
-  let mut hides := false
-  for a in args do
-    if ← isProp a then hides := true
-    else if let .const c _ := a.getAppFn then
-      -- A user instance, or an anonymous one built from a core constructor.
-      if (!inCore env c || (env.find? c matches some (.ctorInfo _))) &&
-          (← isClass? (← inferType a)).isSome then hides := true
-  if atomic.contains head && !hides then return #[]
-  if head == ``And || head == ``Or then
-    -- A disjunction guarantees only one side, like a match, so the split is a
-    -- finding and a trivial side such as `True` cannot hide the other.
-    let split ← if head == ``Or then pure #[← finding .conditional s!"{path} Or" e] else pure #[]
-    return split ++ (← conclusion path args[0]! (fuel - 1) seen) ++
-      (← conclusion path args[1]! (fuel - 1) seen)
-  if head == ``Exists then
-    return ← lambdaTelescope args[1]! fun xs body => do
-      let mut out := #[]
-      for x in xs do
-        let t ← inferType x
-        -- A Prop witness is guaranteed, so it is opened like the body.
-        if ← isProp t then
-          out := out ++ (← conclusion s!"{path}∃" t (fuel - 1) seen)
-        else
-          out := out ++ (← witness s!"{path}∃" t fuel)
-      return out ++ (← conclusion path body (fuel - 1) seen)
-  -- Core library Props, such as hash map invariants, are not opened.
-  if inCore env head && !hides then return #[]
-  if isStructure env head then
-    return ← structureConclusion path e fuel
-  -- A core relation over Props, such as `(P → Q) = True`, has no constructor
-  -- facts to open, so it needs its own entry.
-  if inCore env head && (env.find? head matches some (.inductInfo _)) then
-    return ← stuck (toString head)
-  match env.find? head with
-  | some (.inductInfo ind) =>
-    -- A recursive occurrence repeats guarantees already listed.
-    if seen.contains head then return #[]
-    let mut out := #[]
-    for ctor in ind.ctors do
-      let ty ← instantiateForall (← inferType (.const ctor us)) (args.take ind.numParams)
-      out := out ++ (← forallTelescope ty fun fields _ => do
-        let mut acc := #[]
-        let mut i := 0
-        for x in fields do
-          let ft ← inferType x
-          let here := s!"{path}|{ctor}#{i}"
-          if ← isProp ft then
-            let sub ← conclusion here ft (fuel - 1) (seen.insert head)
-            -- A closed fact opens to nothing, so it is keyed itself. A
-            -- recursive occurrence repeats the guarantees already listed.
-            let recursive := match ft.getAppFn with
-              | .const c _ => ind.all.contains c
-              | _ => false
-            if sub.isEmpty && !recursive then
-              acc := acc.push (← finding .premise s!"{ctor}#{i} {StatementAudit.head ft}" ft)
-            acc := acc ++ sub
-          else
-            acc := acc ++ (← witness here ft fuel)
-          i := i + 1
-        return acc)
-    return out
-  | some (.defnInfo _) =>
-    let e' ← whnfD e
-    if e' != e then return ← conclusion s!"{path}>{head}" e' (fuel - 1) seen
-    -- A match stuck on a variable guarantees only the branch taken, so the
-    -- split itself is a finding, and a trivial branch such as `True` cannot
-    -- hide a premise. Each branch is then opened under its own fields.
-    let split ← stuck (toString head)
-    let some m ← matchMatcherApp? e | return split
-    let mut out := split
-    for alt in m.alts, i in [0:m.alts.size] do
-      out := out ++ (← lambdaTelescope alt fun _ body =>
-        conclusion s!"{path}|{head}#{i}" body (fuel - 1) seen)
-    return out
-  | _ => stuck (toString head)
+  let out ← opened path occ e fuel seen
+  if !out.isEmpty || recursiveOccurrence e seen then return out
+  return #[← finding .obligation s!"{occ} {StatementAudit.head e}" e]
 where
+  opened (path occ : String) (e : Expr) (fuel : Nat) (seen : NameSet) : MetaM (Array Finding) := do
+    if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
+    let e ← instantiateMVars e
+    -- A `let` or an applied lambda, such as `OfElab`'s predicate applied to
+    -- the model, states what its body states once substituted.
+    let e := e.consumeMData.headBeta
+    if let .letE _ _ v b _ := e then return ← conclusion path occ (b.instantiate1 v) fuel seen
+    if let .forallE .. := e then
+      return ← forallBoundedTelescope e (some 1) fun xs body => do
+        let some x := xs[0]? | return #[]
+        let t ← inferType x
+        if ← isProp t then
+          let here := #[← finding .conditional s!"{path} {head t}" t]
+          return here ++ (← conclusion path s!"{occ}→" body (fuel - 1) seen)
+        conclusion path s!"{occ}∀" body (fuel - 1) seen
+    let stuck := fun (what : String) => do
+      return #[← finding .conditional s!"{path} stuck {what}" e]
+    let .const head us := e.getAppFn | stuck (StatementAudit.head e)
+    let args := e.getAppArgs
+    let env ← getEnv
+    -- An atom or core head stays closed only if no argument is a Prop, such
+    -- as `¬ P` or `id (P → Q)`, and no instance argument is outside the core,
+    -- such as a user `≤` that unfolds to an implication.
+    let mut hides := false
+    for a in args do
+      if ← isProp a then hides := true
+      else if let .const c _ := a.getAppFn then
+        -- A user instance, or an anonymous one built from a core constructor.
+        if (!inCore env c || (env.find? c matches some (.ctorInfo _))) &&
+            (← isClass? (← inferType a)).isSome then hides := true
+    if atomic.contains head && !hides then return #[]
+    if head == ``And || head == ``Or then
+      -- A disjunction guarantees only one side, like a match, so the split is a
+      -- finding and a trivial side such as `True` cannot hide the other.
+      let split ← if head == ``Or then pure #[← finding .conditional s!"{path} Or" e] else pure #[]
+      let side := if head == ``Or then "∨" else "∧"
+      return split ++ (← conclusion path s!"{occ}{side}1" args[0]! (fuel - 1) seen) ++
+        (← conclusion path s!"{occ}{side}2" args[1]! (fuel - 1) seen)
+    if head == ``Exists then
+      return ← lambdaTelescope args[1]! fun xs body => do
+        let mut out := #[]
+        for x in xs, i in [0:xs.size] do
+          let t ← inferType x
+          -- A Prop witness is guaranteed, so it is opened like the body.
+          if ← isProp t then
+            out := out ++ (← conclusion s!"{path}∃" s!"{occ}∃{i}" t (fuel - 1) seen)
+          else
+            out := out ++ (← witness s!"{path}∃" s!"{occ}∃{i}" t fuel)
+        return out ++ (← conclusion path s!"{occ}∃" body (fuel - 1) seen)
+    -- Core library Props, such as hash map invariants, are not opened.
+    if inCore env head && !hides then return #[]
+    if isStructure env head then
+      return ← structureConclusion path occ e fuel
+    -- A core relation over Props, such as `(P → Q) = True`, has no constructor
+    -- facts to open, so it needs its own entry.
+    if inCore env head && (env.find? head matches some (.inductInfo _)) then
+      return ← stuck (toString head)
+    match env.find? head with
+    | some (.inductInfo ind) =>
+      -- A recursive occurrence repeats guarantees already listed.
+      if seen.contains head then return #[]
+      let mut out := #[]
+      for ctor in ind.ctors do
+        let ty ← instantiateForall (← inferType (.const ctor us)) (args.take ind.numParams)
+        out := out ++ (← forallTelescope ty fun fields _ => do
+          let mut acc := #[]
+          let mut i := 0
+          for x in fields do
+            let ft ← inferType x
+            let here := s!"{path}|{ctor}#{i}"
+            let occHere := s!"{occ}|{ctor}#{i}"
+            if ← isProp ft then
+              acc := acc ++ (← conclusion here occHere ft (fuel - 1) (seen.insert head))
+            else
+              acc := acc ++ (← witness here occHere ft fuel)
+            i := i + 1
+          return acc)
+      return out
+    | some (.defnInfo _) =>
+      let e' ← whnfD e
+      if e' != e then
+        -- Opened only as far as the kernel agrees.
+        unless ← kernelAgrees e e' do return ← stuck s!"{head} unchecked reduction"
+        return ← conclusion s!"{path}>{head}" s!"{occ}>{head}" e' (fuel - 1) seen
+      -- A match stuck on a variable guarantees only the branch taken, so the
+      -- split itself is a finding, and a trivial branch such as `True` cannot
+      -- hide a premise. Each branch is then opened under its own fields.
+      let split ← stuck (toString head)
+      let some m ← matchMatcherApp? e | return split
+      let mut out := split
+      for alt in m.alts, i in [0:m.alts.size] do
+        out := out ++ (← lambdaTelescope alt fun _ body =>
+          conclusion s!"{path}|{head}#{i}" s!"{occ}|{head}#{i}" body (fuel - 1) seen)
+      return out
+    | _ => stuck (toString head)
   /-- A witness of a structure type guarantees its Prop fields. -/
-  witness (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
-    let t ← whnfD t
+  witness (path occ : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+    let t ← whnfKernel t
     let .const s _ := t.getAppFn | return #[]
     let env ← getEnv
-    if !inCore env s && isStructure env s then structureConclusion path t fuel else return #[]
-  structureConclusion (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+    if !inCore env s && isStructure env s then structureConclusion path occ t fuel else return #[]
+  structureConclusion (path occ : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
     let .const s us := t.getAppFn | return #[]
     let env ← getEnv
     let some info := getStructureInfo? env s | return #[]
@@ -294,12 +324,9 @@ where
       for x in fields, name in info.fieldNames do
         let ft ← inferType x
         if ← isProp ft then
-          let sub ← conclusion s!"{path}.{s}.{name}" ft (fuel - 1)
-          if sub.isEmpty then
-            out := out.push (← finding .premise s!"{s}.{name} {StatementAudit.head ft}" ft)
-          out := out ++ sub
+          out := out ++ (← conclusion s!"{path}.{s}.{name}" s!"{occ}.{s}.{name}" ft (fuel - 1))
         else
-          out := out ++ (← witness s!"{path}.{s}.{name}" ft (fuel - 1))
+          out := out ++ (← witness s!"{path}.{s}.{name}" s!"{occ}.{s}.{name}" ft (fuel - 1))
       return out
 
 /-! ### Constants the statement depends on -/
@@ -339,6 +366,13 @@ def generated (env : Environment) (n impl : Name) : Bool :=
       (env.find? n).any (· matches .defnInfo _)
   | _ => false
 
+/-- Compiled code that replaces a constant's kernel definition, other than a
+derived `ctorIdx`. -/
+def implementation (env : Environment) (n : Name) : Option String :=
+  match Compiler.implementedByAttr.getParam? env n with
+  | some impl => if generated env n impl then none else some s!"implemented_by {impl}"
+  | none => if isExtern env n then some "extern" else none
+
 def opaqueFindings (names : Array Name) : MetaM (Array Finding) := do
   let env ← getEnv
   let mut out := #[]
@@ -347,11 +381,7 @@ def opaqueFindings (names : Array Name) : MetaM (Array Finding) := do
     let tag? : Option String := match info with
       | .opaqueInfo _ => some "opaque"
       | .axiomInfo _ => some "axiom"
-      | _ =>
-        match Compiler.implementedByAttr.getParam? env n with
-        | some impl => if generated env n impl then none else some s!"implemented_by {impl}"
-        | none =>
-          if isExtern env n then some "extern" else none
+      | _ => implementation env n
     if let some tag := tag? then
       out := out.push { kind := .opaque, key := s!"{tag} {n}" }
   return out
@@ -418,11 +448,12 @@ def distinguish (fs : Array Finding) : Array Finding := Id.run do
     out := out.push (if n == 0 then f else { f with key := s!"{f.key} #{n + 1}" })
   return out
 
-/-- Types and definition values of every non-core constant the statement
-reaches, transitively. Only `spliced` constants, whose values an elaborator
-quoted from one request's private input, keep their type alone. -/
+/-- Types, definition values and compiled replacements (`implementation`)
+of every non-core constant the statement reaches, transitively. Only
+`spliced` constants, whose values an elaborator quoted from one request's
+private input, keep their type alone. -/
 def closureHashWith (find : Name → Option ConstantInfo) (deps : Array Name)
-    (spliced : List Name) : UInt64 :=
+    (spliced : List Name) (impl : Name → Option String := fun _ => none) : UInt64 :=
   deps.foldl (init := 7) fun acc n =>
     match find n with
     | none => acc
@@ -430,18 +461,26 @@ def closureHashWith (find : Name → Option ConstantInfo) (deps : Array Name)
       let value := match info with
         | .defnInfo d => if spliced.contains n then 0 else d.value.hash
         | _ => 0
-      mixHash acc (mixHash (hash n) (mixHash info.type.hash value))
+      let own := mixHash (hash n) (mixHash info.type.hash value)
+      mixHash acc (match impl n with | some i => mixHash own (hash i) | none => own)
 
 def closureHash (env : Environment) (deps : Array Name) (spliced : List Name) : UInt64 :=
-  closureHashWith env.find? deps spliced
+  closureHashWith env.find? deps spliced (implementation env)
 
 /-- The statement with its predicate definitions unfolded and each
-projection of a constructed value reduced to that field. The audit
-checks that it is definitionally the statement, so a constant it no longer
-mentions, such as an unread field of a front end, cannot change what the
-statement says. Past the unfolding budget it is the statement itself. -/
-def fieldPrecise (e : Expr) (spliced : List Name) : MetaM Expr := do
+projection of a constructed value reduced to that field, and the heads that
+reduction consumed: the unfolded predicates, projections and constructed
+values. The kernel checks the form and its definitional equality with the
+statement, so Meta's own unfolding, such as a smart-unfolding auxiliary,
+cannot choose it. A constant the form no longer reaches, such as an unread
+field of a front end, then cannot change what the statement says. Past the
+unfolding budget, or if the kernel disagrees, it is the statement itself,
+whose closure reaches every constant. -/
+def fieldPrecise (e : Expr) (spliced : List Name) : MetaM (Expr × Array Name) := do
   let budget ← IO.mkRef (4096 : Nat)
+  let consumed ← IO.mkRef (#[] : Array Name)
+  let consume := fun (e : Expr) => do
+    if let .const c _ := e.getAppFn then consumed.modify (·.push c)
   let field (s : Expr) (i : Nat) (rest : Array Expr) : MetaM (Option Expr) := do
     -- One unfolding of a definition whose value is a constructor, such as a
     -- structure literal. Nothing is evaluated.
@@ -450,7 +489,9 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM Expr := do
       | .const c _ => spliced.contains c
       | _ => false
     let s ← if (s.isApp || s.isConst) && !spliceHead then
-        pure ((← unfoldDefinition? s).map (·.headBeta) |>.getD s)
+        match ← unfoldDefinition? s with
+        | some s' => consume s; pure s'.headBeta
+        | none => pure s
       else pure s
     let .const k _ := s.getAppFn | return none
     let some (.ctorInfo c) := (← getEnv).find? k | return none
@@ -467,6 +508,7 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM Expr := do
     if let some p := env.getProjectionFnInfo? c then
       if let some s := args[p.numParams]? then
         if let some f ← field s p.i (args.extract (p.numParams + 1) args.size) then
+          consume e
           return .visit f
       return .continue
     let some (.defnInfo d) := env.find? c | return .continue
@@ -475,15 +517,21 @@ def fieldPrecise (e : Expr) (spliced : List Name) : MetaM Expr := do
     if (← budget.get) == 0 then return .continue
     budget.modify (· - 1)
     let some e' ← unfoldDefinition? e | return .continue
+    consume e
     return .visit e'.headBeta)
-  if (← budget.get) == 0 then return e
-  unless ← isDefEq out e do throwError "field-precise form differs from the statement"
-  return out
+  if (← budget.get) == 0 then return (e, #[])
+  let env ← getEnv
+  let lctx ← getLCtx
+  let checked := match Kernel.check env lctx out with
+    | .ok _ => Kernel.isDefEqGuarded env lctx out e
+    | .error _ => false
+  unless checked do return (e, #[])
+  return (out, (← consumed.get).toList.eraseDups.toArray)
 
 def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Finding) := do
   -- Under the default transparency, before the splice predicate below
   -- unfolds irreducible definitions too.
-  let precise ← fieldPrecise (← getConstInfo endpoint).type spliced
+  let (precise, consumed) ← fieldPrecise (← getConstInfo endpoint).type spliced
   -- Spliced request data stays folded, so a finding names it, not its value.
   withCanUnfoldPred (fun _ info => return !spliced.contains info.name) do
   let info ← getConstInfo endpoint
@@ -499,29 +547,24 @@ def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Findin
       out := out.push (← finding .hypothesis s!"#{i} {bi} {head t}" t)
       unless prop do
         out := out ++ (← structureFields s!"#{i}" t [])
-    let concl ← conclusion "⊢" body 64
-    -- A constructor field is one obligation wherever the conclusion meets
-    -- it, so its first occurrence names it.
-    let mut premises : Std.HashSet String := {}
-    for f in concl do
-      if f.kind == .premise then
-        if premises.contains f.key then continue
-        premises := premises.insert f.key
-      out := out.push f
+    out := out ++ (← conclusion "⊢" "⊢" body 64)
     -- A false conditional is not vacuous: under a disabled deadlock check,
     -- for one, the guarantee simply makes no deadlock statement.
     return out
   let deps ← closure (#[endpoint] ++ info.type.getUsedConstants)
   -- The endpoint's own name is not part of what it states.
   let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) spliced
-  -- A premise digest is its own: a change to one obligation moves only its
-  -- entry, which a refreshed ledger then shows by name.
+  -- An obligation digest is its own: a change to one obligation moves only
+  -- its entry, which a refreshed ledger then shows by name.
   out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
-    if f.hash == 0 || f.kind == .premise then f else { f with hash := mixHash f.hash ch }
+    if f.hash == 0 || f.kind == .obligation then f else { f with hash := mixHash f.hash ch }
   -- Opaque code matters only where the statement can reach it once each
-  -- projection of a constructed value is reduced to the field it reads.
+  -- projection of a constructed value is reduced to the field it reads. A
+  -- head that reduction consumed is checked itself: its compiled
+  -- replacement, if any, is what a run of that head computes.
   let reached ← closure precise.getUsedConstants
-  out := out ++ (← opaqueFindings (reached.filter (· != endpoint)))
+  let heads := consumed.filter (!reached.contains ·)
+  out := out ++ (← opaqueFindings ((reached ++ heads).filter (· != endpoint)))
   for h in ← decidableHeads endpoint deps do
     out := out.push { kind := .decidable, key := toString h }
   return distinguish out

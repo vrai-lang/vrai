@@ -247,6 +247,31 @@ def halves : Halves := { shown := innerBound, hidden := oracleHalf }
 theorem readsShown : halves.shown = innerBound := rfl
 theorem readsHidden : halves.hidden = halves.hidden := rfl
 
+/-- A function that builds `Halves`. Its compiled replacement returns another
+`shown`, though its kernel definition reads the same field. -/
+def mkHalvesImpl (n : Nat) : Halves := { shown := n + 1, hidden := 0 }
+@[implemented_by mkHalvesImpl]
+def mkHalves (n : Nat) : Halves := { shown := n, hidden := oracleHalf }
+theorem readsMade : (mkHalves innerBound).shown = innerBound := rfl
+
+/-- A predicate whose smart-unfolding auxiliary does not match it: Meta
+unfolds `Lies n` to `n = n`, the kernel to `n = oracleNat`. The front end
+never adds such an auxiliary, but an elaborator can. -/
+def Lies (n : Nat) : Prop := n = oracleNat
+
+run_cmd liftTermElabM do
+  let nat := mkConst ``Nat
+  let value := Expr.lam `n nat (mkApp3 (mkConst ``Eq [1]) nat (.bvar 0) (.bvar 0)) .default
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.Lies._sunfold []
+    (.forallE `n nat (.sort 0) .default) value .abbrev .safe [`F0029.StatementAudit.Controls.Lies._sunfold]
+
+theorem viaLies (n : Nat) (h : Lies n) : Lies n := h
+
+/-- A structure of the kind `ElabSafe` reads, for the leaf mutants below. -/
+structure Built where
+  plain : Bool
+  n : Nat
+
 /-- A statement over a field of a structure the policy lists. -/
 theorem fieldOnly (M : Pipeline.Model) : M.invs = M.invs := rfl
 
@@ -405,14 +430,6 @@ run_cmd liftTermElabM do
   -- A mutual family is one declaration, so its other half is walked too.
   expect "mutual family" (← allows ``mutualFamily certifyPolicy [(← getEnv).mainModule])
     "forbidden Pipeline.Exact from Pipeline.Model"
-  -- A constructor's fact is keyed by its field and head, so weakening it
-  -- to `True` changes the key and not only a digest.
-  let premises := fun (n : Name) => do
-    return ((← findings n).filter (·.kind == .premise)).map (·.key)
-  unless (← premises ``obliged) == #["F0029.StatementAudit.Controls.Obliged.mk#0 Eq"] do
-    throwError "premise of obliged: {← premises ``obliged}"
-  unless (← premises ``loose) == #["F0029.StatementAudit.Controls.Loose.mk#0 True"] do
-    throwError "premise of loose: {← premises ``loose}"
   -- An opaque field the statement never projects is not reached.
   let opaques := fun (n : Name) => do
     return ((← findings n).filter (·.kind == .opaque)).map (·.key)
@@ -491,5 +508,114 @@ run_cmd liftTermElabM do
   let ok ← check [``same] [] (entriesFor ``same) [``innerBound]
   unless ok.isEmpty do throwError "a data splice was rejected: {ok}"
   logInfo "statement audit controls rejected every weakening"
+
+/-! Leaf obligations and the field-precise form (#577 review of e59668dae).
+Each block runs on its own, so every control that fails is reported. -/
+
+/-- Findings of `endpoint` in a scratch environment that first adds `cmds`, so
+an original and its mutant can declare the same names. -/
+def scratchFindings (cmds : Array (TSyntax `command)) (endpoint : Name) :
+    CommandElabM (Array Finding) :=
+  withoutModifyingEnv do
+    for c in cmds do elabCommand c
+    liftTermElabM (findings endpoint)
+
+def obligationRows (fs : Array Finding) : Array (String × String) :=
+  (fs.filter (·.kind.tag == "obligation")).map fun f => (f.key, f.digest)
+
+/-- The mutant's obligation `key` must be pinned by no row of the original: a
+new key, or the same key with another digest, which a regenerated ledger
+refuses until the reviewed obligations change. With `sameKeys`, every key
+of every kind is also unchanged, so only that digest tells them apart. -/
+def expectUnpinned (what : String) (orig mutant : Array Finding) (key : String)
+    (sameKeys : Bool) : CommandElabM Unit := do
+  let o := obligationRows orig
+  let m := obligationRows mutant
+  unless m.any (fun (k, d) => k == key && !o.contains (k, d)) do
+    throwError "control {what} was accepted: no unpinned obligation {key} in {m}, original {o}"
+  if sameKeys then
+    let keys := fun (fs : Array Finding) => fs.map fun f => (f.kind.tag, f.key)
+    unless keys orig == keys mutant do
+      throwError "control {what}: keys moved, {keys orig} to {keys mutant}"
+
+-- A constructor's fact is keyed by its occurrence and head, so weakening it
+-- to `True` changes the key and not only a digest.
+run_cmd liftTermElabM do
+  let leaves := fun (n : Name) => do
+    return ((← findings n).filter (·.kind.tag == "obligation")).map (·.key)
+  unless (← leaves ``obliged) == #["⊢|F0029.StatementAudit.Controls.Obliged.mk#0 Eq"] do
+    throwError "obligation of obliged: {← leaves ``obliged}"
+  unless (← leaves ``loose) == #["⊢|F0029.StatementAudit.Controls.Loose.mk#0 True"] do
+    throwError "obligation of loose: {← leaves ``loose}"
+
+-- The weakenings reported at e59668dae, and same-head mutations, in every
+-- position a leaf can sit: an implication's conclusion, a conjunct of a
+-- predicate definition, a quantified body, an existential body and a
+-- constructor field. Each original and mutant share every name.
+set_option hygiene false in
+run_cmd do
+  let ep := `F0029.StatementAudit.Controls.claim
+  let axiom_ ← `(command| axiom claim (xs : List Nat) (M : Built) (f : Nat → Nat) : Claim xs M f)
+  let run := fun (body : TSyntax `term) => do
+    scratchFindings #[← `(command| def Claim (xs : List Nat) (M : Built) (f : Nat → Nat) : Prop := $body),
+      axiom_] ep
+  let base ← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧ (M.plain = true ∧ M.n < 5) ∧
+    (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 2))
+  -- Rust `Evidence.closure#7`: `x ∈ xs` weakened to `True`.
+  expectUnpinned "implication conclusion" base (← run (← `(term| (∀ x, x < 3 → True) ∧
+    (M.plain = true ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 2)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧1∀→ True" false
+  expectUnpinned "same-head implication conclusion" base (← run (← `(term| (∀ x, x < 3 → x ∈ [0]) ∧
+    (M.plain = true ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 2)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧1∀→ Membership.mem" true
+  -- `ElabSafe`'s `M.plain = true` weakened to `True`, and to another equation.
+  expectUnpinned "conjunct" base (← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧
+    (True ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 2)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧2∧1∧1 True" false
+  expectUnpinned "same-head conjunct" base (← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧
+    (M.plain = false ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 2)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧2∧1∧1 Eq" true
+  expectUnpinned "same-head quantified body" base (← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧
+    (M.plain = true ∧ M.n < 5) ∧ (∀ x, f x = 1) ∧ ∃ x, x ∈ xs ∧ x = 2)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧2∧2∧1∀ Eq" true
+  expectUnpinned "same-head existential body" base (← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧
+    (M.plain = true ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 3)))
+    "⊢>F0029.StatementAudit.Controls.Claim∧2∧2∧2∃∧2 Eq" true
+  let field := fun (fact : TSyntax `term) => do
+    scratchFindings #[← `(command| inductive Pinned : Prop | mk (_ : $fact) : Pinned),
+      ← `(command| axiom pinned : Pinned)] `F0029.StatementAudit.Controls.pinned
+  expectUnpinned "same-head constructor field" (← field (← `(term| innerBound = 5)))
+    (← field (← `(term| innerBound = 6))) "⊢|F0029.StatementAudit.Controls.Pinned.mk#0 Eq" true
+
+-- A head the field-precise reduction consumes is searched itself, so the
+-- compiled replacement of `mkHalves` is reported though only `shown` is read.
+run_cmd liftTermElabM do
+  let opaques := ((← findings ``readsMade).filter (·.kind.tag == "opaque")).map (·.key)
+  unless opaques.contains "implemented_by F0029.StatementAudit.Controls.mkHalvesImpl F0029.StatementAudit.Controls.mkHalves" do
+    throwError "control consumed compiled replacement was accepted: {opaques}"
+
+-- The closure digest moves when a constant gains a compiled replacement.
+set_option hygiene false in
+run_cmd do
+  let digest := fun (cmds : Array (TSyntax `command)) => withoutModifyingEnv do
+    for c in cmds do elabCommand c
+    liftTermElabM do
+      return closureHash (← getEnv) (← closure #[`F0029.StatementAudit.Controls.tagged]) []
+  let impl ← `(command| def taggedImpl : Nat := 2)
+  let plain ← digest #[impl, ← `(command| def tagged : Nat := 1)]
+  let compiled ← digest #[impl, ← `(command| @[implemented_by taggedImpl] def tagged : Nat := 1)]
+  if plain == compiled then
+    throwError "control closure digest was accepted: it omits implemented_by"
+
+-- Meta's smart unfolding of `Lies` disagrees with the kernel. The
+-- field-precise form keeps the statement, whose closure reaches the opaque
+-- `oracleNat`, and the conclusion stays closed as an unchecked reduction.
+run_cmd liftTermElabM do
+  let fs ← findings ``viaLies
+  unless fs.any (fun f => f.kind.tag == "opaque" && f.key == "opaque F0029.StatementAudit.Controls.oracleNat") do
+    throwError "control smart-unfolded field-precise form was accepted: {fs.map Finding.render}"
+  unless fs.any (fun f => f.kind.tag == "conditional" &&
+      f.key == "⊢ stuck F0029.StatementAudit.Controls.Lies unchecked reduction") do
+    throwError "control smart-unfolded conclusion was accepted: {fs.map Finding.render}"
 
 end F0029.StatementAudit.Controls

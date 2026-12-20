@@ -681,57 +681,82 @@ DEADLOCK = ("align, through Links.inventory, pins deadlock off for the core, sou
 WITNESS = "a fact about the rows or trace the checker built, proved for that witness"
 FILTER = "the stated meaning excludes states the model constraints reject"
 
-# Every premise key the reviewed statements state, by the constructor or
-# structure it belongs to (#577 CP13). A premise is matched exactly, so a
-# field weakened to another head, such as `True`, enters no ledger.
-PREMISES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "CertifiedRun.CoverOK": ("the cover the checker built is closed under the IR step",
-        (".closed Eq",)),
-    "F0029.Finite.Certified": ("the certificate pins its input, loaded model and initial states",
-        (".initialized And", ".input Eq", ".loaded And")),
-    "F0029.Finite.Filtered.CertifiedFiltered": ("the certificate pins its input and loaded model",
-        (".input Eq", ".loaded And")),
-    "F0029.Frame.Selected": ("the selected frame records its origin",
-        (".origin Eq",)),
-    "F0029.Induction.Result": ("the result pins the selected, loaded and checked model",
-        (".checked Eq", ".loaded And", ".selected Eq")),
-    "F0029.Induction.Run.Exact": ("the instantiated family has exactly the reviewed shape",
-        (".body Eq", ".checks Eq", ".init Eq", ".next Eq", ".policy Eq", ".refs Eq", ".slot Eq", ".unconditional Eq")),
-    "F0029.Machine.Checked.Clean": ("a clean verdict starts from the model's initial states",
-        (".initial Eq",)),
-    "F0029.Machine.Checked.Violation": ("a violation verdict carries its replayed traces",
-        (".coreTrace Pipeline.IsTrace", ".failed Exists", ".replay Eq", ".sourceTrace F0029.Machine.Source.trace")),
-    "F0029.Machine.Source": ("the source plan's origins are the declarations it was built from",
-        (".closedOrigins Eq", ".declarations Eq", ".origins Eq")),
-    "F0029.RustSearch.Evidence.closure": ("an obligation of the closure evidence",
-        ("#11 List.Perm", "#13 Eq", "#3 Ne", "#4 List.Nodup", "#5 Eq")),
-    "F0029.RustSearch.Evidence.invariant": ("an obligation of the invariant evidence",
-        ("#10 Eq", "#11 Eq", "#12 Eq", "#18 Eq", "#19 Eq", "#20 Eq", "#8 Eq", "#9 Eq")),
-    "F0029.RustSearch.Links": ("the links pin each pipeline stage to the packet",
-        (".accepted Eq", ".bound Scope.Bound", ".engine Eq", ".front Eq", ".inventory Eq", ".loaded Eq", ".lowered Eq", ".plainOK Eq", ".produced Eq", ".ready Eq")),
-    "F0029.RustSearch.SameRows.cons": ("the core and source rows agree row by row",
-        ("#5 Eq",)),
-    "Independence.Profile.Present": ("the recorded profile is the declaration's own",
-        (".signature Eq", ".source Eq")),
-    "Independence.Profile": ("the recorded profile's body and output are fixed",
-        (".body Eq", ".output Independence.Ground")),
-    "SourceSem.Domain.FiniteClaim": ("the claim lies in the checker's domain",
-        (".inCheckerDomain Exists",)),
-    "SourceSem.Outcome.FiniteViolation": ("the violation lies in the checker's domain",
-        (".inCheckerDomain Exists",)),
-    "TypedTLA.HasType.sub": ("a typing rule's side condition",
-        ("#5 TypedTLA.Subtype",)),
-    "TypedTLA.HasType.var": ("a typing rule's side condition",
-        ("#3 Eq",)),
-    "TypedTLA.HasTypeM.call": ("a typing rule's side condition",
-        ("#6 Eq",)),
-    "TypedTLA.HasTypeM.sub": ("a typing rule's side condition",
-        ("#6 TypedTLA.Subtype",)),
-    "TypedTLA.HasTypeM.var": ("a typing rule's side condition",
-        ("#4 Eq",)),
-    "TypedTLA.Reachable.init": ("a reachable state starts from an initial state",
-        ("#1 F0029.Machine.Source.starts",)),
-}
+# Every guarantee leaf the reviewed statements state (#577): one row per
+# case, endpoint and occurrence, with the digest of that leaf alone and its
+# printed text. --ledger refuses an obligation this table does not pin, so a
+# weakened leaf cannot enter a regenerated ledger, even under an unchanged
+# key. Only --obligations rewrites the table; a reviewer signs its diff.
+OBLIGATIONS = HERE / "statement_expected" / "obligations.tsv"
+OBLIGATION = ('.semantic "a guarantee the statement states, pinned by '
+              'statement_expected/obligations.tsv"')
+Obligations = dict[tuple[str, str, str], tuple[str, str]]
+
+
+def read_obligations(path: Path = OBLIGATIONS) -> Obligations:
+    """(case, endpoint, key) to (digest, printed leaf)."""
+    table: Obligations = {}
+    for line in path.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        case, endpoint, key, digest, detail = line.split("\t", 4)
+        require((case, endpoint, key) not in table, f"obligation listed twice: {case} {endpoint} {key}")
+        table[(case, endpoint, key)] = (digest, detail)
+    return table
+
+
+def stated_obligations(case: str, rows: list[str]) -> Obligations:
+    """The obligation rows of one case's inventory."""
+    stated: Obligations = {}
+    for row in rows:
+        endpoint, kind, key, digest, detail = row.split("\t", 4)
+        if kind == "obligation":
+            stated[(case, endpoint, key)] = (digest, detail)
+    return stated
+
+
+def obligation_changes(case: str, stated: Obligations, reviewed: Obligations) -> list[str]:
+    """Each obligation of `case` that the reviewed table does not pin: a new
+    key, a moved digest under the same key, or a reviewed row no longer stated."""
+    changes = []
+    for k, (digest, detail) in stated.items():
+        if k not in reviewed:
+            changes.append(f"{case}: {k[1]} new {k[2]} {digest}: {detail}")
+        elif reviewed[k][0] != digest:
+            changes.append(f"{case}: {k[1]} moved {k[2]} {reviewed[k][0]} -> {digest}: "
+                           f"{reviewed[k][1]} -> {detail}")
+    for k, (digest, detail) in reviewed.items():
+        if k[0] == case and k not in stated:
+            changes.append(f"{case}: {k[1]} dropped {k[2]} {digest}: {detail}")
+    return changes
+
+
+def case_inventories(runs: list[Path]) -> list[tuple[Case, list[str]]]:
+    """Exactly one inventory of every case, in ledger order."""
+    out = []
+    for case in CASES + INSTALLED + [e.case for e in EXTERNAL]:
+        found = [run / case.name / "inventory.txt" for run in runs
+                 if (run / case.name / "inventory.txt").is_file()]
+        require(len(found) == 1, f"{case.name}: need exactly one inventory")
+        out.append((case, found[0].read_text().splitlines()))
+    return out
+
+
+def write_obligations(runs: list[Path]) -> None:
+    """Rewrite the reviewed obligation table from inventory runs and print
+    every change. This is the review step: sign the diff, then --ledger."""
+    reviewed = read_obligations()
+    lines = ["# case\tendpoint\tkey\tdigest\tleaf. Rewritten only by statement_audit.py "
+             "--obligations; review every change."]
+    changes = []
+    for case, rows in case_inventories(runs):
+        stated = stated_obligations(case.name, rows)
+        changes += obligation_changes(case.name, stated, reviewed)
+        lines += ["\t".join([*k, d, detail]) for k, (d, detail) in stated.items()]
+    OBLIGATIONS.write_text("\n".join(lines) + "\n")
+    print(f"{len(lines) - 1} obligations, {len(changes)} changed", flush=True)
+    for change in changes:
+        print(change, flush=True)
+
 
 # (kind, key pattern, discharge). The first match wins. A finding that
 # matches no rule cannot enter the ledger, so the audit fails on it. A
@@ -887,10 +912,6 @@ RULES: list[tuple[str, str, str]] = [
 
 def classify(case: str, endpoint: str, kind: str, key: str,
              used: set[int] | None = None) -> str | None:
-    if kind == "premise":
-        found = [why for owner, (why, fields) in PREMISES.items()
-                 if any(key == owner + f for f in fields)]
-        return f".semantic {json.dumps(found[0])}" if found else None
     for i, (rule_kind, pattern, discharge) in enumerate(RULES):
         if pattern.startswith("@"):
             scope, pattern = pattern[1:].split("@", 1)
@@ -911,16 +932,21 @@ def write_ledger(runs: list[Path]) -> None:
     """Regenerate the ledger from inventory runs. Review the diff."""
     lines = []
     missing = []
+    changes = []
     used: set[int] = set()
-    for case in CASES + INSTALLED + [e.case for e in EXTERNAL]:
+    reviewed = read_obligations()
+    inventories = case_inventories(runs)
+    unknown = {k[0] for k in reviewed} - {case.name for case, _ in inventories}
+    require(not unknown, f"reviewed obligations of unknown cases: {sorted(unknown)}")
+    for case, rows in inventories:
         lines.append(f"def {case.name} : List Entry := [")
-        found = [run / case.name / "inventory.txt" for run in runs
-                 if (run / case.name / "inventory.txt").is_file()]
-        require(len(found) == 1, f"{case.name}: need exactly one inventory")
-        rows = found[0].read_text().splitlines()
+        changes += obligation_changes(case.name, stated_obligations(case.name, rows), reviewed)
         for row in rows:
             endpoint, kind, key, digest, _ = row.split("\t", 4)
-            discharge = classify(case.name, endpoint, kind, key, used)
+            if kind == "obligation":
+                discharge = OBLIGATION
+            else:
+                discharge = classify(case.name, endpoint, kind, key, used)
             if discharge is None:
                 missing.append(f"{case.name}: {endpoint} {kind} {key}")
                 continue
@@ -930,13 +956,11 @@ def write_ledger(runs: list[Path]) -> None:
             lines[-1] = lines[-1][:-1]
         lines.append("]\n")
     require(not missing, "unclassified findings:\n" + "\n".join(missing))
+    require(not changes, "obligations the reviewed table does not pin; review them with "
+            "experimental-statement-obligations:\n" + "\n".join(changes))
     # A rule that classifies nothing would admit a future finding unreviewed.
     dead = [RULES[i][1] for i in range(len(RULES)) if i not in used]
     require(not dead, "rules that match no finding:\n" + "\n".join(dead))
-    stated = {row.split("\t")[2] for run in runs for f in run.glob("*/inventory.txt")
-              for row in f.read_text().splitlines() if row.split("\t")[1] == "premise"}
-    stale = sorted(o + f for o, (_, fs) in PREMISES.items() for f in fs if o + f not in stated)
-    require(not stale, "premises that no statement states:\n" + "\n".join(stale))
     path = HERE / "StatementAuditLedger.lean"
     text = path.read_text()
     head = text.split("-- generated\n", 1)[0]
@@ -984,6 +1008,9 @@ def check_policies(works: dict[str, Path]) -> None:
 def main() -> None:
     if sys.argv[1] == "--ledger":
         write_ledger([Path(a) for a in sys.argv[2:]])
+        return
+    if sys.argv[1] == "--obligations":
+        write_obligations([Path(a) for a in sys.argv[2:]])
         return
     if sys.argv[1] == "--external":
         strict = sys.argv[2] != "--inventory"
