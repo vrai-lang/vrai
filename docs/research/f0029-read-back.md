@@ -810,12 +810,86 @@ refusals and three pre-search failures on damaged installations. Those
 remove and reseal the dispatcher, replace a verifier source or replace a
 compiled parent. Only this gate exercises issued CLI receipts.
 
+### Admission reconciliation, provisional comparison
+
+The isolated CP32 profile at `d7835e706` still uses `29c384707`. This
+comparison takes one revision of si05's `codex/effects-admission`,
+`4ac3ef48e`, while corrections are pending. Only `SemFrame` changes in
+the retained semantic imports. It gains `SemActionTypes`, which imports
+only `Surface.Syntax`. The fields of `Frame` and the signatures of
+`readFrame` and `load` are stable. The conditions for returning a frame
+change. Neither `SemEval` nor `SemSystem` changed bytes.
+
+The new reader checks declarations, concrete implementation lookup,
+receiver and action signatures, fixed-width name precedence and storage.
+It inventories bodies at their declaration sites before selecting a
+handler. `actionIssue` runs `BodyChecks.effectIssue` on effect units and
+then `BodyChecks.binderIssue` on both plain and effect units. A separate
+stock-kernel check on the five retained packets established a successful
+frame, no reported issue from either pass and nonempty initial states.
+For each keyed selection it also checked that `Node` is finite with labels
+`[a,b]` and that the concrete inventory covers all 13 bodies, three
+each on `Mem`, `Tail` and `Zero` and four on `State`.
+
+| Pending si05 correction | Dependency at `4ac3ef48e` | Exposure in the retained inputs |
+| --- | --- | --- |
+| Local annotation bounds | `BinderAdmission.block` visits initializer expressions and takes type facts from annotations. `accepts` applies its bounds walk to parameters and results. Require the same scrutiny for bounds inside local annotations. | The shared read-back graph has four unannotated lets. The other two graphs have no lets. |
+| Finite `Result` domains | `Context.domain` requires a finite result from `Types.resolve`. That resolver has no `Result` case. Check the two payload domains and owner resolution in the admission suite. | No `Result` occurs in these graphs. The read-back choice and map bind over `Node`. |
+| Map-key correspondence | `ActionTypes.mapKey` checks effect expressions. The shared `BinderAdmission.check` visits the key and value under the binders. Check key correspondence on plain graphs too, including ordering and shadowing. | Every map has one name used directly as key. Read-back uses `k`, Lost Update uses `p` twice and tcommit uses `rm`. None exercises a tuple or reordered key. |
+
+These observations cannot settle the three disputes. In particular the
+existing crossed-key control checks where a handle is put back. It
+does not test arbitrary comprehension keys. Keep the independent
+`startAction`, `worker` and `commit` checks and the IR key and nominal
+tag checks even after the binder corrections.
+
+### What must be checked again
+
+**No read-back theorem needed editing.** Within the semantic imports,
+only si05's `stored_interfaces_bound` proof unfolds the changed reader.
+It now eliminates the additional storage and action failures. The
+read-back proofs use the public successes of `readFrame` and `load`.
+
+| Stable proof | Computation to repeat when admission changes |
+| --- | --- |
+| `source_checked`, `Identity.pinned`, `Admission.aligned` | Obtain the original frame, selected handler, operation discipline, typed table and exact initial row via `source` and `admit`. |
+| `Evidence.complete`, `produced`, `restoreRequest` | Run `Keyed.produce` with that layout, then check the original graph's `Scope.Bound` and the projected request, including span, occurrence and physical slot. |
+| `EffectTransfer.transfer_safe`, simulation and history invariant | Recompute `tailCorresponds_true` on the same graph and 256-world domain and separately establish closure and correspondence on every captured row. |
+| `checkReported_sound`, `replay_violation` | Recheck zero's chronological rows, first yield, source failure, engine order and slot 0 against the selected original. A substitution failure supplies none of these facts. |
+
+Two independent checks rejected the additional import before the scratch
+comparison admitted exactly `SemActionTypes` in `receipt.modules` and
+`ReadBackAudit.lean`. For integration, update the semantics firewall and
+its invocation list, `rust-search.modules`, the source census in
+`ci/experimental/f0029/gate.py`, and the B3 and keyed staging plans.
+At this revision the generic closure gains one shared parent (240 to
+241). The retained receipt environment grows from 278 to 279. Static
+inspection of the keyed plans gives 255 selector parents and 336 and
+335 audit parents for tail and zero. The packet module counts stay at
+14 and 13. Recompute these counts from the accepted sources.
+
+The scratch comparison ran the read-back justfile's `check` on the same
+five retained packets. Of 371 modules, 286 reused byte-identical
+objects with unchanged transitive sources. The other 85 took 334.91 s
+of summed guarded compiler time, peaking at 2.34 GiB. The largest object
+was 63,532,048 bytes. The unchanged proofs checked original binding and
+projection, tail closure and substitution, and zero's direct named
+replay. All 204 axiom audit lines matched CP32.
+
+**The #577 review inventory changes.** The 4,763 endpoint, kind and
+key triples matched in order. Each of the 12 endpoints reached 311
+additional non-core constants. The 1,935 changed digests comprised 12
+definition summaries, 12 statements, 46 hypotheses, 951 conditionals
+and 914 other obligations. For those 914 only the dependency digest
+changed. Printed details outside the definition summaries were identical.
+Revisit the affected dependencies with the statement owner, including
+the plain projections. Matching reference types do not carry approval
+across reader changes.
+
 ### Before integration
 
-The isolated profile still uses `SemFrame` from `29c384707`. The comparison
-here targets si05's `codex/effects-admission` at `4ac3ef48e`. Its `SemEval`
-and `SemSystem` are byte-identical to the snapshot. Reconcile the following
-with the admission owner before landing.
+Wait for review and host acceptance of the corrected reader. Reconcile
+the following with the admission owner before landing.
 
 1. Bring in `SemActionTypes` and the corresponding `SemFrame` together.
    Require the corrected declaration scopes and unique lookup, action
@@ -831,7 +905,7 @@ with the admission owner before landing.
    the declaring owner. Run the binder controls on plain models too.
    Keep the generated `SemAdmission` and fixture controls outside the
    issuer closure.
-3. Reprove the selected source frame, original binding and load,
+3. Recheck the selected source frame, original binding and load,
    projection agreement, substitution correspondence and reported
    replay against that reader. Keep the independent nominal and flow
    checks. Reconcile source and compiled import inventories, allowlists
