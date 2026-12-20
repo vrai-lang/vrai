@@ -1300,6 +1300,10 @@ experimental-family-passes runner modules dump out:
                 FamilyPairGoal FamilyPreparedPair FamilyPreparedQuant FamilyPreparedDecision
                 FamilyPreparedObservations FamilyPreparedActors)
             cp FamilyPreparedEval.lean "$dir/FamilyInstance.lean"
+            if [[ $name = prepared ]]; then
+                cp RecordBase.lean "$dir/ParametricBase.lean"
+                cp RecordStep.lean "$dir/ParametricStep.lean"
+            fi
         fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
@@ -1342,9 +1346,12 @@ experimental-family-passes runner modules dump out:
         fi
         current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
             FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
-        if [[ $managers = false && $name != bad_stamp ]]; then
+        if [[ $name != premature && $name != bad_stamp ]]; then
             current+=(ParametricBase ParametricStep FamilyElabSafe)
         fi
+        if [[ $managers = true ]]; then current+=(FamilyPreparedCases); fi
+        if [[ $name = prepared ]]; then current+=(FamilyPreparedSafe FamilyPreparedControls); fi
+        if [[ $name = premature ]]; then current+=(FamilyPreparedUnsafe); fi
         if [[ $stamp = true ]]; then current+=(FamilyStampCases); fi
         if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe FamilyStampControls); fi
         if [[ $name = bad_stamp ]]; then current+=(FamilyStampUnsafe); fi
@@ -1636,6 +1643,49 @@ experimental-bounded-test out gate: (experimental-tcommit-test out gate)
     cmp "$tools/RecordBase.lean" "$safe/ParametricBase.lean"
     cmp "$tools/RecordStep.lean" "$safe/ParametricStep.lean"
     "$tools/python" -B -OO bounded_family_cases.py {{quote(out)}}/spock "$safe" "$bad"
+
+# The inherited record suite checks both family verdicts. Compare the exact
+# exports here and require a checked two-state finite replay for the mutant.
+experimental-prepared-test out gate: (experimental-bounded-test out gate)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(out)}}/proof-only
+    safe={{quote(gate)}}/prepared
+    bad={{quote(gate)}}/premature
+    for dir in "$safe" "$bad"; do
+        test -f "$dir/FamilySlots.olean"
+        cmp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        cmp "$tools/ParametricInput.lean" "$dir/ParametricInput.lean"
+    done
+    test -f "$safe/FamilyPreparedSafe.olean"
+    test -f "$safe/FamilyPreparedControls.olean"
+    test -f "$bad/FamilyPreparedUnsafe.olean"
+    cmp "$tools/RecordBase.lean" "$safe/ParametricBase.lean"
+    cmp "$tools/RecordStep.lean" "$safe/ParametricStep.lean"
+    "$tools/python" -B -OO - {{quote(out)}}/spock "$safe" "$bad" <<'PY'
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from record_family_cases import MODEL, check, expect, fixtures
+    cli = Path(sys.argv[1]).resolve(strict=True)
+    dump = cli.parent / "proof-only/surface_ast_dump"
+    with TemporaryDirectory() as root:
+        safe, mutant = fixtures(Path(root))
+        for source, case in zip((safe, mutant), map(Path, sys.argv[2:]), strict=True):
+            expect((case / "selection").read_text(), MODEL)
+            graph = subprocess.check_output([dump, source.name], cwd=source.parent,
+                                            env=dict(os.environ, VRAI_CAPTURE="1"))
+            expect(json.loads(graph), json.loads((case / "surface.json").read_bytes()))
+        witness = check(cli, mutant, MODEL, 1, strategy="finite")
+        expect(witness["artifact"]["surface"], json.loads((Path(sys.argv[3]) / "surface.json").read_bytes()))
+        failure = witness["artifact"]["evidence"]["failure"]
+        expect(len(failure["trace"]), 2)
+        expect(failure["reason"], dict(invariant=dict(
+            owner="State", member="all_prepared", occurrence=1, slot=1)))
+        expect([i for i, row in enumerate(witness["evidence"]["claims"])
+                if row["status"] == "refuted"], [1])
+    print("Both exports match. Premature commit refutes all_prepared in one step.")
+    PY
 
 experimental-record-observe cli:
     python3 -B record_family_cases.py observe {{quote(cli)}}
