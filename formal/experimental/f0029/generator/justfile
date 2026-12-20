@@ -1,6 +1,10 @@
 python_bin := "/Users/vera/.local/share/mise/installs/python/3.14.7/bin"
 export PATH := python_bin + ":" + env("PATH")
 
+# Report the pair, or compare two complete public development cohorts.
+readings results baseline="":
+    cd .. && "{{python_bin}}/python3" -B -OO -m generator.readings {{quote(results)}} {{quote(baseline)}}
+
 fixtures:
     #!/usr/bin/env bash
     set -euo pipefail
