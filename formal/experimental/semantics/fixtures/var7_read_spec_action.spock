@@ -1,0 +1,9 @@
+effect E { action new() -> Self; action tick(self) -> Self; action observe(&self) -> Int; }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self } action observe(&self) -> Int { 0 } }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { let h = self.e.observe(); Self { e:h } }
+}
+model m { type E = H; init = S::start; next = S::go; deadlock = false;  }

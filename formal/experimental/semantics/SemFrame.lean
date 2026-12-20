@@ -191,13 +191,13 @@ every other method body of a model that binds an effect.
 An action's body is statements and a tail.
 
 * A statement is `require e` with `e` pure, or a `let` of one of these:
-  - an operation `R.op(args)`, with pure `args`, on a receiver `self.F` (a field `any I`),
+  - a consuming operation `R.op(args)`, with positional pure `args`, on a receiver `self.F` (a field `any I`),
     `self.F[k]` (a table of `any I`, with `k` a parameter no `let` has rebound), or a live
     local instance. It consumes the receiver, which is never consumed twice. The pattern is
     `x` when the interface declares the operation to return `Self`, and `(x, y)` when it
     returns a pair; `x` is the returned instance, with the consumed one's origin;
-  - `I::new()`, only in a method not reachable from `next`. The pattern is `x`, a fresh
-    instance;
+  - the declared constructor `I::new()`, only in a method not reachable from `next`.
+    The pattern is `x`, a fresh instance of `I`;
   - `x`, a live local instance, moved to the pattern's one name;
   - a pure expression.
 
@@ -209,13 +209,14 @@ An action's body is statements and a tail.
     type, whose name is the key); any other field gets a
     pure value. Every live instance is placed exactly once: back at its origin (`F: x` for
     `self.F`, `F: self.F.update(k, x)` at the key it was taken from), or, if fresh, in an
-    instance field or a whole table;
+    instance field or a whole table of the same interface;
   - `self`, `self.m(args)` with pure arguments, or `any` arms and blocks of these, with no
     live instance.
 * A pure expression names no instance, no handle field of `self`, no `self` as a value, no
   action of `self`, no operation of a bound interface, no record literal, and no construct
   this check does not look inside.
-* A function touches no instance.
+* A function touches no instance. Borrowed operations are reads, even if declared
+  `action`. The pilot does not evaluate reads through an instance and refuses them.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
 * Each effect interface is well formed (`declCheck`), no type has a method defined twice, and
@@ -305,9 +306,13 @@ structure HCtx where
   /-- The fields holding one instance, and the tables of instances, with their interfaces. -/
   plainI : List (String × String)
   keyedI : List (String × String)
-  acts : List String
-  /-- Each operation `(interface, op, returns a pair)`. -/
-  arity : List (String × String × Bool)
+  acts : List FnItem
+  /-- Look up the declaration before deciding whether a call consumes a slot. -/
+  operations : List (String × TraitMethod)
+  restricted : List String
+
+def HCtx.operation (c : HCtx) (i op : String) : Option TraitMethod :=
+  (c.operations.find? fun (j, t) => j == i && t.name.text == op).map Prod.snd
 
 def HCtx.plain (c : HCtx) : List String := c.plainI.map (·.1)
 def HCtx.keyed (c : HCtx) : List String := c.keyedI.map (·.1)
@@ -331,8 +336,8 @@ def Handles.live (hs : Handles) : List (String × Origin) := hs.insts.filter (·
 def pureE (c : HCtx) (hs : Handles) (e : Expr) : Bool :=
   (mentions 256 e).all fun x =>
     x ≠ "?" && x ≠ "self" && !((c.plain ++ c.keyed).any fun f => x = "self." ++ f) &&
-      !(c.acts.any fun m => x = "self()." ++ m) && !(hs.insts.any (·.1 = x)) &&
-      !(c.bound.any fun i => x.startsWith (i ++ "::")) &&
+      !(c.acts.any fun m => x = "self()." ++ m.name.text) && !(hs.insts.any (·.1 = x)) &&
+      !(c.restricted.any fun i => x.startsWith (i ++ "::")) &&
       !(hs.committed && x = "one_of")
 
 /-- The names a `let` pattern binds, if it is a name or a tuple of names. -/
@@ -385,16 +390,22 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
   | .mk (.method r op as) _ =>
     match receiver r with
     | some (key, o, ks, i) =>
-      match c.arity.find? (fun (j, o', _) => j = i ∧ o' = op.text) with
+      match c.operation i op.text with
       | none => refuse
-      | some (_, _, pair) =>
-        if !(as.all fun | .mk _ v => pureE c hs v) then refuse
+      | some t =>
+        let pair := match t.ret with | .mk (.tuple _) _ => true | _ => false
+        if t.selfParam.isNone then .error "constructor called on an instance"
+        else if t.selfParam.any (·.mode == .borrow) then .error "borrowed read in an action"
+        else if as.length != t.params.length || !(as.all fun | .mk label v => label.isNone && pureE c hs v)
+          then refuse
         else if (pair && xs.length = 2 && !bare) || (!pair && bare) then consume key o ks i true
         else .error "operation result bound with the wrong shape"
     | none => pureLet
   | .mk (.call (.mk (.path ⟨[i, op], _⟩) _) []) _ =>
     if i.text ∈ c.bound ∧ op.text = "new" then
       if !mayMake then .error "instance made outside init" else
+      if !(c.operation i.text op.text).any (fun t => t.selfParam.isNone && t.params.isEmpty)
+        then .error "expected a nullary constructor" else
       match xs with
       | [x] => .ok { hs with insts := (x, .fresh) :: hs.insts, keyable := hs.keyable.filter (· ≠ x),
                              ifaces := (x, i.text) :: hs.ifaces }
@@ -434,8 +445,8 @@ def placedOk (c : HCtx) (hs : Handles) : String × String × Place → Bool
   | (x, f, pl) => match Ident.lookup x hs.insts, pl with
     | some (.field g), .plain => f = g
     | some (.key g k), .key kx => f = g && k = kx
-    | some .fresh, .plain => f ∈ c.plain
-    | some .fresh, .all => f ∈ c.keyed
+    | some .fresh, .plain => (Ident.lookup x hs.ifaces).any (fun i => Ident.lookup f c.plainI == some i)
+    | some .fresh, .all => (Ident.lookup x hs.ifaces).any (fun i => Ident.lookup f c.keyedI == some i)
     | _, _ => false
 
 /-- A tail with no live instance that yields a state: `self`, an action call with pure
@@ -448,7 +459,9 @@ def stateTail (c : HCtx) (hs : Handles) : Nat → Expr → Bool
       | .mk _ (.type _) _ => true
     match k with
     | .selfValue => true
-    | .method (.mk .selfValue _) _ as => as.all fun | .mk _ v => pureE c hs v
+    | .method (.mk .selfValue _) m as =>
+      c.acts.any (fun f => f.name.text == m.text && f.selfParam.isSome && f.params.length == as.length) &&
+        as.all fun | .mk label v => label.isNone && pureE c hs v
     | .any bs (.arms as) => bs.all dom && as.all (stateTail c hs n)
     | .any bs (.block (.mk [] t _)) => bs.all dom && stateTail c hs n t
     | .block (.mk [] t _) => stateTail c hs n t
@@ -590,10 +603,10 @@ def definedTwice (items : List Item) : Option String :=
 state, the handler structs, the interfaces); an action is checked by `blockHandles`, with
 `I::new()` allowed only outside the step; a function must be pure. -/
 def methodsHandles (bound : List String) (plainI keyedI : List (String × String))
-    (arity : List (String × String × Bool)) (bad : List String) (methods functions : List FnItem)
+    (operations : List (String × TraitMethod)) (bad : List String) (methods functions : List FnItem)
     (next : String) : Option String :=
   let c : HCtx := ⟨bound, plainI, keyedI,
-    methods.filterMap (fun f => if f.kind == .action then some f.name.text else none), arity⟩
+    methods.filter (·.kind == .action), operations, bad⟩
   let step := stepReach methods next
   (methods ++ functions).findSome? fun f =>
     let params := f.params.map fun | .mk n _ _ => n.text
@@ -716,16 +729,12 @@ def fieldIface (names : List String) : TypeExpr → Option String
     if m.text == "Map" && !containsName names 64 k then namesOne names v else none
   | t => namesOne names t
 
-def badLocal (bad : List String) : Nat → Expr → Bool
-  | 0, _ => true
-  | n + 1, .mk k _ =>
-    (localTypes k).any (containsName bad 64) || (children k).any (badLocal bad n)
-
 structure Roles where
   ifaces : List String
   /-- Only a binding grants private access to a representation. -/
   handlers : List String
   protectedTypes : List String
+  specReads : List String
 
 def roles (names : List String) (items : List Item) : Roles :=
   let handlers := items.flatMap fun
@@ -743,7 +752,25 @@ def roles (names : List String) (items : List Item) : Roles :=
     | .struct s => if s.fields.any (fun d => (fieldIface names d.ty).isSome)
         then some s.name.text else none
     | _ => none
-  ⟨names, handlers, handlers ++ carriers ++ implementations⟩
+  let specReads := items.flatMap fun
+    | .trait t => if t.name.text ∈ names then
+        t.items.filterMap (fun m => if m.isSpec then some m.name.text else none) else []
+    | _ => []
+  ⟨names, handlers, handlers ++ carriers ++ implementations, specReads⟩
+
+/-- A qualified path can bypass the slot syntax entirely. Include calls in helpers
+and nested blocks. Within a handler, conservatively exclude spec reads by name,
+including calls made by a private helper of an operation. -/
+def bodyIssue (bad paths specs : List String) : Nat → Expr → Option String
+  | 0, _ => some "body depth"
+  | n + 1, .mk k _ =>
+    let here := match k with
+      | .path ⟨o :: m :: _, _⟩ =>
+        if o.text ∈ paths then some "qualified access to an opaque type"
+        else if m.text ∈ specs then some "spec read in a handler" else none
+      | .method _ m _ => if m.text ∈ specs then some "spec read in a handler" else none
+      | _ => if (localTypes k).any (containsName bad 64) then some "opaque local type" else none
+    here.orElse fun _ => (children k).findSome? (bodyIssue bad paths specs n)
 
 /-- An action may yield its own state, including the first component of a pair.
 The optional value in the second position is still subject to opacity. -/
@@ -764,8 +791,10 @@ def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
   if (f.ret :: params f).any (containsName r.ifaces 64) then some "interface in a signature"
   else if !privateBody && (params f).any (containsName bad 64) then some "opaque parameter"
   else if (!privateBody || f.kind == .action) && resultEscapes r owner f then some "opaque result"
-  else if !privateBody && badLocal bad 256 (.mk (.block f.body) f.span) then some "opaque local type"
-  else none
+  else
+    let locals := if privateBody then [] else if owner.any (· ∈ bad) then "Self" :: bad else bad
+    let paths := if privateBody then r.ifaces ++ bad.filter (fun x => owner != some x) else bad
+    bodyIssue locals paths (if privateBody then r.specReads else []) 256 (.mk (.block f.body) f.span)
 
 def issues (r : Roles) : Item → List (String × String)
   | item =>
@@ -878,8 +907,7 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
           !(bound.all fun b => b.2.struct.fields.all (plainType ·.ty)) then
         some "instance in an unsupported field"
       else methodsHandles names (plainIfaces names state) (keyedIfaces names state)
-        (bound.flatMap fun (i, b) => b.iface.items.map fun t =>
-          (i, t.name.text, match t.ret with | .mk (.tuple _) _ => true | _ => false))
+        (bound.flatMap fun (i, b) => b.iface.items.map (i, ·))
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
         nm.text with
   | some w => .gap (.frame ("handle discipline: " ++ w))

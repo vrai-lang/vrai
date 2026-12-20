@@ -1193,6 +1193,13 @@
    "kind": "ok"
   }
  },
+ "var7_bad_tail_action.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `S`, found `Int`"
+  }
+ },
  "var7_binder.spock": {
   "exit": 150,
   "m": {
@@ -1277,11 +1284,32 @@
    "message": "S holds a E in a field, so it can't be a payload's type: a S is only the state its own actions take as `self` and yield"
   }
  },
+ "var7_carrier_path.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
  "var7_closure_field.spock": {
   "exit": 150,
   "m": {
    "kind": "error",
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_ctor_as_method.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::new doesn't take `self`; call it as `H::new(..)`"
+  }
+ },
+ "var7_ctor_replacement.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::new doesn't take `self`; call it as `H::new(..)`"
   }
  },
  "var7_derived.spock": {
@@ -1298,7 +1326,63 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_fn_unused.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::new is an action: it takes a step, in an action"
+  }
+ },
+ "var7_fn_used.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_handler_action_path.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
  "var7_handler_annotation.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_handler_as_state.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_handler_body.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_handler_path.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_handler_step_binding.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "only the model's `init` makes a E"
+  }
+ },
+ "var7_hidden_owner.spock": {
   "exit": 150,
   "m": {
    "kind": "error",
@@ -1331,6 +1415,20 @@
   "m": {
    "kind": "error",
    "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
+  }
+ },
+ "var7_literal_fresh.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_map_wrong_iface.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "e holds a E per key: give it `{ k -> h for k: K }` with h from E::new()"
   }
  },
  "var7_min_pair.spock": {
@@ -1403,6 +1501,20 @@
    "kind": "ok"
   }
  },
+ "var7_op_arity.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick takes 1 arguments, not 0"
+  }
+ },
+ "var7_op_bad_label.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this call takes no named arguments"
+  }
+ },
  "var7_op_result_variant.spock": {
   "exit": 150,
   "m": {
@@ -1424,6 +1536,80 @@
    "message": "a collection that holds a handler: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
   }
  },
+ "var7_private_ctor.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "E::new is an action: bind it with `let h = E::new(..);`"
+  }
+ },
+ "var7_qualified_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Self::start is an action of S, which holds a handler: it runs only as a step of `self` (`self.start(..)`), or as the model's `init`"
+  }
+ },
+ "var7_read_as_inst.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "e is a E: give it the E the last operation returned"
+  }
+ },
+ "var7_read_spec_action.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "e is a E: give it the E the last operation returned"
+  }
+ },
+ "var7_read_state_tag.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "e is a E: give it the E the last operation returned"
+  }
+ },
+ "var7_self_call_bad_arg.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::take takes 1 arguments, not 0"
+  }
+ },
+ "var7_sibling_handler.spock": {
+  "b": {
+   "kind": "error",
+   "message": "Q is a handler: only the model's `type I = Q;` and Q's own actions name it, so that the model means the same whichever handler it binds"
+  },
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Q is a handler: only the model's `type I = Q;` and Q's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_spec_in_step.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "peek is a `spec fn`: only invariants, properties and refinement mappings read it"
+  }
+ },
+ "var7_spec_indirect.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`H::peek` uses a `spec fn` and cannot be called in action `H::tick`"
+  }
+ },
+ "var7_spec_via_handler.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`H::readit` uses a `spec fn` and cannot be called in action `H::tick`"
+  }
+ },
  "var7_type_alias.spock": {
   "exit": 150,
   "m": {
@@ -1431,11 +1617,25 @@
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_type_call.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`S` has infinitely many values; bind `x in s` instead"
+  }
+ },
  "var7_unbound_handler.spock": {
   "exit": 150,
   "m": {
    "kind": "error",
    "message": "Z is a handler, so it can't be a result type: only the model's `type T = Z;` and Z's own actions and functions name it, so that the model means the same whichever implementation it binds"
+  }
+ },
+ "var7_unknown_method.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "unknown is an action: bind its state with `let s = ..;` or take it as the step"
   }
  },
  "var7_unselected_decl.spock": {
@@ -1464,6 +1664,13 @@
   "m": {
    "kind": "error",
    "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_wrong_iface.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "e must get the E the last operation on it returned"
   }
  },
  "var7_zero_same.spock": {

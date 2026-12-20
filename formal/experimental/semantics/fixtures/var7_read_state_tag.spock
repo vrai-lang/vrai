@@ -1,0 +1,9 @@
+effect E { action new() -> Self; action tick(self) -> Self; fn peek(&self) -> Int; }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self } fn peek(&self) -> Int { 0 } }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { let x = self.e.peek(); let y = x.tick(); S { e:y } }
+}
+model m { type E = H; init = S::start; next = S::go; deadlock = false;  }
