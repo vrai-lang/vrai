@@ -92,6 +92,8 @@ def imports(work: Path, filename: str, family: bool = False) -> None:
     expected = json.loads((HERE / "edges.json").read_bytes())
     if filename != "loaded.json":
         expected["RustSearchReadiness"] = ["RustSearchQuote"]
+    if filename == "rows-imports.json":
+        expected["RustSearchChunks"] = ["RustSearch"]
     if filename in ("front-imports.json", "verified-imports.json"):
         plan = plan_for(family)
         expected.update(plan["shared"])
@@ -104,7 +106,7 @@ def imports(work: Path, filename: str, family: bool = False) -> None:
                        "InstanceRustProduction", "InstanceRustInventory"))
             for leaf in leaves:
                 del expected[leaf]
-        expected["RustSearchKernel"] = ["RustSearchQuote", "RustSearchReadiness"]
+        expected["RustSearchKernel"] = ["RustSearchChunks", "RustSearchQuote", "RustSearchReadiness"]
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
     path = work / filename

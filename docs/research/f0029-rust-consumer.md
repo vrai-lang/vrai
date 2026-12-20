@@ -105,9 +105,14 @@ replacement must still bind the same rows to the engine observation and
 prove every outgoing edge, including edges between chunks. Removing a
 noninitial successor and repairing the count must still fail.
 
+The [follow-up experiment](f0029-tcommit-scaling.md) separates the
+two IR scans and the independent source scan. The installed checker
+uses these proofs for both closures. The replay still checks the
+ordered trace as a unit.
+
 ### Installed proof selection
 
-The installation builds 323 shared modules, including 26 family parents
+The installation builds 324 shared modules, including 26 family parents
 that do not depend on either input quotation. The sealed checker compares
 the requested model with the executable proposal. `three_rms` selects the
 fixed-size family proof. Other selections attempt the existing direct
@@ -317,9 +322,9 @@ the source graph for the control environment. This detects stale
 parents with different imports. It does not attest to the bytes or
 semantics of a cached module with unchanged imports. The final proof
 adds a [separate inventory](../../formal/experimental/f0029/rust-proof.modules)
-of 80 project modules to the 239 generic modules. A second compiled
+of 81 project modules to the 239 generic modules. A second compiled
 audit starts at `RustSearchVerify` and checks this entire closure.
-The 319 modules exclude both probes and the proof audit itself.
+The 320 modules exclude both probes and the proof audit itself.
 
 ## Exact #581 fixture
 

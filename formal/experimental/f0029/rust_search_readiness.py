@@ -45,6 +45,7 @@ def failed(directory: Path, model: str) -> dict:
 def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
     for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+                 "modules/RustSearchChunks.olean",
                  "front/family/plan.json", "front/family/RustSearchVerify.lean",
                  "front/family/RustFamilyEstablished.lean", "modules/FamilyFrontRun.olean",
                  "front/InstanceRustReaders.lean", "modules/FamilyLookups.olean", "front.json",

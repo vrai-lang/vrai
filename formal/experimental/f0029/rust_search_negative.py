@@ -48,7 +48,7 @@ def family_cases(work: Path) -> None:
             route(other, proposed)
     rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
     rows["RustSearchReadiness"] = ["RustSearchQuote"]
-    rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote"]
+    rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]
     audit = checker["imports"]
     for stage in ("verified", "front"):
         if stage == "front":
@@ -58,7 +58,7 @@ def family_cases(work: Path) -> None:
         audit(work, path.name, True)
         with rejected("family graph for Lost Update", "compiled consumer import"):
             audit(work, path.name, False)
-        for missing in ("FamilyTail", "RustSearchInventory", "RustSearchSweep"):
+        for missing in ("FamilyTail", "RustSearchInventory", "RustSearchSweep", "RustSearchChunks"):
             path.write_text(json.dumps([(k, v) for k, v in rows.items() if k != missing]))
             with rejected("missing " + missing, "compiled consumer import"):
                 audit(work, path.name, True)
@@ -77,7 +77,8 @@ def source_cases(work: Path) -> None:
                  "front/family/RustFamilyEstablished.lean", "front/family/RustSearchVerify.lean",
                  "front/family/RustFamilyInventory.lean", "front/family/RustSearchSweep.lean",
                  "front/RustSearchInventory.lean", "src/RustSearchLinks.lean", "src/SemOutcome.lean",
-                 "src/Pipeline/Lowering/Check.lean", "edges.json"):
+                 "src/Surface/Check/Expr.lean", "src/Pipeline/Lowering/Check.lean",
+                 "src/RustSearchChunks.lean", "edges.json"):
         file = work / leaf
         original = file.read_bytes()
         file.write_bytes(b"import RustSearchQuote\n" if leaf.endswith(".lean") else b"{}\n")
@@ -98,6 +99,8 @@ def import_cases(work: Path) -> None:
         rows = list(edges.items())
         if filename != "loaded.json":
             rows.append(("RustSearchReadiness", ["RustSearchQuote"]))
+        if filename == "rows-imports.json":
+            rows.append(("RustSearchChunks", ["RustSearch"]))
         if filename in ("front-imports.json", "verified-imports.json"):
             plan = json.loads((work / "front.json").read_bytes())
             rows.extend(plan["shared"].items())
@@ -106,9 +109,14 @@ def import_cases(work: Path) -> None:
                     break
                 if name != "RustSearchKernel":
                     rows.append((name, deps))
-            rows.append(("RustSearchKernel", ["RustSearchReadiness", "RustSearchQuote"]))
+            rows.append(("RustSearchKernel", ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]))
         path.write_text(json.dumps(rows))
         audit(work, filename)
+        if filename != "loaded.json":
+            path.write_text(json.dumps([(k, v) for k, v in rows if k != "RustSearchChunks"]))
+            with rejected(filename + " missing chunks", "compiled consumer import"):
+                audit(work, filename)
+            path.write_text(json.dumps(rows))
         if filename in ("front-imports.json", "verified-imports.json"):
             with rejected("Lost Update graph for family", "compiled consumer import"):
                 audit(work, filename, True)

@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "d2814591903e46281299e606dc3f87808ebef5e3aab8868a79a12e92a789bc64"
+PIN = "8bfedda0aee8442f1f4f2241936e4ddab5d7927a07a5eaeb05e900aed9190c77"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -77,7 +77,7 @@ def front_sources(out: Path, core: dict[str, list[str]], audit: dict,
             dest = out / "src" / (name.replace(".", "/") + ".lean")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(paths[name], dest)
-    require((len(shared), len(local)) == (58, 21), "unexpected production proof inventory")
+    require((len(shared), len(local)) == (59, 21), "unexpected production proof inventory")
     # Preserve dependency order for the per-capture compiler.
     (out / "front.json").write_text(json.dumps(dict(shared=shared, local=local)))
     return shared
@@ -88,7 +88,7 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
     """Stage the fixed-size transaction proof, excluding the retained-packet test leaf."""
     anchor = runpy.run_path(str(FORMAL.parent / "ci/experimental/f0029/anchor.py"))
     paths, graph = anchor["proof_plan"](out, core.keys() | shared.keys(), audit, parser)
-    require(core.keys() <= graph.keys() and len(graph) == 358, "unexpected family closure")
+    require(core.keys() <= graph.keys() and len(graph) == 359, "unexpected family closure")
     front = out / "front/family"
     front.mkdir()
     parents = {k: v for k, v in shared.items() if k in graph}
@@ -106,7 +106,7 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
             static[name] = sorted(deps)
             dest = out / "src"
         shutil.copyfile(paths[name], dest / (name + ".lean"))
-    require((len(parents), len(static), len(local)) == (53, 26, 40),
+    require((len(parents), len(static), len(local)) == (54, 26, 40),
             "unexpected family proof inventory")
     (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **static}, local=local)))
     # Only the provider of Kernel.established changes. Pin both complete sources.

@@ -15,7 +15,8 @@ PROBES = "RustSearchProbes"
 CONTROL_ONLY = {PROBES, "SemCorrupt"}
 ENTRY = {"RustSearchVerify": {"InstanceRustInventory"}, "RustSearchControls": {PROBES},
          "RustSearchProofAudit": {"RustSearchVerify"},
-         "RustSearchKernel": {"RustSearchQuote"},
+         "RustSearchKernel": {"RustSearchQuote", "RustSearchChunks"},
+         "RustSearchChunks": {"RustSearch"},
          "RustSearchFront": {"RustSearchKernel"},
          "RustSearchPlain": {"RustSearchFront"},
          "RustSearchActions": {"RustSearchPlain"},

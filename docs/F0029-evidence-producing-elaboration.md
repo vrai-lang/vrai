@@ -44,6 +44,14 @@ effect-handler guarantee. The [reproduction gate](research/f0029-rust-consumer.m
 checks the statements, axioms, import boundaries and rejection cases from
 one checkout. It has no authority to issue a live certificate.
 
+The [experimental installation](research/f0029-rust-capture.md) also
+checks the fixed three-manager transaction model. For a closure,
+[#553](research/f0029-tcommit-scaling.md) splits the IR and source
+scans into kernel proofs over the same packet. Every chunk uses the
+whole cover for membership. The final proof covers all remaining rows,
+even when the schedule is empty. The issuance theorem, replay checks
+and trusted quotation and rendering boundaries stay the same.
+
 ## Conditions for graduation
 
 Users supply models, properties and any necessary strengthening in the

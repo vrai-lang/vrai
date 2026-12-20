@@ -75,11 +75,12 @@ source scope, checker digest, invocation nonce and receipt together.
    wrappers and the [two production proof plans](f0029-rust-consumer.md#installed-proof-selection).
    The [transaction manifest](../../ci/experimental/f0029/anchor.sha256)
    pins `ParametricInput.lean` from the reviewed header repair at `c8dd16959`.
-   Relative to `5ae57aa9a`, only `front/family/ParametricInput.lean`
-   changes in the 390 staged inputs. The fixed-size proof checks the
+   Between `5ae57aa9a` and `76dbf07fb`, only `front/family/ParametricInput.lean`
+   changed in the 390 staged inputs. The fixed-size proof checks the
    packet's own graph and model at three managers.
-   The installer compiles 323 shared modules sequentially into an empty
-   directory from the integrated checkout and checks those sources again.
+   The installer compiles 324 shared modules, including the
+   [closure proof rules](f0029-tcommit-scaling.md), sequentially into an
+   empty directory from the integrated checkout and checks those sources again.
    The manifest binds the source digest, fresh object bytes, local proof
    inputs, interpreter and Lean executable. Cargo embeds the manifest digest
    into the CLI. The CLI checks the inventory and hashes before and after
