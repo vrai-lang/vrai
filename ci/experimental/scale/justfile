@@ -24,6 +24,12 @@ baseline out:
     export VRAI_B3_SEAL
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     cat "$VRAI_B3_INSTALL/build.txt"
+    checker="$VRAI_B3_INSTALL/checker"
+    lean=$(cat "$checker/tools")
+    "$lean" --version
+    mkdir "$out/imports"
+    LEAN_PATH="$checker/modules" /usr/bin/time -f 'PROBE_SETUP %e wall %M peak_KiB' \
+        "$lean" -j1 -M8192 -DwarningAsError=true -o "$out/imports/ScaleInput.olean" ScaleInput.lean
     testargs=(--locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence)
     (cd "$root/spock"; /usr/bin/time -f 'HARNESS %e wall %M peak_KiB' cargo +1.97 test "${testargs[@]}" --no-run)
     for n in 100 625 1000 2500 5000 10000; do
@@ -31,8 +37,10 @@ baseline out:
         mkdir "$dst"
         sed "s/LAST/$((n-1))/g" ring.spock.in > "$dst/ring.spock"
     done
-    (cd "$root/spock"; cargo +1.97 test "${testargs[@]}" scale_captures -- --ignored --test-threads=1 --nocapture)
-    python3 -IB -u bench.py "$out"
+    (cd "$root/spock"; cargo +1.97 test "${testargs[@]}" scale_captures -- --ignored --test-threads=1 --nocapture) | tee "$out/capture.log"
+    python3 -IB -u bench.py "$out" | tee "$out/verification.log"
+    cat "$out/capture.log" "$out/verification.log" > "$out/series.log"
+    python3 -B summary.py "$out/series.log"
 
 # Extract fixed and marginal costs from the log of a single hosted run.
 summarize log:

@@ -8,8 +8,8 @@ private def measure {α : Type} (label : String) (work : Unit → α) : IO α :=
   let start ← IO.monoNanosNow
   let result := work ()
   let stop ← IO.monoNanosNow
-  IO.println s!"PHASE {label} {stop - start}"
-  (← IO.getStdout).flush
+  IO.FS.withFile "profile-phases" .append fun h => do
+    h.putStrLn s!"{label} {stop - start}"
   return result
 
 def profile : IO Unit := do
