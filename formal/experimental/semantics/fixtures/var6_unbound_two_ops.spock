@@ -1,0 +1,17 @@
+// An interface no model binds, with two operations of one name: Rust rejects it at load.
+effect Dup {
+    action a(self) -> Self;
+    action a(self) -> Self;
+}
+struct State { x: Int }
+impl State {
+    action init_good() -> State { State { x: 0 } }
+    action next_good(self) -> State { State { x: 0 } }
+    fn ok(self) -> Bool { true }
+}
+model good {
+    init = State::init_good;
+    next = State::next_good;
+    invariants = [State::ok];
+    deadlock = false;
+}

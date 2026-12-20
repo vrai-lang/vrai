@@ -154,7 +154,8 @@ Rust evidence: `spock check FILE --json` on each fixture.
 Not done:
 
 - The keyed-log observation control (item 4).
-- The 625-state closure. The corpus models gap at the bounded table key `Map<Node, ...>`.
+- The 625-state closure. (The bounded table key `Map<Node, ...>` that gapped the corpus models
+  is read since the bounded-keys work below.)
 - Receipts and the F0029 assembly on effect models. Only `checkSafe` and `checkReported` were
   exercised.
 - A Composed model of the counters.
@@ -206,7 +207,7 @@ two checks.
     exploration counts (103 and 83). It does not prove closure.
   - The 625-state `two_counters` closure exceeded 16 GiB under `decide +kernel` and is
     deferred.
-  - Bounded table keys are still a gap.
+  - Bounded table keys were still a gap (read since; see "Bounded table keys" below).
 
 **Admission repair (after the checkpoint 12 reviews).** Five review rounds found shapes that
 Rust rejects and load admitted: 6 shapes in the first round, 4 of 16 variants in the second,
@@ -263,16 +264,18 @@ fixtures:
 - `one_of` in init before an operation.
 
 The Rust checker's interface and implementation checks, and their counterparts at load. The
-first five rows mirror `check_decl` in the effects module and the rest `conforms` and the
-lowering's callable table. Each refused fixture's full reason is asserted in `trait_refusals`
+first five rows mirror `check_decl` in the effects module, which runs on every declared
+interface whether or not the selected model binds it, and so does `declCheck` (the
+`var6_unbound_*` fixtures bind none). The rest mirror `conforms` and the lowering's callable
+table, which apply to the interfaces a model binds. Each refused fixture's full reason is asserted in `trait_refusals`
 or `conformance_refusals`.
 
 | Rust check | Lean counterpart | Fixtures |
 | --- | --- | --- |
-| an interface has two operations of one name | `declCheck`: two operations of an interface share a name | `var6_decl_two_ops_one_name` |
+| an interface has two operations of one name | `declCheck`: two operations of an interface share a name | `var6_decl_two_ops_one_name`, `var6_unbound_two_ops` |
 | a read gives no instance | `declCheck`: a read that gives an instance | `var6_decl_read_gives_instance` |
 | an operation other than a read is an `action`, not `spec` | `declCheck`: an operation that is not an action | `var6_decl_op_not_action` |
-| an operation without `self` returns `Self` | `declCheck`: a constructor that does not return Self | `var6_decl_constructor_not_self` |
+| an operation without `self` returns `Self` | `declCheck`: a constructor that does not return Self | `var6_decl_constructor_not_self`, `var6_unbound_bad_constructor` |
 | an operation with `self` returns `Self` or `(Self, T)`, with only `Self` or the interface's name for `Self` | `declCheck`, where the handler's name is not `Self` | `var6_q08_trait_names_handler` |
 | the handler is a struct | the bound handler must be a struct | `var6_handler_not_struct` |
 | the handler implements every operation | `conformance`: an operation not implemented | `var5_m06` |
@@ -316,3 +319,24 @@ shows proof reuse, not speed, and it is hand-scoped. Generating it would need:
 - **The link is per fixture.** Decoding source values to Composed worlds, and comparing
   successors state by state, proves the link only on the states checked. A generic link for
   every effect model is the larger question this pilot is meant to size.
+
+## Bounded table keys
+
+The generated check reads a table whose key type is a range, at every key and every value.
+Rust checks such a table in one of two ways. A table with at most 64 keys gets a slot per key,
+and a key outside its slots is reported as the field's type check failing. A larger table is
+checked whole, key by key (`Plan::Map`). Both report the same failure: the field's type check,
+named by the field, on the state that holds the key. Load used to treat a bound on a table
+key as a gap, which left the corpus effect models without a verdict.
+
+`bounded_keys` (in `SemEffectControls`, fixture `bounded_keys.spock`) checks:
+- `within`: safe over the 6 states Rust reports;
+- `at_init` and `at_step`: keys 2 and 3 in a `Map<0..2, ...>`, at the initial state and after
+  one step;
+- `big_key`: key 100 in a `Map<0..100, Int>`, which Rust checks whole;
+- `value_past`: a value past its range at a key within;
+- `with_invariant`: the key check beside a false invariant, named first.
+
+Each failure is checked on Rust's trace with `checkReported`. A tuple key type is still a
+gap, as are the other type shapes `typeBound` does not read.
+
