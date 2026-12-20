@@ -57,6 +57,14 @@ b0-v1-stage packet out:
         echo "$leaf" >> "$out/modules.list"
     done
 
+# Separate trials reuse the completed private source proofs. Run each
+# RustSearchVerify through the lane guard before checking the logs.
+b0-v1-substitutions proofs out:
+    python3 -IB b0_v1_substitutions.py stage {{quote(proofs)}} {{quote(out)}}
+
+b0-v1-rejections proofs out:
+    python3 -IB b0_v1_substitutions.py check {{quote(proofs)}} {{quote(out)}}
+
 b0-contract install out: (b0-stage install out)
     #!/usr/bin/env bash
     set -euo pipefail

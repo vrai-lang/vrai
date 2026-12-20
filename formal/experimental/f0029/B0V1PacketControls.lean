@@ -9,6 +9,8 @@ set_option maxHeartbeats 64000000
 
 local notation "sample" => Run.capture
 
+example : CheckedPacket "vrai.b0-source/1" sample.1 sample.2 := Run.verified
+
 theorem attached : Attached contract sample.1 sample.2 := Run.verified.source
 
 /-- Use only the exported certificate for the semantic projection. -/
@@ -17,6 +19,23 @@ theorem frameAgreement :
       SourceSem.Outcome.Agrees sample.1.graph sample.1.call.model s.binding := by
   obtain ⟨_,_,_,_,_,_,_,s,_,h⟩ := attached
   exact ⟨s,h,h.agrees⟩
+
+/-- Project the source verdict without calling the checker or translator again. -/
+theorem consumed :
+    (sample.1.id.model = "b0_safe" ∧ sample.2 = .closure 2 ∧
+      SourceSem.Safe sample.1.graph sample.1.call.model) ∨
+    (sample.1.id.model = "b0_bad" ∧ sample.2 = .invariant "Lamps::daylight" 2 2 2 ∧
+      ¬ SourceSem.Safe sample.1.graph sample.1.call.model) := by
+  obtain ⟨s,h,_⟩ := frameAgreement
+  have v := h.source
+  have expected : (sample.1.id.model = "b0_safe" ∧ sample.2 = .closure 2) ∨
+      (sample.1.id.model = "b0_bad" ∧ sample.2 = .invariant "Lamps::daylight" 2 2 2) := by
+    decide +kernel
+  rcases expected with ⟨name,r⟩ | ⟨name,r⟩
+  · rw [r] at v
+    exact .inl ⟨name,r,v⟩
+  · rw [r] at v
+    exact .inr ⟨name,r,v⟩
 
 /-- Permute just the first two physical slots (the same named request).
     Test the independent frame directly so a layout refusal cannot mask it. -/
@@ -37,6 +56,19 @@ private def refusedAt (p : Packet) (reason : String) : Bool :=
   match components p with
   | .error actual => actual == reason
   | .ok _ => false
+
+/-- The guard covers both verdicts and all alternatives of every action. -/
+private def nested (p : Packet) : Packet :=
+  let actions := p.program.actions.map fun a =>
+    {a with body := .any [a.body,.bind 0 0 [] .stop]}
+  {p with program := {p.program with actions}}
+
+theorem nestedContinuation :
+    refusedAt (nested sample.1) "unsupported: nested action continuation (#608)" = true ∧
+    ∀ r, ¬ CheckedPacket contract (nested sample.1) r := by
+  refine ⟨by decide +kernel, fun _ h => ?_⟩
+  have blocked : CertifiedRun.continuationFree (nested sample.1).program = false := by decide +kernel
+  exact Bool.noConfusion (blocked.symm.trans h.eligible)
 
 theorem wrongIdentity :
     refusedAt {sample.1 with id := {sample.1.id with run := ""}}
@@ -63,6 +95,9 @@ theorem missingEvidence :
       | .invariant .. => "no final invariant failure") = true := by decide +kernel
 
 run_cmd Induction.audit ``attached
+run_cmd Induction.audit ``consumed
+run_cmd Induction.audit ``nestedContinuation
+#print axioms consumed
 #print axioms attached
 #eval sample.2
 

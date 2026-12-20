@@ -128,7 +128,11 @@ for #605 is `V1.Certifies tag graph invocation requests result receipt`.
 It fixes `vrai.b0-source/1`, ordinary acceptance, installed B0 eligibility
 and the engine-linked source binding. Each ordered request keeps its name,
 occurrence, position and declaration site. The binding retains the written
-site and physical slot. A closure proves source safety and identifies the
+site and physical slot. Both verdicts retain the accepted source receipt.
+`Certifies.agrees` equates the independently loaded frame's complete slot
+sequence and deadlock policy with the binding. This also covers a closure
+in which swapping two true predicates would leave safety unchanged.
+A closure proves source safety and identifies the
 nonempty checked rows. A violation proves a chronological replay, the
 reported failure under engine priority, its exact occurrence and slot,
 and failure of source safety.
@@ -141,11 +145,32 @@ It projects those same rows into the source receipt. The
 [differential theorem](../formal/experimental/f0029/B0V1Differential.lean)
 compares the two source verdicts with the production reading downstream.
 
+The private [source provider](../formal/experimental/f0029/B0V1Kernel.lean)
+supplies `V1.CheckedPacket V1.contract` to the same
+[`Run.verified` theorem](../formal/experimental/f0029/RustSearchVerify.lean)
+as the production providers. Its conclusion includes both `V1.Attached`
+and [continuation eligibility](research/f0029-continuation-order.md) on
+the actual program. Each provider fixes its conclusion through scoped
+notation. The production conclusion still elaborates to `Established`.
+The gate reads the packet again and checks equality of the entire
+packet and result in the kernel. A failed source proof cannot retry
+another provider. No provider selects a contract from a claimed verdict.
+
+Both paths import the same transport and quotation definitions, the same
+[lowering inputs](../formal/experimental/f0029/RustSearchInputs.lean) and
+[row validator](../formal/experimental/f0029/RustSearchValidation.lean).
+The private source proof uses the structural model. The installed proof
+continues to establish production checker and translation premises.
+
 The experimental `b0-v1-stage` recipe in [b3.just](../formal/experimental/f0029/b3.just)
 stages one retained Rust packet for guarded checks. The
 [diagnostic](../formal/experimental/f0029/B0V1Probe.lean) walks compiled
-types, bodies and proofs and checks the source theorems' import closures.
-The packet proof still imports legacy modules through the shared validator.
+types, bodies and proofs. It separately checks compiled import closures.
+Both checks reject `Pipeline.Surface.Tr` and `Pipeline.Surface.Verify`
+on the source theorems, the actual gate and its downstream verdict.
+The `b0-v1-substitutions` and `b0-v1-rejections` recipes stage substitutions
+against both completed proofs and check the guarded gate logs. They cover
+the six legacy packet corruptions, nested continuations and fresh nonces.
 A [test input](../formal/experimental/f0029/B0V1CopyControl.lean)
 copies a renamed definition without that import. A separate exact-body
 comparison detects this control and makes no claim about arbitrary rewrites.

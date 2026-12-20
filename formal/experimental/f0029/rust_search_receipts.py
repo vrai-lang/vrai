@@ -1,6 +1,7 @@
 """CI only. Consume the installed verifier's theorem on each retained Rust capture."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ def refuse(checker: Path, packet: dict, label: str, reason: str) -> None:
     print(f"rejected {label}: {reason}", flush=True)
 
 
-def b0_corruptions(checker: Path, captures: Path) -> None:
+def b0_mutations(captures: Path) -> Iterator[tuple[dict, str, str]]:
     safe = json.loads((captures / "b0_safe/rust-run.json").read_bytes())
     bad = json.loads((captures / "b0_bad/rust-run.json").read_bytes())
     require(safe["cover"] == bad["rows"] and len(safe["cover"]) == 2,
@@ -35,19 +36,19 @@ def b0_corruptions(checker: Path, captures: Path) -> None:
     missing = deepcopy(safe)
     missing["cover"].pop()
     missing["distinct"] = 1
-    refuse(checker, missing, "B0 omitted successor", "cover not closed")
+    yield missing, "B0 omitted successor", "cover not closed"
     short = deepcopy(bad)
     short["rows"].pop()
-    refuse(checker, short, "B0 omitted failing state", "no final invariant failure")
+    yield short, "B0 omitted failing state", "no final invariant failure"
     changed = deepcopy(bad)
     changed["requests"][1]["key"]["occurrence"] = 0
-    refuse(checker, changed, "B0 collapsed occurrence", "declaration mismatch at request 1")
+    yield changed, "B0 collapsed occurrence", "declaration mismatch at request 1"
     site = deepcopy(bad)
     site["requests"][0]["key"]["origin"]["setting"]["site"]["lo"] += 1
-    refuse(checker, site, "B0 changed declaration site", "declaration mismatch at request 0")
+    yield site, "B0 changed declaration site", "declaration mismatch at request 0"
     wrong = deepcopy(bad)
     wrong["origin"] = safe["requested"]
-    refuse(checker, wrong, "B0 foreign source", "missing or foreign trace")
+    yield wrong, "B0 foreign source", "missing or foreign trace"
     altered = deepcopy(safe)
     ir = altered["program"]
     # Replace the first old-state read with the other well-typed Boolean field.
@@ -55,7 +56,12 @@ def b0_corruptions(checker: Path, captures: Path) -> None:
     read = body["Struct"][1][0]["kind"]["Field"]
     require(read[1] == 1, "expected east as the first simultaneous assignment")
     read[1] = 0
-    refuse(checker, altered, "B0 changed IR field", "F0020 lowering mismatch")
+    yield altered, "B0 changed IR field", "F0020 lowering mismatch"
+
+
+def b0_corruptions(checker: Path, captures: Path) -> None:
+    for packet, label, reason in b0_mutations(captures):
+        refuse(checker, packet, label, reason)
 
 
 def corruptions(checker: Path, captures: Path) -> None:

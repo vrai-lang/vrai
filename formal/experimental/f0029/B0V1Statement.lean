@@ -78,4 +78,17 @@ theorem Certifies.agrees {tag g call requests result s}
   | closure rows => exact (sound.1 rows hc).2
   | failure f why tr => exact (sound.2 f why tr hc).2.1
 
+theorem Certifies.source {tag g call requests result s}
+    (h : Certifies tag g call requests result s) :
+    match (generalizing := false) result with
+    | .closure _ => Safe g call.model
+    | .invariant .. => ¬ Safe g call.model := by
+  have v := h.verdict
+  unfold Verdict at v
+  split at v
+  · exact v.2.2.2.safe
+  · obtain ⟨_,_,_,_,_,_,_,_,_,bad⟩ := v
+    exact bad
+  · contradiction
+
 end F0029.B0.V1
