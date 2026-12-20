@@ -204,3 +204,10 @@ verify install out guards audit count +modules:
 
 cp17 install retained plain out guards: (cp14 install retained plain out guards) \
     (verify install out guards "ReadBackTranslationChecks" "17" "ReadBackProposal" "ReadBackTranslateTail" "ReadBackTranslateZero" "ReadBackLowering" "ReadBackTranslationControls" "ReadBackTranslationChecks")
+
+# Keyed evidence, inventory and discriminators. No search or receipt issuance.
+cp20 install retained plain out guards: (cp17 install retained plain out guards) \
+    (verify install out guards "ReadBackEvidenceChecks" "22" \
+        "ReadBackProjection" "ReadBackEvidence" "ReadBackProduced" "ReadBackCatalog" \
+        "ReadBackInventory" "ReadBackSites" "ReadBackPublishTail" "ReadBackPublishZero" \
+        "ReadBackInventoryControls" "ReadBackEvidenceChecks")

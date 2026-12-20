@@ -299,15 +299,97 @@ checker object was enlarged. The second handler added no proof rules or
 body partitions. Each instantiation checks its own state, translation,
 discipline, candidate, normalization and lowering equations.
 
+## CP18–20 keyed evidence and original inventory
+
+The unchanged `Frame.selectInput` and `Machine.produce` returned none on
+both original inputs. The [keyed producer](../../formal/experimental/readback/ReadBackEvidence.lean)
+takes the original graph and selector. It reads the selected handler,
+checks a [source specialization](../../formal/experimental/readback/ReadBackProjection.lean)
+and passes an integer payload table to the existing F0029 producer.
+It requires a literal constructor, one guarded write and read at a single
+atom key, a scalar result and the same returned handle. It keeps the
+lookup even for a write that ignores the previous payload. The read
+destructuring becomes two bindings. Both bodies come from the selected
+implementation. The producer has no Rust program or answer argument.
+
+`Keyed.Evidence` retains the original selection, exact projected graph,
+typed derivation and `Finite.ready`. The kernel checks equality with the
+layout in the independent admission. On both packets the projected
+initial state matches the first captured row and the next row is a
+fault-free successor. The crossed first edges fail with matching initial
+states. This tests the projection on **one edge**. Full behavioral
+correspondence and either verdict remain open.
+
+### What the original graph supplies
+
+* The [catalog](../../formal/experimental/readback/ReadBackCatalog.lean)
+  checks the atom and four struct declarations, field names and types,
+  the three operation signatures against every implementation (including
+  unused `Mem`), all 12 actions and the function in order. It checks
+  parameter types, arities, local names, local sites including synthetic
+  step results, and the predicate result type. IR actions have no separate
+  return-type field. Source conformance and production checking establish
+  those signatures. This inventory does not prove the semantics of unused
+  implementation bodies.
+* The installed decoder retains callable sites. A research-only
+  [quotation](../../formal/experimental/readback/ReadBackSites.lean)
+  reads the extra model, type, field and local sites from the same parse.
+  The kernel checks equality of its paired packet to the packet used for
+  checking and lowering. JSON decoding and faithful quotation remain
+  input assumptions. Interface declarations and model bindings retain
+  their spans through full source-graph identity.
+* Both [inventory proofs](../../formal/experimental/readback/ReadBackPublish.lean.in)
+  use the production state, translated model, resolved init and next,
+  `CertifiedRun.claims`, `generated` and the existing `alignOne`. They
+  require the recorded effect table, exact predicates and no extra
+  obligations. The independent frame and the original `Scope.inventory`
+  agree on the occurrence, deadlock policy and slots. The projection
+  removes the binding at entry 1. Reading the projected entry number
+  would shift the request by one.
+
+| Model | Written expression and resolved path | IR declaration | Original entry | Position, occurrence, physical slot |
+| --- | --- | --- | --- | --- |
+| `tail` | [2179,2195) | `State::read_back` [1821,1885) | 4 | 0, 0, 0 |
+| `zero` | [2347,2363) | `State::read_back` [1821,1885) | 4 | 0, 0, 0 |
+
+The path and expression spans happen to coincide here. The proof checks
+each separately. This route requires exactly one written request and
+proves absence of a generated prefix. Both engine-linked inventories
+read a false slot 0 as that original occurrence. Probing the pinned
+`Scope.admitted` still returned none for each input. Agreement on the
+inventory alone cannot supply `Scope.Bound`.
+
+### Discrimination and guarded cost
+
+The [controls](../../formal/experimental/readback/ReadBackInventoryControls.lean)
+start with passing comparisons. They change the request name, file,
+position, occurrence or declaration site, the original entry, expression
+or path endpoint, slot kind or claim slot. Each edit fails alignment.
+The catalog rejects an omitted interface, selected, unused or IR operation
+and shifted callable, model, type, field and local sites. Switching just
+the binding still produces typed evidence for the other handler. The old
+binding, retained field type, nominal identity and dispatch checks reject
+that pairing. No refusal establishes a violation.
+
+The [cp20 recipe](../../formal/experimental/readback/justfile) adds ten
+modules and 22 audits to `cp17` (57 modules and 94 audits in a full run).
+The ten guarded builds passed locally against the earlier overlay, with
+42.28 s total wall time, 1,661,730,816 bytes peak process RSS and a
+4,814,488-byte largest new object. An earlier combined proof hit the
+16 GiB guard. Separate named proofs for resolution, publication and
+alignment in one shared template took 14.90 s and 14.83 s for the two
+instantiations. Zero required no new handler proof rules. The recorded
+checker objects and the 64 MiB limit are unchanged. The new audit found
+only standard axioms. These measurements exclude installation and search.
+
 ## Remaining proof and integration work
 
 * Carry the accepted translations and their F0020 proofs into the keyed
   receipt boundary. Keep the independent operation discipline and
   handler identity checks beyond `Tr.carrierOf`.
-* Reconcile one sealed source snapshot. Extend the producer and scope
-  reader for the declaration inventory, keyed field, effect calls and
-  destructuring. Prove origin, readiness, the complete request inventory
-  and engine-linked alignment with the correct span for each selection.
+* Reconcile one sealed source snapshot. Bind the extra sites in the
+  installed quotation and obtain genuine keyed classifier admission.
+  Connect the typed projection to the original behavior on the evidence.
   `listed_effect_ready_iff` covers listed inputs against recorded admission
   bits. Discharge the positive transfer premises with CL-531. Keep
   exploration and control imports out of the verifier.
