@@ -728,7 +728,7 @@ The minimum observed block translation budgets are 10 and 9 respectively.
 The selected −1 faults for Nat and survives for Int, in either queue order.
 Moving the one conversion to the other key flips both outcomes.
 
-**A shared suffix can break translation.** The [flattening loop](../formal/Surface/Surface/Check/Expr.lean#L2133-L2143)
+**A shared suffix can break translation.** At the M2 baseline the [flattening loop](../formal/Surface/Surface/Check/Expr.lean)
 writes the suffix to ordinary `tyAt` even inside an instance. Neither
 instance has that suffix in `monoTy`. The [translator lookup](../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L85-L93)
 therefore sees the last writer. Nat and Int share a layout, masking the
@@ -779,6 +779,32 @@ M1's projection gives 2,3,4,1,5,6. Requiring agreement failed. The
 test now checks both exact orders and the mismatch. The schedule
 permutation theorem cannot justify using this projection for production
 order or diagnostics. M3 does not depend on that projection.
+
+### SI-05. Specialization independence for selectors
+
+[#550](https://github.com/vrai-lang/vrai/issues/550) is the failure above.
+`St.recordSuffix` now gives flattened conditionals the same keyed first
+write and clash handling as the enclosing expression. Both queue orders
+translate directly. Ordinary expressions still record in `tyAt`.
+
+[The independence theorem](../formal/experimental/independence/SpecializationProfile.lean)
+compares any two request lists containing the target. For a certified batch
+of selectors, additions, permutations and duplicates preserve the exact
+production body translation at every common fuel. This preserves evaluation,
+faults, refused steps and verdicts when the same caller uses that body.
+The statement allows different allocated owner IDs. It requires each
+distinct order to resolve the requested declaration, argument cache,
+signature and body sites correctly. The [pass contracts and proof boundary](../formal/experimental/independence/README.md)
+explain how the write projection and the separate F0029 theorem work.
+The production checker still needs a general proof that it meets those
+contracts. Whole-model translation and Rust execution have differential
+evidence. The unrestricted M5 requirement remains open.
+
+The experimental [#551](https://github.com/vrai-lang/vrai/issues/551)
+matrix compares 108 parsed models, including 190 scalar provider requests.
+The original #550 refusal now fails comparison. Isolated builds must expose
+it, a dropped conversion and a conversion transferred to the other key.
+Use `just experimental-specialization-plan` for a fresh lane run.
 
 ### M3. Raw model selection checkpoint
 
