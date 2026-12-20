@@ -1179,6 +1179,160 @@
    "message": "Cell::reset is defined twice"
   }
  },
+ "var7_alias_typed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_alias_unreached.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_binder.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_binder_hidden.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Box holds a E in a field, so it can't be a local's type: a Box is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_binder_opaque.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<H>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_binder_state.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a local's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_annotation.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a local's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_derived.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a derived field's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a field's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_hidden.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Box holds a E in a field, so it can't be a result type: a Box is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_in_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be an alias: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_in_constant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a constant's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_in_result.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a result type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_carrier_in_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S holds a E in a field, so it can't be a payload's type: a S is only the state its own actions take as `self` and yield"
+  }
+ },
+ "var7_closure_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_derived.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_fn_result.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_handler_annotation.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_iface_const.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
+  }
+ },
+ "var7_iface_control.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_iface_in_field_other.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
+  }
+ },
+ "var7_iface_result_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a trait's type is only a struct field's type: trait values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)"
+  }
+ },
  "var7_min_pair.spock": {
   "exit": 0,
   "m": {
@@ -1233,6 +1387,83 @@
   "m": {
    "distinct": 1,
    "kind": "ok"
+  }
+ },
+ "var7_nested_annotation.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_nested_unreached.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_op_result_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a variant that holds a handler: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_pair_drop.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a handler is dropped on this path: put it back into the state: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_paired_opaque.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a collection that holds a handler: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
+  }
+ },
+ "var7_type_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_unbound_handler.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Z is a handler, so it can't be a result type: only the model's `type T = Z;` and Z's own actions and functions name it, so that the model means the same whichever implementation it binds"
+  }
+ },
+ "var7_unselected_decl.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Z is a handler, so it can't be a result type: only the model's `type T = Z;` and Z's own actions and functions name it, so that the model means the same whichever implementation it binds"
+  }
+ },
+ "var7_unselected_handler.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Z`, found `Int`"
+  }
+ },
+ "var7_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var7_variant_named.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H is a handler: only the model's `type I = H;` and H's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
  "var7_zero_same.spock": {

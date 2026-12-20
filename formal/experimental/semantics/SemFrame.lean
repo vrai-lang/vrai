@@ -602,6 +602,203 @@ def methodsHandles (bound : List String) (plainI keyedI : List (String × String
     else if pureE c {} (.mk (.block f.body) f.span) then none
     else some "instance in a function"
 
+/-! ### Types reached from model entries
+
+Rust's effects/reach.rs follows names, including a method's bare name, across *all*
+models in a file. A collision reaches both declarations. Keep that overapproximation
+here, including local type annotations in nested blocks and binder domains so hidden
+aliases cannot launder an opaque type. The empty string is not an identifier and
+marks an exhausted traversal, which must refuse. -/
+
+namespace EffectTypes
+
+def components : TypeExprKind → List TypeExpr
+  | .path _ ts | .anyTrait _ ts | .tuple ts => ts
+  | .fnType ps r => r :: ps
+  | .range .. => []
+
+def localTypes : ExprKind → List TypeExpr
+  | k =>
+    let domains := fun (bs : List Binder) => bs.filterMap fun
+      | .mk _ (.type t) _ => some t
+      | _ => none
+    let lets : Block → List TypeExpr := fun | .mk ss _ _ => ss.filterMap fun
+      | .let_ _ t _ _ => t
+      | _ => none
+    match k with
+    | .setOf _ bs _ | .seqOf _ bs _ | .mapOf _ _ bs | .any bs (.arms _) => domains bs
+    | .quant _ bs b | .any bs (.block b) => domains bs ++ lets b
+    | .block b | .if_ _ b _ | .within _ b | .random _ _ b => lets b
+    | .closure ps _ => ps.map fun | .mk _ t _ => t
+    | .lambda _ ps r _ => r.toList ++ ps.filterMap fun | .mk _ t _ => t
+    | _ => []
+
+mutual
+  def exprNames : Nat → Expr → List String
+    | 0, _ => [""]
+    | n + 1, .mk k _ =>
+      let here := match k with
+        | .path p | .struct p .. | .genericPath p .. => p.segments.map (·.text)
+        | .method _ m _ => [m.text]
+        | _ => []
+      here ++ (localTypes k).flatMap (typeNames n) ++ (children k).flatMap (exprNames n)
+  def typeNames : Nat → TypeExpr → List String
+    | 0, _ => [""]
+    | n + 1, .mk k _ =>
+      let here := match k with
+        | .path p _ | .anyTrait p _ => p.segments.map (·.text)
+        | .range a b _ => exprNames n a ++ exprNames n b
+        | _ => []
+      here ++ (components k).flatMap (typeNames n)
+end
+
+def entryNames : ModelEntry → List String
+  | .atoms t .. => [t.text]
+  | .set _ e _ | .const _ e _ => exprNames 256 e
+  | .spec s _ => s.segments.map (·.text)
+  | .refines rs _ => rs.flatMap fun r => (r.spec.segments ++ r.map.segments).map (·.text)
+  | .type t args target _ => t.segments.map (·.text) ++ (target :: args).flatMap (typeNames 64)
+
+def params (f : FnItem) := f.params.map fun | .mk _ t _ => t
+
+def fnNames (f : FnItem) : List String :=
+  (f.ret :: params f).flatMap (typeNames 64) ++ exprNames 256 (.mk (.block f.body) f.span)
+
+def payloads : TypeDef → List TypeExpr
+  | .atoms => []
+  | .alias a => [a]
+  | .variant cs => cs.flatMap fun c => match c.payload with
+    | .none => []
+    | .positional ts => ts
+    | .named fs => fs.map (·.ty)
+
+def edges : Item → List (String × List String)
+  | .struct s => [(s.name.text, s.fields.flatMap (typeNames 64 ·.ty) ++ s.derived.flatMap fnNames)]
+  | .type t => [(t.name.text, (payloads t.def_).flatMap (typeNames 64))]
+  | .const c => [(c.name.text, typeNames 64 c.ty ++ c.value.toList.flatMap (exprNames 256))]
+  | .fn f => [(f.name.text, fnNames f)]
+  | .impl i => i.items.map fun f => (f.name.text, i.ty.text :: fnNames f)
+  | _ => []
+
+/-- Each nonterminal round removes at least one item from the pending edges. -/
+def follow : Nat → List (String × List String) → List String → List String
+  | 0, _, seen => seen
+  | n + 1, todo, seen =>
+    let (now, later) := todo.partition fun (k, _) => k ∈ seen
+    if now.isEmpty then seen else follow n later (now.flatMap Prod.snd ++ seen)
+
+def reached (items : List Item) : List String :=
+  let roots := items.flatMap fun
+    | .model m => m.entries.flatMap entryNames
+    | .spec s => s.entries.flatMap entryNames
+    | _ => []
+  let deps := items.flatMap edges
+  follow deps.length deps roots
+
+/-- The lifted source can spell a local interface `any I` or `I`. A qualified name
+belongs to another module. -/
+def namesOne (names : List String) : TypeExpr → Option String
+  | .mk (.path ⟨[i], _⟩ []) _ | .mk (.anyTrait ⟨[i], _⟩ []) _ =>
+    if i.text ∈ names then some i.text else none
+  | _ => none
+
+def containsName (names : List String) : Nat → TypeExpr → Bool
+  | 0, _ => true
+  | n + 1, .mk k _ =>
+    let here := match k with
+      | .path ⟨[x], _⟩ _ | .anyTrait ⟨[x], _⟩ _ => x.text ∈ names
+      | _ => false
+    here || (components k).any (containsName names n)
+
+/-- The only two places an interface may occur in storage. -/
+def fieldIface (names : List String) : TypeExpr → Option String
+  | .mk (.path ⟨[m], _⟩ [k, v]) _ =>
+    if m.text == "Map" && !containsName names 64 k then namesOne names v else none
+  | t => namesOne names t
+
+def badLocal (bad : List String) : Nat → Expr → Bool
+  | 0, _ => true
+  | n + 1, .mk k _ =>
+    (localTypes k).any (containsName bad 64) || (children k).any (badLocal bad n)
+
+structure Roles where
+  ifaces : List String
+  /-- Only a binding grants private access to a representation. -/
+  handlers : List String
+  protectedTypes : List String
+
+def roles (names : List String) (items : List Item) : Roles :=
+  let handlers := items.flatMap fun
+    | .model m => m.entries.filterMap fun e => do
+      let (i, h) ← e.handler?
+      if i.text ∈ names then some h.text else none
+    | _ => []
+  -- Also reserve unselected implementation types, as the typed backstop does.
+  let implementations := items.flatMap fun
+    | .impl i => match i.traitPath with
+      | some ⟨[x], _⟩ => if x.text ∈ names then [i.ty.text] else []
+      | _ => []
+    | _ => []
+  let carriers := items.filterMap fun
+    | .struct s => if s.fields.any (fun d => (fieldIface names d.ty).isSome)
+        then some s.name.text else none
+    | _ => none
+  ⟨names, handlers, handlers ++ carriers ++ implementations⟩
+
+/-- An action may yield its own state, including the first component of a pair.
+The optional value in the second position is still subject to opacity. -/
+def resultEscapes (r : Roles) (owner : Option String) (f : FnItem) : Bool :=
+  let bad := r.protectedTypes
+  match owner, f.kind with
+  | some o, .action =>
+    let own := fun t => (namesOne [o, "Self"] t).isSome
+    match f.ret with
+    | .mk (.tuple [a, b]) _ =>
+      if own a then containsName ("Self" :: bad) 64 b else containsName bad 64 f.ret
+    | t => !own t && containsName bad 64 t
+  | _, _ => containsName bad 64 f.ret
+
+def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
+  let privateBody := owner.any (· ∈ r.handlers)
+  let bad := r.protectedTypes
+  if (f.ret :: params f).any (containsName r.ifaces 64) then some "interface in a signature"
+  else if !privateBody && (params f).any (containsName bad 64) then some "opaque parameter"
+  else if (!privateBody || f.kind == .action) && resultEscapes r owner f then some "opaque result"
+  else if !privateBody && badLocal bad 256 (.mk (.block f.body) f.span) then some "opaque local type"
+  else none
+
+def issues (r : Roles) : Item → List (String × String)
+  | item =>
+    let bad := containsName r.protectedTypes 64
+    let issue := fun (key : String) (w : Option String) => w.toList.map (key, ·)
+    match item with
+    | .struct s =>
+      issue s.name.text (
+        if s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && containsName r.ifaces 64 d.ty)
+          then some "interface nested in a field"
+        else if s.name.text ∉ r.handlers &&
+          s.fields.any (fun d => (fieldIface r.ifaces d.ty).isNone && bad d.ty)
+          then some "opaque field"
+        else if s.derived.any (bad ·.ret) then some "opaque derived field"
+        else none)
+    | .type t => issue t.name.text (if (payloads t.def_).any bad then some "opaque alias or payload" else none)
+    | .const c => issue c.name.text (
+        if containsName r.ifaces 64 c.ty then some "interface in a constant"
+        else if bad c.ty then some "opaque constant" else none)
+    | .impl i => i.items.flatMap fun f => issue f.name.text (fnIssue r (some i.ty.text) f)
+    | .fn f => issue f.name.text (fnIssue r none f)
+    | _ => []
+
+def check (items : List Item) (names : List String) : Option String :=
+  if names.isEmpty then none else
+  let candidates := items.flatMap (issues (roles names items))
+  if candidates.isEmpty then none else
+  let seen := reached items
+  if "" ∈ seen then some "type reachability depth"
+  else (candidates.find? (fun (key, _) => key ∈ seen)).map Prod.snd
+
+end EffectTypes
+
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
   itemsRead items
@@ -685,6 +882,9 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
           (i, t.name.text, match t.ret with | .mk (.tuple _) _ => true | _ => false))
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
         nm.text with
+  | some w => .gap (.frame ("handle discipline: " ++ w))
+  | none => pure ()
+  match EffectTypes.check items (effects.map (·.name.text)) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with

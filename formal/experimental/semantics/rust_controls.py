@@ -109,6 +109,20 @@ def admission(seen: dict) -> str:
             note = f"  -- exception: {why}\n" if why else ""
             rows.append(f"{note}    ({graph}, {json.dumps(model)}, {'true' if ready else 'false'}, "
                         f"{'true' if effect else 'false'})")
+    # Separate kernel reductions bound peak memory as the fixture set grows.
+    batches = []
+    names = []
+    for start in range(0, len(rows), 32):
+        name = f"batch{len(names)}"
+        names.append(name)
+        batches += [
+            f"private def {name} : List (Surface.Graph × String × Bool × Bool) := [",
+            ",\n".join(rows[start:start + 32]),
+            "  ]",
+            "",
+            f"private theorem {name}_ok : {name}.all agreesRow = true := by decide +kernel",
+            "",
+        ]
     return "\n".join([
         "import SemVerdictControls",
         "",
@@ -133,12 +147,15 @@ def admission(seen: dict) -> str:
         "  | .gap _, false, false => true",
         "  | _, _, _ => false",
         "",
-        "def table : List (Surface.Graph × String × Bool × Bool) := [",
-        ",\n".join(rows),
-        "  ]",
+        "private def agreesRow : Surface.Graph × String × Bool × Bool → Bool",
+        "  | (g, m, r, e) => agrees g m r e",
+        "",
+        *batches,
+        "def table := " + " ++ ".join(names),
         "",
         "theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true := by",
-        "  decide +kernel",
+        "  change table.all agreesRow = true",
+        "  simp [table, " + ", ".join(f"{n}_ok" for n in names) + "]",
         "",
         "end SourceSem.Admission",
         "",
