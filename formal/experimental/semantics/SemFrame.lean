@@ -704,10 +704,43 @@ def duplicateDeclaration (items : List Item) (es : List ModelEntry) : Option Str
   (declarationScopes items es).findSome? fun (kind, names) =>
     (firstDuplicate [] names).map fun n => kind ++ " " ++ n ++ " is declared twice"
 
+/-- Rust keeps parameterized blocks out of the concrete callable table
+(`fn_items`). Neither the state nor a selected handler is generic here. -/
+def concreteImpl (i : ImplItem) : Bool :=
+  i.typeParams.isEmpty && i.traitArgs.isEmpty && i.tyArgs.isEmpty
+
+/-- Check even unselected blocks. Only an argument-free local interface is
+lifted. Rust registers a generic trait's other impls as templates and checks
+their arguments on instantiation. A concrete method requires a named owner.
+An empty block declares no callable, so it needs no owner lookup. -/
+def implementationIssue (items : List Item) (effects : List TraitItem) : Option String :=
+  let lifted := effects.map fun t => [t.name.text]
+  let retained := items.filterMap fun
+    | .trait t => if t.keyword == .effect && !t.typeParams.isEmpty then some [t.name.text] else none
+    | _ => none
+  let owners := items.filterMap fun
+    | .struct s => some s.name.text
+    | .type t => if t.typeParams.isEmpty then some t.name.text else none
+    | _ => none
+  items.findSome? fun
+    | .impl i =>
+      let owner := if concreteImpl i && !i.items.isEmpty && i.ty.text ∉ owners then
+          some ("unknown impl owner " ++ i.ty.text)
+        else none
+      match i.traitPath with
+      | none => owner
+      | some p =>
+        let path := p.segments.map (·.text)
+        if i.traitArgs.isEmpty && path ∈ lifted then owner
+        else if path ∈ retained then none
+        else if i.traitArgs.isEmpty then some ("unknown impl trait " ++ String.intercalate "::" path)
+        else some ("unexpected impl trait arguments for " ++ String.intercalate "::" path)
+    | _ => none
+
 /-- All inherent, monomorphic impl blocks of one owner, in declaration order. -/
 def inherentMethods (items : List Item) (owner : String) : List FnItem :=
   items.flatMap fun
-    | .impl i => if i.ty.text = owner ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items else []
+    | .impl i => if i.ty.text = owner ∧ i.traitPath.isNone ∧ concreteImpl i then i.items else []
     | _ => []
 
 /-- The discipline over every method and function: no parameter type names one of `bad` (the
@@ -1155,13 +1188,16 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   | some g => .gap g
   | none => pure ()
   let effects ← checkedInterfaces items
+  match implementationIssue items effects with
+  | some w => .gap (.frame ("handle discipline: " ++ w))
+  | none => pure ()
   let bound ← mapM' (fun (i, h) => do
       let iface ← opt ("handle discipline: no effect interface " ++ i.text)
         (effects.find? (·.name.text == i.text))
       let st ← opt ("handle discipline: a handler that is not a struct: " ++ h.text) (structs.find? fun s => s.name.text = h.text ∧ s.typeParams = [])
       let ops ← opt ("handle discipline: no implementation of " ++ i.text) (items.findSome? fun
         | .impl im =>
-          if im.ty.text = h.text ∧ im.typeParams = [] ∧ im.traitPath.map (·.segments.map (·.text)) = some [i.text]
+          if im.ty.text = h.text ∧ concreteImpl im ∧ im.traitPath.map (·.segments.map (·.text)) = some [i.text]
           then some im.items else none
         | _ => none)
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
@@ -1195,7 +1231,8 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
   | some f => .gap (.construct "Nat parameter or result" f.span)
   | none => pure ()
-  let method := fun (n : String) => opt ("method " ++ n) (methods.find? (·.name.text = n))
+  let method := fun (n : String) =>
+    opt ("handle discipline: no state method " ++ n) (methods.find? (·.name.text = n))
   let init ← method im.text
   let next ← method nm.text
   match behaviorIssue state.name.text aliases init next with

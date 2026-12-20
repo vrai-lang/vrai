@@ -725,6 +725,91 @@ theorem fixed_width_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- An argument-bearing trait implementation can only belong to a
+retained generic declaration. Every other admitted trait path also names
+one local effect, even on a block that supplies no selected methods. -/
+theorem implementation_paths {items : List Surface.Item} {effects : List Surface.TraitItem}
+    (interfaces : checkedInterfaces items = .ok effects)
+    (ok : implementationIssue items effects = none)
+    {i : Surface.ImplItem} (mem : .impl i ∈ items)
+    {p : Surface.Path} (path : i.traitPath = some p) :
+    (i.traitArgs = [] ∧ ∃ t ∈ localInterfaces items, [t.name.text] = p.segments.map (·.text)) ∨
+    (∃ t : Surface.TraitItem, .trait t ∈ items ∧ t.keyword = .effect ∧
+      t.typeParams ≠ [] ∧ [t.name.text] = p.segments.map (·.text)) := by
+  have eq : effects = localInterfaces items := by
+    simp only [checkedInterfaces] at interfaces
+    split at interfaces <;> cases interfaces
+    rfl
+  subst effects
+  unfold implementationIssue at ok
+  have h := List.findSome?_eq_none_iff.mp ok _ mem
+  simp only [path] at h
+  split at h
+  · rename_i hl
+    left
+    simpa using hl
+  · split at h
+    · rename_i hr
+      right
+      obtain ⟨item, hi, hm⟩ := List.mem_filterMap.mp hr
+      cases item <;> try contradiction
+      rename_i t
+      simp [and_assoc] at hm
+      refine ⟨t, hi, ?_, hm.2⟩
+      have effect := hm.1
+      cases hkw : t.keyword <;> rw [hkw] at effect <;> first | rfl | contradiction
+    · split at h <;> contradiction
+
+/-- Any concrete block contributing methods, inherent or lifted, has a
+local owner. This includes private methods of unselected handlers. -/
+theorem concrete_impl_owner {items : List Surface.Item} {effects : List Surface.TraitItem}
+    (ok : implementationIssue items effects = none)
+    {i : Surface.ImplItem} (mem : .impl i ∈ items) (concrete : concreteImpl i = true)
+    (nonempty : i.items ≠ [])
+    (lifted : ∀ p, i.traitPath = some p →
+      ∃ t ∈ effects, [t.name.text] = p.segments.map (·.text)) :
+    (∃ s : Surface.StructItem, .struct s ∈ items ∧ s.name.text = i.ty.text) ∨
+    (∃ t : Surface.TypeItem, .type t ∈ items ∧ t.typeParams = [] ∧ t.name.text = i.ty.text) := by
+  unfold implementationIssue at ok
+  have h := List.findSome?_eq_none_iff.mp ok _ mem
+  have args : i.traitArgs = [] := by
+    simp [concreteImpl] at concrete
+    exact concrete.1.2
+  cases hp : i.traitPath <;> simp [hp, concrete, nonempty] at h
+  case' some p => simp [args, lifted p hp] at h
+  all_goals
+    obtain ⟨item, hi, hm⟩ := h
+    cases item <;> try contradiction
+    · right
+      exact ⟨_, hi, by simpa using hm⟩
+    · left
+      exact ⟨_, hi, by simpa using hm⟩
+
+/-- Check all blocks before selecting methods. In the mixed cases a generic
+template cannot shadow the implementation supplying the selected actions. -/
+theorem implementation_admission :
+    ([
+      ([var7ImplUnknownTrait, var7ImplNoTraitEmpty, var7ImplPlainNoTrait, var7ImplTraitFirst],
+        "unknown impl trait Missing"),
+      ([var7ImplPath], "unknown impl trait Other::E"),
+      ([var7ImplPathLast], "unknown impl trait E::Other"),
+      ([var7ImplUnboundName], "unknown impl trait D"),
+      ([var7ImplUnknownOwner, var7ImplPlainUnknown], "unknown impl owner Missing"),
+      ([var7ImplGenericAlias], "unknown impl owner Alias"),
+      ([var7ImplTraitArgs, var7ImplBadFirst, var7ImplBadLast, var7ImplRepeatedMethod,
+        var7ImplArgsFirst], "unexpected impl trait arguments for E"),
+      ([var7ImplUnboundArity], "unexpected impl trait arguments for D"),
+      ([var7ImplOwnerArgs, var7ImplDualOnly, var7ImplOwnerGeneric], "no implementation of E"),
+      ([var7ImplState], "no state method start"),
+      ([var7ImplStateNext], "no state method go")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7ImplAliasOwner, var7ImplBase, var7ImplDualFirst, var7ImplDualLast, var7ImplEmpty,
+     var7ImplLater, var7ImplOwnerBefore, var7ImplPlain, var7ImplStateBefore,
+     var7ImplUnboundOk, var7ImplUnusedGeneric].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -768,6 +853,9 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.interface_admission
 #print axioms SourceSem.EffectControls.fixed_width_precedence
 #print axioms SourceSem.EffectControls.fixed_width_admission
+#print axioms SourceSem.EffectControls.implementation_paths
+#print axioms SourceSem.EffectControls.concrete_impl_owner
+#print axioms SourceSem.EffectControls.implementation_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts
