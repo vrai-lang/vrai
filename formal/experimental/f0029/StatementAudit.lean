@@ -22,6 +22,8 @@ inductive Kind where
   | decidable
   /-- A closed premise that is false, so the statement says nothing. -/
   | vacuous
+  /-- The whole statement with its non-core definitions. One per endpoint. -/
+  | statement
   deriving BEq, Repr, Inhabited, Hashable
 
 def Kind.tag : Kind → String
@@ -31,22 +33,24 @@ def Kind.tag : Kind → String
   | .opaque => "opaque"
   | .decidable => "decidable"
   | .vacuous => "vacuous"
+  | .statement => "statement"
 
 /-- `key` names the premise by position and head symbol. `detail` is
-its printed type, and the ledger pins the digest of `detail`. -/
+its printed type, for review only. `hash` is the structural hash of the
+premise itself, mixed with the hash of the endpoint's non-core definition
+closure, and the ledger pins it. Zero means the key alone identifies it. -/
 structure Finding where
   kind : Kind
   key : String
   detail : String := ""
+  hash : UInt64 := 0
   deriving BEq, Repr, Inhabited
 
-def digestOf (detail : String) : String :=
-  if detail.isEmpty then "-" else
-  let h := hash detail
+def hex (h : UInt64) : String :=
   String.ofList ((List.range 16).reverse.map fun i =>
     "0123456789abcdef".toList[((h >>> (4 * i).toUInt64) &&& 15).toNat]!)
 
-def Finding.digest (f : Finding) : String := digestOf f.detail
+def Finding.digest (f : Finding) : String := if f.hash == 0 then "-" else hex f.hash
 
 def Finding.render (f : Finding) : String :=
   s!"{f.kind.tag}\t{f.key}\t{f.digest}\t{f.detail}"
@@ -101,6 +105,26 @@ def pp (e : Expr) : MetaM String := do
     ppExpr e
   return (toString fmt).replace "\n" " " |>.splitOn " " |>.filter (· ≠ "") |> " ".intercalate
 
+/-- Literals are request data, such as a trace or a file name. Metadata
+and local names are not part of the statement. -/
+partial def normalize (e : Expr) : Expr :=
+  e.replace fun
+    | .mdata _ b => some (normalize b)
+    | .lit (.natVal _) => some (.lit (.natVal 0))
+    | .lit (.strVal _) => some (.lit (.strVal ""))
+    | _ => none
+
+/-- The printed premise and the hash of the whole expression, with the
+locals in scope abstracted. Nothing is elided from the hash. -/
+def describe (t : Expr) : MetaM (String × UInt64) := do
+  let t ← instantiateMVars t
+  let h := (normalize (t.abstract (← getLCtx).getFVars)).hash
+  return (← pp t, if h == 0 then 1 else h)
+
+def finding (kind : Kind) (key : String) (t : Expr) : MetaM Finding := do
+  let (detail, hash) ← describe t
+  return { kind, key, detail, hash }
+
 /-! ### Binder types -/
 
 /-- Prop fields and indexed evidence fields of a structure type, recursively
@@ -123,13 +147,13 @@ partial def structureFields (path : String) (t : Expr) (seen : List Name) :
       let ft ← inferType x
       let here := s!"{path}.{s}.{name}"
       if ← isProp ft then
-        out := out.push { kind := .field, key := here, detail := ← pp ft }
+        out := out.push (← finding .field here ft)
       else
         let fh ← whnfD ft
         if let .const i _ := fh.getAppFn then
           if let some (.inductInfo ii) := env.find? i then
             if !isStructure env i && ii.numIndices > 0 then
-              out := out.push { kind := .field, key := here, detail := ← pp ft }
+              out := out.push (← finding .field here ft)
         out := out ++ (← structureFields here ft (s :: seen))
     return out
 
@@ -156,14 +180,23 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
       let some x := xs[0]? | return #[]
       let t ← inferType x
       if ← isProp t then
-        let here := #[{ kind := .conditional, key := s!"{path} {head t}", detail := ← pp t }]
+        let here := #[← finding .conditional s!"{path} {head t}" t]
         return here ++ (← conclusion path body (fuel - 1) seen)
       conclusion path body (fuel - 1) seen
   let stuck := fun (what : String) => do
-    return #[{ kind := .conditional, key := s!"{path} stuck {what}", detail := ← pp e }]
+    return #[← finding .conditional s!"{path} stuck {what}" e]
   let .const head us := e.getAppFn | stuck (StatementAudit.head e)
-  if atomic.contains head then return #[]
   let args := e.getAppArgs
+  let env ← getEnv
+  -- An atom or core head stays closed only if no argument is a Prop, such
+  -- as `¬ P` or `id (P → Q)`, and no instance argument is outside the core,
+  -- such as a user `≤` that unfolds to an implication.
+  let mut hides := false
+  for a in args do
+    if ← isProp a then hides := true
+    else if let .const c _ := a.getAppFn then
+      if !inCore env c && (← isClass? (← inferType a)).isSome then hides := true
+  if atomic.contains head && !hides then return #[]
   if head == ``And || head == ``Or then
     return (← conclusion path args[0]! (fuel - 1) seen) ++
       (← conclusion path args[1]! (fuel - 1) seen)
@@ -171,13 +204,21 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
     return ← lambdaTelescope args[1]! fun xs body => do
       let mut out := #[]
       for x in xs do
-        out := out ++ (← witness s!"{path}∃" (← inferType x) fuel)
+        let t ← inferType x
+        -- A Prop witness is guaranteed, so it is opened like the body.
+        if ← isProp t then
+          out := out ++ (← conclusion s!"{path}∃" t (fuel - 1) seen)
+        else
+          out := out ++ (← witness s!"{path}∃" t fuel)
       return out ++ (← conclusion path body (fuel - 1) seen)
-  let env ← getEnv
   -- Core library Props, such as hash map invariants, are not opened.
-  if inCore env head then return #[]
+  if inCore env head && !hides then return #[]
   if isStructure env head then
     return ← structureConclusion path e fuel
+  -- A core relation over Props, such as `(P → Q) = True`, has no constructor
+  -- facts to open, so it needs its own entry.
+  if inCore env head && (env.find? head matches some (.inductInfo _)) then
+    return ← stuck (toString head)
   match env.find? head with
   | some (.inductInfo ind) =>
     -- A recursive occurrence repeats guarantees already listed.
@@ -342,7 +383,20 @@ def distinguish (fs : Array Finding) : Array Finding := Id.run do
     out := out.push (if n == 0 then f else { f with key := s!"{f.key} #{n + 1}" })
   return out
 
-def findings (endpoint : Name) : MetaM (Array Finding) := do
+/-- Types of every non-core constant the statement reaches, and values
+except those of request modules, whose literals vary per request. -/
+def closureHash (env : Environment) (deps : Array Name) (request : List Name) : UInt64 :=
+  deps.foldl (init := 7) fun acc n =>
+    match env.find? n with
+    | none => acc
+    | some info =>
+      let fromRequest := (moduleOf env n).any request.contains
+      let value := match info with
+        | .defnInfo d => if fromRequest then 0 else d.value.hash
+        | _ => 0
+      mixHash acc (mixHash (hash n) (mixHash info.type.hash value))
+
+def findings (endpoint : Name) (request : List Name := []) : MetaM (Array Finding) := do
   let info ← getConstInfo endpoint
   let mut out ← forallTelescope info.type fun xs body => do
     let mut out := #[]
@@ -352,15 +406,20 @@ def findings (endpoint : Name) : MetaM (Array Finding) := do
       let prop ← isProp t
       let bi := if d.binderInfo.isInstImplicit then "instance" else if prop then "prop" else "data"
       if prop then
-        if ← vacuous t then out := out.push { kind := .vacuous, key := s!"#{i}", detail := ← pp t }
-      out := out.push { kind := .hypothesis, key := s!"#{i} {bi} {head t}", detail := ← pp t }
+        if ← vacuous t then out := out.push (← finding .vacuous s!"#{i}" t)
+      out := out.push (← finding .hypothesis s!"#{i} {bi} {head t}" t)
       unless prop do
         out := out ++ (← structureFields s!"#{i}" t [])
     let concl ← conclusion "⊢" body 64
     for f in concl do out := out.push f
-    -- A conditional that is itself false is reported as vacuous as well.
+    -- A false conditional is not vacuous: under a disabled deadlock check,
+    -- for one, the guarantee simply makes no deadlock statement.
     return out
   let deps ← closure (#[endpoint] ++ info.type.getUsedConstants)
+  -- The endpoint's own name is not part of what it states.
+  let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) request
+  out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
+    if f.hash == 0 then f else { f with hash := mixHash f.hash ch }
   out := out ++ (← opaqueFindings (deps.filter (· != endpoint)))
   for h in ← decidableHeads endpoint deps do
     out := out.push { kind := .decidable, key := toString h }
@@ -414,7 +473,8 @@ def dischargeOK (endpoints : List Name) (endpoint : Name) (e : Entry) :
   | _ => return none
 
 /-- Fail unless the findings of every endpoint match the ledger exactly. -/
-def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry) :
+def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
+    (request : List Name := []) :
     MetaM (Array String) := do
   if endpoints.isEmpty then return #["no endpoints audited"]
   let mut errors := #[]
@@ -426,7 +486,7 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry) 
       errors := errors.push s!"ledger entry for unaudited endpoint {e.endpoint}"
   if !errors.isEmpty then return errors
   for ep in endpoints ++ summaries do
-    let fs ← if summaries.contains ep then summaryFindings ep else findings ep
+    let fs ← if summaries.contains ep then summaryFindings ep else findings ep request
     let mine := ledger.filter (·.endpoint == ep)
     for f in fs do
       if f.kind == .vacuous then
@@ -443,8 +503,9 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry) 
   return errors
 
 /-- Print every finding of an endpoint, for review of a ledger change. -/
-def inventory (endpoint : Name) (summary : Bool := false) : MetaM (Array String) := do
-  let fs ← if summary then summaryFindings endpoint else findings endpoint
+def inventory (endpoint : Name) (summary : Bool := false) (request : List Name := []) :
+    MetaM (Array String) := do
+  let fs ← if summary then summaryFindings endpoint else findings endpoint request
   return fs.map Finding.render
 
 end F0029.StatementAudit

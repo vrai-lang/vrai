@@ -54,6 +54,59 @@ def Branch (c : Checked g name) : Candidate → Prop
 theorem stuckConclusion (c : Checked g name) (candidate : Candidate) : Branch c candidate := by
   cases candidate <;> simp [Branch]
 
+/-! Shapes that hide an implication in the conclusion. -/
+
+structure Level where
+  v : Bool
+
+instance : LE Level := ⟨fun a b => a.v = true → b.v = true⟩
+instance : LT Level := ⟨fun a b => a.v = true → b.v = true⟩
+instance : Membership Bool Level := ⟨fun l x => l.v = true → x = true⟩
+
+theorem leHides (a b : Level) (h : a.v = true → b.v = true) : a ≤ b := h
+theorem ltHides (a b : Level) (h : a.v = true → b.v = true) : a < b := h
+theorem memHides (l : Level) (x : Bool) (h : l.v = true → x = true) : x ∈ l := h
+theorem notHides (a b : Prop) (h : a → b) : ¬(a ∧ ¬b) := fun ⟨x, y⟩ => y (h x)
+theorem iffHides (a b : Prop) (h : a → b) : (a → b) ↔ True := ⟨fun _ => trivial, fun _ => h⟩
+theorem idHides (a b : Prop) (h : a → b) : id (a → b) := h
+theorem existsHides (a b : Prop) (h : a → b) : ∃ _ : (a → b), True := ⟨h, trivial⟩
+theorem heqHides (a b : Prop) (h : a → b) : HEq (a → b) True :=
+  heq_of_eq (propext ⟨fun _ => trivial, fun _ => h⟩)
+
+/-! The same premise with a changed type or a deep change. The printed text
+is equal, so only a digest of the whole expression tells them apart. -/
+
+theorem bools (xs : List Bool) (h : xs = []) : xs.length = 0 := by simp [h]
+theorem nats (xs : List Nat) (h : xs = []) : xs.length = 0 := by simp [h]
+theorem deepSucc (x : Nat) (_ : x = (((((((((((((x.succ)))))))))))) - 1 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0)) :
+    True := trivial
+theorem deepPred (x : Nat) (_ : x = (((((((((((((x.pred)))))))))))) - 1 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0)) :
+    True := trivial
+
+/-! A `decide` instance whose closure reaches opaque code, a summary that
+does, and a compiled `ctorIdx` lookalike that the toolchain did not derive. -/
+
+opaque hiddenBit : Bool
+
+def Plain : Prop := True
+
+instance decPlain : Decidable Plain :=
+  let _ := hiddenBit
+  isTrue trivial
+
+theorem viaInstance : Plain := of_decide_eq_true rfl
+
+opaque oracleNat : Nat
+
+def leakySummary : String := toString oracleNat
+
+def Fake.ctorIdx._impl (n : Nat) : Nat := n + 1
+
+@[implemented_by Fake.ctorIdx._impl]
+def Fake.ctorIdx (n : Nat) : Nat := n
+
+theorem viaFakeIndex : Fake.ctorIdx 0 = 0 := rfl
+
 instance : Inhabited Candidate := ⟨.failure .generated []⟩
 
 /-- The candidate is an opaque constant, so nobody can read what is accepted. -/
@@ -153,6 +206,33 @@ run_cmd liftTermElabM do
   let moved := (entriesFor ``same).map fun e =>
     if e.key == "#4 prop Eq" then { e with digest := "0000000000000000" } else e
   expect "changed type" (← check [``same] [] moved) "stale ledger entry hypothesis #4 prop Eq"
+  -- Shapes that hide an implication in the conclusion.
+  let hidden := [(``leHides, "⊢>LE.le Eq"), (``ltHides, "⊢>LT.lt Eq"),
+    (``memHides, "⊢>Membership.mem Eq"), (``notHides, "⊢>Not And"),
+    (``iffHides, "⊢.Iff.mp ∀"), (``idHides, "⊢>id local"), (``existsHides, "⊢∃ local"),
+    (``heqHides, "⊢ stuck HEq")]
+  for (control, key) in hidden do
+    expect key (← check [control] [] []) s!"unclassified conditional\t{key}"
+  -- The ledger of the original rejects a changed statement under equal text.
+  let moved (src dst : Name) : MetaM (List Entry) := do
+    return (← selfReviewed src (.domain "control")).map ({ · with endpoint := dst })
+  -- Both pairs print the same premise, so the text alone cannot tell them apart.
+  for (a, b) in [(``bools, ``nats), (``deepSucc, ``deepPred)] do
+    let text := fun n => do
+      return ((← findings n).filter (·.key == "#1 prop Eq")).map (·.detail)
+    unless (← text a) == (← text b) do throwError "control {b} prints differently"
+  expect "changed type" (← check [``nats] [] (← moved ``bools ``nats))
+    "unclassified hypothesis\t#1 prop Eq"
+  expect "deep change" (← check [``deepPred] [] (← moved ``deepSucc ``deepPred))
+    "unclassified hypothesis\t#1 prop Eq"
+  -- The kernel discharge checks the instance closure, a summary has no
+  -- opaque code, and a lookalike `ctorIdx` is reported.
+  expect "opaque instance" (← check [``viaInstance] [] (← selfReviewed ``viaInstance .kernel))
+    "instance F0029.StatementAudit.Controls.decPlain reaches"
+  expect "opaque summary" (← check [``same] [``leakySummary] (entriesFor ``same))
+    "unclassified opaque\topaque F0029.StatementAudit.Controls.oracleNat"
+  expect "ctorIdx lookalike" (← check [``viaFakeIndex] [] [])
+    "implemented_by F0029.StatementAudit.Controls.Fake.ctorIdx._impl"
   logInfo "statement audit controls rejected every weakening"
 
 end F0029.StatementAudit.Controls

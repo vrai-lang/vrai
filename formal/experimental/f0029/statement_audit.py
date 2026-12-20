@@ -4,6 +4,18 @@ Each case rebuilds the leaves the installed driver runs for one strategy,
 in a fresh work directory, then audits the leaf endpoints against the
 reviewed ledger in StatementAuditLedger.lean. The controls module runs
 first and must reject every weakened endpoint.
+
+Declared gaps. The audit covers statements, not these:
+- Input binding. `rustCapture%` and the driver's quotations build the
+  subject through compiled JSON parsing, decoding and ToExpr. No kernel
+  statement ties `capture.1` to the packet bytes; `verify_sound` exists
+  but is not applied to the literal.
+- Rendering. claim.json and verified.json come from compiled evaluation
+  of a summary on the theorem's own subject. The audit only shows that
+  the summary's closure has no non-core opaque or compiled-only constant.
+- The IR deadlock guard. align pins the program model's deadlock off, but
+  that Ctx.load keeps that program is not kernel-checked here.
+- Module allowlists, #491 requirements 1 to 3 and the #520 wiring.
 """
 
 import json
@@ -14,6 +26,11 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from driver import encode
+from driver_cases import family_path
+from induction_control import parametric_control
+from record_family_cases import fixtures as record_fixtures
 
 HERE = Path(__file__).resolve().parent
 SPECS = HERE.parents[2] / "spock" / "specs"
@@ -34,6 +51,12 @@ class Case:
     summaries: list[str] = field(default_factory=list)
     # Library endpoints need no fixture. Audit them in the named module.
     library: str | None = None
+    # A source built by the driver's own fixture code: "mutant" or "prepared".
+    fixture: str | None = None
+    # The driver's record templates stand in for ParametricBase and Step.
+    record: bool = False
+    # Replay a family trace at a fixed size (DriverReplay).
+    replay: bool = False
 
 
 FINITE = ["F0029.Finite.Run.verified", "F0029.Finite.certify"]
@@ -62,7 +85,58 @@ CASES = [
          endpoints=INDUCTION + ["F0029.Induction.Run.everySize", "F0029.Induction.Run.anchor",
                                 "F0029.Induction.Run.inputExact"],
          summaries=["F0029.Induction.Run.summary"]),
+    # Deadlock is mandatory here, so the driver installs the record templates.
+    Case("record", "", "three_rms", PARAMETRIC, family="RM", fixture="prepared", record=True,
+         endpoints=INDUCTION + ["F0029.Induction.Run.everySize", "F0029.Induction.Run.anchor",
+                                "F0029.Induction.Run.inputExact"],
+         summaries=["F0029.Induction.Run.summary"]),
+    Case("replay", "", "three_rms", ["InductionSelect", "ParametricInput", "DriverReplay"],
+         family="RM", fixture="mutant", replay=True,
+         endpoints=["F0029.Induction.Run.verified", "F0029.Induction.Run.inputExact"],
+         summaries=["F0029.Induction.Run.familyClaim"]),
 ]
+
+# Installed leaves that issue no claim. Each one only proposes or diagnoses.
+PROPOSAL_ONLY = {
+    "DriverGenerate": "finite proposal",
+    "FilteredGenerate": "filtered finite proposal",
+    "DriverProbe": "parametric proposal",
+    "DriverCTI": "counterexample to induction, reported as inconclusive",
+}
+
+
+def installed_leaves() -> set[str]:
+    """The Lean leaves experimental-driver-install copies, braces expanded."""
+    text = (HERE / "justfile").read_text()
+    recipe = text.split("\nexperimental-driver-install ", 1)[1].split("\n\n", 1)[0]
+    recipe = re.sub(r"\\\n\s*", " ", recipe)
+    leaves = set()
+    for line in re.findall(r'^\s*cp ([^"$]+) "\$dir/"$', recipe, re.M):
+        for word in line.split():
+            if not word.endswith(".lean"):
+                continue
+            m = re.fullmatch(r"(\w*)(?:\{([\w,]+)\})?(\w*)\.lean", word)
+            require(m is not None, f"unparsed install entry {word}")
+            for part in (m[2] or "").split(","):
+                leaves.add(m[1] + part + m[3])
+    require(len(leaves) > 10, "install copy list not found")
+    return leaves
+
+
+def check_coverage() -> None:
+    """Every installed leaf either issues an audited claim or only proposes."""
+    used = set()
+    for case in CASES:
+        for leaf in case.leaves:
+            used.add("DriverSelect" if leaf == "InductionSelect" else leaf)
+            if case.record and leaf in ("ParametricBase", "ParametricStep"):
+                used.add(leaf.replace("Parametric", "Record"))
+    missing = installed_leaves() - used - set(PROPOSAL_ONLY)
+    require(not missing, f"installed leaves without an audit case: {sorted(missing)}")
+    driver = (HERE / "driver.py").read_text()
+    for leaf in used:
+        require(f'"{leaf}"' in driver or leaf.startswith("Record") or leaf == "DriverSelect",
+                f"{leaf} is not a driver phase")
 
 
 # The installed Rust search checker (#585). Each case audits the final
@@ -73,10 +147,26 @@ INSTALLED = [
     for model in ("one_proc", "two_procs")
 ]
 # The downstream receipt interface must accept the shipped statement as is.
+# The deadlock guards in the Rust conclusion are pinned off by align, which
+# reaches the statement as Links.inventory. Check that in the kernel.
 RECEIPT = """
 namespace F0029.RustSearch.Run
 example : ∃ s, ReceiptFor capture.1 capture.2 s := verified.receipt
 end F0029.RustSearch.Run
+
+namespace F0029.RustSearch
+theorem auditDeadlockOff {p} (a : Links p) : a.core.model.deadlock = false ∧
+    a.core.source.frame.header.deadlock = false ∧ a.translation.model.M.deadlock = false := by
+  have ok := a.inventory
+  unfold align at ok
+  simp only [bind, Except.bind] at ok
+  split at ok
+  · rename_i guard
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at guard
+    have h : a.core.model.deadlock = false := by simp_all
+    exact ⟨h, h, by simp_all⟩
+  · contradiction
+end F0029.RustSearch
 """
 
 
@@ -127,9 +217,12 @@ def export(dump: Path, source: Path) -> bytes:
     return json.dumps(surface, sort_keys=True, separators=(",", ":")).encode()
 
 
-def audit_file(case: Case, leaf: str, strict: bool) -> str:
+def audit_file(case: Case, leaf: str, strict: bool, request: list[str]) -> str:
+    """`request` names the modules compiled per request. Their definitions'
+    values are request data, so the digests leave them out."""
     endpoints = ", ".join(lean_name(e) for e in case.endpoints)
     summaries = ", ".join(lean_name(s) for s in case.summaries)
+    modules = ", ".join(f"`{m}" for m in sorted(request))
     return f"""import {leaf}
 import StatementAuditLedger
 
@@ -137,15 +230,16 @@ open Lean Elab Command F0029.StatementAudit in
 run_cmd do
   let endpoints : List Name := [{endpoints}]
   let summaries : List Name := [{summaries}]
+  let request : List Name := [{modules}]
   let lines ← liftTermElabM do
     let mut lines := #[]
     for e in endpoints do
-      for l in ← inventory e do lines := lines.push s!"{{e}}\\t{{l}}"
+      for l in ← inventory e (request := request) do lines := lines.push s!"{{e}}\\t{{l}}"
     for s in summaries do
       for l in ← inventory s true do lines := lines.push s!"{{s}}\\t{{l}}"
     return lines
   IO.FS.writeFile "inventory.txt" ("\\n".intercalate lines.toList ++ "\\n")
-  let errors ← liftTermElabM <| check endpoints summaries F0029.StatementAudit.Ledger.{case.name}
+  let errors ← liftTermElabM <| check endpoints summaries F0029.StatementAudit.Ledger.{case.name} request
   unless errors.isEmpty || !{str(strict).lower()} do
     throwError "statement audit failed for {case.name}:\\n{{"\\n".intercalate errors.toList}}"
 """
@@ -155,15 +249,27 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Pat
     work = out / case.name
     work.mkdir()
     if case.library:
-        (work / "Audit.lean").write_text(audit_file(case, case.library, strict))
+        (work / "Audit.lean").write_text(audit_file(case, case.library, strict, []))
         lane.run(work, "Audit.lean", module=False)
         return work
-    if case.constraint is None:
+    if case.fixture == "mutant":
+        parametric_control(SPECS / "tcommit.spock", work)
+        source = work / "mutant.spock"
+    elif case.fixture == "prepared":
+        source = record_fixtures(work)[0]
+    elif case.constraint is None:
         source = SPECS / case.source
     else:
         source = work / "filtered.spock"
         source.write_text(filtered_source(case.constraint))
     (work / "surface.json").write_bytes(export(dump, source))
+    if case.replay:
+        # The driver's own family witness, as its verify phase receives it.
+        plan = json.loads((work / "witness.json").read_text())
+        payload = family_path(json.loads((work / "surface.json").read_text()), case.model, plan)
+        (work / "size").write_text(str(payload.pop("size")))
+        payload.pop("carrier")
+        (work / "candidate.json").write_bytes(encode(payload))
     (work / "selection").write_text(case.model)
     (work / "limit").write_text(str(case.limit))
     (work / "family").write_text(case.family)
@@ -173,11 +279,13 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Pat
         require((work / "candidate.json").is_file(), f"{case.name}: no candidate")
     for leaf in case.leaves:
         template = "DriverSelect.lean" if leaf == "InductionSelect" else f"{leaf}.lean"
+        if case.record and leaf in ("ParametricBase", "ParametricStep"):
+            template = template.replace("Parametric", "Record")
         shutil.copyfile(HERE / template, work / f"{leaf}.lean")
         lane.run(work, f"{leaf}.lean", module=True)
     claim = json.loads((work / "claim.json").read_text())
     require(claim["selection"] == case.model, f"{case.name}: claim selection")
-    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict))
+    (work / "Audit.lean").write_text(audit_file(case, case.leaves[-1], strict, case.leaves))
     lane.run(work, "Audit.lean", module=False)
     return work
 
@@ -200,7 +308,8 @@ def installed_case(lane: Lane, installation: Path, runs: Path, out: Path, case: 
             f"{case.name}: verified and proposed results disagree")
     shutil.copyfile(HERE / "RustSearchReceipt.lean", work / "RustSearchReceipt.lean")
     lane.run(work, "RustSearchReceipt.lean", module=True)
-    text = audit_file(case, "RustSearchVerify", strict).replace(
+    request = [f.stem for f in work.glob("*.lean") if f.stem not in ("RustSearchReceipt", "Audit")]
+    text = audit_file(case, "RustSearchVerify", strict, request).replace(
         "import StatementAuditLedger\n", "import RustSearchReceipt\nimport StatementAuditLedger\n"
         + RECEIPT, 1)
     (work / "Audit.lean").write_text(text)
@@ -237,6 +346,7 @@ CONSUMERS = {
         "F0029.Driver.projectResult": "F0029.Induction.Run.transfer",
         "F0029.Induction.Run.transfer": "F0029.Induction.Run.certified"},
 }
+CONSUMERS["record"] = CONSUMERS["parametric"]
 
 INVENTORY = "driver.py:inventory"
 TYPED = "each listed member is well typed"
@@ -244,15 +354,22 @@ REACH = "the guarantee quantifies over reachable states"
 MEMBER = "the guarantee quantifies over each listed member"
 TRACE = "conditions on the states of the reported trace"
 RUST = r"^⊢>F0029\.RustSearch\.Established"
-DEADLOCK = ("deadlock freedom is claimed only under the model's deadlock policy, "
-            "which Agrees binds to the source semantics")
+DEADLOCK = ("align, through Links.inventory, pins deadlock off for the core, source and "
+            "translated models (auditDeadlockOff), so the claim says nothing about deadlock")
+IR_DEADLOCK = ("align pins the program model's deadlock off; that Ctx.load keeps that program "
+               "is not kernel-checked here")
 WITNESS = "a fact about the rows or trace the checker built, proved for that witness"
 FILTER = "the stated meaning excludes states the model constraints reject"
 
 # (kind, key pattern, discharge). The first match wins. A finding that
 # matches no rule cannot enter the ledger, so the audit fails on it.
 RULES: list[tuple[str, str, str]] = [
-    ("hypothesis", r"#\d+ data ", "domain:subject data fixed by the consumer"),
+    ("statement", r"^⊢$", "semantic:the reviewed statement with its non-core definitions"),
+    # Only these data heads. A Subtype or any other new head stays unclassified.
+    ("hypothesis", r"^#\d+ data (F0029\.(Assignment|Finite\.Candidate|Kind|Machine\.Checked|"
+     r"Machine\.Constrained|Scope|Term)|Nat|String|Surface\.Graph)$",
+     "domain:subject data fixed by the consumer"),
+    ("hypothesis", r"^#3 data ∀$", "domain:the invariant conclude proves, fixed by the consumer"),
     ("hypothesis", r"#1 prop LT\.lt$", "domain:the family claim covers every positive size"),
     ("hypothesis", r"^#3 prop F0029\.(Assignment\.)?Valid$",
      "domain:translation is claimed only for a well-typed input"),
@@ -261,7 +378,8 @@ RULES: list[tuple[str, str, str]] = [
     # The installed Rust endpoint has no hypotheses. Its conclusion opens
     # Evidence, whose constructor facts are guarantees about the rows or
     # trace the checker produced. No driver.py check runs on this path.
-    ("conditional", RUST + r".*(Quiet|quiet) Eq( #\d+)?$", "semantic:" + DEADLOCK),
+    ("conditional", RUST + r".*IRLocal\.quiet Eq( #\d+)?$", "semantic:" + IR_DEADLOCK),
+    ("conditional", RUST + r".*(Quiet|NotDead|Source\.safe) Eq( #\d+)?$", "semantic:" + DEADLOCK),
     ("conditional", RUST + r".*(InitOk|StepOk|IRSafe\.init|IRLocal\.steps|CoverOK\.init) Eq$",
      "semantic:" + FILTER),
     ("conditional", RUST + r".* (TypedTLA\.Reachable|Pipeline\.Lowering\.IRReach|"
@@ -270,7 +388,11 @@ RULES: list[tuple[str, str, str]] = [
     ("conditional", RUST + r".*\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
     ("conditional", RUST + r".* Ne$", "semantic:step properties exclude stuttering steps"),
     ("conditional", RUST + r".*Explains\.", "semantic:" + TRACE),
-    ("conditional", RUST + r".* stuck ", "semantic:" + WITNESS),
+    ("conditional", RUST + r".* stuck (F0029\.Machine\.Source\.trace|"
+     r"F0029\.RustSearch\.Replay\.match_1|Pipeline\.IsTraceC?|Pipeline\.Lowering\.InTy|"
+     r"SourceSem\.Replay\.match_1|SourceSem\.engineNames\.match_1)$", "semantic:" + WITNESS),
+    ("conditional", RUST + r".*unwitnessed>Not Exists$",
+     "semantic:the claim states that no witness of a violation exists"),
     # A generic lemma's result matches on its candidate. Each consumer fixes
     # the candidate, so the match reduces there and is audited in full.
     ("conditional", r"^⊢\.F0029\.Finite\.(Filtered\.)?Certified(Filtered)?\.result>"
@@ -284,6 +406,8 @@ RULES: list[tuple[str, str, str]] = [
     ("conditional", r"(Global|GlobalC|Holds|StepHolds|Source\.safe|FilteredSource\.holds) "
      r"Membership\.mem( #\d+)?$", "semantic:" + MEMBER),
     ("conditional", r"Explains\.", "semantic:" + TRACE),
+    ("conditional", r">Not (F0029\.Machine\.Source\.safe|Pipeline\.Safe|Pipeline\.SafeC|"
+     r"Pipeline\.Lowering\.IRSafe)$", "semantic:a violation states that the model is not safe"),
     ("conditional", r"(FilteredSource\.valid|InitOk|StepOk) Eq( #\d+)?$", "runtime:" + INVENTORY),
     ("conditional", r"(GlobalC|LocalC) Pipeline\.Model\.(Init|Next)$", "semantic:" + REACH),
     ("conditional", r"FilteredSource\.safe F0029\.Machine\.Source\.(starts|follows)$",
@@ -336,10 +460,20 @@ RUNTIME = re.compile(r'\.runtime "driver\.py:([a-z_]+)"')
 
 
 def check_runtime_names() -> None:
-    """Every runtime discharge names a function the installed driver defines."""
+    """A runtime discharge must name a check that runs on that case's path.
+    driver.py checks run only for the driver's cases. The installed Rust
+    checker runs no driver.py code, so its cases may cite no runtime check."""
     ledger = (HERE / "StatementAuditLedger.lean").read_text()
     driver = (HERE / "driver.py").read_text()
-    names = set(RUNTIME.findall(ledger))
+    blocks = dict(re.findall(r"^def (\w+) : List Entry := \[(.*?)^\]", ledger, re.M | re.S))
+    require(set(blocks) == {c.name for c in CASES + INSTALLED}, "ledger cases differ")
+    names = set()
+    for case in CASES + INSTALLED:
+        cited = set(RUNTIME.findall(blocks[case.name]))
+        require(blocks[case.name].count(".runtime") == len(RUNTIME.findall(blocks[case.name])),
+                f"{case.name}: runtime check outside driver.py")
+        require(case in CASES or not cited, f"{case.name}: driver.py never runs on this path")
+        names |= cited
     require(bool(names), "ledger names no runtime check")
     for name in sorted(names):
         require(re.search(rf"^def {name}\(", driver, re.M) is not None,
@@ -358,11 +492,13 @@ def main() -> None:
         require(not out.exists(), f"{out} exists")
         out.mkdir(parents=True)
         lane = Lane(runner, installation / "modules", out / "audit")
-        build_audit(lane, out / "audit", False)
+        build_audit(lane, out / "audit", strict)
         for case in INSTALLED:
             work = installed_case(lane, installation, runs, out, case, strict)
             print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
                   "findings", flush=True)
+        if strict:
+            check_runtime_names()
         return
     strict = sys.argv[1] != "--inventory"
     args = sys.argv[1 if strict else 2:]
@@ -381,6 +517,8 @@ def main() -> None:
               flush=True)
     if strict:
         check_runtime_names()
+        if not only:
+            check_coverage()
 
 
 if __name__ == "__main__":
