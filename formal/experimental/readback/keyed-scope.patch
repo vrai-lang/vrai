@@ -1,0 +1,89 @@
+--- a/ScopeClassify.lean
++++ b/ScopeClassify.lean
+@@ -1,4 +1,5 @@
+ import ScopeFirst
+ import ScopeInventory
++import ScopeKeyed
+
+ /-!
+@@ -91,4 +92,5 @@
+ /-- Source lookups the tests consult. -/
+ structure Decls where
++  keyed : Option Keyed.Shape := none
+   state : String
+   helpers : List String
+@@ -210,4 +212,5 @@
+   | selection (name : String) (count : Nat)
+   | base (b : Option Ident) (span : Span)
++  | unsupportedBinding (span : Span)
+   | entry (pos : Nat) (e : ModelEntry) (phase : Option Nat)
+   | finish (pos : Nat) (phase : Option Nat) (span : Span)
+@@ -312,5 +315,10 @@
+   | .strengthening => some (.strengthening pos e.span')
+   | .unknown k => some (.frame pos k e.span')
+-  | .declaration k => some (.declaration k e.span')
++  | .declaration k =>
++    match e with
++    | .type .. =>
++      if pos == 1 && phase == some 0 && e.handler?.isSome then none
++      else some (.declaration k e.span')
++    | _ => some (.declaration k e.span')
+
+ def nextPhase (phase : Option Nat) (e : ModelEntry) : Option Nat :=
+@@ -398,5 +406,5 @@
+
+ /-- The class of a declaration in the required order, or none for unordered items. -/
+-def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
++private def plainItemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
+   let ordered (c : Nat) (key : String) (s : Span) : Option Refusal :=
+     if c < phase then some (.declaration key s) else none
+@@ -435,4 +443,9 @@
+   | .spec s => some (.declaration s.name.text s.span)
+   | .interface i => some (.declaration i.name.text i.span)
++
++def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
++  match d.keyed,it with
++  | some _,.struct _ | some _,.impl _ | some _,.trait _ => none
++  | _,_ => plainItemTest it d phase
+
+ def itemClass : Item → Option Nat
+@@ -612,4 +625,8 @@
+
+ def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
++  let extra := match c.body with
++    | .helper _ x | .typeOf x => c.decls.keyed.any (Keyed.extra · x n)
++    | _ => false
++  if extra then none else
+   match c.body, n with
+   | .constValue key, .expr (.mk k s) => constExprTest key c.decls k s
+@@ -634,4 +651,5 @@
+     | some _ => some (.frame 0 "base" s)
+     | none => none
++  | .unsupportedBinding s => some (.declaration "type" s)
+   | .entry j e p => entryTest j e p
+   | .finish j p s => finishTest j p s
+@@ -700,4 +718,5 @@
+     | _ => none
+   { state, helpers
++    keyed := Keyed.shape items m
+     preds := (members.filter FnItem.pred).map (·.name.text)
+     closed := (items.filterMap fun | .fn f => if f.closed then some f.name.text else none | _ => none)
+@@ -785,5 +804,10 @@
+     [.optIn (modeOf call.options)] ++
+     (match models with
+-     | [m] => modelSites lim items m
++     | [m] =>
++       let failures := if modeOf call.options == some .engineLinked &&
++           (Keyed.shape items m).isSome then [] else m.entries.filterMap fun
++         | .type _ _ _ sp => some (Site.unsupportedBinding sp)
++         | _ => none
++       failures ++ modelSites lim items m
+      | _ => [])
+
+@@ -797,5 +821,5 @@
+ def Site.pos : Site → Nat
+   | .files .. | .selection .. | .option .. | .optIn _ => 0
+-  | .useItem s | .base _ s | .cut s => s.lo
++  | .unsupportedBinding s | .useItem s | .base _ s | .cut s => s.lo
+   | .finish _ _ s | .requested _ _ s | .combination _ _ s => s.hi
+   | .entry _ e _ => e.span'.lo

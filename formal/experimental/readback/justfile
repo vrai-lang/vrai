@@ -37,7 +37,7 @@ cp4 install out guards: (capture install out guards) (probe install out guards)
 
 # Make an isolated overlay. Rebuild all imported descendants of SemFrame.
 # The installed dispatcher, checker tree and manifest stay read-only.
-stage install retained plain out:
+stage install retained plain out scope="base":
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
@@ -64,6 +64,15 @@ stage install retained plain out:
             raise SystemExit(f"unlisted module {obj}")
     PY
     mkdir "$out"
+    case {{quote(scope)}} in
+      base) ;;
+      keyed)
+        echo "11151bab25259ed902de6741ac79ff53a446981356835d3466ff33f00f6978ab  ../scope/ScopeClassify.lean" | shasum -a 256 --check
+        cp ../scope/Scope{Classify,Coverage,Receipt}.lean ScopeKeyed.lean ../f0029/RustSearchLinks.lean "$out/"
+        (cd "$out" && git apply --no-index -) < keyed-scope.patch
+        ;;
+      *) exit 1 ;;
+    esac
     semantics=formal/experimental/semantics
     admission=29c384707ac46b15c751c58d3a4626918a6370bc
     transfer=4908d68d4b87825880bcb5dd12d6f1a7ec54ea47
@@ -123,13 +132,17 @@ stage install retained plain out:
     shasum -a 256 *.lean */rust-run.json > inputs.sha256
 
 # No second search, issuer or claim file. Requires the two pinned research refs.
-cp10 install retained plain out guards: (stage install retained plain out)
+cp10 install retained plain out guards scope="base": (stage install retained plain out scope)
     #!/usr/bin/env bash
     set -euo pipefail
     checker={{quote(install)}}/checker
     out={{quote(out)}}
     cd "$out"
-    for mod in SemFrame SemEval SemSystem SemEffectTransfer SemCheck SemVerdict SemEngine SemDomain SemOutcome \
+    set --
+    if [[ {{quote(scope)}} == keyed ]]; then
+        set -- ScopeKeyed ScopeClassify ScopeCoverage ScopeReceipt RustSearchLinks
+    fi
+    for mod in "$@" SemFrame SemEval SemSystem SemEffectTransfer SemCheck SemVerdict SemEngine SemDomain SemOutcome \
         RustSearch RustSearchQuote RustSearchReceipt ReadBackRoute ReadBackSource ReadBackIR ReadBackRows \
         ReadBackBoundary ReadBackAudit ReadBackPackets ReadBackSourceControls ReadBackIRControls \
         ReadBackFlowControls ReadBackRowControls ReadBackBoundaryControls ReadBackChecks; do
@@ -144,7 +157,7 @@ cp10 install retained plain out guards: (stage install retained plain out)
     grep -Fx 'PASS read-back admission only, no issuance' ReadBackChecks.log
 
 # Replay the admission gate first. Keep each checker proof in its own object.
-cp14 install retained plain out guards: (cp10 install retained plain out guards)
+cp14 install retained plain out guards scope="base": (cp10 install retained plain out guards scope)
     #!/usr/bin/env bash
     set -euo pipefail
     checker={{quote(install)}}/checker
@@ -202,12 +215,16 @@ verify install out guards audit count +modules:
     test "$(grep -hc '^audited ' {{quote(audit)}}.log)" = {{quote(count)}}
     grep '^PASS ' {{quote(audit)}}.log
 
-cp17 install retained plain out guards: (cp14 install retained plain out guards) \
+cp17 install retained plain out guards scope="base": (cp14 install retained plain out guards scope) \
     (verify install out guards "ReadBackTranslationChecks" "17" "ReadBackProposal" "ReadBackTranslateTail" "ReadBackTranslateZero" "ReadBackLowering" "ReadBackTranslationControls" "ReadBackTranslationChecks")
 
 # Keyed evidence, inventory and discriminators. No search or receipt issuance.
-cp20 install retained plain out guards: (cp17 install retained plain out guards) \
+cp20 install retained plain out guards scope="base": (cp17 install retained plain out guards scope) \
     (verify install out guards "ReadBackEvidenceChecks" "22" \
         "ReadBackProjection" "ReadBackEvidence" "ReadBackProduced" "ReadBackCatalog" \
         "ReadBackInventory" "ReadBackSites" "ReadBackPublishTail" "ReadBackPublishZero" \
         "ReadBackInventoryControls" "ReadBackEvidenceChecks")
+
+# Use only the isolated keyed scope variant. Recheck its transitive consumers.
+cp21 install retained plain out guards: (cp20 install retained plain out guards "keyed") \
+    (verify install out guards "ReadBackBound" "13" "ReadBackBound")
