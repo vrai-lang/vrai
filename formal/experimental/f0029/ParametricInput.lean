@@ -10,7 +10,25 @@ set_option Elab.async false
 
 -- Specialize the selected raw graph, retaining all declaration and
 -- request evidence only after both selections and resolution agree.
-def header := (Frame.select request.1 request.2).toOption.get (by decide +kernel)
+-- The compact header carries only the legacy fields. The full frame below
+-- retains assumptions. Keep assignments outside the single-carrier pilot.
+private theorem noBindings : checked.source.frame.header.given = [] := by kernel_rfl
+
+private def evidenceHeader : Frame.Header :=
+  let h := checked.source.frame.header
+  let d := h.domains.head (by decide +kernel)
+  ⟨d.name,d.labels,d.span,h.domains.tail,h.initial,h.init,h.step,h.next,h.tail⟩
+
+-- Keep the public graph independent of model elaboration. The legacy
+-- selector has no assumptions syntax. Only that separate evidence case
+-- may use the compact projection of the full checked frame.
+def header : Frame.Header := by
+  first
+  | exact (Frame.select request.1 request.2).toOption.get (by decide +kernel)
+  | have _ : checked.source.frame.header.assumptions.entries.isEmpty = false := by decide +kernel
+    exact evidenceHeader
+
+private theorem headerAgreement : header = evidenceHeader := by kernel_rfl
 
 def withLabels (xs : List Ident) : Graph :=
   { request.1 with files := request.1.files.map fun f =>
@@ -29,15 +47,40 @@ def frame (xs : List Ident) : Frame.Input :=
 theorem fromGraph (xs : List Ident) :
     Frame.selectInput (withLabels xs) request.2 = some (frame xs) := by kernel_rfl
 
+-- The inline resolver numbers primary labels before checking freshness.
+private theorem indexedNames (xs : List Ident) :
+    (([Frame.Domain.mk header.carrier xs header.atomSpan].zipIdx.flatMap fun (d,i) =>
+      d.labels.zipIdx.map fun (a,j) =>
+        (a.text, if i == 0 then Term.atomAt j else .brand d.name.text (.atomAt j))).map Prod.fst) =
+      xs.map Ident.text := by
+  simp only [List.zipIdx_cons, List.zipIdx_nil, List.flatMap_cons,List.flatMap_nil,
+    List.append_nil,List.map_map]
+  have e := congrArg (List.map Ident.text) (List.zipIdx_map_fst 0 xs)
+  rw [List.map_map] at e
+  exact e
+
+private def items (xs : List Ident) :=
+  ((withLabels xs).files.head (by exact List.cons_ne_nil _ _)).ast.items
+
 theorem plan (xs : List Ident) (nd : distinct (xs.map Ident.text) = true)
     (ne : xs.isEmpty = false) :
     (resolveInput (withLabels xs) request.2 (frame xs)).toOption = some checked.source.plan := by
-  have e : resolveInput (withLabels xs) request.2 (frame xs) =
-      need .declarations (do
-        guard (true && !xs.isEmpty && distinct (xs.map Ident.text))
-        pure checked.source.plan) := by kernel_rfl
-  rw [e, ne, nd]
-  rfl
+  -- Follow resolveSingle. In the inline case reduce only after proving
+  -- both label guards, leaving the original declaration plan as the target.
+  first
+  | have _ : checked.source.frame.header.assumptions.entries.isEmpty = true := by decide +kernel
+    have e : resolveInput (withLabels xs) request.2 (frame xs) =
+        need .declarations (do
+          guard (true && !xs.isEmpty && distinct (xs.map Ident.text))
+          pure checked.source.plan) := by kernel_rfl
+    rw [e, ne, nd]
+    rfl
+  | have e : resolveInput (withLabels xs) request.2 (frame xs) =
+        resolveInline (items xs) (frame xs) := by kernel_rfl
+    rw [e]
+    simp only [resolveInline,environment,frame,List.all_cons,List.all_nil,ne,indexedNames,nd]
+    change _ = some checked.source.plan
+    kernel_rfl
 
 -- The original spelling fixes the label stem. Keep the original
 -- span at each old position, and use the enclosing span for new ones.
@@ -104,14 +147,20 @@ structure Exact (c : Checked (graphAt n) request.2) : Prop where
   unconditional : c.source.frame.header.assumptions = .absent
   policy : c.source.frame.header.deadlock = checked.source.frame.header.deadlock
 
-theorem exactAt (n : Nat) (pos : 0 < n) : Exact (instanceAtSize n pos) := by
-  constructor <;> first | (intro i; kernel_rfl) | kernel_rfl
+-- Existing receipts still require an assumption-free request.
+theorem exactAt (n : Nat) (pos : 0 < n)
+    (empty : checked.source.frame.header.assumptions = .absent := by kernel_rfl) :
+    Exact (instanceAtSize n pos) := by
+  refine ⟨rfl,rfl,rfl,rfl,fun _ => rfl,?_,empty,rfl⟩
+  kernel_rfl
 
 theorem admitted (n : Nat) (pos : 0 < n) :
     produce (graphAt n) request.2 = some (instanceAtSize n pos) := produce_complete _
 
 #eval (request.2, header.labels.map Ident.text, header.init.key, header.next.key,
   header.invs.map Frame.Ref.key)
+run_cmd audit ``noBindings
+run_cmd audit ``headerAgreement
 run_cmd audit ``admitted
 run_cmd audit ``original
 run_cmd audit ``fresh

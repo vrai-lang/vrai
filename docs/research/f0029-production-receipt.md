@@ -203,9 +203,10 @@ proofs, pins and an endpoint checker for each new family.
 
 ## #587 template revalidation
 
-`experimental-production-pins` needs the local Git object for
-`f1313cc98`. It follows the portable verifier's imports, checks the M8
-map, then substitutes that revision's `ParametricInput.lean` alone.
+`experimental-production-pins` needs local Git objects for the M8 baseline
+`545d60136` and #587 at `f1313cc98`. It follows the portable verifier's
+imports, checks the M8 map, then substitutes only the #587 version of
+`ParametricInput.lean`.
 It compares the resulting map with the driver's file reader. The
 candidate fingerprints live in the test only. Each family rejects
 the old pin on the new bytes, the new pin on the old bytes and a
@@ -225,12 +226,22 @@ statement reaches 15 additional project modules through `graphAt`.
 The #520 statement audit rejects the dependency on `ModelSource`.
 The M8 driver and portable verifier retain the previous pins.
 
+The repair keeps `Frame.select` on the raw request for all three public
+family statements. A private `headerAgreement` theorem checks equality
+with the compact projection of the evidence header by kernel reduction.
+Only a nonempty assumption inventory can take the alternative projection
+when the legacy parser fails. The production path still requires
+`assumptions = .absent` through `exactAt`. Neither old map authorizes the
+repaired file. The driver must reject it until independent review and
+revalidation of the production and portable inputs.
+
 To reproduce the dispatcher check, give
 `experimental-production-pin-probes` the lane runner, an M8 installation's
 `proof-only/modules` directory and a fresh output path under `/private/tmp`.
 Run each generated `guarded.sh` outside just, sequentially. Each
 `<family>-m8` and `<family>-587` pair uses the same reviewed export and
-selector. Both compile through `FamilyPasses`. Only the M8 side passes
-`FamilyDispatcher`. Revalidate the full production and portable proofs
-before activating any replacement. This comparison excludes the other
-family changes in the complete #587 tree.
+selector. Both compile through `FamilyPasses`. Only the M8 baseline passes
+`FamilyDispatcher` in that pair. The third script, `<family>-repair`, uses
+the checkout's template on the same input and compiles through the
+production endpoint. These scripts isolate the shared template change
+from the other family changes in #587 and cannot issue receipts.
