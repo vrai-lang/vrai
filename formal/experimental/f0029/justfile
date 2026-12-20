@@ -2208,12 +2208,33 @@ experimental-rust-search-bodies runner shared captures out:
         cp RustSearch{Actions,Dispatch,Predicates}.lean Instance{Members,RustBodies}.lean "$out/$model/"
         (
             cd "$out/$model"
-            for leaf in RustSearchActions RustSearchDispatch RustSearchPredicates InstanceMembers; do
+            for leaf in RustSearchActions RustSearchDispatch RustSearchPredicates InstanceMembers InstanceRustBodies; do
                 python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
                     -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
             done
-            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
-                -DwarningAsError=true InstanceRustBodies.lean
+        )
+    done
+
+# Both production checker modes and the readers on the returned state.
+experimental-rust-search-checker runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    test -f "$shared/FamilyLookups.olean"
+    just experimental-rust-search-bodies "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp InstanceRust{Settings,Graph,Readers}.lean "$out/$model/"
+        cp InstanceProgram.lean "$out/$model/InstanceDerivation.lean"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustSettings InstanceRustGraph InstanceDerivation InstanceRustReaders; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
         )
     done
 

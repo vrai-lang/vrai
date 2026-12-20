@@ -21,6 +21,9 @@ ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES}
          "RustSearchDispatch": {"RustSearchActions", "FamilyInvoke"},
          "RustSearchPredicates": {"RustSearchDispatch"},
          "InstanceRustBodies": {"RustSearchPredicates", "InstanceRustInit", "InstanceMembers"},
+         "InstanceRustSettings": {"InstanceRustBodies"},
+         "InstanceRustGraph": {"InstanceRustSettings"},
+         "InstanceRustReaders": {"InstanceRustGraph", "InstanceDerivation"},
          "InstanceRustInit": {"RustSearchPlain", "InstanceRecord"},
          "InstanceRustSwap": {"RustSearchKernel", "InstanceInput"},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}

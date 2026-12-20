@@ -121,11 +121,15 @@ now checks on both packets in both modes. Plain mode preserves the
 entire checker state. Recording mode retains the annotation log and
 proves the returned expression has the declared state type. The
 [complete body sweep](research/f0029-rust-consumer.md#checking-the-remaining-bodies)
-now proves `defineCallables` returns no diagnostics in either mode on
-both packets. Settings, the second drain, recursion, translation to
-the candidate, discipline and request alignment still need kernel
-evidence. Keep issuance closed until both theorems, custody and
-installed acceptance pass independent review.
+proves `defineCallables` returns no diagnostics in either mode on
+both packets. [Production acceptance](research/f0029-rust-consumer.md#production-acceptance-and-translation-inputs)
+now covers settings, the second drain and recursion in both modes.
+The recorded state supplies the translator's action, layout and
+annotation reads. Each written invariant resolves to the declaration
+and occurrence named by the packet. Translation to the F0020 candidate,
+discipline and full request alignment still need kernel evidence.
+Keep issuance closed until both theorems, custody and installed
+acceptance pass independent review.
 
 Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
 before and after integration. Report ordinary Rust, engine-linked and

@@ -466,11 +466,70 @@ final sources, with cached parents through the plain initializer and
 239/241 consumer checks passed again. The diagnostic modules remain
 outside that generic import closure.
 
-The next obligation is `(settings []).run t = .ok (info,last)` for
-the actual post-sweep state, including the pending-work drain after
-model lowering. Recursion on the final reference graph, translation,
-discipline, candidate equality and request alignment remain open.
-Neither result can issue.
+## Production acceptance and translation inputs
+
+Checkpoints 13–16 extend `b577d6d53`. On each original checkpoint-16
+packet the kernel proves that `checkModel` accepts for either value of
+the recording flag. It also proves that the recording state supplied
+to the translator is the one returned by `Front.run`.
+
+13. [Plain settings](../../formal/experimental/f0029/InstanceRustSettings.lean)
+    runs `lowerModel false` in the root unit after dispatch and both
+    predicates. It checks the selected state type, invariant keys in
+    order and deadlock policy. `settings_ok` checks the first error,
+    uses the actual post-lowering queue to discharge the second
+    `drainPending` and checks its diagnostic result.
+14. Recording uses `resolve_all` from the numeric family proofs on the
+    actual final log. `lowerFrame` preserves the current unit, pending
+    queue, callable and definition tables and reference graph.
+    `configured` applies the same drain rule for either recording mode.
+15. [Recursion](../../formal/experimental/f0029/InstanceRustGraph.lean)
+    checks every outgoing edge of the final graph. Plain dispatch
+    emits a star with distinct caller and targets. Recording checks the
+    visits' outgoing lists against all declared headers and uses table
+    absence outside them. Both proofs establish `Shallow`, so the
+    existing `recursion` proof handles the production map traversal
+    without computing hashes or assuming an iteration order. Adding
+    a self-edge to the selected action falsifies this sufficient
+    condition. `plainResidual` and `recordingResidual` close the two
+    checker premises of `finish`.
+16. [Readers](../../formal/experimental/f0029/InstanceRustReaders.lean)
+    uses input identity and checker determinism to transfer the
+    existing `Instance.Run.annotated` result to that recording state.
+    This gives the state layout, selected actions and ordinary
+    annotation lookups, including absent conversions. `requestRead`
+    follows each invariant position through the written path's
+    resolution to its definition and checks the packet name, occurrence,
+    position, file and declaration span. A translator name fallback
+    cannot supply the required resolution. Incrementing just the
+    occurrence fails `declarationsMatch` on both packets.
+
+An initial reader proof timed out on definitional equality across
+effect clearing. `modelAfterClear` and `resolvedAfterClear` reason
+about the preserved projections on abstract states. The final reader
+module checks with a 500,000 heartbeat limit. The batch adds 28
+theorems, edits zero existing proof bodies and changes no production
+or family source. The second capture required zero proof edits.
+
+| Capture | Bodies, settings, graph, derivation, readers (wall s) | Total wall (s) | CPU (s) | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `one_proc` | 1.11, 16.36, 27.27, 9.03, 1.03 | 54.80 | 35.26 | 1,262,911,488 |
+| `two_procs` | 5.04, 23.84, 17.15, 3.02, 1.01 | 50.05 | 39.76 | 1,270,497,280 |
+
+These are ten successful sequential guarded checks on final sources,
+including emitting `InstanceRustBodies.olean` and building the existing
+`InstanceProgram` as `InstanceDerivation` for each packet. Earlier
+dependencies were cached. Exploratory failures and staging are excluded.
+All 32 printed axiom reports used only the standard three axioms.
+Source and compiled import checks passed again at 239/241.
+
+The next stateful translation calls are `stepActOf` on the selected
+initializer and step. The kernel still needs the translated actions,
+generated type predicate and invariant bodies, the full `trFull`
+result, discipline and equality to the F0020 candidate. Request
+declarations alone leave `align` open, including the executed IR
+and action sites, source occurrences, generated offset, physical
+slots, translated predicates and exclusions. Neither claim can issue.
 
 ## Reproduction
 
@@ -524,9 +583,12 @@ checks its quoted graph and selector against the original packet.
 `experimental-rust-search-bodies` extends the initializer recipe with
 the six checks per packet above. It takes the same four arguments.
 Include `FamilyInvoke`, `FamilyQuant` and `InstanceArithmetic` from the
-same numeric build in the shared directory. The lane ran the staging
-and individual guarded commands directly. The outer front, plain,
-init and bodies recipes were dry-run only.
+same numeric build in the shared directory.
+`experimental-rust-search-checker` takes the same four arguments,
+requires `FamilyLookups` from that build and extends the bodies recipe
+through `readyForTranslation`. The lane ran the staging and individual
+guarded commands directly. The outer front, plain, init, bodies and
+checker recipes were dry-run only.
 
 Still required for issuance are full production evidence, duplicate
 and generated-offset fixtures, installed B3 integration, a reviewed
