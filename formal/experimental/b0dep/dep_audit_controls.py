@@ -11,7 +11,7 @@ import dep_audit as da
 
 FIX = da.HERE / "Fixtures"
 FORBID = ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"]
-LEGACY_IMPORTS = ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Verify"]
+LEGACY_IMPORTS = ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Tr.Fragment", "Pipeline.Surface.Verify"]
 
 
 @dataclass

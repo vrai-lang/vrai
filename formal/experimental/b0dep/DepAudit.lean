@@ -271,11 +271,12 @@ match unrelated code. Candidates are hand-written definitions and opaques
 whose value mentions a non-core constant and is at least six levels deep,
 and inductives one of whose constructor types mentions a non-core constant.
 Generated declarations (matchers, auxiliary recursors, `noConfusion`,
-`ctorIdx`, internal names) are never candidates. -/
+`noConfusionType`, `ctorIdx`, internal names) are never candidates. -/
 def copyCandidate (env : Environment) (n : Name) : Bool :=
   let nonCore := fun (e : Expr) => e.getUsedConstants.any fun c => !inCore env c && c != n
   let generated := n.isInternal || Meta.isMatcherCore env n || isAuxRecursor env n ||
-    isNoConfusion env n || (match n with | .str _ "ctorIdx" => true | _ => false)
+    isNoConfusion env n ||
+    (match n with | .str _ "ctorIdx" | .str _ "noConfusionType" => true | _ => false)
   !generated && match env.find? n with
     | some (.defnInfo d) => d.value.approxDepth ≥ 6 && nonCore d.value
     | some (.opaqueInfo o) => o.value.approxDepth ≥ 6 && nonCore o.value

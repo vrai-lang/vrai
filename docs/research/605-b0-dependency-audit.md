@@ -175,3 +175,29 @@ states the verdict it expects:
 | unused legacy import | forbidden (import-only) |
 | copied-and-renamed legacy definition | not forbidden by name; inventory diff and `copy of` |
 | the weakening controls in (e) | fail |
+
+## Changes after the freeze
+
+The design above was committed at 68ba401e1 before the b0 checker was
+read. Building and running the controls changed four things, none of
+them after reading the b0 checker:
+
+1. Configs take an `import` directive. The audit file imports the
+   listed modules, so a config can load the legacy modules for copy
+   matching without the contract importing them.
+2. Fingerprints leave out theorem proofs. A theorem's fingerprint covers
+   its statement only; its proof is still walked for dependencies. Proofs
+   are irrelevant to what a theorem says, and hashing them made the first
+   audit run past five minutes.
+3. Copy matching only considers substantial declarations: definitions
+   and opaques whose value has depth at least 6 and mentions a non-core
+   constant, and inductives whose constructors mention a non-core
+   constant. Generated declarations (matchers, auxiliary recursors,
+   `noConfusion`, `noConfusionType`, `ctorIdx`, internal names) never
+   count. Without this, any two enums of the same size matched, and so
+   did every structure of two `Nat` fields through its generated
+   `noConfusionType`. A copy too small to pass the filter still changes
+   the inventory, which is the gate.
+4. `unsafe` fails only in the kernel closure. The compiled closure of a
+   `partial` definition has `_unsafe_rec` helpers; they are reported as
+   trust lines and do not fail.
