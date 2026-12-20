@@ -20,13 +20,13 @@ experimental-scope runner out:
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     # Firewall: the classifier reads Surface syntax only. No F0029 module, resolver,
     # translator or evidence may be imported by any scope module.
-    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage"
+    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage ScopeReceipt"
     for m in $core; do
         if grep -E '^import ' "$m.lean" | grep -vE '^import (Surface\.Syntax|Scope[A-Za-z]+)$'; then
             echo "firewall: $m imports outside Surface.Syntax" >&2; exit 1
         fi
     done
-    for m in ScopeFixtures ScopeControls ScopeDomain ScopeAudit; do
+    for m in ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls ScopeAudit; do
         if grep -E '^import ' "$m.lean" | grep -vE '^import (Surface\.(Syntax|Json|Check\.Model)|Scope[A-Za-z]+)$'; then
             echo "firewall: $m imports outside Surface" >&2; exit 1
         fi
@@ -45,7 +45,7 @@ experimental-scope runner out:
         done
     )
     for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage \
-        ScopeSyntaxCheck ScopeFixtures ScopeControls ScopeDomain; do
+        ScopeReceipt ScopeSyntaxCheck ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls; do
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" -DwarningAsError=true "$m.lean"
     done
     "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 ScopeAudit.lean > "$out/axioms.txt"

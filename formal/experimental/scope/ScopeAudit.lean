@@ -1,6 +1,7 @@
 import ScopeDomain
 import ScopeCoverage
 import ScopeSyntaxCheck
+import ScopeReceipt
 
 #print axioms Scope.classify
 #print axioms Scope.first_iff
@@ -29,3 +30,9 @@ import ScopeSyntaxCheck
 #print axioms Scope.SyntaxCheck.children_listed
 #print axioms Scope.SyntaxCheck.item_roots_listed
 #print axioms Scope.SyntaxCheck.skipped_refused
+#print axioms Scope.bound_inScope
+#print axioms Scope.bound_unique
+#print axioms Scope.bound_inventory
+#print axioms Scope.bound_call
+#print axioms Scope.refused_unbound
+#print axioms Scope.accepts_sound

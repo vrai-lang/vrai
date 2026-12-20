@@ -38,6 +38,12 @@ Observation types (predicate verdicts, load stops, failures and gaps) belong to 
 
 `formal/experimental/scope/ScopeJoint.lean` compiles against both the classifier's inventory and the semantics' frame and load, on one exported fixture with two models. It checks duplicate invariants, repeated assumptions (index, name and element span), two generated bounds sharing slot 0, the physical slots and the number of predicate slots evaluated at a start, a faulting constant named by both, and the implicit deadlock policy. A per-bound slot assignment and a dropped duplicate both fail it. A second fixture has a variant payload bound as its only request. Both sides place it in slot 0 and count the selection as bounded. Run `just experimental-scope-joint RUNNER OUT SEMANTICS` after `just experimental-scope RUNNER OUT`.
 
+## Receipt binding (#581)
+
+`formal/experimental/scope/ScopeReceipt.lean` is the interface between the classifier and the source verdict theorems. A `Binding` is everything a finite outcome is about: the model, the settings as written, the invariant and assumption occurrences in order with duplicates (`OccId`: list, index, entry, path, span), the generated checks, the deadlock policy and the physical slots. `Bound lim g call b` holds when `b` is the binding the classifier admitted for the verifier's own graph and invocation. It is decidable. `Binding.reads` turns a failure in physical slot numbering (`Physical`, mirroring the semantics' `Failure`) into a source outcome: the generated checks, one invariant occurrence, a fault at a slot or a step fault, or an enabled deadlock. `Receipt.accepts` requires the binding, that reading, and the semantics' own check of the states or trace.
+
+The semantics consumes it as two theorems with a `Bound` premise: closure, giving `Safe g call.model`, and replay, giving `Violation g call.model tr f` where `b.reads f` is the claimed source outcome. `ScopeReceiptControls.lean` rejects a substituted model, the two equal `State::bounded` occurrences exchanged, a changed setting, a dropped generated check, and a false slot read as the same request at another index.
+
 ## Open points for the semantics lane
 
 - Whether generated checks need a finer identity than field and preorder site (for example, one per table key).
