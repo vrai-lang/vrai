@@ -32,9 +32,15 @@ report with status `safe`, policy `proof_only` and production evidence
 and invocation-bound settings untouched. The portable settings describe
 the mathematical request without installation paths or a run nonce.
 
-This follows [the outcome contract at f3972bbf7](https://github.com/vrai-lang/vrai/blob/f3972bbf7/docs/research/outcome-contract.md#6-coordination-with-the-production-receipt).
-The producer owns the adapter for the outer evidence report version.
-The portable verifier consumes neither v2 nor v3 of that outer report.
+Following [the revised outcome contract at 61e016bd6](https://github.com/vrai-lang/vrai/blob/61e016bd6/docs/research/outcome-contract.md#35-report-schema-version),
+the sender requires `vrai.evidence-report/2` for parametric certification.
+Version 3 is reserved for `finite_only`. Relabeling the report or
+adding a typed stop fails. The sender checks the selected model, attempt
+and verification phases with the M8 reader, checks the ordered ledgers,
+and reconstructs the production binding from the reviewed family and
+source. This checks consistency only. It cannot authenticate historical
+tool bytes, timings or the original host's settings. The portable reader
+receives none of those fields and consumes neither outer report version.
 An exit-1 violation needs a separate replay proof. Exit 15
 (`unsupported`, `load_failure`, `inconclusive`) and exit 150
 (`evidence_failure`) never earn this artifact. A failed portable

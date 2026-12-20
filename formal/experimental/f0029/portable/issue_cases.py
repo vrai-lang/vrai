@@ -19,19 +19,24 @@ def cases(saved: Path) -> None:
         raise ValueError("bad portable seal")
     if digest(canonical(artifact["surface"])) != artifact["claim"]["export"]:
         raise ValueError("bad export")
-    # #582 keeps the decisive fields identical in both outer schema versions.
-    for version in (2, 3):
-        row["evidence"]["schema"] = f"vrai.evidence-report/{version}"
-        if project(canonical(row), packet) != original:
-            raise ValueError("envelope changed the portable claim")
+    accepted = []
 
     def reject(name: str, changed: dict, data: bytes = packet) -> None:
         try:
-            project(canonical(changed), data)
+            projected = project(canonical(changed), data)
         except ValueError:
             print("refused", name)
             return
-        raise ValueError(f"issued a portable claim for {name}")
+        accepted.append((name, "identical" if projected == original else "different"))
+
+    def reseal(name: str, data: dict, changed: dict) -> None:
+        request = data["request"]
+        data["artifact"]["production"]["request"] = digest(canonical(request))
+        changed["artifact"] = data["artifact"]
+        changed["evidence"]["identity"] = request["identity"]
+        wire = canonical(data)
+        changed["evidence"]["receipt"] = digest(wire)
+        reject(name, changed, wire)
 
     for code, status in [(1, "violation"), (1, "required_violation"), (15, "unsupported"),
                          (15, "load_failure"), (15, "inconclusive"), (150, None)]:
@@ -45,6 +50,35 @@ def cases(saved: Path) -> None:
         reject("dropped " + field, changed)
     reject("cached", dict(row, cached=True))
     reject("stale packet", row, packet + b"\n")
+    data = json.loads(packet)
+    data["request"]["identity"]["model"]["binding"]["model"] = "other"
+    reseal("selected model", data, deepcopy(row))
+    for field, value in [("deadlock", False), ("carrier", "Other"), ("anchor", 999),
+                         ("invariants", []), ("model", "other"), ("generated", ["fake"])]:
+        data = json.loads(packet)
+        data["artifact"]["production"][field] = value
+        reseal("production " + field, data, deepcopy(row))
+    for field, value in [("status", "inconclusive"), ("settings", "0" * 64),
+                         ("strategy", "finite"), ("diagnostic", "no proof")]:
+        changed = deepcopy(row)
+        changed["attempts"][0][field] = value
+        reseal("attempt " + field, json.loads(packet), changed)
+    changed = deepcopy(row)
+    del changed["verification"]
+    reseal("missing verification", json.loads(packet), changed)
+    for name, fields in [("empty verification", dict(verification=[])),
+                         ("no attempt", dict(attempts=[])),
+                         ("invocation", dict(invocation="0" * 64))]:
+        reseal(name, json.loads(packet), dict(deepcopy(row), **fields))
+    for field, value in [("schema", "vrai.evidence-report/3"), ("scope", "core")]:
+        changed = deepcopy(row)
+        changed["evidence"][field] = value
+        reseal(field, json.loads(packet), changed)
+    changed = deepcopy(row)
+    changed["evidence"]["conclusion"]["stop"] = {"stage": "initial"}
+    reseal("typed stop in v2", json.loads(packet), changed)
+    if accepted:
+        raise ValueError(f"issued portable claims for {accepted}")
 
 
 if __name__ == "__main__":

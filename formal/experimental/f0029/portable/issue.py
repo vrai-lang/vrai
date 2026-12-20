@@ -1,25 +1,22 @@
 """Producer-side projection of the two files saved by M8 production replay."""
 
-from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sys
+
+# Only the sender consumes M8's saved-report contract. No driver modules
+# or code from the producer enter the distributed Lean reader.
+PILOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PILOT))
+from driver import VERSION, check_request, decode, digest, inventory, safe
+from driver_report import report_for
+from production import Family, PUBLISH
 
 
 def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                       allow_nan=False).encode()
-
-
-def digest(data: bytes) -> str:
-    return sha256(data).hexdigest()
-
-
-def unique(items: list[tuple[str, object]]) -> dict:
-    result = dict(items)
-    if len(result) != len(items):
-        raise ValueError("duplicate key")
-    return result
 
 
 def statement(name: str, text: str) -> dict:
@@ -28,37 +25,64 @@ def statement(name: str, text: str) -> dict:
 
 def project(saved: bytes, packet: bytes) -> bytes:
     """No invocation nonce, host paths, tool identities or proof code cross this boundary."""
-    result = json.loads(saved, object_pairs_hook=unique)
-    if (result["exit"], result["verdict"], result["policy"], result["strategy"]) != (
-            0, "certified", "proof_only", "parametric"):
-        raise ValueError("expected a certified proof-only family")
+    try:
+        return validated_projection(saved, packet, PUBLISH)
+    except (KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ValueError("malformed production evidence") from error
+
+
+def check_binding(family: Family, q: dict, artifact: dict) -> None:
+    check_request(q)
+    inventory(q, family.subject())
+    source = (PILOT / family.source).read_bytes()
+    graph = digest(canonical([family.entry, {family.entry: source.decode()}, []]))
+    binding = artifact["production"]
+    expected = dict(schema="vrai.production-elab-safe/2", entry=family.entry, model=family.model,
+                    carrier=family.carrier, anchor=family.anchor, deadlock=family.deadlock,
+                    invariants=list(family.invariants), generated=list(family.generated),
+                    claim="every_positive_n", toolchain=VERSION, request=digest(canonical(q)),
+                    source=family.source_sha, graph=graph, export=family.export_sha,
+                    endpoint=family.checker, endpoint_sha256=family.checker_sha)
+    if (digest(source) != family.source_sha or digest(canonical(q["surface"])) != family.export_sha
+            or q["identity"]["graph"] != graph or digest(canonical(binding["templates"])) != family.templates_sha
+            or q["domain"] != dict(positive_atoms=dict(carrier=family.carrier))
+            or canonical(artifact["subject"]) != canonical(family.subject()) or artifact["proof"] != "parametric"
+            or canonical({key: binding[key] for key in expected}) != canonical(expected)):
+        raise ValueError("inconsistent reviewed production binding")
+
+
+def validated_projection(saved: bytes, packet: bytes, family: Family) -> bytes:
+    result = report_for(saved, 0, family.entry, family.model, "auto")
     evidence = result["evidence"]
-    if (evidence["schema"] not in {"vrai.evidence-report/2", "vrai.evidence-report/3"}
-            or evidence["conclusion"]["status"] != "safe" or evidence["engine"] != "not_run"
-            or evidence["verifier"] != "stock_lean_kernel" or evidence["policy"] != "proof_only"
+    # #582 reserves /3 for finite_only. M8 parametric evidence has one winning attempt.
+    if (evidence["schema"] != "vrai.evidence-report/2" or result["strategy"] != "parametric"
+            or result["selection_reason"] != "positive atom family"
+            or result["retry_budget"] is not None or len(result["attempts"]) != 1
+            or any("stop" in row or "load_failure" in row for row in (result, evidence, result["attempts"][0]))
             or result.get("cached", False) is not False or evidence.get("cached", False) is not False
-            or evidence["method"] != "parametric_induction" or digest(packet) != evidence["receipt"]):
+            or digest(packet) != evidence["receipt"]):
         raise ValueError("expected a decisive safety receipt for this packet")
-    data = json.loads(packet, object_pairs_hook=unique)
+    phases = result["verification"]
+    if ([row["phase"] for row in phases] !=
+            ["InductionSelect", "ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"]
+            or any(type(row["peak_bytes"]) is not int or row["peak_bytes"] <= 0
+                   or type(row["wall"]) not in (float, int) or not math.isfinite(row["wall"])
+                   or row["wall"] < 0 for row in phases)):
+        raise ValueError("incomplete parametric verification")
+    data = decode(packet)
     q = data["request"]
     artifact = data["artifact"]
+    check_binding(family, q, artifact)
     binding = artifact["production"]
     for ledger, field in (("claims", "requests"), ("mandatory", "mandatory")):
         expected = [dict(subject=item, status="established") for item in q[field]]
         if canonical(evidence[ledger]) != canonical(expected):
             raise ValueError(f"missing or altered {ledger}")
     if (canonical(data) != packet or canonical(artifact) != canonical(result["artifact"])
-            or q["identity"] != evidence["identity"] or q["limits"] != result["limits"]
-            or q["domain"] != evidence["domain"] or q["mandatory"] != evidence["conclusion"]["mandatory"]
-            or [r["key"] for r in q["requests"]] != evidence["conclusion"]["covered"]
-            or evidence["conclusion"]["obligations"] != len(q["requests"]) + len(q["mandatory"])
-            or q["identity"]["graph"] != binding["graph"] or q["surface"]["entry"] != binding["entry"]
-            or binding["schema"] != "vrai.production-elab-safe/2"
-            or binding["request"] != digest(canonical(q))
-            or binding["export"] != digest(canonical(q["surface"]))):
+            or canonical(q["identity"]) != canonical(evidence["identity"])
+            or canonical(q["limits"]) != canonical(result["limits"])
+            or q["domain"] != evidence["domain"] or canonical(evidence["conclusion"]) != canonical(safe(q))):
         raise ValueError("inconsistent production report and packet")
-    if binding["entry"] != "publish.spock" or binding["endpoint"] != "ProductionEndpoints":
-        raise ValueError("unsupported portable family")
     claim = dict(
         schema="vrai.portable-family/1", exit=result["exit"], verdict=result["verdict"],
         status=evidence["conclusion"]["status"], policy=result["policy"],
