@@ -1,0 +1,36 @@
+struct Gate<T> { held: T }
+impl<T> Gate<T> {
+    fn pick(left: T, right: T, flag: Bool) -> T {
+        if flag { left } else { right }
+    }
+    fn keep(value: T, other: T) -> T { value }
+}
+
+struct Meter { level: Int }
+
+impl Meter {
+    action start() -> Meter {
+        Meter { level: Gate::<Int>::pick(3, 5, true) }
+    }
+
+    action step(self) -> Meter {
+        let next = Gate::<Int>::pick(self.level, 3, false);
+        Meter { level: next }
+    }
+
+    fn bounded(self) -> Bool {
+        let lim = Gate::<Int>::keep(10, 0);
+        self.level <= lim
+    }
+}
+
+fn unused_probe(x: Nat) -> Nat {
+    Gate::<Nat>::pick(x, 7, false)
+}
+
+model Meters {
+    init = Meter::start;
+    next = Meter::step;
+    invariants = [Meter::bounded];
+    deadlock = false;
+}
