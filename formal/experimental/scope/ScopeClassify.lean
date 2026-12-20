@@ -13,8 +13,8 @@ it or returns one refusal. Ranks follow the refusal catalog of the scope documen
 (families X1 to X12). `Scope.classify` then gives disjointness of admission and refusal,
 and a unique first refusal for every input that is not admitted.
 
-A site fails at most one test. Where one node breaks rules of two families, its test
-returns the lower ranked one.
+A site fails at most one test. Where one site breaks rules of two families, its test
+reports the one its definition checks first; ranking applies across sites.
 -/
 
 namespace Scope
@@ -241,6 +241,9 @@ def _root_.Surface.FnItem.pred (f : FnItem) : Bool :=
 def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
   let ordered (c : Nat) (key : String) (s : Span) : Option Refusal :=
     if c < phase then some (.declaration key s) else none
+  -- The generic pair, the state struct and its impl appear at most once each.
+  let single (c : Nat) (key : String) (s : Span) : Option Refusal :=
+    if c ≤ phase then some (.declaration key s) else none
   match it with
   | .test _ | .use _ | .model _ => none
   | .const c => if c.value.isNone then none else some (.declaration c.name.text c.span)
@@ -252,16 +255,16 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
     | .alias _ => some (.declaration t.name.text t.span)
   | .struct s =>
     if s.typeParams.length > 1 then some (.generic s.name.text s.span)
-    else if s.typeParams.length = 1 then ordered 2 s.name.text s.span
-    else if s.name.text = d.state ∧ s.derived = [] then ordered 3 s.name.text s.span
+    else if s.typeParams.length = 1 then single 2 s.name.text s.span
+    else if s.name.text = d.state ∧ s.derived = [] then single 4 s.name.text s.span
     else some (.declaration s.name.text s.span)
   | .impl i =>
     if i.traitPath.isSome then some (.declaration i.ty.text i.span)
     else if i.typeParams.length > 1 then some (.generic i.ty.text i.span)
     else if i.typeParams.length = 1 then
-      if some i.ty.text = d.generic then ordered 2 i.ty.text i.span
+      if some i.ty.text = d.generic then single 3 i.ty.text i.span
       else some (.generic i.ty.text i.span)
-    else if i.ty.text = d.state then ordered 4 i.ty.text i.span
+    else if i.ty.text = d.state then single 5 i.ty.text i.span
     else some (.declaration i.ty.text i.span)
   | .trait t => some (.declaration t.name.text t.span)
   | .spec s => some (.declaration s.name.text s.span)
@@ -272,9 +275,9 @@ def itemClass : Item → Option Nat
     | .atoms => some 0
     | .variant _ => some 1
     | .alias _ => none
-  | .struct s => if s.typeParams.length = 1 then some 2 else some 3
-  | .impl i => if i.typeParams.length = 1 then some 2 else some 4
-  | .model _ => some 5
+  | .struct s => if s.typeParams.length = 1 then some 2 else some 4
+  | .impl i => if i.typeParams.length = 1 then some 3 else some 5
+  | .model _ => some 6
   | _ => none
 
 def itemSites (d : Decls) : Nat → List Item → List Site

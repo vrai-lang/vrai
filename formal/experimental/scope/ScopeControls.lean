@@ -156,6 +156,21 @@ def huge : List ModelEntry → List ModelEntry :=
   | .frame 0 "three_procs" _ => true
   | _ => false
 
+-- A generated check from a bounded variant payload is a request, so the model is in scope.
+#guard inScope (run lim (graph payload) "modes")
+#guard ((inv payload "modes").map fun i => i.generated.map (·.name.text) == ["mode"] &&
+  i.slots.map (Slot.physical i.bounded) == [0]) == some true
+
+-- A second impl of the state struct is refused, so none of its bodies goes unread.
+def twice (g : Graph) : Graph :=
+  { g with files := g.files.map fun file => { file with ast := ⟨file.ast.items.flatMap fun
+    | .impl i => [.impl i, .impl i]
+    | it => [it]⟩ } }
+
+#guard refused ((graph lostUpdate).map fun g => classifyInput lim (twice g) ⟨"two_procs", []⟩) fun
+  | .declaration "State" _ => true
+  | _ => false
+
 /-! Both sides of the depth bound. -/
 
 def depthOf (s m : String) : Nat :=

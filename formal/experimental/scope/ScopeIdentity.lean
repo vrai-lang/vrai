@@ -78,8 +78,8 @@ def DeadlockPolicy.enabled : DeadlockPolicy → Bool
   | .absent => true
   | .explicit _ b _ => b
 
-/-- A generated range check: a bounded type written in a state field, by field position and
-preorder position inside the field type. All generated checks share physical slot 0. -/
+/-- A generated range check: a bounded type written in a state field, or in the payload of
+a variant the field names, by field position and its position among that field's bounds. All generated checks share physical slot 0. -/
 structure GeneratedOcc where
   field : Nat
   name : Ident
