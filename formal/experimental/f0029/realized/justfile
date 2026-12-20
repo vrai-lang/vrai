@@ -92,6 +92,7 @@ audit root:
     root={{quote(root)}}
     logs=("$root"/{family,production}/*.log)
     [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | wc -l) -eq 84 ]]
+    [[ $(grep -hF 'depends on axioms:' "${logs[@]}" | LC_ALL=C sort -u | wc -l) -eq 84 ]]
     if grep -hF 'depends on axioms:' "${logs[@]}" | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
     for name in 'Bridge.Generated.correspondence' 'Induction.Run.recordedProgram' 'Induction.Run.checkedMove' \
         'Induction.Run.derivedStep' 'Induction.Run.nextShape' 'Induction.Run.orderedStep' \
@@ -101,5 +102,6 @@ audit root:
         'Bridge.Generated.Control.templateChecks' 'Bridge.Generated.Control.rejectDomain' \
         'Bridge.Generated.Control.rejectGuard' 'Bridge.Generated.Control.rejectOrder' \
         'Bridge.Generated.Control.rejectPolicy'; do
-        grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "${logs[@]}"
+        grep -hFx "'F0029.$name' depends on axioms: [propext, Classical.choice, Quot.sound]" "${logs[@]}" > /dev/null
     done
+    echo 'PASS 84 distinct standard axiom reports'

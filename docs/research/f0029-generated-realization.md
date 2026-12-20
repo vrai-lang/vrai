@@ -183,3 +183,48 @@ still needs a paired measurement.
 This checkpoint covers the first family only. Barrier reuse, installed
 automatic selection of this endpoint and independent acceptance remain
 open. No signed claim or earlier challenge score changed.
+
+## Checkpoints 17 to 20, frozen barrier reuse failed
+
+The first unchanged run at `87b5468aa80f1d3bc4959290d7c9cda9ef730fc1`
+failed. The [barrier regression](../../formal/experimental/f0029/fixtures/barrier/safe.spock)
+had SHA-256 `a448dea317250bb59e5db2a5a95b13b9474c60f6fcaacdf6f26af6d3be88de5b`.
+The retained installed export for `example` with carrier `Peer` had
+`surface.json` SHA-256 `9e37a5cb2893048acdf9a2130727229c54a37705b0710af74baf6b78f88603aa`.
+The original whole-family challenge result remains a failure.
+
+The direct guarded leaves ran sequentially in checker recipe order in a
+fresh directory, using the same cached dependencies as lockage. The first
+30 passed, including all seven structural preservation obligations,
+production template comparison, checker acceptance, recording, layout and
+call rules. Leaf 31, `DerivedMoves`, exited 1 after 224.95 s. Total leaf
+time was 409.02 s and maximum individual RSS was 2477.9 MiB. The guard
+did not interrupt the run. The first-result manifest has SHA-256
+`fc2106124b0df5e49aab3faf103516d8ef0a5c11f564aa3f86911d289b04d021`
+and the failing log has SHA-256
+`3655774bfae26a89748203ef87587b7161c99b519f299f929737e9541a9d8c69`.
+
+At `DerivedMoves.lean:45`, two expression derivations remained open.
+
+| Call | Open term | Existing production rules missing from synthesis |
+| --- | --- | --- |
+| `start` | `y in self.booted` under the universal quantifier | `FamilyOperators.member_term` |
+| `boot` | `self.booted \| {x}` in the second column | `FamilyOperators.union_term` and `FamilyWrites.singleton_term` |
+
+The missing update value also prevented construction of the record tuple.
+The audit rejected `derivedStep` with `sorryAx` in the failing elaboration.
+The preceding 49 axiom reports were standard. The run stopped there.
+Initialization, predicates, acceptance and corruption controls were
+unreached. There is no production safety certificate or violation from
+this run. No generator edits or retries preceded this report.
+
+For reassessment, the smallest extension appears to be connecting those
+generic rules and `FamilyInitialMap.empty_term` for the empty-set initializer
+to the existing synthesis tactic. The latter is a predicted gap. Later
+stages still require verification. This would be a subsequent development
+run, separate from the frozen result.
+
+The audit recipe now checks its 19 required declarations silently and
+requires 84 distinct standard reports. On the retained lockage logs the
+old recipe repeated 19 lines. The revised audit passed without repeating
+any and rejected a copy with one declaration replaced by a duplicate.
