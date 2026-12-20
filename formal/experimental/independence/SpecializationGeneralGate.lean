@@ -1,5 +1,6 @@
 import SpecializationGeneralBoundKeys
 import SpecializationGeneralCatalog
+import SpecializationGeneralRegistry
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -13,7 +14,9 @@ run_cmd do
                ``BoundRead.keep,
                ``Regression.sharedKey,
                ``Catalog.Well.resolved,
-               ``Catalog.unitAt] do
+               ``Catalog.unitAt,
+               ``Catalog.Well.present,
+               ``Catalog.Well.declarations] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -25,5 +28,7 @@ run_cmd do
 #print axioms Regression.sharedKey
 #print axioms Catalog.Well.resolved
 #print axioms Catalog.unitAt
+#print axioms Catalog.Well.present
+#print axioms Catalog.Well.declarations
 
 end Independence.General
