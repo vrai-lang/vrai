@@ -37,6 +37,15 @@ missing, or an in-scope input that holds an out-of-scope kind, stops the build.
 
 [`test_ledger.py`](test_ledger.py) holds a control for each, run against both real inventories.
 
+## Report
+
+[`report.py`](report.py) counts, from every failing site, the families the issue asks to tell
+apart: the first refusal of each identity, inheritance (based models), models with no requests,
+request entries refused by key (symmetry, refinement, fairness, constraints and the rest), and
+deferred constant initializers by declaration and unsupported source rule. It is committed per
+snapshot as `snapshots/*.report.json` and rebuilt by `just verify`. Effects are not separated:
+the classifier refuses them as declarations, which the report does not split further.
+
 ## Temporal reconciliation
 
 [`temporal.py`](temporal.py) meets every pinned `properties` occurrence with one diagnostic of

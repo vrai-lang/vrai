@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 import ledger
+import report
 import rows as rows_mod
 import temporal
 from anchors import ANCHORS
@@ -494,6 +495,27 @@ class TemporalReconciliation(unittest.TestCase):
                    if e.occurrence.kind is Kind.PROPERTIES else e for e in self.entries]
         with self.assertRaisesRegex(LedgerError, "not in the temporal family"):
             self.reconcile(entries=entries)
+
+
+class Report(unittest.TestCase):
+    def test_committed_reports_follow_their_inventory_and_classifier(self) -> None:
+        for name in SNAPSHOTS:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "r.json"
+                out.write_text(json.dumps(report.report(BASELINE / f"{name}.json", HERE / "snapshots" / f"{name}.sites.jsonl"),
+                                          indent=1, sort_keys=True) + "\n")
+                self.assertEqual(out.read_text(), (HERE / "snapshots" / f"{name}.report.json").read_text())
+            data = json.loads((HERE / "snapshots" / f"{name}.report.json").read_text())
+            self.assertEqual(data["identities"], ANCHORS[name].identities)
+            self.assertEqual(data["admitted_identities"], 6)
+            self.assertEqual(sum(data["first_refusal"].values()), data["identities"] - 6)
+            self.assertGreater(data["deferred_constant_initializers"]["sites"], 0)
+
+    def test_every_constant_refusal_is_kept_with_its_declaration_and_rule(self) -> None:
+        data = json.loads((HERE / "snapshots/pinned.report.json").read_text())["deferred_constant_initializers"]
+        self.assertEqual(sum(d["sites"] for d in data["by_declaration"]), data["sites"])
+        self.assertEqual(sum(data["by_rule"].values()), data["sites"])
+        self.assertTrue(all(d["declaration"] and d["rule"] for d in data["by_declaration"]))
 
 
 class Regenerates(unittest.TestCase):

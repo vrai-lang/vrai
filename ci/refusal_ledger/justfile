@@ -41,6 +41,10 @@ verify dump runner scope_out out:
         cmp "snapshots/$n.sites.jsonl" "$out/$n.sites.jsonl"
         cmp "snapshots/$n.ledger.jsonl" "$out/$n.ledger.jsonl"
     done
+    for n in pinned current; do
+        {{python}} -B report.py "../baseline/snapshots/$n.json" "$out/$n.sites.jsonl" "$out/$n.report.json"
+        cmp "snapshots/$n.report.json" "$out/$n.report.json"
+    done
     {{python}} -B temporal.py build "$out/pinned.ledger.jsonl" "$out/pinned.temporal.jsonl"
     cmp snapshots/pinned.temporal.jsonl "$out/pinned.temporal.jsonl"
 
