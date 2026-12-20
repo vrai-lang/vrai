@@ -45,7 +45,7 @@ fn key(of: &str, kind: ClaimKind, name: &str, occurrence: u32, lo: u32) -> Reque
     RequestKey {
         model: model(of),
         kind,
-        name: QualifiedName::parse(name).unwrap(),
+        name: RequestName::Named(QualifiedName::parse(name).unwrap()),
         specialization: vec![],
         occurrence,
         origin: Origin::Source {
@@ -530,6 +530,31 @@ fn one_occurrence_transported_twice_is_not_an_inventory() {
         result,
         Err(EvidenceError::Inventory(InventoryError::Duplicate(Box::new(first), Box::new(second))))
     );
+}
+
+#[test]
+fn inline_temporal_positions_cannot_relabel_a_claim_or_duplicate_a_site() {
+    let mut first = key("one_proc", ClaimKind::Temporal, "live", 0, 100);
+    assert_eq!(serde_json::to_string(&first.name).unwrap(), r#""live""#);
+    first.name = RequestName::InlineTemporal(0);
+    let wire = serde_json::to_string(&first).unwrap();
+    assert_eq!(serde_json::from_str::<RequestKey>(&wire).unwrap(), first);
+    assert!(serde_json::from_str::<RequestName>(r#""property 1""#).is_err());
+    assert!(serde_json::from_str::<RequestName>(r#"{"inline_temporal":0,"extra":1}"#).is_err());
+    let check = |requests| RequestInventory::new(model("one_proc"), requests, mandatory());
+    let mut second = RequestKey { occurrence: 1, ..first.clone() };
+    let pair = |key| check(vec![resolved(first.clone()), resolved(key)]);
+    assert!(matches!(
+        pair(second.clone()),
+        Err(EvidenceError::Inventory(InventoryError::InvalidInline(_)))
+    ));
+    second.name = RequestName::InlineTemporal(1);
+    assert!(matches!(pair(second), Err(EvidenceError::Inventory(InventoryError::Duplicate(..)))));
+    let wrong_kind = RequestKey { kind: ClaimKind::Invariant, ..first };
+    assert!(matches!(
+        check(vec![resolved(wrong_kind)]),
+        Err(EvidenceError::Inventory(InventoryError::InvalidInline(_)))
+    ));
 }
 
 #[test]

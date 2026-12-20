@@ -359,11 +359,38 @@ pub enum Origin {
         site: SourceSite,
         position: u32,
     },
+    /// A `refines` entry. The request name is the resolved target spec. The mapping,
+    /// written entry span and list position distinguish uses of that spec.
+    Refinement {
+        site: SourceSite,
+        mapping: QualifiedName,
+        position: u32,
+    },
     Generated {
         by: Generator,
         site: SourceSite,
         index: u32,
     },
+}
+
+/// Named claims retain their qualified string on the wire. An inline temporal
+/// expression has no declaration name. Its position counts all effective source
+/// properties, including named ones, starting at zero.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestName {
+    InlineTemporal(u32),
+    #[serde(untagged)]
+    Named(QualifiedName),
+}
+
+impl RequestName {
+    pub fn qualified(&self) -> Option<&str> {
+        match self {
+            Self::Named(name) => Some(name.as_str()),
+            Self::InlineTemporal(_) => None,
+        }
+    }
 }
 
 /// One requested claim (roadmap §5.3): the F0023 key extended with the effective occurrence
@@ -374,7 +401,7 @@ pub enum Origin {
 pub struct RequestKey {
     pub model: ModelKey,
     pub kind: ClaimKind,
-    pub name: QualifiedName,
+    pub name: RequestName,
     pub specialization: Vec<Text>,
     pub occurrence: u32,
     pub origin: Origin,
@@ -424,6 +451,7 @@ impl RequestInventory {
         if mandatory.is_empty() {
             return Err(EvidenceError::Inventory(InventoryError::NoMandatory));
         }
+        let mut property_index = 0usize;
         for (index, request) in requests.iter().enumerate() {
             if request.key.model != model {
                 return Err(EvidenceError::Inventory(InventoryError::ForeignModel(Box::new(
@@ -440,11 +468,23 @@ impl RequestInventory {
                     _ => InventoryError::OutOfOrder(Box::new(request.key.clone())),
                 }));
             }
-            // Two intentional occurrences differ in origin. Equal in everything but the
-            // index, they are one occurrence transported twice.
+            if let RequestName::InlineTemporal(position) = &request.key.name
+                && (request.key.kind != ClaimKind::Temporal
+                    || usize::try_from(*position) != Ok(property_index)
+                    || !matches!(&request.key.origin, Origin::Source { site } if site.lo < site.hi))
+            {
+                return Err(EvidenceError::Inventory(InventoryError::InvalidInline(Box::new(
+                    request.key.clone(),
+                ))));
+            }
+            if request.key.kind == ClaimKind::Temporal {
+                property_index += 1;
+            }
+            // Two intentional occurrences differ in origin. Changing either ordinal
+            // alone cannot turn a repeated source site into another inline request.
             let same_site = |other: &&Request| {
                 other.key.kind == request.key.kind
-                    && other.key.name == request.key.name
+                    && other.key.name.qualified() == request.key.name.qualified()
                     && other.key.specialization == request.key.specialization
                     && other.key.origin == request.key.origin
             };
@@ -492,6 +532,7 @@ impl RequestInventory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InventoryError {
     NoMandatory,
+    InvalidInline(Box<RequestKey>),
     ForeignModel(Box<RequestKey>),
     /// Two requests claim one occurrence: both locations.
     Duplicate(Box<RequestKey>, Box<RequestKey>),

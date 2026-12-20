@@ -287,3 +287,51 @@ fn a_resolution_changed_during_the_run_is_rejected_with_identical_files() {
     // The swap happened and the graph still loads: the rejection is the changed resolution.
     assert!(spec.join("a/X.spock").exists());
 }
+
+#[test]
+fn unsupported_refinement_exits_fifteen_without_search_or_certifying_the_invariant() {
+    let run = Run::new(ACCEPT);
+    run.spec("abs.spock", include_str!("refines-keying/abs.spock"));
+    let file = run.spec("refines.spock", include_str!("refines-keying/refines.spock"));
+    let strict = ["check", "--experimental-certified-run", "--experimental-require-certification"];
+    let (code, out) = run.spock_model(&strict, &file, "m");
+    assert_eq!(code, 15, "{out}");
+    assert_eq!(out["engine"], Value::Null);
+    let report: spock_report::evidence::wire::ReportRecord =
+        serde_json::from_value(out["evidence"].clone()).unwrap();
+    assert_eq!(report.raw.exit, None);
+    assert_eq!(report.certified_claims, 0);
+    let [invariant, refinement] = report.claims.as_slice() else { panic!("{report:?}") };
+    use spock_report::evidence::{ClaimKind, ClaimStatus};
+    assert_eq!(invariant.key.kind, ClaimKind::Invariant);
+    assert!(matches!(invariant.certified, ClaimStatus::Unchecked(_)));
+    assert_eq!(refinement.key.kind, ClaimKind::Refinement);
+    assert!(matches!(refinement.certified, ClaimStatus::Unsupported(_)));
+}
+
+#[test]
+fn ddmin_inherits_one_unsupported_inline_request_in_each_selected_model() {
+    use spock_report::evidence::{ClaimStatus, Origin, RequestName, wire::ReportRecord};
+
+    let run = Run::new(ACCEPT);
+    let source = include_str!("../../../specs/ddmin.spock");
+    let file = run.spec("ddmin.spock", source);
+    let strict = ["check", "--experimental-certified-run", "--experimental-require-certification"];
+    for model in ["ddmin_monotone", "ddmin_stateful", "ddmin_dual_minimal", "ddmin_tight_budget"] {
+        let (code, out) = run.spock_model(&strict, &file, model);
+        assert_eq!(code, 15, "{out}");
+        let report: ReportRecord = serde_json::from_value(out["evidence"].clone()).unwrap();
+        assert_eq!(report.raw.exit, None);
+        assert_eq!(report.claims.len(), 5);
+        let row = &report.claims[4];
+        assert!(matches!(row.certified, ClaimStatus::Unsupported(_)));
+        assert_eq!(row.key.model.binding.model.as_str(), model);
+        assert_eq!(row.key.occurrence, 4);
+        assert_eq!(row.key.name, RequestName::InlineTemporal(0));
+        let Origin::Source { site } = &row.key.origin else { panic!("{row:?}") };
+        assert_eq!(
+            &source[site.lo as usize..site.hi as usize],
+            "eventually(ConcreteState::is_done)"
+        );
+    }
+}
