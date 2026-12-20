@@ -592,7 +592,7 @@ Each replay now gets a new directory and bytewise manifest order.
 The [snapshot](../../formal/experimental/readback/snapshot.py) resolves every
 project import against this checkout. The [module manifest](../../formal/experimental/readback/snapshot.sha256)
 pins the resulting Lean sources including template instantiations. Only the
-five Rust inputs and stock compiler are external. The `stage` and `cp27`
+five Rust inputs and stock compiler are external. The `stage` and `cp29`
 recipes in the read-back justfile use no Git history, patched copies,
 installed modules or alternate source directory.
 
@@ -659,6 +659,59 @@ rejects a planted edge to `ReadBackIndependent` through `ReadBackChecked`.
 Lean also checks the [module list](../../formal/experimental/readback/receipt.modules)
 against the loaded environment before any packet or negative control
 is introduced. The 19 new axiom checks cover the shared endpoints.
+
+## CP29, retained instantiations and #577 review intake
+
+[ReadBackOutcomes](../../formal/experimental/readback/ReadBackOutcomes.lean)
+proves the two instances without premises. Both use the decoded packet and
+the extra sites from a single parse. Neither issues an installed claim.
+
+| Packet | Exact proposed result | Additional check |
+| --- | --- | --- |
+| `tail` | `.closure 13` | Same handler and source under checked closure and CL-531 substitution |
+| `zero` | `.invariant "State::read_back" 0 0 2` | Chronological replay, request 0, physical slot 0, two states |
+
+The [controls](../../formal/experimental/readback/ReadBackOutcomeChecks.lean)
+reject both swapped outcomes, an alternative receipt claiming slot 1 and
+plain fallback for either keyed packet. On `one_proc`, `two_procs` and
+`three_rms` the proposed statement reduces to the existing plain proof
+obligation for every result. Fresh issuance of those receipts is a later
+installed test. This run rechecks the CP26 corruptions, including
+substituted handlers, crossed keys, changed transitions, missing rows,
+request reordering and fabricated diagnoses. It never launches a search.
+
+### Review handoff
+
+The audit-only copy of [StatementAudit](../../formal/experimental/f0029/StatementAudit.lean)
+is byte-identical to `816ce333aaa1cdb0216a75dbce94114b789cee10`.
+[ReadBackStatementAudit](../../formal/experimental/readback/ReadBackStatementAudit.lean)
+compares the two instances and ten shared endpoints to
+[separate reference types](../../formal/experimental/readback/ReadBackExpected.lean)
+with `referenceOK`. It rejects a changed slot in the replay reference.
+The read-back justfile's `cp29` recipe emits `keyed-inventory.tsv` for
+[#577](https://github.com/vrai-lang/vrai/issues/577). The local inventory
+had 12 statements, 46 hypotheses, 951 conditionals and 3,754 obligations.
+No opaque or vacuous findings appeared. Local SHA-256 was
+`eac6cf95a81286755754e49c577e3c9203a7ce1ccb26f89cd2d2d57ab055907c`.
+
+The statement owner must review the definitions reached by these
+statements, the findings, obligations and module policy, and later the
+installed `Run.verified` endpoint and rendering. This intake supplies no
+approved ledger or human sign-off. The dependent input checks are
+specialized to the literal constructor and guarded keyed write/read shape.
+The reference history invariant, simulation, finite box, encoding and
+ordered source correspondence remain handwritten generalization work.
+
+### Local verification
+
+After the CP27 cold build, CP28 rechecked 32 new or affected modules.
+CP29 added five. Each reused module had unchanged source and unchanged
+transitive inputs, with the same five packet bytes. The final inventory
+covers 365 modules, 204 axiom checks (202 standard-only and two axiom-free)
+and 684.02 s summed over the individual guarded checks. The largest
+per-process peak was 2,450,620,416 bytes. The largest object remained
+63,532,048 bytes. These are incremental verification figures. A separate
+cold replay from a detached checkout is the host gate.
 
 ## Remaining proof and integration work
 

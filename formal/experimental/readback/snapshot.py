@@ -18,7 +18,8 @@ CHECKS = {"ReadBackChecks": 19, "ReadBackAudit": 17, "ReadBackProductionChecks":
           "ReadBackEvidenceChecks": 22, "ReadBackTranslationChecks": 17,
           "ReadBackBoundChecks": 13, "ReadBackObserved": 11, "ReadBackPaths": 18,
           "ReadBackTransfer": 20, "ReadBackReplay": 8, "ReadBackRefusals": 8,
-          "ReadBackFirewall": 0, "ReadBackReceiptChecks": 19}
+          "ReadBackFirewall": 0, "ReadBackReceiptChecks": 19,
+          "ReadBackOutcomeChecks": 13, "ReadBackStatementAudit": 0}
 
 
 def specializations() -> dict[str, str]:

@@ -45,7 +45,7 @@ stage packets out:
     python3 -IB snapshot.py "$out" {{quote(packets)}}
     cd "$out"
     shasum -a 256 --check sources.sha256 > sources.checked
-    shasum -a 256 sources.sha256 order audits receipt.modules */rust-run.json > inputs.sha256
+    shasum -a 256 sources.sha256 order audits receipt.modules */rust-run.json | sort -k2 > inputs.sha256
 
 check out:
     #!/usr/bin/env bash
@@ -60,7 +60,14 @@ check out:
     done < audits
     python3 -IB - <<'PY'
     import json
+    from collections import Counter
     from pathlib import Path
+    # Inventory only. The statement owner still has to review and classify every row.
+    rows = Path("keyed-inventory.tsv").read_text().splitlines()
+    kinds = Counter(row.split("\t", 2)[1] for row in rows)
+    if kinds["statement"] != 12 or kinds["vacuous"] or kinds["opaque"]:
+        raise SystemExit(f"unexpected #577 inventory {kinds}")
+    print(f"#577 review inventory {dict(kinds)}")
     totals = []
     for name in Path("order").read_text().splitlines():
         obj = Path(name + ".olean")
@@ -76,7 +83,7 @@ check out:
     PY
 
 # Serial stock-kernel build. No installed modules in the search path.
-cp27 packets out guards: (stage packets out)
+cp29 packets out guards: (stage packets out)
     #!/usr/bin/env bash
     set -euo pipefail
     export LC_ALL=C
