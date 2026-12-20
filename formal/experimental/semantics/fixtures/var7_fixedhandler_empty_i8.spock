@@ -1,0 +1,9 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct i8 { n: Int }
+impl E for i8 { action new() -> Self { i8 { n: 0 } } action tick(self) -> Self { self }  }
+struct S { flag: Bool }
+impl S {
+  action start() -> S { S { flag: true } }
+  action go(self) -> S { self }
+}
+model m { type E = i8; init = S::start; next = S::go; deadlock = false;  }

@@ -1,0 +1,10 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct Fairness { n: Int }
+impl E for Fairness<Int> { fn other(self) -> Bool { true } }
+impl E for Fairness { action new() -> Self { Fairness { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { self }
+}
+model m { type E = Fairness; init = S::start; next = S::go; deadlock = false;  }

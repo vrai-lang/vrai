@@ -760,14 +760,14 @@ theorem implementation_paths {items : List Surface.Item} {effects : List Surface
       cases hkw : t.keyword <;> rw [hkw] at effect <;> first | rfl | contradiction
     · split at h <;> contradiction
 
-/-- Any concrete block contributing methods, inherent or lifted, has a
-local owner. This includes private methods of unselected handlers. -/
+/-- A concrete block contributing methods has a built-in or local owner. -/
 theorem concrete_impl_owner {items : List Surface.Item} {effects : List Surface.TraitItem}
     (ok : implementationIssue items effects = none)
     {i : Surface.ImplItem} (mem : .impl i ∈ items) (concrete : concreteImpl i = true)
     (nonempty : i.items ≠ [])
     (lifted : ∀ p, i.traitPath = some p →
       ∃ t ∈ effects, [t.name.text] = p.segments.map (·.text)) :
+    i.ty.text ∈ builtinImplHeads ∨
     (∃ s : Surface.StructItem, .struct s ∈ items ∧ s.name.text = i.ty.text) ∨
     (∃ t : Surface.TypeItem, .type t ∈ items ∧ t.typeParams = [] ∧ t.name.text = i.ty.text) := by
   unfold implementationIssue at ok
@@ -778,7 +778,10 @@ theorem concrete_impl_owner {items : List Surface.Item} {effects : List Surface.
   cases hp : i.traitPath <;> simp [hp, concrete, nonempty] at h
   case' some p => simp [args, lifted p hp] at h
   all_goals
-    obtain ⟨item, hi, hm⟩ := h
+    by_cases outside : i.ty.text ∈ builtinImplHeads
+    · exact .inl outside
+    right
+    obtain ⟨item, hi, hm⟩ := h outside
     cases item <;> try contradiction
     · right
       exact ⟨_, hi, by simpa using hm⟩
@@ -807,6 +810,75 @@ theorem implementation_admission :
     [var7ImplAliasOwner, var7ImplBase, var7ImplDualFirst, var7ImplDualLast, var7ImplEmpty,
      var7ImplLater, var7ImplOwnerBefore, var7ImplPlain, var7ImplStateBefore,
      var7ImplUnboundOk, var7ImplUnusedGeneric].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- Every storage type, including those on unselected declarations,
+passes the monomorphic storage check before a frame is returned. -/
+theorem admitted_storage {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) : ∀ file ∈ g.files,
+      EffectTypes.supportedStorage file.ast.items = true := by
+  unfold readFrame at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  rename_i valid
+  simpa using valid
+
+/-- An explicit stored trait request always names a lifted interface and
+has no arguments, at any nesting depth visited by the storage check. -/
+theorem stored_trait_request {lifted retained : List String} {fuel : Nat}
+    {p : Surface.Path} {args : List Surface.TypeExpr} {s : Surface.Span}
+    (ok : EffectTypes.storageOk lifted retained fuel (.mk (.anyTrait p args) s) = true) :
+    args = [] ∧ ∃ x, p.segments = [x] ∧ x.text ∈ lifted := by
+  cases fuel with
+  | zero => contradiction
+  | succ n =>
+    rcases p with ⟨segments, span⟩
+    match segments, args with
+    | [x], [] => simpa [EffectTypes.storageOk] using ok
+    | [], _ | _ :: _ :: _, _ | [_], _ :: _ => contradiction
+
+/-- Rust accepts a unique implementation in either order and skips
+unused generic structs. All three are explicit conservative refusals. -/
+theorem stored_request_admission :
+    [var7StoredMissing, var7StoredKeyed, var7StoredAlias, var7StoredUnusedAlias,
+     var7StoredVariant, var7StoredNested, var7StoredQualified, var7StoredUnknown,
+     var7StoredUnknownMono, var7StoredBare, var7StoredNoArgs, var7StoredTwoArgs,
+     var7StoredDual, var7StoredOther, var7StoredAmbiguous, var7StoredPlain,
+     var7StoredOne, var7StoredAfter, var7StoredGeneric].all
+      (fun g => frameGap (load g "m") = some "handle discipline: unsupported stored interface") = true ∧
+    [var7StoredOrdinary, var7StoredUnused, var7StoredDualOk, var7StoredUnselected].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- Reserved declarations, built-in receivers and fixed-width names
+have different lookup rules. A stored handler's substituted field type
+must still denote that handler. -/
+theorem builtin_owner_admission :
+    ([
+      ([var7HeadStructBool], "reserved type Bool"),
+      ([var7HeadStructInt, var7ReservedUnused], "reserved type Int"),
+      ([var7HeadStructNat], "reserved type Nat"),
+      ([var7HeadStructOption, var7HeadVariant, var7ReservedStateOption], "reserved type Option"),
+      ([var7HeadStructSet], "reserved type Set"),
+      ([var7HeadStructSeq, var7ReservedAlias], "reserved type Seq"),
+      ([var7HeadStructMap], "reserved type Map"),
+      ([var7HeadStructTemporal], "reserved type Temporal"),
+      ([var7HeadStructFairness], "reserved type Fairness"),
+      ([var7HeadImplTemporal], "unknown impl owner Temporal"),
+      ([var7HeadImplFairness], "unknown impl owner Fairness"),
+      ([var7HeadImplResult], "unknown impl owner Result"),
+      ([var7HeadImplI8], "unknown impl owner i8"),
+      ([var7HeadPlainOwner], "unknown impl trait Foo"),
+      ([var7ReservedSelfI8, var7ReservedSelfU32, var7FixedhandlerI8, var7FixedhandlerU64],
+        "fixed-width name for a stored handler")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7HeadImplBool, var7HeadImplInt, var7HeadImplNat, var7HeadImplOption, var7HeadImplSet,
+     var7HeadImplSeq, var7HeadImplMap, var7HeadGeneric, var7HeadGenericAlias, var7HeadEffect,
+     var7HeadInherent, var7HeadLifted, var7HeadStructResult, var7ReservedStateOther,
+     var7ReservedStateI8, var7ReservedCtor, var7FixedhandlerEmptyI8, var7FixedhandlerEmptyU64,
+     var7FixedhandlerI128].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -856,6 +928,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.implementation_paths
 #print axioms SourceSem.EffectControls.concrete_impl_owner
 #print axioms SourceSem.EffectControls.implementation_admission
+#print axioms SourceSem.EffectControls.admitted_storage
+#print axioms SourceSem.EffectControls.stored_trait_request
+#print axioms SourceSem.EffectControls.stored_request_admission
+#print axioms SourceSem.EffectControls.builtin_owner_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

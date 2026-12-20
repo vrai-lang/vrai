@@ -1,0 +1,3 @@
+struct Other { n: Int }
+impl Other { action start() -> Self { Other { n: 0 } } action go(self) -> Self { self } }
+model m { init = Other::start; next = Other::go; deadlock = false; }

@@ -704,6 +704,19 @@ def duplicateDeclaration (items : List Item) (es : List ModelEntry) : Option Str
   (declarationScopes items es).findSome? fun (kind, names) =>
     (firstDuplicate [] names).map fun n => kind ++ " " ++ n ++ " is declared twice"
 
+/-- Rust stamps methods on these owners at use (lower/pure_impls.rs).
+Temporal and Fairness are also reserved, but have no such impls. -/
+def builtinImplHeads : List String := ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"]
+
+def reservedType : Item → Option String
+  | .struct s => check s.name s.typeParams
+  | .type t => check t.name t.typeParams
+  | _ => none
+where
+  check (name : Ident) (params : List Ident) : Option String :=
+    if params.isEmpty && name.text ∈ "Temporal" :: "Fairness" :: builtinImplHeads
+    then some name.text else none
+
 /-- Rust keeps parameterized blocks out of the concrete callable table
 (`fn_items`). Neither the state nor a selected handler is generic here. -/
 def concreteImpl (i : ImplItem) : Bool :=
@@ -724,7 +737,7 @@ def implementationIssue (items : List Item) (effects : List TraitItem) : Option 
     | _ => none
   items.findSome? fun
     | .impl i =>
-      let owner := if concreteImpl i && !i.items.isEmpty && i.ty.text ∉ owners then
+      let owner := if concreteImpl i && !i.items.isEmpty && i.ty.text ∉ (builtinImplHeads ++ owners) then
           some ("unknown impl owner " ++ i.ty.text)
         else none
       match i.traitPath with
@@ -833,6 +846,32 @@ def payloads : TypeDef → List TypeExpr
     | .none => []
     | .positional ts => ts
     | .named fs => fs.map (·.ty)
+
+/-- A retained trait needs instance resolution even in an unused field.
+The frame only binds lifted interfaces, so refuse storage requiring the
+generic resolver. Check alias targets and variant payloads as well. -/
+def storageTypes (items : List Item) : List TypeExpr :=
+  items.flatMap fun
+    | .struct s => s.fields.map (·.ty)
+    | .type t => payloads t.def_
+    | _ => []
+
+def storageOk (lifted retained : List String) : Nat → TypeExpr → Bool
+  | 0, _ => false
+  | n + 1, .mk k _ =>
+    match k with
+    | .anyTrait ⟨[x], _⟩ [] => x.text ∈ lifted
+    | .anyTrait .. => false
+    | .path ⟨[x], _⟩ ts =>
+      (x.text ∉ retained || (ts.isEmpty && x.text ∈ lifted)) && ts.all (storageOk lifted retained n)
+    | _ => (components k).all (storageOk lifted retained n)
+
+def supportedStorage (items : List Item) : Bool :=
+  let lifted := (localInterfaces items).map (·.name.text)
+  let retained := items.filterMap fun
+    | .trait t => if t.typeParams.isEmpty then none else some t.name.text
+    | _ => none
+  (storageTypes items).all (storageOk lifted retained 64)
 
 def edges : Item → List (String × List String)
   | .struct s => [(s.name.text, s.fields.flatMap (typeNames 64 ·.ty) ++ s.derived.flatMap fnNames)]
@@ -1144,6 +1183,9 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()
   itemsRead items
+  match items.findSome? reservedType with
+  | some name => .gap (.frame ("handle discipline: reserved type " ++ name))
+  | none => pure ()
   let model ← selectModel m items
   let es := model.entries
   entriesRead es
@@ -1214,6 +1256,10 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
       else if let some w := duplicateCallable [] (callableKeys items) then some w
       else if let some w := duplicateDeclaration items es then some w
       else if names = [] then none
+      -- A fixed-width spelling in the substituted storage type denotes a scalar.
+      else if bound.any (fun (i, b) => fixedWidthName b.struct.name.text &&
+        state.fields.any (fun d => EffectTypes.fieldIface names d.ty == some i)) then
+        some "fixed-width name for a stored handler"
       else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
         some w
       else if !(state.fields.all fieldOk) ∨
@@ -1277,6 +1323,9 @@ def storedInterfaces (g : Graph) : List String :=
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with
   | .ok fr =>
+    if !(g.files.all fun file => EffectTypes.supportedStorage file.ast.items) then
+      .gap (.frame "handle discipline: unsupported stored interface")
+    else
     match (storedInterfaces g).find? (fun i => i ∉ fr.bound.map Prod.fst) with
     | some i => .gap (.frame ("handle discipline: no handler for " ++ i))
     | none => .ok fr
@@ -1287,6 +1336,7 @@ theorem stored_interfaces_bound {g : Graph} {m : String} {fr : Frame}
     (h : readFrame g m = .ok fr) :
     ∀ i ∈ storedInterfaces g, i ∈ fr.bound.map Prod.fst := by
   unfold readFrame at h
+  split at h <;> try contradiction
   split at h <;> try contradiction
   split at h <;> try contradiction
   cases h

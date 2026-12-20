@@ -1,0 +1,13 @@
+struct Z { n: Int }
+impl A<Int> for Z { action put(self, x: Int) -> Self { self } }
+effect A<T> { action put(self, x: T) -> Self; }
+struct Box { f: any A<Int> }
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct H { n: Int }
+impl E for H { action new() -> Self { H { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { self }
+}
+model m { type E = H; init = S::start; next = S::go; deadlock = false;  }

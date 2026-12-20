@@ -1498,6 +1498,41 @@
    "kind": "ok"
   }
  },
+ "var7_fixedhandler_empty_i8.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_fixedhandler_empty_u64.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_fixedhandler_i128.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_fixedhandler_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `i8`, found `i8`"
+  }
+ },
+ "var7_fixedhandler_u64.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `u64`, found `u64`"
+  }
+ },
  "var7_fn_result.spock": {
   "exit": 150,
   "m": {
@@ -1566,6 +1601,202 @@
   "m": {
    "kind": "error",
    "message": "only the model's `init` makes a E"
+  }
+ },
+ "var7_head_effect.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_generic.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_generic_alias.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_fairness.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type Fairness"
+  }
+ },
+ "var7_head_impl_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type i8"
+  }
+ },
+ "var7_head_impl_int.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_map.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_nat.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_option.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_result.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type Result"
+  }
+ },
+ "var7_head_impl_seq.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_set.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_impl_temporal.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type Temporal"
+  }
+ },
+ "var7_head_inherent.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_lifted.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_plain_owner.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait Foo"
+  }
+ },
+ "var7_head_struct_bool.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Bool is a built-in type"
+  }
+ },
+ "var7_head_struct_fairness.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Fairness is a built-in type"
+  }
+ },
+ "var7_head_struct_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Int is a built-in type"
+  }
+ },
+ "var7_head_struct_map.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Map is a built-in type"
+  }
+ },
+ "var7_head_struct_nat.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Nat is a built-in type"
+  }
+ },
+ "var7_head_struct_option.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Option is a built-in type"
+  }
+ },
+ "var7_head_struct_result.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_head_struct_seq.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Seq is a built-in type"
+  }
+ },
+ "var7_head_struct_set.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Set is a built-in type"
+  }
+ },
+ "var7_head_struct_temporal.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Temporal is a built-in type"
+  }
+ },
+ "var7_head_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Option is a built-in type"
   }
  },
  "var7_hidden_binding_other.spock": {
@@ -2965,6 +3196,62 @@
    "kind": "ok"
   }
  },
+ "var7_reserved_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Seq is a built-in type"
+  }
+ },
+ "var7_reserved_ctor.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_reserved_self_i8.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `i8`, found `i8`"
+  }
+ },
+ "var7_reserved_self_u32.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `u32`, found `u32`"
+  }
+ },
+ "var7_reserved_state_i8.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_reserved_state_option.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Option is a built-in type"
+  }
+ },
+ "var7_reserved_state_other.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_reserved_unused.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Int is a built-in type"
+  }
+ },
  "var7_root_const_label.spock": {
   "exit": 150,
   "m": {
@@ -3132,6 +3419,167 @@
   "m": {
    "kind": "error",
    "message": "`H::readit` uses a `spec fn` and cannot be called in action `H::tick`"
+  }
+ },
+ "var7_stored_after.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_ambiguous.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has multiple implementations and a model binds one: pin it with `type A = ..;`, choose one with `--model m[A<Int>=Z` / `A<Int>=Y]`, or check each with `type A = any A;`"
+  }
+ },
+ "var7_stored_bare.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "A takes 0 type arguments"
+  }
+ },
+ "var7_stored_dual.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait E<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_dual_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_generic.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_keyed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_missing.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`any A` cannot appear inside `Seq`; store it directly in a struct field"
+  }
+ },
+ "var7_stored_no_args.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A takes 1 type arguments, not 0"
+  }
+ },
+ "var7_stored_one.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_other.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_plain.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_qualified.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait Other::A"
+  }
+ },
+ "var7_stored_two_args.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A takes 1 type arguments, not 2"
+  }
+ },
+ "var7_stored_unknown.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait Missing"
+  }
+ },
+ "var7_stored_unknown_mono.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no trait Missing"
+  }
+ },
+ "var7_stored_unselected.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_stored_unused_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "trait A<Int> has no implementations in scope"
+  }
+ },
+ "var7_stored_variant.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`any A` cannot appear inside a variant payload; store it directly in a struct field"
   }
  },
  "var7_successive.spock": {

@@ -391,11 +391,69 @@ Of the 466 original runs, five changed from READY to REFUSE.
 before the duplicate method. The totals are 4 READY, 71 GAP, 334 REFUSE,
 55 PASS and two PARSE.
 
+### Reserved declarations and built-in owners (row 31)
+
+[Rust reserves nine concrete type names](../../../spock/crates/spock_types/src/lower.rs#L1878-L1883)
+but [allows seven built-in impl heads](../../../spock/crates/spock_types/src/lower/pure_impls.rs#L17-L25).
+`reservedType` checks non-generic structs and type declarations before
+handler lookup. `concrete_impl_owner` now includes the built-in alternative
+for inherent blocks, including those lifted from interfaces. A handler name
+that spells a fixed-width integer resolves as a scalar when substituted into
+state storage. The frame refuses that use without excluding the same spelling
+as an unused binding or a state owner. `builtin_owner_admission` checks both
+directions of the original owner mismatch.
+
+| Name | Both refuse a concrete declaration | Inherent impl |
+|---|---|---|
+| Bool | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_bool.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_bool.spock) |
+| Int | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_int.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_int.spock) |
+| Nat | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_nat.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_nat.spock) |
+| Set | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_set.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_set.spock) |
+| Seq | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_seq.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_seq.spock) |
+| Map | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_map.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_map.spock) |
+| Option | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_option.spock) | [accepted](../../../formal/experimental/semantics/fixtures/var7_head_impl_option.spock) |
+| Temporal | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_temporal.spock) | [refused](../../../formal/experimental/semantics/fixtures/var7_head_impl_temporal.spock) |
+| Fairness | [handler](../../../formal/experimental/semantics/fixtures/var7_head_struct_fairness.spock) | [refused](../../../formal/experimental/semantics/fixtures/var7_head_impl_fairness.spock) |
+
+| Other cases | Both refuse | Both accept |
+|---|---|---|
+| Declarations | [alias](../../../formal/experimental/semantics/fixtures/var7_reserved_alias.spock), [unused](../../../formal/experimental/semantics/fixtures/var7_reserved_unused.spock), [state option](../../../formal/experimental/semantics/fixtures/var7_reserved_state_option.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_head_variant.spock) | [state other](../../../formal/experimental/semantics/fixtures/var7_reserved_state_other.spock), [state i8](../../../formal/experimental/semantics/fixtures/var7_reserved_state_i8.spock), [ctor](../../../formal/experimental/semantics/fixtures/var7_reserved_ctor.spock), [struct result](../../../formal/experimental/semantics/fixtures/var7_head_struct_result.spock), [generic](../../../formal/experimental/semantics/fixtures/var7_head_generic.spock), [generic alias](../../../formal/experimental/semantics/fixtures/var7_head_generic_alias.spock), [effect](../../../formal/experimental/semantics/fixtures/var7_head_effect.spock) |
+| Built-in heads | [impl result](../../../formal/experimental/semantics/fixtures/var7_head_impl_result.spock), [impl i8](../../../formal/experimental/semantics/fixtures/var7_head_impl_i8.spock), [unknown trait](../../../formal/experimental/semantics/fixtures/var7_head_plain_owner.spock) | [generic Option](../../../formal/experimental/semantics/fixtures/var7_head_inherent.spock), [lifted Int](../../../formal/experimental/semantics/fixtures/var7_head_lifted.spock) |
+| Fixed-width handler | [i8](../../../formal/experimental/semantics/fixtures/var7_fixedhandler_i8.spock), [u64](../../../formal/experimental/semantics/fixtures/var7_fixedhandler_u64.spock), [self i8](../../../formal/experimental/semantics/fixtures/var7_reserved_self_i8.spock), [self u32](../../../formal/experimental/semantics/fixtures/var7_reserved_self_u32.spock) | [unused i8](../../../formal/experimental/semantics/fixtures/var7_fixedhandler_empty_i8.spock), [unused u64](../../../formal/experimental/semantics/fixtures/var7_fixedhandler_empty_u64.spock), [i128](../../../formal/experimental/semantics/fixtures/var7_fixedhandler_i128.spock) |
+
+At `1788ac9a4`, Lean admitted 16 of these Rust negatives and refused
+eight Rust positives. The other six refusals and 11 successes are unchanged.
+
+### Generic storage (row 129)
+
+[Rust resolves each request](../../../spock/crates/spock_types/src/lower/traits.rs#L1178-L1188)
+and [rejects missing or ambiguous choices](../../../spock/crates/spock_types/src/lower/generics.rs#L770-L791).
+The experimental frame binds only local monomorphic effects. It now checks
+storage in every declaration, including fields of unused structs, alias
+targets and variant payloads. `admitted_storage` connects successful frame
+admission to that check. `stored_trait_request` proves that a checked
+explicit request names a lifted interface with no arguments. The check
+recurses through type components and refuses at depth exhaustion.
+It does not implement generic instance selection.
+
+| Outcome | Controls for `stored_request_admission` |
+|---|---|
+| Both refuse | [missing](../../../formal/experimental/semantics/fixtures/var7_stored_missing.spock), [keyed](../../../formal/experimental/semantics/fixtures/var7_stored_keyed.spock), [alias](../../../formal/experimental/semantics/fixtures/var7_stored_alias.spock), [unused alias](../../../formal/experimental/semantics/fixtures/var7_stored_unused_alias.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_stored_variant.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_stored_nested.spock), [qualified](../../../formal/experimental/semantics/fixtures/var7_stored_qualified.spock), [unknown](../../../formal/experimental/semantics/fixtures/var7_stored_unknown.spock), [unknown mono](../../../formal/experimental/semantics/fixtures/var7_stored_unknown_mono.spock), [bare](../../../formal/experimental/semantics/fixtures/var7_stored_bare.spock), [no args](../../../formal/experimental/semantics/fixtures/var7_stored_no_args.spock), [two args](../../../formal/experimental/semantics/fixtures/var7_stored_two_args.spock), [dual](../../../formal/experimental/semantics/fixtures/var7_stored_dual.spock), [wrong argument](../../../formal/experimental/semantics/fixtures/var7_stored_other.spock), [ambiguous](../../../formal/experimental/semantics/fixtures/var7_stored_ambiguous.spock), [no lifted effect](../../../formal/experimental/semantics/fixtures/var7_stored_plain.spock) |
+| Both admit | [ordinary](../../../formal/experimental/semantics/fixtures/var7_stored_ordinary.spock), [unused](../../../formal/experimental/semantics/fixtures/var7_stored_unused.spock), [lifted namesake](../../../formal/experimental/semantics/fixtures/var7_stored_dual_ok.spock), [unused template](../../../formal/experimental/semantics/fixtures/var7_stored_unselected.spock) |
+| Rust admits and Lean refuses | [unique before](../../../formal/experimental/semantics/fixtures/var7_stored_one.spock), [unique after](../../../formal/experimental/semantics/fixtures/var7_stored_after.spock), [uninstantiated struct](../../../formal/experimental/semantics/fixtures/var7_stored_generic.spock) |
+
+All 16 storage negatives loaded at `1788ac9a4`. The three conservative
+exceptions are in `rust_controls.py`. The 552 previous selections are
+unchanged. The table now has 616 selections in 539 files, including 420
+effect selections. In the original 466 runs, only `gen_missing_impl`
+changes direction. `gen_no_binding`, `gen_no_target` and `gen_ambig` now
+refuse at the frame before evaluation. The totals are 3 READY, 71 GAP,
+335 REFUSE, 55 PASS and two PARSE.
+
 ### Remaining READY cases
 
 | Rule IDs | Runs | Outstanding check |
 |---|---:|---|
-| 129 | 1 | An unsatisfied generic implementation. |
 | 143–144 | 3 | Wrong operation argument type, handler field value type or operation return expression type. |
 
 ### Exposure of the four pilot selections
@@ -614,7 +672,7 @@ control and eight inputs added after the 466-run audit.
 | 126 | An enumerated binding must use the same interface identity and type arguments on both sides | [lower/traits.rs:430-456](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L430-L456)<br>[lower.rs:848](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L848) | [MISSING enumeration, 98-106 entry gap](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L98) | MISSING | `enumeration_wrong` REFUSE<br>`bad_any_base` REFUSE<br>`enumeration_same` GAP |
 | 127 | Unique trait name, member name, type parameter name in retained traits, even when unused | [lower/traits.rs:924-962](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L924-L962) | [MISSING at 664-676, no nonempty trait parameter list checked](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L664) | MISSING | [generic_trait_clash](../../../formal/experimental/semantics/fixtures/var7_registry_generic_trait_clash.spock) READY → REFUSE<br>[generic_trait_dupe](../../../formal/experimental/semantics/fixtures/var7_registry_generic_trait_dupe.spock) READY → REFUSE<br>[generic_param_dupe](../../../formal/experimental/semantics/fixtures/var7_registry_generic_param_dupe.spock) READY → REFUSE |
 | 128 | Correct arity of trait arguments and unique implementing type per trait instance | [lower/traits.rs:984-1026](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L984-L1026)<br>[lower/generics.rs:481-496](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L481-L496)<br>[lower/generics.rs:530-555](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L530-L555) | [MISSING generic binding, excluded at 98-106,653](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L98) | MISSING | `gen_unknown_arity` REFUSE<br>`gen_dup_impl` REFUSE |
-| 129 | Pinned target must be a struct implementing the instance. Without a pin require an active unambiguous choice | [lower/traits.rs:1100-1213](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L1100-L1213)<br>[lower/generics.rs:596-630](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L596-L630)<br>[lower/generics.rs:770-791](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L770-L791) | MISSING generic resolution. Binding or init gap | MISSING | `gen_wrong` REFUSE<br>`gen_pin_type` GAP<br>`gen_unknown` REFUSE<br>`gen_no_binding` GAP<br>`gen_ambig` REFUSE<br>`gen_missing_impl` READY |
+| 129 | Pinned target must be a struct implementing the instance. Without a pin require an active unambiguous choice | [lower/traits.rs:1100-1213](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L1100-L1213)<br>[lower/generics.rs:596-630](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L596-L630)<br>[lower/generics.rs:770-791](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L770-L791) | MISSING generic resolution. Binding or init gap | MISSING | `gen_wrong` REFUSE<br>`gen_pin_type` GAP<br>`gen_unknown` REFUSE<br>`gen_no_binding` GAP<br>`gen_ambig` REFUSE<br>[gen_missing_impl](../../../formal/experimental/semantics/fixtures/var7_stored_missing.spock) READY → REFUSE |
 | 130 | Validate every retained impl, including unselected. Private effect helpers allowed. Missing methods rejected | [lower/traits.rs:1415-1440](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/traits.rs#L1415-L1440)<br>[lower/generics.rs:866-935](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L866-L935)<br>[lower/generics.rs:1026-1041](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L1026-L1041) | [MISSING generic pass. 651-661 selects a single impl](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L651) | MISSING | `gen_miss` REFUSE<br>`gen_private` GAP<br>`gen_new_fn` GAP<br>`gen_helper_action` GAP |
 | 131 | Kind, spec flag and exact receiver mode including move versus borrow | [lower/generics.rs:935-972](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L935-L972) | [MISSING generic pass. Monomorphic 571-572 has different mode asymmetry](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L571) | MISSING | `gen_kind` REFUSE<br>`gen_spec` REFUSE<br>`gen_mode` REFUSE |
 | 132 | Resolve Self to the implementing type, check parameter count and instantiated positional and return types, no formula callable | [lower/generics.rs:879-916](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L879-L916)<br>[lower/generics.rs:973-1025](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower/generics.rs#L973-L1025)<br>[lower.rs:2208](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/spock/crates/spock_types/src/lower.rs#L2208) | [MISSING. 519-534 source syntax only](https://github.com/vrai-lang/vrai/blob/011556cca3280f27a9d16455e644edae403b29a5/formal/experimental/semantics/SemFrame.lean#L519) | MISSING | `gen_arity` REFUSE<br>`gen_param` REFUSE<br>`gen_ret` REFUSE<br>`generic_formula` REFUSE |

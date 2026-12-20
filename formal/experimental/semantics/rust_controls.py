@@ -59,6 +59,10 @@ EXCEPTIONS = {
     ("var7_registry_shadow_first.spock", "m"): "last declaration hides a different operation set",
     ("var7_registry_identical.spock", "m"): "two identical interfaces with one name",
     ("var7_registry_unused.spock", "m"): "duplicate unused interface",
+    # The frame never consults Rust's generic instance resolver, even for unused storage.
+    ("var7_stored_one.spock", "m"): "stored generic instance with one implementation",
+    ("var7_stored_after.spock", "m"): "stored generic instance with a later implementation",
+    ("var7_stored_generic.spock", "m"): "generic storage in an uninstantiated struct",
 }
 
 

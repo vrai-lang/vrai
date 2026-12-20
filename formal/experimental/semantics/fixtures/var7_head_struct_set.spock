@@ -1,0 +1,10 @@
+effect E { action new() -> Self; action tick(self) -> Self;  }
+struct Set { n: Int }
+impl E for Set<Int> { fn other(self) -> Bool { true } }
+impl E for Set { action new() -> Self { Set { n: 0 } } action tick(self) -> Self { self }  }
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { self }
+}
+model m { type E = Set; init = S::start; next = S::go; deadlock = false;  }

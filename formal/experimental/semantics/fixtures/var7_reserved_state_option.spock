@@ -1,0 +1,3 @@
+struct Option { n: Int }
+impl Option { action start() -> Self { Option { n: 0 } } action go(self) -> Self { self } }
+model m { init = Option::start; next = Option::go; deadlock = false; }
