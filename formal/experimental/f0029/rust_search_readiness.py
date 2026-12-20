@@ -125,6 +125,10 @@ def readiness(directory: Path) -> None:
         claim = result["claim"]
         evidence = result["evidence"]
         identity = evidence["identity"]
+        assumptions = identity["certification"]["assumptions"]
+        require(isinstance(assumptions, list) and
+                "Lean compiled #eval rendering of F0029.RustSearch.response into verified.json" in assumptions,
+                f"{model}: missing compiled rendering assumption")
         cert = evidence["certification"]
         require(claim["schema"] == "vrai.rust-search-claim/1" and
                 evidence["schema"] == "vrai.evidence-report/1" and

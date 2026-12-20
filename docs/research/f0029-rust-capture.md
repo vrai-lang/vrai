@@ -70,12 +70,14 @@ source scope, checker digest, invocation nonce and receipt together.
    private packet bytes and checks compiled import edges and endpoint axioms.
    The Lean decoder and quotation bridge supply the concrete packet.
    The issuance gate is `Run.verified : Established capture.1 capture.2`.
-   The `AFTER` wrapper reasserts that type, then applies
-   [response](../../formal/experimental/f0029/RustSearchReadiness.lean)
-   to that same pair to render `verified.json`. The earlier executable,
-   row and frontend summaries must agree byte for byte. The renderer,
-   JSON encoding, Python comparison and reply transport are trusted.
-   The theorem does not certify arbitrary serialized report bytes.
+   The `AFTER` wrapper reasserts that type. Lean's compiled `#eval` applies
+   [F0029.RustSearch.response](../../formal/experimental/f0029/RustSearchReadiness.lean)
+   to that same pair and writes `verified.json`. The kernel theorem covers
+   the typed capture and result. Connecting it to these JSON bytes requires
+   trusting compiled evaluation and rendering. Both receipts disclose this
+   assumption under `evidence.identity.certification.assumptions`.
+   The earlier executable, row and frontend summaries must agree byte for
+   byte. JSON encoding, Python comparison and reply transport are trusted too.
 4. Only after those checks does Python write `claim.json` with the exact
    packet digest. Rust checks the subprocess success marker, reply digest,
    input, model, nonce, count or named failure, occurrence, physical slot,
