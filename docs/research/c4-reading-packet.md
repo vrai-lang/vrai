@@ -122,7 +122,7 @@ All links are at N unless marked. None of these changed in PR #499 except where 
 
 | Declaration | Where | Role |
 |---|---|---|
-| `trFair` | [`Tr/Model.lean:185-186`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L185-L186) | Translates the whole fairness list. Fails on a `changes:` view, a non-list, or any action body it cannot translate. |
+| `trFair` | [`Tr/Model.lean:185-186`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L185-L186) | Translates the fairness setting through `trFairIn`. See the accepted and rejected forms below the table. |
 | `trFairIn` | [`Tr/Model.lean:145`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L145) | The list traversal behind `trFair`. A failure anywhere in the list fails the whole list. |
 | `setting` | [`Tr/Model.lean:212-214`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L212-L214) | The winning `fairness` entry, so `none` means the setting is absent. |
 | `stateless` | [`Tr/Model.lean:375-380`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L375-L380) | The assumption-only branch of `trModelWith`, which returns before fairness is read. |
@@ -136,6 +136,26 @@ All links are at N unless marked. None of these changed in PR #499 except where 
 | `trModelSym` | [`Tr/Sym.lean:41-45`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Sym.lean#L41-L45) | Unchanged. Calls `trModel`, so it inherits the refusal. |
 | `FairViews.sourceModel` | [`Tr/FairViews.lean:121-129`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/FairViews.lean#L121-L129) | New. The experimental projected-fairness reader passed to `trModelWith`. It fails unless every action and view translates. |
 | `FairViews.checked` | [`Tr/FairViews.lean:175-189`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/FairViews.lean#L175-L189) | Changed. Previously called `accept`. Now runs `Front.run`, `trFullFrom st (sourceModel st)` and `disciplineOf` inline, because ordinary `accept` now refuses the `changes:` views this command exists to read. |
+
+**Forms `trFairIn` accepts and rejects**
+([`Tr/Model.lean:145-183`](https://github.com/vrai-lang/vrai/blob/4dbd2e54ca77249dbca4dddf58d75d53cce501a0/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L145-L183)).
+It accepts the following, nested in any combination:
+
+- a list `[c1, ..., cn]`, whose translated entries are concatenated in order;
+- a block with no statements, read as its tail expression;
+- a single call `weakly_fair(A)` or `strongly_fair(A)` with exactly one unnamed argument.
+  `A` must be a path to an action or a one-parameter closure over the state, and its body
+  must translate. A singleton call needs no surrounding list;
+- `for all x in D { c }`, when `D` is a domain the translator can enumerate and the binder
+  is a plain variable. An empty domain gives `[]`;
+- a path to a function with no parameters and no statements, whose tail is itself one of
+  these forms.
+
+It rejects everything else, with an error. That includes a call with a named argument such
+as `changes:`, or with more than one argument; any other call name; an argument that is
+neither an action nor a closure; an action body the translator cannot read; a binder
+pattern that needs `let`s; a domain it cannot enumerate; a function with parameters or
+statements; and running out of fuel. A failure anywhere fails the whole setting.
 
 Every constructor of a typed `Model` in `Surface/Tr` was checked for a fairness fallback.
 `trModelWith` (via `fairOf` or `sourceModel`), `trSpec` and `trFx` all fail on a failed
@@ -202,8 +222,9 @@ exported by the in-tree `surface_ast_dump`:
 
 - **The merged tree compiles.** Every module that imports `Tr.Model`, directly or
   transitively, compiled with stock Lean, except the 42 verdict modules under
-  `Pipeline.Proofs`, which are left to hosted lean-full (901 modules including
-  dependencies). `temporal.lean`, `WholeJointTest.lean` and `WholeTemporalTest.lean` also
+  `Pipeline.Proofs` (901 modules including dependencies). Those 42 heavy verdict modules
+  are covered only by the hosted `pipeline.yml` build, not by this local run or an ordinary
+  lean-full run. `temporal.lean`, `WholeJointTest.lean` and `WholeTemporalTest.lean` also
   pass on the merged tree.
 - **Axioms.** Every constant of the 24 changed Lean modules (975 theorems among 2230
   constants), plus `tr_meaning_of_accept`, depends only on `propext`, `Classical.choice` and
