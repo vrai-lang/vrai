@@ -6,6 +6,32 @@ b3-negative:
 b3-row-stage packet sha out:
     python3 -IB ../../../ci/experimental/f0029/row_cost.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
 
+# Isolated B0 source contract. Reuse the exporter and shared parents only.
+b0-stage install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    install=$(cd {{quote(install)}} && pwd -P)
+    mkdir {{quote(out)}}
+    out=$(cd {{quote(out)}} && pwd -P)
+    [[ "$out" != *:* && "$install" != *:* ]]
+    (cd ../../../spock/crates/spock/tests/fixtures && "$install/surface_ast_dump" --inventory b0_swap.spock) > "$out/b0.json"
+    for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission B0Guarantee B0Fixture B0Controls; do
+        cp "$leaf.lean" "$out/"
+        echo "$leaf" >> "$out/modules.list"
+    done
+
+b0-contract install out: (b0-stage install out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    install=$(cd {{quote(install)}} && pwd -P)
+    lean=$(cat "$install/checker/tools")
+    cd {{quote(out)}}
+    export LEAN_PATH="$(pwd -P):$install/checker/modules"
+    while read -r leaf; do
+        "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean" </dev/null
+    done < modules.list
+
 b3-install out:
     #!/usr/bin/env bash
     set -euo pipefail

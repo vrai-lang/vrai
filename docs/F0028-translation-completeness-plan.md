@@ -21,6 +21,11 @@ count separately because concrete translation ignores refinement.
 
 ## Decision
 
+The experimental [B0 contract](research/f0029-b0.md) fixes a first
+Boolean-record fragment. Translation completeness takes ordinary checker
+acceptance as a premise. Proving the checker accepts all eligible B0
+sources is a separate goal. The broader obligations in #248 and #249 remain open.
+
 Use [#440's revised criterion](https://github.com/vrai-lang/vrai/issues/440#issuecomment-7782350144)
 as the body rule. Prove #248 for plain records, then extend one inventory
 and assembly. Write the source observations in step 4a now. Start the

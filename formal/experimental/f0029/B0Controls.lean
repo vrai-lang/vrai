@@ -95,6 +95,16 @@ theorem exclusions :
       {installed with layout := 0} := by
   decide +kernel
 
+def misspell : Expr → Expr
+  | .mk (.field self field) s => .mk (.field self {field with text := "mist"}) s
+  | e => e
+
+/-- Keep the four-byte field site, even though the enclosing read and
+    the later malformed method both have different spans. -/
+theorem exactSite :
+    classify installed (edit "daylight" misspell (edit "contexts" unsupported graph)) "three_rms" =
+      .excluded ⟨.unknownField "mist", some ⟨296,300⟩⟩ := by rfl
+
 /-- Reverse the three independent declaration schedules. Keep field
     assignments and request sites in their original written order. -/
 def reordered : Graph :=
@@ -126,7 +136,7 @@ run_cmd do
   for decl in [``position_get, ``simultaneous, ``Reads.accepted, ``Reads.unique,
       ``tabulate_get, ``source_iff, ``boundary, ``installed_language, ``classify_ok,
       ``classify_excluded, ``disjoint, ``exclusion, ``reading_unique, ``classify_independent,
-      ``inhabited, ``eligible, ``edges, ``defaultEdges, ``exclusions, ``permutation] do
+      ``inhabited, ``eligible, ``edges, ``defaultEdges, ``exclusions, ``exactSite, ``permutation] do
     let axioms ← Lean.collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unchecked proof or unapproved axiom for {decl}"
@@ -137,4 +147,5 @@ run_cmd do
 #print axioms eligible
 #print axioms edges
 #print axioms exclusions
+#print axioms exactSite
 end F0029.B0.Fixture

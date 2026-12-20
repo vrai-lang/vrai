@@ -8,6 +8,7 @@ on:
       - "spock/crates/spock/src/certified_strict/search*"
       - "spock/crates/spock/src/certified_strict/search/**"
       - "spock/crates/spock/tests/fixtures/singleton_search.spock"
+      - "spock/crates/spock/tests/fixtures/b0_swap.spock"
       - "spock/crates/spock_engine/src/search.rs"
       - "spock/specs/lost_update.spock"
       - "spock/specs/tcommit.spock"
@@ -49,6 +50,8 @@ jobs:
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
       - name: Recheck the 34-state tcommit closure in a fresh invocation
         run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"
+      - name: Check the experimental B0 source contract and native fixture
+        run: just -f formal/experimental/f0029/b3.just b0-contract "$RUNNER_TEMP/b3/install" "$RUNNER_TEMP/b0"
 
   scan-logs:
     if: always()

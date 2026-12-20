@@ -17,6 +17,14 @@ the producer and the translation. Existing proofs supply semantic requirements,
 reusable results and regression tests. Retire a recovery proof only after
 all callers and the claim it supports have been accounted for.
 
+## Experimental Boolean records
+
+The [B0 contract](research/f0029-b0.md) fixes the source language, operational
+observations, bounds and first refusals for #543. A single structural proof
+must cover every eligible, ordinarily accepted graph. Its intended consumer
+is the installed Rust search verifier through `Components.establish`. Source
+admission is proved. Production correspondence and installation remain open.
+
 ## Finite Rust evidence
 
 The [#585 foundation](research/f0029-rust-consumer.md) verifies two captured
