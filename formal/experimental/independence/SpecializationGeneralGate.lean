@@ -4,6 +4,7 @@ import SpecializationGeneralRegistry
 import SpecializationGeneralArguments
 import SpecializationGeneralCache
 import SpecializationGeneralEnsure
+import SpecializationGeneralPlan
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -31,7 +32,10 @@ run_cmd do
                ``Job.check,
                ``stamp,
                ``matched,
-               ``ensure] do
+               ``ensure,
+               ``Plan.Sound.add,
+               ``Inputs.planned,
+               ``Inputs.job] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -57,5 +61,8 @@ run_cmd do
 #print axioms stamp
 #print axioms matched
 #print axioms ensure
+#print axioms Plan.Sound.add
+#print axioms Inputs.planned
+#print axioms Inputs.job
 
 end Independence.General
