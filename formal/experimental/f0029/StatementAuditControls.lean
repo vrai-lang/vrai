@@ -56,6 +56,18 @@ def Branch (c : Checked g name) : Candidate → Prop
 theorem stuckConclusion (c : Checked g name) (candidate : Candidate) : Branch c candidate := by
   cases candidate <;> simp [Branch]
 
+/-- A match whose other branch is `True` must not drop the premise it
+splits on: the result holds only when `ready c` is true. -/
+def Gate (c : Checked g name) (candidate : Candidate) : Bool → Prop
+  | true => Certified c candidate
+  | false => True
+
+theorem gated (c : Checked g name) (candidate : Candidate) (h : accepts c candidate = true) :
+    Gate c candidate (ready c) := by
+  cases hr : ready c
+  · exact trivial
+  · exact certify c candidate hr h
+
 /-! Shapes that hide an implication in the conclusion. -/
 
 structure Level where
@@ -101,6 +113,10 @@ def innerBound : Nat := 5
 def outerBound : Nat := innerBound
 def Bounded (n : Nat) : Prop := n < outerBound
 theorem viaBound (n : Nat) (_ : Bounded n) : True := trivial
+
+/-- Types, whose values a splice would hide just as well. -/
+def BigNat : Type := {n : Nat // n > 5}
+def Below : Nat → Type := Fin
 
 /- A definition whose value is a proof, so splicing it would hide a fact.
 The front end refuses such a `def`, but an elaborator can add one. -/
@@ -256,7 +272,11 @@ run_cmd liftTermElabM do
   expect "inductive conclusion" (← audit ``inductiveConclusion)
     "unclassified conditional\t⊢|F0029.StatementAudit.Controls.Shown.shown#0 Eq"
   expect "stuck conclusion" (← audit ``stuckConclusion)
+    "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch stuck F0029.StatementAudit.Controls.Branch.match_1"
+  expect "stuck branch" (← audit ``stuckConclusion)
     "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch|F0029.StatementAudit.Controls.Branch.match_1#0 Eq"
+  expect "gate with a True branch" (← audit ``gated)
+    "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Gate stuck F0029.StatementAudit.Controls.Gate.match_1"
   expect "opaque" (← audit ``viaOpaque)
     "unclassified opaque\topaque F0029.StatementAudit.Controls.oracle"
   expect "implemented_by" (← audit ``viaImplemented)
@@ -403,6 +423,12 @@ run_cmd liftTermElabM do
     "is not a definition"
   expect "predicate splice" (← check [``same] [] (entriesFor ``same) [``Bounded]) "is a Prop"
   expect "proof splice" (← check [``same] [] (entriesFor ``same) [`F0029.StatementAudit.Controls.provedBound]) "is a Prop"
+  expect "type splice" (← check [``same] [] (entriesFor ``same) [``BigNat]) "is a type"
+  expect "type family splice" (← check [``same] [] (entriesFor ``same) [``Below]) "is a type"
+  -- The digests follow a mutual family, so the hidden sibling's premise
+  -- moves them even without the allowlist.
+  unless (← closure #[``mutualFamily]).contains ``Pipeline.Exact do
+    throwError "control mutual closure was accepted: the closure skips the hidden sibling"
   let ok ← check [``same] [] (entriesFor ``same) [``innerBound]
   unless ok.isEmpty do throwError "a data splice was rejected: {ok}"
   logInfo "statement audit controls rejected every weakening"

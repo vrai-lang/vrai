@@ -19,7 +19,11 @@ Declared gaps. The audit covers statements, not these:
   whole, including the types of proofs inside it. checkLowering builds
   the simulation context Lowering.Cx, whose proof field is stated with
   the proof-side VT and IInc, so the Rust policy lists Lowering.Sim and
-  Lowering.Back. The summaries, which are compiled rendering, are not
+  Lowering.Back. Certificate273's closure check reaches the Cert modules,
+  so the policy admits LeslieSim's LiveOracle, LCert, Spec, FairSpec,
+  Level, action, enabled, segCheck and allIdx too: 46 VT, IInc and
+  LeslieSim declarations in all, counting matcher and recursion
+  auxiliaries. The summaries, which are compiled rendering, are not
   walked.
 - Splice tagging. The spliced names are read from the work directory's
   source with a pattern. Lean requires each to be an existing definition
@@ -474,7 +478,9 @@ def narrowed_domain() -> str:
 
 def proof_side() -> str:
     """FiniteVerify with a premise over Pipeline.Exact, a helper that shares
-    Pipeline.Model with the safety semantics but is no part of it."""
+    Pipeline.Model with the safety semantics but is no part of it. The
+    pinned ledger rejects this mutant too; the control requires the
+    allowlist's own error line, so it goes red without the allowlist."""
     text = (HERE / "FiniteVerify.lean").read_text()
     old = "theorem verified : graph.models.contains selection"
     require(text.count(old) == 1, "proof-side control: verified not found")
@@ -500,7 +506,7 @@ def rejected(lane: Lane, dump: Path, out: Path, name: str, template: str, text: 
 
 def mutation_controls(lane: Lane, dump: Path, out: Path) -> None:
     """Required red: a template mutation the old digest accepted, and a
-    proof-side premise that only the allowlist names."""
+    proof-side premise the allowlist must name."""
     rejected(lane, dump, out, "parametric", "ParametricStep.lean", narrowed_domain(),
              ["statement audit failed for parametric", "everySize"])
     print("narrowed domain rejected", flush=True)
@@ -594,9 +600,26 @@ RULES: list[tuple[str, str, str]] = [
     ("conditional", RUST + r".*\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
     ("conditional", RUST + r".* Ne$", "semantic:step properties exclude stuttering steps"),
     ("conditional", RUST + r".*Explains\.", "semantic:" + TRACE),
+    # The packet stays folded, so a match on it is stuck. The split is a
+    # finding, and its branches are opened and audited too. Each is a fact
+    # about that packet, stated by the definition named.
+    ("conditional", RUST + r"∃\.F0029\.RustSearch\.Links\.observation>F0029\.RustSearch\.Observed "
+     r"stuck F0029\.RustSearch\.Observed\.match_1$",
+     "semantic:the engine observation is the quoted packet's own"),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.closure#14\.SourceSem\.Domain\.FiniteClaim\."
+     r"safe>SourceSem\.Safe stuck SourceSem\.Safe\.match_1$",
+     "semantic:the quoted model is safe in the source semantics"),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.(closure#15|invariant#23)>"
+     r"SourceSem\.Outcome\.Agrees stuck SourceSem\.Outcome\.Agrees\.match_1$",
+     "semantic:the binding has the quoted model's slots and deadlock policy"),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#13>F0029\.RustSearch\.Replay "
+     r"stuck F0029\.RustSearch\.Replay\.match_1$", "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#21\.SourceSem\.Outcome\."
+     r"FiniteViolation\.replay>SourceSem\.Replay stuck SourceSem\.Replay\.match_1$", "semantic:" + WITNESS),
+    ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.invariant#22>SourceSem\.EngineNames "
+     r"stuck SourceSem\.engineNames\.match_1$", "semantic:" + WITNESS),
     # Recursion stuck on the rows or trace the checker built. Each rule names
-    # the definition that is stuck and the head it is stuck on. A stuck
-    # match is opened branch by branch, so none is listed here.
+    # the definition that is stuck and the head it is stuck on.
     ("conditional", RUST + r"\|F0029\.RustSearch\.Evidence\.closure#(6\.CertifiedRun\.CoverOK\.(init|"
      r"rows\.Pipeline\.Lowering\.IRLocal\.(holds|steps))|8\.Pipeline\.Lowering\.IRSafe\.(init|local_\."
      r"Pipeline\.Lowering\.IRLocal\.(holds|steps)))>Pipeline\.Lowering\.IRHolds "
@@ -613,8 +636,19 @@ RULES: list[tuple[str, str, str]] = [
      "semantic:" + WITNESS),
     ("conditional", RUST + r".*unwitnessed>Not Exists$",
      "semantic:the claim states that no witness of a violation exists"),
-    # A generic lemma's failure branch is stuck on its trace. Each consumer
-    # fixes the candidate, so the trace reduces there and is audited in full.
+    # A generic lemma splits on its candidate, and its failure branch is
+    # stuck on its trace. Each consumer fixes the candidate, so the split and
+    # the trace reduce there and are audited in full.
+    ("conditional", r"^⊢\.F0029\.Finite\.Certified\.result>F0029\.Finite\.Meaning "
+     r"stuck F0029\.Finite\.instToExprCandidate\.toExpr\.match_1$", "construction"),
+    ("conditional", r"^⊢\.F0029\.Finite\.Filtered\.CertifiedFiltered\.result>"
+     r"F0029\.Finite\.Filtered\.MeaningFiltered stuck F0029\.Finite\.Filtered\.acceptsFiltered\.match_1$",
+     "construction"),
+    ("conditional", r"^⊢\.F0029\.Finite\.(Filtered\.CertifiedFiltered\.result>F0029\.Finite\.Filtered\."
+     r"MeaningFiltered\|F0029\.Finite\.Filtered\.acceptsFiltered\.match_1#1\.F0029\.Finite\.Certified\."
+     r"result>F0029\.Finite\.Meaning|Certified\.result>F0029\.Finite\.Meaning\|F0029\.Finite\."
+     r"instToExprCandidate\.toExpr\.match_1#1)>F0029\.Finite\.Explains "
+     r"stuck F0029\.Finite\.instReprFailure\.repr\.match_1$", "semantic:" + TRACE),
     ("conditional", r"^⊢\.F0029\.Finite\.Certified\.result>F0029\.Finite\.Meaning"
      r"\|F0029\.Finite\.instToExprCandidate\.toExpr\.match_1#1 "
      r"stuck (Pipeline\.IsTrace|F0029\.Machine\.Source\.trace)$", "construction"),

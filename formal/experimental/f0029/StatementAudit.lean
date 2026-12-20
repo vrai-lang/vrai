@@ -166,9 +166,10 @@ def atomic : List Name :=
 /-- Walk the guarantee side. Conjunctions, disjunctions, existentials,
 Prop structures, the constructors of other Prop inductives and Prop-valued
 definitions are opened. Every Prop antecedent met on the way is a
-conditional finding. A match stuck on a variable is opened branch by branch.
-A head that cannot be opened, such as recursion stuck on a variable, is a
-`stuck` conditional, so it needs a ledger entry too. -/
+conditional finding. A head that cannot be opened, such as a match or
+recursion stuck on a variable, is a `stuck` conditional, so it needs a
+ledger entry too. Its digest records a match's discriminants and branches,
+and each branch is then opened under its own fields as well. -/
 partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
     MetaM (Array Finding) := do
   if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
@@ -243,10 +244,12 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
   | some (.defnInfo _) =>
     let e' ← whnfD e
     if e' != e then return ← conclusion s!"{path}>{head}" e' (fuel - 1) seen
-    -- A match stuck on a variable guarantees one of its branches, so each
-    -- branch is opened under its own fields.
-    let some m ← matchMatcherApp? e | stuck (toString head)
-    let mut out := #[]
+    -- A match stuck on a variable guarantees only the branch taken, so the
+    -- split itself is a finding, and a trivial branch such as `True` cannot
+    -- hide a premise. Each branch is then opened under its own fields.
+    let split ← stuck (toString head)
+    let some m ← matchMatcherApp? e | return split
+    let mut out := split
     for alt in m.alts, i in [0:m.alts.size] do
       out := out ++ (← lambdaTelescope alt fun _ body =>
         conclusion s!"{path}|{head}#{i}" body (fuel - 1) seen)
@@ -278,8 +281,9 @@ where
 
 /-! ### Constants the statement depends on -/
 
-/-- Follow definition values, constructor and field types and theorem
-types (never proofs) from the statement. Stop at the core library. -/
+/-- Follow definition values, constructor and field types, an inductive's
+mutual family and theorem types (never proofs) from the statement. Stop at
+the core library. -/
 def closure (roots : Array Name) : MetaM (Array Name) := do
   let env ← getEnv
   let mut seen : NameSet := {}
@@ -297,7 +301,7 @@ def closure (roots : Array Name) : MetaM (Array Name) := do
       let mut next := info.type.getUsedConstants
       match info with
       | .defnInfo d => next := next ++ d.value.getUsedConstants
-      | .inductInfo i => next := next ++ i.ctors.toArray
+      | .inductInfo i => next := next ++ i.ctors.toArray ++ i.all.toArray
       | .ctorInfo c => next := next.push c.induct
       | _ => pure ()
       todo := next.toList ++ todo
@@ -612,16 +616,17 @@ def allowlistErrors (endpoints subjects : List Name) (p : Allowlist) : MetaM (Ar
   return errors
 
 /-- A spliced name keeps only its type in the digests, so it must be a
-definition of data that exists. A proof, a predicate or a theorem would
-hide a premise. -/
+definition of data that exists. A proof, a predicate, a type or a theorem
+would hide a premise. -/
 def splicedErrors (spliced : List Name) : MetaM (Array String) := do
   let mut errors := #[]
   for n in spliced do
     match (← getEnv).find? n with
     | none => errors := errors.push s!"spliced {n} does not exist"
     | some (.defnInfo d) =>
-      let predicate ← forallTelescopeReducing d.type fun _ b => return b.isProp
-      if predicate || (← isProp d.type) then errors := errors.push s!"spliced {n} is a Prop"
+      let body ← forallTelescopeReducing d.type fun _ b => return b
+      if body.isProp || (← isProp d.type) then errors := errors.push s!"spliced {n} is a Prop"
+      else if body.isSort then errors := errors.push s!"spliced {n} is a type"
     | some _ => errors := errors.push s!"spliced {n} is not a definition"
   return errors
 
