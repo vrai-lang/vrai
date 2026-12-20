@@ -1,0 +1,22 @@
+# Print a guarded direct command to run from this directory.
+leaf shared out module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && "$shared" = /* && "$shared" != *:* ]]
+    [[ -f "$shared/ParametricLogic.olean" && -f "$shared/InductionProgress.olean" ]]
+    just --justfile ../challenge/justfile preflight
+    case "$module" in
+        RecordRules|RecordGenerator) src="../$module.lean" ;;
+        ActorControls) src="$module.lean" ;;
+        *) exit 1 ;;
+    esac
+    if [[ ! -e "$out" ]]; then mkdir -m 700 "$out"; fi
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+        --root=.. -DwarningAsError=true -o "$out/$module.olean" "$src"
+    printf '\n'

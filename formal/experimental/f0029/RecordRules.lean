@@ -39,6 +39,16 @@ theorem guard {r a p q} (test : Reflect r p) (rest : Offers a q) :
 theorem pick {n : Nat} (i : Fin n) {g : Val → Outcomes} {p : Prop}
     (h : Offers (g (key i)) p) : Offers (collect g (sortVals (atoms n))) p :=
   fun hp => (canCollect _).mpr ⟨_,mem_sortVals.mpr (atoms_mem.mpr ⟨i,rfl⟩),h hp⟩
+
+/-- Delay the witness choice until the progress proof has the current
+    state and guards. Fault freedom still quantifies over every actor. -/
+theorem actor {n : Nat} {g : Val → Outcomes} {p : Fin n → Prop}
+    (h : ∀ i, Offers (g (key i)) (p i)) :
+    Offers (collect g (sortVals (atoms n))) (∃ i, p i) := by
+  rintro ⟨i,enabled⟩
+  exact pick i (h i) enabled
+
+run_cmd audit ``actor
 end Offers
 
 variable {X : Type} {n : Nat} {c : Checked g name}
