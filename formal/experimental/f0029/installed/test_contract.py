@@ -6,6 +6,7 @@ import unittest
 
 from blind_evidence import verify_proof
 from driver import decode, distinct, induction_claim
+from generator.readings import read
 
 
 class FamilyReport(unittest.TestCase):
@@ -42,6 +43,13 @@ class FamilyReport(unittest.TestCase):
         subject = dict(self.row["artifact"]["subject"], deadlock=False)
         artifact = induction_claim(request, subject, production=True)
         self.assertEqual(artifact["required_endpoint"], "F0029.Induction.Run.structuralEverySize")
+
+    def test_archived_structural_receipt_cannot_satisfy_either_live_profile(self) -> None:
+        self.assertEqual(read(self.saved.parent, "safe").row, self.row)
+        self.assertEqual(read(self.saved.parent, "mutant").row["exit"], 1)
+        for production in (False, True):
+            with self.assertRaisesRegex(ValueError, "wrong induction phases"):
+                verify_proof(self.row, self.request, production=production)
 
 
 if __name__ == "__main__":

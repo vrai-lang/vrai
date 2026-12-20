@@ -90,20 +90,26 @@ def request(row: dict, surface: dict, case: dict) -> dict:
     return q
 
 
-def verify_proof(row: dict, q: dict, *, production: bool = False) -> None:
+def verify_proof(row: dict, q: dict, *, production: bool | None = None) -> None:
+    # Offline readings also cover archived structural receipts. Live callers
+    # always supply an installation capability and require the current format.
+    artifact = row["artifact"]
+    archived = production is None and "required_endpoint" not in artifact
     phases = row["verification"]
     wanted = (PHASES if row["strategy"] == "inductive" else
               ["InductionSelect", "ParametricInput", "ParametricBase", "ParametricStep",
                "FamilyActionEvidence", "FamilyStartEvidence", "FamilyPredicateEvidence",
                "FamilyModelEvidence", "FamilyInductionEvidence", "DriverUniversal"])
     require([p["phase"] for p in phases] == wanted and all(
-        set(p) == ({"phase", "peak_bytes", "wall", "backing"} if p["phase"] == "DriverUniversal"
+        set(p) == ({"phase", "peak_bytes", "wall", "backing"}
+                   if p["phase"] == "DriverUniversal" and not archived
                    else {"phase", "peak_bytes", "wall"}) and type(p["peak_bytes"]) is int
         and 0 < p["peak_bytes"] <= 16384 * 2**20 and type(p["wall"]) in (float, int)
         and math.isfinite(p["wall"]) and p["wall"] > 0 for p in phases), "wrong induction phases")
-    artifact = row["artifact"]
-    claim = induction_claim(q, artifact["subject"], production=production)
-    if row["strategy"] == "parametric":
+    claim = induction_claim(q, artifact["subject"], production=production is True)
+    if archived:
+        claim.pop("required_endpoint", None)
+    elif row["strategy"] == "parametric":
         backing = "production" if claim["required_endpoint"] == PRODUCTION_ENDPOINT else "structural"
         require(phases[-1]["backing"] == backing, "wrong family verification backing")
     require(encode(claim) == encode(artifact)
