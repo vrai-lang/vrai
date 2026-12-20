@@ -75,7 +75,7 @@ reach `Generated.everyPositive` from positivity alone and
 
 | Input | Anchor | Ordered observations | Deadlock checking | #585 |
 | --- | ---: | --- | --- | --- |
-| `tcommit.three_rms` | 3 | `State::consistent` | Disabled | Selection proved. Actual packet and verification outstanding |
+| `tcommit.three_rms` | 3 | `State::consistent` | Disabled | Selection, packet and rows proved. Full receipt outstanding |
 | `bounded_publish.workers` | 2 | Generated 0..=1 check, then `State::recorded` | Enabled | `enabledExcludesReceipt` proves that `Established` is impossible for this graph and selection |
 
 ### Dependency boundary
@@ -142,3 +142,25 @@ an extra occurrence. Including the two receipt-specific conclusions gives
 22 additional axiom reports, all within the standard three. Both original
 Lost Update consumers passed again after sharing the policy proof.
 No installed or blind run was performed for this step.
+
+### Subsequent host capture
+
+The B3 host capture on `b480220ca` returned 34 distinct states, 94 generated
+states and depth 7. The SHA-256 of `rust-run.json` was
+`0a47774f8bc6d7435f63e2833e4c7fa5b60dd8a7645ad8ecef4818b7d97b7a8f`.
+The executable `inspect` reported `.closure 34`. Separately, the unchanged
+`RustSearchKernel.checked` proved the component checks in 16.20 seconds
+with 7.23 GiB peak RSS. `ReceiptMatched` proves that both quotations use
+the same packet, binds the selected export and ordered request, rejects
+eight changes, and identifies the model used by the row proof with the
+accepted G4 translation at the anchor. All nine additional axiom reports
+were within the standard three.
+
+The host recipe `verify-capture` takes the built transaction commit bridge
+directory, capture path, digest and a fresh output directory. It rechecks
+these proofs only. `complete` still needs plain-mode checker success and
+`Inventory` on the recorded state to construct `FiniteAt`. The recorded
+pass itself is proved. The #585 full gate fixes the Lost Update method
+schedule in `RustSearchFront.schedule` and its inventory proof uses that
+instance. Running that gate on this packet cannot supply the missing proofs.
+No typed `Established` or `ReceiptFor` is claimed for transaction commit.

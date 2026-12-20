@@ -29,7 +29,13 @@ leaf out module verified="":
     set -euo pipefail
     out={{quote(out)}}
     module={{quote(module)}}
-    [[ "$out" = /private/tmp/* && "$module" = Receipt* && -f "$module.lean" ]]
+    [[ "$out" = /private/tmp/* ]]
+    if [[ "$module" = RustSearchKernel ]]; then
+        test -s "$out/rust-run.json"
+        cp ../RustSearchKernel.lean "$out/"
+    else
+        [[ "$module" = Receipt* && -f "$module.lean" ]]
+    fi
     just --justfile ../challenge/justfile preflight
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     version=$(cat ../../../TypedTLA/lean-toolchain)
@@ -125,6 +131,26 @@ packet out source sha directory:
     cp ReceiptPacket.lean "$dir"
     printf '%s:%s\n' "$dir" "$(cat "$out/path")" > "$dir/path"
     just leaf "$dir" ReceiptPacket
+
+# Host replay of the packet and row proofs. Does not issue a receipt.
+verify-capture out source sha directory:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    dir={{quote(directory)}}
+    test -f "$out/ReceiptConsistency.olean"
+    export PATH="/Users/vera/.local/share/mise/installs/python/3.14.7/bin:$PATH"
+    just packet "$out" {{quote(source)}} {{quote(sha)}} "$dir" >/dev/null
+    cp ReceiptMatched.lean ../RustSearchKernel.lean "$dir/"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in ReceiptPacket RustSearchKernel ReceiptMatched; do
+        just --justfile ../challenge/justfile preflight
+        (cd "$dir" && /Users/vera/.local/share/mise/installs/python/3.14.7/bin/python3 -B "$runner" \
+            --lean-path "$(cat path)" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$module.olean" "$module.lean") 2>&1 | tee "$dir/$module.log"
+    done
 
 # Collect an original packet through B3's own test-only capture helper.
 # No installed checker changes, fabricated observations or claim issuance.
