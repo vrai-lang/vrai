@@ -991,3 +991,10 @@ experimental-refines-keying mode spock:
 # The four inline temporal requests on installed strict and proof-only builds.
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
+
+# Experimental #576 development inventory, isolated fresh exports.
+experimental-grammar-export table inputs binary out workers="2":
+    python3 -B ci/experimental/grammar/survey.py {{quote(table)}} {{quote(inputs)}} {{quote(binary)}} {{quote(out)}} {{quote(workers)}}
+
+experimental-grammar-test:
+    python3 -B -m unittest discover -s ci/experimental/grammar -p 'test_*.py' -v
