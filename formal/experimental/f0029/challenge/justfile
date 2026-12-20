@@ -18,6 +18,10 @@ phase-test delivery: preflight
 preparation: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m unittest challenge.test_protocol
 
+# Read retained public development captures. No CLI certification or proof builds.
+scorer-test drivers paired: preflight
+    cd .. && "{{python_bin}}/python3" -B -OO -m challenge.test_scorer {{quote(drivers)}} {{quote(paired)}}
+
 # Exercise the actual reader on a retained public CLI report, without recertifying.
 timing-test host: preflight
     cd .. && "{{python_bin}}/python3" -B -OO -m challenge.timing_regression {{quote(host)}}

@@ -7,7 +7,7 @@ import sys
 from blind import command, invoke, save, sha
 from blind_evidence import Snapshot, observe
 from challenge.freeze import verify
-from driver import decode, digest, encode, require
+from driver import ANCHOR_ENDPOINT, PRODUCTION_ENDPOINT, decode, digest, encode, require
 from driver_report import report_for
 
 
@@ -73,6 +73,72 @@ def same_requests(subject: dict, model: str, surface: dict) -> None:
             and goals == subject["invariants"] and goals, "mutant changes the anchor or requests")
 
 
+def dimensions(row: dict) -> dict[str, str]:
+    """Only after observe. A replay diagnoses one failure at one instance."""
+    result = dict(invariant_preservation="unassessed", fault_freedom="unassessed",
+                  deadlock_freedom="unassessed", production_correspondence="unassessed")
+    if row["exit"] == 150:
+        return result
+    report = row["evidence"]
+    conclusion = report["conclusion"]
+    status = conclusion["status"]
+    if status in ("safe", "inconclusive"):
+        # Global and Local in Pipeline.Safe cover init, step and predicate faults.
+        # No partial credit for a successful phase of an incomplete proof.
+        verdict = "established" if status == "safe" else "open"
+        if report["claims"]:
+            result["invariant_preservation"] = verdict
+        result["fault_freedom"] = verdict
+        if any(r["subject"] == "deadlock" for r in report["mandatory"]):
+            result["deadlock_freedom"] = verdict
+        if status == "safe" and row["strategy"] == "parametric" and (
+                row["verification"][-1]["backing"] == "production"):
+            require_production(row)
+            result["production_correspondence"] = "established"
+    elif status == "violation":
+        result["invariant_preservation"] = "refuted"
+    elif status == "required_violation":
+        failure = conclusion["failure"]
+        if failure == "deadlock":
+            result["deadlock_freedom"] = "refuted"
+        elif failure == "stepFault" or (isinstance(failure, dict) and "predicateFault" in failure):
+            result["fault_freedom"] = "refuted"
+    return result
+
+
+def require_production(row: dict) -> None:
+    # The artifact requests the family endpoint. The pinned verifier sets
+    # production backing only after checking both statements in production.checked.
+    phase = row["verification"][-1]
+    require(phase["phase"] == "DriverUniversal" and phase.get("backing") == "production"
+            and row["artifact"].get("required_endpoint") == PRODUCTION_ENDPOINT,
+            "expected production verification of the family and original anchor")
+
+
+def assess(installation: Path, tools: dict, case: dict, snapshot: Snapshot) -> tuple[dict, dict, bytes | None]:
+    result, packet = observe(installation, tools, case, snapshot)
+    row = report_for(snapshot.stdout, snapshot.record["exit"], case["entry"], case["model"], "auto")
+    if packet is not None:
+        surface = decode(packet)["request"]["surface"]
+        require(len(surface["files"]) == 1 and surface["models"] == [case["model"]]
+                and surface["lowered"] == {case["model"]: None},
+                "expected one successfully lowered model without imports")
+        if row["exit"] == 0 and row["strategy"] == "parametric":
+            same_requests(row["artifact"]["subject"], case["model"], surface)
+    result["dimensions"] = dimensions(row)
+    if row["exit"] == 0 and row["strategy"] == "parametric":
+        result["backing"] = row["verification"][-1]["backing"]
+        result["required_endpoint"] = row["artifact"]["required_endpoint"]
+        if result["backing"] == "production":
+            result["verifier_endpoints"] = [PRODUCTION_ENDPOINT, ANCHOR_ENDPOINT]
+    if row["exit"] == 1:
+        conclusion = row["evidence"]["conclusion"]
+        result["trace_sha256"] = conclusion["trace"]
+        if result["status"] == "violation":
+            result["violated"] = conclusion["key"]["name"]
+    return row, result, packet
+
+
 def score(manifest: Path, expected: str, seal: str, destination: str) -> None:
     installation, tools = verify(manifest, expected)
     root = installation.parent / "challenge576-first"
@@ -94,25 +160,37 @@ def score(manifest: Path, expected: str, seal: str, destination: str) -> None:
                 and record == decode((work / "record.json").read_bytes())
                 and record["stdout"] == digest(stdout) and record["stderr"] == digest((work / "stderr").read_bytes())
                 and case["files"] == {k: digest(v) for k, v in files.items()}, "changed trial artifacts")
-        result, packet = observe(installation, tools, case, Snapshot(record, files, stdout))
+        row, result, packet = assess(installation, tools, case, Snapshot(record, files, stdout))
         save(out / (case["id"] + ".json"), encode(result))
         if packet is not None:
             save(out / (case["id"] + ".packet.json"), packet)
         print(case["id"], result, flush=True)
-        rows.append(report_for(stdout, record["exit"], case["entry"], case["model"], "auto"))
-    family, mutant = rows
+        rows.append(row)
+    require_pair(*rows)
+    print("Production family and anchor verified with a reached mutant violation. "
+          "The custodian must still compare the sealed prediction and distinguishing requirements.")
+
+
+def require_pair(family: dict, mutant: dict) -> None:
     require(family["exit"] == 0 and family["strategy"] == "parametric"
             and family["selection_reason"] == "positive atom family", "no automatic family proof")
+    require_production(family)
     require(mutant["exit"] == 1 and mutant["strategy"] == "finite"
             and mutant["selection_reason"] == "fixed instance", "no automatic anchor violation")
-    require(all(len(row["attempts"]) == 1 for row in rows), "unexpected fallback")
-    same_requests(family["artifact"]["subject"], cases[1]["model"], mutant["artifact"]["surface"])
+    require(all(len(row["attempts"]) == 1 for row in (family, mutant)), "unexpected fallback")
+    subject = family["artifact"]["subject"]
+    require(subject["deadlock"] is True and subject["generated"] == 0
+            and subject["assumptions"] == [] and subject["inductive"] == []
+            and len({tuple(ref) for ref in subject["invariants"]}) >= 2,
+            "expected deadlock checking, a user property and a distinct strengthening")
+    same_requests(subject, mutant["artifact"]["selection"], mutant["artifact"]["surface"])
     failure = mutant["artifact"]["evidence"]["failure"]
     trace = failure["trace"]
-    require(mutant["evidence"]["conclusion"]["status"] == "violation"
-            and "invariant" in failure["reason"] and len(trace) >= 2 and trace[0] != trace[-1],
+    conclusion = mutant["evidence"]["conclusion"]
+    require(conclusion["status"] == "violation" and "invariant" in failure["reason"]
+            and conclusion["slot"] == conclusion["key"]["occurrence"]
+            and len(trace) >= 2 and trace[0] != trace[-1],
             "expected a reached user invariant violation")
-    print("Structural proof and reachable violation verified. Check the sealed author answers separately.")
 
 
 if __name__ == "__main__":
