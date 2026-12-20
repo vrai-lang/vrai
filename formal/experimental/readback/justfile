@@ -279,3 +279,7 @@ cp24 install retained plain out guards: (cp23 install retained plain out guards 
 
 cp25 install retained plain out guards: (cp24 install retained plain out guards) \
     (verify install out guards "ReadBackReplay" "8" "ReadBackReplay")
+
+# Both outcomes and adversarial controls, without a keyed issuer.
+cp26 install retained plain out guards: (cp25 install retained plain out guards) \
+    (verify install out guards "ReadBackRefusals" "8" "ReadBackRefusals")

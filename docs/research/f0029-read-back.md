@@ -485,27 +485,117 @@ load waits, installation, capture and development attempts. There was no
 new Rust search. Clean host replay and independent review of this increment
 are separate gates.
 
+## CP24–26, two packet verdicts with issuance disabled
+
+CP23 passed independent review at `0363e2e20`. The host replay is tracked
+as OPS-32. The following theorems concern the retained inputs in the table
+above. They add no result constructor to the keyed branch of `Boundary`.
+
+### Tail safety by two routes
+
+* [Checked closure](../../formal/experimental/readback/ReadBackClosure.lean)
+  proves that the 13 raw rows cover every reachable IR state. F0020
+  transfers IR safety to the production translation. The projected core
+  checks a lookup tree whose contents are a permutation of exactly the
+  mapped rows. The independent source checker consumes the keyed images
+  in capture order. `byClosure` derives the finite source claim using
+  the original checker acceptance and scope.
+* [Substitution](../../formal/experimental/readback/ReadBackTransfer.lean)
+  reaches that same source claim without using closure of the 13 rows.
+  The [reference proof](../../formal/experimental/readback/ReadBackReference.lean)
+  establishes read-back over arbitrary list histories by induction on
+  reachable states. CL-531's `tail_sim` relates the integer instance to
+  the last list element, defaulting to zero. `Prog.hsim_keyed` lifts that
+  simulation to both keys. `EModel.obs_subst_safety` transfers the reference
+  invariant to every behavior of the Tail workload. `tail_source_safe`
+  uses `EffectTransfer.transfer_safe` to obtain the independent source
+  result. `bySubstitution` transports it by equality of the original graph
+  and selection and supplies the same scope and checker premises.
+* `tailSafety` binds the claims to the same packet, nominal handler
+  `Tail` (type 2), production tables and complete transition comparison.
+  `matched` additionally checks every retained source image against the
+  CL-531 codec and the ordered Composed results at that world. The general
+  transfer requires inclusion of source steps. Exact ordered equality
+  here concerns these captured worlds only.
+
+**Handwritten scope.** The producer still requires a literal constructor,
+one integer payload per key, and the guarded write, read and replacement
+shape from CP23. The two-key workload, handlers, simulation, codec and
+finite domain come from CL-531. The domain ranges over round, got and
+both payloads from 0 through 3, with want equal to round. Its 256 worlds
+include violations. Closure and source correspondence are checked on all
+256, without another reachability search. This experiment adds a
+workload-specific reference invariant proof, the packet comparison and
+the selection transport. It adds no new domain, encoder or per-handler
+lowering rule. A new workload still needs its reference property and
+justified transfer premises.
+
+The [cp26 recipe](../../formal/experimental/readback/justfile) uses the CP23
+isolated classifier and admission sources at `29c384707`. It checks the
+quoted graph and transfer module against CL-531 at `1cf3f9ca1`, including
+byte equality of the transfer module at `4908d68d4`. It extracts pinned
+definitions and proofs without importing fixture exploration. The
+[partition](../../formal/experimental/readback/ReadBackBox.lean.in) of
+`tailCorresponds_true` proves the original conjunction in four equal
+pieces. This changed the substitution module from 21.46 s and 5.77 GiB
+to 31.40 s and 2.29 GiB on the same inputs.
+
+### Zero by direct replay
+
+[zeroViolation](../../formal/experimental/readback/ReadBackReplay.lean)
+uses the retained initial state and the first yield, with `got = 0` and
+`want = 1` in the final row. Both the IR path and independent source replay
+consume chronological rows. The production and projected core witnesses
+share the once-reversed mapped trace. The declaration [1821,1885) and
+written occurrence [2347,2363) identify `State::read_back`, request 0,
+physical slot 0 on the original zero binding. The named production failure,
+projected verdict and `checkReported` establish the violation directly.
+The independent source and engine diagnoses agree on `predicateFalse 0`.
+This proof imports no substitution module. Failure of a simulation supplies
+no violation. The fault-order limits in CP23 remain.
+
+### Controls and cost
+
+The [controls](../../formal/experimental/readback/ReadBackRefusals.lean)
+reject crossed bindings and destination keys. Substituting the Zero
+operations while retaining the Tail codec changes the first outcomes.
+Changing only the executed last operation preserves admission, starts
+and all row pairs, yet changes the actual successors for both packets.
+The old cover fails closure and the old trace fails replay. Dropping a
+successor separately fails IR, projected and independent source closure.
+Reversing or truncating the trace fails replay. Wrong slots, occurrence,
+predicate name, predicate fault, step fault and deadlock are refused.
+
+Each retained packet has **one** request. At the shared `alignOne`
+boundary a two-occurrence control repeats the resolved predicate with
+distinct request ordinals, positions and slots. Both positions pass in
+order and both fail after reversing only the request list. This tests
+ordering at alignment, without claiming a two-request keyed capture.
+
+The eight new guarded modules took 57.07 s in total, including 4.94 s
+for replay and 10.11 s for the controls. Across the incremental CP23–26
+builds, the successful processes checked 75 modules and 172 standard-only
+axiom reports in 356.97 s. Peak RSS was 2,458,927,104 bytes (2.29 GiB).
+The largest object remained 63,532,048 bytes. These sums exclude earlier
+attempts, load waits, capture and installation. Restaging reproduced the
+75 sources and five packets. Clean host replay and independent review
+of CP26 are separate gates.
+
 ## Remaining proof and integration work
 
-* Carry the accepted translations and their F0020 proofs into the keyed
-  receipt boundary. Keep the independent operation discipline and
-  handler identity checks beyond `Tr.carrierOf`.
-* Reconcile one sealed source snapshot. Bind the extra sites in the
-  installed quotation and review the isolated classifier extension
-  before using the CP21 binding in any installed receipt.
-  `listed_effect_ready_iff` covers listed inputs against recorded admission
-  bits. Discharge the positive transfer premises with CL-531. Keep
-  exploration and control imports out of the verifier.
-* For `tail`, use CP23 to finish checked closure, substitution, safety and
-  the finite and independent source verdicts. For `zero`, follow the actual
-  trace from initialization, check the first false slot, named production
-  failure, finite replay and source `checkReported` including engine order.
-  Reverse once for the production/core trace. Do not demand closure of a
-  witness or infer a violation from failed substitution.
-* Extend sealed dispatch, rendering, import firewall, source pins and axiom
-  audits. Include the revised gate, route, both receipt projections, source
-  and production readings, result uniqueness and refusal theorems in
-  [#577](https://github.com/vrai-lang/vrai/issues/577) before graduation.
-  Require independent statement review, the three previous receipts and
-  corruption controls, including mismatched handlers, placements, keys,
-  transition, occurrence and diagnosis. No second search or new trust root.
+* Keep issuance disabled pending CP23 and CP26 host and review acceptance.
+  Package the packet proofs into a keyed result with the full production,
+  F0020, request, placement, operation and source obligations. Keep
+  `Run.verified` the only issuance gate, preserve `Links.restrictions`
+  and recover the existing plain `Established` theorem exactly.
+* Reconcile a single reviewed source snapshot including keyed admission
+  and the classifier. Replace research overlays and extraction from
+  separate Git objects before sealing. Bind the extra sites and request
+  identity in installed quotation, custody and rendering. Exclude test
+  fixtures, control imports and second searches from the verifier.
+* Extend the import firewall, source pins and statement and axiom audits.
+  Review the revised gate, route, both projections, source and production
+  readings, result uniqueness and refusals under
+  [#577](https://github.com/vrai-lang/vrai/issues/577). Require human
+  statement approval before graduation. Replay fresh installed inputs and
+  corruptions, preserving all three previous plain receipts.
