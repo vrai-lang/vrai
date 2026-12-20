@@ -1,7 +1,8 @@
 # F0029 production differential (docs/research/f0029-differential.md).
 # DRIVER is an experimental-driver-install directory, PRODUCTION the output of
-# `production-modules` on it. Runs need the host's guarded lane_lean.py, so they are host
-# runs, not hosted CI. Every WORK and OUT path must not exist yet.
+# `production-modules` on it. Every Lean leaf runs under a guard: the Mac host's
+# delivery-v2/lane_lean.py (`install`) or this checkout's ci/guard/linux_lean.py on Linux
+# (`install-linux`). Every WORK and OUT path must not exist yet.
 
 default:
     @just --list
@@ -9,6 +10,7 @@ default:
 # Tool-free: generator determinism, cell classes, planted differences, minimizer.
 test:
     python3 -B test_differential.py
+    python3 -B ../guard/test_linux_lean.py
 
 # Guarded single-crate builds of spock and the exporter at this checkout.
 tools delivery out:
@@ -34,6 +36,27 @@ install delivery out:
     just -f "$f0029" experimental-induction-modules "$runner" "$out/modules"
     just -f "$f0029" experimental-driver-modules "$runner" "$out/modules"
     just -f "$f0029" experimental-record-tools "$delivery" "$out/tools"
+    just -f "$f0029" experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" "$out/tools/spock" "$out/driver"
+    "$out/driver/proof-only/python" -B production_modules.py "$runner" "$out/driver" "$out/production"
+
+# OUT must be a new path under /tmp. Every Lean leaf runs under ci/guard/linux_lean.py.
+# Everything from a clean checkout on Linux (GitHub-hosted CI), with plain single-crate cargo builds.
+install-linux out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$(uname -s)" = Linux && "$out" = /tmp/* && "$out" != *:* && ! -e "$out" ]]
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'
+    root=$(cd ../.. && pwd)
+    runner="$root/ci/guard/linux_lean.py"
+    mkdir -m 700 "$out"
+    mkdir "$out/modules" "$out/tools"
+    f0029=../../formal/experimental/f0029/justfile
+    just -f "$f0029" experimental-induction-modules "$runner" "$out/modules"
+    just -f "$f0029" experimental-driver-modules "$runner" "$out/modules"
+    (cd "$root/spock" && cargo build --locked --features experimental-certified-run -p spock_types --example surface_ast_dump)
+    (cd "$root/spock" && cargo build --locked --features experimental-certified-run -p spock-cli --bin spock)
+    cp "$root/spock/target/debug/examples/surface_ast_dump" "$root/spock/target/debug/spock" "$out/tools/"
     just -f "$f0029" experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" "$out/tools/spock" "$out/driver"
     "$out/driver/proof-only/python" -B production_modules.py "$runner" "$out/driver" "$out/production"
 

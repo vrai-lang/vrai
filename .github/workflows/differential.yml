@@ -1,0 +1,276 @@
+# F0029 production differential (docs/research/f0029-differential.md) on GitHub-hosted Linux.
+# Every Lean leaf runs under ci/guard/linux_lean.py, the Linux counterpart of the Mac host's
+# lean_guard.py with the same limits. Not a gate yet: Gate's `required` does not need it.
+#
+#   unit        every PR, merge group and main push: tool-free differential and guard tests
+#   corpus      PRs and merge groups whose diff touches F0029, scope, semantics or the crates:
+#               a clean Linux installation (cached by its inputs), then `just pr`
+#   semantics   the #531 independent semantics, when this tree has its recipe
+#   scope-joint the #580 classifier and its joint regression, when this tree has both recipes
+#   nightly     a clean installation without cache, validated, then seeds 1:400 in four shards
+#
+# A merge group builds the corpus only when the queued diff touches the same paths as a PR
+# would (the conditional queue policy of #410): a queue entry never pays for a cold Lean
+# install the PR itself did not need.
+name: differential
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "15 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    differential-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Differential and guard unit tests
+        run: just -f ci/differential/justfile test
+
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      corpus: ${{ steps.paths.outputs.corpus }}
+      semantics: ${{ steps.paths.outputs.semantics }}
+      scope: ${{ steps.paths.outputs.scope }}
+      has-semantics: ${{ steps.present.outputs.semantics }}
+      has-scope: ${{ steps.present.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        name: Paths the queued or proposed diff touches
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request && "$EVENT" != merge_group ]]; then
+            printf 'corpus=false\nsemantics=false\nscope=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]
+          files=$(git diff --name-only "$BASE...$HEAD")
+          touches() { grep -qE "$1" <<< "$files" && echo true || echo false; }
+          {
+            echo "corpus=$(touches '^(formal/experimental/(f0029|scope|semantics|differential)/|formal/(Pipeline|Surface)/|spock/crates/|ci/differential/|ci/guard/|\.github/workflows/differential\.yml$)')"
+            echo "semantics=$(touches '^(formal/experimental/semantics/|formal/Surface/|ci/guard/|\.github/workflows/differential\.yml$)')"
+            echo "scope=$(touches '^(formal/experimental/(scope|semantics)/|formal/Surface/|ci/guard/|\.github/workflows/differential\.yml$)')"
+          } >> "$GITHUB_OUTPUT"
+      # The #531 and #580 recipes live on their own branches until they merge. Their jobs
+      # run only on a tree that carries them, so this file works on every branch.
+      - id: present
+        name: Recipes this tree carries
+        run: |
+          semantics=false
+          scope=false
+          if grep -qs '^experimental-semantics runner out:' formal/experimental/semantics/justfile; then
+            semantics=true
+          fi
+          if grep -qs '^experimental-scope runner out:' formal/experimental/scope/justfile \
+              && grep -qs '^experimental-scope-joint runner out semantics:' formal/experimental/scope/justfile \
+              && [[ -f formal/experimental/semantics/SemSystem.lean ]]; then
+            scope=true
+          fi
+          [[ $semantics == true ]] || echo "::notice::no #531 experimental-semantics recipe on this ref"
+          [[ $scope == true ]] || echo "::notice::no #580 experimental-scope-joint recipe or #531 semantics on this ref"
+          printf 'semantics=%s\nscope=%s\n' "$semantics" "$scope" >> "$GITHUB_OUTPUT"
+
+  corpus:
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ubuntu-latest  # 16 GB: one guarded 16 GiB Lean slot
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - &toolchains
+        name: elan and the pinned Lean toolchains
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          sort -u formal/TypedTLA/lean-toolchain formal/Surface/lean-toolchain | while read -r t; do
+            "$HOME/.elan/bin/elan" toolchain install "$t"
+          done
+      - &namespaces
+        # The guard runs Lean in a new user and network namespace and fails closed without one.
+        name: Allow unprivileged user namespaces
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - &guard
+        name: Guard tests against real Lean
+        run: python3 -B ci/guard/test_linux_lean.py -v
+      - id: install-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/differential
+          key: differential-install-v1-${{ runner.os }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lean-toolchain', 'formal/experimental/f0029/driver.py', 'formal/experimental/f0029/justfile', 'spock/**/*.rs', 'spock/**/Cargo.toml', 'spock/Cargo.lock', 'ci/guard/linux_lean.py', 'ci/differential/production_modules.py', 'ci/differential/justfile') }}
+      - name: Clean Linux installation
+        if: steps.install-cache.outputs.cache-hit != 'true'
+        run: just -f ci/differential/justfile install-linux /tmp/differential
+      - name: Corpus, regressions and seeds 1:40
+        run: just -f ci/differential/justfile pr /tmp/differential/driver /tmp/differential/production /tmp/differential-pr
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differential-pr
+          path: |
+            /tmp/differential-pr/summary.json
+            /tmp/differential-pr/cells.jsonl
+            /tmp/differential-pr/disagreements
+          if-no-files-found: ignore
+
+  semantics:
+    needs: changes
+    if: >-
+      needs.changes.outputs.has-semantics == 'true' && (needs.changes.outputs.semantics == 'true'
+      || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - *toolchains
+      - *namespaces
+      - &runner-shape
+        # The #531 and #580 recipes check only the runner's path shape (…/delivery-v2/lane_lean.py)
+        # and write no receipt, so the Linux guard is linked at that shape. Its limits apply.
+        name: Link the Linux guard at the lane runner's path shape
+        run: |
+          mkdir -p "$RUNNER_TEMP/guard/delivery-v2"
+          ln -s "$GITHUB_WORKSPACE/ci/guard/linux_lean.py" "$RUNNER_TEMP/guard/delivery-v2/lane_lean.py"
+      - name: just experimental-semantics
+        working-directory: formal/experimental/semantics
+        run: just experimental-semantics "$RUNNER_TEMP/guard/delivery-v2/lane_lean.py" "$RUNNER_TEMP/semantics"
+
+  scope-joint:
+    needs: changes
+    if: >-
+      needs.changes.outputs.has-scope == 'true' && (needs.changes.outputs.scope == 'true'
+      || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - *toolchains
+      - *namespaces
+      - *runner-shape
+      - name: just experimental-scope, then experimental-scope-joint
+        working-directory: formal/experimental/scope
+        run: |
+          set -euo pipefail
+          runner="$RUNNER_TEMP/guard/delivery-v2/lane_lean.py"
+          just experimental-scope "$runner" "$RUNNER_TEMP/scope"
+          just experimental-scope-joint "$runner" "$RUNNER_TEMP/scope" "$GITHUB_WORKSPACE/formal/experimental/semantics"
+
+  nightly-install:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - *toolchains
+      - *namespaces
+      - *guard
+      - name: Clean Linux installation, no cache
+        run: just -f ci/differential/justfile install-linux /tmp/differential
+      - name: Validate the installation with the driver's own cases
+        working-directory: formal/experimental/f0029
+        run: just experimental-driver-test /tmp/differential/driver
+      - uses: actions/cache/save@v4
+        with:
+          path: /tmp/differential
+          key: differential-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+
+  nightly:
+    needs: nightly-install
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first shard also runs the corpus, regressions and graduation controls.
+        include:
+          - seeds: "1:100"
+            corpus: ""
+          - seeds: "101:200"
+            corpus: "--no-corpus"
+          - seeds: "201:300"
+            corpus: "--no-corpus"
+          - seeds: "301:400"
+            corpus: "--no-corpus"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - *toolchains
+      - *namespaces
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/differential
+          key: differential-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Seeds ${{ matrix.seeds }}
+        run: |
+          just -f ci/differential/justfile run /tmp/differential/driver /tmp/differential/production /tmp/differential-nightly \
+            --seeds ${{ matrix.seeds }} ${{ matrix.corpus }} --min-safe 25 --min-violation 25 --min-reached 34 --shrink
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differential-nightly-${{ strategy.job-index }}
+          path: |
+            /tmp/differential-nightly/summary.json
+            /tmp/differential-nightly/cells.jsonl
+            /tmp/differential-nightly/disagreements
+          if-no-files-found: ignore
+
+  scan-logs:
+    if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
+    needs: [unit, changes, corpus, semantics, scope-joint, nightly-install, nightly]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
