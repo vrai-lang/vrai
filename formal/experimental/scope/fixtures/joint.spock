@@ -1,0 +1,30 @@
+// Shared identities: duplicate invariants, two generated bounds sharing slot 0,
+// repeated assumptions, an implicit deadlock policy, and a faulting constant.
+type Proc;
+const LIMIT: Int;
+fn limit_ok() -> Bool { LIMIT >= 1 }
+struct State { count: 0..=3, seen: Map<Proc, 0..=1>, total: Int }
+impl State {
+    action init() -> State { State { count: 0, seen: { p -> 0 for p: Proc }, total: 0 } }
+    action next(self) -> State {
+        if self.count < LIMIT { Self { ..self, count: self.count + 1 } } else { self }
+    }
+    fn bounded(self) -> Bool { self.count <= 3 }
+    fn counted(self) -> Bool { self.total >= 0 }
+}
+model joint {
+    type Proc = {a, b};
+    const LIMIT = 2;
+    init = State::init;
+    next = State::next;
+    assumptions = [limit_ok, limit_ok];
+    invariants = [State::bounded, State::counted, State::bounded];
+}
+model faulty {
+    type Proc = {a};
+    const LIMIT = 1 / 0;
+    init = State::init;
+    next = State::next;
+    assumptions = [limit_ok, limit_ok];
+    invariants = [State::bounded, State::bounded];
+}

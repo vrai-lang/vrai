@@ -177,6 +177,12 @@ def generatedChecks (depth : Nat) (items : List Item) (m : ModelItem) : List Gen
 def inventory (depth : Nat) (items : List Item) (m : ModelItem) : Inventory :=
   ⟨m, (indexed 0 m.entries).map inventoryEntry, generatedChecks depth items m⟩
 
+def Inventory.bounded (inv : Inventory) : Bool := !inv.generated.isEmpty
+
+/-- The physical slots of the selection: slot 0 once for every generated check, then one
+slot per invariant occurrence, duplicates included. -/
+def Inventory.slots (inv : Inventory) : List Slot := Scope.slots inv.generated inv.invariants
+
 /-- Exact retention: the inventory reconstructs every written entry, in order, with
 duplicates, spans and shapes. -/
 theorem restore_exact (depth : Nat) (items : List Item) (m : ModelItem) :
