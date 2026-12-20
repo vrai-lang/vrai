@@ -1,0 +1,50 @@
+# Copy only authenticated proof objects into private control directories.
+# No re-export, recompilation of frozen leaves or writes to the first trial.
+stage runner modules dump audit first out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../freeze/justfile verify {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(audit)}}
+    python3 -B - {{quote(first)}} {{quote(out)}} <<'PY'
+    import hashlib
+    from pathlib import Path
+    import sys
+
+    first, out = map(Path, sys.argv[1:])
+    first = first.resolve(strict=True)
+    out = out.resolve()
+    if not out.is_relative_to("/private/tmp") or out.is_relative_to(first) or ":" in str(out):
+        raise SystemExit("expected a fresh private directory outside the first run")
+    manifest = (first / "artifact-digests.sha256").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != "e6deaab229cd85164fb9fcb2fd7c2cb0dc180af83554e9ef8361e7baba56344f":
+        raise SystemExit("wrong first-result inventory")
+    digests = {name: digest for digest, name in
+               (line.split("  ", 1) for line in manifest.decode().splitlines())}
+    out.mkdir(mode=0o700)
+    for model in ("alpha", "beta", "gamma"):
+        target = out / model
+        target.mkdir(mode=0o700)
+        for leaf in ("InductionSelect", "ParametricInput", "FamilyActionEvidence",
+                     "FamilyStartEvidence", "FamilyPredicateEvidence", "FamilyModelEvidence"):
+            name = f"{model}/{leaf}.olean"
+            data = (first / name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digests[name]:
+                raise SystemExit(f"unexpected proof object: {name}")
+            (out / name).write_bytes(data)
+    PY
+
+test runner modules dump audit first out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /private/tmp/* && "$modules$out" != *:* ]]
+    just stage "$runner" "$modules" {{quote(dump)}} {{quote(audit)}} {{quote(first)}} "$out"
+    version=$(cat ../../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in alpha beta gamma; do
+        dir="$out/$model"
+        df -k . /private/tmp | awk 'NR > 1 && ($4 !~ /^[0-9]+$/ || $4 < 14680064) { exit 1 } END { if (NR != 3) exit 1 }'
+        python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$dir/ModelCorruptions.olean" ModelCorruptions.lean 2>&1 | tee "$dir/ModelCorruptions.log"
+    done
