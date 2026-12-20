@@ -1241,8 +1241,28 @@ experimental-action-trial-input dump declaration sha256 out:
 experimental-action-trial-test dump:
     ACTION_DUMP={{quote(dump)}} python3 -B -m unittest test_action_trial
 
+# Preserve the first attempt, including a refused export or failed proof.
+experimental-action-trial runner modules dump declaration sha256 out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    status=0
+    {
+        just experimental-action-trial-input {{quote(dump)}} {{quote(declaration)}} {{quote(sha256)}} "$out/input" &&
+        just _compile-action {{quote(runner)}} {{quote(modules)}} "$out/input/proof"
+    } > "$out/run.log" 2>&1 || status=$?
+    printf "%s\n" "$status" > "$out/exit"
+    cat "$out/run.log"
+    exit "$status"
+
 # Standalone evidence gate. Needs experimental-driver-modules only.
 experimental-action-evidence runner modules dump source model out:
+    just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}}
+    just _compile-action {{quote(runner)}} {{quote(modules)}} {{quote(out)}}
+
+_compile-action runner modules out:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -1250,7 +1270,6 @@ experimental-action-evidence runner modules dump source model out:
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /* && "$modules$out" != *:* ]]
     test -f "$modules/DriverInput.olean"
-    just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
     cp FamilyActionEvidence.lean "$out/"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"

@@ -51,6 +51,27 @@ class ActionTrial(TestCase):
             prepare(FIXTURE, digest(self.declaration.rstrip()), out)
         self.assertFalse(out.exists())
 
+    def test_rejected_first_attempt_survives_a_second_invocation(self) -> None:
+        out = self.root / "capture"
+        # Neither rejection may reach compilation.
+        # Bound the failure log even if a redirection regression makes it grow.
+        command = [
+            "bash", "-c", 'ulimit -f 1024; exec "$@"', "trial-test",
+            "just", "experimental-action-trial", "unused", "unused", self.dump, FIXTURE,
+        ]
+        result = subprocess.run([*command, "0" * 64, out], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        log = (out / "run.log").read_bytes()
+        self.assertIn(b"action digest mismatch", log)
+        self.assertIn(b"action digest mismatch", result.stdout)
+        status = (out / "exit").read_bytes()
+        self.assertNotEqual(int(status), 0)
+        retry = subprocess.run([*command, self.commitment, out], capture_output=True)
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertEqual((out / "run.log").read_bytes(), log)
+        self.assertEqual((out / "exit").read_bytes(), status)
+        self.assertFalse((out / "input").exists())
+
     def test_other_guard_with_identical_spans_is_rejected(self) -> None:
         out = self.export(self.declaration)
         other = self.export(self.declaration.replace(b"==", b"!="), "other")
