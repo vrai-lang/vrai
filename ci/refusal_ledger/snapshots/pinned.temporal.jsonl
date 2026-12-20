@@ -1,0 +1,151 @@
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "examples/lease_deadline.spock two_changes", "index": 0, "item": "State::respond_in_time"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "examples/lease_deadline.spock one_change", "index": 0, "item": "State::respond_in_one"}
+{"cli": "unsupported:translator: the temporal operator always_branch", "error": "translator: the temporal operator always_branch", "identity": "examples/recovery_routes.spock every_site_recoverable", "index": 0, "item": "State::routes_exist"}
+{"cli": "unsupported:translator: the temporal operator potentially_always", "error": "translator: the temporal operator potentially_always", "identity": "examples/recovery_routes.spock can_wait_forever", "index": 0, "item": "State::can_wait"}
+{"cli": "unsupported:translator: the temporal operator inevitably", "error": "translator: the temporal operator inevitably", "identity": "examples/recovery_routes.spock recovery_not_inevitable", "index": 0, "item": "State::must_recover"}
+{"cli": "unsupported:translator: the temporal operator possibly", "error": "translator: the temporal operator possibly", "identity": "examples/reset_cause.spock same_open_reader", "index": 0, "item": "State::two_ways_to_close"}
+{"cli": "unsupported:translator: the temporal operator almost_surely", "error": "translator: the temporal operator almost_surely", "identity": "examples/retry_delivery.spock fair_coin", "index": 0, "item": "State::delivery_guaranteed"}
+{"cli": "unsupported:translator: the temporal operator almost_surely", "error": "translator: the temporal operator almost_surely", "identity": "examples/retry_delivery.spock scheduler_can_refuse", "index": 0, "item": "State::delivery_guaranteed"}
+{"cli": "unsupported:shape", "error": null, "identity": "examples/sensor_trace.spock stale_at_start", "index": 0, "item": "State::starts_empty"}
+{"cli": "unsupported:translator: the temporal operator once", "error": "translator: the temporal operator once", "identity": "examples/signed_release.spock reviewed_release", "index": 0, "item": "State::review_precedes_release"}
+{"cli": "unsupported:translator: the temporal operator once", "error": "translator: the temporal operator once", "identity": "examples/signed_release.spock unsigned_release", "index": 0, "item": "State::review_precedes_release"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "examples/snapshot_order.spock both_orders_reachable", "index": 0, "item": "State::both_orders"}
+{"cli": "established", "error": null, "identity": "examples/tide_ferry.spock recurring_windows", "index": 0, "item": "State::eventually_across"}
+{"cli": "unknown:not shown", "error": null, "identity": "examples/tide_ferry.spock windows_missed", "index": 0, "item": "State::eventually_across"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/aba_asyn_byz.spock four", "index": 0, "item": "State::unforg_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/aba_asyn_byz.spock four", "index": 1, "item": "State::corr_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/aba_asyn_byz.spock four", "index": 2, "item": "State::agreement_ltl"}
+{"cli": "established", "error": null, "identity": "specs/acp_nb.spock two_participants", "index": 0, "item": "State::ac3_2"}
+{"cli": "established", "error": null, "identity": "specs/acp_nb.spock two_participants", "index": 1, "item": "State::ac5"}
+{"cli": "unknown:not shown", "error": null, "identity": "specs/acp_nb.spock all_commit", "index": 0, "item": "State::all_commit"}
+{"cli": "unknown:not shown", "error": null, "identity": "specs/acp_nb.spock all_abort", "index": 0, "item": "State::all_abort"}
+{"cli": "unknown:not shown", "error": null, "identity": "specs/acp_nb.spock decision_reached_no_fault", "index": 0, "item": "State::decision_reached_no_fault"}
+{"cli": "established", "error": null, "identity": "specs/acp_sb.spock valid", "index": 0, "item": "State::ac3_2"}
+{"cli": "unknown:not shown", "error": null, "identity": "specs/acp_sb.spock decision_reached_no_fault", "index": 0, "item": "State::decision_reached_no_fault"}
+{"cli": "unknown:not shown", "error": null, "identity": "specs/acp_sb.spock ac5", "index": 0, "item": "State::ac5"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/alternating_bit.spock two_data", "index": 0, "item": "State::sent_leads_to_rcvd"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/async_termination_detection.spock four", "index": 0, "item": "State::quiescence"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/async_termination_detection.spock four", "index": 1, "item": "State::live"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_byz.spock four", "index": 0, "item": "State::corr_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_byz.spock four", "index": 1, "item": "State::relay_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_byz.spock four", "index": 2, "item": "State::unforg_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_byz.spock no_bcast", "index": 0, "item": "State::corr_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_byz.spock no_bcast", "index": 1, "item": "State::relay_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_folklore.spock four", "index": 0, "item": "State::unforg_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_folklore.spock four", "index": 1, "item": "State::corr_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_folklore.spock four", "index": 2, "item": "State::relay_ltl"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/bcast_folklore.spock four", "index": 3, "item": "State::reliable_chan"}
+{"cli": "established", "error": null, "identity": "specs/binary_search.spock five_values", "index": 0, "item": "State::termination"}
+{"cli": "established", "error": null, "identity": "specs/cat.spock odd_boxes", "index": 0, "item": "State::victory"}
+{"cli": "established", "error": null, "identity": "specs/cat.spock even_boxes", "index": 0, "item": "State::victory"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/cf1s_folklore.spock four_procs", "index": 0, "item": "State::one_step0"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/cf1s_folklore.spock four_procs", "index": 1, "item": "State::one_step1"}
+{"cli": "established", "error": null, "identity": "specs/chang_roberts.spock three", "index": 0, "item": "State::liveness"}
+{"cli": "established", "error": null, "identity": "specs/coffee_can.spock hundred_beans", "index": 0, "item": "State::eventually_terminates"}
+{"cli": "unsupported:shape", "error": null, "identity": "specs/coffee_can.spock hundred_beans", "index": 1, "item": "State::termination_hypothesis"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/coffee_can.spock thousand_beans", "index": 0, "item": "State::eventually_terminates"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/coffee_can.spock thousand_beans", "index": 1, "item": "State::termination_hypothesis"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/coffee_can.spock three_thousand_beans", "index": 0, "item": "State::eventually_terminates"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/coffee_can.spock three_thousand_beans", "index": 1, "item": "State::termination_hypothesis"}
+{"cli": "established", "error": null, "identity": "specs/consensus.spock live", "index": 0, "item": "State::success"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/crdt.spock mc", "index": 0, "item": "State::convergence"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/dijkstra_mutex.spock three", "index": 0, "item": "State::deadlock_freedom"}
+{"cli": "established", "error": null, "identity": "specs/dining_philosophers.spock five", "index": 0, "item": "State::no_livelock"}
+{"cli": "established", "error": null, "identity": "specs/dining_philosophers.spock five", "index": 1, "item": "State::no_starvation"}
+{"cli": "established", "error": null, "identity": "specs/dining_philosophers_pcal.spock five", "index": 0, "item": "State::nobody_starves"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/disruptor_mpmc.spock mpmc_liveliness", "index": 0, "item": "State::liveliness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/disruptor_spmc.spock spmc", "index": 0, "item": "State::liveliness"}
+{"cli": "established", "error": null, "identity": "specs/elevator.spock liveness_medium", "index": 0, "item": "State::calls_are_served"}
+{"cli": "established", "error": null, "identity": "specs/elevator.spock liveness_medium", "index": 1, "item": "State::people_arrive"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/elevator.spock liveness_large", "index": 0, "item": "State::calls_are_served"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/elevator.spock liveness_large", "index": 1, "item": "State::people_arrive"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/ewd687a.spock mc", "index": 0, "item": "State::dt2"}
+{"cli": "established", "error": null, "identity": "specs/ewd840.spock ring_of_3", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/ewd998.spock small_live", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/ewd998.spock four", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/ewd998.spock five", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/ewd998.spock six", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:translator: the temporal operator possibly", "error": "translator: the temporal operator possibly", "identity": "specs/fair_recovery.spock ordinary", "index": 0, "item": "State::can_park"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/fair_recovery.spock fair", "index": 0, "item": "State::fair_repair"}
+{"cli": "unsupported:translator: the temporal operator possibly_fair", "error": "translator: the temporal operator possibly_fair", "identity": "specs/fair_recovery.spock unfair_parking", "index": 0, "item": "State::fair_park"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 0, "item": "State::req_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 1, "item": "State::dir_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 2, "item": "State::uni_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 3, "item": "State::inv_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 4, "item": "State::rp_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 5, "item": "State::wb_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 6, "item": "State::sh_wb_progress"}
+{"cli": "established", "error": null, "identity": "specs/flash_with_mutex.spock live", "index": 7, "item": "State::nakc_progress"}
+{"cli": "unsupported:translator: the temporal operator once", "error": "translator: the temporal operator once", "identity": "specs/history_idioms.spock clean_native", "index": 0, "item": "State::p_once"}
+{"cli": "unsupported:translator: the temporal operator historically", "error": "translator: the temporal operator historically", "identity": "specs/history_idioms.spock clean_native", "index": 1, "item": "State::p_hist"}
+{"cli": "unsupported:translator: the temporal operator since", "error": "translator: the temporal operator since", "identity": "specs/history_idioms.spock clean_native", "index": 2, "item": "State::p_since"}
+{"cli": "unsupported:translator: the temporal operator prev_distinct", "error": "translator: the temporal operator prev_distinct", "identity": "specs/history_idioms.spock clean_native", "index": 3, "item": "State::p_pd"}
+{"cli": "unsupported:translator: the temporal operator since", "error": "translator: the temporal operator since", "identity": "specs/history_idioms.spock skip_native", "index": 0, "item": "State::p_since"}
+{"cli": "unsupported:translator: the temporal operator historically", "error": "translator: the temporal operator historically", "identity": "specs/history_idioms.spock revise_ready_native", "index": 0, "item": "State::p_hist"}
+{"cli": "unsupported:translator: the temporal operator prev_distinct", "error": "translator: the temporal operator prev_distinct", "identity": "specs/history_idioms.spock ship_held_native", "index": 0, "item": "State::p_pd"}
+{"cli": "unsupported:translator: the temporal operator prev_distinct", "error": "translator: the temporal operator prev_distinct", "identity": "specs/history_idioms.spock unhold_ship_native", "index": 0, "item": "State::p_pd"}
+{"cli": "established", "error": null, "identity": "specs/hour_clock.spock live", "index": 0, "item": "State::always_tick"}
+{"cli": "established", "error": null, "identity": "specs/hour_clock.spock live", "index": 1, "item": "State::all_times"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/huang.spock five", "index": 0, "item": "State::safe"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/huang.spock five", "index": 1, "item": "State::live"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/inner_sequential.spock mc", "index": 0, "item": "State::always_responds"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/inner_serial.spock mc", "index": 0, "item": "State::always_responds"}
+{"cli": "established", "error": null, "identity": "specs/internal_memory.spock live", "index": 0, "item": "State::liveness_property"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/internal_memory.spock live", "index": 1, "item": "State::liveness"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/mc_reachability.spock graph_7", "index": 0, "item": "State::termination"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/mc_reachability.spock graph_7", "index": 1, "item": "State::live"}
+{"cli": "established", "error": null, "identity": "specs/nbacg_guer01.spock three", "index": 0, "item": "State::abort_validity_ltl"}
+{"cli": "established", "error": null, "identity": "specs/nbacg_guer01.spock three", "index": 1, "item": "State::commit_validity_ltl"}
+{"cli": "unsupported:shape", "error": null, "identity": "specs/nbacg_guer01.spock three", "index": 2, "item": "State::termination_ltl"}
+{"cli": "established", "error": null, "identity": "specs/pcr_product.spock five", "index": 0, "item": "State::primer_depleted"}
+{"cli": "established", "error": null, "identity": "specs/pcr_stages.spock five", "index": 0, "item": "State::primer_depleted"}
+{"cli": "established", "error": null, "identity": "specs/prisoner.spock three", "index": 0, "item": "State::terminating"}
+{"cli": "established", "error": null, "identity": "specs/prisoner.spock three_light_unknown", "index": 0, "item": "State::terminating"}
+{"cli": "established", "error": null, "identity": "specs/prisoner.spock solo", "index": 0, "item": "State::terminating"}
+{"cli": "established", "error": null, "identity": "specs/prisoner.spock solo_light_unknown", "index": 0, "item": "State::terminating"}
+{"cli": "established", "error": null, "identity": "specs/prisoners.spock four", "index": 0, "item": "State::liveness"}
+{"cli": "established", "error": null, "identity": "specs/queens_pluscal.spock four", "index": 0, "item": "State::termination"}
+{"cli": "established", "error": null, "identity": "specs/quicksort.spock three_values", "index": 0, "item": "State::termination"}
+{"cli": "established", "error": null, "identity": "specs/reachable.spock mc", "index": 0, "item": "State::termination"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/readers_writers.spock three", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:shape", "error": null, "identity": "specs/real_time_hour_clock.spock mc", "index": 0, "item": "State::error_temporal"}
+{"cli": "unsupported:translator: the temporal operator possibly", "error": "translator: the temporal operator possibly", "identity": "specs/recovery_choices.spock recoverable", "index": 0, "item": "State::both_exits"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/recovery_choices.spock recoverable", "index": 1, "item": "State::can_settle_in_one"}
+{"cli": "unsupported:translator: the temporal operator possibly", "error": "translator: the temporal operator possibly", "identity": "specs/recovery_choices.spock no_rollback", "index": 0, "item": "State::both_exits"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/recovery_choices.spock no_rollback", "index": 1, "item": "State::can_settle_in_one"}
+{"cli": "unsupported:translator: the temporal operator inevitably", "error": "translator: the temporal operator inevitably", "identity": "specs/recovery_choices.spock may_retry_forever", "index": 0, "item": "State::must_settle"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/replicated_log.spock mc", "index": 0, "item": "State::convergence_if_only_writes"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/replicated_log.spock exec_fair", "index": 0, "item": "State::convergence_if_only_executions"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/replicated_log.spock stuttering", "index": 0, "item": "State::convergence"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/replicated_log.spock insufficiently_fair_a", "index": 0, "item": "State::convergence"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/replicated_log.spock insufficiently_fair_b", "index": 0, "item": "State::convergence"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/replicated_log.spock insufficiently_fair_c", "index": 0, "item": "State::convergence"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/replicated_log.spock effectively_false_a", "index": 0, "item": "State::convergence_if_only_writes"}
+{"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form", "identity": "specs/replicated_log.spock effectively_false_b", "index": 0, "item": "State::convergence_if_only_executions"}
+{"cli": "unsupported:translator: the temporal operator almost_surely", "error": "translator: the temporal operator almost_surely", "identity": "specs/retrying_delivery.spock retry", "index": 0, "item": "State::arrives"}
+{"cli": "unsupported:translator: the temporal operator positively_all", "error": "translator: the temporal operator positively_all", "identity": "specs/retrying_delivery.spock retry", "index": 1, "item": "State::has_a_chance"}
+{"cli": "unsupported:translator: the temporal operator positively_exists", "error": "translator: the temporal operator positively_exists", "identity": "specs/retrying_delivery.spock may_park", "index": 0, "item": "State::can_arrive"}
+{"cli": "unsupported:translator: the temporal operator positively_all", "error": "translator: the temporal operator positively_all", "identity": "specs/retrying_delivery.spock may_park", "index": 1, "item": "State::has_a_chance"}
+{"cli": "unsupported:translator: the temporal operator positively_all", "error": "translator: the temporal operator positively_all", "identity": "specs/retrying_delivery.spock may_lose", "index": 0, "item": "State::has_a_chance"}
+{"cli": "unsupported:translator: the temporal operator almost_surely", "error": "translator: the temporal operator almost_surely", "identity": "specs/retrying_delivery.spock may_lose", "index": 1, "item": "State::arrives"}
+{"cli": "established", "error": null, "identity": "specs/scheduling_allocator.spock three_clients", "index": 0, "item": "State::clients_will_return"}
+{"cli": "established", "error": null, "identity": "specs/scheduling_allocator.spock three_clients", "index": 1, "item": "State::inf_often_satisfied"}
+{"cli": "established", "error": null, "identity": "specs/scheduling_allocator.spock three_clients", "index": 2, "item": "State::clients_will_obtain"}
+{"cli": "unsupported:translator: the temporal operator once", "error": "translator: the temporal operator once", "identity": "specs/shipping_history.spock signed_orders", "index": 0, "item": "State::signed_before_shipping"}
+{"cli": "unsupported:translator: the temporal operator once", "error": "translator: the temporal operator once", "identity": "specs/shipping_history.spock missing_signoff", "index": 0, "item": "State::signed_before_shipping"}
+{"cli": "established", "error": null, "identity": "specs/simple_allocator.spock three_clients", "index": 0, "item": "State::clients_will_return"}
+{"cli": "established", "error": null, "identity": "specs/simple_allocator.spock three_clients", "index": 1, "item": "State::clients_will_obtain"}
+{"cli": "established", "error": null, "identity": "specs/simple_allocator.spock three_clients", "index": 2, "item": "State::inf_often_satisfied"}
+{"cli": "established", "error": null, "identity": "specs/single_lane_bridge.spock two_each_way", "index": 0, "item": "State::cars_in_bridge_exit_bridge"}
+{"cli": "established", "error": null, "identity": "specs/single_lane_bridge.spock two_each_way", "index": 1, "item": "State::cars_enter_bridge"}
+{"cli": "established", "error": null, "identity": "specs/span_tree.spock five_nodes", "index": 0, "item": "State::liveness"}
+{"cli": "established", "error": null, "identity": "specs/span_tree_test.spock four_nodes", "index": 0, "item": "State::liveness"}
+{"cli": "unsupported:shape", "error": null, "identity": "specs/sync_termination_detection.spock seven", "index": 0, "item": "State::quiescence"}
+{"cli": "established", "error": null, "identity": "specs/sync_termination_detection.spock seven", "index": 1, "item": "State::liveness"}
+{"cli": "unsupported:constraints not supported", "error": null, "identity": "specs/tcp.spock two_peers", "index": 0, "item": "State::prop"}
+{"cli": "established", "error": null, "identity": "specs/tlcmc.spock graph_7", "index": 0, "item": "State::termination"}
+{"cli": "established", "error": null, "identity": "specs/tlcmc.spock graph_7", "index": 1, "item": "State::live"}
+{"cli": "established", "error": null, "identity": "specs/token_ring.spock six", "index": 0, "item": "State::stab"}
+{"cli": "established", "error": null, "identity": "specs/yo_yo.spock five_nodes", "index": 0, "item": "State::liveness"}
+{"cli": "established", "error": null, "identity": "specs/yo_yo_pruning.spock five_nodes", "index": 0, "item": "State::liveness"}
+{"cli": "unchecked:slow", "error": null, "identity": "specs/yo_yo_pruning.spock all_graphs", "index": 0, "item": "State::liveness"}
