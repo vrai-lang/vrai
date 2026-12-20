@@ -116,6 +116,7 @@ The publish and tcommit safety endpoints and their controls added 11 and
 10 reports. All used only `propext`, `Classical.choice` and `Quot.sound`.
 
 Host acceptance and independent review are separate checks. Parsing,
-export, receipt integration, production agreement for prepared,
+export, receipt integration,
 [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028, the production
-differential and human review remain open. No signed claim changes.
+differential and human review remain open. [M7](f0029-family-prepared.md)
+adds production agreement for strengthened prepared. No signed claim changes.

@@ -252,10 +252,13 @@ including the unchanged three-manager export. It retains the single
 [bounded publish proof](research/f0029-family-generated.md) covers a generated
 `0..=1` test at slot 0 and the first requested invariant at slot 1. Changing
 only the initial stamp to 2 gives production `ElabUnsafe` while `recorded`
-remains true at the failing state. The installed receipt remains experimental.
-The checker remains authoritative. Complete production
-agreement for prepared, SI-05, F0028, the production differential and
-human review remain open.
+remains true at the failing state. The [strengthened prepared proof](research/f0029-family-prepared.md)
+covers four ordered requests and deadlock freedom at every positive manager
+count. At the three-manager anchor, removing the vote guard permits a
+first step that falsifies only `all_prepared`. The production proof covers
+`prepared.spock` with three requests added to the original `consistent`.
+The installed receipt remains experimental. The checker remains authoritative.
+SI-05, F0028, the production differential and human review remain open.
 
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,

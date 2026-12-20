@@ -16,8 +16,8 @@ on the raw graph. `originalRequest` and `commitPolicy` fix the labels
 empty auxiliary list and disabled deadlock checking. The invariant excludes
 a committed manager paired with an aborted one. It makes no separate
 claim about the history of preparation. This statement covers the
-one-request model. The strengthened four-request [prepared family](f0029-record-families.md)
-has a separate proof obligation.
+one-request model. The strengthened four-request [prepared family](f0029-family-prepared.md)
+has a separate production theorem.
 
 ## What both production proofs share
 
