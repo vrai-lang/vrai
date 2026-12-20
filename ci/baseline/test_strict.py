@@ -60,10 +60,12 @@ class RealRuns(unittest.TestCase):
         self.assertIn("outside the explicit invariant capture slice", result.detail)
         self.assertEqual(result.requests, UNRUN)
 
-    def test_a_file_whose_other_models_leave_the_checkers_scope_is_refused_by_the_checker(self):
+    def test_a_checker_that_declines_a_supported_model_is_a_verifier_failure_not_a_refusal(self):
+        # Sibling models of one_proc in the same file leave the checker's readiness gate with exit 1.
+        # The message does not say the gate is only about scope, so the row keeps it as a failure.
         data, code = fixture("scope")
         result = score(data, code)
-        self.assertEqual((code, result.outcome, result.verdict), (150, Outcome.UNSUPPORTED, None))
+        self.assertEqual((code, result.outcome, result.verdict), (150, Outcome.VERIFIER_FAILURE, None))
         self.assertIn("scope admission", result.detail)
 
     def test_a_model_that_does_not_load_is_a_load_failure(self):
@@ -91,6 +93,18 @@ class RealRuns(unittest.TestCase):
             result = score(data, code)
             self.assertNotIn(Status.ESTABLISHED, result.requests.values(), name)
             self.assertNotEqual(result.outcome, Outcome.ENGINE_CERTIFICATE, name)
+
+    def test_a_failed_run_printed_as_an_exit_zero_is_never_certified(self):
+        for name in ("damaged", "missing", "refused", "scope"):
+            data, _ = fixture(name)
+            self.assertEqual(score(data, 0).outcome, Outcome.VERIFIER_FAILURE, name)
+
+    def test_a_diagnostic_that_mentions_an_installation_fault_keeps_its_own_class(self):
+        loads = edited("unloaded", lambda d: d.update(error="the model did not load: No such file or directory "
+                                                      "(os error 2) while reading checker input changed"))
+        self.assertEqual(score(*loads).outcome, Outcome.LOAD_FAILURE)
+        rejected = edited("unloaded", lambda d: d.update(error="B1/B2 verifier Some(1): checker input changed"))
+        self.assertEqual(score(*rejected).outcome, Outcome.VERIFIER_FAILURE)
 
     def test_the_wall_budget_is_resource_exhaustion_whatever_was_printed(self):
         data, code = fixture("safe")

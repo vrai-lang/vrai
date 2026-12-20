@@ -32,18 +32,19 @@ CLAIM_SCHEMA = "vrai.rust-search-claim/1"
 ENGINE_EXIT = {0: 0, 1: 12}  # the engine's exit behind each certified answer
 CAPTURE_ONLY = "experimental Rust capture only"
 
-# An installation that cannot run the verifier it names. Never an answer about the model.
+# An installation that cannot run the verifier it names. Never an answer about the model. These
+# are the messages `Frozen::new` and `Checker::load` raise first, so they open the error: a loader
+# diagnostic or a verifier log that merely mentions one of them is not a damaged installation.
 DAMAGED = re.compile(
-    r"invalid installed tool|checker without a compiled installation pin|checker manifest differs"
+    r"(invalid installed tool|checker without a compiled installation pin|checker manifest differs"
     r"|checker input changed|verifier file set changed|invalid checker directory"
     r"|missing interpreter pin|indirect verifier input|installation changed|missing tool"
-    r"|tool [\w.-]+: |No such file or directory|Permission denied|not a directory", re.I)
+    r"|tool [\w.-]+: |(No such file or directory|Permission denied|Not a directory) \(os error)")
 # A model the certified path does not take: refused before or after the search, no verdict.
 REFUSED = re.compile(
     r"outside the explicit invariant capture slice|unsupported engine-linked option"
-    r"|unsupported outcome or conflicting search exit|unsupported invocation"
-    r"|RustSearchReadiness exit 1: .*scope admission")  # the checker declines the whole graph's scope
-LOAD = re.compile(r"the model did not load|the graph did not read")
+    r"|unsupported outcome or conflicting search exit|unsupported invocation")
+LOAD = re.compile(r"(the model did not load|the graph did not read)")
 BUDGET = re.compile(r"deadline|timed out|time limit|exceeded", re.I)
 REJECTED = re.compile(r"B1/B2 verifier|source claim rejected|source report rejected|reply differs"
                       r"|checked conclusion contradicts|wrong closure count|replay does not identify"
@@ -163,14 +164,14 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
         # An installation without a sealed verifier observed a run and checked nothing.
         return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"no verifier installed: {error}"[:300], engine_exit)
     text = error[:300]
-    if DAMAGED.search(error):  # guard: damaged_install
-        return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"damaged installation: {text}", engine_exit)
+    if LOAD.match(error):
+        return Strict(Outcome.LOAD_FAILURE, None, None, unrun, text, engine_exit)
     if REFUSED.search(error):
         return Strict(Outcome.UNSUPPORTED, None, None, unrun, text, engine_exit)
-    if LOAD.search(error):
-        return Strict(Outcome.LOAD_FAILURE, None, None, unrun, text, engine_exit)
     if REJECTED.search(error):
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, text, engine_exit)
+    if DAMAGED.match(error):  # guard: damaged_install
+        return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"damaged installation: {text}", engine_exit)
     if BUDGET.search(error):
         return Strict(Outcome.RESOURCE_EXHAUSTED, None, None, {r: Status.OPEN for r in requests}, text, engine_exit)
     return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"unclassified: {text}", engine_exit)
