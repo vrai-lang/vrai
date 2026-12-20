@@ -1,0 +1,108 @@
+import RustSearchQuote
+
+/- Diagnostic only. The executable proposes the packet, model and
+   result. The kernel checks the rows and makes the production premises
+   explicit. Nothing in this module issues a receipt. -/
+namespace F0029.RustSearch.Kernel
+open Pipeline Pipeline.Surface TypedTLA
+open SourceSem.Outcome (agrees)
+
+def Components (p : Packet) (M : Model) (r : Result) : Prop :=
+  ∃ a : Inputs p M, agrees p.graph p.id.model a.binding = true ∧ RowEvidence p a p.answer r
+
+def checkComponents (p : Packet) (M : Model) :
+    Except String {r : Result // Components p M r} := do
+  let ⟨ho⟩ ← requireFact "wrong observed invocation or result" (Observed p)
+  let ⟨b,hb⟩ ← admitEngine p
+  let a ← loadInputs p M ho b hb
+  let ⟨agree⟩ ← requireFact "source slots or deadlock policy"
+    (agrees p.graph p.id.model a.binding = true)
+  let ⟨r,h⟩ ← validateRows p a p.answer
+  return ⟨r,a,agree,h⟩
+
+def confirms (p : Packet) (M : Model) (r : Result) : Bool :=
+  match checkComponents p M with
+  | .ok actual => decide (actual.val = r)
+  | .error _ => false
+
+theorem confirms_sound {p : Packet} {M : Model} {r : Result}
+    (h : confirms p M r = true) : Components p M r := by
+  unfold confirms at h
+  cases e : checkComponents p M with
+  | error msg => rw [e] at h; cases h
+  | ok actual =>
+    rw [e] at h
+    have equal : actual.val = r := of_decide_eq_true h
+    exact equal ▸ actual.property
+
+/-- The alignment premise ranges only over the unique admitted binding
+    and produced core. The component proof supplies both witnesses. -/
+theorem Components.establish {p : Packet} {M : Model} {r : Result}
+    (h : Components p M r) {plain st t}
+    (accepted : _root_.Surface.Check.checkModel p.graph p.id.model false = .ok plain)
+    (recorded : Front.run p.graph p.id.model = .ok st)
+    (translated : Tr.accept p.graph p.id.model = .ok t)
+    (same : t.model.M = M)
+    (inventory : ∀ b c, _root_.Scope.Bound limits p.graph p.call b →
+      Machine.produce p.graph p.id.model = some c → align p st t b c = .ok ()) :
+    Established p r := by
+  subst M
+  obtain ⟨a,agree,rows⟩ := h
+  let v : Links p := ⟨a.observation,plain,accepted,st,recorded,t,translated,
+    a.ir,a.loaded,a.lowered,a.core,a.produced,a.ready,a.binding,a.bound,a.engine,
+    inventory a.binding a.core a.bound a.produced⟩
+  exact ⟨v,attach v agree rows⟩
+
+deriving instance Lean.ToExpr for ArithMode
+deriving instance Lean.ToExpr for BvArithOp
+deriving instance Lean.ToExpr for BvBitOp
+deriving instance Lean.ToExpr for TypedTLA.Expr
+deriving instance Lean.ToExpr for Action
+deriving instance Lean.ToExpr for Fair
+deriving instance Lean.ToExpr for IntMode
+deriving instance Lean.ToExpr for Cfg
+deriving instance Lean.ToExpr for Model
+
+elab "rustComponents%" : term => do
+  let raw ← IO.FS.readFile "rust-run.json"
+  let p ← IO.ofExcept (Lean.Json.parse raw >>= decode)
+  let a ← IO.ofExcept (prepare p)
+  let result ← IO.ofExcept (inspect p)
+  return Lean.toExpr (p,a.translation.model.M,result)
+
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 64000000
+
+def capture : Packet × Model × Result := rustComponents%
+
+theorem checked : Components capture.1 capture.2.1 capture.2.2 :=
+  confirms_sound (by decide +kernel)
+
+-- Controls on the two private captures only. Require actual refusal,
+-- even if the proposed answer and count could both be changed.
+private def dropRow (p : Packet) : Packet :=
+  match p.answer with
+  | .closure xs =>
+    let rest := xs.eraseIdx 1
+    {p with answer := .closure rest, distinct := rest.length}
+  | .invariant name xs => {p with answer := .invariant name (xs.eraseIdx 1)}
+
+theorem missingRow :
+    (checkComponents (dropRow capture.1) capture.2.1).toOption.isNone = true := by
+  decide +kernel
+
+theorem missingPredicates :
+    (checkComponents capture.1 {capture.2.1 with invs := []}).toOption.isNone = true := by
+  decide +kernel
+
+#print axioms checked
+#print axioms Components.establish
+
+run_cmd do
+  for decl in [``checked, ``Components.establish, ``missingRow, ``missingPredicates] do
+    let axs ← Lean.collectAxioms decl
+    unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
+      throwError "unapproved dependency in {decl}"
+
+end F0029.RustSearch.Kernel

@@ -1,4 +1,4 @@
-import InductionRules
+import InductionNumeric
 
 /- Untrusted first-order symbolic evaluation. All expressions printed by
 this module have to match the independent interpreter by kernel equality.
@@ -49,13 +49,22 @@ inductive Cell where
   | value (s : String)
   | flag (b : String)
   | number (z : String)
-  | arithmetic (z : String)
-  | write (table : Cell) (key : Key) (value post : Cell)
+  | natural (z : String)
+  | arithmetic (expr : String)
+  | fallibleTest (result : String)
+  | write (table : Cell) (key : Key) (value : Cell)
   | predicate (r p : String)
   | range (keys : List Key)
   | choice (p : String) (a b : Cell)
   | card (xs : String)
   | checked (result : String)
+
+-- Writes can replace values but cannot change the domain of a row.
+-- This lookup is for admissibility only. Keep every pending write.
+def Cell.baseTable : Cell → Build (List (Key × Cell))
+  | .table vs => return vs
+  | .write m .. => m.baseTable
+  | _ => throw "update on non-map"
 
 partial def Cell.raw : Cell → String
   | .pair l r => app "Val.pair" l.raw r.raw
@@ -64,12 +73,12 @@ partial def Cell.raw : Cell → String
   | .elt k => k.raw
   | .value s | .tag s _ => s
   | .flag b => app "Val.bool" b
-  | .number z => app "Val.int" z
+  | .number z | .natural z => app "Val.int" z
   | .range ks => app "Val.set" (list (ks.map Key.raw))
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
   -- Only return generation may bind the result after proving success.
-  | .checked _ | .arithmetic _ | .write .. => "missingColumn"
+  | .checked _ | .arithmetic _ | .fallibleTest _ | .write .. => "missingColumn"
   | .predicate _ p => app "Val.bool" (app "decide" p)
 
 partial def Cell.fields : Cell → List String
@@ -77,7 +86,7 @@ partial def Cell.fields : Cell → List String
   | .table vs => vs.flatMap fun kv => kv.2.fields
   | .set xs _ | .symbolicSet xs => [xs]
   | .choice p (.set a _) (.set b _) => ["(if " ++ p ++ " then " ++ a ++ " else " ++ b ++ ")"]
-  | .flag b | .number b => [b]
+  | .flag b | .number b | .natural b => [b]
   | .elt (.int z) => ["(" ++ toString z ++ ")"]
   | .elt (.flag b) => [toString b]
   | .predicate _ p => [app "decide" p]
@@ -90,6 +99,7 @@ def Cell.items : Cell → Build String
 
 def Cell.test : Cell → Build (String × String)
   | .predicate r p => .ok (r,p)
+  | .fallibleTest r => .ok (r,prop r "=" "(EvalRes.ok (Val.bool true))")
   | .flag b => .ok (app "EvalRes.ok" (app "Val.bool" b), prop b "=" "true")
   | .elt (.flag b) => .ok (app "EvalRes.ok" (app "Val.bool" (toString b)),
     if b then "True" else "False")
@@ -136,6 +146,7 @@ partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
   | .set k, _ => return .set "" (← s.count k)
   | .bool, _ => return .flag ""
   | .int, _ => return .number ""
+  | .nat, _ => return .natural ""
   | .seq .., _ => throw "sequence column"
   | _, _ => return .value ""
 
@@ -144,7 +155,7 @@ partial def types : Cell → List String
   | .table vs => vs.flatMap fun kv => types kv.2
   | .set .. | .symbolicSet .. => ["List Val"]
   | .flag _ => ["Bool"]
-  | .number _ => ["Int"]
+  | .number _ | .natural _ => ["Int"]
   | _ => ["Val"]
 
 partial def fill (v : Cell) : StateM (List String) Cell := do
@@ -158,6 +169,7 @@ partial def fill (v : Cell) : StateM (List String) Cell := do
     if let .symbolicSet _ := v then return .symbolicSet x
     if let .flag _ := v then return .flag x
     if let .number _ := v then return .number x
+    if let .natural _ := v then return .natural x
     if let .tag _ ts := v then return .tag x ts
     return .value x
 
@@ -183,14 +195,20 @@ def keyOf (n : Nat) (ρ : Env) (e : Machine.Term) : Build Key := do
   let .ok k := fixed n ρ e | throw "dynamic or faulting key"
   Key.ofVal k
 
-def quantifier (tests : List (String × String)) : Cell :=
+def Cell.checkedTest : Cell → Bool
+  | .fallibleTest _ => true
+  | _ => false
+
+def quantifier (cells : List Cell) : Build Cell := do
+  let tests ← cells.mapM Cell.test
   let (r,p) := tests.foldr (fun (a,b) (r,p) => (app "onBoth" a r, prop b "∧" p))
     ("(.ok (.bool true))","True")
-  .predicate r p
+  return if cells.any Cell.checkedTest then .fallibleTest r else .predicate r p
 
 def binary (op : String) (a b : Cell) : Build Cell := do
   let (r,p) ← a.test
   let (s,q) ← b.test
+  if a.checkedTest || b.checkedTest then return .fallibleTest (app op r s)
   let logic := match op with | "andR" => "∧" | "orR" => "∨" | _ => "→"
   return .predicate (app op r s) (prop p logic q)
 
@@ -199,15 +217,26 @@ def primitive (p : String) := Cell.predicate (boolR p) p
 def comparisonLimit :=
   "induction cannot order integer expressions here. Use explicit equality cases for a fixed finite range or try --experimental-certify=finite"
 
-def integer (p : Site) : Build String := do
-  let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer"
-  return "(" ++ toString k ++ ")"
-
 def Cell.integerTerm : Cell → Build String
-  | .number z => return z
+  | .number z | .natural z => return z
   | .elt (.int z) => return "(" ++ toString z ++ ")"
   | .card xs => return "((canonSet " ++ xs ++ ").length : Int)"
   | _ => throw comparisonLimit
+
+def Cell.intExpr : Cell → Build String
+  | .arithmetic e => return e
+  | x => return app "IntExpr.read" (← x.integerTerm)
+
+def operation (op : String) (x y : Cell) : Build Cell := do
+  -- A symbolic set draw still has type Val. Its existing membership
+  -- proof, rather than an unchecked projection, recovers the integer.
+  match op, x, y with
+  | "+", .value v, .number k => return .checked (app "addLiteral" v k)
+  | "-", .number k, .value v => return .checked (app "subFrom" k v)
+  | _, _, _ => return .arithmetic (app ("IntExpr.op (· " ++ op ++ " ·)") (← x.intExpr) (← y.intExpr))
+
+def compareNumbers (op : String) (x y : Cell) : Build Cell := do
+  return .fallibleTest (app op (← x.intExpr) (← y.intExpr))
 
 partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .piece (.inline (.mk (.path ⟨[x],_⟩) _)) =>
@@ -217,7 +246,8 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     | .ok (.bool b) => return .flag (toString b)
     | .ok (.int i) => return .number ("(" ++ toString i ++ ")")
     | _ => throw "open scalar"
-  | .brand _ a | .ascribe _ a | .unbrand _ a => symbolic n ρ a
+  | .brand _ a | .ascribe _ a | .unbrand _ a | .widen a => symbolic n ρ a
+  | .narrow a => return .arithmetic (app "IntExpr.narrow" (← (← symbolic n ρ a).intExpr))
   | .inl _ a => return .value (app "Val.inl" (← symbolic n ρ a).raw)
   | .inr _ a => return .value (app "Val.inr" (← symbolic n ρ a).raw)
   | .casesOnSum e x l y r => do
@@ -249,16 +279,12 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .len a => do
     let .table vs ← symbolic n ρ a | throw "length of non-total map"
     return .number (toString vs.length)
-  | .add a (.piece p) => do
-    let u ← symbolic n ρ a
-    if let .number z := u then return .arithmetic (prop z "+" (← integer p))
-    let .value v := u | throw "expected scalar read"
-    return .checked (app "addLiteral" v (← integer p))
-  | .sub (.piece p) a => do
-    let u ← symbolic n ρ a
-    if let .number z := u then return .arithmetic (prop (← integer p) "-" z)
-    let .value v := u | throw "expected scalar read"
-    return .checked (app "subFrom" (← integer p) v)
+  | .add a b => do operation "+" (← symbolic n ρ a) (← symbolic n ρ b)
+  | .sub a b => do operation "-" (← symbolic n ρ a) (← symbolic n ρ b)
+  | .times a b => do
+    unless (fixed n ρ a matches .ok (.int _)) || (fixed n ρ b matches .ok (.int _)) do
+      throw "induction requires one closed factor in a product"
+    operation "*" (← symbolic n ρ a) (← symbolic n ρ b)
   | .index a k => do
     let .table vs ← symbolic n ρ a | throw "expected total map"
     let key ← keyOf n ρ k
@@ -267,22 +293,23 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     let some v := vs.lookup key | return .checked "EvalRes.err"
     return v
   | .update a k u => do
-    let .table vs ← symbolic n ρ a | throw "update on non-map"
+    let table ← symbolic n ρ a
+    let vs ← table.baseTable
     let key ← keyOf n ρ k
     let i := vs.findIdx (·.1 == key)
     if i >= vs.length then throw "update outside domain"
     let v ← symbolic n ρ u
-    let post := Cell.table (vs.set i (key,v))
-    -- A source update evaluates the value before changing the map. Keep
-    -- this evaluation order when the new value can fail.
-    match v with
-    | .arithmetic _ | .checked _ | .predicate .. | .choice .. =>
-      return .write (.table vs) key v post
-    | _ => return post
+    -- Even a total replacement can overwrite a pending, faulting value.
+    match table, v with
+    | .write .., _ | _, .arithmetic _ | _, .checked _ | _, .fallibleTest _
+    | _, .predicate .. | _, .choice .. => return .write table key v
+    | _, _ => return .table (vs.set i (key,v))
   | .select c a b => do
     if let .ok (.bool takeLeft) := fixed n ρ c then
       return ← symbolic n ρ (if takeLeft then a else b)
-    let (_,p) ← (← symbolic n ρ c).test
+    let test ← symbolic n ρ c
+    if let .fallibleTest _ := test then throw "checked arithmetic in a value conditional"
+    let (_,p) ← test.test
     return .choice p (← symbolic n ρ a) (← symbolic n ρ b)
   | .union a b => do
     let l ← (← symbolic n ρ a).items
@@ -302,6 +329,8 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .eq a b => do
     let u ← symbolic n ρ a
     let v ← symbolic n ρ b
+    if let .arithmetic _ := u then return ← compareNumbers "IntExpr.equal" u v
+    if let .arithmetic _ := v then return ← compareNumbers "IntExpr.equal" u v
     let p := prop u.raw "=" v.raw
     if let .card xs := u then
       if v.raw == app "Val.int" "(0)" then return .predicate (boolR p) (prop xs "=" "[]")
@@ -319,11 +348,15 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     return primitive (prop v.raw "∈" (← d.items))
   | t@(.lt a b) => do
     if let .ok (.bool v) := fixed n ρ t then return .flag (toString v)
-    let x ← (← symbolic n ρ a).integerTerm
-    let y ← (← symbolic n ρ b).integerTerm
-    return primitive (prop x "<" y)
+    let x ← symbolic n ρ a
+    let y ← symbolic n ρ b
+    if let .arithmetic _ := x then return ← compareNumbers "IntExpr.less" x y
+    if let .arithmetic _ := y then return ← compareNumbers "IntExpr.less" x y
+    return primitive (prop (← x.integerTerm) "<" (← y.integerTerm))
   | .negate a => do
-    let (r,p) ← (← symbolic n ρ a).test
+    let cell ← symbolic n ρ a
+    if let .fallibleTest r := cell then return .fallibleTest (app "notR" r)
+    let (r,p) ← cell.test
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")
   -- Only a successful closed test can suppress an operand. In particular
   -- an absent row lookup during partial evaluation is not Boolean false.
@@ -345,7 +378,7 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .all x d body => do
     match ← symbolic n ρ d with
     | .range ks =>
-      return quantifier (← ks.mapM fun k => do (← symbolic n ((x,.elt k)::ρ) body).test)
+      quantifier (← ks.mapM fun k => symbolic n ((x,.elt k)::ρ) body)
     | .symbolicSet s =>
       let arg := "item" ++ toString ρ.length
       let (r,p) ← (← symbolic n ((x,.value arg)::ρ) body).test

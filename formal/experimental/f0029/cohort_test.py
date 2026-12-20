@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cohort import classify, rescore, run_cases, score, summarize
+from cohort_compare import compare
 from cohort_sources import Case, manifest
 from driver import require
 from driver_transport import cases as transport
@@ -47,6 +48,27 @@ else:
     changed = rescore(damaged, root / "changed")
     require(changed[0]["status"] == "invalid_report" and changed[1:] == results[1:],
             "changed capture credited or intact siblings lost")
+
+    # In this disposable installation the exporter is a symlink. Give it
+    # different executable bytes without changing any exported graph.
+    exporter = root / "proof-only" / "surface_ast_dump"
+    require(exporter.is_symlink(), "expected disposable exporter link")
+    exporter.rename(exporter.with_name("original_dump"))
+    exporter.write_text('#!/bin/sh\nexec "$(dirname "$0")/original_dump" "$@"\n')
+    exporter.chmod(0o700)
+    rerun = root / "new-exporter"
+    subprocess.run([sys.executable, "-B", "-OO", str(Path(__file__).with_name("cohort.py")),
+                    str(root), "current", str(rerun)], check=True, stdout=subprocess.DEVNULL)
+    pair = compare(out, rerun)
+    require(pair["exporter_changed"] and pair["unchanged"] == 42 and not pair["additional"],
+            "cross-exporter comparison lost unchanged refusals")
+    shutil.copyfile(out / "inventory.json", rerun / "inventory.json")
+    try:
+        compare(out, rerun)
+    except ValueError as error:
+        require("exporter" in str(error), f"wrong refusal: {error}")
+    else:
+        raise ValueError("accepted a report from the wrong exporter")
 
 
 def corruptions(root: Path, case: Case) -> None:

@@ -929,7 +929,7 @@ experimental-induction-modules runner modules: (experimental-finite runner modul
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
     }
     (cd ../../Pipeline && build Pipeline/SymEval)
-    for module in MapWitness AllResults SourceBool Induction InductionRules InductionColumns \
+    for module in MapWitness AllResults SourceBool Induction InductionRules InductionNumeric InductionColumns \
         InductionClaims InductionSteps InductionProgress; do
         build "$module"
     done
@@ -1492,6 +1492,9 @@ experimental-driver-install runner modules dump cli out:
 experimental-driver-test out:
     {{quote(out)}}/proof-only/python -B -OO driver_cases.py {{quote(out)}}/spock
 
+experimental-driver-combinations installation:
+    {{quote(installation)}}/proof-only/python -B -OO combination_cases.py {{quote(installation)}}/spock
+
 # Exercise real installed reports, then corrupt an edge before the source check.
 experimental-driver-cti installation:
     #!/usr/bin/env bash
@@ -1795,3 +1798,987 @@ experimental-record-check delivery out:
     just experimental-record-export "$out/tools/surface_ast_dump"
     just experimental-record-observe "$out/tools/spock"
     just experimental-record-test "$out/driver"
+
+# G4 research gate. Keep the production proof dependencies separate from
+# the installed verifier. Use a clean detached every-n-2pc checkout.
+experimental-instance-agreement installation family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_cases.py {{quote(installation)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    base="$out/base"
+    cp -R "$tools/modules" "$base"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 \
+        -o "$base/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    (
+        cd "$family/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyControls; do
+            python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$base/$leaf.olean" "$leaf.lean"
+        done
+        just experimental-family-passes "$runner" "$base" "$tools/surface_ast_dump" "$out/shared"
+    )
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceBodies.olean" InstanceBodies.lean
+    for name in stable broken routine tcommit two_phase; do
+        dir="$out/$name"
+        cp Instance{Input,Agreement,Finite,Fixed}.lean "$dir/"
+        cp "$tools"/{FiniteVerify,InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+        # Both templates must prove Completed for these exact inputs. Rebuild
+        # the family derivation on the packet, even for an existing fixture.
+        templates=(InductionSelect)
+        inputs=(InstanceInput)
+        case "$name" in
+            tcommit|two_phase)
+                cp InstanceAnchor.lean "$dir/InstanceDerivation.lean"
+                for leaf in ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked; do
+                    cp "$family/formal/experimental/f0029/$leaf.lean" "$dir/"
+                    templates+=("$leaf")
+                done ;;
+            *)
+                cp InstanceDispatch.lean "$dir/"
+                inputs+=(InstanceDispatch)
+                cp InstanceSegments.lean "$dir/InstanceDerivation.lean" ;;
+        esac
+        (
+            cd "$dir"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in "${templates[@]}" "${inputs[@]}" InstanceDerivation InstanceAgreement FiniteVerify InstanceFinite; do
+                build_leaf "$leaf"
+            done
+            mv claim.json finite-claim.json
+            if [[ "$name" != broken && "$name" != two_phase ]]; then
+                for leaf in InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceFixed; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # Both G2 selectors are three_rms at size three. Their exports differ.
+    mkdir "$out/swapped"
+    cp InstanceAnchor.lean "$out/tcommit/InstanceInput.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/two_phase:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true InstanceAnchor.lean > rejected.log 2>&1; then
+            echo "accepted another graph's family proof" >&2
+            exit 1
+        fi
+        grep -F '(kernel) application type mismatch' rejected.log
+        grep -F 'request.fst = subject.fst' rejected.log
+    )
+
+# Reuse the original five-case gate and its Pipeline build. Keep the
+# newer literal-aware family proofs out of the original module directory.
+experimental-instance-numeric installation family numeric_family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    numeric={{quote(numeric_family)}}
+    out={{quote(out)}}
+    [[ "$numeric" = /* ]]
+    test "$(git -C "$numeric" rev-parse HEAD)" = 14b5359816e0e69c4e06a11c91357fd952af8559
+    test -z "$(git -C "$numeric" status --porcelain)"
+    just experimental-instance-agreement {{quote(installation)}} {{quote(family)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/numeric"
+    cp -R "$out/shared/modules" "$modules"
+    build_numeric() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (
+        cd "$numeric/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyFields FamilyBounds FamilyDefine FamilyAllocate \
+            FamilyTypes FamilyMethods FamilyTables FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion \
+            FamilyFinish FamilyBodyEntry FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes \
+            FamilySteps FamilyChoices FamilySegments FamilyEvidence FamilyCtor FamilyLiteral FamilyReads \
+            FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer FamilyBehavior FamilyLookups; do
+            build_numeric "$leaf"
+        done
+    )
+    for leaf in InstanceBodies InstanceIntFields InstanceArithmetic; do build_numeric "$leaf"; done
+    "$tools/python" -B -OO instance_numeric.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    for dir in "$out"/proof-current-{18,19}; do
+        cp Instance{Input,Dispatch,Record,Members,Agreement,Finite,Packet}.lean "$tools/FiniteVerify.lean" "$dir/"
+        cp InstanceProgram.lean "$dir/InstanceDerivation.lean"
+        (
+            cd "$dir"
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceMembers InstanceDerivation \
+                InstanceAgreement FiniteVerify InstanceFinite InstancePacket; do
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+                    -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
+# Reduce production acceptance for the seven fixed packets. Each family
+# checkout supplies its own recording and resolution dependencies.
+experimental-instance-assembly installation family numeric_family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-numeric {{quote(installation)}} {{quote(family)}} {{quote(numeric_family)}} \
+        {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for modules in "$out/shared/modules" "$out/numeric"; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/InstanceAssembly.olean" InstanceAssembly.lean
+    done
+    for name in stable broken routine tcommit two_phase proof-current-{18,19}; do
+        modules="$out/shared/modules"
+        if [[ "$name" == proof-* ]]; then modules="$out/numeric"; fi
+        dir="$out/$name"
+        for leaf in InstanceAssemblyCase InstanceState; do
+            python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$dir/$leaf.olean" "$leaf.lean"
+        done
+    done
+
+# The pinned family recipe builds production body proofs on these two
+# exports. Consume its outcome agreement independently of its safety proof.
+experimental-instance-transfer installation numeric_family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    installation={{quote(installation)}}
+    tools="$installation/proof-only"
+    family={{quote(numeric_family)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 14b5359816e0e69c4e06a11c91357fd952af8559
+    test -z "$(git -C "$family" status --porcelain)"
+    family="$family/formal/experimental/f0029"
+    cmp "$tools/DriverSelect.lean" "$family/DriverSelect.lean"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_transfer.py "$installation" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    base="$out/base"
+    cp -R "$tools/modules" "$base"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 \
+        -o "$base/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    (
+        cd "$family"
+        for leaf in FamilyResolution FamilyReaders FamilyControls; do
+            python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$base/$leaf.olean" "$leaf.lean"
+        done
+        just experimental-family-passes "$runner" "$base" "$tools/surface_ast_dump" "$out/shared"
+    )
+    modules="$out/shared/modules"
+    test -f "$out/shared/publish/FamilyPublishSafe.olean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceTransfer.olean" InstanceTransfer.lean
+    for name in tcommit publish; do
+        dir="$out/$name"
+        origin="$out/shared/$name"
+        cp Instance{Origin,Closure}.lean "$tools/FiniteVerify.lean" "$dir/"
+        if [[ "$name" == tcommit ]]; then
+            cp InstanceInductive.lean "$tools"/{InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        fi
+        (
+            cd "$dir"
+            cmp selection "$origin/selection"
+            "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("surface.json")) != json.load(open(sys.argv[1])))' "$origin/surface.json"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$origin:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in InstanceOrigin FiniteVerify InstanceClosure; do build_leaf "$leaf"; done
+            mv claim.json finite-claim.json
+            if [[ "$name" == tcommit ]]; then
+                for leaf in InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceInductive; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # Both packets are valid. A closure for the other graph must still fail.
+    mkdir "$out/swapped"
+    cp InstanceClosure.lean "$out/tcommit/FiniteVerify.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/publish:$out/shared/publish:$modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true InstanceClosure.lean > rejected.log 2>&1; then
+            echo "paired a production translation with a different closure" >&2
+            exit 1
+        fi
+        grep -F "(kernel) declaration type mismatch, 'F0029.Finite.Run.sameExport'" rejected.log
+        grep -F 'raw = (graph, selection)' rejected.log
+    )
+
+# Reuse only the common imports of a completed experimental-instance-transfer.
+# All instance proofs and the two packets are built afresh.
+experimental-instance-ranges installation transfer out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    installation={{quote(installation)}}
+    tools="$installation/proof-only"
+    transfer={{quote(transfer)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$transfer" = /* && "$out" = /* && "$out$transfer" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test -f "$transfer/publish/InstanceClosure.olean"
+    test -f "$transfer/tcommit/InstanceInductive.olean"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_ranges.py "$installation" "$transfer" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out/modules"
+    modules="$out/modules:$transfer/shared/modules"
+    for leaf in InstanceReaders InstanceSelection InstanceNames InstanceAllocate InstanceDeclared \
+        InstanceConstants InstanceColumns InstanceDefinitions InstanceFields \
+        InstanceSignatures InstanceMethods InstanceSpecs InstanceCallTables InstanceTargets \
+        InstanceLiteral InstanceValues InstanceConstantLoop InstanceSweeps \
+        InstanceRangeBounds InstanceRangeAlias InstanceRangeFields InstanceRangeLayout \
+        InstanceRangeDefine InstanceRangeCache InstanceRangeSites; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$out/modules/$leaf.olean" "$leaf.lean"
+    done
+    for name in guarded exposed; do
+        dir="$out/$name"
+        cp Instance{ReadCase,TypeCase,ConstantCase,ValueCase,RangeCase,RangeCalls,RangeLimit,RangeOutput}.lean \
+            "$tools/FiniteVerify.lean" "$dir/"
+        if [[ "$name" == guarded ]]; then
+            cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
+            cp InstanceRangeFixed.lean "$tools"/{InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        fi
+        (
+            cd "$dir"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in InstanceReadCase InstanceTypeCase InstanceConstantCase FiniteVerify \
+                InstanceRangeCase InstanceRangeCalls InstanceValueCase InstanceRangeLimit InstanceRangeOutput; do
+                build_leaf "$leaf"
+            done
+            mv claim.json finite-claim.json
+            if [[ "$name" == guarded ]]; then
+                for leaf in InductionSelect InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceRangeFixed; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # One graph, different selections. Even a valid packet for its sibling must fail.
+    mkdir "$out/swapped"
+    cp InstanceRangeCase.lean "$out/exposed/FiniteVerify.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/guarded:$modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true InstanceRangeCase.lean > rejected.log 2>&1; then
+            echo "paired a valid replay with the wrong selector" >&2
+            exit 1
+        fi
+        grep -F "(kernel) declaration type mismatch, 'F0029.Instance.Case.sameSelection'" rejected.log
+        grep -F 'subject = (Finite.Run.graph, Finite.Run.selection)' rejected.log
+    )
+
+# Continue from a completed range gate without running the installed CLI again.
+experimental-instance-range-settings installation transfer ranges out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    transfer={{quote(transfer)}}
+    ranges={{quote(ranges)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$transfer" = /* && "$ranges" = /* && "$out" = /* ]]
+    [[ "$out$transfer$ranges" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    test -f "$transfer/shared/modules/FamilyBodies.olean"
+    for name in guarded exposed; do
+        test -f "$ranges/$name/InstanceRangeLimit.olean"
+        test -f "$ranges/$name/InstanceRangeOutput.olean"
+    done
+    mkdir -m 700 "$out"
+    mkdir "$out"/{modules,guarded,exposed}
+    modules="$out/modules:$ranges/modules:$transfer/shared/modules"
+    for leaf in InstanceDirect InstanceDirectEnd InstanceRangeKeys InstanceRangeDomain InstanceRangeTest \
+        InstanceRangeMap InstanceRangeRecord InstanceRangeMapTr; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$out/modules/$leaf.olean" "$leaf.lean"
+    done
+    for name in guarded exposed; do
+        for leaf in InstanceRangeEnd InstanceRangeIntervals InstanceRangeGenerated InstanceRangeSegment \
+            InstanceRangeInit InstanceRangeInitTr InstanceRangeInitAction; do
+            python3 -B "$runner" --lean-path "$out/$name:$ranges/$name:$modules" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$out/$name/$leaf.olean" "$leaf.lean"
+        done
+    done
+
+# Check the production selection prefix for both retained G2 snapshots.
+# The two report directories are read-only. No new driver verdicts.
+experimental-instance-readers installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    runner=$(cat "$tools/runner")
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
+    test -z "$(git -C "$family" status --porcelain)"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_readers.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/modules"
+    cp -R "$tools/modules" "$modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    build_reader() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (cd "$family/formal/experimental/f0029" && build_reader FamilyResolution && build_reader FamilyReaders)
+    build_reader InstanceReaders
+    build_reader InstanceSelection
+    check_input() {
+        cp InstanceReadCase.lean "$1/"
+        (cd "$1" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o InstanceReadCase.olean InstanceReadCase.lean)
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_input "$dir"
+    done
+    for field in invariants assumptions constraints deadlock; do
+        dir="$out/reject-$field"
+        if check_input "$dir" > "$dir/rejected.log" 2>&1; then
+            echo "accepted changed $field" >&2
+            exit 1
+        fi
+        grep -F "(kernel) let-declaration type mismatch 'inventory_eq'" "$dir/rejected.log"
+    done
+
+# Rebuild the reader gate and extend each distinct proof through declareTypes.
+experimental-instance-types installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    family={{quote(family)}}
+    out={{quote(out)}}
+    just experimental-instance-readers {{quote(installation)}} "$family" {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    (cd "$family/formal/experimental/f0029" && just experimental-family-passes \
+        "$runner" "$out/modules" "$tools/surface_ast_dump" "$out/shared")
+    modules="$out/shared/modules"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
+        -o "$modules/Pipeline/Surface/Tr/FragmentBlocks.olean" Pipeline/Surface/Tr/FragmentBlocks.lean)
+    for leaf in InstanceNames InstanceAllocate InstanceDeclared InstanceBodies; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceTypeCase
+        case "$dir" in
+            *-09|*-40|*-41|*-42) check_case InstanceAlias ;;
+            *-18|*-19|*-25|*-26) check_case InstanceInput; check_case InstanceTables ;;
+        esac
+    done
+
+# Check the actual constant declarations and use bindings after type allocation.
+experimental-instance-constants installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-types {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceConstants.olean" InstanceConstants.lean
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for dir in "$out"/proof-*; do
+        echo "${dir##*/}"
+        check_case InstanceConstantCase
+        case "$dir" in
+            *-09) check_case InstanceConstantScope; check_case InstanceConstantOrder ;;
+            *-03|*-36|*-37|*-38|*-39) check_case InstanceConstantOrder ;;
+        esac
+    done
+
+# Require every selected field proof, including the distinct pinned export.
+experimental-instance-fields installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-constants {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceColumns InstanceDefinitions InstanceFields; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{07,14,15,18,19,20,25,26,27,28,29,30} pinned-07; do
+        dir="$out/proof-$slot"
+        echo "Fields $slot"
+        check_case InstanceFieldCase
+        if [[ "$slot" = current-14 ]]; then check_case InstanceFieldControl; fi
+    done
+
+# Check the production Int literal subcomputations in the declared state.
+experimental-instance-values installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-constants {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceLiteral InstanceValues InstanceConstantLoop; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{02,03,04,05,08,09,10,11,12,13,16,17,21,22,23,24,28,29,31,32,33,34,35,36,37,38,39} pinned-{08,09}; do
+        dir="$out/proof-$slot"
+        echo "Values $slot"
+        check_case InstanceValueCase
+        case "$slot" in
+            *-09) check_case InstanceValueControl ;;
+            *-08|*-10|*-11|*-22|*-23|*-24) check_case InstanceScheduleCase ;;
+        esac
+    done
+
+# Continue every field case through the production callable and spec passes.
+experimental-instance-calls installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-fields {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSignatures InstanceMethods InstanceSpecs InstanceCallTables InstanceTargets \
+        InstanceLiteral InstanceValues InstanceLive; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{07,14,15,18,19,20,25,26,27,28,29,30} pinned-07; do
+        dir="$out/proof-$slot"
+        echo "Calls $slot"
+        check_case InstanceCallCase
+        case "$slot" in
+            *-07|*-14|*-15|*-18|*-19|*-25|*-26) check_case InstanceBodyEntry ;;
+            *-28|*-29) check_case InstanceValueCase; check_case InstanceLiveCase ;;
+        esac
+        if [[ "$slot" = current-14 ]]; then check_case InstanceCallControl; fi
+    done
+
+# Check constant types after the callable pass, then run the supported value schedules.
+experimental-instance-schedules installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-calls {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceSweeps InstanceScheduleTypes InstanceScheduleAtoms InstanceScheduleNotes \
+        InstanceScheduleLists InstanceScheduleData InstanceScheduleOutput; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{20,27,28,29,30}; do
+        dir="$out/proof-$slot"
+        echo "Constant schedule $slot"
+        check_case InstanceScheduleInput
+        if [[ "$slot" = current-30 ]]; then continue; fi
+        check_case InstanceScheduleTable
+        check_case InstanceScheduleDone
+        check_case InstanceScheduleReads
+        case "$slot" in
+            *-28|*-29) check_case InstanceScheduledLiteral ;;
+        esac
+    done
+
+# Translate and evaluate every value from the four complete nonempty schedules.
+experimental-instance-collections installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-schedules {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceCollectionTerms InstanceCollectionSets InstanceCollectionMaps \
+        InstanceCollectionValues InstanceCollectionDamage; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    for slot in current-{20,27,28,29}; do
+        dir="$out/proof-$slot"
+        echo "Constant translation $slot"
+        for leaf in InstanceCollectionCase InstanceCollectionControl; do
+            cp "$leaf.lean" "$dir/"
+            (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        done
+    done
+
+# Follow a map comparison from the first production caller through assumption translation.
+experimental-instance-references installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-collections {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceRefPaths InstanceRefCompare InstanceRefBodies InstanceRefLinks \
+        InstanceRefTerms InstanceRefAssume; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    dir="$out/proof-current-29"
+    for leaf in InstanceRefCase InstanceRefLower InstanceRefControl; do
+        cp "$leaf.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done
+
+# #585 uses only the generic #581 sources. Stage the pinned dependency
+# closure without a checkout of the source lane or any of its fixtures.
+experimental-rust-search-generic out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    here=$PWD
+    rev=410e3dfee0046c8acf743ef3fde315e20a55596e
+    mkdir -m 700 "$out"
+    cd "$(git rev-parse --show-toplevel)"
+    scope=(ScopeIdentity ScopeFirst ScopeSyntax ScopeInventory ScopeClassify ScopeCoverage ScopeReceipt)
+    core=(SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict)
+    generic=(SemEngine SemDomain SemOutcome)
+    for leaf in "${scope[@]}"; do
+        git show "$rev:formal/experimental/scope/$leaf.lean" > "$out/$leaf.lean"
+    done
+    for leaf in "${core[@]}" "${generic[@]}" SemCorrupt; do
+        git show "$rev:formal/experimental/semantics/$leaf.lean" > "$out/$leaf.lean"
+    done
+    git show "$rev:formal/experimental/semantics/firewall.py" > "$out/firewall.py"
+    cd "$out"
+    python3 -B firewall.py --self-test
+    python3 -B firewall.py "${core[@]}"
+    python3 -B firewall.py --generic SemVerdict "${generic[@]}"
+    python3 -B firewall.py --consumer SemCorrupt
+    printf '%s\n' "${scope[@]}" "${core[@]}" "${generic[@]}" SemCorrupt > modules
+    python3 -IB "$here/rust_imports.py" "$out"
+
+# Reuse the production dependencies. Build #581 from source on each gate.
+experimental-rust-search-modules runner shared out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$shared" = /* ]]
+    [[ "$shared$out" != *:* ]]
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    for dep in CertifiedRun/Driver FiniteVerdict SurfaceQuote Surface/Check/Model; do
+        test -f "$shared/$dep.olean"
+    done
+    mkdir -m 700 "$out"
+    just experimental-rust-search-generic "$out/generic"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    (
+        cd "$out/generic"
+        while read -r leaf; do
+            python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+                -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean" < /dev/null
+        done < modules
+    )
+    for leaf in RustSearchIR RustSearchPacket RustSearchRows RustSearchLinks RustSearch \
+        RustSearchQuote RustSearchProbes; do
+        python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean"
+    done
+    cp RustSearchImportAudit.lean "$out/"
+    (cd "$out" && python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o RustSearchImportAudit.olean RustSearchImportAudit.lean)
+    python3 -IB rust_imports.py "$out/generic" "$out/rust-imports.json"
+
+# Diagnostic component proofs only. No search, issuance or CLI dispatch.
+experimental-rust-search-components runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    captures={{quote(captures)}}
+    out={{quote(out)}}
+    [[ "$captures" = /* ]]
+    for model in one_proc two_procs; do
+        test -f "$captures/$model/rust-run.json"
+    done
+    just experimental-rust-search-modules "$runner" "$shared" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    run_module() {
+        cp "$1.lean" "$2/"
+        (cd "$2" && python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for model in one_proc two_procs; do
+        mkdir "$out/$model"
+        cp "$captures/$model/rust-run.json" "$out/$model/"
+    done
+    run_module RustSearchControls "$out"
+    for model in one_proc two_procs; do
+        run_module RustSearchKernel "$out/$model"
+    done
+
+# Diagnostic prefix and conditional composition. The packet-specific
+# Kernel import must come from the same private model directory.
+experimental-rust-search-front runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-components "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearchFront.lean "$out/$model/"
+        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out/$model:$out:$shared" \
+            "$lean" -j1 -M16384 -DwarningAsError=true -o RustSearchFront.olean RustSearchFront.lean)
+    done
+
+# Preserve the complete state at the first call in plain mode. Keep
+# packet-specific imports local to each model's private directory.
+experimental-rust-search-plain runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-front "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearchPlain.lean "$out/$model/"
+        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out/$model:$out:$shared" \
+            "$lean" -j1 -M16384 -DwarningAsError=true -o RustSearchPlain.olean RustSearchPlain.lean)
+    done
+
+# The numeric instance library comes from experimental-instance-numeric.
+# This diagnostic leaf has no route to the receipt issuer.
+experimental-rust-search-init runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyTableControls InstanceBodies InstanceIntFields FiniteFiles; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-plain "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp Instance{Input,Dispatch,Record,RustInit}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            # InstanceInput uses the finite reader. sameInput checks its
+            # quoted graph and selected model against the original packet.
+            python3 -IB - <<'PY'
+    import json
+    from pathlib import Path
+    packet = json.loads(Path("rust-run.json").read_bytes())
+    Path("surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    Path("selection").write_text(packet["requested"]["model"], encoding="utf-8")
+    PY
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceRustInit; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+    # Cross only the instance and kernel imports. Both original directories
+    # remain intact and the control cannot read its own matched instance.
+    mkdir "$out/cross"
+    cp "$out/one_proc/RustSearchKernel.olean" "$out/two_procs/InstanceInput.olean" \
+        InstanceRustSwap.lean "$out/cross/"
+    (cd "$out/cross" && python3 -B "$runner" --lean-path "$out/cross:$out:$shared" "$lean" \
+        -j1 -M16384 -DwarningAsError=true InstanceRustSwap.lean)
+
+# Continue from the initializer through the actual per-unit diagnostic drain.
+experimental-rust-search-bodies runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyInvoke FamilyQuant InstanceArithmetic; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-init "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearch{Actions,Dispatch,Predicates}.lean Instance{Members,RustBodies}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in RustSearchActions RustSearchDispatch RustSearchPredicates InstanceMembers InstanceRustBodies; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
+# Both production checker modes and the readers on the returned state.
+experimental-rust-search-checker runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    test -f "$shared/FamilyLookups.olean"
+    just experimental-rust-search-bodies "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp InstanceRust{Settings,Graph,Readers}.lean "$out/$model/"
+        cp InstanceProgram.lean "$out/$model/InstanceDerivation.lean"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustSettings InstanceRustGraph InstanceDerivation InstanceRustReaders; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
+# Check discipline and the three typed translations on the recorded state.
+experimental-rust-search-parts runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-checker "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp InstanceRust{Inputs,Parts}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustInputs InstanceRustParts; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
+# Apply the production checker proofs to the exact #581 graph, outside the verifier.
+experimental-rust-search-fixture runner shared out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyTableControls InstanceBodies InstanceIntFields FiniteFiles \
+        FamilyInvoke FamilyQuant InstanceArithmetic FamilyLookups; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-modules "$runner" "$shared" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    fixture="$out/fixture"
+    mkdir "$fixture"
+    (
+        cd "$(git rev-parse --show-toplevel)"
+        rev=410e3dfee0046c8acf743ef3fde315e20a55596e
+        for leaf in SemQuote SemFixtures SemVerdictControls SemOutcomeLostUpdate; do
+            git show "$rev:formal/experimental/semantics/$leaf.lean" > "$fixture/$leaf.lean"
+        done
+        git show "$rev:formal/experimental/scope/ScopeReceiptJoint.lean" > "$fixture/ScopeReceiptJoint.lean"
+    )
+    python3 -IB rust_fixture.py "$fixture"
+    build_fixture() {
+        local search="$fixture:$out:$shared"
+        if [[ "$PWD" != "$fixture" ]]; then search="$PWD:$search"; fi
+        python3 -B "$runner" --lean-path "$search" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean"
+    }
+    (
+        cd "$fixture"
+        for leaf in SemQuote SemFixtures SemVerdictControls ScopeReceiptJoint SemOutcomeLostUpdate; do
+            build_fixture "$leaf"
+        done
+    )
+    for model in one_proc two_procs; do
+        if [[ "$model" = one_proc ]]; then
+            endpoint=RustSearchFixtureOne
+        else
+            endpoint=RustSearchFixtureTwo
+        fi
+        cp Instance{Input,Dispatch,Record,Members,RustBodies,RustSettings}.lean \
+            RustSearch{Plain,Actions,Dispatch,Predicates}.lean "$endpoint.lean" "$fixture/$model/"
+        (
+            cd "$fixture/$model"
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceMembers RustSearchFront \
+                RustSearchPlain InstanceRustInit RustSearchActions RustSearchDispatch RustSearchPredicates \
+                InstanceRustBodies InstanceRustSettings InstanceRustGraph "$endpoint"; do
+                build_fixture "$leaf"
+            done
+        )
+    done
+
+# Prove Established on each fresh quotation and audit both import closures.
+experimental-rust-search-controls runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-parts "$runner" "$shared" {{quote(captures)}} "$out"
+    mkdir "$out/audit-numeric"
+    git -C "$(git rev-parse --show-toplevel)" archive 14b5359816e0e69c4e06a11c91357fd952af8559 \
+        -- 'formal/experimental/f0029/Family*.lean' | tar -xf - -C "$out/audit-numeric" --strip-components 3
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp InstanceRust{Production,Inventory}.lean RustSearch{Verify,ProofAudit}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustProduction InstanceRustInventory RustSearchVerify; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                -DwarningAsError=true RustSearchProofAudit.lean
+        )
+        python3 -IB rust_imports.py "$out/generic" "$out/rust-imports.json" \
+            "$out/audit-numeric" "$out/$model/proof-imports.json"
+    done
+    # A valid second packet cannot be certified by the first packet's imports.
+    mkdir "$out/recross"
+    cp "$out/two_procs/rust-run.json" RustSearchVerify.lean "$out/recross/"
+    (
+        cd "$out/recross"
+        if python3 -B "$runner" --lean-path "$out/one_proc:$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true RustSearchVerify.lean >reject.log 2>&1; then
+            echo "accepted a different packet against the first derivation" >&2
+            exit 1
+        fi
+        grep -F "(kernel) let-declaration type mismatch 'same'" reject.log
+        grep -F "unapproved dependency in Rust search verification" reject.log
+        grep -F '"stop_reason": null' reject.log
+    )
+
+# Downstream proof only. Never installed or imported by the packet verifier.
+experimental-rust-search-receipt runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    test -f "$shared/Pipeline/Surface/Tr/Reading.olean"
+    test -f "$shared/Pipeline/Surface/Verify.olean"
+    just experimental-rust-search-controls "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out/consumer"
+    cp RustSearch{Receipt,Reading,ReceiptControls}.lean "$out/consumer/"
+    cd "$out/consumer"
+    for leaf in RustSearchReceipt RustSearchReading; do
+        python3 -B "$runner" --lean-path "$PWD:$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+    done
+    for model in one_proc two_procs; do
+        python3 -B "$runner" --lean-path "$out/$model:$PWD:$out:$shared" "$lean" -j1 -M16384 \
+            -DwarningAsError=true RustSearchReceiptControls.lean
+    done

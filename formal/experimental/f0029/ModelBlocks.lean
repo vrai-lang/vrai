@@ -8,7 +8,7 @@ def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Opti
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     let root ← match base with
       | none => do guard (completeRecord l id fields.length); some "self"
-      | some (.mk .selfValue _) => do guard (receiver && id.text == "Self"); some "self"
+      | some (.mk .selfValue _) => do guard (receiver && l.ownsRecord id); some "self"
       | some (.mk (.path ⟨[x],_⟩) _) => do
         guard (receiver && id.text == "Self" && l.stateLocals.contains x.text)
         some x.text
@@ -19,7 +19,7 @@ def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Opti
   | _ => none
 
 def localRecord (l : Layout) : Expr → Bool
-  | .mk (.struct ⟨[id],_⟩ [] _ _) _ => id.text == "Self" || id.text == l.owner
+  | .mk (.struct ⟨[id],_⟩ [] _ _) _ => l.ownsRecord id
   | .mk (.if_ _ (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
     localRecord l a && localRecord l b
   | _ => false
@@ -187,7 +187,7 @@ def runBlock (l : Layout) (hs : List Helper) (recv : Bool) (state : String) (f :
 A non-Boolean property outside these requests cannot substitute for an
 invariant. Calls require a previously resolved declaration. -/
 def resolveInline (items : List Item) (h : Frame.Input)
-    (imported : Option (String × Layout) := none) : Except Stop Program := do
+    (imported : Option (String × Layout) := none) (family : Option Family := none) : Except Stop Program := do
   let [s] := items.filterMap (fun
     | .struct s => if s.name.text == h.init.owner.text then some s else none
     | _ => none) | throw .declarations
@@ -200,7 +200,7 @@ def resolveInline (items : List Item) (h : Frame.Input)
     distinct (globals.map (·.name.text)) && h.init.owner.text == s.name.text &&
     h.next.owner.text == s.name.text && h.init.member.text != h.next.member.text do
     throw .declarations
-  let mut l ← environment h items s imported
+  let mut l ← environment h items s imported (family := family)
   let state ← need .declarations (pack Shape.pair (l.columns.map Prod.snd))
   let generated ← need .bounds (stateBounds l s.fields)
   -- Declarations may refer forward. A successful pass removes at least one
@@ -250,6 +250,10 @@ def resolveSingle (g : Graph) (name : String) (h : Frame.Input) : Except Stop Pr
   if !h.domains.isEmpty && h.given.isEmpty && h.assumptions.entries.isEmpty then
     let orig ← need .frame (Frame.select g name).toOption
     need .declarations (resolve g orig)
+  else if h.domains.isEmpty && h.given.isEmpty && h.assumptions.entries.isEmpty then
+    let types := f.ast.items.takeWhile fun | .type _ => true | _ => false
+    let (family,rest) ← need .declarations (genericPrefix g types.length (f.ast.items.drop types.length))
+    resolveInline (types ++ rest) h (family := family)
   else resolveInline f.ast.items h
 
 end F0029.Machine

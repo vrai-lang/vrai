@@ -4,6 +4,47 @@ from pathlib import Path
 from typing import Literal
 
 
+def helper_choice(root: Path, limit: int, *, forward: bool = False, bound: bool = False) -> Path:
+    stem = "bound" if bound else "bins"
+    path = root / ("forward.spock" if forward else f"{stem}-{limit}.spock")
+    add = """    action add(self, bin: Bin) -> Rack {
+        require self.fill[bin] < LIMIT;
+        Rack { fill: self.fill.update(bin, self.fill[bin] + 1) }
+    }
+"""
+    route = """    action route(self, target: Bin) -> Rack {
+        any { self.clear(target), self, self.add(target) }
+    }
+"""
+    dispatch = "any k: Bin { self.route(k) }"
+    if bound:
+        route = """    action route(self) -> Rack {
+        any target: Bin { self.clear(target), self.add(target) }
+    }
+"""
+        dispatch = "self.route()"
+    path.write_text("""type Bin;
+struct Rack { fill: Map<Bin, 0..=1> }
+impl Rack {
+    action init() -> Rack { Rack { fill: { i -> 0 for i: Bin } } }
+    action clear(self, bin: Bin) -> Rack {
+        Rack { fill: self.fill.update(bin, 0) }
+    }
+HELPERS    action next(self) -> Rack { DISPATCH }
+    fn stocked(self) -> Bool { all b: Bin { self.fill[b] >= 0 } }
+}
+model bins {
+    type Bin = {left, right};
+    init = Rack::init;
+    next = Rack::next;
+    invariants = [Rack::stocked];
+    deadlock = DEADLOCK;
+}
+""".replace("HELPERS", route + add if forward else add + route).replace("LIMIT", str(limit))
+        .replace("DISPATCH", dispatch).replace("DEADLOCK", str(bound).lower()))
+    return path
+
+
 def family(root: Path, collision: Literal["method", "function", "parameter"] | None = None) -> Path:
     path = root / (f"conflict-{collision}.spock" if collision else "ports.spock")
     # The anchor has two labels. A collision first appears at size three.
@@ -60,6 +101,63 @@ model pool {
     deadlock = false;
 }
 """)
+    return path
+
+
+def scalar_helper(root: Path, fault: bool) -> Path:
+    path = root / ("bad_actual.spock" if fault else "choose.spock")
+    path.write_text("""type Mode = | Fresh | Used
+struct Pair<T> { item: T }
+impl<U> Pair<U> {
+    fn first(a: U, b: U) -> U { a }
+}
+struct Token { mode: Mode, stamp: Nat, delta: Int }
+impl Token {
+    action start() -> Token { Token { mode: Fresh, stamp: 1, delta: 0 } }
+    action mark(self) -> Token {
+        require self.mode == Fresh;
+        Token { mode: Used, stamp: Pair::<Nat>::first(0, self.stamp - OFFSET),
+                delta: Pair::<Int>::first(0 - self.stamp, 2) }
+    }
+    action next(self) -> Token { self.mark() }
+    fn consistent(self) -> Bool { self.stamp == self.delta + 1 }
+}
+model token {
+    init = Token::start;
+    next = Token::next;
+    invariants = [Token::consistent];
+    deadlock = false;
+}
+""".replace("OFFSET", "2" if fault else "1"))
+    return path
+
+
+def range_writes(root: Path, mode: Literal["exchange", "overwrite", "repeat"]) -> Path:
+    path = root / f"{mode}.spock"
+    writes = {
+        "exchange": "self.v.update(i, self.v[i] - 1).update(5 - i, self.v[5 - i] + 1)",
+        "overwrite": "self.v.update(i, self.v[i] + 9223372036854775807).update(i, 0)",
+        "repeat": "self.v.update(i, self.v[i] + 0).update(i, self.v[i] + 0)",
+    }[mode]
+    path.write_text("""struct Slots { v: Map<2..=3, Int> }
+impl Slots {
+    action init() -> Slots { Slots { v: { j -> 1 for j: 2..=3 } } }
+    action exchange(self, i: 2..=3) -> Slots {
+        require self.v[i] > 0;
+        Slots { v: WRITES }
+    }
+    action next(self) -> Slots { any i: 2..4 { self.exchange(i) } }
+    fn total(self) -> Bool { self.v[2] + self.v[3] == 2 }
+    fn positive(self) -> Bool { all i: 2..=3 { self.v[i] >= 0 } }
+}
+model slots {
+    init = Slots::init;
+    next = Slots::next;
+    invariants = [Slots::total];
+    inductive = [Slots::positive];
+    deadlock = false;
+}
+""".replace("WRITES", writes))
     return path
 
 
@@ -149,6 +247,68 @@ model noisy {
     invariants = [Panel::quiet];
 }
 """)
+    return path
+
+
+def guarded_spread(root: Path, *, atom: bool, lock: bool) -> Path:
+    """The second guard overflows on the next visit unless the first disables it."""
+    path = root / f"meter-{atom}-{lock}.spock"
+    path.write_text(("type Port;\n" if atom else "") + """struct Meter {
+    count: Int, locked: Bool, retained: Int,
+}
+impl Meter {
+    action init() -> Meter {
+        Meter { count: 9223372036854775806, locked: false, retained: 7 }
+    }
+    action bump(self) -> Meter {
+        require !self.locked;
+        require self.count + 1 > self.count;
+        require self.count < 9223372036854775807;
+        Meter { ..self, count: self.count + 1, locked: LOCK }
+    }
+    action next(self) -> Meter { self.bump() }
+    fn kept(self) -> Bool { self.retained == 7 }
+}
+model meter {
+    DOMAIN
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::kept];
+    deadlock = false;
+}
+""".replace("LOCK", str(lock).lower()).replace("DOMAIN", "type Port = {p1};" if atom else ""))
+    return path
+
+
+def arithmetic(root: Path, mode: Literal["safe", "negative", "overflow", "guard", "product"]) -> Path:
+    path = root / f"arithmetic-{mode}.spock"
+    # The algebraic result is used + 1 in both versions. The intermediate
+    # sum must still fit, and the conversion to Nat must still succeed.
+    used = ("(self.used + 9223372036854775807) - 9223372036854775806"
+            if mode == "overflow" else "self.used + 1")
+    if mode == "product":
+        used = "self.left * self.used"
+    path.write_text("""struct Budget { left: Nat, used: Int }
+impl Budget {
+    action init() -> Budget { Budget { left: 3, used: 0 } }
+    action spend(self) -> Budget {
+        require self.used >= FLOOR || self.used + 9223372036854775807 > self.used;
+        require self.used + 1 <= LIMIT;
+        Budget { left: self.left - 1, used: USED }
+    }
+    action next(self) -> Budget { self.spend() }
+    fn balanced(self) -> Bool { self.left + self.used == 3 }
+    fn nonnegative(self) -> Bool { self.used >= 0 }
+}
+model budget {
+    init = Budget::init;
+    next = Budget::next;
+    invariants = [Budget::balanced];
+    inductive = [Budget::nonnegative];
+    deadlock = false;
+}
+""".replace("LIMIT", "4" if mode == "negative" else "3").replace("USED", used)
+       .replace("FLOOR", "2" if mode == "guard" else "0"))
     return path
 
 

@@ -86,6 +86,27 @@ def filtered_cases(cli: Path, out: Path) -> None:
 
 
 def finite_cases(cli: Path, out: Path) -> None:
+    for bound in (False, True):
+        bins = check(cli, coverage_cases.helper_choice(out, 1, bound=bound), "bins", 0)
+        expect(len(bins["artifact"]["evidence"]["closure"]["states"]), 4)
+        overfull = check(cli, coverage_cases.helper_choice(out, 2, bound=bound), "bins", 1)
+        expect(overfull["evidence"]["conclusion"]["failure"], "generated")
+        expect(len(overfull["artifact"]["evidence"]["failure"]["trace"]), 3)
+        require(not any(row["status"] == "refuted" for row in overfull["evidence"]["claims"]),
+                "a range violation refuted the user invariant")
+    forward = check(cli, coverage_cases.helper_choice(out, 1, forward=True), "bins", 15)
+    expect(forward["evidence"]["conclusion"]["status"], "unsupported")
+    token = check(cli, coverage_cases.scalar_helper(out, False), "token", 0)
+    expect(len(token["artifact"]["evidence"]["closure"]["states"]), 2)
+    bad_arg = check(cli, coverage_cases.scalar_helper(out, True), "token", 1)
+    expect(bad_arg["evidence"]["conclusion"]["failure"], "stepFault")
+    expect(len(bad_arg["artifact"]["evidence"]["failure"]["trace"]), 1)
+    for atom in (True, False):
+        locked = check(cli, coverage_cases.guarded_spread(out, atom=atom, lock=True), "meter", 0)
+        expect(len(locked["artifact"]["evidence"]["closure"]["states"]), 2)
+    overflow = check(cli, coverage_cases.guarded_spread(out, atom=True, lock=False), "meter", 1)
+    expect(overflow["evidence"]["conclusion"]["failure"], "stepFault")
+    expect(len(overflow["artifact"]["evidence"]["failure"]["trace"]), 2)
     check(cli, coverage_cases.ordered(out), "wire", 0)
     safe = check(cli, coverage_cases.naturals(out, 1, 0), "credits", 0)
     expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)
@@ -165,6 +186,23 @@ def family_path(surface: dict, model: str, plan: dict) -> dict:
 
 
 def induction_cases(cli: Path, out: Path) -> None:
+    for mode in ("exchange", "repeat"):
+        exchange = check(cli, coverage_cases.range_writes(out, mode), "slots", 0)
+        expect(exchange["evidence"]["method"], "induction")
+    overwritten = check(cli, coverage_cases.range_writes(out, "overwrite"), "slots", 15)
+    expect(overwritten["evidence"]["conclusion"]["status"], "inconclusive")
+    contains(overwritten["evidence"]["conclusion"]["obligation"], "InductionSafety")
+    balanced = check(cli, coverage_cases.arithmetic(out, "safe"), "budget", 0)
+    expect(balanced["evidence"]["method"], "induction")
+    quota = Path(__file__).resolve().parent / "fixtures" / "quota.spock"
+    expect(check(cli, quota, "quota", 0)["evidence"]["method"], "induction")
+    for mode in ("negative", "overflow", "guard"):
+        partial = check(cli, coverage_cases.arithmetic(out, mode), "budget", 15)
+        expect(partial["evidence"]["conclusion"]["status"], "inconclusive")
+        contains(partial["evidence"]["conclusion"]["obligation"], "InductionSafety")
+    product = check(cli, coverage_cases.arithmetic(out, "product"), "budget", 15)
+    expect(product["evidence"]["conclusion"]["status"], "unsupported")
+    contains(product["attempts"][0]["diagnostic"], "one closed factor")
     ports = check(cli, coverage_cases.family(out), "bus", 0, "--family", "Port")
     expect(ports["evidence"]["method"], "parametric_induction")
     for kind in ("method", "function", "parameter"):
@@ -190,7 +228,8 @@ def induction_cases(cli: Path, out: Path) -> None:
     aux.write_text(strengthened.replace("inductive = [State::phases]",
                                         "inductive = [State::terminated]"))
     failed = check(cli, aux, "one_proc", 15)
-    contains(failed["evidence"]["conclusion"]["obligation"], "initialization")
+    expect(failed["evidence"]["conclusion"]["obligation"],
+           "initialization: start[0] slot 1 inductive[0] State::terminated is false")
     weak = check(cli, lost, "one_proc", 15, strategy="inductive")
     contains(weak["evidence"]["conclusion"]["obligation"], "InductionSafety")
     check(cli, store, "small", 0, strategy="inductive")
@@ -284,7 +323,8 @@ def regressions(cli: Path, out: Path) -> None:
         result = check(cli, source, model, 0, strategy="inductive")
         expect(result["evidence"]["method"], "induction")
     for model, source, phase in [
-        ("three_data", "later.spock", "initialization"),
+        ("three_data", "later.spock",
+         "initialization: start[1] slot 1 invariants[0] State::initially_zero is false"),
         ("five", "missing.spock", "InductionSafety"),
         ("one_proc", "overflow.spock", "InductionSafety"),
         ("two", "unsent.spock", "InductionAdvance"),

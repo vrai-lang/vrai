@@ -164,9 +164,26 @@ def nonemptySet (head : Term) : List Term → Term
   | [] => .singleton head
   | x :: xs => .insert head (nonemptySet x xs)
 
+/-- Anonymous type bounds are closed. Do not resolve a local of the
+same name as a declaration endpoint. Only signed literals enter here. -/
+def literalBound (e : Expr) : Option Int := do
+  let z ← match e with
+    | .mk (.int n) _ => some n
+    | .mk (.unary .neg (.mk (.int n) _)) _ => some (-n)
+    | _ => none
+  let .ok (.int v) := Raw.literal z | none
+  return v
+
 def binder (l : Layout) : Binder → Option (String × Term)
   | .mk (.mk (.path ⟨[x],_⟩) _) (.type t) _ => do
     guard (variableName l x.text)
+    if let .mk (.range lo hi incl) _ := t then
+      let _ ← literalBound lo
+      let z ← literalBound hi
+      -- Check the written upper bound before computing its predecessor.
+      let upper := Term.piece (.inline hi)
+      if !incl then guard (z > -9223372036854775808)
+      return (x.text,.range (.piece (.inline lo)) (if incl then upper else .sub upper (.int 1)))
     let a ← bare t
     if let some d := l.ranges.lookup a then return (x.text,d)
     if a == "Bool" then return (x.text,nonemptySet (.flag false) [.flag true])
@@ -723,18 +740,21 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
       project name (.name base) l.fields
   return .give (← pack Term.join values)
 
-/-- `Self` names the enclosing implementation's owner. A receiver
-allows field reads but only a spread permits omitted fields. The
-assignment reader also checks membership and uniqueness. -/
+/-- Record returns and spreads must name the enclosing implementation. -/
+def Layout.ownsRecord (l : Layout) (id : Ident) : Bool :=
+  id.text == l.owner || id.text == "Self"
+
+/-- Only a spread permits omitted fields. The assignment reader also
+checks membership and uniqueness. -/
 def completeRecord (l : Layout) (id : Ident) (count : Nat) : Bool :=
-  (id.text == l.owner || id.text == "Self") && count == l.fields.length
+  l.ownsRecord id && count == l.fields.length
 
 def record (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option Step
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
     match base, receiver with
     | none, _ => if l.outer.isNone then guard (completeRecord l id fields.length)
                   else guard (!receiver && id.text == l.owner)
-    | some (.mk .selfValue _), true => guard (id.text == "Self")
+    | some (.mk .selfValue _), true => guard (l.ownsRecord id)
     | _, _ => none
     match l.outer with
     | none => assignments l receiver locals fields
@@ -772,20 +792,37 @@ def bindings (l : Layout) (locals : List String) (body : List String → Option 
 def chooseBranch (test : Term) (a b : Step) :=
   Step.either (.require test a) (.require (.negate test) b)
 
+/-- Evaluate actuals in the caller before introducing any callee formal.
+Synthetic names belong to a reserved namespace unreachable by locals. -/
+def invoke (l : Layout) (hs : List Helper) (locals : List String)
+    (key : String) (args : List Arg) : Option Step := do
+  let h ← hs.find? (·.key == key)
+  guard (args.length == h.params.length)
+  let values ← (h.params.zip args).mapM fun
+    | ((x,t),.mk none a) => do return (x,t,← expression l true locals (some t) a)
+    | _ => none
+  let bind := values.foldr (fun (x,t,_) b => Step.call key x t (.name ("#arg." ++ x)) b) h.body
+  return values.foldr (fun (x,t,e) b => Step.call key ("#arg." ++ x) t e b) bind
+
+-- Initialization has no receiver. Every branch of an action sees the same
+-- earlier helpers, with actuals resolved in that branch's local scope.
 mutual
-def construct (l : Layout) (receiver : Bool) (xs : List String) : Expr → Option Step
+def construct (l : Layout) (receiver : Option (List Helper)) (xs : List String) : Expr → Option Step
   | .mk (.any (b :: bs) (.block (.mk [] e _))) _ =>
     bindings l xs (fun locals => construct l receiver locals e) (b :: bs)
-  | .mk (.any [] (.arms es)) _ => do
-    pack Step.either (← constructArms l receiver xs es)
+  | .mk (.any bs (.arms es)) _ =>
+    bindings l xs (fun locals => do
+      pack Step.either (← constructArms l receiver locals es)) bs
   | .mk (.block (.mk [] e _)) _ => construct l receiver xs e
   | .mk (.if_ c (.mk [] yes _) (some no)) _ => do
-    return chooseBranch (← expression l receiver xs (some .bool) c)
+    return chooseBranch (← expression l receiver.isSome xs (some .bool) c)
       (← construct l receiver xs yes) (← construct l receiver xs no)
-  | .mk .selfValue _ => do guard receiver; return .give (.name "self")
-  | e => record l receiver xs e
+  | .mk .selfValue _ => do guard receiver.isSome; return .give (.name "self")
+  | .mk (.method (.mk .selfValue _) key args) _ => do
+    invoke l (← receiver) xs key.text args
+  | e => record l receiver.isSome xs e
 
-def constructArms (l : Layout) (receiver : Bool) (xs : List String) :
+def constructArms (l : Layout) (receiver : Option (List Helper)) (xs : List String) :
     List Expr → Option (List Step)
   | [] => some []
   | e :: es => do return (← construct l receiver xs e) :: (← constructArms l receiver xs es)
@@ -806,18 +843,6 @@ def global (l : Layout) (f : FnItem) : Option Function := do
   let t ← column l f.ret
   let .mk [] e _ := f.body | none
   return ⟨f.name.text,ps,t,← expression (l.inCallable f.params) false (ps.map Prod.fst) (some t) e⟩
-
-/-- Evaluate actuals in the caller before introducing any callee formal.
-Synthetic names belong to a reserved namespace unreachable by locals. -/
-def invoke (l : Layout) (hs : List Helper) (locals : List String)
-    (key : String) (args : List Arg) : Option Step := do
-  let h ← hs.find? (·.key == key)
-  guard (args.length == h.params.length)
-  let values ← (h.params.zip args).mapM fun
-    | ((x,t),.mk none a) => do return (x,t,← expression l true locals (some t) a)
-    | _ => none
-  let bind := values.foldr (fun (x,t,_) b => Step.call key x t (.name ("#arg." ++ x)) b) h.body
-  return values.foldr (fun (x,t,e) b => Step.call key ("#arg." ++ x) t e b) bind
 
 def simpleResult (l : Layout) (xs : List String) (e : Expr) : Option Term := do
   let .give v ← record l true xs e | none
@@ -852,26 +877,27 @@ def requiredPattern (l : Layout) (xs : List String) (p : Pattern) (rhs tail : Ex
     Term.casesOnSum v "#none" no "#option" inner
   return .require (choose (.flag true) (.flag false)) (.give (choose bound (.name "self")))
 
-def actionResult (l : Layout) (hs : List Helper) (xs : List String) : Expr → Option Step
-  | .mk (.method (.mk .selfValue _) key args) _ => invoke l hs xs key.text args
-  | e => construct l true xs e
-
+/-- Read each RHS before extending its scope. Keep bindings between guards
+as action steps so even an unused RHS faults exactly when reached. -/
 def guarded (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
-  | .mk [.require test _] tail _ => do
-    return .require (← expression l true xs none test) (← actionResult l hs xs tail)
-  | .mk [.require test _,.requireLet p e _] tail _ => do
-    return .require (← expression l true xs none test) (← requiredPattern l xs p e tail)
-  | .mk [.require test _,.let_ (.mk (.path ⟨[x],_⟩) _) none e _] tail _ => do
-    guard (variableName l x.text && !xs.contains x.text)
-    let v ← expression l true xs none e
-    let out ← resultTerm l (x.text :: xs) tail
-    return .require (← expression l true xs none test) (.give (.bind x.text v out))
+  | .mk stmts tail _ => go l xs tail stmts
+where
+  go (ctx : Layout) (names : List String) (tail : Expr) : List Stmt → Option Step
+  | .require test _ :: rest => do
+    return .require (← expression ctx true names none test) (← go ctx names tail rest)
+  | s@(.let_ (.mk (.path ⟨[x],_⟩) _) none _ _) :: rest => do
+    guard (!names.contains x.text)
+    let (next,ys,[(key,v)]) ← localBindings expression ctx true names [s] | none
+    return .letVal key v (← go next ys tail rest)
+  | [] => construct ctx (some hs) names tail
+  | [.requireLet p e _] => requiredPattern ctx names p e tail
   | _ => none
 
 def choices (l : Layout) (hs : List Helper) (xs : List String) : Block → Option Step
-  | .mk [] (.mk (.any [] (.arms [.mk (.block a) _,.mk (.block b) _])) _) _ => do
+  | .mk [] (.mk (.any [] (.arms [.mk (.block a@(.mk (_ :: _) _ _)) _,
+                                  .mk (.block b) _])) _) _ => do
     return .either (← guarded l hs xs a) (← guarded l hs xs b)
-  | .mk [] e _ => construct l true xs e
+  | .mk [] e _ => construct l (some hs) xs e
   | b => guarded l hs xs b
 
 def helper (l : Layout) (hs : List Helper) (f : FnItem) : Option Helper := do
@@ -920,7 +946,7 @@ def declarations (l : Layout) (state : Shape) (generated : Option Term)
   let n ← fs.find? (·.name.text == h.next.member.text)
   guard ([i,n].all fun f => f.kind == .action && f.params.isEmpty && bare f.ret == some l.owner)
   let .mk [] e _ := i.body | none
-  let init ← construct l false [] e
+  let init ← construct l none [] e
   let .mk [] next _ := n.body | none
   let rest := fs.filter fun f => f.name.text != i.name.text && f.name.text != n.name.text
   let predicates ← (rest.filter (·.kind == .fn)).mapM (predicate l)
@@ -1017,15 +1043,11 @@ def extraDomains : List Frame.Domain → List Item → Option (List Item)
     extraDomains ds items
   | _,_ => none
 
-def resolve (g : Graph) (h : Frame.Header) : Option Program := do
-  let [file] := g.files | none
-  let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
-  let items ← extraDomains h.more items
-  let moreDomains := h.more.map fun d => (d.name.text,d.labels.length)
-  guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
-  let ⟨types,tags,items⟩ ← variants a.text moreDomains items
-  guard (distinct (["self","Some","None"] ++ tags.map Prod.fst))
-  let (family,items) ← match items with
+/-- Keep the original graph and implementation position when consuming
+the optional helper pair. Specialization checks that exact declaration. -/
+def genericPrefix (g : Graph) (offset : Nat) (items : List Item) :
+    Option (Option Family × List Item) :=
+  match items with
     | .struct ⟨id,[binder],[field],[],_⟩ :: .impl d :: tail => do
       let [method] := d.items | none
       let [x] := d.typeParams | none
@@ -1034,9 +1056,19 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
         d.tyArgs.map bare == [some x.text] && d.bounds.isEmpty && d.traitPath.isNone &&
         d.traitArgs.isEmpty && method.kind == .fn && method.selfParam.isNone &&
         method.typeParams.isEmpty && bare method.ret == some x.text && (Raw.Provider.scalar method.ret).isNone)
-      let f : Family := ⟨g,id.text,method.name.text,h.more.length + types.length + 2⟩
+      let f : Family := ⟨g,id.text,method.name.text,offset + 1⟩
       some (some f,tail)
     | rest => some (none,rest)
+
+def resolve (g : Graph) (h : Frame.Header) : Option Program := do
+  let [file] := g.files | none
+  let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
+  let items ← extraDomains h.more items
+  let moreDomains := h.more.map fun d => (d.name.text,d.labels.length)
+  guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
+  let ⟨types,tags,items⟩ ← variants a.text moreDomains items
+  guard (distinct (["self","Some","None"] ++ tags.map Prod.fst))
+  let (family,items) ← genericPrefix g (h.more.length + types.length + 1) items
   let .struct ⟨s,[],fields,[],_⟩ :: rest := items | none
   let (outer,stateName,rest) ← match rest with
     | .struct ⟨r,[],[f],[],_⟩ :: tail => do

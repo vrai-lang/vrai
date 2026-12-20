@@ -12,6 +12,8 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
   all_goals first
   | assumption
   | solve | simp
+  -- Keep the conjunction shape used by the set membership proof below.
+  | solve | (numeric_facts; simp only [fits] at *; omega)
   | solve | (revert $hh; simp only [and_imp]; intros; simp [*] <;> simp [fits])
   | (refine ⟨?_, trivial⟩
      intro j hj
@@ -23,6 +25,10 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
 macro "prove_invariant" : tactic => `(tactic| (
   simp only [inv,mem_canonSet,List.mem_append,List.mem_singleton, List.mem_filter, decide_eq_true_eq,
     forall_and, and_imp, _root_.and_true] at *
+  all_goals try
+    simp only [IntExpr.value, IntExpr.valid, IntExpr.equal_ok, IntExpr.less_ok] at *
+    numeric_facts
+    all_goals try simp only [fits] at *
   -- A return that resets a flag can close the entire goal above.
   all_goals simp_all [addLiteral, Raw.literal, canon_single, int_mem_range]
   repeat' apply And.intro

@@ -22,6 +22,24 @@ def replaceKey (e : Expr) (owner name : String) : Expr :=
 
 def result (g : Graph) (name := "two_procs") := (produce g name).map Checked.model
 
+-- Both readers must keep the nominal owner, receiver and field checks
+-- even for a structurally identical state in a raw graph.
+def spreadAccepted (owner : String) (receiver : Bool) (names : List String) (expected : Bool) : Bool :=
+  let l : Layout := { atom := "Actor", variants := [], owner := "Meter", outer := none,
+                      tags := [], fields := ["count", "locked"] }
+  let fields := names.map fun x =>
+    (Ident.mk x default, some (Expr.mk (.int 1) default))
+  let e : Expr := .mk (.struct ⟨[⟨owner,default⟩],default⟩ [] fields
+    (some (.mk .selfValue default))) default
+  (record l receiver [] e).isSome == expected && (stateValue l receiver [] e).isSome == expected
+
+#guard spreadAccepted "Meter" true ["count"] true
+#guard spreadAccepted "Self" true ["count"] true
+#guard spreadAccepted "Other" true ["count"] false
+#guard spreadAccepted "Meter" false ["count"] false
+#guard spreadAccepted "Meter" true ["count", "count"] false
+#guard spreadAccepted "Meter" true ["unknown"] false
+
 #guard graph?.any fun g => ["one_proc","two_procs"].all fun name =>
   (produce g name).any fun c =>
     c.model.invs.length == 1 && !c.model.deadlock && c.model.plain &&

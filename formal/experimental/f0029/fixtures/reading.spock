@@ -1,0 +1,17 @@
+type Meter;
+struct Reading { value: Int }
+
+impl Reading {
+    fn admissible(self) -> Bool { self.value < 9 }
+    action sample(self) -> Reading { any sensor: Meter { self.read(sensor) } }
+    action zero() -> Reading { Reading { value: 3 } }
+    action read(self, sensor: Meter) -> Reading { Reading { value: 8 } }
+}
+
+model routine {
+    type Meter = {alpha, beta, gamma};
+    init = Reading::zero;
+    next = Reading::sample;
+    invariants = [Reading::admissible];
+    deadlock = true;
+}

@@ -62,16 +62,17 @@ class BlindTests(unittest.TestCase):
                 folder.mkdir(parents=True)
                 path = folder / c["entry"]
                 path.write_bytes((SPECS / c["entry"]).read_bytes())
-            with patch("blind_regression.ORIGINAL", digest(old)):
-                with self.assertRaisesRegex(ValueError, "wrong historical capture"):
-                    restore(root, key, "inductive", "0" * 64)
-                historical = restore(root, key, "inductive", digest(index))
-                key.write_bytes(encode(answers[::-1]))
-                with self.assertRaisesRegex(ValueError, "answer commitment"):
-                    restore(root, key, "inductive", digest(index))
-                path.write_bytes(b"changed")
-                with self.assertRaisesRegex(ValueError, "source hash mismatch"):
-                    restore(root, key, "inductive", digest(index))
+            with self.assertRaisesRegex(ValueError, "wrong historical capture"):
+                restore(root, key, "inductive", "0" * 64, digest(old))
+            with self.assertRaisesRegex(ValueError, "wrong track or freeze"):
+                restore(root, key, "inductive", digest(index), digest(b"other round"))
+            historical = restore(root, key, "inductive", digest(index), digest(old))
+            key.write_bytes(encode(answers[::-1]))
+            with self.assertRaisesRegex(ValueError, "answer commitment"):
+                restore(root, key, "inductive", digest(index), digest(old))
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "source hash mismatch"):
+                restore(root, key, "inductive", digest(index), digest(old))
 
             # The only process boundary here is a failed installed CLI.
             def failed(args: list[str], source: Path, out: Path) -> dict:

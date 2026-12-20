@@ -1,0 +1,22 @@
+type Observer;
+struct Dial { mark: Int }
+impl Dial {
+    action start() -> Dial { Dial { mark: 0 } }
+    action advance(self, who: Observer) -> Dial { Dial { mark: 1 } }
+    action tick(self) -> Dial { any who: Observer { self.advance(who) } }
+    fn bounded(self) -> Bool { self.mark < 2 }
+    fn low(self) -> Bool { self.mark < 1 }
+}
+model stable {
+    type Observer = {west, east};
+    init = Dial::start;
+    next = Dial::tick;
+    invariants = [Dial::bounded, Dial::bounded];
+}
+model broken {
+    type Observer = {west};
+    init = Dial::start;
+    next = Dial::tick;
+    invariants = [Dial::bounded, Dial::low];
+    deadlock = false;
+}

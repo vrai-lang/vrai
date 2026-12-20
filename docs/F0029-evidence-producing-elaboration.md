@@ -45,6 +45,114 @@ and the read or replay that necessitated them have gone, with evidence
 that their observable guarantee survives. No change to a reviewed
 claim or sign-off is made by this decision.
 
+### Connecting Spock to the replacement frontend
+
+**Decision, 20 December 2026.** The product goal is a trustworthy
+[Spock verdict](https://github.com/vrai-lang/vrai/issues/273) within
+its documented scope. Keep one evidence-producing Lean frontend for
+the opt-in strategies below. Ordinary Rust checking keeps its fast
+path. Users supply invariants and any strengthening. Vrai generates
+the proofs. The next integration milestone is the
+[Rust evidence bridge](https://github.com/vrai-lang/vrai/issues/585).
+
+| Request | Evidence to check | What success means |
+|---|---|---|
+| Certify a finite Rust search | Its retained states or its actual failure trace, linked to the executable IR and selected source | The reported safety result or the specific reported failure holds for this invocation. |
+| Prove a fixed instance by induction | Initialization, preservation, safety, applicable progress and fault obligations | The selected instance satisfies the requests. A failed proof leaves an open obligation. |
+| Prove a family by induction | The family domain, anchor and obligations for every admitted size | The result applies throughout the stated domain. One instance cannot establish it. |
+
+The [experimental proof-only driver](research/f0029-unified-driver.md)
+can also propose a finite closure or replay a supplied witness. It
+records `not_run` for the engine. Keep the execution policy explicit
+before search. A proof of the same property cannot attest to a Rust
+invocation whose evidence is missing. Never switch policies to hide a
+refusal or resource stop.
+
+**Reuse boundary.** Keep typed semantics, reachability, closure and
+replay theorems, effect and handle rules, the Rust collector and F0020
+validation wherever their premises hold. For example,
+[`Finite.certify`](../formal/experimental/f0029/FiniteVerdict.lean)
+already uses [`checkTree_sound`](../formal/Pipeline/Pipeline/Check.lean).
+[Fixed certificate transfer](research/f0029-instance-agreement.md#fixed-certificates-on-the-production-translation)
+reuses family agreement for tcommit and publish. Neither result binds
+the certificate to the Rust run. Replace table reads and the proofs
+needed solely to recover discarded decisions. Keep the old translator
+as a differential reference during migration. Resolve disagreements
+against independent semantics, including [#584](https://github.com/vrai-lang/vrai/issues/584).
+Preserve correct behavior and record reviewed corrections with regressions.
+
+**First installed bridge.** Use the two unchanged
+[Lost Update models](../spock/specs/lost_update.spock) and the
+[certified-run collection rules](certified-run.md#custody-and-execution).
+These are outstanding integration tests, even where the proof-only
+fixtures already pass.
+
+* **B1** checks the three-state cover from a fresh `one_proc` search.
+  Check all starts, successors, applicable mandatory checks and requests.
+  Reject removal of a required state.
+* **B2** replays the actual five-state `two_procs` witness from a legal
+  start through a clean prefix to the reported `State::no_lost_update`
+  occurrence and slot. Reject a skipped edge or relabelled property.
+* **B3** binds both answers to the invocation, source and imports,
+  selected graph, bindings, settings, ordered requests including
+  duplicates, executed IR and observed result. Require F0020 and the
+  [source verdict link](https://github.com/vrai-lang/vrai/issues/581).
+  Reject swapped models, changed guards, stale evidence and reordered
+  requests even after recomputing hashes. Withhold certification on any
+  missing link. A verifier failure stays distinct from a model failure.
+
+The [B1/B2 consumer](research/f0029-rust-consumer.md) pins the generic
+#581 API at `410e3dfee`. B2 requires the source replay and the modeled
+engine order to name the same failure on the same chronological trace.
+Disagreement withholds certification. Correspondence of this order to
+the Rust implementation is a trusted step checked by probes. The import
+gate checks the full source and compiled dependency graphs, including
+shared parents. Only the controls use `SemCorrupt`. The checkpoint-12
+consumer passed recheck at `c5cf35658`. Both private B3 captures from
+`46a882269` passed executable checks, including rejection of 39 B2
+receipt mutations with the expanded suite. The stock kernel proved
+the [row facts](research/f0029-rust-consumer.md#kernel-evidence-on-the-private-captures)
+for both packets, including IR, F0020 against a quoted candidate,
+F0029 and independent source safety or replay. Direct reduction of
+the entire verifier stalled. The [production prefix](research/f0029-rust-consumer.md#four-checkpoints-on-the-checkpoint-16-packets)
+now reaches the six scheduled bodies in both modes on both checkpoint-16
+packets. The [scheduled initializer](research/f0029-rust-consumer.md#checking-the-scheduled-initializer)
+now checks on both packets in both modes. Plain mode preserves the
+entire checker state. Recording mode retains the annotation log and
+proves the returned expression has the declared state type. The
+[complete body sweep](research/f0029-rust-consumer.md#checking-the-remaining-bodies)
+proves `defineCallables` returns no diagnostics in either mode on
+both packets. [Production acceptance](research/f0029-rust-consumer.md#production-acceptance-and-translation-inputs)
+now covers settings, the second drain and recursion in both modes.
+The recorded state supplies the translator's action, layout and
+annotation reads. Each written invariant resolves to the declaration
+and occurrence named by the packet. [Action and invariant translation](research/f0029-rust-consumer.md#translating-actions-and-invariant-bodies)
+matches the candidate's initializer, step and ordered invariants on
+both packets. The kernel also checks discipline and the absence of a
+generated type predicate. [Full verification](research/f0029-rust-consumer.md#full-verification-of-both-captures)
+now proves `Established` for the three-state cover and the five-state
+replay. It checks `trModel`, `trFull`, equality of the entire translated
+model to the F0020 candidate, and request alignment against the executed
+IR, classifier and F0029 producer. The endpoint re-reads its own input.
+Substituting the second packet under the first proof fails in the kernel.
+The [downstream receipt](research/f0029-rust-consumer.md#downstream-receipt-interface)
+exposes the #581 source decision and production verdict for one finite
+invocation. Effects correspondence and every-N proofs remain separate.
+A separate [exact #581 fixture check](research/f0029-rust-consumer.md#exact-581-fixture)
+discharges the plain checker premise for both source claims at
+`specs/lost_update.spock`. The fixture stays outside the packet proofs.
+Keep issuance closed until both theorems, custody and installed
+acceptance pass independent review.
+
+Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
+before and after integration. Report ordinary Rust, engine-linked and
+proof-only outcomes separately. Preserve the Rust performance gate.
+Land reviewed experimental slices incrementally. For
+[family automation](https://github.com/vrai-lang/vrai/issues/579),
+first show which generated terms and proofs survive replacement of the
+recording tables. Keep the independent holdout and driver graduation
+requirements. No signed claim changes at this milestone.
+
 ### Graduate proof capabilities through the driver
 
 Users supply models, properties and invariants. Vrai picks and runs a
@@ -143,7 +251,7 @@ Use the following order for the remaining work.
 | G1 · [Unified certification driver](https://github.com/vrai-lang/vrai/issues/569) | Build on [strict certification and typed evidence reports](https://github.com/vrai-lang/vrai/issues/566). One opt-in interface chooses or accepts replay, finite certification, induction or parametric induction. Return a certified result, a certified counterexample, a specific unsupported reason or an inconclusive result naming the open obligation. Preserve ordinary Rust performance. |
 | G2 · [M4c](https://github.com/vrai-lang/vrai/issues/548) | Expand to 42 with the unified driver first. Classify every failure and count manual fallbacks separately. |
 | G3 · [M4.5](https://github.com/vrai-lang/vrai/issues/556) | Pass the blind ten-model finite challenge below. Also test generalization on fresh inductive and parametric inputs with user invariants, including failing obligations. Report these separately from the ten. |
-| G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Close the replacement and compatibility gates below, including [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
+| G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Share production reader, checker and preservation proofs across finite, fixed and every-N safety. Before replacement, close the blind and compatibility gates below, including all ten finite outcomes and corruption controls, [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
 | G5 · Per-capability graduation | Keep each capability experimental until its own supported scope, breaking control, clean full-corpus CI and applicable review gates are satisfied. Record what graduates and what remains opt-in. |
 
 The [G0 cost comparison](research/f0029-migration-inventory.md#cost-and-decision)
@@ -226,14 +334,13 @@ explicit refusals) and sequence-valued state (six) on the list.
 Require installed driver evidence of benefit and fresh blind inputs.
 
 **G3 round 2 did not pass.** The [diagnosis and revised order](research/f0029-g3-round2.md)
-cover all 21 unsupported selections under the same freeze. Round 2 kept
-G4 on hold. Address action conditionals and explicit initial choices alongside
+cover all 21 unsupported selections under the same freeze. G4 was put on
+hold after round 2. Address action conditionals and explicit initial choices alongside
 record returns and actor dispatch, then stored naturals, atom-free
 fixed headers and family freshness. Measure both disclosed sets as
 regressions. Blind validation requires a fresh author and a new freeze.
 
-**After [round 3](https://github.com/vrai-lang/vrai/issues/556), G4 starts
-for every-N safety only.** Finite and fixed induction remain in G3.
+**G4 every-N safety.**
 The [family agreement proof and cost estimate](research/f0029-family-agreement.md)
 cover production model selection and request extraction at every positive
 size, including the original graph. The [checker pass proofs](research/f0029-family-checker.md)
@@ -278,6 +385,219 @@ does not certify safety. [#576](https://github.com/vrai-lang/vrai/issues/576) st
 requires an independent whole family through production `ElabSafe`.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
+
+**G3 round 3.** The [case-by-case diagnosis](research/f0029-g3-round3.md)
+records 2/10 finite, 1/7 fixed and 6/7 every-N matches. No certified
+verdict contradicted the sealed key. Handle owner-named spreads and
+consecutive guards before symbolic arithmetic. Keep the disclosed
+cases as regressions, separate from future blind validation.
+
+**G4 initial scope, 2026-12-19 21:20 UTC.** Under delegated authority,
+the decision recorded on [#543](https://github.com/vrai-lang/vrai/issues/543#issuecomment-7874918732),
+[#549](https://github.com/vrai-lang/vrai/issues/549#issuecomment-7874918947)
+and [#551](https://github.com/vrai-lang/vrai/issues/551#issuecomment-7874919147)
+opens G4 for **every-N safety only**. The fresh author obtained three
+universal proofs and three predicted open steps. The independently
+reviewed [two-phase commit family](https://github.com/vrai-lang/vrai/issues/574)
+also exercised a second structure through the installed driver.
+At this point finite and fixed induction remained in G3.
+
+**G4 expanded scope, 2026-12-19 22:22 UTC.** The [round 4 diagnosis](research/f0029-g3-round4.md)
+records 7/10 finite, 4/6 fixed and 4/4 every-N matches. No certified
+verdict contradicted the key. The fixed matches include one safety proof
+and three open obligations. The decisions on
+[#543](https://github.com/vrai-lang/vrai/issues/543#issuecomment-7875776807),
+[#549](https://github.com/vrai-lang/vrai/issues/549#issuecomment-7875777041)
+and [#556](https://github.com/vrai-lang/vrai/issues/556#issuecomment-7875777262)
+open G4 engineering for all three tracks. Use one production migration
+architecture. Extend selection and checker agreement to finite and
+fixed induction with installed examples, then share preservation results.
+[Round 5](research/f0029-g3.md#round-5-helper-choice) matched 9/10 finite,
+7/7 fixed induction and 5/5 every-N. The helper-choice repair has zero
+blind credit. Round 6 needs a fresh author and freeze. The production checker remains
+authoritative. No cutover or legacy deletion is authorized. Graduation
+still requires all ten finite outcomes and corruption controls, full
+compatibility, SI-05 and human review.
+
+The `every-n-2pc` lane owns the first agreement theorem, including
+`ParametricInput.lean` and `Surface/Tr/Model.lean`. For every admissible
+positive size, connect family selection and request extraction to the
+production readers. Cover model identity, parameter domain, init and
+next references, ordered invariant occurrences, deadlock policy and
+anchor. Transaction commit and strengthened two-phase commit must use
+the same theorem without model-specific Lean. Test changed requests,
+reordered occurrences, label collisions and wrong family selection.
+Require independent review and a measured remaining migration estimate.
+All M5 obligations remain, including the full SI-05 theorem and human
+review of changes to signed claims.
+
+**G4 shared checker checkpoint.** The [instance agreement experiment](research/f0029-instance-agreement.md)
+specializes the same production declaration, resolution and body proofs
+to one selected graph. It pairs successful `Check.checkModelInfo` and
+production reader results with finite closure, failure replay or fixed
+induction on that exact graph. This is a separate research check on a
+small fragment. Host acceptance passed for the initial three selections
+at `b280f0ff6`. The [G2 extension](research/f0029-instance-agreement.md#two-g2-selections-at-the-original-size)
+reuses every-N checker acceptance at the original size for two corpus
+closures and one fixed proof. Review-soundness marked that extension
+ready at `34b7b5ebc`. The [corpus reader check](research/f0029-instance-agreement.md#selection-across-both-g2-snapshots)
+extends production selection and request agreement to 42/42 on each
+G2 snapshot, including imports and the final FIFO constraint. The
+[production type declaration pass](research/f0029-instance-agreement.md#production-type-declarations)
+also succeeds on 42/42. It preserves the selected model and ties the
+evidence checker's state owner and atom domains to production type IDs.
+The [constant and use checks](research/f0029-instance-agreement.md#constant-declarations-and-use-bindings)
+also cover 42/42 per snapshot, including the qualified declaration
+order and the unit in which a supplied expression is interpreted.
+The [constant value check](research/f0029-instance-agreement.md#literal-constant-values)
+connects 53 of 104 declarations across 27/42 selections per snapshot to
+production checking, translation and checked 64-bit literal evaluation.
+Six single-declaration selections also run both production constant
+loops from the declared state. They still need the intervening
+definition passes.
+The [field definition check](research/f0029-instance-agreement.md#state-fields-and-constructor-definitions)
+reaches 12/42 per snapshot. It checks the production state after
+`defineTypes`, including declaration IDs, source field order and the
+nominal and erased layouts. Swapping equal-typed fields or changing
+an atom domain preserves the erased type and fails agreement.
+The [callable table proof](research/f0029-instance-agreement.md#callable-tables-and-requested-declarations)
+reaches the same 12/42. It checks all 105 headers and links all 49
+requested references per snapshot to the production signatures and
+source declarations. The [constant schedules](research/f0029-instance-agreement.md#constant-schedules)
+bring **11/42** to the start of production body checking. Seven have
+no constants. Four run both loops of `defineConsts`, with every type
+and path resolution still readable after the last write. Echo passes
+the type loop only. [Collection translation](research/f0029-instance-agreement.md#collection-constant-values)
+now connects all eight values in those four schedules to production
+`trDest` and checked evaluation at body entry. Six are new, bringing
+the combined value checks to **59 of 104 declarations across 29/42
+selections** per snapshot. [The first caller in case 29](research/f0029-instance-agreement.md#constant-references-in-a-caller)
+now connects production body checking to both constant reads and
+evaluation of the first assumption. Redirecting just the right map
+reference preserves the type table and flips the answer. Agreement
+after subsequent bodies and the production model pass remains open.
+[Checking numeric bodies](research/f0029-instance-agreement.md#numeric-bodies-and-production-annotations)
+brings full production checker acceptance paired with a certificate
+to 4/42 G2 selections per snapshot. Both Lost Update instances now
+connect the production checker state to the behavior, layout and
+annotation readers, including absence of conversions. The finite proof
+checks a three-state closure or a five-state violation trace on the
+same input. This additional check runs outside the installed driver.
+The installed receipt still covers the experimental semantics and
+coverage remains 20/42.
+[Production translation assembly](research/f0029-instance-agreement.md#production-translation-assembly)
+now reduces `Tr.accept` on all seven paired finite examples to state
+layout, init, next, the generated type test and the ordered user
+predicates. The equations preserve errors and each request position,
+including duplicates. Production translation succeeded in executable
+checks on the seven graphs. The [layout proof](research/f0029-instance-agreement.md#production-layout-and-generated-invariant)
+establishes the selected nominal ID, the core state type and the
+absence of a generated test in both paths.
+
+[Fixed certificate transfer](research/f0029-instance-agreement.md#fixed-certificates-on-the-production-translation)
+now proves production `Tr.accept` and `ElabSafe` for the original
+tcommit selection by two independent paths, the 34-state tree and
+fixed induction. The same finite proof checks the four-state publish
+fixture. Both paths use the every-N lane's production body and outcome
+proofs at the supplied size. Neither needs its safety proof. Only
+tcommit is in G2. The other six paired examples still need the
+production init, next and predicate translations and execution
+agreement. These extra proofs run outside the installed driver.
+
+**First graduation scope.** Include literal range aliases and finite
+set union. The same unchanged publish input must pass finite and
+every-N certification. The two selections in
+[guarded.spock](../formal/experimental/f0029/fixtures/guarded.spock)
+must connect to production as well. With `LIMIT = 2`, guarded must
+certify. With `LIMIT = 3`, exposed must replay the step fault from
+the initial state. Preserve the generated range checks and the order
+of short-circuit evaluation. Set difference, intersection, computed
+range endpoints and general top-level functions remain deferred.
+Reassess marginal proof cost after 12 checkpoints. These additions
+leave the compatibility and graduation gates in force.
+
+The [range checkpoint](research/f0029-instance-agreement.md#literal-range-aliases)
+proves production type definition, alias caching and state layout
+on both selections. The [callable and constant proofs](research/f0029-instance-agreement.md#range-aliases-at-callable-body-entry)
+now reach body checking on both. They retain the alias, the original
+upper endpoint and the selected value of `LIMIT` without assuming an
+empty type table. For the literal models observed at the output
+of production translation, the kernel checks all 36 states of the
+guarded closure and the exposed one-state step fault. It compares
+ordered successors, faults and predicate results at every certificate
+state. The [production settings pass](research/f0029-instance-agreement.md#production-settings-after-the-range-bodies)
+also succeeds on either declared table for any ordinary body recording
+log. The [generated range check](research/f0029-instance-agreement.md#generated-range-invariant)
+matches the quoted model's first invariant when the earlier integer
+recordings survive. The [body segment proof](research/f0029-instance-agreement.md#body-writes-after-range-declarations)
+derives preservation from fresh writes. Both executions record 106
+distinct fresh type sites. The [initializer proof](research/f0029-instance-agreement.md#production-initializer-with-a-range-alias)
+now reduces the production body loop to `next` and `positive` with the
+initializer's actual recordings. Checking the two remaining bodies
+and proving all three body translations remain open. The graph-to-output
+link still relies on running `Tr.accept`. A proof of that link remains
+necessary for production correspondence.
+
+**Six-checkpoint reassessment, counting from D1/D2.** D2 already
+worked. D1 required a reader change. The combined case now has
+direct closure and violation evidence, with the installed CLI gate
+pending. Production assembly and state layout cover seven existing
+examples. Reusing the every-N body proofs took nine new declarations
+to transfer fixed certificates on tcommit and publish. The first two
+range checkpoints took 44 new declarations and edits to eight existing
+proof bodies, and still leave successful body checking and translation
+open. Prioritize the common range and map operations for guarded and
+exposed next. At checkpoint 12, compare the remaining per-body cost
+with reuse on a second input before widening the scope. The two
+selectors share a graph and count as one input for that comparison.
+
+**G3 fixed models.** The experimental finite and fixed readers share
+scalar helper specialization even when the model has no atom domain.
+Anonymous range binders accept signed literal endpoints. Fixed induction
+checks successive table updates in evaluation order, including writes
+whose values are overwritten. See the [kernel checks and fault controls](research/f0029-g3-round3.md#fixed-models-with-helpers-and-table-updates).
+These disclosed regressions give no blind credit.
+
+**Finite combinations under [#522](https://github.com/vrai-lang/vrai/issues/522).**
+The experimental atom-domain reader now consumes unannotated, fresh
+name bindings and guards in helper actions in source order (D1).
+It reads each right-hand side in the preceding environment and emits
+the existing checked `Step.letVal`, including for an unused binding.
+The same reader already specialized one helper at both `Nat` and
+`Int` with an atom domain (D2). Its four-state control passed before
+the change. The locals-only and combined cases stopped at
+`Machine.Stop.declarations` on the same build.
+
+The [installed controls](../formal/experimental/f0029/combination_cases.py)
+use two lanes. Each can advance once, incrementing a natural counter
+and decrementing a signed balance. On the unchanged combined input
+the guarded generator and stock kernel verifier checked four states
+for `balanced` and a three-state replay refuting `limited` at slot 0.
+An unused division before the disabling guard faults at state three.
+Moving it past the guard restores closure. Moving the zero divisor to
+an enabled transition faults at state two. Passing a negative second
+actual to the natural specialization faults at state one even though
+the helper returns its first argument. Ordinary Rust exploration
+agrees on these outcomes.
+
+F10 still excludes combining the generic helper with either a supplied
+model constant or an assumption. Both controls stop as unsupported.
+Their non-generic twins each close over four states. The
+`experimental-driver-combinations` recipe checks automatic selection,
+receipt binding and explicit replay through the CLI. The local run
+checked the installed Lean phases separately. The CLI gate is pending.
+These are finite experimental results. Production translation
+completeness and correspondence with independent source semantics
+remain separate obligations.
+
+**G3 fixed arithmetic.** The experimental driver checks symbolic sums,
+differences, products with a closed factor, comparisons and narrowing
+into stored naturals. Each intermediate operation must succeed where
+evaluated. A comparison that faults satisfies neither Boolean outcome.
+See the [disclosed arithmetic checks](research/f0029-g3-round3.md#checked-arithmetic-in-fixed-induction)
+for the kernel results, open obligations and controls. The same fixed
+strategy serves a supplied `inductive` list, explicit induction and
+the bounded successor-cap retry. Selection and budgets are unchanged.
 
 **Experimental induction diagnostics ([#575](https://github.com/vrai-lang/vrai/issues/575)).**
 An open fixed induction goal can include a counterexample to induction,
