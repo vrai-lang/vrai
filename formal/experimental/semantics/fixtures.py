@@ -22,6 +22,12 @@ SOURCES = [
     ("nat", HERE / "fixtures", "nat.spock"),
     ("joint", HERE / "fixtures", "joint.spock"),
     ("widen", HERE / "fixtures", "widen.spock"),
+    ("computed", HERE / "fixtures", "computed.spock"),
+    ("natmap", HERE / "fixtures", "natmap.spock"),
+    ("negbound", HERE / "fixtures", "negbound.spock"),
+    ("predbound", HERE / "fixtures", "predbound.spock"),
+    ("variant", HERE / "fixtures", "variant.spock"),
+    ("method", HERE / "fixtures", "method.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

@@ -1,0 +1,39 @@
+// A transient update of a Map<D, Nat> table checks the stored value.
+
+type D;
+
+struct State {
+    a: Map<D, Nat>,
+}
+
+impl State {
+    action init() -> State {
+        State { a: { p -> 0 for p: D } }
+    }
+
+    action minus(self) -> State {
+        any p: D {
+            require self.a.update(p, self.a[p] - 1).len() == 2;
+            self
+        }
+    }
+
+    action plus(self) -> State {
+        any p: D {
+            require self.a.update(p, self.a[p] + 1).len() == 2;
+            self
+        }
+    }
+}
+
+model minus {
+    type D = {a, b};
+    init = State::init;
+    next = State::minus;
+}
+
+model plus {
+    type D = {a, b};
+    init = State::init;
+    next = State::plus;
+}

@@ -16,9 +16,10 @@ inductive Val where
   | bool (b : Bool)
   | int (z : Int)
   | atom (domain : String) (index : Nat)
-  | ctor (type : String) (index : Nat)
+  | ctor (type : String) (index : Nat) (args : Vals)
   | set (elems : Vals)
-  | map (keys vals : Vals)
+  /-- `nat` marks a table stored in a `Map<K, Nat>` destination: its updates are checked. -/
+  | map (nat : Bool) (keys vals : Vals)
   | seq (elems : Vals)
   | record (type : String) (names : List String) (vals : Vals)
 /-- An explicit list, so that equality on values derives. -/
@@ -38,6 +39,20 @@ def Vals.toList : Vals → List Val
 def Vals.ofList : List Val → Vals
   | [] => .nil
   | v :: vs => .cons v (Vals.ofList vs)
+
+mutual
+/-- Forget storage marks, for comparisons: a table equals its unmarked copy. -/
+def Val.erase : Val → Val
+  | .set xs => .set xs.erase
+  | .map _ ks vs => .map false ks.erase vs.erase
+  | .seq xs => .seq xs.erase
+  | .record t ns vs => .record t ns vs.erase
+  | .ctor t i args => .ctor t i args.erase
+  | v => v
+def Vals.erase : Vals → Vals
+  | .nil => .nil
+  | .cons v vs => .cons v.erase vs.erase
+end
 
 /-- The result of evaluating an expression. -/
 inductive Res (α : Type) where
@@ -61,6 +76,8 @@ def maxI64 : Int := 9223372036854775807
 
 def inRange (z : Int) : Bool := decide (minI64 ≤ z) && decide (z ≤ maxI64)
 
+def checkedInt (z : Int) : Res Int := if inRange z then .ok z else .fault
+
 /-- A checked result: out of range is an overflow fault. -/
 def checked (z : Int) : Res Val := if inRange z then .ok (.int z) else .fault
 
@@ -77,7 +94,7 @@ def scalarKey : Val → Option (Nat × Int × String)
   | .bool b => some (0, if b then 1 else 0, "")
   | .int z => some (1, z, "")
   | .atom d i => some (2, i, d)
-  | .ctor t i => some (3, i, t)
+  | .ctor t i .nil => some (3, i, t)
   | _ => none
 
 def before (a b : Val) : Option Bool :=

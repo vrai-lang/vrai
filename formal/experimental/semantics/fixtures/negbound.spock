@@ -1,0 +1,20 @@
+// A range bound that overflows fails at load: the negated minimum.
+
+struct State {
+    x: 0..-(-9223372036854775808),
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+model negated {
+    init = State::init;
+    next = State::next;
+}

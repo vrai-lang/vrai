@@ -12,16 +12,19 @@ impl State {
     }
 
     action next(self) -> State {
-        any p: D { Self { ..self, m: self.m.update(p, self.m[p] + 1) } }
+        any p: D { Self { ..self, m: self.m.update(p, self.m[p] + (if p == FIRST { 10 } else { 1 })) } }
     }
 
     fn total(self) -> Bool {
-        all p: D { self.m[p] < 2 } && self.m.len() == 2
+        all p: D { self.m[p] < 11 } && self.m.len() == 2
     }
 }
 
+const FIRST: D;
+
 model listed {
     type D = {b, a};
+    const FIRST = a;
     init = State::init;
     next = State::next;
     invariants = [State::total];

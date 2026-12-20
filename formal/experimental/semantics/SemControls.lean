@@ -17,6 +17,9 @@ set_option maxRecDepth 8192
 
 def st (x : Int) : Val := .record "State" ["x"] (.ofList [.int x])
 
+def natZero : Val :=
+  .record "State" ["a"] (.ofList [.map true (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
+
 abbrev H := Pred.verdict .holds
 abbrev F := Pred.verdict .fails
 abbrev X := Pred.verdict .faults
@@ -61,11 +64,12 @@ theorem set_domain_order :
     observe guards "set_order" (st 0) = some (.done [st 0, st 2] false, []) := by decide +kernel
 
 /-- An atom domain enumerates in the order the model lists its labels, here `{b, a}`, not
-by label text. -/
+by label text, and the constant bound to the named atom `a` is that domain's second atom:
+the first successor adds 1 at `b`, the second adds 10 at `a`. -/
 theorem atom_domain_order :
-    observe atoms "listed" (.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])) =
-      some (.done [.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 1, .int 0])]),
-                   .record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 1])])] false,
+    observe atoms "listed" (.record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])) =
+      some (.done [.record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 1, .int 0])]),
+                   .record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 10])])] false,
             [H]) := by decide +kernel
 
 /-- Duplicate candidates are kept in the raw observation, including one equal only after
@@ -225,8 +229,45 @@ theorem intersection_gap : gapRule (diagnoseAt widen "intersect" (st 1)) = some 
   decide +kernel
 theorem difference_gap : gapRule (diagnoseAt widen "difference" (st 1)) = some "set difference" := by
   decide +kernel
-theorem computed_endpoint_gap : gapRule (diagnoseAt widen "computed" (st 1)) = some "range bounds" := by
-  decide +kernel
+/-- A computed alias endpoint stops loading with a gap, whether or not the alias is used. -/
+theorem computed_endpoint_gap :
+    (match (load computed "computed").obs with
+      | .gap (.construct r _) => some r
+      | _ => none) = some "range bounds" := by decide +kernel
+
+/-! ## Review regressions -/
+
+/-- Lowering a `Map<D, Nat>` entry below zero faults even in a transient `update`, while the
+nonnegative twin is clean. -/
+theorem nat_table_update :
+    observe natmap "minus" natZero = some (.done [] true, []) ∧
+    observe natmap "plus" natZero = some (.done [natZero, natZero] false, []) := by decide +kernel
+
+def isBoundFault : LoadObs → Bool
+  | .stop (.boundFault _) => true
+  | _ => false
+
+/-- A range bound computed by negating the minimum overflows at load. -/
+theorem negated_bound : isBoundFault (load negbound "negated").obs = true := by decide +kernel
+
+/-- An exclusive bound at the minimum has no predecessor, so loading faults. -/
+theorem predecessor_bound : isBoundFault (load predbound "predecessor").obs = true := by decide +kernel
+
+/-- A bound in a variant payload is the generated slot 0. -/
+def busy (k : Int) : Val := .record "State" ["m"] (.ofList [.ctor "Mode" 1 (.ofList [.int k])])
+def idle : Val := .record "State" ["m"] (.ofList [.ctor "Mode" 0 .nil])
+
+theorem payload_slot :
+    observe variant "payload" (busy 1) = some (.done [busy 3, idle] false, [H, H]) := by decide +kernel
+
+theorem payload_violation : Violation variant "payload" [busy 3, busy 1] (.predicateFalse 0) :=
+  checkViolation_sound (by decide +kernel)
+
+/-- An unsupported method is the same gap whether or not an argument would fault: support
+is decided before operands run. -/
+theorem method_gap_first :
+    gapRule (diagnoseAt method "faulting" (st 0)) = some "method" ∧
+    gapRule (diagnoseAt method "clean" (st 0)) = some "method" := by decide +kernel
 
 #print axioms fault_before_guard
 #print axioms fault_after_guard
@@ -279,5 +320,11 @@ theorem computed_endpoint_gap : gapRule (diagnoseAt widen "computed" (st 1)) = s
 #print axioms intersection_gap
 #print axioms difference_gap
 #print axioms computed_endpoint_gap
+#print axioms nat_table_update
+#print axioms negated_bound
+#print axioms predecessor_bound
+#print axioms payload_slot
+#print axioms payload_violation
+#print axioms method_gap_first
 
 end SourceSem.Controls

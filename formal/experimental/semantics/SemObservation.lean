@@ -38,6 +38,8 @@ inductive Pred where
 /-- Why loading or initialization stopped. These are never refusals and get no receipt. -/
 inductive LoadStop where
   | binding (name : String) (entry : Nat)
+  /-- A range bound that faults when evaluated at load, by the span of its range type. -/
+  | boundFault (span : Span)
   | assumptionFalse (index : Nat)
   | assumptionFault (index : Nat)
   | initFault

@@ -2,10 +2,6 @@
 
 type R = 1..3;
 
-const N: Int;
-
-type C = 0..=N;
-
 struct State {
     x: R,
 }
@@ -38,14 +34,9 @@ impl State {
     fn difference(self) -> Bool {
         ({0, 1} - {1}).len() == 1
     }
-
-    fn computed(self) -> Bool {
-        all k: C { k >= 0 }
-    }
 }
 
 model aliases {
-    const N = 2;
     init = State::init;
     next = State::next;
     invariants = [State::union_size, State::union_fault_left, State::union_fault_right];
@@ -53,7 +44,6 @@ model aliases {
 }
 
 model intersect {
-    const N = 2;
     init = State::init;
     next = State::next;
     invariants = [State::intersect];
@@ -61,17 +51,8 @@ model intersect {
 }
 
 model difference {
-    const N = 2;
     init = State::init;
     next = State::next;
     invariants = [State::difference];
-    deadlock = false;
-}
-
-model computed {
-    const N = 2;
-    init = State::init;
-    next = State::next;
-    invariants = [State::computed];
     deadlock = false;
 }

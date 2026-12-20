@@ -98,24 +98,6 @@ def blockSpan : Block → Span
 def runBody (ctx : Ctx) (self : Option Val) (f : FnItem) : Run :=
   run budget ctx ⟨[], self⟩ (.mk (.block f.body) (blockSpan f.body))
 
-/-- Constants, then assumptions, then init. -/
-def load (g : Graph) (m : String) : Loaded :=
-  match readFrame g m with
-  | .gap g => .gap g
-  | .fault => .gap (.frame "frame")
-  | .ok fr =>
-    match evalConsts fr [] (constOrder fr.consts) with
-    | .inl l => l
-    | .inr ctx =>
-      match checkAssumptions ctx fr.assumptions with
-      | some l => l
-      | none =>
-        match runBody ctx none fr.init with
-        | .gap g => .gap g
-        | .done _ true => .stop .initFault
-        | .done [] false => .stop .emptyStart
-        | .done sts false => .ready ctx (dedup sts)
-
 /-- The candidates of `next` at a state, in order with duplicates, and the fault flag.
 The fragment's successors (section 2.2: ordered, deduplicated) are `successors` below,
 derived from this list by keeping first occurrences; the flag is the step fault. The raw
@@ -129,17 +111,23 @@ def successors (ctx : Ctx) (v : Val) : List Val :=
   | .done ws _ => dedup ws
   | .gap _ => []
 
+/-- A variant whose constructors all lack a payload is a scalar. -/
 def scalarType (fr : Frame) (x : String) : Bool :=
-  x = "Bool" ∨ x = "Int" ∨ x = "Nat" ∨ (fr.domains.any (·.1 = x)) ∨ (fr.variants.any (·.1 = x))
+  x == "Bool" || x == "Int" || x == "Nat" || fr.domains.any (·.1 == x) ||
+    (match Ident.lookup x fr.ctors with
+      | some cs => cs.all fun | ⟨_, .none, _⟩ => true | _ => false
+      | none => false)
 
-/-- Does a declared type state a bound anywhere? A type shape this slice does not read is a
-gap, so an unread bound can never drop slot 0. A bound on a table key is a gap. -/
+def anyRes (f : TypeExpr → Res Bool) : List TypeExpr → Res Bool
+  | [] => .ok false
+  | t :: ts => do if ← f t then pure true else anyRes f ts
+
+/-- Does a declared type state a bound anywhere, including in a variant's positional
+payloads and through a range alias? A type shape this slice does not read is a gap, so an
+unread bound can never drop slot 0. A bound on a table key is a gap. -/
 def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
   | 0, _ => .gap .fuel
-  | _ + 1, .mk (.range lo hi _) s =>
-    match literalInt lo, literalInt hi with
-    | some _, some _ => .ok true
-    | _, _ => .gap (.construct "bound" s)
+  | _ + 1, .mk (.range lo hi inc) _ => do let _ ← boundOf lo hi inc; pure true
   | n + 1, .mk (.path ⟨[c], _⟩ args) s =>
     match c.text, args with
     | "Map", [k, v] => do
@@ -147,9 +135,15 @@ def typeBound (fr : Frame) : Nat → TypeExpr → Res Bool
     | "Set", [t] | "Seq", [t] => typeBound fr n t
     | x, [] =>
       if scalarType fr x then .ok false
-      else match Ident.lookup x fr.aliases with
-        | some t@(.mk (.range _ _ _) _) => typeBound fr n t
-        | _ => .gap (.construct "field type" s)
+      else match Ident.lookup x fr.ctors, Ident.lookup x fr.aliases with
+        | some cs, _ => do
+          let marks ← mapM' (fun (c : CtorDecl) => match c.payload with
+            | .none => pure false
+            | .positional tys => anyRes (typeBound fr n) tys
+            | .named _ => .gap (.construct "named payload" c.span)) cs
+          pure (marks.any id)
+        | none, some t@(.mk (.range _ _ _) _) => typeBound fr n t
+        | _, _ => .gap (.construct "field type" s)
     | _, _ => .gap (.construct "field type" s)
   | _ + 1, .mk _ s => .gap (.construct "field type" s)
 
@@ -157,26 +151,82 @@ def allRes (f : Val → Res Bool) : List Val → Res Bool
   | [] => .ok true
   | v :: vs => do if ← f v then allRes f vs else pure false
 
-/-- Does a value satisfy every bound its declared type states? Endpoints are literals. -/
+def allPairs (f : TypeExpr → Val → Res Bool) : List TypeExpr → List Val → Res Bool
+  | t :: ts, v :: vs => do if ← f t v then allPairs f ts vs else pure false
+  | [], [] => .ok true
+  | _, _ => .gap (.frame "payload arity")
+
+/-- Does a value satisfy every bound its declared type states? -/
 def withinBound (fr : Frame) : Nat → TypeExpr → Val → Res Bool
   | 0, _, _ => .gap .fuel
-  | _ + 1, .mk (.range lo hi inc) s, v =>
-    match literalInt lo, literalInt hi, v with
-    | some a, some b, .int z => .ok (decide (a ≤ z) && (if inc then decide (z ≤ b) else decide (z < b)))
-    | _, _, _ => .gap (.construct "bound" s)
+  | _ + 1, .mk (.range lo hi inc) s, v => do
+    let (a, b) ← boundOf lo hi inc
+    match v with
+    | .int z => pure (decide (a ≤ z) && decide (z ≤ b))
+    | _ => .gap (.construct "bound" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) s, v =>
     match c.text, v with
-    | "Map", .map _ vs => allRes (withinBound fr n t) vs.toList
+    | "Map", .map _ _ vs => allRes (withinBound fr n t) vs.toList
     | _, _ => .gap (.construct "bounded value" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [t]) s, v =>
     match c.text, v with
     | "Set", .set xs | "Seq", .seq xs => allRes (withinBound fr n t) xs.toList
     | _, _ => .gap (.construct "bounded value" s)
-  | n + 1, .mk (.path ⟨[x], _⟩ []) _, v =>
-    match Ident.lookup x.text fr.aliases with
-    | some t => withinBound fr n t v
-    | none => .ok true
+  | n + 1, .mk (.path ⟨[x], _⟩ []) s, v =>
+    match Ident.lookup x.text fr.ctors, Ident.lookup x.text fr.aliases, v with
+    | some cs, _, .ctor _ i args =>
+      match cs[i]? with
+      | some ⟨_, .positional tys, _⟩ => allPairs (withinBound fr n) tys args.toList
+      | some ⟨_, .none, _⟩ => .ok true
+      | _ => .gap (.construct "constructor" s)
+    | some _, _, _ => .gap (.construct "variant value" s)
+    | none, some t, _ => withinBound fr n t v
+    | none, none, _ => .ok true
   | _ + 1, _, _ => .ok true
+
+/-- Every range type written in a type, in preorder. -/
+def rangesIn : Nat → TypeExpr → List TypeExpr
+  | 0, _ => []
+  | _ + 1, t@(.mk (.range _ _ _) _) => [t]
+  | n + 1, .mk (.path _ args) _ => args.flatMap (rangesIn n)
+  | _ + 1, _ => []
+
+/-- Range bounds are evaluated at load, after the constants: the alias targets, then the
+variant payloads, then the state fields, each in declaration order. The first faulting
+bound stops loading. -/
+def boundTypes (fr : Frame) : List TypeExpr :=
+  fr.aliases.flatMap (fun (_, t) => rangesIn 16 t) ++
+  fr.ctors.flatMap (fun (_, cs) => cs.flatMap fun c => match c.payload with
+    | .positional tys => tys.flatMap (rangesIn 16)
+    | _ => []) ++
+  fr.state.fields.flatMap (fun d => rangesIn 16 d.ty)
+
+def checkBounds : List TypeExpr → Option Loaded
+  | [] => none
+  | t@(.mk (.range lo hi inc) s) :: rest =>
+    match boundOf lo hi inc with
+    | .ok _ => checkBounds rest
+    | .fault => some (.stop (.boundFault s))
+    | .gap g => let _ := t; some (.gap g)
+  | _ :: rest => checkBounds rest
+
+/-- Constants, then range bounds, then assumptions, then init. -/
+def load (g : Graph) (m : String) : Loaded :=
+  match readFrame g m with
+  | .gap g => .gap g
+  | .fault => .gap (.frame "frame")
+  | .ok fr =>
+    match evalConsts fr [] (constOrder fr.consts) with
+    | .inl l => l
+    | .inr ctx =>
+      match (checkBounds (boundTypes fr)).orElse (fun _ => checkAssumptions ctx fr.assumptions) with
+      | some l => l
+      | none =>
+        match runBody ctx none fr.init with
+        | .gap g => .gap g
+        | .done _ true => .stop .initFault
+        | .done [] false => .stop .emptyStart
+        | .done sts false => .ready ctx (dedup sts)
 
 def bodyDepth : Nat := 16
 

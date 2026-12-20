@@ -35,6 +35,28 @@ def indexOf (x : String) : List String → Option Nat
   | [] => none
   | y :: ys => if x = y then some 0 else (indexOf x ys).map (· + 1)
 
+def ctorDecl? (ctx : Ctx) (t : String) (i : Nat) : Option CtorDecl :=
+  (Ident.lookup t ctx.frame.ctors).bind (·[i]?)
+
+/-- A constructor named without arguments must have no payload. -/
+def nullary (ctx : Ctx) (t : String) (i : Nat) (x : String) : Res Val :=
+  match ctorDecl? ctx t i with
+  | some ⟨_, .none, _⟩ => .ok (.ctor t i .nil)
+  | _ => .gap (.name x)
+
+/-- The variant constructor a call names, with its positional payload types. -/
+def ctorCall? (ctx : Ctx) : List Ident → Option (String × Nat × List TypeExpr)
+  | [c] => ctx.frame.ctors.findSome? fun (t, cs) => (indexOf c.text (cs.map (·.name.text))).bind fun i =>
+      match cs[i]? with
+      | some ⟨_, .positional tys, _⟩ => some (t, i, tys)
+      | _ => none
+  | [t, c] => (Ident.lookup t.text ctx.frame.ctors).bind fun cs =>
+      (indexOf c.text (cs.map (·.name.text))).bind fun i =>
+        match cs[i]? with
+        | some ⟨_, .positional tys, _⟩ => some (t.text, i, tys)
+        | _ => none
+  | _ => none
+
 /-- A single-segment name: a local, then a constant, a variant constructor, an atom label. -/
 def resolveName (ctx : Ctx) (env : Env) (x : String) : Res Val :=
   match Ident.lookup x env.locals with
@@ -42,8 +64,8 @@ def resolveName (ctx : Ctx) (env : Env) (x : String) : Res Val :=
   | none => match Ident.lookup x ctx.consts with
     | some v => .ok v
     | none =>
-      match ctx.frame.variants.findSome? (fun (t, cs) => (indexOf x cs).map (Val.ctor t ·)) with
-      | some v => .ok v
+      match ctx.frame.variants.findSome? (fun (t, cs) => (indexOf x cs).map (t, ·)) with
+      | some (t, i) => nullary ctx t i x
       | none =>
         match ctx.frame.domains.findSome? (fun (d, ls) => (indexOf x ls).map (Val.atom d ·)) with
         | some v => .ok v
@@ -51,17 +73,33 @@ def resolveName (ctx : Ctx) (env : Env) (x : String) : Res Val :=
 
 def qualified (ctx : Ctx) (t c : String) : Res Val :=
   match (Ident.lookup t ctx.frame.variants).bind (indexOf c) with
-  | some i => .ok (.ctor t i)
+  | some i => nullary ctx t i c
   | none => .gap (.name (t ++ "::" ++ c))
 
 def patternName : Pattern → Option String
   | .mk (.path ⟨[x], _⟩) _ => some x.text
   | _ => none
 
-def literalInt : Expr → Option Int
-  | .mk (.int n) _ => some n
-  | .mk (.unary .neg (.mk (.int n) _)) _ => some (-n)
-  | _ => none
+/-- An operand that is written as a set: a literal set or a set operator. -/
+def setSyntax : Expr → Bool
+  | .mk (.set _) _ | .mk (.binary .union _ _) _ | .mk (.binary .intersect _ _) _ => true
+  | _ => false
+
+/-- A literal range endpoint: an integer literal in signed 64 bits, possibly negated, with
+the negation checked. Anything else is a gap. -/
+def literalInt : Nat → Expr → Res Int
+  | 0, _ => .gap .fuel
+  | _ + 1, .mk (.int n) s => if inRange n then .ok n else .gap (.construct "literal" s)
+  | n + 1, .mk (.unary .neg e) _ => do checkedInt (-(← literalInt n e))
+  | _ + 1, .mk _ s => .gap (.construct "range bounds" s)
+
+/-- The inclusive integer bounds of a range type. An exclusive upper bound is replaced by
+its checked predecessor, so `0..MIN` overflows. -/
+def boundOf (lo hi : Expr) (inc : Bool) : Res (Int × Int) := do
+  let a ← literalInt 4 lo
+  let b ← literalInt 4 hi
+  let top ← if inc then pure b else checkedInt (b - 1)
+  pure (a, top)
 
 def ascending (lo hi : Int) (inclusive : Bool) : List Val :=
   let top := if inclusive then hi + 1 else hi
@@ -73,10 +111,9 @@ def typeName? : TypeExpr → Option String
 
 /-- The integers of a literal range type, ascending. Computed endpoints are a gap. -/
 def rangeDomain : TypeExpr → Res (List Val)
-  | .mk (.range lo hi inc) s =>
-    match literalInt lo, literalInt hi with
-    | some a, some b => .ok (ascending a b inc)
-    | _, _ => .gap (.construct "range bounds" s)
+  | .mk (.range lo hi inc) _ => do
+    let (a, b) ← boundOf lo hi inc
+    pure (ascending a b true)
   | .mk _ s => .gap (.construct "alias target" s)
 
 /-- The canonical elements of a type used as a binder domain. A literal range alias
@@ -86,7 +123,10 @@ def typeDomain (ctx : Ctx) : TypeExpr → Res (List Val)
     match Ident.lookup x.text ctx.frame.domains, Ident.lookup x.text ctx.frame.variants,
         Ident.lookup x.text ctx.frame.aliases with
     | some ls, _, _ => .ok ((List.range ls.length).map (Val.atom x.text ·))
-    | none, some cs, _ => .ok ((List.range cs.length).map (Val.ctor x.text ·))
+    | none, some cs, _ =>
+      if (Ident.lookup x.text ctx.frame.ctors).all (·.all fun | ⟨_, .none, _⟩ => true | _ => false) then
+        .ok ((List.range cs.length).map (Val.ctor x.text · .nil))
+      else .gap (.construct "variant domain" (match t with | .mk _ s => s))
     | none, none, some target => rangeDomain target
     | none, none, none =>
       if x.text = "Bool" then .ok [.bool false, .bool true]
@@ -99,10 +139,12 @@ def narrow (t : TypeExpr) (v : Val) : Res Val :=
   let nonneg : Val → Bool := fun | .int z => decide (0 ≤ z) | _ => true
   match typeName? t, v with
   | some "Nat", _ => if nonneg v then .ok v else .fault
-  | _, .map _ vs =>
+  | _, .map _ ks vs =>
     match t with
     | .mk (.path ⟨[m], _⟩ [_, val]) _ =>
-      if m.text = "Map" ∧ typeName? val = some "Nat" ∧ !(vs.toList.all nonneg) then .fault else .ok v
+      if m.text = "Map" ∧ typeName? val = some "Nat" then
+        if vs.toList.all nonneg then .ok (.map true ks vs) else .fault
+      else .ok v
     | _ => .ok v
   | _, _ => .ok v
 
@@ -233,11 +275,11 @@ def eval : Nat → Ctx → Env → Expr → Res Val
     | .binary .eq a b => do
       let x ← ev env a
       let y ← ev env b
-      pure (.bool (decide (x = y)))
+      pure (.bool (decide (x.erase = y.erase)))
     | .binary .ne a b => do
       let x ← ev env a
       let y ← ev env b
-      pure (.bool (decide (x ≠ y)))
+      pure (.bool (decide (x.erase ≠ y.erase)))
     | .binary .union a b => do
       let x ← ev env a
       let y ← ev env b
@@ -250,9 +292,10 @@ def eval : Nat → Ctx → Env → Expr → Res Val
     | .binary .in_ a b => do
       let x ← ev env a
       match ← ev env b with
-      | .set xs => pure (.bool (decide (x ∈ xs.toList)))
+      | .set xs => pure (.bool (decide (x.erase ∈ xs.toList.map Val.erase)))
       | _ => .gap (.construct "membership" s)
     | .binary op a b => do
+      if op == .sub && (setSyntax a || setSyntax b) then .gap (.construct "set difference" s) else
       let x ← ev env a
       if op == .sub && (match x with | .set _ => true | _ => false) then
         .gap (.construct "set difference" s) else
@@ -272,7 +315,7 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       let c ← ev env b
       let k ← ev env i
       match c, k with
-      | .map ks vs, _ => match lookup k ks.toList vs.toList with
+      | .map _ ks vs, _ => match lookup k ks.toList vs.toList with
         | some v => pure v
         | none => .gap (.construct "table key" s)
       | .seq xs, .int z =>
@@ -296,27 +339,41 @@ def eval : Nat → Ctx → Env → Expr → Res Val
       let vs ← assemble st.fields written b s
       pure (.record st.name.text (st.fields.map (·.name.text)) (.ofList vs))
     | .method r m args => do
+      -- Support is decided from the source before any operand is evaluated.
+      let builtin := (m.text = "len" ∧ args.length = 0) ∨ (m.text = "update" ∧ args.length = 2)
+      if !builtin ∧ (method? ctx .fn m.text).isNone then .gap (.construct "method" s) else
       let recv ← ev env r
       let vs ← mapM' (fun a => ev env (argValue a)) args
       match m.text, recv, vs with
       | "len", .set xs, [] => pure (.int xs.toList.length)
-      | "len", .map ks _, [] => pure (.int ks.toList.length)
+      | "len", .map _ ks _, [] => pure (.int ks.toList.length)
       | "len", .seq xs, [] => pure (.int xs.toList.length)
-      | "update", .map ks ws, [k, v] => match replace k v ks.toList ws.toList with
-        | some ws' => pure (.map ks (.ofList ws'))
+      | "update", .map nat ks ws, [k, v] =>
+        if nat && (match v with | .int z => decide (z < 0) | _ => false) then .fault else
+        match replace k v ks.toList ws.toList with
+        | some ws' => pure (.map nat ks (.ofList ws'))
         | none => .gap (.construct "table key" s)
+      | "len", _, _ | "update", _, _ => .gap (.construct "method receiver" s)
       | _, _, _ => match method? ctx .fn m.text with
         | some f => do
           let e ← bindParams ⟨[], some recv⟩ f.params vs
           evalBlock n ctx e f.body
         | none => .gap (.construct "method" s)
-    | .call (.mk (.path ⟨[f], _⟩) _) args => do
-      let vs ← mapM' (fun a => ev env (argValue a)) args
-      match function? ctx f.text with
-      | some fn => do
-        let e ← bindParams ⟨[], none⟩ fn.params vs
-        evalBlock n ctx e fn.body
-      | none => .gap (.construct "call" s)
+    | .call (.mk (.path ⟨segs, _⟩) _) args => do
+      match segs, ctorCall? ctx segs with
+      | _, some (t, i, tys) =>
+        if tys.length ≠ args.length then .gap (.construct "constructor arguments" s) else do
+        let vs ← mapM' (fun a => ev env (argValue a)) args
+        let vs ← mapM' (fun (ty, v) => narrow ty v) (tys.zip vs)
+        pure (.ctor t i (.ofList vs))
+      | [f], none =>
+        match function? ctx f.text with
+        | some fn => do
+          let vs ← mapM' (fun a => ev env (argValue a)) args
+          let e ← bindParams ⟨[], none⟩ fn.params vs
+          evalBlock n ctx e fn.body
+        | none => .gap (.construct "call" s)
+      | _, none => .gap (.construct "call" s)
     | .quant q bs body => do
       let envs ← bindersWith (domain n ctx) env bs
       match q with
@@ -329,7 +386,7 @@ def eval : Nat → Ctx → Env → Expr → Res Val
         if x.text ≠ y then .gap (.construct "table key" s) else do
         let ks ← domain n ctx env d
         let vs ← mapM' (fun k => ev (env.bind y k) v) ks
-        pure (.map (.ofList ks) (.ofList vs))
+        pure (.map false (.ofList ks) (.ofList vs))
       | _ => .gap (.construct "table binder" s)
     | _ => .gap (.construct "expression" s)
 

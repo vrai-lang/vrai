@@ -1,0 +1,35 @@
+// An unsupported method is a gap before its operands are evaluated.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn faulting(self) -> Bool {
+        [2, 7].push(1 / 0).len() == 3
+    }
+
+    fn clean(self) -> Bool {
+        [2, 7].push(1).len() == 3
+    }
+}
+
+model faulting {
+    init = State::init;
+    next = State::next;
+    invariants = [State::faulting];
+}
+
+model clean {
+    init = State::init;
+    next = State::next;
+    invariants = [State::clean];
+}
