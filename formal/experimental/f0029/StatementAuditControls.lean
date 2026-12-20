@@ -551,6 +551,10 @@ run_cmd liftTermElabM do
   expect "proof splice" (← check [``same] [] (entriesFor ``same) [`F0029.StatementAudit.Controls.provedBound]) "is a Prop"
   expect "type splice" (← check [``same] [] (entriesFor ``same) [``BigNat]) "is a type"
   expect "type family splice" (← check [``same] [] (entriesFor ``same) [``Below]) "is a type"
+  -- Meta's smart unfolding reads `Sorted 0` as `Nat`, so only the kernel
+  -- sees that `falsehood` is a proposition.
+  expect "smart-unfolded predicate splice" (← check [``same] [] (entriesFor ``same) [``falsehood])
+    "the kernel does not confirm what spliced F0029.StatementAudit.Controls.falsehood returns"
   -- The digests follow a mutual family, so the hidden sibling's premise
   -- moves them even without the allowlist.
   unless (← closure #[``mutualFamily]).contains ``Pipeline.Exact do

@@ -1071,6 +1071,16 @@ def check_policies(works: dict[str, Path]) -> None:
         require(not unneeded, f"policy {policy} lists what no case needs: {sorted(unneeded)}")
 
 
+def finish_strict(works: dict[str, Path], runtime_names: bool) -> None:
+    """The checks every strict mode ends with, once its cases have run. The
+    external builds compile no runtime, so they skip its names."""
+    if runtime_names:
+        check_runtime_names()
+    check_obligation_table()
+    check_stated(works)
+    check_policies(works)
+
+
 def main() -> None:
     if sys.argv[1] == "--ledger":
         write_ledger([Path(a) for a in sys.argv[2:]])
@@ -1099,9 +1109,7 @@ def main() -> None:
                   sum(1 for _ in (works[ext.case.name] / "inventory.txt").open()),
                   "findings", flush=True)
         if strict:
-            check_obligation_table()
-            check_stated(works)
-            check_policies(works)
+            finish_strict(works, runtime_names=False)
         return
     if sys.argv[1] == "--installed":
         strict = sys.argv[2] != "--inventory"
@@ -1120,10 +1128,7 @@ def main() -> None:
             print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
                   "findings", flush=True)
         if strict:
-            check_runtime_names()
-            check_obligation_table()
-            check_stated(works)
-            check_policies(works)
+            finish_strict(works, runtime_names=True)
         return
     strict = sys.argv[1] != "--inventory"
     args = sys.argv[1 if strict else 2:]
@@ -1142,10 +1147,7 @@ def main() -> None:
         print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()), "findings",
               flush=True)
     if strict:
-        check_runtime_names()
-        check_obligation_table()
-        check_stated(works)
-        check_policies(works)
+        finish_strict(works, runtime_names=True)
         if not only:
             check_coverage()
             mutation_controls(lane, dump, out)

@@ -1,10 +1,13 @@
 """Controls for the reviewed obligation pin of the statement audit (#577)."""
 
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import statement_audit
@@ -131,6 +134,46 @@ class InstalledManifest(unittest.TestCase):
             (Path(tmp) / "modules" / "Extra.olean").write_bytes(b"extra")
             with self.assertRaises(SystemExit):
                 statement_audit.check_manifest(Path(tmp))
+
+
+class StrictModes(unittest.TestCase):
+    """Every strict mode compares its run with the reviewed table."""
+
+    def drive(self, argv: list[str]) -> tuple[unittest.mock.MagicMock, dict[str, Path]]:
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            (work / "inventory.txt").write_text("")
+            stubs = {name: unittest.mock.MagicMock(return_value=work) for name in [
+                "require", "build_audit", "run_case", "installed_case", "external_case",
+                "check_manifest", "check_runtime_names", "check_obligation_table",
+                "check_policies", "check_coverage", "check_stated", "mutation_controls"]}
+            args = [a.replace("OUT", str(Path(tmp) / "out")) for a in argv]
+            with patch.multiple(statement_audit, **stubs), patch("sys.argv", ["audit", *args]), \
+                    redirect_stdout(io.StringIO()):
+                statement_audit.main()
+            return stubs["check_stated"], stubs
+
+    def assert_compared(self, argv: list[str]) -> None:
+        check_stated, stubs = self.drive(argv)
+        check_stated.assert_called_once()
+        works = check_stated.call_args.args[0]
+        self.assertTrue(works, f"{argv[0]}: compared no case")
+        stubs["check_obligation_table"].assert_called_once()
+        stubs["check_policies"].assert_called_once_with(works)
+
+    def test_fixture_mode_compares(self) -> None:
+        self.assert_compared(["lane_lean.py", "modules", "dump", "OUT"])
+
+    def test_installed_mode_compares(self) -> None:
+        self.assert_compared(["--installed", "lane_lean.py", "inst", "runs", "OUT"])
+
+    def test_external_mode_compares(self) -> None:
+        self.assert_compared(["--external", "lane_lean.py", "m82", "root", "si05", "OUT"])
+
+    def test_inventory_mode_does_not_compare(self) -> None:
+        check_stated, _ = self.drive(["--inventory", "lane_lean.py", "modules", "dump", "OUT"])
+        check_stated.assert_not_called()
 
 
 if __name__ == "__main__":

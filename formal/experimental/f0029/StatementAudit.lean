@@ -841,9 +841,16 @@ def splicedErrors (spliced : List Name) : MetaM (Array String) := do
     | none => errors := errors.push s!"spliced {n} does not exist"
     | some (.defnInfo d) =>
       -- Reduce at every transparency, so an irreducible alias of a sort
-      -- cannot hide what the definition returns.
-      let body ← withTransparency .all <| forallTelescopeReducing d.type fun _ b => whnf b
-      if body.isProp || (← isProp d.type) then errors := errors.push s!"spliced {n} is a Prop"
+      -- cannot hide what the definition returns, and have the kernel agree.
+      let (body, kernel) ← withTransparency .all <| forallTelescopeReducing d.type fun _ b => do
+        return (← whnf b, Kernel.whnf (← getEnv) (← getLCtx) b)
+      let sortOf := fun (e : Expr) => match e with
+        | .sort u => some u.normalize.isZero
+        | _ => none
+      unless kernel.toOption.map sortOf == some (sortOf body) do
+        errors := errors.push s!"the kernel does not confirm what spliced {n} returns"
+      if body.isProp || (← isPropKernel d.type) then
+        errors := errors.push s!"spliced {n} is a Prop"
       if body.isSort && !body.isProp then errors := errors.push s!"spliced {n} is a type"
     | some _ => errors := errors.push s!"spliced {n} is not a definition"
   return errors
