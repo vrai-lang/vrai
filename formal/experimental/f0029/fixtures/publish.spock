@@ -1,0 +1,35 @@
+// A map and one set. Once every worker has published, republishing
+// still supplies a successor for the default deadlock check.
+type Worker;
+type Phase = | Waiting | Sent
+
+struct State {
+    phase: Map<Worker, Phase>,
+    published: Set<Worker>,
+}
+
+impl State {
+    action init() -> State {
+        State { phase: { w -> Waiting for w: Worker }, published: {} }
+    }
+
+    action publish(self, w: Worker) -> State {
+        require self.phase[w] == Waiting || w in self.published;
+        Self { ..self, phase: self.phase.update(w, Sent), published: self.published | {w} }
+    }
+
+    action next(self) -> State {
+        any w: Worker { self.publish(w) }
+    }
+
+    fn recorded(self) -> Bool {
+        all w: Worker { self.phase[w] == Waiting || w in self.published }
+    }
+}
+
+model workers {
+    type Worker = {w1, w2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}
