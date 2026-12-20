@@ -1,0 +1,51 @@
+# Post-disclosure controls only. Keep the frozen justfile and trial independent.
+input dump declaration out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && "$out" != *:* ]]
+    cd ..
+    python3 -B - {{quote(dump)}} {{quote(declaration)}} "$out" <<'PY'
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    from action_trial import assemble
+    from driver import digest, require
+
+    dump, declaration, out = map(Path, sys.argv[1:])
+    data = declaration.read_bytes()
+    require(digest(data) == "314e712ab9a7bd7a686e5652151d1f3047c1798e17bb7ab20291814771fc6b54",
+            "wrong sealed declaration")
+    source = assemble(data)
+    require(digest(source) == "035cce477d43a6bd781cb90fb73456b4350f79b6c7c2e6e5240900778fa883eb",
+            "worker harness changed")
+    out.mkdir(mode=0o700)
+    (out / "trial.spock").write_bytes(source)
+    graph = subprocess.check_output([dump.resolve(strict=True), "trial.spock"],
+                                    cwd=out, env=dict(os.environ, VRAI_CAPTURE="1"))
+    require(digest(graph) == "9c943b3436273d1554d6815deb45d73050d275f90b517dfe6a36014e7f11c545",
+            "control graph differs from first export")
+    (out / "surface.json").write_bytes(graph)
+    (out / "selection").write_bytes(b"workers")
+    PY
+    cp DriverSelect.lean "$out/InductionSelect.lean"
+    cp action-controls/FamilyHoldoutControls.lean "$out/"
+
+# The original selector suffices for anchor controls. No every-size trial here.
+test runner modules dump declaration out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    just input {{quote(dump)}} {{quote(declaration)}} "$out"
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in InductionSelect FamilyHoldoutControls; do
+        df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
+        (cd "$out" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done
