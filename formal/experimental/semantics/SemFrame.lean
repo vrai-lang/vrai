@@ -1,4 +1,5 @@
 import SemValue
+import SemActionTypes
 
 /-!
 # Reading the selected model (#531)
@@ -1142,12 +1143,6 @@ def blocking (items : List Item) (bound : List (String × EffectBinding)) : List
 
 end Commitment
 
-/-- Rust parses these exact names as integers before consulting local types
-(lower.rs, BitVecType::from_str). Float names allow local declarations. -/
-def fixedWidthName : String → Bool
-  | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => true
-  | _ => false
-
 /-- The single entry unit's state, spelled directly, as `Self` on its
 impl, or through local aliases. A simple chain visits at most every alias. -/
 def returnsState (state : String) (aliases : List (String × TypeExpr)) (ret : TypeExpr) : Bool :=
@@ -1320,6 +1315,34 @@ def storedInterfaces (g : Graph) : List String :=
       | .struct s => s.fields.filterMap (EffectTypes.fieldIface names ·.ty)
       | _ => []
 
+/-- Check all methods and derived fields of the selected effect state and
+each concrete local handler, including unselected implementations and
+private helpers. Generic templates supply no methods here. -/
+def actionIssue (items : List Item) (fr : Frame) : Option String :=
+  let effects := localInterfaces items
+  if effects.isEmpty then none else
+  let names := effects.map (·.name.text)
+  let blocks := items.filterMap fun
+    | .impl i => if concreteImpl i && (match i.traitPath with
+        | none => true
+        | some ⟨[x], _⟩ => x.text ∈ names
+        | _ => false) then some i else none
+    | _ => none
+  let handlers := blocks.filterMap fun i => if i.traitPath.isSome then some i.ty.text else none
+  items.findSome? fun
+    | .struct s =>
+      let handler : Bool := s.name.text ∈ handlers
+      if !s.typeParams.isEmpty || (!handler && (fr.bound.isEmpty || s.name.text != fr.state.name.text))
+      then none else
+      let methods := (blocks.filter (·.ty.text == s.name.text)).flatMap (·.items)
+      let c : ActionTypes.Context :=
+        ⟨s, fr.aliases, fr.constTys, methods ++ s.derived, fr.functions, effects⟩
+      c.methods.findSome? fun f =>
+        if !ActionTypes.accepts c f then
+          some ("unsupported action types in " ++ s.name.text ++ "::" ++ f.name.text)
+        else none
+    | _ => none
+
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with
   | .ok fr =>
@@ -1328,7 +1351,10 @@ def readFrame (g : Graph) (m : String) : Res Frame :=
     else
     match (storedInterfaces g).find? (fun i => i ∉ fr.bound.map Prod.fst) with
     | some i => .gap (.frame ("handle discipline: no handler for " ++ i))
-    | none => .ok fr
+    | none =>
+      match g.files.findSome? (fun file => actionIssue file.ast.items fr) with
+      | some w => .gap (.frame ("handle discipline: " ++ w))
+      | none => .ok fr
   | .gap w => .gap w
   | .fault => .fault
 
@@ -1339,8 +1365,9 @@ theorem stored_interfaces_bound {g : Graph} {m : String} {fr : Frame}
   split at h <;> try contradiction
   split at h <;> try contradiction
   split at h <;> try contradiction
+  rename_i missing
+  split at h <;> try contradiction
   cases h
-  rename_i _ missing
   simpa using List.find?_eq_none.mp missing
 
 end SourceSem

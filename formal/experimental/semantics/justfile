@@ -29,7 +29,7 @@ experimental-semantics runner out:
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     # Firewall: the semantics reads Surface syntax and the shared vocabulary only.
-    core="SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict"
+    core="SemObservation SemValue SemActionTypes SemFrame SemEval SemSystem SemCheck SemVerdict"
     "$py" -B firewall.py --self-test
     "$py" -B firewall.py $core
     version=$(cat ../../Surface/lean-toolchain)
@@ -109,6 +109,7 @@ experimental-semantics-domain runner out:
         implementation_paths concrete_impl_owner implementation_admission \
         admitted_storage stored_trait_request stored_request_admission \
         builtin_owner_admission \
+        action_arguments action_results admitted_actions action_type_admission \
         admission_agrees listed_effect_ready_iff \
         bounded_keys keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"

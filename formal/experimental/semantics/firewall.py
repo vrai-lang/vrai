@@ -30,6 +30,7 @@ ALLOWED = {
     "ScopeIdentity",
     "SemObservation",
     "SemValue",
+    "SemActionTypes",
     "SemFrame",
     "SemEval",
     "SemSystem",

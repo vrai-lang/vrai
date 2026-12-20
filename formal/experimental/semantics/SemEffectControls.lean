@@ -882,6 +882,76 @@ theorem builtin_owner_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- Calls must supply one well-typed positional argument per parameter. -/
+theorem action_arguments {c : ActionTypes.Context} {ev : Surface.Expr → Option ActionTypes.Ty}
+    {self result : ActionTypes.Ty} {params : List Surface.Param} {args : List Surface.Arg}
+    {ret : Surface.TypeExpr} (h : ActionTypes.call c ev self params ret args = some result) :
+    params.length = args.length ∧
+    (∀ p ∈ params.zip args, ActionTypes.argument c ev self p = true) ∧
+    ActionTypes.resolve c.aliases self 64 ret = some result := by
+  unfold ActionTypes.call at h
+  split at h <;> try contradiction
+  rename_i ok
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ok
+  exact ⟨ok.1, ok.2, h⟩
+
+/-- No unknown result or exhausted derivation counts as an accepted body. -/
+theorem action_results {c : ActionTypes.Context} {f : Surface.FnItem}
+    (h : ActionTypes.accepts c f = true) :
+    ∃ env t, ActionTypes.parameters c f = some env ∧ c.ty f.ret = some t ∧
+      (ActionTypes.infer c 256 env (.mk (.block f.body) f.span) == some t) = true := by
+  unfold ActionTypes.accepts at h
+  split at h <;> try contradiction
+  rename_i env t params ret
+  exact ⟨env, t, params, ret, h⟩
+
+theorem admitted_actions {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) :
+    ∀ file ∈ g.files, actionIssue file.ast.items fr = none := by
+  unfold readFrame at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  rename_i clean
+  cases ok
+  exact List.findSome?_eq_none_iff.mp clean
+
+/-- The refusal identifies the method containing the ill-typed expression.
+Both model choices must check both concrete implementations. -/
+theorem action_type_admission :
+    ([
+      ([var7TypesAlias, var7TypesAliasBool, var7TypesArg, var7TypesArithmetic,
+        var7TypesChained, var7TypesComputed, var7TypesCondition,
+        var7TypesForward, var7TypesInverted, var7TypesLocal, var7TypesNested,
+        var7TypesSecond, var7TypesStep], "S::go"),
+      ([var7TypesAliasfield, var7TypesBlock, var7TypesBody, var7TypesBranch,
+        var7TypesField, var7TypesPair, var7TypesPairOwner, var7TypesSelfField,
+        var7TypesShorthand, var7TypesSpread, var7TypesUnused, var7TypesVec,
+        var7TypesWrongexpr], "H::tick"),
+      ([var7TypesCtor, var7TypesCtorBody], "H::new"),
+      ([var7TypesExtra], "R::tick"),
+      ([var7TypesFresh], "S::start"),
+      ([var7TypesPrivate], "H::helper"),
+      ([var7CallsDerivedBad], "S::total"),
+      ([var7CallsHelperBad], "S::count")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") =
+        some ("handle discipline: unsupported action types in " ++ w)) = true ∧
+    [var7TypesAliasBoolOk, var7TypesAliasOk, var7TypesBool, var7TypesExtraOk,
+     var7TypesForwardOk, var7TypesHelperOk, var7TypesLocalOk,
+     var7TypesNestedOk, var7TypesOk, var7TypesOrdinary, var7TypesPairOk,
+     var7TypesSecondOk, var7TypesStepOk, var7TypesVecOk, var7CallsBare,
+     var7CallsBareTick, var7CallsDerivedOk, var7CallsHelperOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true ∧
+    ["mem", "tail"].all (fun m =>
+      frameGap (load var7TypesKeyed m) ==
+        some "handle discipline: unsupported action types in State::bump" &&
+      frameGap (load var7TypesKeyedUnselected m) ==
+        some "handle discipline: unsupported action types in Tail::append" &&
+      match load var7TypesKeyedLocal m with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -932,6 +1002,10 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.stored_trait_request
 #print axioms SourceSem.EffectControls.stored_request_admission
 #print axioms SourceSem.EffectControls.builtin_owner_admission
+#print axioms SourceSem.EffectControls.action_arguments
+#print axioms SourceSem.EffectControls.action_results
+#print axioms SourceSem.EffectControls.admitted_actions
+#print axioms SourceSem.EffectControls.action_type_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts
