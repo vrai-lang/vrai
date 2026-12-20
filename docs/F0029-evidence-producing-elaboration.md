@@ -101,9 +101,12 @@ fixtures already pass.
   requests even after recomputing hashes. Withhold certification on any
   missing link. A verifier failure stays distinct from a model failure.
 
-The [B1/B2 consumer draft](research/f0029-rust-consumer.md) targets
-the frozen B3 interface. Its kernel check, negative controls and
-installed acceptance are pending. It cannot issue a receipt.
+The [B1/B2 consumer](research/f0029-rust-consumer.md) builds against
+the generic #581 API at `35d4f982c`. B2 withholds certification when
+source replay disagrees with the reported failure. The general CL-531
+diagnosis agreement theorem, concrete kernel checks, execution of the
+negative controls and installed acceptance are pending. The consumer
+cannot issue a receipt.
 
 Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
 before and after integration. Report ordinary Rust, engine-linked and

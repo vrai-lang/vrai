@@ -1315,6 +1315,12 @@ and `positive`. Stop here for the Rust certificate bridge. Neither this
 prefix proof nor the installed verdicts establish whole-model production
 translation agreement.
 
+The isolated rerun used archived sources at `292629cfc` for checkpoint
+11 and `dc7506246` for checkpoint 12 with cached parent modules. The
+five additional checks passed in 3.81 and 2.07 summed wall seconds
+respectively. All ten axiom reports again listed only the three standard
+axioms. This rerun did not repeat installed search.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.

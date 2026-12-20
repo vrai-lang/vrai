@@ -1,9 +1,9 @@
 # B1/B2 consumption of a Rust search
 
-Experimental draft for [#585](https://github.com/vrai-lang/vrai/issues/585).
-No build, positive case, corruption control or kernel result has been
-observed on this draft. The disk guard is still in force. No command
-here writes `claim.json` or changes strict reporting.
+Experimental consumer for [#585](https://github.com/vrai-lang/vrai/issues/585).
+The generic modules and corruption probes build at `1f7804940`.
+The two concrete kernel checks and execution of the probes await private
+B3 captures. No command here writes `claim.json` or changes strict reporting.
 
 ## One input
 
@@ -55,6 +55,16 @@ relates all three lists position by position.
 | B1 | Require a nonempty, duplicate-free cover with the observed count. Use `CertifiedRun.cover_ok` and `safe` for IR coverage and safety. Apply `checkLowering_sound` to obtain production safety. Sort only the F0029 lookup index, check its traversal is a permutation of the mapped cover and apply `Finite.certify` with `checkTree_sound`. Pass the original source order to `checkSafe` and `source_closure`. |
 | B2 | [Direct IR replay](../../formal/experimental/f0029/RustSearchIR.lean) checks initialization, each actual constrained edge, clean prefix expansions and the first false invariant with defined step and predicates. F0020 safety transfer cannot identify a trace. Reverse the core rows once for both production named replay and F0029 replay. Derive the occurrence and physical slot from checked evaluation, require `Binding.reads` and the reported name, then check the chronological source trace with `checkReplay` and `source_replay`. Other requests remain open. |
 
+**Failure priority.** Rust can report a false invariant before expanding
+the last state. Source replay prioritizes a step fault and then a
+predicate fault over a false predicate. B2 checks that the final IR
+expansion and every invariant evaluation are defined. It retains the
+actual source row conversion and the successful source replay check for
+the same physical slot. `refuse_mismatch` proves that if source replay
+rejects this diagnosis on those rows, the consumer cannot certify it.
+CL-531 owns the general agreement theorem and its checked conditions.
+Its integration remains open. No fallback may relabel a disagreement.
+
 The [quotation](../../formal/experimental/f0029/RustSearchQuote.lean)
 reads one packet and proposes a result by evaluation. The
 [concrete target](../../formal/experimental/f0029/RustSearchVerify.lean)
@@ -64,7 +74,25 @@ cannot close this gate. Kernel reduction of the whole production pass
 and its cost are open questions. An opaque operation or exhausted
 budget leaves the input uncertified.
 
-## Checks after disk recovery
+## Guarded build
+
+The requested build of `43994f8e6` with the split source API failed
+in IR membership, the contradiction proof and dependent matches.
+Packet and row modules compiled. The follow-up uses `SpockCert.memB`
+and its membership theorem for structural equality of IR values,
+qualifies the source agreement predicate and fixes the probe syntax.
+
+At `1f7804940` a clean output directory and archived sources passed
+23 sequential invocations of `lane_lean.py` with one worker, a 16 GiB
+limit and warnings as errors. The 16 pinned modules took 11.74 summed
+wall seconds. The six consumer modules and probe definitions took
+4.30 seconds. Peak RSS across both groups was 1,039,400,960 bytes.
+These times exclude preparing shared imports. All 13 printed axiom
+reports listed only `propext`, `Classical.choice` and `Quot.sound`.
+The gate checks this allowlist on seven bridge declarations including
+`verify_sound`, `refuse_mismatch` and `matchesResult_sound`.
+
+## Reproduction
 
 Use the [F0029 recipes](../../formal/experimental/f0029/justfile)
 sequentially under the lane guard. `experimental-rust-search-generic`
@@ -83,12 +111,13 @@ The repository must have the pinned Git object locally.
 
 `experimental-rust-search-controls` includes the module build and takes
 a private B3 capture directory with `one_proc/rust-run.json` and
-`two_procs/rust-run.json`. The [controls](../../formal/experimental/f0029/RustSearchControls.lean)
+`two_procs/rust-run.json`. The [probes](../../formal/experimental/f0029/RustSearchProbes.lean)
 expect a three-state closure and a five-state replay of
 `State::no_lost_update` at occurrence and slot zero. Remove each cover
 row with the count adjusted and skip each interior trace row, testing
 individual checkers as well as the whole consumer. Mutate the origin,
 declaration, occurrence, position, slot, mandatory checks and outcome.
+Reject a step or predicate fault substituted for the false invariant.
 Run both concrete kernel checks and audit the axioms independently of
 these executable controls.
 
