@@ -1225,16 +1225,15 @@ experimental-family-passes runner modules dump out:
     from pathlib import Path
     import subprocess
     import sys
-    from record_family_cases import MODEL, PUBLISH, SPECS, fixtures
+    from record_family_cases import MODEL, PUBLISH, SPECS
 
     dump = Path(sys.argv[1]).resolve(strict=True)
     root = Path(sys.argv[2])
-    prepared, _ = fixtures(root)
-    for source, model in ((SPECS / "tcommit.spock", MODEL), (prepared, MODEL), (PUBLISH, "workers")):
+    for source, model in ((SPECS / "tcommit.spock", MODEL), (PUBLISH, "workers")):
         case = root / source.stem
         case.mkdir()
         # Match the installed CLI's entry root for both production proofs.
-        env = dict(os.environ, VRAI_CAPTURE="1") if source != prepared else None
+        env = dict(os.environ, VRAI_CAPTURE="1")
         graph = subprocess.check_output([dump, source.name], cwd=source.parent, env=env)
         (case / "surface.json").write_bytes(graph)
         (case / "selection").write_text(model)
@@ -1269,6 +1268,7 @@ experimental-family-passes runner modules dump out:
         (cd "../../${module%%/*}" && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
             -o "$modules/$module.olean" "$module.lean")
     done
+    just experimental-prepared-export {{quote(dump)}} "$out"
     just experimental-bounded-export {{quote(dump)}} "$out/bounded_publish"
     just experimental-bounded-mutant {{quote(dump)}} "$out/bad_stamp"
     for leaf in FamilyFields FamilyBounds FamilyDefine FamilyAllocate FamilyTypes FamilyMethods FamilyTables \
@@ -1277,19 +1277,25 @@ experimental-family-passes runner modules dump out:
         FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer \
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
-        FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair \
-        FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilySingle FamilyAlternatives FamilyLogic \
+        FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues \
+        FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyLogic \
         FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
     templates=(ParametricInput FamilyPasses FamilyDispatcher FamilySetup FamilyInit FamilyActions FamilyChecked
         FamilyRoute FamilyAnnotations)
-    for name in tcommit prepared publish bounded_publish bad_stamp; do
+    for name in tcommit prepared premature publish bounded_publish bad_stamp; do
         dir="$out/$name"
         current=("${templates[@]}")
         current+=(FamilyArm FamilyGoal FamilyMapField)
-        if [[ $name = prepared ]]; then current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout); fi
+        managers=false
+        if [[ $name = prepared || $name = premature ]]; then
+            managers=true
+            cp FamilyPreparedInit.lean "$dir/FamilyInitialTr.lean"
+            current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout FamilyPreparedValues
+                FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges)
+        fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
             stamp=true
@@ -1307,6 +1313,7 @@ experimental-family-passes runner modules dump out:
             current+=(FamilyUpdate FamilyColumn FamilyTestTr FamilyCondition FamilyValueTr FamilyTail
                 FamilyTranslated FamilyAgreement FamilyInitialTr FamilyInitialOutcome
                 FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
+            cp FamilyInitialTr.lean "$dir/"
             cp FamilyPublishStep.lean "$dir/FamilyTail.lean"
             if [[ $name = publish ]]; then
                 current+=(FamilyEffect FamilySamples FamilyMutants FamilyBadCall FamilyPairRanges)
@@ -1322,7 +1329,7 @@ experimental-family-passes runner modules dump out:
                 cp RecordStep.lean "$dir/ParametricStep.lean"
             fi
         fi
-        if [[ $name != prepared ]]; then
+        if [[ $managers = false ]]; then
             if [[ $stamp = false ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
             cp FamilyOneGoal.lean "$dir/FamilyGoals.lean"
             current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
@@ -1338,7 +1345,7 @@ experimental-family-passes runner modules dump out:
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
-                FamilyColumn|FamilyTail|FamilyInstance|FamilyChecks|FamilyGoals|ParametricBase|ParametricStep) ;;
+                FamilyInitialTr|FamilyColumn|FamilyTail|FamilyInstance|FamilyChecks|FamilyGoals|ParametricBase|ParametricStep) ;;
                 *) cp "$leaf.lean" "$dir/" ;;
             esac
         done
@@ -1511,6 +1518,27 @@ experimental-bounded-export dump out:
     mkdir -m 700 {{quote(out)}}
     (cd fixtures && VRAI_CAPTURE=1 {{quote(dump)}} bounded_publish.spock) >{{quote(out)}}/surface.json
     printf %s workers >{{quote(out)}}/selection
+
+experimental-prepared-export dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(dump)}} {{quote(out)}} <<'PY'
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from record_family_cases import MODEL, fixtures
+
+    root = Path(sys.argv[2])
+    dump = Path(sys.argv[1]).resolve(strict=True)
+    for path in fixtures(root):
+        case = root / path.stem
+        case.mkdir(mode=0o700)
+        graph = subprocess.check_output([dump, path.name], cwd=path.parent,
+                                        env=dict(os.environ, VRAI_CAPTURE="1"))
+        (case / "surface.json").write_bytes(graph)
+        (case / "selection").write_text(MODEL)
+    PY
 
 experimental-bounded-mutant dump out:
     python3 -B bounded_family_cases.py export-mutant {{quote(dump)}} {{quote(out)}}

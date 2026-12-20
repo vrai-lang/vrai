@@ -1,6 +1,6 @@
 import RecordRules
 import FamilyInitialTr
-import FamilyAgreement
+import FamilyOutcomes
 
 namespace F0029.Induction.Run
 open Machine Family.Decl Pipeline TypedTLA
@@ -8,6 +8,17 @@ open Machine Family.Decl Pipeline TypedTLA
 set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
+
+open Pipeline.Surface.Tr in
+theorem startTranslated (n : Nat) (pos : 0 < n) :
+    ∃ last, Routed n last ∧
+      stepActOf (resultAt (labels n) last) stateShape route.init (fun _ => none) false =
+        .ok (initialAction n) := by
+  obtain ⟨last,run,book⟩ := annotated n pos
+  exact ⟨last,run,initialTranslation ⟨rfl,ordinaryAt _ _,book,tablesFor _ _⟩⟩
+
+#print axioms startTranslated
+run_cmd audit ``startTranslated
 
 def starting (n : Nat) :=
   Val.pair (.map (Parametric.initialMap n (.inl (.bool false)))) columnValue

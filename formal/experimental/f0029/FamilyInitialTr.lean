@@ -47,15 +47,6 @@ theorem initialTranslation
     | exact empty_term r (by kernel_rfl) (extraLayout _)
     | exact int_term r (noBits r (by kernel_rfl))
 
-theorem startTranslated (n : Nat) (pos : 0 < n) :
-    ∃ last, Routed n last ∧
-      stepActOf (resultAt (labels n) last) stateShape route.init (fun _ => none) false =
-        .ok (initialAction n) := by
-  obtain ⟨last,run,book⟩ := annotated n pos
-  exact ⟨last,run,initialTranslation ⟨rfl,ordinaryAt _ _,book,tablesFor _ _⟩⟩
-
 #print axioms initialMapTr
 run_cmd audit ``initialMapTr
-#print axioms startTranslated
-run_cmd audit ``startTranslated
 end F0029.Induction.Run

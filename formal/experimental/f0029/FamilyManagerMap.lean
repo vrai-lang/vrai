@@ -45,6 +45,28 @@ theorem initialMapTr (r : Recorded (startCx s) (declared (labels n)) (annotation
   refine Term.expect rfl ?_
   exact four_tag (i := 0) bound (by kernel_rfl) (declTags _) (by kernel_rfl) rfl
 
+theorem managerMapRange {xs : List Ident} (t : TranslationState s (declared xs)) :
+    NoRange (rangeCx s) 0 399 cMap := by
+  have vis (i : Nat) : (rangeCx s).st.opaqueTys.contains i = false := by
+    change s.opaqueTys.contains i = _
+    rw [t.opaqueEq]
+    unfold declared
+    rw [Methods.frame,(typedAt _).frame]
+    rfl
+  have types : (rangeCx s).st.types = (declared xs).types := t.types
+  have atom : NoRange (rangeCx s) 0 398 cAtom :=
+    atom_range (vis carrierId) (by rw [types]; exact declared_atoms xs)
+  have tag : NoRange (rangeCx s) 0 398 cTag := by
+    refine four_range (vis tagId) (name := (tagsOf tagId).1) (cs := (tagsOf tagId).2)
+      (by rw [types]; exact declTags xs) ?_
+    let cs := (tagsOf tagId).2
+    exact ⟨cs[0]'(of_decide_eq_true (by kernel_rfl)),cs[1]'(of_decide_eq_true (by kernel_rfl)),
+      cs[2]'(of_decide_eq_true (by kernel_rfl)),cs[3]'(of_decide_eq_true (by kernel_rfl)),
+      by kernel_rfl,by kernel_rfl,by kernel_rfl,by kernel_rfl,by kernel_rfl⟩
+  have keyLay : (rangeCx s).lay cAtom = .ok .atom := same_layout t (carrierLayout xs)
+  exact map_range keyLay (same_layout t (tagLayout xs)) atom tag
+
+run_cmd audit ``managerMapRange
 #print axioms initialMapTr
 run_cmd audit ``initialMapTr
 end F0029.Induction.Run
