@@ -1,0 +1,289 @@
+import SemCheck
+
+/-!
+# Source verdicts for finite safety outcomes (#581)
+
+Two statements about a selected model, both against the independent semantics only.
+
+* Closure: a state list that holds the starts, is closed under successors and has a clean
+  diagnosis at every state proves `Safe`, so every mandatory check holds at every
+  reachable state.
+* Replay: a reported trace, start first, is a legal start followed by legal steps through
+  clean states to a final state whose first failure, in diagnosis priority, is the
+  reported one. The failure is explained case by case: a step fault, the lowest faulting
+  slot, the lowest false slot, or an enabled deadlock, and the slot is named by its
+  shared identity, which tells a generated check from an invariant request.
+
+A replay settles only the failing slot at the final state. The other requests are neither
+proved nor refuted by it and stay open.
+-/
+
+namespace SourceSem
+open Surface
+
+/-! ## Diagnosis, case by case -/
+
+theorem firstIndex_some {p : Pred → Bool} :
+    ∀ {k i : Nat} {ps : List Pred}, firstIndex p k ps = some i →
+      k ≤ i ∧ (∃ x, ps[i - k]? = some x ∧ p x = true) ∧
+        ∀ j, k ≤ j → j < i → ∀ y, ps[j - k]? = some y → p y = false
+  | _, _, [], h => by cases h
+  | k, i, x :: xs, h => by
+    unfold firstIndex at h
+    by_cases hx : p x = true
+    · simp only [hx, ite_true, Option.some.injEq] at h
+      subst h
+      refine ⟨Nat.le_refl _, ⟨x, by simp, hx⟩, fun j h1 h2 => absurd h2 (by omega)⟩
+    · simp only [hx, Bool.false_eq_true, ite_false] at h
+      obtain ⟨hk, ⟨y, hy, py⟩, hb⟩ := firstIndex_some h
+      refine ⟨by omega, ⟨y, ?_, py⟩, fun j h1 h2 z hz => ?_⟩
+      · have : i - k = (i - (k + 1)) + 1 := by omega
+        rw [this]; simpa using hy
+      · by_cases hj : j = k
+        · subst hj; simp at hz; subst hz; simpa using hx
+        · have : j - k = (j - (k + 1)) + 1 := by omega
+          rw [this] at hz
+          exact hb j (by omega) h2 z (by simpa using hz)
+
+theorem firstIndex_none {p : Pred → Bool} :
+    ∀ {k : Nat} {ps : List Pred}, firstIndex p k ps = none → ∀ x ∈ ps, p x = false
+  | _, [], _ => by simp
+  | k, x :: xs, h => by
+    unfold firstIndex at h
+    by_cases hx : p x = true
+    · simp [hx] at h
+    · simp only [hx, Bool.false_eq_true, ite_false] at h
+      intro y hy
+      cases hy with
+      | head => simpa using hx
+      | tail _ m => exact firstIndex_none h y m
+
+/-- Why diagnosis gives what it gives at a state. The constructors are the fault priority:
+a step fault outranks every slot, a faulting slot outranks every false slot, the lowest
+slot of a kind wins, and an enabled deadlock needs every slot to hold. -/
+inductive Diagnosis (ctx : Ctx) (v : Val) : Option Failure → Prop where
+  | stepFault (ws : List Val) :
+      step ctx v = .done ws true → (∀ p ∈ preds ctx v, isGap p = false) →
+      Diagnosis ctx v (some .stepFault)
+  | predicateFault (ws : List Val) (i : Nat) :
+      step ctx v = .done ws false → (∀ p ∈ preds ctx v, isGap p = false) →
+      (preds ctx v)[i]? = some (.verdict .faults) →
+      (∀ j < i, (preds ctx v)[j]? ≠ some (.verdict .faults)) →
+      Diagnosis ctx v (some (.predicateFault i))
+  | predicateFalse (ws : List Val) (i : Nat) :
+      step ctx v = .done ws false → (∀ p ∈ preds ctx v, isGap p = false) →
+      (∀ p ∈ preds ctx v, p ≠ .verdict .faults) →
+      (preds ctx v)[i]? = some (.verdict .fails) →
+      (∀ j < i, (preds ctx v)[j]? ≠ some (.verdict .fails)) →
+      Diagnosis ctx v (some (.predicateFalse i))
+  | deadlock :
+      step ctx v = .done [] false → (∀ p ∈ preds ctx v, p = .verdict .holds) →
+      ctx.frame.deadlock.enabled = true →
+      Diagnosis ctx v (some .deadlock)
+  | clean (ws : List Val) :
+      step ctx v = .done ws false → (∀ p ∈ preds ctx v, p = .verdict .holds) →
+      ¬ (ctx.frame.deadlock.enabled = true ∧ ws = []) →
+      Diagnosis ctx v none
+
+theorem holds_of {p : Pred} (g : isGap p = false) (f1 : p ≠ .verdict .faults)
+    (f2 : p ≠ .verdict .fails) : p = .verdict .holds := by
+  cases p with
+  | gap _ => simp [isGap] at g
+  | verdict v => cases v <;> simp_all
+
+/-- Every verdict diagnosis gives is explained by exactly the case it names. -/
+theorem diagnose_explains {ctx : Ctx} {v : Val} {r : Option Failure}
+    (h : diagnose ctx v = .ok r) : Diagnosis ctx v r := by
+  unfold diagnose at h
+  cases hs : step ctx v with
+  | gap g => rw [hs] at h; cases h
+  | done ws fault =>
+    rw [hs] at h
+    dsimp only at h
+    cases hg : (preds ctx v).find? isGap with
+    | some q =>
+      cases q with
+      | gap g => rw [hg] at h; cases h
+      | verdict x => have := List.find?_some hg; simp [isGap] at this
+    | none =>
+      rw [hg] at h
+      have ng : ∀ p ∈ preds ctx v, isGap p = false := fun p m => by
+        simpa using List.find?_eq_none.mp hg p m
+      cases fault with
+      | true =>
+        simp only [ite_true] at h
+        cases h
+        exact .stepFault ws hs ng
+      | false =>
+        simp only [Bool.false_eq_true, ite_false] at h
+        cases hi : firstIndex (· == .verdict .faults) 0 (preds ctx v) with
+        | some i =>
+          rw [hi] at h
+          cases h
+          obtain ⟨-, ⟨x, hx, px⟩, hb⟩ := firstIndex_some hi
+          simp only [beq_iff_eq] at px
+          subst px
+          refine .predicateFault ws i hs ng (by simpa using hx) fun j hj e => ?_
+          have := hb j (Nat.zero_le _) hj _ (by simpa using e)
+          simp at this
+        | none =>
+          rw [hi] at h
+          have nf := firstIndex_none hi
+          cases hi' : firstIndex (· == .verdict .fails) 0 (preds ctx v) with
+          | some i =>
+            rw [hi'] at h
+            cases h
+            obtain ⟨-, ⟨x, hx, px⟩, hb⟩ := firstIndex_some hi'
+            simp only [beq_iff_eq] at px
+            subst px
+            refine .predicateFalse ws i hs ng (fun p m e => by simpa [e] using nf p m)
+              (by simpa using hx) fun j hj e => ?_
+            have := hb j (Nat.zero_le _) hj _ (by simpa using e)
+            simp at this
+          | none =>
+            rw [hi'] at h
+            have nf' := firstIndex_none hi'
+            have all : ∀ p ∈ preds ctx v, p = .verdict .holds := fun p m =>
+              holds_of (ng p m) (fun e => by simpa [e] using nf p m)
+                (fun e => by simpa [e] using nf' p m)
+            by_cases hd : ctx.frame.deadlock.enabled = true ∧ ws = []
+            · rw [ite_eq_left hd] at h
+              cases h
+              obtain ⟨he, hw⟩ := hd
+              subst hw
+              exact .deadlock hs all he
+            · rw [ite_eq_right hd] at h
+              cases h
+              exact .clean ws hs all hd
+
+/-! ## Closure -/
+
+/-- A finite certificate checked against the semantics: it holds the starts, every
+successor of a member is a member, and every member diagnoses clean. -/
+structure Closure (ctx : Ctx) (starts S : List Val) : Prop where
+  starts : ∀ v ∈ starts, v ∈ S
+  closed : ∀ v ∈ S, ∀ w ∈ successors ctx v, w ∈ S
+  clean : ∀ v ∈ S, diagnose ctx v = .ok none
+
+theorem closedSafe_closure {ctx : Ctx} {starts S : List Val}
+    (h : closedSafe ctx starts S = true) : Closure ctx starts S := by
+  simp only [closedSafe, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1, fun v m => (h.2 v m).1, fun v m => (h.2 v m).2⟩
+
+/-- Closure proves every mandatory check at every reachable state: no step fault, every
+predicate slot holds, and no enabled deadlock. -/
+theorem closure_checks {ctx : Ctx} {starts S : List Val} (c : Closure ctx starts S)
+    {v : Val} (r : Reachable ctx starts v) :
+    ∃ ws, step ctx v = .done ws false ∧ (∀ p ∈ preds ctx v, p = .verdict .holds) ∧
+      ¬ (ctx.frame.deadlock.enabled = true ∧ ws = []) := by
+  have := diagnose_explains (c.clean v (reachable_mem c.starts c.closed r))
+  cases this with
+  | clean ws hs hp hd => exact ⟨ws, hs, hp, hd⟩
+
+/-- The source closure theorem: a checked certificate proves the model safe. -/
+theorem closure_safe {g : Graph} {m : String} {S : List Val}
+    (h : checkSafe g m S = true) : Safe g m := checkSafe_sound h
+
+/-! ## Replay -/
+
+/-- From a state, the rest of a reported trace: each state is clean and steps legally to
+the next, and the last state has the reported first failure. -/
+def Path (ctx : Ctx) (f : Failure) : Val → List Val → Prop
+  | v, [] => diagnose ctx v = .ok (some f)
+  | v, w :: ws => diagnose ctx v = .ok none ∧ Follows ctx v w ∧ Path ctx f w ws
+
+/-- The source replay statement for a trace given start first, as the engine reports it:
+a legal start, legal steps, a clean prefix, and the reported first failure at the end,
+named by the slot's shared identity when it is a predicate slot. -/
+def Replay (g : Graph) (m : String) (tr : List Val) (f : Failure) : Prop :=
+  match load g m, tr with
+  | .ready ctx starts, s :: rest => s ∈ starts ∧ Path ctx f s rest
+  | _, _ => False
+
+def pathB (ctx : Ctx) (f : Failure) : Val → List Val → Bool
+  | v, [] => decide (diagnose ctx v = .ok (some f))
+  | v, w :: ws => decide (diagnose ctx v = .ok none) && decide (w ∈ successors ctx v) &&
+      pathB ctx f w ws
+
+theorem pathB_sound {ctx : Ctx} {f : Failure} :
+    ∀ {v : Val} {ws : List Val}, pathB ctx f v ws = true → Path ctx f v ws
+  | _, [], h => by simpa [pathB, Path] using h
+  | _, _ :: _, h => by
+    simp only [pathB, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1.1, h.1.2, pathB_sound h.2⟩
+
+def checkReplay (g : Graph) (m : String) (tr : List Val) (f : Failure) : Bool :=
+  match load g m, tr with
+  | .ready ctx starts, s :: rest => decide (s ∈ starts) && pathB ctx f s rest
+  | _, _ => false
+
+theorem checkReplay_sound {g : Graph} {m : String} {tr : List Val} {f : Failure}
+    (h : checkReplay g m tr f = true) : Replay g m tr f := by
+  unfold checkReplay at h
+  unfold Replay
+  split at h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1, pathB_sound h.2⟩
+  · cases h
+
+theorem path_trace {ctx : Ctx} {starts : List Val} {f : Failure} :
+    ∀ {v : Val} {ws acc : List Val}, Path ctx f v ws → IsTrace ctx starts (v :: acc) →
+      (∀ u ∈ acc, diagnose ctx u = .ok none) →
+      ∃ w rest, (ws.reverse ++ v :: acc) = w :: rest ∧ IsTrace ctx starts (w :: rest) ∧
+        (∀ u ∈ rest, diagnose ctx u = .ok none) ∧ diagnose ctx w = .ok (some f)
+  | v, [], acc, p, t, c => ⟨v, acc, by simp, t, c, p⟩
+  | v, w :: ws, acc, p, t, c => by
+    obtain ⟨dv, fw, pw⟩ := p
+    obtain ⟨x, rest, e, t', c', d⟩ := path_trace (acc := v :: acc) pw ⟨t, fw⟩
+      (fun u m => by cases m with | head => exact dv | tail _ m => exact c u m)
+    exact ⟨x, rest, by simpa using e, t', c', d⟩
+
+/-- A replay is the #531 violation of the same trace, final state first. -/
+theorem replay_violation {g : Graph} {m : String} {tr : List Val} {f : Failure}
+    (h : Replay g m tr f) : Violation g m tr.reverse f := by
+  unfold Replay at h
+  unfold Violation
+  split at h
+  · rename_i ctx starts s rest e
+    obtain ⟨x, xs, ex, t, c, d⟩ := path_trace (acc := []) h.2 h.1 (by simp)
+    rw [e]
+    simp only [List.reverse_cons]
+    have : rest.reverse ++ [s] = x :: xs := by simpa using ex
+    rw [this]
+    exact ⟨t, c, d⟩
+  · cases h
+
+/-- The failure a replay ends in, explained by the fault priority. -/
+theorem replay_explains {ctx : Ctx} {f : Failure} :
+    ∀ {v : Val} {ws : List Val}, Path ctx f v ws →
+      ∃ w, (v :: ws).getLast? = some w ∧ Diagnosis ctx w (some f)
+  | v, [], p => ⟨v, rfl, diagnose_explains p⟩
+  | _, w :: ws, ⟨_, _, p⟩ => by
+    obtain ⟨x, e, d⟩ := replay_explains p
+    exact ⟨x, by simpa [List.getLast?_cons_cons] using e, d⟩
+
+/-- A replay's last state has the reported failure, for the reason its case names. -/
+theorem replay_explained {g : Graph} {m : String} {tr : List Val} {f : Failure}
+    (h : Replay g m tr f) :
+    match load g m with
+    | .ready ctx _ => ∃ w, tr.getLast? = some w ∧ Diagnosis ctx w (some f)
+    | _ => False := by
+  unfold Replay at h
+  split at h
+  · rename_i ctx starts s rest e
+    rw [e]
+    exact replay_explains h.2
+  · cases h
+
+/-- The slot a predicate failure names, by shared identity: `generated` for slot 0 when the
+state type states a bound, otherwise the invariant request occurrence. -/
+def Failure.slot? (fr : Frame) : Failure → Res (Option Scope.Slot)
+  | .predicateFault i | .predicateFalse i => fr.slots.bind fun ss => .ok ss[i]?
+  | _ => .ok none
+
+def namesSlot (g : Graph) (m : String) (f : Failure) (s : Scope.Slot) : Bool :=
+  match load g m with
+  | .ready ctx _ => decide (f.slot? ctx.frame = .ok (some s))
+  | _ => false
+
+end SourceSem

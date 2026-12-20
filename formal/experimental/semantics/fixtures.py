@@ -40,6 +40,7 @@ SOURCES = [
     ("rec_unreached", HERE / "fixtures", "rec_unreached.spock"),
     ("rec_other", HERE / "fixtures", "rec_other.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
+    ("lostUpdateGuard", HERE / "fixtures", "lost_update_guard.spock"),
 ]
 
 
