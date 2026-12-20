@@ -1,9 +1,10 @@
 # Experimental grammar and clean installation pilot
 
-This workflow is isolated to pushes to `codex/infra-ci` in this repository.
-It has no required status, no shared build cache and no result reuse.
-Each job uses a GitHub-hosted Linux runner. The existing log scan follows
-both jobs. No changes to Gate, its callers or the #410 policy are needed.
+Pushes to `codex/infra` run the clean install on GitHub-hosted Linux,
+followed by the standard log scan. The grammar job is disabled pending
+approval to publish the development fixtures. The workflow has no
+required status, shared build cache or result reuse. Gate and the #410
+policy are unchanged.
 
 ## What the pilot tests
 
