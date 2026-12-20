@@ -2355,3 +2355,29 @@ experimental-rust-search-controls runner shared captures out:
         grep -F "unapproved dependency in Rust search verification" reject.log
         grep -F '"stop_reason": null' reject.log
     )
+
+# Statement audit of the public proof-only endpoints (#577). Rebuild each
+# strategy's verification leaves on a pinned fixture and fail on any finding
+# missing from StatementAuditLedger.lean. The controls run first. Supply fresh
+# experimental-induction-modules plus experimental-driver-modules, the
+# surface_ast_dump from experimental-study and a new output path.
+experimental-statement-audit runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$out" = /private/tmp/* && ! -e "$out" && "$modules$out" != *:* ]]
+    python3 -B statement_audit.py "$runner" "$modules" "$dump" "$out"
+
+# Regenerate the ledger after a reviewed statement change, then rerun the audit.
+experimental-statement-ledger runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    python3 -B statement_audit.py --inventory {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$out"
+    python3 -B statement_audit.py --ledger "$out"
+    git diff --stat -- StatementAuditLedger.lean

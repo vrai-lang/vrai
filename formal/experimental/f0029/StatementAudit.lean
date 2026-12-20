@@ -1,0 +1,422 @@
+import Lean
+
+/- Statement audit for the F0029 public endpoints (#577). The axiom
+audit (`Induction.audit`) covers proofs. This audit covers what a
+statement asks the reader to assume: binders, the fields of binder
+types, conditions inside the conclusion, constants the kernel cannot
+see through and the instances that `decide` reduces. Each finding must
+match a reviewed ledger entry exactly, or the audit fails. -/
+namespace F0029.StatementAudit
+open Lean Meta
+
+inductive Kind where
+  /-- A binder of the endpoint's own type. -/
+  | hypothesis
+  /-- A Prop or evidence field of a binder's structure type. -/
+  | field
+  /-- A Prop antecedent inside the conclusion (`A → B` on the guarantee side). -/
+  | conditional
+  /-- An opaque, axiom, extern or implemented_by constant outside the core library. -/
+  | opaque
+  /-- The head of a `Decidable` instance reduced by `decide` in the proof. -/
+  | decidable
+  /-- A closed premise that is false, so the statement says nothing. -/
+  | vacuous
+  deriving BEq, Repr, Inhabited, Hashable
+
+def Kind.tag : Kind → String
+  | .hypothesis => "hypothesis"
+  | .field => "field"
+  | .conditional => "conditional"
+  | .opaque => "opaque"
+  | .decidable => "decidable"
+  | .vacuous => "vacuous"
+
+/-- `key` names the premise by position and head symbol. `detail` is
+its printed type, and the ledger pins the digest of `detail`. -/
+structure Finding where
+  kind : Kind
+  key : String
+  detail : String := ""
+  deriving BEq, Repr, Inhabited
+
+def digestOf (detail : String) : String :=
+  if detail.isEmpty then "-" else
+  let h := hash detail
+  String.ofList ((List.range 16).reverse.map fun i =>
+    "0123456789abcdef".toList[((h >>> (4 * i).toUInt64) &&& 15).toNat]!)
+
+def Finding.digest (f : Finding) : String := digestOf f.detail
+
+def Finding.render (f : Finding) : String :=
+  s!"{f.kind.tag}\t{f.key}\t{f.digest}\t{f.detail}"
+
+/-- How a reviewed premise is discharged. A vacuous finding has no entry. -/
+inductive Discharge where
+  /-- The named endpoint closes this premise in its own proof term. -/
+  | construction (consumer : Name)
+  /-- A named runtime check in the installed driver compares it with the request. -/
+  | runtime (check : String)
+  /-- A data binder, or a range restriction the claim states as its domain. -/
+  | domain (why : String)
+  /-- A condition that is part of the meaning of the semantic definition it sits in. -/
+  | semantic (why : String)
+  /-- An instance whose `decide` the stock kernel reduces. -/
+  | kernel
+  deriving Repr, Inhabited
+
+structure Entry where
+  endpoint : Name
+  kind : Kind
+  key : String
+  digest : String
+  discharge : Discharge
+  deriving Inhabited
+
+/-- Only the pinned toolchain's prelude and library. The kernel and these
+modules are already trusted by the axiom audit. -/
+def core (m : Name) : Bool :=
+  [`Init, `Std, `Lean].any (·.isPrefixOf m)
+
+def moduleOf (env : Environment) (n : Name) : Option Name :=
+  env.getModuleIdxFor? n |>.bind fun i => env.header.moduleNames[i.toNat]?
+
+def inCore (env : Environment) (n : Name) : Bool :=
+  (moduleOf env n).any core
+
+def head (e : Expr) : String :=
+  match e.consumeMData.getAppFn with
+  | .const n _ => toString n
+  | .forallE .. => "∀"
+  | .fvar _ => "local"
+  | _ => "term"
+
+def pp (e : Expr) : MetaM String := do
+  -- Elide deep subterms. A ledger key must not spell out request data
+  -- such as a trace. The vacuity check still sees the whole premise. Full
+  -- names keep the text independent of the namespaces open at the call.
+  let fmt ← withOptions (fun o => (((o.setBool `pp.fieldNotation false).setBool `pp.fullNames true).setBool
+      `pp.deepTerms false).insert
+      `pp.deepTerms.threshold (.ofNat 8)) <|
+    ppExpr e
+  return (toString fmt).replace "\n" " " |>.splitOn " " |>.filter (· ≠ "") |> " ".intercalate
+
+/-! ### Binder types -/
+
+/-- Prop fields and indexed evidence fields of a structure type, recursively
+through structure-typed fields. A `Checked` binder carries its typing
+derivations this way, so they count as premises too. -/
+partial def structureFields (path : String) (t : Expr) (seen : List Name) :
+    MetaM (Array Finding) := do
+  let t ← whnfD t
+  let .const s _ := t.getAppFn | return #[]
+  let env ← getEnv
+  unless isStructure env s && !seen.contains s && !inCore env s do return #[]
+  let some info := getStructureInfo? env s | return #[]
+  let .inductInfo ind := (← getConstInfo s) | return #[]
+  let [ctor] := ind.ctors | return #[]
+  let ctorType ← instantiateForall (← inferType (mkAppN (.const ctor t.getAppFn.constLevels!)
+    (t.getAppArgs.take ind.numParams))) #[]
+  forallTelescope ctorType fun fields _ => do
+    let mut out := #[]
+    for x in fields, name in info.fieldNames do
+      let ft ← inferType x
+      let here := s!"{path}.{s}.{name}"
+      if ← isProp ft then
+        out := out.push { kind := .field, key := here, detail := ← pp ft }
+      else
+        let fh ← whnfD ft
+        if let .const i _ := fh.getAppFn then
+          if let some (.inductInfo ii) := env.find? i then
+            if !isStructure env i && ii.numIndices > 0 then
+              out := out.push { kind := .field, key := here, detail := ← pp ft }
+        out := out ++ (← structureFields here ft (s :: seen))
+    return out
+
+/-! ### The conclusion -/
+
+/-- Props the decomposition reports as atoms. `Not` stays an atom, so a
+refutation is not read as a premise. -/
+def atomic : List Name :=
+  [``Eq, ``Ne, ``Not, ``HEq, ``Iff, ``True, ``False, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge,
+    ``Membership.mem, ``Nonempty]
+
+/-- Walk the guarantee side. Conjunctions, disjunctions, existentials,
+Prop structures and Prop-valued definitions are opened. Every Prop
+antecedent met on the way is a conditional finding. -/
+partial def conclusion (path : String) (e : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+  if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
+  let e ← instantiateMVars e
+  let e := e.consumeMData
+  if let .forallE .. := e then
+    return ← forallBoundedTelescope e (some 1) fun xs body => do
+      let some x := xs[0]? | return #[]
+      let t ← inferType x
+      if ← isProp t then
+        let here := #[{ kind := .conditional, key := s!"{path} {head t}", detail := ← pp t }]
+        return here ++ (← conclusion path body (fuel - 1))
+      conclusion path body (fuel - 1)
+  let .const head _ := e.getAppFn | return #[]
+  if atomic.contains head then return #[]
+  let args := e.getAppArgs
+  if head == ``And || head == ``Or then
+    return (← conclusion path args[0]! (fuel - 1)) ++ (← conclusion path args[1]! (fuel - 1))
+  if head == ``Exists then
+    return ← lambdaTelescope args[1]! fun xs body => do
+      let mut out := #[]
+      for x in xs do
+        out := out ++ (← witness s!"{path}∃" (← inferType x) fuel)
+      return out ++ (← conclusion path body (fuel - 1))
+  let env ← getEnv
+  if isStructure env head then
+    return ← structureConclusion path e fuel
+  match env.find? head with
+  | some (.defnInfo _) =>
+    let e' ← whnfD e
+    if e' == e then return #[]
+    conclusion s!"{path}>{head}" e' (fuel - 1)
+  | _ => return #[]
+where
+  /-- A witness of a structure type guarantees its Prop fields. -/
+  witness (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+    let t ← whnfD t
+    let .const s _ := t.getAppFn | return #[]
+    if isStructure (← getEnv) s then structureConclusion path t fuel else return #[]
+  structureConclusion (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+    let .const s us := t.getAppFn | return #[]
+    let env ← getEnv
+    let some info := getStructureInfo? env s | return #[]
+    let .inductInfo ind := (← getConstInfo s) | return #[]
+    let [ctor] := ind.ctors | return #[]
+    let ctorType ← instantiateForall (← inferType (.const ctor us)) (t.getAppArgs.take ind.numParams)
+    forallTelescope ctorType fun fields _ => do
+      let mut out := #[]
+      for x in fields, name in info.fieldNames do
+        let ft ← inferType x
+        if ← isProp ft then
+          out := out ++ (← conclusion s!"{path}.{s}.{name}" ft (fuel - 1))
+        else
+          out := out ++ (← witness s!"{path}.{s}.{name}" ft (fuel - 1))
+      return out
+
+/-! ### Constants the statement depends on -/
+
+/-- Follow definition values, constructor and field types and theorem
+types (never proofs) from the statement. Stop at the core library. -/
+def closure (roots : Array Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  let mut seen : NameSet := {}
+  let mut todo := roots.toList
+  let mut out := #[]
+  while true do
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if seen.contains n || inCore env n then continue
+      seen := seen.insert n
+      out := out.push n
+      let some info := env.find? n | continue
+      let mut next := info.type.getUsedConstants
+      match info with
+      | .defnInfo d => next := next ++ d.value.getUsedConstants
+      | .inductInfo i => next := next ++ i.ctors.toArray
+      | .ctorInfo c => next := next.push c.induct
+      | _ => pure ()
+      todo := next.toList ++ todo
+  return out
+
+/-- The toolchain derives `I.ctorIdx` for every inductive `I`, with a
+compiled `I.ctorIdx._impl`. Its kernel definition is a plain `casesOn`. -/
+def generated (env : Environment) (n impl : Name) : Bool :=
+  match n with
+  | .str i "ctorIdx" =>
+    (env.find? i).any (· matches .inductInfo _) && impl == n.str "_impl" &&
+      (env.find? n).any (· matches .defnInfo _)
+  | _ => false
+
+def opaqueFindings (names : Array Name) : MetaM (Array Finding) := do
+  let env ← getEnv
+  let mut out := #[]
+  for n in names do
+    let some info := env.find? n | continue
+    let tag? : Option String := match info with
+      | .opaqueInfo _ => some "opaque"
+      | .axiomInfo _ => some "axiom"
+      | _ =>
+        match Compiler.implementedByAttr.getParam? env n with
+        | some impl => if generated env n impl then none else some s!"implemented_by {impl}"
+        | none =>
+          if isExtern env n then some "extern" else none
+    if let some tag := tag? then
+      out := out.push { kind := .opaque, key := s!"{tag} {n}" }
+  return out
+
+/-! ### Instances reduced by `decide` -/
+
+/-- Proof terms too. `ConstantInfo.value?` omits theorems in this toolchain. -/
+def valueOf : ConstantInfo → Option Expr
+  | .defnInfo d => some d.value
+  | .thmInfo t => some t.value
+  | _ => none
+
+/-- Auxiliary proof constants the elaborator split off the endpoint. -/
+def auxiliary (endpoint n : Name) : Bool :=
+  endpoint.isPrefixOf n && n != endpoint
+
+/-- Scan the endpoint's proof, its auxiliary proofs and every definition
+of the endpoint's own module that its statement reaches. -/
+def decidableHeads (endpoint : Name) (deps : Array Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  let heads ← IO.mkRef ({} : NameSet)
+  let mut seen : NameSet := {}
+  let home := moduleOf env endpoint
+  let mut todo := endpoint :: (deps.filter (moduleOf env · == home)).toList
+  while true do
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      let some v := (env.find? n).bind valueOf | continue
+      todo := (v.getUsedConstants.filter (auxiliary endpoint)).toList ++ todo
+      v.forEach fun sub => do
+        let .const c _ := sub.getAppFn | return
+        unless c == ``Decidable.decide || c == ``of_decide_eq_true do return
+        let some inst := sub.getAppArgs[1]? | return
+        if let .const h _ := inst.getAppFn then heads.modify (·.insert h)
+  return (← heads.get).toArray.qsort Name.quickLt
+
+/-! ### Vacuity -/
+
+/-- A premise that reduces to `False`, or a closed decidable premise that
+evaluates to `false`. A statement under such a premise says nothing. -/
+def vacuous (t : Expr) : MetaM Bool := do
+  if (← whnfD t).isConstOf ``False then return true
+  if t.hasFVar || t.hasMVar then return false
+  try
+    let inst ← synthInstance (mkApp (.const ``Decidable []) t)
+    let r ← withTransparency .all <| whnf (mkApp2 (.const ``Decidable.decide []) t inst)
+    return r.isConstOf ``Bool.false
+  catch _ => return false
+
+/-! ### The audit -/
+
+/-- Number repeated keys in order, so that each finding has its own entry. -/
+def distinguish (fs : Array Finding) : Array Finding := Id.run do
+  let mut seen : Std.HashMap (String × String) Nat := {}
+  let mut out := #[]
+  for f in fs do
+    let k := (f.kind.tag, f.key)
+    let n := seen.getD k 0
+    seen := seen.insert k (n + 1)
+    out := out.push (if n == 0 then f else { f with key := s!"{f.key} #{n + 1}" })
+  return out
+
+def findings (endpoint : Name) : MetaM (Array Finding) := do
+  let info ← getConstInfo endpoint
+  let mut out ← forallTelescope info.type fun xs body => do
+    let mut out := #[]
+    for x in xs, i in [0:xs.size] do
+      let d ← x.fvarId!.getDecl
+      let t := d.type
+      let prop ← isProp t
+      let bi := if d.binderInfo.isInstImplicit then "instance" else if prop then "prop" else "data"
+      if prop then
+        if ← vacuous t then out := out.push { kind := .vacuous, key := s!"#{i}", detail := ← pp t }
+      out := out.push { kind := .hypothesis, key := s!"#{i} {bi} {head t}", detail := ← pp t }
+      unless prop do
+        out := out ++ (← structureFields s!"#{i}" t [])
+    let concl ← conclusion "⊢" body 64
+    for f in concl do out := out.push f
+    -- A conditional that is itself false is reported as vacuous as well.
+    return out
+  let deps ← closure (#[endpoint] ++ info.type.getUsedConstants)
+  out := out ++ (← opaqueFindings (deps.filter (· != endpoint)))
+  for h in ← decidableHeads endpoint deps do
+    out := out.push { kind := .decidable, key := toString h }
+  return distinguish out
+
+
+/-- Findings of the compiled summary that names the claim. It is not
+kernel checked, so its closure may not use non-core opaque code either. -/
+def summaryFindings (summary : Name) : MetaM (Array Finding) := do
+  return distinguish (← opaqueFindings (← closure #[summary]))
+
+/-- Constants of a proof term and of the auxiliary proofs split off it. -/
+def proofConstants (env : Environment) (endpoint : Name) : NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut used : NameSet := {}
+  let mut todo := [endpoint]
+  while true do
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      let some v := (env.find? n).bind valueOf | continue
+      let cs := v.getUsedConstants
+      used := cs.foldl (·.insert ·) used
+      todo := (cs.filter (auxiliary endpoint)).toList ++ todo
+  return used
+
+def dischargeOK (endpoints : List Name) (endpoint : Name) (e : Entry) :
+    MetaM (Option String) := do
+  match e.discharge with
+  | .construction consumer =>
+    let env ← getEnv
+    unless endpoints.contains consumer do
+      return some s!"consumer {consumer} is not an audited endpoint"
+    if !(proofConstants env consumer).contains endpoint then return some s!"consumer {consumer} does not use {endpoint}"
+    return none
+  | .kernel =>
+    if e.kind != .decidable then return some "kernel discharge applies only to decide instances"
+    -- The stock kernel reduces the instance only without native evaluation.
+    let axs ← collectAxioms endpoint
+    unless axs.all ([``propext, ``Classical.choice, ``Quot.sound].contains ·) do
+      return some s!"{endpoint} depends on {axs}"
+    let inst := e.key.toName
+    unless (← getEnv).contains inst do return some s!"unknown instance {inst}"
+    let hidden ← opaqueFindings (← closure #[inst])
+    unless hidden.isEmpty do
+      return some s!"instance {inst} reaches {hidden.map Finding.render}"
+    return none
+  | _ => return none
+
+/-- Fail unless the findings of every endpoint match the ledger exactly. -/
+def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry) :
+    MetaM (Array String) := do
+  if endpoints.isEmpty then return #["no endpoints audited"]
+  let mut errors := #[]
+  for ep in endpoints ++ summaries do
+    unless (← getEnv).contains ep do
+      errors := errors.push s!"missing endpoint {ep}"
+  for e in ledger do
+    unless (endpoints ++ summaries).contains e.endpoint do
+      errors := errors.push s!"ledger entry for unaudited endpoint {e.endpoint}"
+  if !errors.isEmpty then return errors
+  for ep in endpoints ++ summaries do
+    let fs ← if summaries.contains ep then summaryFindings ep else findings ep
+    let mine := ledger.filter (·.endpoint == ep)
+    for f in fs do
+      if f.kind == .vacuous then
+        errors := errors.push s!"{ep}: vacuous premise {f.key}: {f.detail}"
+        continue
+      match mine.find? (fun e => e.kind == f.kind && e.key == f.key && e.digest == f.digest) with
+      | none => errors := errors.push s!"{ep}: unclassified {f.render}"
+      | some e =>
+        if let some why ← dischargeOK endpoints ep e then
+          errors := errors.push s!"{ep}: {f.render}: {why}"
+    for e in mine do
+      unless fs.any (fun f => f.kind == e.kind && f.key == e.key && f.digest == e.digest) do
+        errors := errors.push s!"{ep}: stale ledger entry {e.kind.tag} {e.key} {e.digest}"
+  return errors
+
+/-- Print every finding of an endpoint, for review of a ledger change. -/
+def inventory (endpoint : Name) (summary : Bool := false) : MetaM (Array String) := do
+  let fs ← if summary then summaryFindings endpoint else findings endpoint
+  return fs.map Finding.render
+
+end F0029.StatementAudit

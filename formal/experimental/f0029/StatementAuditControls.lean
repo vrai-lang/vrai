@@ -1,0 +1,138 @@
+import StatementAuditLedger
+import FiniteFiles
+
+/- Test only. Neither the audit nor any endpoint imports this module.
+Each control restates the reviewed `Finite.certify` with one weakening
+and is audited against the reviewed entries of the original. The audit
+must reject every weakening and accept the unchanged restatement. -/
+namespace F0029.StatementAudit.Controls
+open Lean Meta Elab Command F0029.Machine F0029.Finite
+
+variable {g : _root_.Surface.Graph} {name : String}
+
+/-- The original statement, unchanged. -/
+theorem same (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) : Certified c candidate :=
+  certify c candidate hr h
+
+/-- An extra hypothesis that the original does not have. -/
+theorem extraHypothesis (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) (_ : c.source.plan.generated = none) :
+    Certified c candidate :=
+  certify c candidate hr h
+
+/-- The readiness premise moves into a field of the binder's type. -/
+structure Premised (g : _root_.Surface.Graph) (name : String) where
+  checked : Checked g name
+  ready : ready checked = true
+
+theorem smuggledField (p : Premised g name) (candidate : Candidate)
+    (h : accepts p.checked candidate = true) : Certified p.checked candidate :=
+  certify _ candidate p.ready h
+
+/-- The readiness premise moves into a field of the conclusion. -/
+structure Guarded (c : Checked g name) (candidate : Candidate) : Prop where
+  result : ready c = true → Certified c candidate
+
+theorem guardedConclusion (c : Checked g name) (candidate : Candidate)
+    (h : accepts c candidate = true) : Guarded c candidate :=
+  ⟨fun hr => certify c candidate hr h⟩
+
+instance : Inhabited Candidate := ⟨.failure .generated []⟩
+
+/-- The candidate is an opaque constant, so nobody can read what is accepted. -/
+opaque oracle : Candidate
+
+theorem viaOpaque (c : Checked g name) (hr : ready c = true)
+    (h : accepts c oracle = true) : Certified c oracle :=
+  certify c oracle hr h
+
+/-- Readiness as compiled code that the kernel never runs. -/
+def checkReady (c : Checked g name) : Bool := ready c
+
+@[implemented_by checkReady]
+def compiledReady (c : Checked g name) : Bool := ready c
+
+theorem viaImplemented (c : Checked g name) (candidate : Candidate)
+    (hr : compiledReady c = true) (h : accepts c candidate = true) : Certified c candidate :=
+  certify c candidate hr h
+
+/-- An axiom in the statement itself. -/
+axiom Excused : Prop
+
+theorem viaAxiom (c : Checked g name) (candidate : Candidate) (hr : ready c = true)
+    (h : accepts c candidate = true) : Certified c candidate ∨ Excused :=
+  .inl (certify c candidate hr h)
+
+/-- Sorry-free and vacuous: nothing follows from either statement. -/
+theorem vacuousFalse (c : Checked g name) (candidate : Candidate) (_ : ready c = true)
+    (_ : accepts c candidate = true) (no : False) : Certified c candidate :=
+  no.elim
+
+theorem vacuousClosed (c : Checked g name) (candidate : Candidate) (_ : ready c = true)
+    (_ : accepts c candidate = true) (no : (1 : Nat) = 0) : Certified c candidate :=
+  absurd no (by decide)
+
+/-- Native evaluation in place of the kernel. -/
+theorem native : (12345 : Nat) * 2 = 24690 := by native_decide
+
+/-- The reviewed entries of the original, moved onto a control. Its own
+proof uses no `decide`, and no consumer closes its premises. -/
+def entriesFor (control : Name) : List Entry :=
+  (Ledger.finite_closure.filter (·.endpoint == ``F0029.Finite.certify)).filterMap fun e =>
+    if e.kind == .decidable then none else
+    some { e with endpoint := control, discharge := match e.discharge with
+      | .construction _ => .domain "control"
+      | d => d }
+
+def selfReviewed (control : Name) (d : Discharge) : MetaM (List Entry) := do
+  return ((← findings control).filter (·.kind != .vacuous)).toList.map fun f =>
+    { endpoint := control, kind := f.kind, key := f.key, digest := f.digest, discharge := d }
+
+def expect (what : String) (errors : Array String) (marker : String) : MetaM Unit := do
+  unless errors.any (·.contains marker) do
+    throwError "control {what} was accepted: expected {marker}, got {errors}"
+
+def audit (control : Name) : MetaM (Array String) :=
+  check [control] [] (entriesFor control)
+
+run_cmd liftTermElabM do
+  -- The unchanged restatement passes under the original's entries.
+  let ok ← audit ``same
+  unless ok.isEmpty do throwError "unchanged restatement rejected: {ok}"
+  expect "extra hypothesis" (← audit ``extraHypothesis) "unclassified hypothesis\t#6 prop Eq"
+  expect "smuggled field" (← audit ``smuggledField)
+    "unclassified field\t#2.F0029.StatementAudit.Controls.Premised.ready"
+  expect "conditional conclusion" (← audit ``guardedConclusion)
+    "unclassified conditional\t⊢.F0029.StatementAudit.Controls.Guarded.result Eq"
+  expect "opaque" (← audit ``viaOpaque)
+    "unclassified opaque\topaque F0029.StatementAudit.Controls.oracle"
+  expect "implemented_by" (← audit ``viaImplemented)
+    "unclassified opaque\timplemented_by F0029.StatementAudit.Controls.checkReady"
+  expect "axiom" (← audit ``viaAxiom)
+    "unclassified opaque\taxiom F0029.StatementAudit.Controls.Excused"
+  -- A vacuous premise fails even when every finding has an entry.
+  for v in [``vacuousFalse, ``vacuousClosed] do
+    expect "vacuous" (← check [v] [] (← selfReviewed v (.domain "control"))) "vacuous premise #6"
+  -- `native_decide` does not reduce in the kernel.
+  expect "native decide" (← check [``native] [] (← selfReviewed ``native .kernel)) "depends on"
+  -- A consumer must be audited and must use the endpoint.
+  let wrong := (entriesFor ``extraHypothesis).map fun e =>
+    { e with discharge := .construction ``same }
+  expect "unaudited consumer" (← check [``extraHypothesis] [] wrong) "is not an audited endpoint"
+  expect "unused consumer" (← check [``extraHypothesis, ``same] [] (wrong ++ entriesFor ``same))
+    "does not use"
+  -- Finding 5 of #491: no endpoint, a missing endpoint and an entry for an
+  -- endpoint that is not audited (a premature headline) all fail.
+  expect "empty endpoint list" (← check [] [] []) "no endpoints audited"
+  expect "missing endpoint" (← check [`F0029.Missing.headline] [] []) "missing endpoint"
+  expect "premature headline"
+    (← check [``same] [] (entriesFor ``same ++ (← selfReviewed ``native .kernel)))
+    "ledger entry for unaudited endpoint"
+  -- A changed type under an unchanged key is unclassified, and its old entry stale.
+  let moved := (entriesFor ``same).map fun e =>
+    if e.key == "#4 prop Eq" then { e with digest := "0000000000000000" } else e
+  expect "changed type" (← check [``same] [] moved) "stale ledger entry hypothesis #4 prop Eq"
+  logInfo "statement audit controls rejected every weakening"
+
+end F0029.StatementAudit.Controls
