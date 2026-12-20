@@ -16,6 +16,10 @@ ENDPOINTS = {
     "InstanceRustInit": ("Kernel.sameInput",),
     "InstanceRustGraph": ("Kernel.accepted",),
     "InstanceRustReaders": ("Kernel.requestRead", "Kernel.readyForTranslation"),
+    "InstanceRustInputs": ("Kernel.noGenerated", "Kernel.noEffects", "Kernel.reads"),
+    "InstanceRustParts": ("Kernel.parts",),
+    "InstanceRustProduction": ("Kernel.productionModel", "Kernel.translation"),
+    "InstanceRustInventory": ("Kernel.claims", "Kernel.alignment", "Kernel.established"),
     "RustSearchVerify": ("Run.verified",),
 }
 # The candidate model is quoted by the consumer. This theorem proves the
@@ -58,13 +62,16 @@ def imports(work: Path, filename: str) -> None:
     expected = json.loads((HERE / "edges.json").read_bytes())
     if filename != "loaded.json":
         expected["RustSearchReadiness"] = ["RustSearchQuote"]
-    if filename == "front-imports.json":
+    if filename in ("front-imports.json", "verified-imports.json"):
         plan = json.loads((HERE / "front.json").read_bytes())
         expected.update(plan["shared"])
         expected.update(plan["local"])
         # The main file is absent from its own import graph. The installed
         # kernel wrapper also imports the projection and import audit helpers.
-        del expected["InstanceRustReaders"]
+        if filename == "front-imports.json":
+            for leaf in ("InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
+                         "InstanceRustProduction", "InstanceRustInventory"):
+                del expected[leaf]
         expected["RustSearchKernel"] = ["RustSearchQuote", "RustSearchReadiness"]
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
@@ -81,7 +88,7 @@ def check(work: Path, leaf: str) -> None:
     runner, lean = (HERE / "tools").read_text().splitlines()
     cmd = [sys.executable, "-B", runner, "--lean-path", f"{work}:{HERE / 'modules'}",
            lean, "-j1", "-M16384", "-DwarningAsError=true"]
-    if leaf not in ("RustSearchVerify", "InstanceRustReaders"):
+    if leaf != "RustSearchVerify":
         cmd.extend(["-o", leaf + ".olean"])
     proc = subprocess.run([*cmd, leaf + ".lean"], cwd=work, capture_output=True)
     audit_process(proc, leaf)
@@ -130,7 +137,9 @@ def production(work: Path, data: bytes, proposed: bytes) -> None:
                                                  separators=(",", ":")), encoding="utf-8")
     (work / "selection").write_text(packet["requested"]["model"], encoding="utf-8")
     plan = json.loads((HERE / "front.json").read_bytes())["local"]
-    require(list(plan)[-1] == "InstanceRustReaders", "missing production endpoint")
+    require(list(plan)[-5:] == ["InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
+                                "InstanceRustProduction", "InstanceRustInventory"],
+            "missing production endpoint")
     for leaf in plan:
         if leaf == "RustSearchKernel":
             continue  # The already checked, capture-specific row theorem.
@@ -138,7 +147,9 @@ def production(work: Path, data: bytes, proposed: bytes) -> None:
         src = (HERE / "front" / path).read_text()
         (work / path).write_text(src + (FRONT if leaf == "InstanceRustReaders" else ""))
         check(work, leaf)
-    conclusion(work, "front", data, proposed)
+        if leaf == "InstanceRustReaders":
+            conclusion(work, "front", data, proposed)
+            print("both production checker passes proved, translation pending", file=sys.stderr)
 
 
 def verify(work: Path, data: bytes) -> dict:
@@ -154,7 +165,7 @@ def verify(work: Path, data: bytes) -> dict:
     proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
     print("row theorem checked, production proof pending", file=sys.stderr)
     production(work, data, proposed)
-    print("both production checker passes proved, translation pending", file=sys.stderr)
+    print("translation and alignment proved, final packet check pending", file=sys.stderr)
     return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed))
 
 

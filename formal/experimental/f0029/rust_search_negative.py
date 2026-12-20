@@ -32,6 +32,8 @@ def source_cases(work: Path) -> None:
     reviewed(work)
     for leaf in ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustSearchReadiness.lean",
                  "rust_search_check.py", "front.json", "front/InstanceRustReaders.lean",
+                 "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
+                 "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
                  "src/RustSearchLinks.lean", "src/SemOutcome.lean",
                  "src/Pipeline/Lowering/Check.lean", "edges.json"):
@@ -55,11 +57,14 @@ def import_cases(work: Path) -> None:
         rows = list(edges.items())
         if filename != "loaded.json":
             rows.append(("RustSearchReadiness", ["RustSearchQuote"]))
-        if filename == "front-imports.json":
+        if filename in ("front-imports.json", "verified-imports.json"):
             plan = json.loads((work / "front.json").read_bytes())
             rows.extend(plan["shared"].items())
-            rows.extend((name, deps) for name, deps in plan["local"].items()
-                        if name not in ("RustSearchKernel", "InstanceRustReaders"))
+            for name, deps in plan["local"].items():
+                if filename == "front-imports.json" and name == "InstanceRustReaders":
+                    break
+                if name != "RustSearchKernel":
+                    rows.append((name, deps))
             rows.append(("RustSearchKernel", ["RustSearchReadiness", "RustSearchQuote"]))
         path.write_text(json.dumps(rows))
         audit(work, filename)
@@ -74,6 +79,13 @@ def import_cases(work: Path) -> None:
             with rejected(f"{path.name} {label}", "compiled consumer import"):
                 audit(work, filename)
         path.write_text(json.dumps(rows))
+    verified = work / "verified-imports.json"
+    original = verified.read_bytes()
+    for name in ("rows", "front"):
+        shutil.copyfile(work / (name + "-imports.json"), verified)
+        with rejected(f"{name} imports for final proof", "compiled consumer import"):
+            audit(work, verified.name)
+    verified.write_bytes(original)
 
 
 def conclusion_cases(installation: Path) -> None:
@@ -138,6 +150,10 @@ def process_cases(work: Path) -> None:
         ("InstanceRustInit", ["sameInput"]),
         ("InstanceRustGraph", ["accepted"]),
         ("InstanceRustReaders", ["readyForTranslation", "requestRead"]),
+        ("InstanceRustInputs", ["noGenerated", "noEffects", "reads"]),
+        ("InstanceRustParts", ["parts"]),
+        ("InstanceRustProduction", ["productionModel", "translation"]),
+        ("InstanceRustInventory", ["claims", "alignment", "established"]),
     ]:
         lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
         read(0, "\n".join(lines), leaf)

@@ -3,7 +3,8 @@
 B3 implementation notes for [#585](https://github.com/vrai-lang/vrai/issues/585).
 The [interface](f0029-rust-evidence.md) and [schema](f0029-rust-evidence.schema.json)
 are frozen at `b015b197f`. The design below distinguishes the planned
-acceptance tests from the [observed readiness result](#16-installed-readiness).
+acceptance tests from the [initial refusal](#16-installed-readiness)
+and the [installed acceptance gate](#24-installed-source-verdicts).
 
 ## 5. Select the installed path before search
 
@@ -401,3 +402,35 @@ packet. They do not rename it to the separate #581 fixture at
 `specs/lost_update.spock`. Full translation, discipline, equality to
 the candidate and exact request alignment still have to be established
 before a claim can be issued.
+
+## 24. Installed source verdicts
+
+The experimental driver now consumes the
+[full proof at 50917b9b7](https://github.com/vrai-lang/vrai/tree/50917b9b76309db8c2218729ea8978911080aca8/formal/experimental/f0029).
+After the two checker passes, four more modules establish the production
+inputs, action and invariant translation, complete model and request
+alignment. The verifier checks the source closure against the upstream
+proof inventory and the compiled imports against the pinned edges. The
+last process rereads the private packet and must prove
+`Run.verified : Established capture.1 capture.2`. It checks equality to
+the packet and result used by `Kernel.established`. The wrapper
+compares this result to the proposal and checks the input bytes again
+before writing a claim. Partial imports or endpoint audits cannot issue.
+
+`experimental-rust-search-readiness` prepares the host script in an
+absent private output directory. Run that script outside just. It builds
+the shared modules, seals a new installation, runs the custody and
+installation controls and launches two fresh strict checks. The gate
+requires source-model evidence tied to the checker seal, invocation,
+selection and packet digest, with these outcomes.
+
+| Selection | Observed engine exit | Required strict exit | Checked result |
+| --- | ---: | ---: | --- |
+| `one_proc` | 0 | 0 | Closure of three states |
+| `two_procs` | 12 | 1 | Five-state replay of `State::no_lost_update`, occurrence 0, slot 0 |
+
+Both examples have one named invariant and no generated predicate.
+They do not establish coverage of duplicate requests or nonzero
+generated offsets. The checker and Rust custody checks remain required
+on each invocation. The unsealed capture-only build still withholds
+certification.

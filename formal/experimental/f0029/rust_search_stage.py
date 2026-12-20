@@ -12,12 +12,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-CONSUMER = "2214fe8807a6c36f5be8c324e68c65a8547c60df"
+CONSUMER = "50917b9b76309db8c2218729ea8978911080aca8"
 NUMERIC = "14b5359816e0e69c4e06a11c91357fd952af8559"
 SOURCE = "410e3dfee0046c8acf743ef3fde315e20a55596e"
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "leanprover--lean4---v4.37.0"
-PIN = "fdf5fb642c857e4479808efd82cf8cf97afc826435b682bed20c5b198e044cda"
+PIN = "0b9b41bd7ad589b47c450bb3fd191a0a23d2ff737ee567637164730cf1b8bc2b"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -68,7 +68,11 @@ def front_sources(tmp: Path, out: Path, core: dict[str, list[str]], audit: dict,
         for dep in edges[name]:
             visit(dep)
 
-    visit("InstanceRustReaders")
+    visit("InstanceRustInventory")
+    allowed = (tmp / "formal/experimental/f0029/rust-proof.modules").read_text().split()
+    proof = {**core, **edges, "RustSearchVerify": ["InstanceRustInventory"]}
+    require(set(allowed) == {*edges, "RustSearchVerify"}, "unexpected proof permissions")
+    audit["check"]({"RustSearchVerify"}, proof, set(core) | set(allowed))
     shared: dict[str, list[str]] = {}
     local: dict[str, list[str]] = {}
     (out / "front").mkdir()
@@ -86,7 +90,7 @@ def front_sources(tmp: Path, out: Path, core: dict[str, list[str]], audit: dict,
             dest = out / "src" / (name.replace(".", "/") + ".lean")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(paths[name], dest)
-    require((len(shared), len(local)) == (58, 16), "unexpected production proof inventory")
+    require((len(shared), len(local)) == (58, 20), "unexpected production proof inventory")
     # Preserve dependency order for the per-capture compiler.
     (out / "front.json").write_text(json.dumps(dict(shared=shared, local=local)))
     return shared

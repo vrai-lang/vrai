@@ -1,4 +1,4 @@
-"""#585. Require the row and checker proofs before the full production refusal."""
+"""#585. Check the installed source verdict against each observed engine result."""
 from __future__ import annotations
 
 from hashlib import sha256
@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
 SOURCE = CASES["SOURCE"]
@@ -17,12 +18,18 @@ require = CASES["require"]
 MODELS = (("one_proc", 0), ("two_procs", 12))
 
 
-def failed(directory: Path, model: str) -> dict:
+def invoke(directory: Path, model: str) -> dict:
     args = [directory / "spock", "check", "--experimental-certified-run",
             "--experimental-require-certification", SOURCE, "--model", model]
     child = subprocess.run(args, capture_output=True, timeout=1300)
     obj = CASES["parse"](child.stdout)
-    require(child.returncode == obj["exit"] == 150 and obj["verdict"] == "evidence_failure"
+    require(child.returncode == obj["exit"], f"{model}: exit disagrees with report")
+    return obj
+
+
+def failed(directory: Path, model: str) -> dict:
+    obj = invoke(directory, model)
+    require(obj["exit"] == 150 and obj["verdict"] == "evidence_failure"
             and obj["evidence"] is None and "claim" not in obj,
             f"{model}: expected evidence failure, got {obj}")
     return obj
@@ -32,6 +39,8 @@ def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
     for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
                  "front/InstanceRustReaders.lean", "modules/FamilyLookups.olean", "front.json",
+                 "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
+                 "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "RustSearchKernel.lean", "RustSearchVerify.lean", "rust_search_check.py",
                  "manifest.json"):
         with TemporaryDirectory(dir="/private/tmp") as root:
@@ -100,29 +109,49 @@ def captures(directory: Path, scratch: Path) -> None:
 
 def readiness(directory: Path) -> None:
     runs = set()
+    seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
     for model, code in MODELS:
-        result = failed(directory, model)
+        start = monotonic()
+        result = invoke(directory, model)
+        elapsed = monotonic() - start
+        strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
+        require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
+                f"{model}: expected {verdict}, got {result.get('error') or result}")
         engine = result["engine"]
         require(engine and engine["exit"] == code and engine["report"]["model"] == model
                 and result["files"] == [SOURCE.name], f"lost engine tier: {result}")
         runs.add(result["invocation"])
         report = engine["report"]
+        claim = result["claim"]
+        evidence = result["evidence"]
+        identity = evidence["identity"]
+        cert = evidence["certification"]
+        require(claim["schema"] == "vrai.rust-search-claim/1" and
+                evidence["schema"] == "vrai.evidence-report/1" and
+                identity["tools"]["checker"] == seal and
+                identity["model"]["entry"] == SOURCE.name and
+                identity["model"]["binding"]["model"] == claim["model"] == model and
+                identity["invocation"] == claim["run"] == result["invocation"] and
+                evidence["raw"] == dict(exit=code, cached=False) and
+                cert["scope"] == "source_model" and cert["receipt"] == claim["input"],
+                f"{model}: engine, source claim or receipt mismatch")
+        key, = [row["key"] for row in evidence["claims"]]
+        require(key["model"] == identity["model"] and key["occurrence"] == 0 and
+                key["name"] == "State::no_lost_update", "wrong source request")
         if code == 0:
             require(report["distinct"] == 3 and report["outcome"]["kind"] == "ok", "wrong closure")
+            require(cert["status"] == "safe" and cert["obligations"] == 3 and
+                    evidence["outcome"] == "complete" and
+                    claim["result"] == dict(kind="closure", entries=3), "uncertified closure")
         else:
             require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
                     "wrong replay")
-        message = result["error"]
-        # A sandbox denial, stale installation or failed executable premise must
-        # not count as evidence that the kernel withheld this specific proof.
-        for fragment in ("executable premises passed, kernel check pending",
-                         "row theorem checked, production proof pending",
-                         "both production checker passes proved, translation pending",
-                         "RustSearchVerify exit 1", "Tactic `decide` failed to reduce",
-                         "match inspect capture.fst", "sorryAx",
-                         "unapproved dependency in Rust search verification"):
-            require(fragment in message, f"{model}: unexpected refusal: {message}")
-        print(f"{model}: engine {code}, rows and checker passes proved, full proof refused, strict 150")
+            require(cert["status"] == "violation" and cert["key"] == key and
+                    evidence["outcome"] == "failure" and
+                    claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
+                                           slot=0, traceStates=5), "uncertified named replay")
+        print(f"{model}: engine {code}, {verdict}, strict {strict}, "
+              f"installed wall {elapsed:.3f}s, receipt {claim['input']}", flush=True)
     require(len(runs) == 2 and None not in runs, "missing or repeated invocation")
 
 
