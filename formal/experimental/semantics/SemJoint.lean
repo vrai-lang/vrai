@@ -78,11 +78,11 @@ def faultBinding (g : Surface.Graph) (m : String) (name : String) : Bool :=
 
 def start : Val :=
   .record "State" ["x", "y"]
-    (.ofList [.int 0, .map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
+    (.ofList [.int 0, .map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
 
 def one : Val :=
   .record "State" ["x", "y"]
-    (.ofList [.int 1, .map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
+    (.ofList [.int 1, .map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
 
 theorem two_generated_checks :
     (inventoryOf joint "joint").map (·.generated.length) = some 2 := by decide +kernel

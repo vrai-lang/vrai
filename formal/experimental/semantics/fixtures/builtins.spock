@@ -1,0 +1,46 @@
+// Operators and built-in methods outside the slice are gaps before their operands run,
+// even where the Rust engine would fault inside an operand.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn concat(self) -> Bool {
+        ([1 / self.x] ++ [2]).len() == 2
+    }
+
+    fn concat_clean(self) -> Bool {
+        ([self.x] ++ [2]).len() == 2
+    }
+
+    fn seq_update(self) -> Bool {
+        [2, 7].update(0, 1 / self.x).len() == 2
+    }
+}
+
+model concat {
+    init = State::init;
+    next = State::next;
+    invariants = [State::concat];
+}
+
+model concat_clean {
+    init = State::init;
+    next = State::next;
+    invariants = [State::concat_clean];
+}
+
+model seq_update {
+    init = State::init;
+    next = State::next;
+    invariants = [State::seq_update];
+}

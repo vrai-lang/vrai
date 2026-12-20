@@ -18,7 +18,7 @@ set_option maxRecDepth 8192
 def st (x : Int) : Val := .record "State" ["x"] (.ofList [.int x])
 
 def natZero : Val :=
-  .record "State" ["a"] (.ofList [.map true (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
+  .record "State" ["a"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])
 
 abbrev H := Pred.verdict .holds
 abbrev F := Pred.verdict .fails
@@ -67,9 +67,9 @@ theorem set_domain_order :
 by label text, and the constant bound to the named atom `a` is that domain's second atom:
 the first successor adds 1 at `b`, the second adds 10 at `a`. -/
 theorem atom_domain_order :
-    observe atoms "listed" (.record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])) =
-      some (.done [.record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 1, .int 0])]),
-                   .record "State" ["m"] (.ofList [.map false (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 10])])] false,
+    observe atoms "listed" (.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0])])) =
+      some (.done [.record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 1, .int 0])]),
+                   .record "State" ["m"] (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 10])])] false,
             [H]) := by decide +kernel
 
 /-- Duplicate candidates are kept in the raw observation, including one equal only after
@@ -291,6 +291,37 @@ theorem conditional_difference_gap :
     gapRule (diagnoseAt widen "cond_difference" (st 1)) = some "set difference" := by
   decide +kernel
 
+/-! ## Static Nat and support regressions -/
+
+def natB (b : Bool) : Val :=
+  .record "State" ["a", "b"]
+    (.ofList [.map (.ofList [.atom "D" 0, .atom "D" 1]) (.ofList [.int 0, .int 0]), .bool b])
+
+/-- A `Map<D, Nat>` first branch makes the `if` a `Map<D, Nat>`: the update checks its value
+although the other branch is taken, in a predicate and through an untyped `let`. -/
+theorem nat_first_branch :
+    diagnoseAt natif "nat_first" (natB false) = some (.ok (some (.predicateFault 0))) := by
+  decide +kernel
+
+theorem nat_first_branch_violation : Violation natif "nat_first" [natB false] (.predicateFault 0) :=
+  checkViolation_sound (by decide +kernel)
+
+theorem nat_first_let : Violation natif "let_then" [natB false] .stepFault :=
+  checkViolation_sound (by decide +kernel)
+
+/-- An unchecked first branch makes the `if` an `Int` table, even when the `Map<D, Nat>`
+branch is taken: no fault, and the model is safe over both states. -/
+theorem int_first_branch : Safe natif "int_first" :=
+  checkSafe_sound (S := [natB false, natB true]) (by decide +kernel)
+
+/-- `++` and a sequence `update` are gaps before their faulting operands run. The `.len()`
+around `++` is read, since its receiver is statically a sequence, so the gap is the
+operator's. -/
+theorem unread_operator_first :
+    gapRule (diagnoseAt builtins "concat" (st 0)) = some "operator" ∧
+    gapRule (diagnoseAt builtins "concat_clean" (st 0)) = some "operator" ∧
+    gapRule (diagnoseAt builtins "seq_update" (st 0)) = some "method" := by decide +kernel
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -353,5 +384,11 @@ theorem conditional_difference_gap :
 #print axioms method_receiver_agrees
 #print axioms conditional_difference_gap
 #print axioms support_first
+#print axioms support_covers
+#print axioms nat_first_branch
+#print axioms nat_first_branch_violation
+#print axioms nat_first_let
+#print axioms int_first_branch
+#print axioms unread_operator_first
 
 end SourceSem.Controls

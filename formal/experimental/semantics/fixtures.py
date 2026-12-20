@@ -28,6 +28,8 @@ SOURCES = [
     ("predbound", HERE / "fixtures", "predbound.spock"),
     ("variant", HERE / "fixtures", "variant.spock"),
     ("method", HERE / "fixtures", "method.spock"),
+    ("natif", HERE / "fixtures", "natif.spock"),
+    ("builtins", HERE / "fixtures", "builtins.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

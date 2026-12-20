@@ -18,8 +18,7 @@ inductive Val where
   | atom (domain : String) (index : Nat)
   | ctor (type : String) (index : Nat) (args : Vals)
   | set (elems : Vals)
-  /-- `nat` marks a table stored in a `Map<K, Nat>` destination: its updates are checked. -/
-  | map (nat : Bool) (keys vals : Vals)
+  | map (keys vals : Vals)
   | seq (elems : Vals)
   | record (type : String) (names : List String) (vals : Vals)
 /-- An explicit list, so that equality on values derives. -/
@@ -39,20 +38,6 @@ def Vals.toList : Vals → List Val
 def Vals.ofList : List Val → Vals
   | [] => .nil
   | v :: vs => .cons v (Vals.ofList vs)
-
-mutual
-/-- Forget storage marks, for comparisons: a table equals its unmarked copy. -/
-def Val.erase : Val → Val
-  | .set xs => .set xs.erase
-  | .map _ ks vs => .map false ks.erase vs.erase
-  | .seq xs => .seq xs.erase
-  | .record t ns vs => .record t ns vs.erase
-  | .ctor t i args => .ctor t i args.erase
-  | v => v
-def Vals.erase : Vals → Vals
-  | .nil => .nil
-  | .cons v vs => .cons v.erase vs.erase
-end
 
 /-- The result of evaluating an expression. -/
 inductive Res (α : Type) where

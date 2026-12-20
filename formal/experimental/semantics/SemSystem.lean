@@ -76,7 +76,7 @@ inductive Loaded where
 def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Expr) → Loaded ⊕ Ctx
   | acc, [] => .inr ⟨fr, acc⟩
   | acc, (k, entry, e) :: rest =>
-    match eval budget ⟨fr, acc⟩ ⟨[], none⟩ e with
+    match eval budget ⟨fr, acc⟩ ⟨[], none, []⟩ e with
     | .ok v => evalConsts fr (acc ++ [(k, v)]) rest
     | .fault => .inl (.stop (.binding k entry))
     | .gap g => .inl (.gap g)
@@ -84,7 +84,7 @@ def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Ex
 def checkAssumptions (ctx : Ctx) : List (Scope.RequestOcc × FnItem) → Option Loaded
   | [] => none
   | (a, f) :: rest =>
-    match evalBlock budget ctx ⟨[], none⟩ f.body with
+    match evalBlock budget ctx ⟨[], none, []⟩ f.body with
     | .ok (.bool true) => checkAssumptions ctx rest
     | .ok (.bool false) => some (.stop (.assumptionFalse a.index))
     | .ok _ => some (.gap (.frame "assumption value"))
@@ -96,7 +96,7 @@ def blockSpan : Block → Span
 
 /-- Run an action body with an optional receiver. -/
 def runBody (ctx : Ctx) (self : Option Val) (f : FnItem) : Run :=
-  run budget ctx ⟨[], self⟩ (.mk (.block f.body) (blockSpan f.body))
+  run budget ctx ⟨[], self, []⟩ (.mk (.block f.body) (blockSpan f.body))
 
 /-- The candidates of `next` at a state, in order with duplicates, and the fault flag.
 The fragment's successors (section 2.2: ordered, deduplicated) are `successors` below,
@@ -166,7 +166,7 @@ def withinBound (fr : Frame) : Nat → TypeExpr → Val → Res Bool
     | _ => .gap (.construct "bound" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [_, t]) s, v =>
     match c.text, v with
-    | "Map", .map _ _ vs => allRes (withinBound fr n t) vs.toList
+    | "Map", .map _ vs => allRes (withinBound fr n t) vs.toList
     | _, _ => .gap (.construct "bounded value" s)
   | n + 1, .mk (.path ⟨[c], _⟩ [t]) s, v =>
     match c.text, v with
@@ -268,7 +268,7 @@ def preds (ctx : Ctx) (v : Val) : List Pred :=
     | .ok p => p.toList
     | .fault => [.verdict .faults]
     | .gap g => [.gap g]) ++
-    ctx.frame.requests.map fun (_, f) => predOf (evalBlock budget ctx ⟨[], some v⟩ f.body)
+    ctx.frame.requests.map fun (_, f) => predOf (evalBlock budget ctx ⟨[], some v, []⟩ f.body)
 
 def firstIndex (p : Pred → Bool) : Nat → List Pred → Option Nat
   | _, [] => none
