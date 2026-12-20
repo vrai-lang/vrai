@@ -19,7 +19,13 @@ check runner modules dump source model out mode="ready":
         *) exit 2 ;;
     esac
     for leaf in "${leaves[@]}"; do
-        df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
+        if ! df -k . /private/tmp | awk '
+            NR > 1 && ($4 !~ /^[0-9]+$/ || $4 < 14680064) { exit 1 }
+            END { if (NR != 3) exit 1 }
+        '; then
+            echo "Stopped before $leaf. Need 14 GiB free on both volumes." >&2
+            exit 1
+        fi
         sourceDir="$out"
         if [[ -f "$leaf.lean" ]]; then sourceDir="$PWD"; fi
         (cd "$sourceDir" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
@@ -52,3 +58,28 @@ checkpoint runner modules dump out:
     run assumptions checks ready
     run partial mixed preserve
     just readings "$out"
+
+# Run the identical gate in a fresh directory for each original model.
+cohort runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    check_model() {
+        just check {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$1" "$2" "$out/$3"
+    }
+    check_model fixtures/publish.spock workers publish
+    check_model fixtures/bounded_publish.spock workers bounded_publish
+    check_model ../../../spock/specs/tcommit.spock three_rms tcommit
+    just cohort-readings "$out"
+
+# Selection, size, assumption and invariant counts, policy, then ordered
+# successor counts and faults for each initial occurrence at the anchor.
+cohort-readings out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(out)}}
+    grep -Fx '("workers", 2, 0, 1, true, [(2, false)])' publish/FamilyModelEvidence.log
+    grep -Fx '("workers", 2, 0, 2, true, [(2, false)])' bounded_publish/FamilyModelEvidence.log
+    grep -Fx '("three_rms", 3, 0, 1, false, [(6, false)])' tcommit/FamilyModelEvidence.log
