@@ -77,6 +77,17 @@ def lookup (c : Context) (env : Env) (x : String) : Option Ty :=
 
 abbrev Infer := Env → Expr → Option Ty
 
+/-- Rust lowers a step and a direct action binding separately from a value.
+Only a step can pass step position down to branches and block tails. -/
+inductive Position where
+  | value
+  | step
+  | binding
+  deriving BEq
+
+def bodyPosition (f : FnItem) : Position :=
+  if f.kind == .action then .step else .value
+
 /-- Empty collection literals take their element type from the destination. -/
 def fits (infer : Expr → Option Ty) (ty : Ty) (e : Expr) : Bool :=
   match ty, e with
@@ -88,20 +99,21 @@ def bind (env : Env) (p : Pattern) (t : Ty) : Option Env :=
   | .mk (.path ⟨[x], _⟩) _, _ => some ((x.text, t) :: env)
   | .mk .wild _, _ => some env
   | .mk (.tuple [.mk (.path ⟨[x], _⟩) _, .mk (.path ⟨[y], _⟩) _]) _, .pair a b =>
-    some ((x.text, a) :: (y.text, b) :: env)
+    -- Bind left to right as in SemEval.bindPair. Lookup takes the newest name.
+    some ((y.text, b) :: (x.text, a) :: env)
   | _, _ => none
 
-def statement (c : Context) (go : Infer) (env : Env) : Stmt → Option Env
-  | .let_ p annotation value _ => do
+def statement (c : Context) (init value : Infer) (env : Env) : Stmt → Option Env
+  | .let_ p annotation e _ => do
     let t ← match annotation with
-      | none => go env value
+      | none => init env e
       | some a => do
         let expected ← c.ty a
-        guard (fits (go env) expected value)
+        guard (fits (init env) expected e)
         pure expected
     bind env p t
   | .require e _ => do
-    guard (go env e == some .boolean)
+    guard (value env e == some .boolean)
     return env
   | .requireLet .. => none
 
@@ -131,28 +143,29 @@ def argument (c : Context) (ev : Expr → Option Ty) (self : Ty) : Param × Arg 
   | (.mk _ t _, .mk none e) => (resolve c.aliases self 64 t).any (fits ev · e)
   | _ => false
 
-def call (c : Context) (ev : Expr → Option Ty) (self : Ty)
+def call (c : Context) (ev : Expr → Option Ty) (pos : Position) (kind : FnKind) (self : Ty)
     (params : List Param) (result : TypeExpr) (args : List Arg) : Option Ty :=
-  if params.length == args.length && (params.zip args).all (argument c ev self) then
+  if (pos != .value || kind == .fn) &&
+      params.length == args.length && (params.zip args).all (argument c ev self) then
     resolve c.aliases self 64 result
   else none
 
-def operation (c : Context) (ev : Expr → Option Ty) (name op : String)
+def operation (c : Context) (ev : Expr → Option Ty) (pos : Position) (name op : String)
     (receiver : Bool) (args : List Arg) : Option Ty := do
   let iface ← c.effects.find? (·.name.text == name)
   let t ← iface.items.find? (·.name.text == op)
   guard (t.selfParam.isSome == receiver)
-  call c ev (.handle name) t.params t.ret args
+  call c ev pos t.kind (.handle name) t.params t.ret args
 
-def method (c : Context) (ev : Expr → Option Ty) (recv : Ty) (name : String)
+def method (c : Context) (ev : Expr → Option Ty) (pos : Position) (recv : Ty) (name : String)
     (args : List Arg) : Option Ty := do
   match recv, name, args with
-  | .handle i, _, _ => operation c ev i name true args
+  | .handle i, _, _ => operation c ev pos i name true args
   | .named owner, _, _ =>
     guard (owner == c.owner.name.text)
     let f ← c.methods.find? (·.name.text == name)
     guard f.selfParam.isSome
-    call c ev c.selfTy f.params f.ret args
+    call c ev pos f.kind c.selfTy f.params f.ret args
   | .seq _, "len", [] => return .integer
   | .map k v, "update", [.mk none x, .mk none y] =>
     guard (fits ev k x && fits ev v y)
@@ -178,12 +191,15 @@ def same (ev : Expr → Option Ty) : List Expr → Option Ty
     guard (es.all (fits ev first))
     return first
 
-def infer (c : Context) : Nat → Infer
-  | 0 => fun _ _ => none
-  | n + 1 => fun env (.mk k span) => do
-    let go := infer c n
+def infer (c : Context) : Nat → Position → Infer
+  | 0 => fun _ _ _ => none
+  | n + 1 => fun pos env (.mk k span) => do
+    let go := infer c n .value
     let ev := go env
-    let block := fun xs b => go xs (.mk (.block b) span)
+    -- A direct binding permits the call itself, never actions inside its
+    -- receiver, arguments, or a nested value-producing block or conditional.
+    let branch := infer c n (if pos == .step then .step else .value)
+    let block := fun xs b => branch xs (.mk (.block b) span)
     let extend := fun bs => List.foldlM (binder c go) env bs
     match k with
     | .bool _ => return .boolean
@@ -215,32 +231,35 @@ def infer (c : Context) : Nat → Infer
       return t
     | .binary op a b => binary op (← ev a) (← ev b)
     | .block (.mk ss tail _) =>
-      let scope ← ss.foldlM (statement c go) env
-      go scope tail
+      let init := infer c n (if pos == .step then .binding else .value)
+      let scope ← ss.foldlM (statement c init go) env
+      branch scope tail
     | .if_ cond yes (some no) =>
       guard (fits ev .boolean cond)
       let t ← block env yes
-      guard (fits ev t no)
+      guard (fits (branch env) t no)
       return t
     | .any bs body =>
+      guard (pos == .step)
       let scope ← extend bs
       match body with
-      | .arms es => same (go scope) es
+      | .arms es => same (branch scope) es
       | .block b => block scope b
     | .quant q bs b =>
       guard (q == .all || q == .exists_)
-      guard ((← block (← extend bs) b) == .boolean)
+      guard ((← go (← extend bs) (.mk (.block b) span)) == .boolean)
       return .boolean
-    | .method r op args => method c ev (← ev r) op.text args
-    | .call (.mk (.path ⟨[i, op], _⟩) _) args => operation c ev i.text op.text false args
+    | .method r op args => method c ev pos (← ev r) op.text args
+    | .call (.mk (.path ⟨[i, op], _⟩) _) args => operation c ev pos i.text op.text false args
     | .call (.mk (.path ⟨[name], _⟩) _) args =>
       match name.text, args with
       | "one_of", [.mk none xs] =>
+        guard (pos == .binding)
         let .set t ← ev xs | none
         return t
       | _, _ =>
         let f ← c.functions.find? (·.name.text == name.text)
-        call c ev c.selfTy f.params f.ret args
+        call c ev pos f.kind c.selfTy f.params f.ret args
     | _ => none
 
 def parameters (c : Context) (f : FnItem) : Option Env :=
@@ -248,7 +267,7 @@ def parameters (c : Context) (f : FnItem) : Option Env :=
 
 def accepts (c : Context) (f : FnItem) : Bool :=
   match parameters c f, c.ty f.ret with
-  | some env, some t => infer c 256 env (.mk (.block f.body) f.span) == some t
+  | some env, some t => infer c 256 (bodyPosition f) env (.mk (.block f.body) f.span) == some t
   | _, _ => false
 
 end ActionTypes

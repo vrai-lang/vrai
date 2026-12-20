@@ -2664,6 +2664,83 @@
    "message": "a collection that holds a handler: a trait's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)"
   }
  },
+ "var7_position_action_arg.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_branch.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_position_action_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_inner.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_receiver.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_action_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_position_pure_field.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_position_second_bool.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Int`, found `Bool`"
+  }
+ },
+ "var7_position_second_int.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 2,
+   "kind": "ok"
+  }
+ },
  "var7_private_ctor.spock": {
   "exit": 150,
   "m": {
@@ -3461,6 +3538,55 @@
   "m": {
    "kind": "error",
    "message": "`H::readit` uses a `spec fn` and cannot be called in action `H::tick`"
+  }
+ },
+ "var7_steps_any.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`any { .. }` chooses between steps, in an action; for booleans write `||`"
+  }
+ },
+ "var7_steps_any_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_steps_choice.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of chooses in an action: `let x = one_of(s);`"
+  }
+ },
+ "var7_steps_choice_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 3,
+   "kind": "ok"
+  }
+ },
+ "var7_steps_let.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_steps_tail_pure.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
+  }
+ },
+ "var7_steps_typed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::helper is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
   }
  },
  "var7_stored_after.spock": {

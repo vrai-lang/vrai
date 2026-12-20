@@ -490,6 +490,17 @@ private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
     (var7OwnerMove, "m", false, true),
     (var7PairDrop, "m", false, true),
     (var7PairedOpaque, "m", false, true),
+    (var7PositionActionArg, "m", false, true),
+    (var7PositionActionBranch, "m", true, true),
+    (var7PositionActionField, "m", false, true),
+    (var7PositionActionGuard, "m", false, true),
+    (var7PositionActionInner, "m", false, true),
+    (var7PositionActionNested, "m", false, true),
+    (var7PositionActionReceiver, "m", false, true),
+    (var7PositionActionValue, "m", false, true),
+    (var7PositionPureField, "m", true, true),
+    (var7PositionSecondBool, "m", false, true),
+    (var7PositionSecondInt, "m", true, true),
     (var7PrivateCtor, "m", false, true),
     (var7PureArity, "m", false, true),
     (var7PureChainMissing, "m", false, true),
@@ -501,7 +512,12 @@ private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
     (var7PureFreeCaller, "m", false, true),
     (var7PureHelper, "m", false, true),
     (var7PureNested, "m", false, true),
-    (var7PureOpArg, "m", false, true),
+    (var7PureOpArg, "m", false, true)
+  ]
+
+private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
+
+private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (var7PureSplit, "m", true, true),
     (var7PureStatic, "m", false, true),
     (var7PureTail, "m", false, true),
@@ -512,12 +528,7 @@ private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
     (var7ReadStateTag, "m", false, true),
     (var7RecvAliasOk, "m", true, false),
     (var7RecvBound, "m", false, false),
-    (var7RecvClosure, "m", false, false)
-  ]
-
-private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
-
-private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7RecvClosure, "m", false, false),
     (var7RecvClosureOk, "m", true, false),
     (var7RecvConst, "m", false, true),
     (var7RecvConstOk, "m", true, true),
@@ -539,7 +550,12 @@ private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RecvMethodOk, "m", true, false),
     (var7RecvNextArg, "m", false, false),
     (var7RecvNextBorrowEffect, "m", true, true),
-    (var7RecvNextFn, "m", false, false),
+    (var7RecvNextFn, "m", false, false)
+  ]
+
+private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
+
+private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RecvNextNoarg, "m", false, false),
     (var7RecvNextScalar, "m", false, false),
     (var7RecvNextSelf, "m", false, true),
@@ -551,12 +567,7 @@ private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RecvSignature, "m", false, false),
     (var7RecvSignatureOk, "m", true, false),
     (var7RecvValid, "m", true, true),
-    (var7RegistryAlias, "m", false, true)
-  ]
-
-private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
-
-private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7RegistryAlias, "m", false, true),
     (var7RegistryArity, "m", false, true),
     (var7RegistryArityOk, "m", true, true),
     (var7RegistryBadLast, "m", false, true),
@@ -581,7 +592,12 @@ private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RegistryOwner, "m", false, true),
     (var7RegistryParamOrder, "m", false, true),
   -- exception: last declaration hides a different operation set
-    (var7RegistryShadowFirst, "m", false, true),
+    (var7RegistryShadowFirst, "m", false, true)
+  ]
+
+private theorem batch14_ok : batch14.all agreesRow = true := by decide +kernel
+
+private def batch15 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RegistrySplitBound, "m", true, true),
     (var7RegistrySplitReverse, "m", true, true),
     (var7RegistryTypeAfter, "m", false, true),
@@ -593,12 +609,7 @@ private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
     (var7ReservedCtor, "m", true, true),
     (var7ReservedSelfI8, "m", false, true),
     (var7ReservedSelfU32, "m", false, true),
-    (var7ReservedStateI8, "m", true, false)
-  ]
-
-private theorem batch14_ok : batch14.all agreesRow = true := by decide +kernel
-
-private def batch15 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7ReservedStateI8, "m", true, false),
     (var7ReservedStateOption, "m", false, false),
     (var7ReservedStateOther, "m", true, false),
     (var7ReservedUnused, "m", false, true),
@@ -619,7 +630,12 @@ private def batch15 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootRangeFn, "m", false, true),
     (var7RootRangeLocal, "m", false, true),
     (var7RootRangeTuple, "m", false, true),
-    (var7RootUnusedCarrier, "m", false, true),
+    (var7RootUnusedCarrier, "m", false, true)
+  ]
+
+private theorem batch15_ok : batch15.all agreesRow = true := by decide +kernel
+
+private def batch16 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootUnusedDerived, "m", false, true),
     (var7SelfCallBadArg, "m", false, true),
     (var7SiblingHandler, "b", false, true),
@@ -627,16 +643,18 @@ private def batch15 : List (Surface.Graph × String × Bool × Bool) := [
     (var7SpecInStep, "m", false, true),
     (var7SpecIndirect, "m", false, true),
     (var7SpecViaHandler, "m", false, true),
+    (var7StepsAny, "m", false, true),
+    (var7StepsAnyOk, "m", true, true),
+    (var7StepsChoice, "m", false, true),
+    (var7StepsChoiceOk, "m", true, true),
+    (var7StepsLet, "m", true, true),
+    (var7StepsTailPure, "m", false, true),
+    (var7StepsTyped, "m", false, true),
   -- exception: stored generic instance with a later implementation
     (var7StoredAfter, "m", false, true),
     (var7StoredAlias, "m", false, true),
     (var7StoredAmbiguous, "m", false, true),
-    (var7StoredBare, "m", false, true)
-  ]
-
-private theorem batch15_ok : batch15.all agreesRow = true := by decide +kernel
-
-private def batch16 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7StoredBare, "m", false, true),
     (var7StoredDual, "m", false, true),
     (var7StoredDualOk, "m", true, true),
   -- exception: generic storage in an uninstantiated struct
@@ -652,7 +670,12 @@ private def batch16 : List (Surface.Graph × String × Bool × Bool) := [
     (var7StoredPlain, "m", false, true),
     (var7StoredQualified, "m", false, true),
     (var7StoredTwoArgs, "m", false, true),
-    (var7StoredUnknown, "m", false, true),
+    (var7StoredUnknown, "m", false, true)
+  ]
+
+private theorem batch16_ok : batch16.all agreesRow = true := by decide +kernel
+
+private def batch17 : List (Surface.Graph × String × Bool × Bool) := [
     (var7StoredUnknownMono, "m", false, true),
     (var7StoredUnselected, "m", true, true),
     (var7StoredUnused, "m", true, true),
@@ -670,12 +693,7 @@ private def batch16 : List (Surface.Graph × String × Bool × Bool) := [
     (var7TypesArg, "m", false, true),
     (var7TypesArithmetic, "m", false, true),
     (var7TypesBlock, "m", false, true),
-    (var7TypesBody, "m", false, true)
-  ]
-
-private theorem batch16_ok : batch16.all agreesRow = true := by decide +kernel
-
-private def batch17 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7TypesBody, "m", false, true),
     (var7TypesBool, "m", true, true),
     (var7TypesBranch, "m", false, true),
     (var7TypesChained, "m", false, true),
@@ -689,7 +707,12 @@ private def batch17 : List (Surface.Graph × String × Bool × Bool) := [
     (var7TypesForward, "m", false, true),
     (var7TypesForwardOk, "m", true, true),
     (var7TypesFresh, "m", false, true),
-    (var7TypesHelperOk, "m", true, true),
+    (var7TypesHelperOk, "m", true, true)
+  ]
+
+private theorem batch17_ok : batch17.all agreesRow = true := by decide +kernel
+
+private def batch18 : List (Surface.Graph × String × Bool × Bool) := [
     (var7TypesInverted, "m", false, true),
     (var7TypesKeyed, "mem", false, true),
     (var7TypesKeyed, "tail", false, true),
@@ -707,12 +730,7 @@ private def batch17 : List (Surface.Graph × String × Bool × Bool) := [
     (var7TypesPairOk, "m", true, true),
     (var7TypesPairOwner, "m", false, true),
     (var7TypesPrivate, "m", false, true),
-    (var7TypesSecond, "m", false, true)
-  ]
-
-private theorem batch17_ok : batch17.all agreesRow = true := by decide +kernel
-
-private def batch18 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7TypesSecond, "m", false, true),
     (var7TypesSecondOk, "m", true, true),
     (var7TypesSelfField, "m", false, true),
     (var7TypesShorthand, "m", false, true),
@@ -726,7 +744,12 @@ private def batch18 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnboundHandler, "m", false, true),
     (var7UnboundSibling, "m", false, true),
     (var7UnboundSibling, "other", true, true),
-    (var7UnknownMethod, "m", false, true),
+    (var7UnknownMethod, "m", false, true)
+  ]
+
+private theorem batch18_ok : batch18.all agreesRow = true := by decide +kernel
+
+private def batch19 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnrelatedOp, "m", true, true),
     (var7UnselectedDecl, "m", false, true),
     (var7UnselectedHandler, "m", false, true),
@@ -744,12 +767,7 @@ private def batch18 : List (Surface.Graph × String × Bool × Bool) := [
     (var7WidthChainInitI8, "m", false, false),
     (var7WidthChainInitU16, "m", false, false),
     (var7WidthChainOk, "m", true, false),
-    (var7WidthChainU16, "m", false, false)
-  ]
-
-private theorem batch18_ok : batch18.all agreesRow = true := by decide +kernel
-
-private def batch19 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7WidthChainU16, "m", false, false),
     (var7WidthInitI8, "m", false, false),
     (var7WidthInitU16, "m", false, false),
     (var7WidthNextI16, "m", false, false),
@@ -763,7 +781,12 @@ private def batch19 : List (Surface.Graph × String × Bool × Bool) := [
     (var7WidthOkAlias, "m", true, false),
     (var7WidthOkF32, "m", true, false),
     (var7WidthOkI08, "m", true, false),
-    (var7WidthOkI128, "m", true, false),
+    (var7WidthOkI128, "m", true, false)
+  ]
+
+private theorem batch19_ok : batch19.all agreesRow = true := by decide +kernel
+
+private def batch20 : List (Surface.Graph × String × Bool × Bool) := [
     (var7WidthOkI8, "m", true, false),
     (var7WidthOwnerAliasU16, "m", false, false),
     (var7WidthOwnerI8, "m", false, false),
@@ -782,12 +805,7 @@ private def batch19 : List (Surface.Graph × String × Bool × Bool) := [
     (varInitFreshTuple, "good", false, true),
     (varInitFreshTwice, "good", false, true),
     (varInstRebindTuplepat, "good", false, true),
-    (varKeyAliasTwoTakes, "good", false, true)
-  ]
-
-private theorem batch19_ok : batch19.all agreesRow = true := by decide +kernel
-
-private def batch20 : List (Surface.Graph × String × Bool × Bool) := [
+    (varKeyAliasTwoTakes, "good", false, true),
     (varKeyNestedLet, "good", true, true),
   -- exception: handle discipline: a key parameter rebound by a `let`
     (varKeyParamRebound, "good", false, true),
@@ -802,7 +820,12 @@ private def batch20 : List (Surface.Graph × String × Bool × Bool) := [
     (varNestedIfLet, "good", true, true),
     (varNestedUse, "good", true, true),
     (varQuantBinder, "good", true, true),
-    (varSelfBlockalias, "good", false, true),
+    (varSelfBlockalias, "good", false, true)
+  ]
+
+private theorem batch20_ok : batch20.all agreesRow = true := by decide +kernel
+
+private def batch21 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfFnarg, "good", false, true),
     (varSelfIfalias, "good", false, true),
     (varSelfRecordLocal, "good", false, true),
@@ -820,12 +843,7 @@ private def batch20 : List (Surface.Graph × String × Bool × Bool) := [
     (writeRead, "zero", true, true),
     (twoCounters, "m", true, true),
     (initOrder, "m", true, true),
-    (keyedLog, "mem", true, true)
-  ]
-
-private theorem batch20_ok : batch20.all agreesRow = true := by decide +kernel
-
-private def batch21 : List (Surface.Graph × String × Bool × Bool) := [
+    (keyedLog, "mem", true, true),
     (keyedLog, "tail", true, true)
   ]
 

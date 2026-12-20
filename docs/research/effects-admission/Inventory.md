@@ -482,7 +482,7 @@ and full Rust expression typing remain outside the claim.
 
 At `23f99e7d3` 33 of the new Rust rejections loaded and four refused
 later. All 37 now refuse at the offending method. The 20 positive selections
-still load. All 616 prior rows retain their flags. The gate now covers **673
+still load. All 616 prior rows retain their flags. At `f3cad2f70` the gate covered **673
 selections in 593 files**, including 477 effect selections.
 
 Across the original 466 runs there are **0 READY**, 71 GAP, 338 REFUSE,
@@ -490,6 +490,38 @@ Across the original 466 runs there are **0 READY**, 71 GAP, 338 REFUSE,
 change direction in this step. `map_domain`, `map_shadow` and `spec_via_fresh`
 now refuse earlier. This eliminates the observed false admissions in that
 comparison. It does not establish universal checker agreement.
+
+### Tuple shadowing and action calls in values (rows 143 and 144)
+
+`ActionTypes.bind` binds a pair from left to right, as in
+[`SemEval.bindPair`](../../../formal/experimental/semantics/SemEval.lean).
+`pair_shadows_left` proves that lookup of a repeated name finds the second type.
+The two operand orders expose both a false admission and a false refusal.
+
+Rust separates [expression calls](../../../spock/crates/spock_types/src/lower.rs#L4882-L4889),
+[direct action bindings](../../../spock/crates/spock_types/src/lower.rs#L6689-L6777)
+and [steps](../../../spock/crates/spock_types/src/lower.rs#L6836-L7012).
+`ActionTypes.infer` keeps step position in action tails, their blocks and branches.
+An action may also be the entire initializer of a step's `let`. Receivers, arguments,
+conditions, fields and ordinary function bodies require values. A binding does
+not extend permission to call actions into a nested value expression.
+`value_call_is_function` proves that the declaration check for a value call
+can succeed only for a function. `any` requires a step and `one_of` requires
+a direct binding. These checks concern admission. Execution can still refuse
+unsupported forms.
+
+| Case | Controls for `call_position_admission` |
+|---|---|
+| Repeated tuple name | [second bool](../../../formal/experimental/semantics/fixtures/var7_position_second_bool.spock), [second int](../../../formal/experimental/semantics/fixtures/var7_position_second_int.spock) |
+| Action and function in a field, valid action tail | [action field](../../../formal/experimental/semantics/fixtures/var7_position_action_field.spock), [pure field](../../../formal/experimental/semantics/fixtures/var7_position_pure_field.spock), [tail](../../../formal/experimental/semantics/fixtures/var7_types_helper_ok.spock) |
+| Other value positions | [action arg](../../../formal/experimental/semantics/fixtures/var7_position_action_arg.spock), [action guard](../../../formal/experimental/semantics/fixtures/var7_position_action_guard.spock), [action inner](../../../formal/experimental/semantics/fixtures/var7_position_action_inner.spock), [action nested](../../../formal/experimental/semantics/fixtures/var7_position_action_nested.spock), [action receiver](../../../formal/experimental/semantics/fixtures/var7_position_action_receiver.spock), [action value](../../../formal/experimental/semantics/fixtures/var7_position_action_value.spock), [tail pure](../../../formal/experimental/semantics/fixtures/var7_steps_tail_pure.spock), [typed](../../../formal/experimental/semantics/fixtures/var7_steps_typed.spock) |
+| Action branch and typed binding | [action branch](../../../formal/experimental/semantics/fixtures/var7_position_action_branch.spock), [let](../../../formal/experimental/semantics/fixtures/var7_steps_let.spock) |
+| Step and binding choices | [any](../../../formal/experimental/semantics/fixtures/var7_steps_any.spock), [any ok](../../../formal/experimental/semantics/fixtures/var7_steps_any_ok.spock), [choice](../../../formal/experimental/semantics/fixtures/var7_steps_choice.spock), [choice ok](../../../formal/experimental/semantics/fixtures/var7_steps_choice_ok.spock) |
+
+At `f3cad2f70`, Lean loaded all 12 new Rust rejections and refused the
+valid integer-second tuple. All 18 new selections now agree with Rust.
+The 673 existing selections and the original 466-run comparison are unchanged.
+The gate covers 691 selections in 611 files, including 495 effect selections.
 
 ### Exposure of the four pilot selections
 

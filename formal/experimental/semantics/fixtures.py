@@ -213,7 +213,7 @@ def part(ident: str) -> int:
     if ident.startswith(("var7Calls", "var7TypesA", "var7TypesB", "var7TypesC",
                          "var7TypesKeyedLocal")):
         return 1
-    if ident.startswith(("var7TypesE", "var7TypesF", "var7TypesH", "var7TypesI",
+    if ident.startswith(("var7Steps", "var7TypesE", "var7TypesF", "var7TypesH", "var7TypesI",
                          "var7TypesKeyedUnselected", "var7TypesL", "var7TypesN", "var7TypesO")):
         return 2
     if ident.startswith(("var7Feat", "var7Recv", "var7Width", "var7Reserved", "var7HeadImpl",

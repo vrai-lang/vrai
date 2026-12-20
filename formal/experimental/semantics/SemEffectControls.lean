@@ -884,8 +884,9 @@ theorem builtin_owner_admission :
 
 /-- Calls must supply one well-typed positional argument per parameter. -/
 theorem action_arguments {c : ActionTypes.Context} {ev : Surface.Expr → Option ActionTypes.Ty}
+    {pos : ActionTypes.Position} {kind : Surface.FnKind}
     {self result : ActionTypes.Ty} {params : List Surface.Param} {args : List Surface.Arg}
-    {ret : Surface.TypeExpr} (h : ActionTypes.call c ev self params ret args = some result) :
+    {ret : Surface.TypeExpr} (h : ActionTypes.call c ev pos kind self params ret args = some result) :
     params.length = args.length ∧
     (∀ p ∈ params.zip args, ActionTypes.argument c ev self p = true) ∧
     ActionTypes.resolve c.aliases self 64 ret = some result := by
@@ -893,13 +894,13 @@ theorem action_arguments {c : ActionTypes.Context} {ev : Surface.Expr → Option
   split at h <;> try contradiction
   rename_i ok
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ok
-  exact ⟨ok.1, ok.2, h⟩
+  exact ⟨ok.1.2, ok.2, h⟩
 
 /-- No unknown result or exhausted derivation counts as an accepted body. -/
 theorem action_results {c : ActionTypes.Context} {f : Surface.FnItem}
     (h : ActionTypes.accepts c f = true) :
     ∃ env t, ActionTypes.parameters c f = some env ∧ c.ty f.ret = some t ∧
-      (ActionTypes.infer c 256 env (.mk (.block f.body) f.span) == some t) = true := by
+      (ActionTypes.infer c 256 (ActionTypes.bodyPosition f) env (.mk (.block f.body) f.span) == some t) = true := by
   unfold ActionTypes.accepts at h
   split at h <;> try contradiction
   rename_i env t params ret
@@ -950,6 +951,43 @@ theorem action_type_admission :
       frameGap (load var7TypesKeyedUnselected m) ==
         some "handle discipline: unsupported action types in Tail::append" &&
       match load var7TypesKeyedLocal m with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- Ordinary expression calls cannot resolve to actions, regardless of the
+receiver or the result type of the declaration. -/
+theorem value_call_is_function {c : ActionTypes.Context} {ev : Surface.Expr → Option ActionTypes.Ty}
+    {kind : Surface.FnKind} {self result : ActionTypes.Ty} {params : List Surface.Param}
+    {args : List Surface.Arg} {ret : Surface.TypeExpr}
+    (ok : ActionTypes.call c ev .value kind self params ret args = some result) :
+    kind = .fn := by
+  cases kind with
+  | fn => rfl
+  | action => simp [ActionTypes.call, show (ActionTypes.Position.value != .value) = false from rfl,
+                    show (Surface.FnKind.action == .fn) = false from rfl] at ok
+
+/-- As in `bindPair`, a repeated name refers to the second component. -/
+theorem pair_shadows_left (env : ActionTypes.Env) (x : String) (a b : ActionTypes.Ty)
+    (s l r : Surface.Span) :
+    let name := fun p => Surface.Pattern.mk (.path ⟨[⟨x, p⟩], p⟩) p
+    (ActionTypes.bind env (.mk (.tuple [name l, name r]) s) (.pair a b) >>=
+      fun bound => bound.lookup x) = some b := by
+  simp [ActionTypes.bind, List.lookup]
+
+/-- The last tuple binding wins in either order. Action calls belong in
+steps and direct bindings, while ordinary functions may also appear in values. -/
+theorem call_position_admission :
+    ([
+      ([var7PositionSecondBool, var7PositionActionField, var7PositionActionArg,
+        var7PositionActionGuard, var7PositionActionInner, var7PositionActionReceiver,
+        var7PositionActionValue, var7StepsTyped, var7StepsAny, var7StepsChoice], "tick"),
+      ([var7PositionActionNested], "read"),
+      ([var7StepsTailPure], "project")
+    ] : List (List Surface.Graph × String)).all (fun (gs, name) =>
+      gs.all fun g => frameGap (load g "m") =
+        some ("handle discipline: unsupported action types in H::" ++ name)) = true ∧
+    [var7PositionSecondInt, var7PositionPureField, var7TypesHelperOk,
+     var7PositionActionBranch, var7StepsLet, var7StepsAnyOk, var7StepsChoiceOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
@@ -1006,6 +1044,9 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.action_results
 #print axioms SourceSem.EffectControls.admitted_actions
 #print axioms SourceSem.EffectControls.action_type_admission
+#print axioms SourceSem.EffectControls.value_call_is_function
+#print axioms SourceSem.EffectControls.pair_shadows_left
+#print axioms SourceSem.EffectControls.call_position_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts
