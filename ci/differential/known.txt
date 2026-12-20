@@ -1,0 +1,2 @@
+# KEY PAIR CLASS REASON: reviewed disagreements a run tolerates. A listed entry that no
+# longer occurs fails the run, so the list cannot go stale.

@@ -1,0 +1,62 @@
+# F0029 production differential (docs/research/f0029-differential.md).
+# DRIVER is an experimental-driver-install directory, PRODUCTION the output of
+# `production-modules` on it. Runs need the host's guarded lane_lean.py, so they are host
+# runs, not hosted CI. Every WORK and OUT path must not exist yet.
+
+default:
+    @just --list
+
+# Tool-free: generator determinism, cell classes, planted differences, minimizer.
+test:
+    python3 -B test_differential.py
+
+# Guarded single-crate builds of spock and the exporter at this checkout.
+tools delivery out:
+    just -f ../../formal/experimental/f0029/justfile experimental-record-tools {{quote(delivery)}} {{quote(out)}}
+
+# The production `pipeline verdict` modules on top of an installation (67 guarded leaves).
+production-modules runner driver out:
+    {{quote(driver)}}/proof-only/python -B production_modules.py {{quote(runner)}} {{quote(driver)}} {{quote(out)}}
+
+# Everything from a clean checkout: Lean modules, tools, installation, production modules.
+install delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    mkdir "$out/modules"
+    runner="$delivery/lane_lean.py"
+    f0029=../../formal/experimental/f0029/justfile
+    just -f "$f0029" experimental-induction-modules "$runner" "$out/modules"
+    just -f "$f0029" experimental-driver-modules "$runner" "$out/modules"
+    just -f "$f0029" experimental-record-tools "$delivery" "$out/tools"
+    just -f "$f0029" experimental-driver-install "$runner" "$out/modules" "$out/tools/surface_ast_dump" "$out/tools/spock" "$out/driver"
+    "$out/driver/proof-only/python" -B production_modules.py "$runner" "$out/driver" "$out/production"
+
+# PR size: the corpus, the regressions and 40 seeds, with floors.
+pr driver production work:
+    {{quote(driver)}}/proof-only/python -B diff.py run {{quote(driver)}} {{quote(production)}} {{quote(work)}} \
+        --seeds 1:40 --min-safe 20 --min-violation 20 --min-reached 30
+
+# Nightly: 400 seeds and minimization of every new disagreement.
+nightly driver production work seeds="1:400":
+    {{quote(driver)}}/proof-only/python -B diff.py run {{quote(driver)}} {{quote(production)}} {{quote(work)}} \
+        --seeds {{seeds}} --min-safe 100 --min-violation 100 --min-reached 34 --shrink
+
+# Any seed range and flags, for investigation.
+run driver production work *args:
+    {{quote(driver)}}/proof-only/python -B diff.py run {{quote(driver)}} {{quote(production)}} {{quote(work)}} {{args}}
+
+# All three checkers on one file, every model or one.
+one driver production file *args:
+    {{quote(driver)}}/proof-only/python -B diff.py one {{quote(driver)}} {{quote(production)}} {{quote(file)}} {{args}}
+
+# The construct table of a finished run.
+coverage work:
+    python3 -B diff.py coverage {{quote(work)}}
+
+# Constructs the generator writes for a seed range, without running a checker.
+static seeds dump:
+    python3 -B diff.py static {{seeds}} {{quote(dump)}}
