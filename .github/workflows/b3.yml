@@ -7,6 +7,7 @@ on:
       - "ci/experimental/f0029/**"
       - "spock/crates/spock/src/certified_strict/search*"
       - "spock/crates/spock/src/certified_strict/search/**"
+      - "spock/crates/spock/tests/fixtures/singleton_search.spock"
       - "spock/crates/spock_engine/src/search.rs"
       - "spock/specs/lost_update.spock"
       - "spock/specs/tcommit.spock"
@@ -44,7 +45,7 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Rebuild checker, certify three searches and challenge the receipts
+      - name: Rebuild checker, certify five searches and challenge the receipts
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
       - name: Recheck the 34-state tcommit closure in a fresh invocation
         run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"

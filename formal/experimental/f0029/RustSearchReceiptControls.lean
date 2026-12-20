@@ -1,7 +1,27 @@
 import RustSearchVerify
 import RustSearchReading
 
-/- Run on each verified capture. No model-specific input to the projections. -/
+-- The second row is indispensable on the three-state Lost Update
+-- cover and the five-state replay. Other captures need not have one.
+namespace F0029.RustSearch.Kernel
+set_option Elab.async false
+set_option maxRecDepth 32768
+set_option maxHeartbeats 64000000
+
+private def dropRow (p : Packet) : Packet :=
+  match p.answer with
+  | .closure xs =>
+    let rest := xs.eraseIdx 1
+    {p with answer := .closure rest, distinct := rest.length}
+  | .invariant name xs => {p with answer := .invariant name (xs.eraseIdx 1)}
+
+theorem missingRow :
+    (checkComponents (dropRow capture.1) capture.2.1).toOption.isNone = true := by
+  decide +kernel
+
+run_cmd Induction.audit ``missingRow
+end F0029.RustSearch.Kernel
+
 namespace F0029.RustSearch.Run
 open Pipeline.Surface
 set_option Elab.async false

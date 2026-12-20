@@ -14,15 +14,10 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
-SOURCE = CASES["SOURCE"]
+MODELS = CASES["MODELS"]
 require = CASES["require"]
 HEADER = "front/family/ParametricInput.lean"
 HEADER_ATTACKS = ("header", "resealed header")
-MODELS = {
-    "three_rms": (SOURCE.with_name("tcommit.spock"), 0, 34, "State::consistent"),
-    "one_proc": (SOURCE, 0, 3, "State::no_lost_update"),
-    "two_procs": (SOURCE, 12, 0, "State::no_lost_update"),
-}
 
 
 def invoke(directory: Path, model: str) -> dict:
@@ -117,8 +112,7 @@ def substitutions(directory: Path) -> None:
 
 
 def captures(directory: Path, scratch: Path) -> None:
-    runs = {CASES["compare"](directory, scratch, model, code, source, entries)
-            for model, (source, code, entries, _) in MODELS.items()}
+    runs = {CASES["compare"](directory, scratch, model) for model in MODELS}
     require(len(runs) == len(MODELS), "reused nonce")
     damaged(directory)
     substitutions(directory)
@@ -172,12 +166,12 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                     evidence["outcome"] == "complete" and
                     claim["result"] == dict(kind="closure", entries=entries), "uncertified closure")
         else:
-            require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
+            require(len(report["trace"]) == entries and report["outcome"]["name"] == invariant,
                     "wrong replay")
             require(cert["status"] == "violation" and cert["key"] == key and
                     evidence["outcome"] == "failure" and
                     claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
-                                           slot=0, traceStates=5), "uncertified named replay")
+                                           slot=0, traceStates=entries), "uncertified named replay")
         if reports is not None:
             if repeat:
                 prior = CASES["parse"]((reports / "three_rms.json").read_bytes())

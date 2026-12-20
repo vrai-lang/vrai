@@ -112,17 +112,15 @@ elab "certifyRows" : tactic => do
 
 theorem checked : Components capture.1 capture.2.1 capture.2.2 := by certifyRows
 
--- Controls on every checked capture. Require actual refusal,
--- even if the proposed answer and count could both be changed.
-private def dropRow (p : Packet) : Packet :=
+-- Even a singleton has evidence to remove. Keep the closure count
+-- consistent and the reported invariant unchanged.
+private def emptyEvidence (p : Packet) : Packet :=
   match p.answer with
-  | .closure xs =>
-    let rest := xs.eraseIdx 1
-    {p with answer := .closure rest, distinct := rest.length}
-  | .invariant name xs => {p with answer := .invariant name (xs.eraseIdx 1)}
+  | .closure _ => {p with answer := .closure [], distinct := 0}
+  | .invariant name _ => {p with answer := .invariant name []}
 
-theorem missingRow :
-    (checkComponents (dropRow capture.1) capture.2.1).toOption.isNone = true := by
+theorem missingEvidence :
+    (checkComponents (emptyEvidence capture.1) capture.2.1).toOption.isNone = true := by
   decide +kernel
 
 theorem missingPredicates :
@@ -133,7 +131,7 @@ theorem missingPredicates :
 #print axioms Components.establish
 
 run_cmd do
-  for decl in [``checked, ``Components.establish, ``missingRow, ``missingPredicates] do
+  for decl in [``checked, ``Components.establish, ``missingEvidence, ``missingPredicates] do
     let axs ← Lean.collectAxioms decl
     unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
       throwError "unapproved dependency in {decl}"

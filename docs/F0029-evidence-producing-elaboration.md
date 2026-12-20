@@ -52,6 +52,15 @@ whole cover for membership. The final proof covers all remaining rows,
 even when the schedule is empty. The issuance theorem, replay checks
 and trusted quotation and rendering boundaries stay the same.
 
+The experimental Boolean-record work starts with a check on evidence
+size. A self-loop can have a one-state cover, and an invariant can fail
+in the initial state. The installed kernel challenges every capture
+with empty evidence. Deleting a particular row is a separate fixture
+test because that row must exist and be indispensable. The
+[singleton cases](research/f0029-rust-capture.md) reuse the Lost Update
+proof plan. They test the consumer independently of the proposed
+structural elaboration theorem.
+
 ## Scope of every-N certification
 
 The [#576 decision](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890934860)

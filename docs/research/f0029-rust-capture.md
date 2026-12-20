@@ -2,7 +2,8 @@
 
 [#585](https://github.com/vrai-lang/vrai/issues/585) checks the actual
 answer of a single explicit Rust search on each of the two unchanged
-[Lost Update models](../../spock/specs/lost_update.spock) and
+[Lost Update models](../../spock/specs/lost_update.spock), two
+[singleton cases](../../spock/crates/spock/tests/fixtures/singleton_search.spock) and
 [transaction commit at three managers](../../spock/specs/tcommit.spock). B3 retains
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
@@ -19,9 +20,9 @@ and an empty build directory. It restores no Lean or Rust build products.
   exporter and CLI in `out/install`, with Rust build products under `out/target`.
   Keep the host Python and Lean installations in place.
 * `b3-integration out` includes installation. It runs the negative controls,
-  preserves three private test captures in `out/captures`, checks them against
+  preserves five private test captures in `out/captures`, checks them against
   the independent #273 collector, damages copies of the installation and
-  checks all three selections with the installed CLI. It also runs the
+  checks all five selections with the installed CLI. It also runs the
   downstream receipt checks described below. The capture directories
   contain the input and engine streams. The CLI reports in `out/reports`
   are from separate fresh searches. Keep both directories private.
@@ -50,6 +51,15 @@ option, proof-only retry or search replay on verification failure.
 | `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
 | `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
 | `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
+| `singleton_safe` | 0 | 0 | `certified` with one state and a self-loop |
+| `singleton_bad` | 12 | 1 | `certified_violation` with only the initial state and `State::terminated` at occurrence 0, slot 0 |
+
+The singleton cases share the same transition. Reading zero leaves the
+register at zero and the program counter at `Read`. The write guard is
+false. Only the second selection requires termination in the initial state.
+Removing row index 1 leaves both packets unchanged, so the kernel instead
+requires rejection of an empty cover with count zero or an empty trace
+with the reported invariant name intact.
 
 A capture-only development build has no embedded checker seal. Its
 incomplete verdict exits 15 and carries no evidence. A missing or mismatched
@@ -122,8 +132,11 @@ source scope, checker digest, invocation nonce and receipt together.
 For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
 executes the installed proof path in a new directory, then imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
-For transaction commit the test stages [the family controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
-under that same module name.
+The [transaction controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
+and [singleton controls](../../formal/experimental/f0029/RustSingletonReceiptControls.lean)
+use that same module name on their respective captures. The original Lost
+Update controls still require rejection after deleting row index 1 from
+the cover (with its count adjusted) or replay.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or
 slot. `RustSearchStatements.lean` checks the unconditional endpoint and

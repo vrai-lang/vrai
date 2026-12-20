@@ -10,6 +10,15 @@ import sys
 HERE = Path(__file__).resolve().parent
 SPOCK = HERE.parents[2] / "spock"
 SOURCE = SPOCK / "specs/lost_update.spock"
+SINGLETON = SPOCK / "crates/spock/tests/fixtures/singleton_search.spock"
+# Source, engine exit, cover or trace length, requested predicate.
+MODELS = {
+    "three_rms": (SOURCE.with_name("tcommit.spock"), 0, 34, "State::consistent"),
+    "one_proc": (SOURCE, 0, 3, "State::no_lost_update"),
+    "two_procs": (SOURCE, 12, 5, "State::no_lost_update"),
+    "singleton_safe": (SINGLETON, 0, 1, "State::no_lost_update"),
+    "singleton_bad": (SINGLETON, 12, 1, "State::terminated"),
+}
 COLLECTOR = runpy.run_path(str(SPOCK / "crates/spock/src/certified_run.py"))
 parse = COLLECTOR["parse"]
 encode = COLLECTOR["encode"]
@@ -40,8 +49,8 @@ def read_child(directory: Path, source: Path, model: str, run: str, pins: dict[s
     return COLLECTOR["observe"](frozen, child, parse(stdout)).packet
 
 
-def compare(directory: Path, scratch: Path, model: str, code: int,
-            source: Path = SOURCE, entries: int = 3) -> str:
+def compare(directory: Path, scratch: Path, model: str) -> str:
+    source, code, entries, invariant = MODELS[model]
     folder = scratch / model
     packet = parse((folder / "rust-run.json").read_bytes())
     raw = (folder / "stderr").read_bytes()
@@ -69,8 +78,8 @@ def compare(directory: Path, scratch: Path, model: str, code: int,
     if code == 0:
         require(len(packet["cover"]) == packet["distinct"] == entries and not packet["rows"], "cover")
     else:
-        require(len(packet["rows"]) == 5 and not packet["cover"]
-                and packet["name"] == "State::no_lost_update", "trace")
+        require(len(packet["rows"]) == entries and not packet["cover"]
+                and packet["name"] == invariant, "trace")
     print(f"{model}: #273 agrees, engine {code}, cover {len(packet['cover'])}, "
           f"rows {len(packet['rows'])}, capture only")
     return run
@@ -89,10 +98,10 @@ def installed(directory: Path, model: str, code: int) -> None:
 
 
 def main(directory: Path, scratch: Path) -> None:
-    cases = [("one_proc", 0), ("two_procs", 12)]
-    require(len({compare(directory, scratch, m, c) for m, c in cases}) == 2, "reused nonce")
-    for model, code in cases:
-        installed(directory, model, code)
+    cases = ("one_proc", "two_procs")
+    require(len({compare(directory, scratch, m) for m in cases}) == 2, "reused nonce")
+    for model in cases:
+        installed(directory, model, MODELS[model][1])
 
 
 if __name__ == "__main__":

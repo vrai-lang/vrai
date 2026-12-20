@@ -96,6 +96,14 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         "two_procs": dict(kind="invariant", name="State::no_lost_update", occurrence=0,
                           slot=0, traceStates=5),
         "three_rms": dict(kind="closure", entries=34),
+        "singleton_safe": dict(kind="closure", entries=1),
+        "singleton_bad": dict(kind="invariant", name="State::terminated", occurrence=0,
+                              slot=0, traceStates=1),
+    }
+    controls = {
+        "three_rms": "RustFamilyReceiptControls",
+        "singleton_safe": "RustSingletonReceiptControls",
+        "singleton_bad": "RustSingletonReceiptControls",
     }
     for model, expected in results.items():
         folder = work / model
@@ -107,11 +115,11 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
                 "rendered result differs from expected capture")
         # Import Run.verified from this exact proof. The CI theorem calls
         # verified.receipt and checks the expected production reading.
-        for leaf in ("RustSearchReceiptControls", "RustSearchStatements"):
+        receipt = controls.get(model, "RustSearchReceiptControls")
+        for leaf, control in (("RustSearchReceiptControls", receipt),
+                              ("RustSearchStatements", "RustSearchStatements")):
             src = leaf + ".lean"
-            control = ("RustFamilyReceiptControls.lean"
-                       if model == "three_rms" and leaf == "RustSearchReceiptControls" else src)
-            shutil.copyfile(HERE / control, folder / src)
+            shutil.copyfile(HERE / (control + ".lean"), folder / src)
             subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true",
                             "-o", leaf + ".olean", src], cwd=folder,
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)

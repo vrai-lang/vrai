@@ -1,0 +1,63 @@
+// Keep the Lost Update declarations used by the installed proof.
+// Reading zero leaves the register and program counter unchanged.
+// The write guard stays false. Only the requested predicate differs.
+
+type Proc;
+
+type Pc = | Read | Write | Done
+
+struct State {
+    x: Int,
+    pc: Map<Proc, Pc>,
+    reg: Map<Proc, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            x: 0,
+            pc: { p -> Read for p: Proc },
+            reg: { p -> 0 for p: Proc },
+        }
+    }
+
+    action read(self, p: Proc) -> State {
+        require self.pc[p] == Read;
+        Self { ..self, reg: self.reg.update(p, self.x), pc: self.pc.update(p, Read) }
+    }
+
+    action write(self, p: Proc) -> State {
+        require self.pc[p] == Write;
+        Self { ..self, x: self.reg[p] + 1, pc: self.pc.update(p, Done) }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.read(p), self.write(p) }
+        }
+    }
+
+    fn no_lost_update(self) -> Bool {
+        all p: Proc { self.pc[p] == Done } ==> self.x == self.pc.len()
+    }
+
+    fn terminated(self) -> Bool {
+        all p: Proc { self.pc[p] == Done }
+    }
+}
+
+model singleton_safe {
+    type Proc = {a};
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_update];
+    deadlock = false;
+}
+
+model singleton_bad {
+    type Proc = {a};
+    init = State::init;
+    next = State::next;
+    invariants = [State::terminated];
+    deadlock = false;
+}

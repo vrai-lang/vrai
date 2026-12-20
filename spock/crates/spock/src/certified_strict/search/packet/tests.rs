@@ -137,6 +137,33 @@ fn same_cover_substitutions(directory: &Path, source: &Path, one: &Captured) -> 
     Ok(())
 }
 
+fn save_capture(scratch: &Path, c: &Captured) -> Result<()> {
+    let folder = scratch.join(&c.frozen.selection.model);
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("stdout"), &c.output.stdout)?;
+    fs::write(folder.join("stderr"), &c.output.stderr)?;
+    fs::write(folder.join("rust-run.json"), &c.stage()?.bytes)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn singleton_closure_and_initial_violation() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/singleton_search.spock");
+    let safe = capture(Path::new(&directory), &source, "singleton_safe")?;
+    let bad = capture(Path::new(&directory), &source, "singleton_bad")?;
+    assert_eq!(safe.output.status.code(), Some(0));
+    assert_eq!(bad.output.status.code(), Some(12));
+    assert_eq!(safe.observed.cover.len(), 1);
+    assert_eq!(bad.packet()?.rows, safe.observed.cover);
+    assert_eq!(bad.packet()?.name, "State::terminated");
+    save_capture(Path::new(&scratch), &safe)?;
+    save_capture(Path::new(&scratch), &bad)
+}
+
 #[test]
 #[ignore = "just b3-integration supplies the isolated B3 installation"]
 fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
@@ -158,11 +185,7 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     assert_ne!(commit.frozen.run, one.frozen.run);
     assert_ne!(commit.frozen.run, two.frozen.run);
     for c in [&one, &two, &commit] {
-        let folder = Path::new(&scratch).join(&c.frozen.selection.model);
-        fs::create_dir(&folder)?;
-        fs::write(folder.join("stdout"), &c.output.stdout)?;
-        fs::write(folder.join("stderr"), &c.output.stderr)?;
-        fs::write(folder.join("rust-run.json"), &c.stage()?.bytes)?;
+        save_capture(Path::new(&scratch), c)?;
     }
     let other = serde_json::to_value(one.packet()?)?;
     reject(&commit, "Lost Update for tcommit", other.clone(), "staged cover differs")?;
