@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -96,6 +97,34 @@ def replay(installation: Path, row: dict, out: Path, source: Path | None = None)
     (out / "metrics.json").write_text(json.dumps(stats, indent=2))
     print("rechecked", report["receipt"], stats["templates"], "templates", stats, flush=True)
     return packet
+
+
+def replay_saved(installation: Path, out: Path, saved: str, source: str = "") -> None:
+    # Path strips trailing / and /. even when the preceding component is a file.
+    require(os.path.isfile(saved), "invalid report path")
+    require(not source or os.path.isfile(source), "invalid source path")
+    raw = Path(saved).read_bytes()
+    case = CASES[json.loads(raw)["evidence"]["identity"]["model"]["entry"]]
+    row = report_for(raw, 0, case.path.name, case.model, "auto")
+    out.mkdir(mode=0o700)
+    replay(installation, row, out, Path(source) if source else None)
+
+
+def replay_path_controls(installation: Path, out: Path) -> None:
+    saved = str(out / "report.json")
+    source = str(PUBLISH)
+    for suffix in ("/", "/."):
+        for kind, report, entry in (("source", saved, source + suffix),
+                                    ("report", saved + suffix, source)):
+            target = out / f"invalid-{kind}-{len(suffix)}"
+            try:
+                replay_saved(installation, target, report, entry)
+            except ValueError as error:
+                require(str(error) == f"invalid {kind} path" and not target.exists(),
+                        f"expected refusal before replay, got {error}")
+                print("rejected", kind, "path ending in", suffix)
+            else:
+                raise ValueError(f"accepted {kind} path ending in {suffix}")
 
 
 def resealed_settings(installation: Path, case: Case, row: dict, packet: dict, out: Path) -> None:
@@ -364,6 +393,8 @@ def cases(installation: Path, out: Path) -> None:
             row = certify(installation, case.path)
             (target / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
             packet = replay(installation, row, target)
+            if case.path == PUBLISH:
+                replay_path_controls(installation, target)
             packets[entry] = packet
             resealed_settings(installation, case, row, packet, target)
             corruptions(tools, packet, target)
@@ -397,9 +428,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         cases(installation, out)
     else:
-        saved, source = sys.argv[3:]
-        raw = Path(saved).read_bytes()
-        case = CASES[json.loads(raw)["evidence"]["identity"]["model"]["entry"]]
-        row = report_for(raw, 0, case.path.name, case.model, "auto")
-        out.mkdir(mode=0o700)
-        replay(installation, row, out, Path(source) if source else None)
+        replay_saved(installation, out, *sys.argv[3:])
