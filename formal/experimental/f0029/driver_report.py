@@ -111,8 +111,9 @@ def incomplete_v3(conclusion: dict, result: dict) -> None:
     values agree with the effective limits and the single attempt's cap."""
     status = conclusion["status"]
     rows = result["attempts"]
-    require(len(rows) == 1, "finite-only has one attempt")
-    cap = rows[0]["cap"]
+    # A refusal may come before any attempt. Every other stop comes from the one attempt.
+    require(len(rows) == 1 or (status == "unsupported" and not rows), "finite-only has one attempt")
+    cap = rows[0]["cap"] if rows else None
     if status == "unsupported":
         require(set(conclusion) == {"status", "reason", "affected"} and conclusion["reason"],
                 "malformed refusal")

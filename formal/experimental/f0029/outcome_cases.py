@@ -397,7 +397,8 @@ def historical(installation: Path, baseline: Path, out: Path) -> None:
             # A consistent attempt row, so only the /2 rule can refuse the typed load failure.
             loaded = json.loads(json.dumps(row))
             loaded["evidence"]["conclusion"] = dict(status="load_failure", failure=dict(kind="init_fault"))
-            loaded["attempts"][-1]["status"] = "load_failure"
+            # The row a finite-only load failure carries: its status, and no diagnostic.
+            loaded["attempts"][-1].update(status="load_failure", diagnostic=None)
             try:
                 report_for(json.dumps(loaded).encode(), 15, source.name, model, strategy)
             except ValueError as error:
