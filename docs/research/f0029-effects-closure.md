@@ -231,3 +231,64 @@ at the all-zero start, or just exchanging the identical row streams, is
 unobservable. Bind the program and source separately and retain the
 asymmetric initializer controls above. Observation, parsing and quotation
 remain outside the proof. No effects certification claim follows.
+
+## Ordered correspondence, CP5–8
+
+The stock kernel checked `two_agree` and `order_agree` in
+`rust/EffectFrontiers.lean`. Each `Agreement` names its own source graph,
+selection, quoted IR program, original tagged rows, source rows and
+reported count of 625. The two agreements use only `propext`,
+`Classical.choice` and `Quot.sound`. There is no claim here that every
+member is reachable or that the Rust and source transition relations agree.
+
+* `EffectLayout` reads each graph through `load` and the IR constants
+  through `SpockIR.Ctx.load`. It matches the selection, init and next
+  names, State declaration, direct and keyed interface bindings, handler
+  struct names and ids, ordered field names, and inclusive bounds after
+  alias and constant evaluation. Each graph independently proves agreement
+  with the same proposed layout. The supported slice requires bounded
+  integer handler fields and full tables indexed by a bounded integer
+  range. Sparse tables are outside this experiment.
+* `EffectRows` compares the outer and inner ids, arities, bounded integer
+  leaves and every consecutive key in the complete interval. It pairs each
+  key with its value before constructing the two source lists. `SameRows`
+  consumes one value on each side per constructor. `Agreement.raw`
+  transfers both size and distinctness back to the Rust list. The first
+  row must equal the sole IR start, and its paired source row must equal
+  the sole source start. Structural equality from `Cert/Spock.lean`
+  checks the IR start, including every nominal id.
+* `quoteRows` only projects the retained rows. An untrusted inverse index
+  maps a proposed base-five position to a discovery-order offset.
+  `dense` checks the entire sequence of offsets against `List.range 625`
+  separately for each cover. Neither list is reordered. No `reach`,
+  `proposal`, earlier cover or earlier closure proof supplies states.
+
+Eight kernel control theorems in `EffectRowControls` operate after input
+quotation. They reject a missing last row, a repeated first row at the
+same length, a handler id substitution that IR comparison considers
+equal, missing, duplicate, reversed and out-of-range keys, and an alien
+handler name with the same fields. They also reject copying the right
+value over the left and swapping direct, keyed or direct-to-keyed values
+across the stream. The individual crossed values are well formed.
+Swapping the first two rows on **both** sides retains `SameRows` but
+fails both initializers. The separate staging check rejected the other
+program's packet despite the identical row streams.
+
+Use `just experimental-effects-rust-rows RUNNER EXPORTER OBSERVED OUT`
+where `OBSERVED` is the inventory directory from CP4. Staging pins the
+two program-and-cover digests and recompiles the IR quotation and
+structural equality declarations from source alongside the source pilot.
+Those two extracts are pinned to their complete source file digests.
+The CP4 probe and installed modules stay out of this 29-module build.
+The first duplicate control decided distinctness on a long list and
+peaked at 11.8 GiB. The replacement proves the immediate repetition
+generically by head membership. It preserves the same refusal and the
+whole final control module used 587 MiB in development.
+
+The 29 modules rebuilt from source with no installed objects. All three
+load averages were below 14 at each launch. Successful guarded process
+walls summed to 35.40 s, including 11.52 s for both ordered frontiers
+(peak 2,444.4 MiB) and 1.06 s for the controls (589.7 MiB). The initial
+build stopped on two deprecated names for `ite` lemmas in
+`Composed/Act.lean`. Only that unchanged dependency compiles with the
+deprecation linter disabled. Warnings otherwise remain errors.

@@ -31,6 +31,10 @@ experimental-effects-stage exporter out:
 experimental-effects-rust-stage exporter observed out:
     python3 -IB stage_rust.py {{quote(exporter)}} {{quote(observed)}} {{quote(out)}}
 
+# Kernel check of the ordered representation and starts, plus row controls.
+experimental-effects-rust-rows runner exporter observed out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-rows {{quote(observed)}}
+
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
@@ -43,13 +47,17 @@ experimental-effects-two runner exporter out:
 experimental-effects-cohort runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} cohort
 
-_effects runner exporter out target:
+_effects runner exporter out target observed="":
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /private/tmp/* ]]
-    just experimental-effects-stage {{quote(exporter)}} "$out"
+    if [[ {{quote(target)}} = rust-* ]]; then
+        just experimental-effects-rust-stage {{quote(exporter)}} {{quote(observed)}} "$out"
+    else
+        just experimental-effects-stage {{quote(exporter)}} "$out"
+    fi
     if [[ {{quote(target)}} = cohort ]]; then
         python3 -IB order_controls.py {{quote(exporter)}} "$out"
     fi
@@ -57,12 +65,18 @@ _effects runner exporter out target:
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     cd "$out"
     leaves=(Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem
-        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote EffectGraphs EffectInputs)
+        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote EffectGraphs)
+    if [[ {{quote(target)}} != rust-* ]]; then
+        leaves+=(EffectInputs)
+    fi
     case {{quote(target)}} in
         inputs) leaves+=(EffectProbe) ;;
         two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
         cohort) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure OrderCover OrderClosure
             ControlGraphs EffectControls) ;;
+        rust-rows) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
+            SpockIR/Json SpockIR/ValueJson SpockIR/Eval CaptureIREq CaptureIRQuote
+            EffectLayout EffectCapture EffectRows EffectFrontiers EffectRowControls) ;;
         *) exit 2 ;;
     esac
     for leaf in "${leaves[@]}"; do
@@ -71,6 +85,11 @@ _effects runner exporter out target:
         print("waiting for load", os.getloadavg(), flush=True)
         time.sleep(30)'
         echo "checking $leaf"
-        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true \
+        flags=(-DwarningAsError=true)
+        # Act.lean uses the former names of two ite lemmas on Lean 4.37.
+        if [[ "$leaf" = Composed/Act ]]; then
+            flags=(-Dlinter.deprecated=false -DwarningAsError=true)
+        fi
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 "${flags[@]}" \
             -o "$leaf.olean" "$leaf.lean"
     done

@@ -50,6 +50,15 @@ def stage(observed: Path, out: Path) -> None:
         if path.name != "RustRowProbe.lean":
             with (out / path.name).open("xb") as dest:
                 dest.write(path.read_bytes())
+    imports = runpy.run_path(str(out / "firewall.py"))["imports"]
+    for leaf, allowed in {
+        "EffectLayout": ["SemSystem", "SpockIR.Eval"],
+        "EffectRows": ["EffectLayout"],
+        "EffectCapture": ["CaptureIRQuote", "EffectLayout", "EffectGraphs", "ChunkPlan"],
+        "EffectFrontiers": ["EffectCapture", "EffectRows", "EffectPlan", "CaptureIREq"],
+    }.items():
+        if imports((out / f"{leaf}.lean").read_text()) != allowed:
+            raise ValueError(f"unexpected {leaf} imports")
 
 
 if __name__ == "__main__":
