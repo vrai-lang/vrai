@@ -119,7 +119,7 @@ BOUNDED = Family(
     source_sha="111c1937b8db87d75d499bd4c5562fc16a38370560569ebc10b73b7f54117935",
     export_sha="fde4f055b4136032679dd4c2cb481c3e30755098b1e58753d53bc0dbcf9d464b",
     templates_sha="af30bcffc394ace9a9c90f9305f3fe385d3634303e5ab1a11b9fc4897b3b0c29",
-    checker_sha="ad355394ac4a0bfc2ec4643c72224f30154b71831fda87a22ce4aea6784a6711",
+    checker_sha="c8d06cb15292282e084eea3c6b23818e30f9adf70dba15c67d64a1015d561d42",
 )
 FAMILIES = {f.entry: f for f in (PUBLISH, TCOMMIT, BOUNDED)}
 

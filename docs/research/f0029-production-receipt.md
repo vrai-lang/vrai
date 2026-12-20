@@ -129,4 +129,4 @@ included. All three share 25 identical templates.
 |---|---:|---:|---:|---:|---:|
 | publish | 10 | 22 | 43 | 0 | 43 |
 | tcommit | 13 | 27 | 38 | 26 | 12 |
-| bounded_publish | 11 | 32 | 43 | 39 | 4 |
+| bounded_publish | 11 | 36 | 43 | 39 | 4 |
