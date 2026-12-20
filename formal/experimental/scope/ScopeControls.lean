@@ -188,6 +188,16 @@ def overState : List Item → List Item :=
   | .expression "binder domain" ⟨7, 9⟩ => true
   | _ => false
 
+-- Subtraction: set difference through field reads and through a local binding is refused;
+-- integer subtraction through a local binding, a range field and an `Int` field is admitted.
+#guard refused (run lim (graph setsField) "sets") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard refused (run lim (graph setsLocal) "sets") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard inScope (run lim (graph setsInts) "sets")
+
 /-! Both sides of the depth bound. -/
 
 def depthOf (s m : String) : Nat :=

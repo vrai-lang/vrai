@@ -57,6 +57,36 @@ structure Invocation where
   model : String
   options : List (String × String)
 
+/-- The kind of a value, as far as declared source types tell it. Only `-` consults it:
+a subtraction is admitted when both operands are integers. -/
+inductive Kind where
+  | int
+  | set
+  | map (v : Kind)
+  | seq (v : Kind)
+  | other
+  | unknown
+  deriving Repr, DecidableEq
+
+def Kind.join (a b : Kind) : Kind := if a = b then a else .unknown
+
+/-- The kind of a declared type. `known` names atom carriers, variants and records. -/
+def typeKind (known : List String) : Nat → TypeExpr → Kind
+  | 0, _ => .unknown
+  | k + 1, .mk t _ =>
+    match t with
+    | .range .. => .int
+    | .path ⟨[x], _⟩ [] =>
+      if x.text = "Int" ∨ x.text = "Nat" then .int
+      else if x.text = "Bool" ∨ x.text ∈ known then .other
+      else .unknown
+    | .path ⟨[x], _⟩ [e] =>
+      if x.text = "Set" then .set
+      else if x.text = "Seq" then .seq (typeKind known k e)
+      else .unknown
+    | .path ⟨[x], _⟩ [_, v] => if x.text = "Map" then .map (typeKind known k v) else .unknown
+    | _ => .unknown
+
 /-- Source lookups the tests consult. -/
 structure Decls where
   state : String
@@ -67,6 +97,85 @@ structure Decls where
   generic : Option String
   genericFns : List String
   reach : List (String × List String)
+  depth : Nat := 0
+  known : List String := []
+  /-- Declared kinds of state fields, top-level constants and state impl results. -/
+  fields : List (String × Kind) := []
+  consts : List (String × Kind) := []
+  returns : List (String × Kind) := []
+
+def lookupKind (xs : List (String × Kind)) (x : String) : Option Kind :=
+  (xs.find? (·.1 = x)).map (·.2)
+
+/-- The kind of an expression, from declared types and the local environment. -/
+def kindOf (d : Decls) (env : List (String × Kind)) : Nat → Expr → Kind
+  | 0, _ => .unknown
+  | k + 1, .mk e _ =>
+    let go := kindOf d env k
+    let tail : Block → Kind := fun | .mk _ t _ => go t
+    match e with
+    | .int _ => .int
+    | .bool _ | .quant .. | .struct .. | .selfValue => .other
+    | .set _ => .set
+    | .seq (x :: _) => .seq (go x)
+    | .unary .neg a => if go a = .int then .int else .unknown
+    | .unary .not _ => .other
+    | .binary op a b =>
+      match op with
+      | .add | .mul | .div | .rem => if go a = .int ∧ go b = .int then .int else .unknown
+      | .sub =>
+        if go a = .int ∧ go b = .int then .int
+        else if go a = .set ∨ go b = .set then .set
+        else .unknown
+      | .union | .intersect => .set
+      | .implies | .or | .and | .eq | .ne | .lt | .le | .gt | .ge | .in_ => .other
+      | _ => .unknown
+    | .path ⟨[x], _⟩ =>
+      match lookupKind env x.text, lookupKind d.consts x.text with
+      | some v, _ => v
+      | none, some v => v
+      | none, none => if x.text ∈ d.ctors then .other else .unknown
+    | .field (.mk .selfValue _) f => (lookupKind d.fields f.text).getD .unknown
+    | .method r m args =>
+      if m.text = "len" ∧ args = [] then .int
+      else if m.text = "update" then go r
+      else match r with
+        | .mk .selfValue _ => (lookupKind d.returns m.text).getD .unknown
+        | _ => .unknown
+    | .call (.mk (.path ⟨[o, h], _⟩) _) _ =>
+      if o.text = d.state then (lookupKind d.returns h.text).getD .unknown else .unknown
+    | .index t _ =>
+      match go t with
+      | .map v | .seq v => v
+      | _ => .unknown
+    | .if_ _ t (some o) => (tail t).join (go o)
+    | .block b => tail b
+    | .mapOf _ v _ => .map (go v)
+    | _ => .unknown
+
+/-- The kind of each name a body binds: parameters, `let` bindings and binders. A name
+bound twice with different kinds is of unknown kind. -/
+def bindKind (env : List (String × Kind)) (x : String) (v : Kind) : List (String × Kind) :=
+  match lookupKind env x with
+  | some w => (x, w.join v) :: env.filter (·.1 ≠ x)
+  | none => (x, v) :: env
+
+def domainKind (d : Decls) (env : List (String × Kind)) : Domain → Kind
+  | .type t => typeKind d.known d.depth t
+  | .in_ (.mk (.set (x :: _)) _) => kindOf d env d.depth x
+  | .in_ (.mk (.range ..) _) => .int
+  | .in_ _ => .unknown
+
+def envOf (d : Decls) (f : FnItem) : List (String × Kind) :=
+  let params := f.params.foldl (fun env (Param.mk x t _) => bindKind env x.text (typeKind d.known d.depth t)) []
+  (preorder d.depth (.block f.body)).foldl (fun env v =>
+    match v with
+    | .node (.stmt (.let_ (.mk (.path ⟨[x], _⟩) _) ty e _)) =>
+      bindKind env x.text (match ty with
+        | some t => typeKind d.known d.depth t
+        | none => kindOf d env d.depth e)
+    | .node (.binder (.mk (.mk (.path ⟨[x], _⟩) _) dom _)) => bindKind env x.text (domainKind d env dom)
+    | _ => env) params
 
 inductive Body where
   | helper (index : Nat) (name : String)
@@ -78,6 +187,7 @@ inductive Body where
 structure Ctx where
   decls : Decls
   body : Body
+  env : List (String × Kind) := []
 
 inductive Site where
   | files (count : Nat) (entryFirst : Bool)
@@ -255,6 +365,7 @@ def itemTest (it : Item) (d : Decls) (phase : Nat) : Option Refusal :=
     | .alias _ => some (.declaration t.name.text t.span)
   | .struct s =>
     if s.typeParams.length > 1 then some (.generic s.name.text s.span)
+    else if s.derived ≠ [] then some (.declaration s.name.text s.span)
     else if s.typeParams.length = 1 then single 2 s.name.text s.span
     else if s.name.text = d.state ∧ s.derived = [] then single 4 s.name.text s.span
     else some (.declaration s.name.text s.span)
@@ -303,10 +414,6 @@ def _root_.Surface.Expr.isLiteral : Expr → Bool
   | .mk (.unary .neg (.mk (.int _) _)) _ => true
   | _ => false
 
-def _root_.Surface.Expr.isSet : Expr → Bool
-  | .mk (.set _) _ => true
-  | _ => false
-
 def _root_.Surface.Pattern.isName : Pattern → Bool
   | .mk (.path ⟨[_], _⟩) _ => true
   | _ => false
@@ -342,7 +449,8 @@ def callTest (body : Body) (d : Decls) (h : String) (s : Span) : Option Refusal 
   | _, some _ => some (.expression "helper call" s)
   | _, none => some (.expression "call" s)
 
-def bodyExprTest (body : Body) (d : Decls) (k : ExprKind) (s : Span) : Option Refusal :=
+def bodyExprTest (body : Body) (d : Decls) (env : List (String × Kind)) (k : ExprKind) (s : Span) :
+    Option Refusal :=
   match k with
   | .bool _ | .path _ | .selfValue | .set _ | .field .. | .index .. | .unary .. | .if_ ..
   | .block _ | .any .. => none
@@ -356,7 +464,12 @@ def bodyExprTest (body : Body) (d : Decls) (k : ExprKind) (s : Span) : Option Re
   | .binary op a b =>
     match op with
     | .union | .intersect | .xor | .shl | .shr | .concat => some (.expression "set or bit operator" s)
-    | .sub => if a.isSet ∨ b.isSet then some (.expression "set difference" s) else none
+    | .sub =>
+      let ka := kindOf d env d.depth a
+      let kb := kindOf d env d.depth b
+      if ka = .int ∧ kb = .int then none
+      else if ka = .set ∨ kb = .set then some (.expression "set difference" s)
+      else some (.expression "subtraction operands" s)
     | _ => none
   | .method (.mk .selfValue _) h _ => callTest body d h.text s
   | .method _ m args =>
@@ -427,7 +540,7 @@ def nodeTest (c : Ctx) (n : Node) : Option Refusal :=
   | .typeOf key, .expr (.mk k s) => typeExprTest key k s
   | .typeOf key, .ty (.mk k s) => typeTest key k s
   | .typeOf key, n => some (.declaration key n.span)
-  | b, .expr (.mk k s) => bodyExprTest b c.decls k s
+  | b, .expr (.mk k s) => bodyExprTest b c.decls c.env k s
   | _, .ty (.mk k s) => typeTest "" k s
   | _, .block _ | _, .arg _ | _, .stmt (.require ..) => none
   | _, .stmt (.let_ p _ _ s) => if p.isName then none else some (.expression "pattern" s)
@@ -500,6 +613,10 @@ def declsOf (depth : Nat) (items : List Item) (m : ModelItem) : Decls :=
   let members := stateImpl items state
   let helpers := members.map (·.name.text)
   let edges := members.map fun f => (f.name.text, selfCallees state helpers depth f)
+  let known := items.filterMap fun
+    | .type t => some t.name.text
+    | .struct st => some st.name.text
+    | _ => none
   { state, helpers
     preds := (members.filter FnItem.pred).map (·.name.text)
     closed := (items.filterMap fun | .fn f => if f.closed then some f.name.text else none | _ => none)
@@ -509,38 +626,46 @@ def declsOf (depth : Nat) (items : List Item) (m : ModelItem) : Decls :=
     generic := genericStruct items
     genericFns := (genericImpl items).map (·.name.text)
     reach := helpers.map fun h =>
-      (h, closure edges helpers.length (((edges.find? (·.1 = h)).map (·.2)).getD [])) }
+      (h, closure edges helpers.length (((edges.find? (·.1 = h)).map (·.2)).getD []))
+    depth
+    known := known
+    fields := (structFields items state).map fun fd => (fd.name.text, typeKind known depth fd.ty)
+    consts := items.filterMap fun
+      | .const c => some (c.name.text, typeKind known depth c.ty)
+      | _ => none
+    returns := members.map fun f => (f.name.text, typeKind known depth f.ret) }
 
 def signature (f : FnItem) : List TypeExpr := f.params.map (fun (Param.mk _ t _) => t) ++ [f.ret]
 
+/-- Every body, signature and declared type of the entry unit, whatever its item, so that
+no source occurrence of an admitted item goes untested. -/
 def bodySites (lim : Limits) (items : List Item) (m : ModelItem) (d : Decls) : List Site :=
-  let members := stateImpl items d.state
-  let sig (f : FnItem) := (signature f).flatMap fun t => visits ⟨d, .typeOf f.name.text⟩ lim.depth (.ty t)
-  (indexed 0 members).flatMap (fun (i, f) =>
-      .member f false :: sig f ++ visits ⟨d, .helper i f.name.text⟩ lim.depth (.block f.body)) ++
-  (genericImpl items).flatMap (fun f =>
-      .member f true :: sig f ++
-        visits ⟨d, .genericFn f.name.text (genericImplParams items)⟩ lim.depth (.block f.body)) ++
+  let at_ (b : Body) (n : Node) := visits ⟨d, b, []⟩ lim.depth n
+  let sig (f : FnItem) := (signature f).flatMap fun t => at_ (.typeOf f.name.text) (.ty t)
+  let fnAt (b : Body) (f : FnItem) := visits ⟨d, b, envOf d f⟩ lim.depth (.block f.body)
   (items.flatMap fun
-    | .fn f => if f.closed then visits ⟨d, .closedFn f.name.text⟩ lim.depth (.block f.body) else []
-    | .struct s => if s.typeParams.length ≤ 1 then
-        s.fields.flatMap fun fd => visits ⟨d, .typeOf fd.name.text⟩ lim.depth (.ty fd.ty)
-      else []
+    | .impl i =>
+      if i.typeParams.length = 1 then
+        i.items.flatMap fun f =>
+          .member f true :: sig f ++ fnAt (.genericFn f.name.text (i.typeParams.map (·.text))) f
+      else
+        (indexed 0 i.items).flatMap fun (j, f) =>
+          .member f false :: sig f ++ fnAt (.helper j f.name.text) f
+    | .fn f => sig f ++ fnAt (.closedFn f.name.text) f
+    | .struct st =>
+      (st.fields.flatMap fun fd => at_ (.typeOf fd.name.text) (.ty fd.ty)) ++
+        st.derived.flatMap fun f => .member f false :: sig f ++ fnAt (.closedFn f.name.text) f
     | .type ⟨_, _, .variant cs, _⟩ => cs.flatMap fun c =>
         match c.payload with
         | .none => []
-        | .positional ts => ts.flatMap fun t => visits ⟨d, .typeOf c.name.text⟩ lim.depth (.ty t)
-        | .named fs => fs.flatMap fun fd => visits ⟨d, .typeOf c.name.text⟩ lim.depth (.ty fd.ty)
-    | .const c => visits ⟨d, .typeOf c.name.text⟩ lim.depth (.ty c.ty)
+        | .positional ts => ts.flatMap fun t => at_ (.typeOf c.name.text) (.ty t)
+        | .named fs => fs.flatMap fun fd => at_ (.typeOf c.name.text) (.ty fd.ty)
+    | .const c => at_ (.typeOf c.name.text) (.ty c.ty) ++
+        (c.value.map fun v => at_ (.constValue c.name.text) (.expr v)).getD []
     | _ => []) ++
   (m.entries.flatMap fun
-    | .const n v _ => visits ⟨d, .constValue n.text⟩ lim.depth (.expr v)
+    | .const n v _ => at_ (.constValue n.text) (.expr v)
     | _ => [])
-where
-  genericImplParams (items : List Item) : List String :=
-    (items.findSome? fun
-      | .impl i => if i.typeParams.length = 1 then some (i.typeParams.map (·.text)) else none
-      | _ => none).getD []
 
 def modelSites (lim : Limits) (items : List Item) (m : ModelItem) : List Site :=
   let inv := inventory lim.depth items m
