@@ -968,6 +968,20 @@ def write_ledger(runs: list[Path]) -> None:
 
 
 RUNTIME = re.compile(r'\.runtime "driver\.py:([a-z_]+)"')
+OBLIGATION_ROW = re.compile(r'^  ⟨`([^,]+), \.obligation, ("(?:[^"\\]|\\.)*"), "([0-9a-f]+)", ', re.M)
+
+
+def check_obligation_table() -> None:
+    """The ledger's obligation rows are exactly the reviewed table's, so a
+    ledger edited by hand cannot drop or move a signed leaf either."""
+    ledger = (HERE / "StatementAuditLedger.lean").read_text()
+    blocks = dict(re.findall(r"^def (\w+) : List Entry := \[(.*?)^\]", ledger, re.M | re.S))
+    rows = {(case, ep, json.loads(key), digest) for case, block in blocks.items()
+            for ep, key, digest in OBLIGATION_ROW.findall(block)}
+    table = {(c, e, k, d) for (c, e, k), (d, _) in read_obligations().items()}
+    require(rows == table, "ledger obligations differ from statement_expected/obligations.tsv:\n"
+            + "\n".join(f"{'ledger only' if r in rows else 'table only'} {r}"
+                         for r in sorted(rows ^ table)[:20]))
 
 
 def check_runtime_names() -> None:
@@ -1033,6 +1047,7 @@ def main() -> None:
                   sum(1 for _ in (works[ext.case.name] / "inventory.txt").open()),
                   "findings", flush=True)
         if strict:
+            check_obligation_table()
             check_policies(works)
         return
     if sys.argv[1] == "--installed":
@@ -1051,6 +1066,7 @@ def main() -> None:
                   "findings", flush=True)
         if strict:
             check_runtime_names()
+            check_obligation_table()
             check_policies(works)
         return
     strict = sys.argv[1] != "--inventory"
@@ -1071,6 +1087,7 @@ def main() -> None:
               flush=True)
     if strict:
         check_runtime_names()
+        check_obligation_table()
         check_policies(works)
         if not only:
             check_coverage()

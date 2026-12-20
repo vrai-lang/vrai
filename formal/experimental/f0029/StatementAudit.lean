@@ -200,7 +200,8 @@ ledger entry too. Its digest records a match's discriminants and branches,
 and each branch is then opened under its own fields as well. A disjunction
 is such a split too: it is a finding, and both sides are opened.
 
-Every leaf the walk does not open, such as an equation, is an obligation.
+Every leaf the walk does not open, such as an equation, is an obligation,
+and so is every antecedent (`if`) and every stuck term.
 `path` names the conditionals, as reviewed. `occ` is the same path with
 the position of each conjunct (`∧1`), disjunct (`∨1`), implication
 conclusion (`→`), quantified body (`∀`) and existential (`∃`, its witness
@@ -223,11 +224,16 @@ where
         let some x := xs[0]? | return #[]
         let t ← inferType x
         if ← isProp t then
-          let here := #[← finding .conditional s!"{path} {head t}" t]
+          -- The antecedent is pinned too: narrowing it weakens the guarantee.
+          let here := #[← finding .conditional s!"{path} {head t}" t,
+            ← finding .obligation s!"{occ} if {head t}" t]
           return here ++ (← conclusion path s!"{occ}→" body (fuel - 1) seen)
         conclusion path s!"{occ}∀" body (fuel - 1) seen
+    -- A term the walk cannot open is a leaf too, pinned whole: the same
+    -- recursion over other arguments is another guarantee.
     let stuck := fun (what : String) => do
-      return #[← finding .conditional s!"{path} stuck {what}" e]
+      return #[← finding .conditional s!"{path} stuck {what}" e,
+        ← finding .obligation s!"{occ} stuck {what}" e]
     let .const head us := e.getAppFn | stuck (StatementAudit.head e)
     let args := e.getAppArgs
     let env ← getEnv

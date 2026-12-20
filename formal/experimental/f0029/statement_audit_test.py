@@ -3,7 +3,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import statement_audit
 from statement_audit import obligation_changes, read_obligations, stated_obligations
 
 KEY = "⊢>Pipeline.Surface.ElabSafe∧1 Eq"
@@ -45,6 +47,17 @@ class ObligationPin(unittest.TestCase):
             path.write_text(f"{row}\n{row}\n")
             with self.assertRaises(SystemExit):
                 read_obligations(path)
+
+    def test_committed_ledger_matches_the_table(self) -> None:
+        statement_audit.check_obligation_table()
+
+    def test_ledger_differing_from_the_table_is_refused(self) -> None:
+        table = read_obligations()
+        key = next(iter(table))
+        doctored = {**table, key: ("0" * 16, table[key][1])}
+        with patch.object(statement_audit, "read_obligations", return_value=doctored):
+            with self.assertRaises(SystemExit):
+                statement_audit.check_obligation_table()
 
 
 if __name__ == "__main__":

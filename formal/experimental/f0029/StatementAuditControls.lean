@@ -267,6 +267,11 @@ run_cmd liftTermElabM do
 
 theorem viaLies (n : Nat) (h : Lies n) : Lies n := h
 
+/-- Recursion that stays stuck on a variable. -/
+def Even : Nat → Prop
+  | 0 => True
+  | n + 1 => ¬ Even n
+
 /-- A structure of the kind `ElabSafe` reads, for the leaf mutants below. -/
 structure Built where
   plain : Bool
@@ -581,6 +586,16 @@ run_cmd do
   expectUnpinned "same-head existential body" base (← run (← `(term| (∀ x, x < 3 → x ∈ xs) ∧
     (M.plain = true ∧ M.n < 5) ∧ (∀ x, f x = 0) ∧ ∃ x, x ∈ xs ∧ x = 3)))
     "⊢>F0029.StatementAudit.Controls.Claim∧2∧2∧2∃∧2 Eq" true
+  -- An implication's antecedent, and recursion stuck on its argument.
+  let ep2 := `F0029.StatementAudit.Controls.fenced
+  let guarded := fun (body : TSyntax `term) => do
+    scratchFindings #[← `(command| def Fenced : Prop := $body),
+      ← `(command| axiom fenced : Fenced)] ep2
+  let base2 ← guarded (← `(term| ∀ n, n < 3 → Even (2 * n)))
+  expectUnpinned "same-head antecedent" base2 (← guarded (← `(term| ∀ n, n < 4 → Even (2 * n))))
+    "⊢>F0029.StatementAudit.Controls.Fenced∀ if LT.lt" true
+  expectUnpinned "same-head stuck recursion" base2 (← guarded (← `(term| ∀ n, n < 3 → Even (3 * n))))
+    "⊢>F0029.StatementAudit.Controls.Fenced∀→ stuck F0029.StatementAudit.Controls.Even" true
   let field := fun (fact : TSyntax `term) => do
     scratchFindings #[← `(command| inductive Pinned : Prop | mk (_ : $fact) : Pinned),
       ← `(command| axiom pinned : Pinned)] `F0029.StatementAudit.Controls.pinned
