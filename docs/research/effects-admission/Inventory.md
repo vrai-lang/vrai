@@ -22,7 +22,7 @@ also inventories other Rust rules to expose the gap to full checker admission.
 | 40, 48 and typed checks | `roles` reserves unselected local implementations too. `resultEscapes` checks the second result separately | A pair may return the state in its first position. Its other value must not carry a handler. |
 | 55, 58, 75, 81–84, 121 | `HCtx.operation` looks up the declaration on the receiver's interface before `letHandles` consumes a slot | Reads, including borrowed actions, remain unsupported in steps. Methods must take a receiver, positional arguments of the declared arity and a result pattern of the right shape. Only a declared nullary constructor can introduce a fresh handle. |
 | 61–65, 94 | `bodyIssue`, `pureE` and `stateTail` restrict qualified calls, including calls in helpers | The filter includes sibling handlers. It excludes calls to spec reads by name within handlers. State action tails require a declared receiver and matching arity. |
-| 143–144 | `actionIssue` checks concrete arguments, fields and results | The effect fragment compares expression types before evaluation. Numeric refinements remain external. |
+| 143–144 | [Callable coverage](Inventory.md#callable-coverage-at-consolidation-cp6-f0014) checks every concrete body in an effect unit | Expression and domain checks use the same declaration context. Numeric refinements remain external. |
 | 98–106 | `placedOk` preserves the interface associated with a fresh local through a move or operation | Both a plain slot and an entire keyed table must receive their declared interface. A previously held instance must return to its original slot and key. |
 | 20–21 | `storedInterfaces` requires bindings for all recognized slots, even unused plain fields and keyed tables | `stored_interfaces_bound` proves that every such interface occurs in the selected frame's binding list on success. A sibling model cannot supply it. |
 | 86, 123–125 | `Commitment.blocking` traces possible stops through private and mutually recursive calls. After a consuming operation, `letHandles` refuses another operation that can stop | Direct guards, refutable lets and possibly empty set choices contribute stops. Nonempty literal choices in a handler are allowed. The state action grammar still excludes binding a state action and post-commit `one_of` in the caller. Ambiguous receivers can overapproximate callees. |
@@ -466,8 +466,9 @@ including exhaustion of 64 type or 256 expression levels, refuses admission.
 call. `action_results` connects an accepted body to its result comparison.
 `admitted_actions` proves that every file in a successful frame passes this
 check. The proofs concern the fragment's type comparisons. Integers, natural
-numbers and ranges share one class. The check trusts the declared types of
-free functions and constants at uses. Ordinary name resolution, refinements,
+numbers and ranges share one class. At this checkpoint the check used the
+declared types of free functions and constants at uses. The consolidation
+below adds checks of their definitions. Ordinary name resolution, refinements
 and full Rust expression typing remain outside the claim.
 
 | Case | Controls for `action_type_admission` |
@@ -599,6 +600,130 @@ already refused. All 37 now refuse and all 29 valid selections load,
 including the previously refused nested pair and tuple wildcard.
 The 721 earlier decisions and 466 original comparisons are unchanged.
 The gate covers **787 selections in 707 files**, including 591 effect selections.
+
+### Callable coverage at consolidation CP6 (F0014)
+
+The [source inventory](../../../formal/experimental/semantics/SemFrame.lean)
+starts at the single entry unit, before deciding which declarations a
+model uses. One occurrence retains its free, impl or derived site and the
+original `FnItem`. Lookup, duplicate keys, record checks, the commitment
+graph and the concrete body pass take their inputs from this inventory.
+The source AST is the only frontend input to this pass. It uses neither
+a successful checker run nor the graph's stored lowering results.
+
+[Production callable discovery](../../../spock/crates/spock_types/src/lower.rs#L2782-L2814)
+and [the Lean frontend](../../../formal/Surface/Surface/Check/Model.lean#L408-L432)
+distinguish concrete bodies from methods stamped on use. The core import
+boundary permits `Surface.Syntax`, so the frame consumes the same declarations,
+including their kind, receiver, type parameters and owner. It does not import
+the production checker's state or instantiate templates.
+
+| Source site | Admission and any additional restrictions |
+|---|---|
+| Free function or action, even unused | Check the whole body with no owner or receiver. Resolve its signature in that same scope at every call. A receiver on a free declaration refuses earlier. |
+| Concrete impl method, including a private helper, an inherent impl or an unselected effect implementation | The impl supplies the type `Self`. Only an explicit receiver supplies the value `self`. This holds for static methods, unbound models, unrelated records, secondary carriers, atoms and variants. |
+| Derived field | Check its function body under the declaring owner. The existing carrier purity test also follows its calls. Generic derived fields refuse because the frame has no instantiated owner. |
+| Init and next, assumptions and invariants | The declarations pass the body check. The selected entries must also match the evaluator's argument convention. Assumptions and invariants must be Boolean functions. |
+| Model constants and type bounds | Check selected constant values as closed expressions with model atom labels in scope. Range endpoints in resolved types use the restricted integer expression grammar. A block with an invalid binder cannot pass by erasing its enclosing range. |
+| Trait signatures, laws and unsupported items | Effect signatures have no bodies. Declaration and conformance checks apply separately. A law, plain trait, test or pre-lowered interface cannot pass `itemsRead`. |
+| Deferred impls | Type parameters, type arguments, generic owners and retained generic traits require specialization. Inherent impls on built-ins or aliases are also stamped only on use. Their bodies stay in the source inventory. This pass does not instantiate them. |
+| Independent checks | Recursive receiver and label checks visit every declaration. Reachability controls opacity checks, and bound private bodies retain the representation exception. Placement and commitment checks still apply to callers handling instances. These checks cannot exempt a concrete body from expression admission. |
+
+[The coverage proofs](../../../formal/experimental/semantics/SemEffectControls.lean)
+start from membership in the original source declarations.
+
+* `inventory_exact` proves both directions between that membership and the
+  inventory. `callable_context` identifies the precise owner and receiver.
+* `source_body_admission` proves that successful frame construction for a
+  unit declaring an effect entails `ActionTypes.accepts` for each source body,
+  with only a deferred impl alternative. Free and derived sites cannot take
+  that alternative. `source_method_admission` eliminates it for a ground impl
+  on a nominal owner using the source parameters, arguments and declaration
+  kinds. Neither theorem assumes a body list is complete.
+* `self_domain_owner` proves that the reserved type is read from the owner.
+  `Types.resolve` produces the expression type and its finiteness together.
+  The nominal fixed point uses stored fields and variant payloads. Aliases
+  expand in declaration scope. A name such as `Self` or `i8` cannot acquire
+  finiteness through an alias with that spelling. This follows the
+  [production type precedence](../../../spock/crates/spock_types/src/lower.rs#L2121-L2156)
+  and the [finite-domain cases](../../../spock/crates/spock_ir/src/lib.rs#L1516-L1552)
+  within the supported grammar.
+
+#### Cross-category controls
+
+[The generator](../../../formal/experimental/semantics/callable_cases.py) varies
+the declaration site independently of the expression. Use
+`just experimental-semantics-callables` in `formal/experimental/semantics`
+to regenerate the sources. `just experimental-semantics-rust SPOCK` checks
+the generated files and the independently recorded Rust decisions.
+`experimental-semantics-domain` proves the table and the individual owner
+diagnostics, and `experimental-semantics-audit` reports the theorem axioms.
+
+| Review finding | Where the matrix varies it |
+|---|---|
+| Fixed-width names before aliases | Five sites with chained aliases to `i8` and to an ordinary finite type |
+| Built-in owner rules | A reserved handler, a valid inherent built-in impl, and unused built-in, alias and generic templates |
+| Tuple shadowing and action calls as values | Both operand orders and both callable kinds at five sites |
+| Choice patterns, guards and quantifier positions | Free actions, static actions, handler actions and the five pure sites |
+| Invalid binders, infinite domains and tuple dependencies | Free, handler, state, derived and unrelated bodies, plus model roots and other owner kinds |
+| Owner collision and unchecked free bodies | Direct and nested `Self`, a finite owner twin, a free caller with no owner, and used and unused free functions |
+
+Of the 132 generated selections, Rust rejected 75 and accepted 57.
+On detached `1c357e94c`, 53 of those rejections loaded and 22 already
+refused. All 75 now refuse during frame construction and all 57 positives
+load. The previous 787 selections have identical frame and load results,
+including diagnostics. During consolidation, 26 positive selections
+temporarily refused. The missing contexts were atom labels at constant
+bindings (24), access to a state field through a typed argument (one), and
+a declared result type for an empty set (one). The existing cases now exercise
+each of those paths. No recorded exception was added.
+
+The gate now covers **919 selections in 839 files**, including 723 effect
+selections. The 466 historical comparisons retain 0 READY, 71 GAP, 338
+REFUSE, 55 PASS and two PARSE. The four pilot selections keep their prior
+outcomes and `Frame.bound` is unchanged.
+
+**Scope at CP6.** Coverage proves that the common check ran. Equivalence of
+its verdict with unrestricted Rust typing is still open. There is no new
+typing claim for units without an effect. A plain state method with an
+unused wildcard quantifier still illustrates that boundary. The evaluator's
+limits on tuple binders and computed ranges remain. Unused declarations
+outside the resolver's type grammar can conservatively refuse, including
+an alias of a fixed-width type. A top-level alias referring to a separate
+declaration named `Self` also refuses in ownerless scope. The pilot remains
+experimental.
+
+<details>
+<summary>All 132 generated source cases</summary>
+
+| Site | Cases |
+|---|---|
+| Free actions | [binding](../../../formal/experimental/semantics/fixtures/var7_site_action_binding.spock), [chosen](../../../formal/experimental/semantics/fixtures/var7_site_action_chosen.spock), [discard](../../../formal/experimental/semantics/fixtures/var7_site_action_discard.spock), [tail](../../../formal/experimental/semantics/fixtures/var7_site_action_tail.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_site_action_tuple.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_action_wild.spock) |
+| Type aliases | [bool](../../../formal/experimental/semantics/fixtures/var7_site_alias_bool.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_site_alias_nested.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_alias_self.spock), [template](../../../formal/experimental/semantics/fixtures/var7_site_alias_template.spock) |
+| Assumption bodies | [bool](../../../formal/experimental/semantics/fixtures/var7_site_assume_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_assume_wild.spock) |
+| Assumption signatures | [bool](../../../formal/experimental/semantics/fixtures/var7_site_assumes_bool.spock), [scalar](../../../formal/experimental/semantics/fixtures/var7_site_assumes_scalar.spock) |
+| Atom methods | [bool](../../../formal/experimental/semantics/fixtures/var7_site_atom_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_atom_wild.spock) |
+| Built-in impls | [builtin](../../../formal/experimental/semantics/fixtures/var7_site_builtin.spock), [template](../../../formal/experimental/semantics/fixtures/var7_site_builtin_template.spock) |
+| Secondary carriers | [bool](../../../formal/experimental/semantics/fixtures/var7_site_carrier_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_carrier_wild.spock) |
+| Model constants | [bool](../../../formal/experimental/semantics/fixtures/var7_site_const_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_const_wild.spock) |
+| Derived fields | [bool](../../../formal/experimental/semantics/fixtures/var7_site_derived_bool.spock), [call](../../../formal/experimental/semantics/fixtures/var7_site_derived_call.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_site_derived_fixed.spock), [guard](../../../formal/experimental/semantics/fixtures/var7_site_derived_guard.spock), [int](../../../formal/experimental/semantics/fixtures/var7_site_derived_int.spock), [last](../../../formal/experimental/semantics/fixtures/var7_site_derived_last.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_site_derived_ordinary.spock), [part](../../../formal/experimental/semantics/fixtures/var7_site_derived_part.spock), [range ok](../../../formal/experimental/semantics/fixtures/var7_site_derived_range_ok.spock), [range wild](../../../formal/experimental/semantics/fixtures/var7_site_derived_range_wild.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_site_derived_shadow.spock), [value](../../../formal/experimental/semantics/fixtures/var7_site_derived_value.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_site_derived_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_derived_wild.spock) |
+| Field types | [bool](../../../formal/experimental/semantics/fixtures/var7_site_field_bool.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_field_self.spock) |
+| Free functions | [bool](../../../formal/experimental/semantics/fixtures/var7_site_free_bool.spock), [call](../../../formal/experimental/semantics/fixtures/var7_site_free_call.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_site_free_fixed.spock), [guard](../../../formal/experimental/semantics/fixtures/var7_site_free_guard.spock), [int](../../../formal/experimental/semantics/fixtures/var7_site_free_int.spock), [last](../../../formal/experimental/semantics/fixtures/var7_site_free_last.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_site_free_nested.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_site_free_ordinary.spock), [part](../../../formal/experimental/semantics/fixtures/var7_site_free_part.spock), [range ok](../../../formal/experimental/semantics/fixtures/var7_site_free_range_ok.spock), [range wild](../../../formal/experimental/semantics/fixtures/var7_site_free_range_wild.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_free_self.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_site_free_shadow.spock), [value](../../../formal/experimental/semantics/fixtures/var7_site_free_value.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_site_free_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_free_wild.spock) |
+| Generic declarations | [field](../../../formal/experimental/semantics/fixtures/var7_site_generic_field.spock), [impl](../../../formal/experimental/semantics/fixtures/var7_site_generic_impl.spock) |
+| Handler helpers | [bool](../../../formal/experimental/semantics/fixtures/var7_site_handler_bool.spock), [call](../../../formal/experimental/semantics/fixtures/var7_site_handler_call.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_site_handler_fixed.spock), [guard](../../../formal/experimental/semantics/fixtures/var7_site_handler_guard.spock), [int](../../../formal/experimental/semantics/fixtures/var7_site_handler_int.spock), [last](../../../formal/experimental/semantics/fixtures/var7_site_handler_last.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_site_handler_nested.spock), [nested ok](../../../formal/experimental/semantics/fixtures/var7_site_handler_nested_ok.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_site_handler_ordinary.spock), [part](../../../formal/experimental/semantics/fixtures/var7_site_handler_part.spock), [range ok](../../../formal/experimental/semantics/fixtures/var7_site_handler_range_ok.spock), [range wild](../../../formal/experimental/semantics/fixtures/var7_site_handler_range_wild.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_handler_self.spock), [self ok](../../../formal/experimental/semantics/fixtures/var7_site_handler_self_ok.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_site_handler_shadow.spock), [value](../../../formal/experimental/semantics/fixtures/var7_site_handler_value.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_site_handler_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_handler_wild.spock) |
+| Invariant signatures | [bool](../../../formal/experimental/semantics/fixtures/var7_site_invariant_bool.spock), [scalar](../../../formal/experimental/semantics/fixtures/var7_site_invariant_scalar.spock) |
+| Other struct methods | [bool](../../../formal/experimental/semantics/fixtures/var7_site_method_bool.spock), [call](../../../formal/experimental/semantics/fixtures/var7_site_method_call.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_site_method_fixed.spock), [guard](../../../formal/experimental/semantics/fixtures/var7_site_method_guard.spock), [int](../../../formal/experimental/semantics/fixtures/var7_site_method_int.spock), [last](../../../formal/experimental/semantics/fixtures/var7_site_method_last.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_site_method_nested.spock), [nested ok](../../../formal/experimental/semantics/fixtures/var7_site_method_nested_ok.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_site_method_ordinary.spock), [part](../../../formal/experimental/semantics/fixtures/var7_site_method_part.spock), [range ok](../../../formal/experimental/semantics/fixtures/var7_site_method_range_ok.spock), [range wild](../../../formal/experimental/semantics/fixtures/var7_site_method_range_wild.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_method_self.spock), [self ok](../../../formal/experimental/semantics/fixtures/var7_site_method_self_ok.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_site_method_shadow.spock), [value](../../../formal/experimental/semantics/fixtures/var7_site_method_value.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_site_method_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_method_wild.spock) |
+| Missing domain | [atoms](../../../formal/experimental/semantics/fixtures/var7_site_missing_atoms.spock) |
+| Handler actions | [binding](../../../formal/experimental/semantics/fixtures/var7_site_operation_binding.spock), [chosen](../../../formal/experimental/semantics/fixtures/var7_site_operation_chosen.spock), [discard](../../../formal/experimental/semantics/fixtures/var7_site_operation_discard.spock), [tail](../../../formal/experimental/semantics/fixtures/var7_site_operation_tail.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_site_operation_tuple.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_operation_wild.spock) |
+| Reserved declaration | [reserved](../../../formal/experimental/semantics/fixtures/var7_site_reserved.spock) |
+| Signature ranges | [ok](../../../formal/experimental/semantics/fixtures/var7_site_signature_ok.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_signature_wild.spock) |
+| State methods | [bool](../../../formal/experimental/semantics/fixtures/var7_site_state_bool.spock), [call](../../../formal/experimental/semantics/fixtures/var7_site_state_call.spock), [fixed](../../../formal/experimental/semantics/fixtures/var7_site_state_fixed.spock), [guard](../../../formal/experimental/semantics/fixtures/var7_site_state_guard.spock), [int](../../../formal/experimental/semantics/fixtures/var7_site_state_int.spock), [last](../../../formal/experimental/semantics/fixtures/var7_site_state_last.spock), [ordinary](../../../formal/experimental/semantics/fixtures/var7_site_state_ordinary.spock), [part](../../../formal/experimental/semantics/fixtures/var7_site_state_part.spock), [range ok](../../../formal/experimental/semantics/fixtures/var7_site_state_range_ok.spock), [range wild](../../../formal/experimental/semantics/fixtures/var7_site_state_range_wild.spock), [shadow](../../../formal/experimental/semantics/fixtures/var7_site_state_shadow.spock), [value](../../../formal/experimental/semantics/fixtures/var7_site_state_value.spock), [whole](../../../formal/experimental/semantics/fixtures/var7_site_state_whole.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_state_wild.spock) |
+| Static actions | [binding](../../../formal/experimental/semantics/fixtures/var7_site_static_binding.spock), [chosen](../../../formal/experimental/semantics/fixtures/var7_site_static_chosen.spock), [discard](../../../formal/experimental/semantics/fixtures/var7_site_static_discard.spock), [tail](../../../formal/experimental/semantics/fixtures/var7_site_static_tail.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_site_static_tuple.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_static_wild.spock) |
+| Unbound effect | [bool](../../../formal/experimental/semantics/fixtures/var7_site_unbound_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_unbound_wild.spock) |
+| Unused free functions | [bool](../../../formal/experimental/semantics/fixtures/var7_site_unused_bool.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_unused_wild.spock) |
+| Variants | [bool](../../../formal/experimental/semantics/fixtures/var7_site_variant_bool.spock), [bool field](../../../formal/experimental/semantics/fixtures/var7_site_variant_bool_field.spock), [self](../../../formal/experimental/semantics/fixtures/var7_site_variant_self.spock), [wild](../../../formal/experimental/semantics/fixtures/var7_site_variant_wild.spock) |
+
+</details>
 
 ### Exposure of the four pilot selections
 

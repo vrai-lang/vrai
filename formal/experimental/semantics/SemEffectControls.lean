@@ -918,6 +918,133 @@ theorem admitted_actions {g : Surface.Graph} {m : String} {fr : Frame}
   cases ok
   exact List.findSome?_eq_none_iff.mp clean
 
+/-- Direct source membership, independent of the inventory traversal. -/
+inductive Declared (items : List Surface.Item) : CallableBody → Prop where
+  | free {f} (atSite : Surface.Item.fn f ∈ items) : Declared items ⟨.free, f⟩
+  | method {i f} (atSite : Surface.Item.impl i ∈ items) (member : f ∈ i.items) :
+      Declared items ⟨.method i, f⟩
+  | derived {s f} (atSite : Surface.Item.struct s ∈ items) (member : f ∈ s.derived) :
+      Declared items ⟨.derived s, f⟩
+
+/-- Both directions, including unselected impls and templates. -/
+theorem inventory_exact {items : List Surface.Item} {b : CallableBody} :
+    b ∈ bodyInventory items ↔ Declared items b := by
+  constructor
+  · intro h
+    obtain ⟨item, hi, hb⟩ := List.mem_flatMap.mp h
+    cases item <;> simp only [itemBodies, List.mem_map, List.mem_singleton, List.not_mem_nil] at hb
+      <;> try contradiction
+    · obtain ⟨f, hf, rfl⟩ := hb
+      exact .derived hi hf
+    · obtain ⟨f, hf, rfl⟩ := hb
+      exact .method hi hf
+    · subst b
+      exact .free hi
+  · intro h
+    cases h with
+    | free hi => exact List.mem_flatMap.mpr ⟨_, hi, by simp [itemBodies]⟩
+    | method hi hf => exact List.mem_flatMap.mpr ⟨_, hi, List.mem_map.mpr ⟨_, hf, rfl⟩⟩
+    | derived hi hf => exact List.mem_flatMap.mpr ⟨_, hi, List.mem_map.mpr ⟨_, hf, rfl⟩⟩
+
+/-- The context contains exactly the callable's source owner and receiver.
+A static method has an owner without a receiver. -/
+theorem callable_context (a : BodyChecks) (b : CallableBody) :
+    (a.forBody b).owner.ty = b.site.owner.map ActionTypes.Ty.named ∧
+    (a.forBody b).receiver = b.fn.selfParam.isSome := by
+  refine ⟨?_, rfl⟩
+  cases h : b.site.owner with
+  | none => simp [BodyChecks.forBody, BodyChecks.context, h, ActionTypes.Owner.ty]
+  | some name =>
+    cases hs : a.structs.find? (·.name.text == name) with
+    | none => simp [BodyChecks.forBody, BodyChecks.context, h, hs, ActionTypes.Owner.ty]
+    | some s =>
+      have matched := List.find?_some hs
+      have eq : s.name.text = name := beq_iff_eq.mp matched
+      simp [BodyChecks.forBody, BodyChecks.context, h, hs, ActionTypes.Owner.ty, eq]
+
+/-- No reachability, selected-owner or checker-success premise. Every source
+body of an effect unit passes the common check, apart from deferred impls.
+This covers free functions and actions, methods, and derived fields. -/
+theorem source_body_admission {g : Surface.Graph} {m : String} {fr : Frame}
+    {file : Surface.SourceFile} {t : Surface.TraitItem} {b : CallableBody}
+    (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
+    (decl : Surface.Item.trait t ∈ file.ast.items) (effect : t.keyword = .effect)
+    (src : Declared file.ast.items b) :
+    ActionTypes.accepts ((admission file.ast.items fr).forBody b) b.fn = true ∨
+      ∃ i, b.site = .method i ∧ concreteMethod file.ast.items i = false := by
+  have active : hasEffects file.ast.items = true :=
+    List.any_eq_true.mpr ⟨_, decl, by simp [effect]; rfl⟩
+  have h := admitted_actions ok file unit
+  simp only [actionIssue, active, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  split at h <;> try contradiction
+  rename_i clean
+  by_cases concrete : b.site.concrete file.ast.items = true
+  · left
+    have mem : b ∈ (admission file.ast.items fr).bodies :=
+      List.mem_filter.mpr ⟨inventory_exact.mpr src, concrete⟩
+    have checked := List.findSome?_eq_none_iff.mp clean b mem
+    unfold BodyChecks.bodyIssue at checked
+    split at checked <;> first | assumption | contradiction
+  · right
+    cases site : b.site with
+    | free | derived => simp [site, BodySite.concrete] at concrete
+    | method i => exact ⟨i, rfl, by simpa [site, BodySite.concrete] using concrete⟩
+
+/-- Expand the method exception into source conditions: a ground block
+on an ordinary nominal owner, inherent or implementing a lifted effect.
+No table lookup or successful body check is required as an input. -/
+theorem source_method_admission {g : Surface.Graph} {m : String} {fr : Frame}
+    {file : Surface.SourceFile} {t : Surface.TraitItem} {i : Surface.ImplItem} {f : Surface.FnItem}
+    (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
+    (decl : Surface.Item.trait t ∈ file.ast.items) (effect : t.keyword = .effect)
+    (block : Surface.Item.impl i ∈ file.ast.items) (member : f ∈ i.items)
+    (params : i.typeParams = []) (args : i.tyArgs = []) (traits : i.traitArgs = [])
+    (mono : ∀ s, Surface.Item.struct s ∈ file.ast.items → s.name.text = i.ty.text → s.typeParams = [])
+    (nominal : ∀ d, Surface.Item.type d ∈ file.ast.items → d.name.text = i.ty.text →
+      ∀ a, d.def_ ≠ .alias a)
+    (head : (i.traitPath = none ∧ i.ty.text ∉ builtinImplHeads) ∨
+      ∃ x span j, i.traitPath = some ⟨[x], span⟩ ∧ Surface.Item.trait j ∈ file.ast.items ∧
+        j.keyword = .effect ∧ j.typeParams = [] ∧ j.name.text = x.text) :
+    ActionTypes.accepts ((admission file.ast.items fr).forBody ⟨.method i, f⟩) f = true := by
+  rcases source_body_admission ok unit decl effect (.method block member) with passed | ⟨j, eq, no⟩
+  · exact passed
+  change BodySite.method i = BodySite.method j at eq
+  cases eq
+  suffices hit : concreteMethod file.ast.items i = true by simp [hit] at no
+  simp only [concreteMethod, concreteImpl, params, args, traits, List.isEmpty_nil, Bool.true_and,
+    Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false]
+  constructor
+  · intro item hi
+    cases item <;> try exact Bool.false_ne_true
+    · rename_i d
+      by_cases n : d.name.text = i.ty.text
+      · cases hd : d.def_ with
+        | alias a => exact False.elim (nominal d hi n a hd)
+        | _ => simp [hd]
+      · simp [Ne.symm n]
+    · rename_i s
+      by_cases n : s.name.text = i.ty.text
+      · simp [mono s hi n]
+      · simp [n]
+  rcases head with ⟨plain, ordinary⟩ | ⟨x, span, iface, impl, hi, keyword, empty, name⟩
+  · simp [plain, ordinary]
+  · have lifted : iface ∈ localInterfaces file.ast.items :=
+      List.mem_filterMap.mpr ⟨_, hi, by simp [keyword, empty]; rfl⟩
+    have known : (localInterfaces file.ast.items).any (·.name.text == x.text) = true :=
+      List.any_eq_true.mpr ⟨_, lifted, by simp [name]⟩
+    simp [impl, known]
+
+/-- The two original bypasses now fail at their own declarations.
+The entire generated matrix also enters `admission_agrees`. -/
+theorem callable_site_controls :
+    [var7SiteFreeInt, var7SiteFreePart, var7SiteFreeWild].all (fun g =>
+      frameGap (load g "m") == some "handle discipline: unsupported action types in blind") = true ∧
+    [var7SiteHandlerSelf, var7SiteHandlerNested].all (fun g =>
+      frameGap (load g "m") == some "handle discipline: unsupported action types in H::helper") = true ∧
+    [var7SiteFreeBool, var7SiteFreeWhole, var7SiteHandlerSelfOk, var7SiteHandlerNestedOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The refusal identifies the method containing the ill-typed expression.
 Both model choices must check both concrete implementations. -/
 theorem action_type_admission :
@@ -1165,6 +1292,11 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.action_arguments
 #print axioms SourceSem.EffectControls.action_results
 #print axioms SourceSem.EffectControls.admitted_actions
+#print axioms SourceSem.EffectControls.inventory_exact
+#print axioms SourceSem.EffectControls.callable_context
+#print axioms SourceSem.EffectControls.source_body_admission
+#print axioms SourceSem.EffectControls.source_method_admission
+#print axioms SourceSem.EffectControls.callable_site_controls
 #print axioms SourceSem.EffectControls.action_type_admission
 #print axioms SourceSem.EffectControls.value_call_is_function
 #print axioms SourceSem.EffectControls.pair_shadows_left
