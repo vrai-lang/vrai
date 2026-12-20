@@ -378,6 +378,67 @@ Still trusted for SI-05:
 - the kernel instances (`decidable` rows);
 - the audit code.
 
+## What the policy, the fingerprints and the trust base each cover (CP13)
+
+**What the policy establishes.** For each endpoint, every constant the
+kernel-checked field-precise statement reaches, transitively through
+definition values, constructors, structure fields and recursor rules, is
+admitted by the entries, is core, or belongs to a request's own generated
+module; and every head the reduction consumed is admitted, core, a
+subject's, or listed as consumed. The reduction is plain delta, so whatever
+selects a branch stays in the form and is walked. It does not establish that
+the admitted definitions mean what the claim intends: that is the review of
+the entries, consumed names and modules under (d).
+
+**What the definition fingerprints protect.** The `⊢ definitions` row
+hashes the closure of the statement itself, not of the reduced form, and
+each leaf's reach the closure of the definitions that leaf mentions. Between
+them they cover every definition the statement reaches, consumed or not,
+including the unread fields of a consumed structure value and the parameter
+types of a consumed predicate, with each constant's type, value and compiled
+replacement. A change to any of them moves a row, and a moved row makes the
+strict run fail and `--ledger` refuse until a reviewer accepts the table
+diff. The fingerprints show that something changed; they do not show what
+it means (gap 1), and each definition is pinned by a 32-bit hash.
+
+**What remains trusted.**
+- The Lean kernel, `lane_lean.py`, and the audit code itself.
+- That each detached build holds the output of its recorded revision: only
+  the installed checker is verified against a manifest; the M8.2 and SI-05
+  builds are not (gap 4).
+- That no two different definitions collide in the 32-bit hash the closure
+  uses (gap 1).
+- The prose discharges (gap 3) and the policies themselves (gap 5).
+- The request-generated family modules, which are followed but not admitted.
+
+**Evidence at CP13 (scratch runs under the load gate, not acceptance).**
+- Inventories of every fixture, installed and external case at the CP13
+  head are byte-identical to CP9, and every `unneeded.txt` is empty. The
+  external strict audit (M8.2 three families and SI-05) passes at the head.
+- Unread field, on the real M8.2 endpoints: `Frontend.tr`'s `symModel` made
+  to depend on `Tr.alphaFairF` (module `Tr.FxAlpha`, in neither policy). The
+  allowlist passes for all three families; the CP8 tool refuses it as
+  unlisted `Tr.FxAlpha`. The `⊢ definitions` rows (4273 -> 4575 constants)
+  and the `ElabSafe` leaf reaches move, so `--ledger` refuses it.
+- Consumed field: `Frontend.meaning` made to clear the model's invariants.
+  The allowlist passes (the change stays in admitted modules) and the same
+  leaf reaches and definitions rows move, so `--ledger` refuses it for
+  review.
+- Conservative fallback: with the reduction forced to give up, the M8.2
+  endpoints are refused (`forbidden Pipeline.Surface.ElabSafe from
+  Pipeline.Surface.Verify`), so a failed reduction falls back to the walk of
+  the whole statement and fails closed.
+- Historical weakenings, all refused by `--ledger` at the head: the
+  `checkSafe` body (leaf `Evidence.closure#13 Eq` moves), the cover premise
+  to `True` (new `True` leaf, `x ∈ xs` dropped), `plain = true` to `True`,
+  `plain = false`, `ElabSafe` to `Safe ∨ True` (unclassified `Or`
+  conditional), and the SI-05 `Present` premise to `True` (new `True`
+  leaves); the unchanged inputs regenerate. The `checkSafe` premise to `True`
+  is refused earlier: the audit's own `RustSearchReceipt` proof needs that
+  premise and no longer builds, so its obligation diff is not reached. The
+  positivity premise is read as the narrowed `0 < n` domain, which the
+  fixture gate's `narrowed domain rejected` case covers.
+
 ## Residual gaps (block graduation until closed or accepted)
 
 1. **Leaf obligations had no key outside constructor fields (closed at CP4,
