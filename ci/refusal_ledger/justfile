@@ -1,0 +1,41 @@
+# #536 occurrence-level refusal ledger. One entry per request occurrence of each #586 inventory,
+# disposed by the accepted scope classifier (#581). Snapshots are never pooled.
+# DUMP is the surface_ast_dump the inventories name; RUNNER is the lane guard's lane_lean.py;
+# SCOPE_OUT is a directory built by `just experimental-scope` in formal/experimental/scope.
+# Every OUT path must not exist yet. Set PYTHON to a Python 3.10 or later when python3 is older.
+
+python := env_var_or_default("PYTHON", "python3")
+
+default:
+    @just --list
+
+# Tool-free: reconcile the committed ledgers and run the dropped, duplicated and filtered controls.
+test:
+    {{python}} -B test_ledger.py
+
+# Reconcile the committed ledgers with their inventories and pinned totals.
+check:
+    {{python}} -B ledger.py check ../baseline/snapshots/pinned.json snapshots/pinned.ledger.jsonl
+    {{python}} -B ledger.py check ../baseline/snapshots/current.json snapshots/current.ledger.jsonl
+
+# Classify every model of one snapshot with the Lean classifier: every failing site, not the first.
+sites snapshot dump runner scope_out out:
+    {{python}} -B sites.py {{quote(snapshot)}} {{quote(dump)}} {{quote(runner)}} {{quote(scope_out)}} {{quote(out)}}
+
+# Dispose every occurrence of one inventory from its classifier output.
+build inventory sites out:
+    {{python}} -B ledger.py build {{quote(inventory)}} {{quote(sites)}} {{quote(out)}}
+
+# Rerun the classifier on both snapshots and require the committed bytes.
+verify dump runner scope_out out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    for n in pinned current; do
+        {{python}} -B sites.py "../baseline/snapshots/$n.json" {{quote(dump)}} {{quote(runner)}} {{quote(scope_out)}} "$out/$n.sites.jsonl"
+        {{python}} -B ledger.py build "../baseline/snapshots/$n.json" "$out/$n.sites.jsonl" "$out/$n.ledger.jsonl"
+        cmp "snapshots/$n.sites.jsonl" "$out/$n.sites.jsonl"
+        cmp "snapshots/$n.ledger.jsonl" "$out/$n.ledger.jsonl"
+    done

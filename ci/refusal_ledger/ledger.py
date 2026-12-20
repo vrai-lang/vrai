@@ -1,0 +1,261 @@
+"""The occurrence-level refusal ledger (#536).
+
+    ledger.py build INVENTORY SITES OUT      dispose every occurrence with the classifier's output
+    ledger.py check INVENTORY LEDGER         reconcile a ledger against its inventory and anchors
+    ledger.py summary LEDGER
+
+`build` joins the inventory (#586) to `sites.jsonl` (the accepted classifier, every failing
+site) and gives each occurrence exactly one disposition. There is no default. `check` fails
+on a dropped, duplicated or silently filtered occurrence, and on an inventory that no longer
+matches the figures pinned in `anchors.py`.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from enum import Enum
+import json
+from pathlib import Path
+import sys
+
+from anchors import ANCHORS, Anchor
+from model import (BASIS, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, Occurrence, Refusal,
+                   parse_entry, parse_refusal, parse_request, require)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "baseline"))
+from inventory import Identity, Inventory, load  # noqa: E402
+
+
+class Failure(str, Enum):
+    DROPPED = "dropped"
+    DUPLICATED = "duplicated"
+    SILENTLY_FILTERED = "silently_filtered"
+    FOREIGN = "foreign"
+    STALE = "stale"
+    ALTERED = "altered"
+    ANCHOR = "anchor"
+    DISPOSITION = "disposition"
+
+
+@dataclass(frozen=True)
+class Finding:
+    failure: Failure
+    detail: str
+
+
+class Rejected(Exception):
+    """The ledger does not account for its inventory."""
+
+    def __init__(self, findings: list[Finding]) -> None:
+        self.findings = findings
+        super().__init__("; ".join(f"{f.failure.value}: {f.detail}" for f in findings[:6])
+                         + (f" (+{len(findings) - 6} more)" if len(findings) > 6 else ""))
+
+    def failures(self) -> set[Failure]:
+        return {f.failure for f in self.findings}
+
+
+@dataclass(frozen=True)
+class SiteRecord:
+    """The classifier's account of one model: every failing site, and each request element."""
+
+    in_scope: bool
+    first: Refusal | None
+    refusals: tuple[Refusal, ...]
+    elements: tuple[tuple[str, int, Refusal | None], ...]  # (list, index, own refusal)
+
+
+def parse_site(data: dict) -> SiteRecord:
+    first = parse_refusal(data["first"]) if data["first"] is not None else None
+    refusals = tuple(parse_refusal(r) for r in data["refusals"])
+    require(data["in_scope"] == (first is None) and (not data["in_scope"] or not refusals),
+            f"{data['entry']} {data['model']}: scope and refusals disagree")
+    require(first is None or refusals, f"{data['entry']} {data['model']}: refused with no failing site")
+    elements = tuple((e["list"], e["index"], parse_refusal(e["refusal"]) if e["refusal"] else None)
+                     for e in data["elements"])
+    return SiteRecord(data["in_scope"], first, refusals, elements)
+
+
+def read_sites(path: Path) -> dict[str, SiteRecord]:
+    found: dict[str, SiteRecord] = {}
+    for line in path.read_text().splitlines():
+        data = json.loads(line)
+        key = f"{data['entry']} {data['model']}"
+        require(key not in found, f"classifier output repeats {key}")
+        found[key] = parse_site(data)
+    return found
+
+
+def occurrences(inv: Inventory, identity: Identity) -> list[Occurrence]:
+    out = []
+    for text in identity.requests:
+        kind, index, item = parse_request(text)
+        out.append(Occurrence(inv.snapshot, inv.revision, identity.key, identity.source_sha256, kind, index, item))
+    return out
+
+
+def own_refusal(identity: Identity, site: SiteRecord, occ: Occurrence, same: int) -> Refusal | None:
+    """The occurrence's own element refusal, when its source index is unambiguous.
+
+    A based model reads settings from another model, and a repeated list entry restarts the
+    index, so the join is made only for an unbased identity whose element count equals the
+    inventory's for that list.
+    """
+    if identity.base_chain:
+        return None
+    mine = [e for e in site.elements if e[0] == occ.kind.value]
+    if len(mine) != same:
+        return None
+    return next((r for _, i, r in mine if i == occ.index), None)
+
+
+def dispose(identity: Identity, site: SiteRecord, occ: Occurrence, same: int) -> Disposition:
+    if occ.kind not in FINITE:
+        require(not site.in_scope, f"{identity.key}: the classifier admits an input with {occ.kind.value} requests")
+        return Disposition(Class.OUT_OF_SCOPE, family=occ.kind)
+    if site.in_scope:
+        return Disposition(Class.CERTIFIED, basis=BASIS)
+    assert site.first is not None
+    own = own_refusal(identity, site, occ, same)
+    return Disposition(Class.REFUSED, refusal=own or site.first, scope="element" if own else "model",
+                       first=site.first, input_refusals=len(site.refusals))
+
+
+def build(inv: Inventory, sites: dict[str, SiteRecord]) -> list[Entry]:
+    keys = {i.key for i in inv.identities}
+    require(keys == set(sites), f"classifier output covers other identities: missing "
+                                f"{sorted(keys - set(sites))[:3]}, extra {sorted(set(sites) - keys)[:3]}")
+    entries = []
+    for identity in inv.identities:
+        occs = occurrences(inv, identity)
+        counts = Counter(o.kind for o in occs)
+        entries += [Entry(o, dispose(identity, sites[identity.key], o, counts[o.kind])) for o in occs]
+    return entries
+
+
+def header(inv: Inventory, entries: list[Entry]) -> dict:
+    return {"snapshot": inv.snapshot, "revision": inv.revision, "inventory_sha256": inv.digest(),
+            "entries": len(entries)}
+
+
+def write(path: Path, inv: Inventory, entries: list[Entry]) -> None:
+    require(not path.exists(), f"{path} exists")
+    lines = [json.dumps(header(inv, entries), sort_keys=True)] + [json.dumps(e.to_json(), sort_keys=True) for e in entries]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def read(path: Path) -> tuple[dict, list[Entry]]:
+    """Parse a ledger as a list: a repeated occurrence stays repeated, never collapsed."""
+    lines = path.read_text().splitlines()
+    require(bool(lines), f"{path} is empty")
+    return json.loads(lines[0]), [parse_entry(json.loads(line)) for line in lines[1:]]
+
+
+def check_anchor(inv: Inventory, anchor: Anchor) -> list[Finding]:
+    found = []
+    totals = Counter()
+    for identity in inv.identities:
+        for text in identity.requests:
+            totals[parse_request(text)[0].value] += 1
+    if inv.digest() != anchor.inventory_sha256 or inv.revision != anchor.revision:
+        found.append(Finding(Failure.ANCHOR, f"{inv.snapshot} inventory {inv.digest()[:16]} at {inv.revision[:9]} "
+                                             f"is not the pinned {anchor.inventory_sha256[:16]} at {anchor.revision[:9]}"))
+    if len(inv.identities) != anchor.identities:
+        found.append(Finding(Failure.ANCHOR, f"{inv.snapshot} has {len(inv.identities)} identities, not {anchor.identities}"))
+    if dict(totals) != anchor.kinds:
+        diff = {k: (totals.get(k, 0), anchor.kinds.get(k, 0)) for k in sorted(totals.keys() | anchor.kinds.keys())
+                if totals.get(k, 0) != anchor.kinds.get(k, 0)}
+        found.append(Finding(Failure.ANCHOR, f"{inv.snapshot} request totals differ from the pinned ones (got, pinned): {diff}"))
+    return found
+
+
+def check(inv: Inventory, head: dict, entries: list[Entry], anchors: dict[str, Anchor] = ANCHORS) -> dict:
+    """Reconcile entries against the inventory. Raises Rejected with every finding."""
+    found: list[Finding] = []
+    if inv.snapshot in anchors:
+        found += check_anchor(inv, anchors[inv.snapshot])
+    else:
+        found.append(Finding(Failure.ANCHOR, f"snapshot {inv.snapshot} has no pinned anchor"))
+    if head != header(inv, entries):
+        found.append(Finding(Failure.ANCHOR, "ledger header differs from its inventory and entries"))
+    expected = {o.key: o for i in inv.identities for o in occurrences(inv, i)}
+    seen = Counter(e.occurrence.key for e in entries)
+    for key, n in sorted(seen.items()):
+        if n > 1:
+            found.append(Finding(Failure.DUPLICATED, f"{key[1]} {key[2]}[{key[3]}] appears {n} times"))
+        if key not in expected:
+            found.append(Finding(Failure.FOREIGN, f"{key[1]} {key[2]}[{key[3]}] is not in the inventory"))
+    missing = sorted(set(expected) - set(seen))
+    by_kind = Counter(k[2] for k in expected)
+    by_identity = Counter(k[1] for k in expected)
+    gone_kind = Counter(k[2] for k in missing)
+    gone_identity = Counter(k[1] for k in missing)
+    whole = ({f"kind {k}" for k, n in gone_kind.items() if n == by_kind[k]}
+             | {f"identity {k}" for k, n in gone_identity.items() if n == by_identity[k]})
+    for group in sorted(whole):
+        found.append(Finding(Failure.SILENTLY_FILTERED, f"every occurrence of {group} is missing"))
+    covered = {m for m in missing if f"kind {m[2]}" in whole or f"identity {m[1]}" in whole}
+    for m in missing:
+        if m not in covered:
+            found.append(Finding(Failure.DROPPED, f"{m[1]} {m[2]}[{m[3]}] has no entry"))
+    for e in entries:
+        o, d = e.occurrence, e.disposition
+        want = expected.get(o.key)
+        if want is None:
+            continue
+        if (o.revision, o.source_sha256) != (want.revision, want.source_sha256):
+            found.append(Finding(Failure.STALE, f"{o.identity} {o.kind.value}[{o.index}] was produced from other sources"))
+        elif o.item != want.item:
+            found.append(Finding(Failure.ALTERED, f"{o.identity} {o.kind.value}[{o.index}] names another request"))
+        found += disposition_findings(e)
+    if found:
+        raise Rejected(found)
+    return summary(entries)
+
+
+def disposition_findings(e: Entry) -> list[Finding]:
+    o, d = e.occurrence, e.disposition
+    where = f"{o.identity} {o.kind.value}[{o.index}]"
+    if d.cls is Class.OUT_OF_SCOPE:
+        fam = REGISTRY.get(d.family) if d.family else None
+        if fam is None or d.family is not o.kind or not (fam.reason and fam.owner and fam.exit_test):
+            return [Finding(Failure.SILENTLY_FILTERED, f"{where} is out of scope with no registered family, owner and exit test")]
+    elif o.kind not in FINITE:
+        return [Finding(Failure.DISPOSITION, f"{where} is {d.cls.value} but {o.kind.value} is outside the classifier")]
+    return []
+
+
+def summary(entries: list[Entry]) -> dict:
+    classes = Counter(e.disposition.cls.value for e in entries)
+    refused = Counter(e.disposition.refusal.kind.value for e in entries if e.disposition.refusal)
+    out = Counter(e.disposition.family.value for e in entries if e.disposition.family)
+    kinds = Counter(e.occurrence.kind.value for e in entries)
+    return {"entries": len(entries), "classes": dict(sorted(classes.items())),
+            "refused_by_reason": dict(sorted(refused.items())), "out_of_scope_by_family": dict(sorted(out.items())),
+            "kinds": dict(sorted(kinds.items()))}
+
+
+def main(argv: list[str]) -> None:
+    if argv[:1] == ["build"] and len(argv) == 4:
+        inv = load(Path(argv[1]))
+        entries = build(inv, read_sites(Path(argv[2])))
+        write(Path(argv[3]), inv, entries)
+        print(f"{inv.snapshot}: {json.dumps(summary(entries), sort_keys=True)}")
+    elif argv[:1] == ["check"] and len(argv) == 3:
+        inv = load(Path(argv[1]))
+        head, entries = read(Path(argv[2]))
+        print(f"{inv.snapshot}: reconciled {json.dumps(check(inv, head, entries), sort_keys=True)}")
+    elif argv[:1] == ["summary"] and len(argv) == 2:
+        print(json.dumps(summary(read(Path(argv[1]))[1]), indent=1, sort_keys=True))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Rejected as error:
+        sys.exit(f"ledger rejected: {error}")
+    except LedgerError as error:
+        sys.exit(f"ledger: {error}")
