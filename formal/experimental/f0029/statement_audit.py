@@ -13,8 +13,6 @@ Declared gaps. The audit covers statements, not these:
 - Rendering. claim.json and verified.json come from compiled evaluation
   of a summary on the theorem's own subject. The audit only shows that
   the summary's closure has no non-core opaque or compiled-only constant.
-- The IR deadlock guard. align pins the program model's deadlock off, but
-  that Ctx.load keeps that program is not kernel-checked here.
 - Module allowlists, #491 requirements 1 to 3 and the #520 wiring.
 - Props inside data. A closed atom hides a direct Prop argument or a user
   or anonymous instance, but not a Prop nested in data, such as
@@ -189,23 +187,65 @@ INSTALLED = [
 ]
 # The downstream receipt interface must accept the shipped statement as is.
 # The deadlock guards in the Rust conclusion are pinned off by align, which
-# reaches the statement as Links.inventory. Check that in the kernel.
+# reaches the statement as Links.inventory. The IR guard reads the loaded
+# context, so Links.loaded and loadKeepsProgram carry align's check of the
+# packet program to it. Check all four in the kernel.
 RECEIPT = """
 namespace F0029.RustSearch.Run
 example : ∃ s, ReceiptFor capture.1 capture.2 s := verified.receipt
 end F0029.RustSearch.Run
 
 namespace F0029.RustSearch
+/-- A loop whose every step keeps the program ends with that program. -/
+theorem forInKeepsProgram {q : SpockIR.Program} (l : List SpockIR.Const) (s r : SpockIR.Ctx)
+    (f : SpockIR.Const → SpockIR.Ctx → SpockIR.M (ForInStep SpockIR.Ctx))
+    (hf : ∀ k s t, s.prog = q → f k s = .ok t → t.value.prog = q)
+    (hs : s.prog = q) (h : forIn l s f = .ok r) : r.prog = q := by
+  induction l generalizing s with
+  | nil => cases h; exact hs
+  | cons k ks ih =>
+    rw [List.forIn_cons] at h
+    cases hk : f k s with
+    | error e => rw [hk] at h; cases h
+    | ok t =>
+      rw [hk] at h
+      have ht := hf k s t hs hk
+      cases t with
+      | done u => cases h; exact ht
+      | yield u => exact ih u ht h
+
+/-- A successful load keeps its input program and only appends constants. -/
+theorem loadKeepsProgram {q : SpockIR.Program} {c : SpockIR.Ctx}
+    (h : SpockIR.Ctx.load q = .ok c) : c.prog = q := by
+  unfold SpockIR.Ctx.load at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i s hs
+    cases h
+    rw [← Array.forIn_toList] at hs
+    refine forInKeepsProgram _ _ _ _ ?_ rfl hs
+    intro k s t hp ht
+    split at ht
+    · split at ht
+      · cases ht
+      · cases ht; exact hp
+    · split at ht
+      · cases ht
+      · cases ht; exact hp
+
 theorem auditDeadlockOff {p} (a : Links p) : a.core.model.deadlock = false ∧
-    a.core.source.frame.header.deadlock = false ∧ a.translation.model.M.deadlock = false := by
+    a.core.source.frame.header.deadlock = false ∧ a.translation.model.M.deadlock = false ∧
+    a.ir.prog.model.deadlock = false := by
   have ok := a.inventory
+  rw [loadKeepsProgram a.loaded]
   unfold align at ok
   simp only [bind, Except.bind] at ok
   split at ok
   · rename_i guard
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at guard
     have h : a.core.model.deadlock = false := by simp_all
-    exact ⟨h, h, by simp_all⟩
+    exact ⟨h, h, by simp_all, by simp_all⟩
   · contradiction
 end F0029.RustSearch
 """
@@ -442,10 +482,9 @@ REACH = "the guarantee quantifies over reachable states"
 MEMBER = "the guarantee quantifies over each listed member"
 TRACE = "conditions on the states of the reported trace"
 RUST = r"^⊢>F0029\.RustSearch\.Established"
-DEADLOCK = ("align, through Links.inventory, pins deadlock off for the core, source and "
-            "translated models (auditDeadlockOff), so the claim says nothing about deadlock")
-IR_DEADLOCK = ("align pins the program model's deadlock off; that Ctx.load keeps that program "
-               "is not kernel-checked here")
+DEADLOCK = ("align, through Links.inventory, pins deadlock off for the core, source, "
+            "translated and loaded IR models (auditDeadlockOff), so the claim says nothing "
+            "about deadlock")
 WITNESS = "a fact about the rows or trace the checker built, proved for that witness"
 FILTER = "the stated meaning excludes states the model constraints reject"
 
@@ -466,8 +505,8 @@ RULES: list[tuple[str, str, str]] = [
     # The installed Rust endpoint has no hypotheses. Its conclusion opens
     # Evidence, whose constructor facts are guarantees about the rows or
     # trace the checker produced. No driver.py check runs on this path.
-    ("conditional", RUST + r".*IRLocal\.quiet Eq( #\d+)?$", "semantic:" + IR_DEADLOCK),
-    ("conditional", RUST + r".*(Quiet|NotDead|Source\.safe) Eq( #\d+)?$", "semantic:" + DEADLOCK),
+    ("conditional", RUST + r".*(Quiet|NotDead|Source\.safe|IRLocal\.quiet) Eq( #\d+)?$",
+     "semantic:" + DEADLOCK),
     ("conditional", RUST + r".*(InitOk|StepOk|IRSafe\.init|IRLocal\.steps|CoverOK\.init) Eq$",
      "semantic:" + FILTER),
     ("conditional", RUST + r".* (TypedTLA\.Reachable|Pipeline\.Lowering\.IRReach|"
