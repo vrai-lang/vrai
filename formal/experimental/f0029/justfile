@@ -1402,6 +1402,17 @@ experimental-driver-cti installation:
     cd "$tmp"
     "$tools/python" -B "$runner" --lean-path "$tools/modules" "$lean" -j1 -M16384 -DwarningAsError=true CTIControls.lean
 
+# Install the finite-only wall envelope next to an installed driver (#582). Without it
+# finite-only fails as an installation error. `measurement` names the record that fixed
+# `wall_ms`; the outcome controls use their own disposable test envelopes instead.
+experimental-finite-only-envelope installation wall_ms measurement:
+    {{quote(installation)}}/proof-only/python -I -B -c 'import json, sys; from pathlib import Path; wall = int(sys.argv[2]); assert wall > 0 and sys.argv[3].strip(); Path(sys.argv[1], "proof-only", "finite-only.json").write_text(json.dumps(dict(wall_ms=wall, measurement=sys.argv[3].strip())))' {{quote(installation)}} {{quote(wall_ms)}} {{quote(measurement)}}
+
+# Installed #582 outcome controls. Supply a fresh installation of this checkout, an
+# unchanged installation of its base for historical reports, and a fresh output path.
+experimental-outcome-test installation baseline out:
+    {{quote(installation)}}/proof-only/python -B -OO outcome_cases.py {{quote(installation)}} {{quote(baseline)}} {{quote(out)}}
+
 # Test only. The external guard is doubled in a disposable installation.
 experimental-driver-transport out:
     {{quote(out)}}/proof-only/python -B -OO driver_transport.py {{quote(out)}}

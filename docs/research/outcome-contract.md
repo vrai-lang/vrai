@@ -1,8 +1,8 @@
 # Outcome contract for graduated finite certification
 
-Proposed schema for [#582](https://github.com/vrai-lang/vrai/issues/582), for review before the driver is changed. It implements the settled decisions recorded with the owner's scope confirmation on [#522](https://github.com/vrai-lang/vrai/issues/522#issuecomment-7878261938) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
+Schema and driver contract for [#582](https://github.com/vrai-lang/vrai/issues/582). Sections 1 to 3 were reviewed at checkpoint 8. The direction decisions that followed are recorded in section 9 and implemented on `claude/582-outcomes-m8`, which starts from the accepted M8.2 at `60f366d42`. It implements the settled decisions recorded with the owner's scope confirmation on [#522](https://github.com/vrai-lang/vrai/issues/522#issuecomment-7878261938) on 2026-12-20: graduated finite mode disables the induction retry, exit 15 is kept with typed statuses, verification failure stays at exit 150, and load and initialization failures are reported separately with no receipt.
 
-Revisions cited. Main is at `f43eaed74`. The proof-only driver and the production receipt are at `60f366d42` on `codex/m8-driver`, abbreviated **m8** below. The driver, `assess` and the Lean proposer exist only on that branch and on `codex/f0029`. This branch starts from main, so its first slice adds the typed outcome vocabulary to `spock_report` and does not yet change the driver (see "Open questions", item 1).
+Revisions cited. Main is at `f43eaed74`. The proof-only driver and the production receipt are at `60f366d42` on `codex/m8-driver`, abbreviated **m8** below. The driver, `assess` and the Lean proposer exist only on that branch and on `codex/f0029`. The implementation therefore builds on `codex/m8-driver` and leaves its receipt verification and the #520 work unchanged.
 
 ## 1. What is wrong today
 
@@ -58,23 +58,23 @@ These are facts about the model, not about the request or a budget. They get no 
 {"status": "inconclusive", "obligation": "more than 1024 states",
  "stop": {"kind": "exhausted", "resource": "states", "phase": "search",
           "stage": "successor", "limit": 1024, "observed": 1024}}
-{"status": "inconclusive", "obligation": "finite wall limit",
+{"status": "inconclusive", "obligation": "finite wall limit of 1 ms",
  "stop": {"kind": "exhausted", "resource": "time", "phase": "search",
-          "limit_ms": 0, "observed_ms": 0}}
+          "limit_ms": 1, "observed_ms": 3}}
 {"status": "inconclusive", "obligation": "InductionSafety: <goal>",
  "stop": {"kind": "open_goal"}}
 ```
 
 `obligation` stays as the one-line human diagnostic. It is kept because the attempt history and the report readers on m8 compare it to `diagnostic` ([`driver_report.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/driver_report.py#L88-L91)). No decision reads it. `stop` is required and typed.
 
-Exhaustion variants (numbers in the second example are placeholders, not measurements):
+Exhaustion variants (the time example uses a test envelope, not a measurement):
 
 | `resource` | Fields | Phase | Producer |
 |---|---|---|---|
 | `states` | `stage` (`initial` or `successor`), `limit`, `observed` | `search` | `DriverSearch.Stop.cap`, duplicated into the conclusion. The attempt row keeps its `cap` field unchanged, because the retry settings digest binds the first row and `driver.py`, `driver_report.py` and `blind_evidence.py` read `attempts[0]["cap"]` |
 | `depth` | `limit`, `observed` (optional) | `translation` | the resolver's visit budget on an input the classifier placed in scope. None today, see below |
-| `memory` | `limit_bytes`, `observed_bytes` (optional) | `translation` or `search` | none cooperative today, see open question 3 |
-| `time` | `limit_ms`, `observed_ms` (optional) | `translation` or `search` | the finite-only wall deadline in section 4 |
+| `memory` | `limit_bytes`, `observed_bytes` (optional) | `translation` or `search` | none. A guard or host memory stop kills the process and exits 150 (decision 3), and finite-only puts no memory bound in its effective limits, so any memory stop it reports is malformed |
+| `time` | `limit_ms`, `observed_ms` | `search` | the finite-only wall deadline in section 4, checked cooperatively by the search before each state it expands |
 
 **No verification phase exists.** `phase` has exactly two values, `translation` and `search`. A killed verifier, a verifier timeout, a failed audit or a stale packet has no inconclusive encoding and can only take the 150 path. A decoder rejects `"phase": "verification"` as an unknown variant.
 
@@ -91,7 +91,9 @@ A stop whose numbers disagree with the effective limits is malformed evidence (1
 
 `open_goal` is a proof leaf that ended with unsolved goals. It stays for fixed induction and every-N, which remain experimental. Graduated finite mode does not produce it from a proof leaf: finite search either closes, replays, refuses, fails to load or stops on a resource. An `open_goal` under graduated mode is malformed evidence.
 
-Two finite-search stops are neither. `bounded` raises `.openGoal "unclassified step fault"` when `evA` of `next` faults at a state `diagnose` passed, and `.openGoal` with the message when encoding a state for the artifact fails. Both are internal inconsistencies of the proposer, not facts about the model or a budget. This proposes that both become proposer failures (150) in every mode, since neither can be reported as a typed status without guessing its cause (open question 6).
+Two finite-search stops are neither. `bounded` used to raise `.openGoal "unclassified step fault"` when `evA` of `next` faults at a state `diagnose` passed, and `.openGoal` with the message when encoding a state for the artifact fails. Both are internal inconsistencies of the proposer, not facts about the model or a budget. They are now `Stop.internal`, and the driver exits nonzero with the diagnostic, so the CLI reports evidence failure (150) with no receipt, in every mode (decision 6).
+
+The filtered search, which the fragment defers, keeps its stops as `open_goal` text in experimental mode: `load or initialization failed`, `initial constraint fault`, `no admitted initial state` and the excluded-state checks (decision 5). Finite-only refuses state constraints before search, so it never runs the filtered search.
 
 ### 3.3 Claim and mandatory rows
 
@@ -105,7 +107,7 @@ Unresolved request rows stay `unsupported`, `unresolved`, whatever the conclusio
 
 ### 3.4 Summary precedence
 
-When an invocation has more than one reason to stop short, the conclusion reports the first of:
+The stop is validated first (3.2). Malformed evidence exits 150 and no precedence can turn it into a refusal. When a valid invocation has more than one reason to stop short, the conclusion reports the first of:
 
 1. a checked counterexample (`violation` or `required_violation`), whatever else is open;
 2. the first unresolved request, as `unsupported` (today's rule, extended);
@@ -116,9 +118,16 @@ A load failure and a resource stop cannot both occur in one search, because load
 
 ### 3.5 Report schema version
 
-The report schema moves from `vrai.evidence-report/2` to `vrai.evidence-report/3`, because a v2 reader that expects `obligation` on every non-unsupported conclusion would misread `load_failure`. The candidate schema stays `vrai.certification/2`.
+Finite-only reports use `vrai.evidence-report/3`, because a `/2` reader that expects `obligation` on every non-unsupported conclusion would misread `load_failure`. Every other strategy keeps writing `vrai.evidence-report/2` with its existing shapes, including a load failure as `inconclusive` text, so frozen blind scoring is unchanged (decision 4). The candidate schema stays `vrai.certification/2`.
 
-The CLI writes only `/3`. Readers accept both: a `/2` report is read with its original meaning (no `stop`, no `load_failure`), so saved production reports and sealed blind captures stay rescorable. A `/2` report is never upgraded to `/3` by inferring a stop or a load failure from its text.
+Decoding is strict by version:
+
+- A `/3` report must come from `finite_only`. Its exit-15 conclusion is `unsupported`, `load_failure` or `inconclusive` with an `exhausted` stop, with exactly the fields of 3.1 and 3.2.
+- A `/2` report must come from another strategy and must not carry `stop` or `load_failure`. The CLI's `assess` rejects those shapes for the other strategies, and the report reader rejects them in saved reports.
+- A hybrid (a `/2` report relabeled `/3`, or a `/2` report with a typed stop) is rejected.
+- No reader infers a typed cause from diagnostic text. A historical load failure stays a historical `inconclusive`.
+
+**Rescoring and replay are different claims.** Rescoring reads a saved report with the reader for its version and needs no installation. Receipt replay reruns the verifier and requires the tool identities the report binds, including the installed driver and checker bytes ([`production.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/production.py#L208-L210)). This change alters `driver.py` and `DriverSearch`, so a new installation has new tool identities. A historical production receipt replays under the installation that produced it, and a new installation refuses it as stale. Both are installed controls (section 7).
 
 ## 4. Finite-only mode
 
@@ -126,16 +135,19 @@ A new requested strategy `finite-only` selects graduated finite mode. It is the 
 
 - **No retry.** There is no automatic induction attempt. The report has exactly one attempt, `retry_budget` is `null` and `retry_skipped` is absent. A successor cap ends as `inconclusive` with `states` exhaustion.
 - **No open goals.** See 3.2.
-- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on translation and search in the proposal process, measured on the installed driver independently of the retry window, and fixed in the repository before graduation. This document does not propose a value. Until the measurement lands, `finite-only` refuses with `unsupported` and reason `finite-only wall limit not measured`.
-- **Settings.** `wall_ms` enters the settings digest only for `finite-only`. The settings, limits and attempt history of `auto`, `finite`, `inductive`, `parametric` and `replay` are unchanged, so saved production reports still replay (the settings rebuild in [`production.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/production.py#L159-L193) and the exact limit dictionaries in `cohort.py` and `driver_report.py`).
+- **Its own envelope.** The effective limits are `{"states": S, "memory_mib": 16384, "threads": 1, "wall_ms": W}`. `S` defaults to 1,024 and `--max-distinct` may lower it to 1. `W` is a cooperative wall limit on the search leaf, counted from the leaf's own start, so it covers translation and search in that process. It comes from `finite-only.json` in the installed driver directory, written by the `experimental-finite-only-envelope` recipe with the value and the record of the measurement that fixed it, and pinned in the checker identity. No value ships in the repository and none is proposed here. Without the file, `finite-only` fails as an installation or configuration error (150), never as a source `unsupported`, and the check runs before any source refusal.
+- **No constraints.** A model with state constraints is refused before search (`finite-only refuses state constraints`).
+- **Settings.** The strategy is `finite_only` in the settings, the identity and the report, and `wall_ms` enters the settings digest only for it. The settings, limits and attempt history of `auto`, `finite`, `inductive`, `parametric` and `replay` are unchanged, so saved production reports still replay (the settings rebuild in [`production.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/production.py#L159-L193) and the exact limit dictionaries in `cohort.py` and `driver_report.py`).
 
 The wall limit covers the proposal only. Verification runs under the existing guard stops, and a verifier that hits any of them exits 150.
 
 ## 5. Evidence failure (150)
 
-Unchanged in substance, listed here so that nothing above can absorb it:
+Listed here so that nothing above can absorb it:
 
 - verifier timeout, crash, nonzero exit, guard stop or failed axiom audit;
+- a proposal process that is killed, stopped by the guard or by host memory pressure, or that reports a proposer inconsistency;
+- a missing or invalid finite-only envelope;
 - a verifier statement that disagrees with the candidate, the request inventory or the receipt digest;
 - inputs, tools or the export changing between proposal and return;
 - malformed proposal output, including an exhaustion whose numbers disagree with the effective limits, an exhaustion in a phase that does not exist, or an `open_goal` in `finite-only`;
@@ -148,42 +160,69 @@ No 150 carries a conclusion, a receipt or an artifact.
 The production receipt on m8 ([receipt record](https://github.com/vrai-lang/vrai/blob/60f366d42/docs/research/f0029-production-receipt.md)) binds only exit-0 parametric reports, and an incomplete result has no receipt. This contract keeps that:
 
 - The receipt fields, the `vrai.production-elab-safe/2` artifact and the outer receipt hash are untouched.
-- Saved-report replay rebuilds first-attempt settings for `selected="parametric"`, `attempt=1` and `retry_budget=None`. None of those inputs change.
-- The report version bump to `/3` applies to the outer report object. The replay reader requires exactly `vrai.evidence-report/2` today ([`driver_report.py`](https://github.com/vrai-lang/vrai/blob/60f366d42/formal/experimental/f0029/driver_report.py#L114)). The reader, the scorer and the cohort tools are updated in the same change as the driver, as the driver contract already requires, and accept both versions (3.5).
+- Saved-report replay rebuilds first-attempt settings for `selected="parametric"`, `attempt=1` and `retry_budget=None`. None of those inputs change, and production reports stay `/2`.
+- Replay still binds installed tool bytes. A saved receipt replays only under matching tool identities (3.5). Saved `/2` reports remain rescorable by the version-specific reader on any checkout.
 - The #520 report inherits these statuses. Its independent verifier is not touched here.
 
-## 7. Installed checks that close #582
+## 7. Installed checks
 
-Each runs through the installed driver and asserts the exit and the typed status, never text:
+The `experimental-outcome-test` recipe runs these through the installed CLI, exporter, driver and stock Lean verifier. It takes a fresh installation of this branch, the unchanged M8.2 installation of its base for historical reports, and a fresh output directory. Each control asserts the exit and typed fields, never diagnostic text. Controls marked *double* run in a disposable copy of the installation whose `driver.py` is a process double around the real driver.
 
-| Case | Exit | Status and stop |
-|---|---:|---|
-| initial frontier above the cap | 15 | `inconclusive`, `states`, `initial` |
-| successor above the cap, `finite-only` | 15 | `inconclusive`, `states`, `successor`, one attempt |
-| cooperative wall deadline in search | 15 | `inconclusive`, `time`, `search` |
-| killed verifier | 150 | none |
-| stale evidence (packet or source changed) | 150 | none |
-| false assumption | 15 | `load_failure`, `assumption_rejected` |
-| faulting assumption | 15 | `load_failure`, `assumption_fault` |
-| unused faulting constant | 15 | `load_failure`, `constant_fault` |
-| empty initialization | 15 | `load_failure`, `no_initial_state` |
-| faulting initialization | 15 | `load_failure`, `init_fault` |
-| replayed real fault | 1 | `required_violation`, `stepFault` or `predicateFault` |
-| refusal before search | 15 | `unsupported` |
+| Control | Case | Exit | Observed |
+|---|---|---:|---|
+| cooperative exhaustion | successor cap, `--max-distinct 1` | 15 | `inconclusive`, `states`, `successor`, limit 1, one attempt, no retry |
+| | initial frontier above the cap | 15 | `states`, `initial` |
+| | 1 ms test envelope | 15 | `time`, `search`, `limit_ms` 1, `observed_ms` at least 1 |
+| load failures | false assumption | 15 | `load_failure`, `assumption_rejected` |
+| | faulting assumption | 15 | `assumption_fault` |
+| | unused faulting constant | 15 | `constant_fault` |
+| | faulting initialization | 15 | `init_fault` |
+| | empty start set | 15 | `unsupported` today, see below |
+| real replayed faults | overflow in a step | 1 | `required_violation`, `stepFault`, kernel receipt |
+| | faulting invariant | 1 | `required_violation`, `predicateFault` slot 0 |
+| | lost update | 1 | `violation` |
+| | one process | 0 | `safe`, `finite_closure` |
+| refusal and configuration | state constraints | 15 | `unsupported` |
+| | no installed envelope | 150 | configuration failure |
+| killed proposal (double) | driver killed during proposal | 150 | no evidence |
+| | guard stop for memory pressure | 150 | no evidence |
+| killed verifier (double) | driver killed during verification | 150 | no evidence |
+| malformed exhaustion (double) | stop limit or attempt cap altered, `open_goal`, untyped stop, verification phase, a load-failure field on a stop | 150 | no evidence |
+| | typed stop under `finite` | 150 | no evidence |
+| historical compatibility | base `/2` safe, cap and load reports | 0, 15 | rescored under `/2`; a historical load failure stays `inconclusive` |
+| | `/2` relabeled `/3`, `/2` with a typed stop | | rejected |
+| | base production receipt under the base installation | 0 | rechecked |
+| | the same receipt under the new installation | | refused, different tool identities |
+
+**Empty start set.** The plain checker reports "no initial state was generated" for an `any` initializer whose body requires a false condition. The F0029 frontend refuses that initializer with `Stop.declarations` before search, a completeness gap rather than an exclusion. No other empty-init form tried translates. The control therefore accepts `unsupported` or `load_failure` with `no_initial_state`, and rejects every other outcome. The typed path is implemented in `DriverSearch`, but no installed input reaches it yet.
 
 The fuel case stays an inherited obligation: `runCalls` returns `.err` at depth 0, the same value as a source fault, so an exhausted unfolding budget could be diagnosed as a step fault. The fragment excludes recursion, and the classifier proof on #532 must show that no in-scope input builds a `.recursive` term. This issue links that proof and does not claim it. No in-scope false verdict has been observed, and none is claimed here.
 
-Ordinary Rust performance is checked with certification off, against the roadmap baseline.
+Not yet run: ordinary Rust performance with certification off against the roadmap baseline, and the measurement that fixes the finite-only wall envelope.
 
-## 8. First slice (this branch)
+## 8. Implementation
 
-`spock_report::evidence::outcome` adds the typed vocabulary: `Status` with its exit and receipt rules, `LoadFailure`, `Phase`, `Stage`, `Exhaustion`, `Stop`, `EffectiveLimits` with exhaustion validation, and `Incomplete` for the three exit-15 outcomes with the precedence of 3.4. It changes no existing type, wire record or exit. After the rebase, `proof_only::Conclusion` splits into its decisive variants and `Incomplete`, both tagged by `status` and joined without a second tag, so the exit-15 shapes are defined once and the decisive bytes stay as they are. The driver change, the proposer's typed stops and the installed checks follow once the questions below are settled.
+- `spock_report::evidence::outcome`: typed statuses, load failures, exhaustion and its validation, and the precedence of 3.4 with validation first.
+- `spock_report::evidence::proof_only`: `Conclusion` gains `LoadFailure` and an optional typed `stop` on `Inconclusive`. `assess_in` takes the mode and the CLI's effective limits, converts finite-only exit-15 conclusions to `Incomplete`, validates them, then applies precedence. `assess` keeps the experimental behavior.
+- `proof.rs`: the `finite-only` strategy, the installed envelope, the constraint refusal, `wall_ms` in the limits and settings, a cross-check between the typed stop and the attempt's cap, and no retry.
+- `DriverSearch.lean`: typed `load`, `internal` and `wall` stops, and a cooperative clock. The earlier reason texts are unchanged, so other strategies see the same proposals.
+- `driver.py`: writes `wall_ms` for finite-only, maps typed stops to the `/3` conclusion, fails on `internal` in every mode, and pins `finite-only.json`.
+- `driver_report.py`: strict per-version decoding.
+- `outcome_cases.py` and the `experimental-finite-only-envelope` and `experimental-outcome-test` recipes.
 
-## 9. Open questions
+## 9. Decisions and open questions
 
-1. **Base.** The driver code is on `codex/m8-driver`, not main. Should the driver slice rebase onto m8 (and land with it), or wait for the F0029 merge to main?
-2. **Strategy name.** A new `finite-only` value keeps existing pinned-finite captures rescorable. Reusing `finite` is simpler but changes its settings digest. This proposes `finite-only`.
-3. **Memory and time in the guard.** The guard runner reports a `stop_reason` for CPU, memory pressure and wall stops, and `run_leaf` turns every one into a tool failure (150). The driver contract says a killed process stays 150. Should a guard memory or wall stop during **proposal** become `memory` or `time` exhaustion, with verification stops staying 150? This proposes yes for proposal only, since the proposal makes no claim. Until decided, `memory` exhaustion has no producer.
-4. **Blind scoring.** The frozen blind protocol scores sealed keys against `status`. A load failure that a sealed key records as `inconclusive` would now read `load_failure`. Does the scorer map `load_failure` to the sealed `inconclusive`, or is a new freeze needed?
-5. **Constrained search.** `initial constraint fault`, `no admitted initial state` and an excluded initial invariant come from the filtered search, which the fragment defers. This leaves them as `open_goal` in experimental mode. Confirm.
-6. **Proposer inconsistencies.** Should an unclassified step fault and a state encoding failure in finite search exit 150 (proposed), or stay `inconclusive` with `open_goal` in experimental modes only?
+Decided after checkpoint 8:
+
+1. The driver slice builds on the accepted M8.2 at `60f366d42`.
+2. The mode is `finite-only`. Existing finite and auto behavior, settings digests and archived reports are preserved.
+3. An externally killed process exits 150, including during proposal. A cooperative, typed resource stop from a working proposer exits 15. Host memory pressure, process termination and ambiguous guard failures are infrastructure failures (150).
+4. Frozen blind scoring is unchanged. Historical `/2` captures keep their original meaning, and `load_failure` is never mapped to `inconclusive`.
+5. Filtered-search stops stay `open_goal` in experimental mode. Graduated finite mode refuses constraints before search.
+6. Proposer inconsistencies exit 150 in every mode, keep the diagnostic and issue no receipt.
+
+Open:
+
+1. **Empty start set.** Should the frontend gap that refuses `require` in an initializer be fixed under #582, or tracked with the completeness work (#580, #536)?
+2. **Envelope measurement.** Which record fixes `wall_ms` (workload, host and margin), and does it belong in this repository or with the #522 performance baseline?
+3. **Memory.** No cooperative memory stop exists. Is a typed memory stop needed for graduation, or is 150 for every memory stop the final contract?

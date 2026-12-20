@@ -1,0 +1,313 @@
+"""Installed #582 controls: typed finite-only outcomes, failures and historical reports.
+
+Arguments: a fresh installation of this branch, an unchanged installation of its base
+for historical reports, and a fresh output directory. Every case runs the installed CLI
+and asserts the exit and typed fields, never diagnostic text. Process doubles run only
+in disposable copies of the installation.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+
+# The double runs inside an installation, so repository modules load only for the controls.
+FINITE_ONLY = "finite_only"
+SPECS = Path(__file__).resolve().parents[3] / "spock" / "specs"
+LOST = SPECS / "lost_update.spock"
+SIMPLE = SPECS / "simple.spock"
+INTERFACE = SPECS / "asynch_interface.spock"
+
+
+def require(condition: bool, reason: str) -> None:
+    if not condition:
+        raise ValueError(reason)
+
+
+def expect(actual: object, expected: object, what: str) -> None:
+    require(actual == expected, f"{what}: expected {expected!r}, observed {actual!r}")
+
+
+def run(cli: Path, source: Path, model: str, exit_code: int, *options: str,
+        strategy: str = FINITE_ONLY) -> dict:
+    flag = "--experimental-certify" + ("" if strategy == "auto" else "=" + strategy.replace("_", "-"))
+    proc = subprocess.run([cli, "check", source, "--model", model, flag, *options], capture_output=True)
+    from driver_report import report_for
+
+    result = report_for(proc.stdout, proc.returncode, source.name, model, strategy)
+    expect(proc.returncode, exit_code, f"{source.name}/{model} exit ({result.get('error')})")
+    print(source.name, model, strategy, result["verdict"], status(result), flush=True)
+    return result
+
+
+def status(result: dict) -> str | None:
+    evidence = result.get("evidence")
+    return evidence and evidence["conclusion"]["status"]
+
+
+def edit(out: Path, original: Path, name: str, *pairs: tuple[str, str]) -> Path:
+    text = original.read_text()
+    for old, new in pairs:
+        require(text.count(old) == 1, f"expected one edit site for {name}: {old}")
+        text = text.replace(old, new)
+    path = out / (name + ".spock")
+    path.write_text(text)
+    return path
+
+
+def disposable(installation: Path, root: Path, wall_ms: int | None, double: str | None = None) -> Path:
+    """A copy of the installation. Only the CLI, small files and an optional double differ."""
+    root.mkdir(parents=True)
+    shutil.copyfile(installation / "spock", root / "spock")
+    (root / "spock").chmod(0o700)
+    source, bundle = installation / "proof-only", root / "proof-only"
+    bundle.mkdir()
+    for item in source.iterdir():
+        if item.name in ("modules", "python", "surface_ast_dump", "runner"):
+            (bundle / item.name).symlink_to(item)
+        elif item.is_file() and item.name != "finite-only.json":
+            shutil.copyfile(item, bundle / item.name)
+    if wall_ms is not None:
+        (bundle / "finite-only.json").write_text(json.dumps(
+            dict(wall_ms=wall_ms, measurement="test envelope, not a measurement")))
+    if double is not None:
+        (bundle / "driver.py").rename(bundle / "worker.py")
+        shutil.copyfile(__file__, bundle / "driver.py")
+        (bundle / "case").write_text(double)
+    return root / "spock"
+
+
+# ---------------------------------------------------------------------------------------
+# Process double. Installed as driver.py in a disposable copy, with the real driver as
+# worker.py beside it.
+# ---------------------------------------------------------------------------------------
+
+def reply_status(stdout: bytes) -> str | None:
+    try:
+        return json.loads(stdout)["conclusion"]["status"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def double() -> None:
+    mode = Path("case").read_text()
+    phase = sys.argv[1]
+    if (mode, phase) in (("kill-propose", "propose"), ("kill-verify", "verify")):
+        os.kill(os.getpid(), signal.SIGKILL)
+    if mode == "guard-memory" and phase == "propose":
+        # A guard stop for host memory pressure reaches run_leaf as a stopped leaf.
+        import runpy
+        from unittest.mock import patch
+
+        def stopped(args: list, **kwargs) -> subprocess.CompletedProcess:
+            status = dict(exit=None, stop_reason="memory pressure", mode="direct",
+                          peak_bytes=1234, wall=1.0)
+            return subprocess.CompletedProcess(args, 137, b"", json.dumps(status).encode())
+
+        with patch.object(subprocess, "run", stopped):
+            runpy.run_path("worker.py", run_name="__main__")
+        return
+    proc = subprocess.run([sys.executable, "-I", "-B", "worker.py", phase],
+                          input=sys.stdin.buffer.read(), capture_output=True)
+    sys.stderr.buffer.write(proc.stderr)
+    if proc.returncode or phase != "propose" or not mode.startswith("stop-") or (
+            reply_status(proc.stdout) != "inconclusive"):
+        sys.stdout.buffer.write(proc.stdout)
+        sys.exit(proc.returncode)
+    reply = json.loads(proc.stdout)
+    conclusion = reply["conclusion"]
+    stop = conclusion.get("stop")
+    if mode == "stop-limit":
+        stop.update(limit=512, observed=512)
+    elif mode == "stop-cap":
+        reply["cap"].update(limit=512, admitted=512)
+    elif mode == "stop-open":
+        conclusion["stop"] = dict(kind="open_goal")
+    elif mode == "stop-untyped":
+        del conclusion["stop"]
+    elif mode == "stop-phase":
+        stop["phase"] = "verification"
+    elif mode == "stop-hybrid":
+        conclusion["failure"] = dict(kind="init_fault")
+    elif mode == "stop-inject":
+        conclusion["stop"] = dict(kind="exhausted", resource="states", phase="search",
+                                  stage="successor", limit=1, observed=1)
+    sys.stdout.buffer.write(json.dumps(reply).encode())
+
+
+# ---------------------------------------------------------------------------------------
+# Controls
+# ---------------------------------------------------------------------------------------
+
+def typed_stop(result: dict) -> dict:
+    conclusion = result["evidence"]["conclusion"]
+    expect(conclusion["status"], "inconclusive", "status")
+    expect(result["evidence"]["schema"], "vrai.evidence-report/3", "schema")
+    expect(len(result["attempts"]), 1, "attempts")
+    require(result["retry_budget"] is None and "retry_skipped" not in result, "finite-only retried")
+    return conclusion["stop"]
+
+
+def cooperative_exhaustion(cli: Path, quick: Path) -> None:
+    stop = typed_stop(run(cli, LOST, "one_proc", 15, "--max-distinct", "1"))
+    expect(stop, dict(kind="exhausted", resource="states", phase="search", stage="successor",
+                      limit=1, observed=1), "successor cap")
+    stop = typed_stop(run(cli, INTERFACE, "three_data", 15, "--max-distinct", "1"))
+    expect((stop["resource"], stop["stage"], stop["limit"]), ("states", "initial", 1), "initial cap")
+    result = run(cli, LOST, "two_procs", 15, "--max-distinct", "1")
+    expect(result["limits"]["wall_ms"], 600000, "effective wall")
+    # A one millisecond envelope stops the search cooperatively, after loading.
+    stop = typed_stop(run(quick, SIMPLE, "five", 15))
+    expect((stop["resource"], stop["phase"], stop["limit_ms"]), ("time", "search", 1), "wall stop")
+    require(type(stop["observed_ms"]) is int and stop["observed_ms"] >= 1, "wall stop below limit")
+
+
+def load_failures(cli: Path, out: Path) -> None:
+    cases = {
+        "assumption_rejected": (edit(out, SIMPLE, "rejected", ("const N = 5;", "const N = 0;")), "five"),
+        "assumption_fault": (edit(out, SIMPLE, "faulting", ("    N >= 1\n", "    N / (N - 5) >= 1\n")),
+                             "five"),
+        "constant_fault": (edit(out, SIMPLE, "constant", ("const N: Int;\n",
+                                                          "const N: Int;\n\nconst UNUSED: Int = N / (N - 5);\n")),
+                           "five"),
+        "init_fault": (edit(out, LOST, "init", ("            x: 0,\n",
+                                                 "            x: 1 / ({ p -> 1 for p: Proc }.len() - 1),\n")),
+                       "one_proc"),
+    }
+    # The plain checker reports no initial state here, but the F0029 frontend refuses a
+    # require in init before search (a completeness gap, not an exclusion). Until it
+    # translates, the empty start set can only be refused, never inconclusive or a verdict.
+    empty = edit(out, INTERFACE, "empty", (
+        "any val: Data, rdy in 0..=1 { State { val, rdy, ack: rdy } }",
+        "any val: Data, rdy in 0..=1 { require rdy == 2; State { val, rdy, ack: rdy } }"))
+    result = run(cli, empty, "three_data", 15)
+    conclusion = result["evidence"]["conclusion"]
+    require(conclusion["status"] == "unsupported" or conclusion == dict(
+        status="load_failure", failure=dict(kind="no_initial_state")), "empty start set")
+    for kind, (source, model) in cases.items():
+        result = run(cli, source, model, 15)
+        evidence = result["evidence"]
+        expect(evidence["schema"], "vrai.evidence-report/3", "schema")
+        expect(evidence["conclusion"]["status"], "load_failure", kind)
+        expect(evidence["conclusion"]["failure"]["kind"], kind, "load failure kind")
+        require(evidence["receipt"] is None and result["artifact"] is None, f"{kind} carries evidence")
+        require(all(row["status"] == "unchecked" for row in evidence["claims"] + evidence["mandatory"]),
+                f"{kind} claims a result")
+
+
+def replayed_faults(cli: Path, out: Path) -> None:
+    overflow = edit(out, LOST, "overflow", ("x: 0,", "x: 9223372036854775807,"))
+    result = run(cli, overflow, "one_proc", 1)
+    conclusion = result["evidence"]["conclusion"]
+    expect((conclusion["status"], conclusion["failure"]), ("required_violation", "stepFault"), "step fault")
+    require(result["evidence"]["receipt"] and result["verification"], "fault without kernel receipt")
+    fault = edit(out, LOST, "predicate", ("self.x == self.pc.len()", "self.x + 9223372036854775807 == 0"))
+    conclusion = run(cli, fault, "one_proc", 1)["evidence"]["conclusion"]
+    expect(conclusion["failure"], dict(predicateFault=dict(slot=0)), "predicate fault")
+    conclusion = run(cli, LOST, "two_procs", 1)["evidence"]["conclusion"]
+    expect(conclusion["status"], "violation", "invariant replay")
+    safe = run(cli, LOST, "one_proc", 0)
+    expect(safe["evidence"]["method"], "finite_closure", "finite-only safety")
+
+
+def refusals_and_configuration(installation: Path, cli: Path, out: Path) -> None:
+    constrained = edit(out, LOST, "constrained",
+                       ("    fn terminated", "    fn admits(self) -> Bool { self.x == 0 }\n\n    fn terminated"),
+                       ("    invariants = [State::no_lost_update];\n    deadlock = false;\n}\n\n// Only one",
+                        "    invariants = [State::no_lost_update];\n    deadlock = false;\n"
+                        "    constraints = [State::admits];\n}\n\n// Only one"))
+    expect(status(run(cli, constrained, "two_procs", 15)), "unsupported", "constraints refusal")
+    # No envelope is an installation failure, never a source refusal.
+    missing = run(installation / "spock", LOST, "one_proc", 150)
+    require("finite-only wall envelope" in missing["error"], "wrong configuration failure")
+
+
+def failures(installation: Path, root: Path) -> None:
+    for case, source, model, options in (
+            ("kill-propose", LOST, "one_proc", ()),
+            ("guard-memory", LOST, "one_proc", ()),
+            ("kill-verify", LOST, "one_proc", ()),
+            ("stop-limit", LOST, "one_proc", ("--max-distinct", "1")),
+            ("stop-cap", LOST, "one_proc", ("--max-distinct", "1")),
+            ("stop-open", LOST, "one_proc", ("--max-distinct", "1")),
+            ("stop-untyped", LOST, "one_proc", ("--max-distinct", "1")),
+            ("stop-phase", LOST, "one_proc", ("--max-distinct", "1")),
+            ("stop-hybrid", LOST, "one_proc", ("--max-distinct", "1"))):
+        cli = disposable(installation, root / case, 600000, case)
+        result = run(cli, source, model, 150, *options)
+        require(result.get("evidence") is None and result.get("artifact") is None,
+                f"{case} produced evidence")
+    # A typed stop under an experimental strategy is malformed too.
+    cli = disposable(installation, root / "experimental-stop", 600000, "stop-inject")
+    run(cli, LOST, "one_proc", 150, "--max-distinct", "1", strategy="finite")
+
+
+def historical(installation: Path, baseline: Path, out: Path) -> None:
+    """Reports from the unchanged base keep their /2 meaning. Replay needs matching tools."""
+    import production_cases
+    from driver_report import report_for
+
+    old = baseline / "spock"
+    rejected = edit(out, SIMPLE, "historical-rejected", ("const N = 5;", "const N = 0;"))
+    rows = {
+        "safe": (run(old, LOST, "one_proc", 0, strategy="finite"), LOST, "one_proc", "finite"),
+        "cap": (run(old, LOST, "one_proc", 15, "--max-distinct", "1", strategy="finite"),
+                LOST, "one_proc", "finite"),
+        "load": (run(old, rejected, "five", 15, strategy="finite"), rejected, "five", "finite"),
+    }
+    # The base reports a load failure as inconclusive text. It is never upgraded.
+    expect(status(rows["load"][0]), "inconclusive", "historical load failure")
+    for name, (row, source, model, strategy) in rows.items():
+        expect(row["evidence"]["schema"], "vrai.evidence-report/2", name)
+        report_for(json.dumps(row).encode(), row["exit"], source.name, model, strategy)
+        hybrids = []
+        relabeled = json.loads(json.dumps(row))
+        relabeled["evidence"]["schema"] = "vrai.evidence-report/3"
+        hybrids.append(relabeled)
+        if row["exit"] == 15:
+            typed = json.loads(json.dumps(row))
+            typed["evidence"]["conclusion"]["stop"] = dict(kind="open_goal")
+            hybrids.append(typed)
+        for bad in hybrids:
+            try:
+                report_for(json.dumps(bad).encode(), bad["exit"], source.name, model, strategy)
+            except (ValueError, KeyError):
+                continue
+            raise RuntimeError(f"accepted a hybrid of historical report {name}")
+    saved = out / "historical-production.json"
+    proc = subprocess.run([old, "check", production_cases.PUBLISH, "--model", "workers",
+                           "--experimental-certify", "--family", "Worker"], capture_output=True)
+    expect(proc.returncode, 0, "historical production certify")
+    saved.write_bytes(proc.stdout)
+    production_cases.replay_saved(baseline, out / "replay-baseline", str(saved))
+    try:
+        production_cases.replay_saved(installation, out / "replay-changed", str(saved))
+    except ValueError:
+        print("historical receipt refused under different tool identities", flush=True)
+    else:
+        raise RuntimeError("replayed a historical receipt under different tool identities")
+
+
+def main(installation: Path, baseline: Path, out: Path) -> None:
+    out.mkdir(mode=0o700)
+    cli = disposable(installation, out / "envelope", 600000)
+    quick = disposable(installation, out / "quick", 1)
+    cooperative_exhaustion(cli, quick)
+    load_failures(cli, out)
+    replayed_faults(cli, out)
+    refusals_and_configuration(installation, cli, out)
+    failures(installation, out / "doubles")
+    historical(installation, baseline, out)
+    print("outcome controls passed", flush=True)
+
+
+if __name__ == "__main__":
+    if Path(__file__).name == "driver.py":
+        double()
+    else:
+        main(*(Path(arg).resolve() for arg in sys.argv[1:4]))
