@@ -292,3 +292,68 @@ walls summed to 35.40 s, including 11.52 s for both ordered frontiers
 build stopped on two deprecated names for `ite` lemmas in
 `Composed/Act.lean`. Only that unchanged dependency compiles with the
 deprecation linter disabled. Warnings otherwise remain errors.
+
+## Closure over the retained frontiers, CP9–12
+
+`CapturedClosure` puts the ordered agreement, raw size and distinctness,
+independent source safety and mandatory checks on the **same** lists.
+Its `checked` field supplies a loaded context with exactly the observed
+singleton start, a closure over the paired source values, and `Checks`
+plus a present, passing generated slot at every row. The generic
+`consume` theorem combines `Agreement`, `checkSafe` and `hasBounds`.
+Neither a load gap nor an absent generated check can satisfy the result.
+
+The only change to the earlier chunk tactic is an optional index name.
+It defaults to `position` for the earlier sorted covers. Both new
+instances use `index`, the checked inverse from CP8. Every successor
+lookup still compares the full source value at the proposed offset.
+The width planner, `indexedAt`, `indexedBlock`, `indexedTail`, `prepend`
+and `finish` are unchanged. No sorting of the cover, second search,
+transition certificate or special proof about a particular action
+is used. The two new closure modules differ only in their inputs and
+endpoint names. Neither imports the other or the controls. Staging
+rejected a planted import of `OrderCover` in the row relation.
+
+Each source check took 79 chunks, 78 of eight rows and the last of
+one. The diagnostic counted 3,125 source edges, including 2,484 across
+chunks in discovery order. The Rust count of 3,751 includes duplicates
+and the initial state. The source count keeps each successor once per
+origin. Removing the last row keeps the start but loses the successor
+at index 624 from index 623. `lostSuccessors` proves
+`checkSafe` cannot accept either truncated list. It checks the edge
+and the failed indexed and ordinary row checks, independently of the
+625-row count obligation.
+
+### Reproduction and costs
+
+In `formal/experimental/chunks`, use
+`just experimental-effects-rust-cohort RUNNER EXPORTER OBSERVED OUT`
+on the CP4 inventory. The 33 modules include both original source graphs,
+the IR evaluator, the ordered row checks, both closure proofs and both
+control modules. The recipe reads no installed Lean objects. In a new
+proof directory I ran its leaves sequentially through `lane_lean.py`
+with all three load averages below 14 before each launch. The following
+figures use the scoped theorem's Lean type-checker profile and the
+runner's wall and process peak. Compilation and diagnostics contribute
+to the process figures.
+
+| Module | Kernel type checking of closure | Process wall | Peak RSS |
+| --- | ---: | ---: | ---: |
+| EffectFrontiers |  | 11.07 s | 2443.8 MiB |
+| EffectRowControls |  | 0.98 s | 588.6 MiB |
+| TwoRustClosure | 102 s | 104.39 s | 1181.9 MiB |
+| OrderRustClosure | 96.2 s | 98.76 s | 1189.3 MiB |
+| RustClosureControls |  | 1.91 s | 851.7 MiB |
+
+The sum of guarded process walls was 242.75 s. Total elapsed time
+also depends on the time spent waiting for the host. The largest
+process was the ordered row proof at 2443.8 MiB. The two closure
+endpoints `two_captured` and `order_captured` and the control
+`lostSuccessors` used only the standard axioms listed above.
+
+These are experimental facts about the quoted programs, rows and
+graphs under the pinned source semantics. Custody, program and graph
+decoding, and quotation identify the inputs outside the kernel.
+The experiment leaves production issuance untouched. Effects admission,
+handler substitution and a proof that Rust executes the source transition
+relation remain outside these results.

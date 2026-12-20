@@ -56,6 +56,9 @@ def stage(observed: Path, out: Path) -> None:
         "EffectRows": ["EffectLayout"],
         "EffectCapture": ["CaptureIRQuote", "EffectLayout", "EffectGraphs", "ChunkPlan"],
         "EffectFrontiers": ["EffectCapture", "EffectRows", "EffectPlan", "CaptureIREq"],
+        "CapturedClosure": ["EffectRows", "IndexedRows"],
+        "TwoRustClosure": ["CapturedClosure", "EffectFrontiers"],
+        "OrderRustClosure": ["CapturedClosure", "EffectFrontiers"],
     }.items():
         if imports((out / f"{leaf}.lean").read_text()) != allowed:
             raise ValueError(f"unexpected {leaf} imports")

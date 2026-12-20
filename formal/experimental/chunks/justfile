@@ -35,6 +35,10 @@ experimental-effects-rust-stage exporter observed out:
 experimental-effects-rust-rows runner exporter observed out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-rows {{quote(observed)}}
 
+# Independent source checks on the actual Rust discovery-order covers.
+experimental-effects-rust-cohort runner exporter observed out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-cohort {{quote(observed)}}
+
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
@@ -74,9 +78,12 @@ _effects runner exporter out target observed="":
         two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
         cohort) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure OrderCover OrderClosure
             ControlGraphs EffectControls) ;;
-        rust-rows) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
+        rust-rows|rust-cohort) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
             SpockIR/Json SpockIR/ValueJson SpockIR/Eval CaptureIREq CaptureIRQuote
-            EffectLayout EffectCapture EffectRows EffectFrontiers EffectRowControls) ;;
+            EffectLayout EffectCapture EffectRows EffectFrontiers EffectRowControls)
+            if [[ {{quote(target)}} = rust-cohort ]]; then
+                leaves+=(CapturedClosure TwoRustClosure OrderRustClosure RustClosureControls)
+            fi ;;
         *) exit 2 ;;
     esac
     for leaf in "${leaves[@]}"; do
