@@ -1,5 +1,4 @@
-import FamilyRecordedEval
-import FamilyRanges
+import FamilyPairRanges
 
 namespace F0029.Induction.Run
 open _root_.Surface Family.Decl Pipeline.Surface Pipeline.Surface.Tr
@@ -11,25 +10,8 @@ set_option Elab.async false
 theorem noRangeAt {s : Check.St} {xs : List Ident}
     (t : TranslationState s (declared xs)) (unit : s.typeUnits[stateId]? = some 0) :
     NoRange (rangeCx s) 0 400 (.def_ stateId) := by
-  have vis (i : Nat) : (rangeCx s).st.opaqueTys.contains i = false := by
-    change s.opaqueTys.contains i = _
-    rw [t.opaqueEq]
-    unfold declared
-    rw [Methods.frame,(typedAt _).frame]
-    rfl
-  have types : (rangeCx s).st.types = (declared xs).types := t.types
-  have atom : NoRange (rangeCx s) 0 398 cAtom :=
-    atom_range (vis carrierId) (by rw [types]; exact declared_atoms xs)
-  have tag : NoRange (rangeCx s) 0 398 cTag := by
-    refine tags_range (vis tagId) (name := (tagsOf tagId).1) (cs := (tagsOf tagId).2)
-      (by rw [types]; exact declTags xs) ?_
-    let cs := (tagsOf tagId).2
-    exact ⟨cs[0]'(of_decide_eq_true (by kernel_rfl)),cs[1]'(of_decide_eq_true (by kernel_rfl)),by kernel_rfl,by kernel_rfl,by kernel_rfl⟩
-  have keyLay : (rangeCx s).lay cAtom = .ok .atom := same_layout t (carrierLayout xs)
-  refine record_range (vis stateId) (name := ownerSchema.state) (fs := stateFields)
-    (by rw [types]; exact declFields xs) unit (a := cMap) (b := cSet) (by kernel_rfl)
-    (same_layout t (mapLayout xs)) (same_layout t (setLayout xs)) ?_ ?_
-  · exact map_range keyLay (same_layout t (tagLayout xs)) atom tag
-  · exact set_range keyLay atom
+  intro v
+  rw [tailRange t unit]
+  exact set_range (same_layout t (carrierLayout xs)) (atomRangeAt t) _
 
 end F0029.Induction.Run

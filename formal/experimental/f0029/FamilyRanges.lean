@@ -55,25 +55,26 @@ theorem map_range {j τ σ}
   simp only [natNested,key,tag,Bind.bind,Except.bind,dom,ran]
   rfl
 
-theorem record_range {fs a b x y}
+theorem record_right {fs a b x y}
     (visible : cx.st.opaqueTys.contains i = false)
     (decl : cx.st.types[i]? = some ⟨name,.struct fs⟩)
     (unit : cx.st.typeUnits[i]? = some u)
     (fields : fs.map (·.ty) = [a,b])
     (first : cx.lay a = .ok x) (second : cx.lay b = .ok y)
-    (left : NoRange cx u d a) (right : NoRange cx u d b) :
-    NoRange cx u (d+1) (.def_ i) := by
-  intro v
+    (left : NoRange cx u d a) (v : SOpen .empty) :
+    tyOk cx u (d+1) (.def_ i) v = tyOk cx u d b (fieldS [x,y] 1 v) := by
   rw [tyOk.eq_def]
-  unfold NoRange at left right
+  unfold NoRange at left
   simp only [natNested,visible,decl,unit,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
     fields,List.mapM_cons,List.mapM_nil,first,second,List.zipIdx_cons,List.zipIdx_nil,
-    left,right,Bind.bind,Except.bind,pure,Except.pure]
-  rfl
+    left,Bind.bind,Except.bind,pure,Except.pure]
+  cases tyOk cx u d b (fieldS [x,y] 1 v) with
+  | error e => rfl
+  | ok p => cases p <;> rfl
 
 run_cmd Induction.audit ``atom_range
 run_cmd Induction.audit ``tags_range
 run_cmd Induction.audit ``map_range
 run_cmd Induction.audit ``set_range
-run_cmd Induction.audit ``record_range
+run_cmd Induction.audit ``record_right
 end F0029.Family.Decl

@@ -1299,27 +1299,37 @@ experimental-family-passes runner modules dump out:
             cp Parametric{Base,Step}.lean "$dir/"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
-        if [[ $name = publish ]]; then
-            current+=(FamilyUpdate FamilyTestTr FamilyCondition FamilyValueTr FamilyTail FamilyTranslated
-                FamilyAgreement FamilyEffect FamilySamples FamilyMutants FamilyBadCall
-                FamilyInitialTr FamilyInitialOutcome FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
+        if [[ $name = publish || $name = bounded_publish ]]; then
+            current+=(FamilyUpdate FamilyColumn FamilyTestTr FamilyCondition FamilyValueTr FamilyTail
+                FamilyTranslated FamilyAgreement FamilyInitialTr FamilyInitialOutcome
+                FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
             cp FamilyPublishStep.lean "$dir/FamilyTail.lean"
-            cp FamilyNoTypeCheck.lean "$dir/FamilyInstance.lean"
+            if [[ $name = publish ]]; then
+                current+=(FamilyEffect FamilySamples FamilyMutants FamilyBadCall FamilyPairRanges)
+                cp FamilySetColumn.lean "$dir/FamilyColumn.lean"
+                cp FamilyNoTypeCheck.lean "$dir/FamilyInstance.lean"
+            else
+                cp FamilyStampColumn.lean "$dir/FamilyColumn.lean"
+                cp FamilyPairRanges.lean "$dir/FamilyInstance.lean"
+                cp FamilyStampRange.lean "$dir/FamilyChecks.lean"
+            fi
             cp RecordBase.lean "$dir/ParametricBase.lean"
             cp RecordStep.lean "$dir/ParametricStep.lean"
         fi
-        if [[ $name = tcommit || $name = publish ]]; then
-            current+=(FamilyInstance FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
+        if [[ $name != prepared ]]; then
+            if [[ $name != bounded_publish ]]; then cp FamilyAbsent.lean "$dir/FamilyChecks.lean"; fi
+            current+=(FamilyInstance FamilyChecks FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
                 FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer
                 ParametricBase ParametricStep FamilyElabSafe)
         fi
+        if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe); fi
         if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe FamilyCommitControls); fi
         if [[ $name = publish ]]; then
             current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
         for leaf in "${current[@]}"; do
             case $leaf in
-                FamilyTail|FamilyInstance|ParametricBase|ParametricStep) ;;
+                FamilyColumn|FamilyTail|FamilyInstance|FamilyChecks|ParametricBase|ParametricStep) ;;
                 *) cp "$leaf.lean" "$dir/" ;;
             esac
         done
