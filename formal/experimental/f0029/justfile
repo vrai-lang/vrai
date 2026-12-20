@@ -2259,6 +2259,61 @@ experimental-rust-search-parts runner shared captures out:
         )
     done
 
+# Apply the production checker proofs to the exact #581 graph, outside the verifier.
+experimental-rust-search-fixture runner shared out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyTableControls InstanceBodies InstanceIntFields FiniteFiles \
+        FamilyInvoke FamilyQuant InstanceArithmetic FamilyLookups; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-modules "$runner" "$shared" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    fixture="$out/fixture"
+    mkdir "$fixture"
+    (
+        cd "$(git rev-parse --show-toplevel)"
+        rev=410e3dfee0046c8acf743ef3fde315e20a55596e
+        for leaf in SemQuote SemFixtures SemVerdictControls SemOutcomeLostUpdate; do
+            git show "$rev:formal/experimental/semantics/$leaf.lean" > "$fixture/$leaf.lean"
+        done
+        git show "$rev:formal/experimental/scope/ScopeReceiptJoint.lean" > "$fixture/ScopeReceiptJoint.lean"
+    )
+    python3 -IB rust_fixture.py "$fixture"
+    build_fixture() {
+        local search="$fixture:$out:$shared"
+        if [[ "$PWD" != "$fixture" ]]; then search="$PWD:$search"; fi
+        python3 -B "$runner" --lean-path "$search" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean"
+    }
+    (
+        cd "$fixture"
+        for leaf in SemQuote SemFixtures SemVerdictControls ScopeReceiptJoint SemOutcomeLostUpdate; do
+            build_fixture "$leaf"
+        done
+    )
+    for model in one_proc two_procs; do
+        if [[ "$model" = one_proc ]]; then
+            endpoint=RustSearchFixtureOne
+        else
+            endpoint=RustSearchFixtureTwo
+        fi
+        cp Instance{Input,Dispatch,Record,Members,RustBodies,RustSettings}.lean \
+            RustSearch{Plain,Actions,Dispatch,Predicates}.lean "$endpoint.lean" "$fixture/$model/"
+        (
+            cd "$fixture/$model"
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceMembers RustSearchFront \
+                RustSearchPlain InstanceRustInit RustSearchActions RustSearchDispatch RustSearchPredicates \
+                InstanceRustBodies InstanceRustSettings InstanceRustGraph "$endpoint"; do
+                build_fixture "$leaf"
+            done
+        )
+    done
+
 # Prove Established on each fresh quotation and audit both import closures.
 experimental-rust-search-controls runner shared captures out:
     #!/usr/bin/env bash

@@ -652,10 +652,49 @@ the launcher's graph check and refresh its reviewed source pin.
 Keep the separate executable proposal, fresh quotation and byte
 rechecks. No installed run or issuance is claimed here.
 
-The two packet proofs do not by themselves establish the #581
-`SourceSem.Fixtures.lostUpdate` instance at `specs/lost_update.spock`.
-Allow two checkpoints for exact instantiation or a proved path
-renaming, keeping the fixture outside the generic consumer.
+## Exact #581 fixture
+
+The packet graph has entry `lost_update.spock`. The pinned #581 graph
+has entry `specs/lost_update.spock` and a different root. The production
+checker stores the path in a source unit. We check the latter graph
+directly, without assuming path independence.
+
+1. [Fixture staging](../../formal/experimental/f0029/rust_fixture.py)
+   reuses the production checker derivation for both selectors.
+   It specializes the graph and selector in private copies of
+   `RustSearchFront` (the checker part through `Residual.accepts`),
+   `InstanceRustInit` and `InstanceRustGraph`. Ten more modules are
+   reused verbatim. The finite reader independently quotes the input.
+   `sameInput` checks equality to `SourceSem.Fixtures.lostUpdate` and
+   the exact selection. For each, `accepted r` proves checker success
+   for either recording flag.
+2. Applying `accepted false` discharges the remaining plain checker
+   premise in #581's `one_proc_claim` and `two_procs_reported`.
+   [One process](../../formal/experimental/f0029/RustSearchFixtureOne.lean)
+   proves the finite claim and binding agreement.
+   [Two processes](../../formal/experimental/f0029/RustSearchFixtureTwo.lean)
+   proves the finite violation, agreement with the engine diagnosis,
+   binding agreement and the mapping of physical slot zero to the
+   written invariant occurrence. The trace and bindings are #581's
+   fixture values. This test has no Rust packet or issuance authority.
+
+Use `experimental-rust-search-fixture` with the same three arguments
+as `experimental-rust-search-modules` and the shared checker dependencies
+from `experimental-rust-search-checker`. The five fixture dependencies
+are pinned to the same #581 revision as the generic consumer. The
+packet proofs continue to import neither fixture nor test modules.
+
+With the generic modules and shared parents cached, 33 sequential
+guarded Lean invocations passed in 161.47 s total wall, 152.32 s CPU,
+peak RSS 1,421,705,216 bytes. The five fixture modules took 8.84 s,
+then the checker and endpoint took 77.75 s and 74.88 s respectively.
+Of 80 axiom reports, three required no axioms and the rest used only
+`propext`, `Classical.choice` and `Quot.sound` or a subset. This adds
+two endpoint proofs and one entry-path control, with zero edits to
+the checker proofs. As a separate negative check, compiling the
+one-process endpoint against the two-process derivation failed at
+the selector in the checker premise and in the axiom audit (1.24 s).
+The timings exclude exploratory attempts and that negative check.
 
 ## Reproduction
 
