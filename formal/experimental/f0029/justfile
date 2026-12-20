@@ -2238,6 +2238,27 @@ experimental-rust-search-checker runner shared captures out:
         )
     done
 
+# Check discipline and the three typed translations on the recorded state.
+experimental-rust-search-parts runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-checker "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp InstanceRust{Inputs,Parts}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in InstanceRustInputs InstanceRustParts; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
+
 # Full acceptance still requires both Established theorems.
 experimental-rust-search-controls runner shared captures out:
     #!/usr/bin/env bash

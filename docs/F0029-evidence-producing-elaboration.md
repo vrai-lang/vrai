@@ -126,8 +126,11 @@ both packets. [Production acceptance](research/f0029-rust-consumer.md#production
 now covers settings, the second drain and recursion in both modes.
 The recorded state supplies the translator's action, layout and
 annotation reads. Each written invariant resolves to the declaration
-and occurrence named by the packet. Translation to the F0020 candidate,
-discipline and full request alignment still need kernel evidence.
+and occurrence named by the packet. [Action and invariant translation](research/f0029-rust-consumer.md#translating-actions-and-invariant-bodies)
+matches the candidate's initializer, step and ordered invariants on
+both packets. The kernel also checks discipline and the absence of a
+generated type predicate. Full model equality, `trFull` and request
+alignment still need kernel evidence.
 Keep issuance closed until both theorems, custody and installed
 acceptance pass independent review.
 

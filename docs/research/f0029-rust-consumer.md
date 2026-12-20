@@ -523,13 +523,63 @@ dependencies were cached. Exploratory failures and staging are excluded.
 All 32 printed axiom reports used only the standard three axioms.
 Source and compiled import checks passed again at 239/241.
 
-The next stateful translation calls are `stepActOf` on the selected
-initializer and step. The kernel still needs the translated actions,
-generated type predicate and invariant bodies, the full `trFull`
-result, discipline and equality to the F0020 candidate. Request
-declarations alone leave `align` open, including the executed IR
-and action sites, source occurrences, generated offset, physical
-slots, translated predicates and exclusions. Neither claim can issue.
+## Translating actions and invariant bodies
+
+Checkpoints 17 through 20 use the same two checkpoint-16 packets.
+All three production translations succeed on the state returned by
+the recording checker. Their erased outputs match the corresponding
+fields of the F0020 candidate in each packet.
+
+17. [Inputs](../../formal/experimental/f0029/InstanceRustInputs.lean)
+    fixes a witness from `readyForTranslation`. The empty effect
+    bindings close `disciplineOf`. The actual state layout and start
+    unit give `typeOkOf = .ok none`, so `CertifiedRun.generated` returns
+    an empty list and the request offset is zero. The reader proof
+    supplies type, resolution, pattern and absent conversion lookups
+    at unit zero. The local reduction procedures propose closed
+    annotations and supply only reflexivity. The kernel must check
+    definitional equality at each use. It also checks the quoted
+    layout and function inputs against their originals.
+18. [Parts](../../formal/experimental/f0029/InstanceRustParts.lean)
+    proves `initEq` with the production `stepActOf` in the empty local
+    context. Generating the dependent equation for `Tr.Tm.inject`
+    timed out even in isolation. Two definitional equations for
+    `Tr.nullary` handle the last tag and a Boolean head followed by
+    any nonempty tail, with the latter split on the ordinal.
+19. `nextEq` uses the self context and action dispatch. `lookupKey`
+    proves the body and signature lookups for every key using the
+    declaration table's installation and absence facts. Translation
+    can now inline calls without computing hashes or enumerating the
+    physical maps.
+20. `resolvedPredicates` proves the ordered traversal uses the
+    resolved functions for the written invariant references.
+    `invEq` compares the resulting list with the candidate.
+    `parts` recovers the typed witnesses from the three successful
+    comparisons. A translation error cannot supply a witness.
+    `rejectSwapped` and `rejectSkipped` prove this same relation fails
+    after exchanging the actions or deleting the invariant list.
+
+| Capture | Inputs, parts (wall s) | Total wall (s) | CPU (s) | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `one_proc` | 2.19, 6.58 | 8.77 | 7.88 | 1,337,098,240 |
+| `two_procs` | 1.55, 8.83 | 10.37 | 10.12 | 1,330,331,648 |
+
+These are four successful sequential guarded builds of the final
+sources with cached checker dependencies. They exclude staging and
+exploratory failures. All 20 printed axiom reports used only the
+standard three axioms. The source and compiled import checks passed
+at 239/241, including rejection of the planted fixture import. The
+batch adds 34 theorems and edits zero existing proof bodies. The
+second packet needed zero proof edits.
+
+Next, assemble `trModel` and `trFull`, prove equality of the entire
+model to the candidate and finish `align`. The latter still has to
+bind executed IR, action sites, source occurrences, physical slots,
+predicates and exclusions to the same packet. Neither claim can issue.
+The two captured paths do not by themselves establish the #581
+`SourceSem.Fixtures.lostUpdate` instance at `specs/lost_update.spock`.
+After translation, allow two checkpoints for exact instantiation or
+a proved path renaming, keeping the fixture outside the generic consumer.
 
 ## Reproduction
 
@@ -586,9 +636,11 @@ Include `FamilyInvoke`, `FamilyQuant` and `InstanceArithmetic` from the
 same numeric build in the shared directory.
 `experimental-rust-search-checker` takes the same four arguments,
 requires `FamilyLookups` from that build and extends the bodies recipe
-through `readyForTranslation`. The lane ran the staging and individual
-guarded commands directly. The outer front, plain, init, bodies and
-checker recipes were dry-run only.
+through `readyForTranslation`. `experimental-rust-search-parts` takes
+the same four arguments and extends the checker gate through `parts`
+and both rejection controls. The lane ran the staging and individual
+guarded commands directly. The outer front, plain, init, bodies,
+checker and parts recipes were dry-run only.
 
 Still required for issuance are full production evidence, duplicate
 and generated-offset fixtures, installed B3 integration, a reviewed
