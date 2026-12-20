@@ -14,6 +14,7 @@ default:
 test:
     {{python}} -B test_baseline.py
     {{python}} -B test_strict.py
+    {{python}} -B test_slice_blockers.py
 
 # Remove each guard of the strict scorer in turn: its test must go red, and green again restored.
 strict-controls:
@@ -178,3 +179,18 @@ strict-rescore snapshot out:
 # Publish a strict run without host paths, rescored from the sanitized copy. DEST must not exist.
 strict-publish snapshot out dest:
     {{python}} -B strict_run.py publish {{quote(out)}} results/{{snapshot}} {{quote(dest)}}
+
+# What keeps each identity out of the strict path's invariant-only slice: the lowered model fields the
+# slice test reads, from the installed CLI's own --ir-json. INSTALL needs spock, surface_ast_dump, build.txt.
+# OUT must not exist.
+slice-facts snapshot install out:
+    {{python}} -B slice_blockers.py facts snapshots/{{snapshot}}.json {{quote(install)}} {{quote(out)}}
+
+# Capabilities by identities and files, their overlap and the cheapest additions, checked against the
+# strict run's rows (results/strict/SNAPSHOT/rows.jsonl). Fails if the reading disagrees with the CLI.
+slice-report snapshot json md:
+    {{python}} -B slice_blockers.py report results/slice/{{snapshot}}/facts.json results/strict/{{snapshot}}/rows.jsonl {{quote(json)}} {{quote(md)}}
+
+# Remove each guard of the slice classifier in turn: its test must go red.
+slice-controls:
+    {{python}} -B strict_controls.py slice_blockers

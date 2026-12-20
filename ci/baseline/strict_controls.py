@@ -1,6 +1,6 @@
 """Controls for strict.py: every `# guard:` check, removed, must turn its own test red.
 
-    strict_controls.py
+    strict_controls.py [strict|slice_blockers]
 
 Each guard is either a `require(...)` call, which is replaced by `pass`, or an `if` test, which is
 replaced by `False`. The mutated scorer is imported from a scratch directory ahead of this
@@ -49,46 +49,46 @@ def mutate(source: str, span: tuple[int, int, int, int | None]) -> str:
 
 
 RUNNER = """
-import sys, unittest
+import importlib, sys, unittest
 sys.path.insert(0, sys.argv[1])
-import strict
-assert strict.__file__.startswith(sys.argv[1]), strict.__file__
-unittest.main(module="test_strict", argv=["test_strict", "-v"])
+module = importlib.import_module(sys.argv[2])
+assert module.__file__.startswith(sys.argv[1]), module.__file__
+unittest.main(module="test_" + sys.argv[2], argv=["test", "-v"])
 """
 
 
-def run_tests(scratch: Path) -> tuple[int, set[str]]:
-    done = subprocess.run([sys.executable, "-B", "-c", RUNNER, str(scratch)], cwd=HERE,
+def run_tests(scratch: Path, target: str) -> tuple[int, set[str]]:
+    done = subprocess.run([sys.executable, "-B", "-c", RUNNER, str(scratch), target], cwd=HERE,
                           capture_output=True, text=True)
     failed = set(re.findall(r"^(test_\w+) \(.*\) \.\.\. (?:FAIL|ERROR)$", done.stderr, re.M))
     return done.returncode, failed
 
 
-def main() -> int:
-    source = (HERE / "strict.py").read_text()
+def main(target: str) -> int:
+    source = (HERE / f"{target}.py").read_text()
     found = guards(source)
     sys.path.insert(0, str(HERE))
-    import test_strict
-    tested = set(test_strict.GUARDS) | {"damaged_install", "host_guard", "readiness_gate"}
+    tests = __import__(f"test_{target}")
+    tested = set(tests.GUARDS) | set(getattr(tests, "EXTRA_GUARDS", ()))
     bad = 0
     with tempfile.TemporaryDirectory(prefix="strict-controls.") as tmp:
         work = Path(tmp).resolve()
-        (work / "strict.py").write_text(source)
-        code, failed = run_tests(work)
+        (work / f"{target}.py").write_text(source)
+        code, failed = run_tests(work, target)
         print(f"unmutated: {'green' if code == 0 else 'RED ' + str(sorted(failed))}")
         if code:
             return 1
         for name, span in found.items():
-            (work / "strict.py").write_text(mutate(source, span))
-            code, failed = run_tests(work)
+            (work / f"{target}.py").write_text(mutate(source, span))
+            code, failed = run_tests(work, target)
             wanted = {f"test_guard_{name}"}
-            if name in test_strict.LEGACY_GUARDS:
+            if name in getattr(tests, "LEGACY_GUARDS", ()):
                 wanted.add(f"test_guard_legacy_{name}")
             verdict = "red" if wanted <= failed else f"NOT RED: {sorted(wanted - failed)}"
             print(f"guard removed: {name:26} {verdict} ({len(failed)} failing)")
             bad += not wanted <= failed
-        (work / "strict.py").write_text(source)
-        code, failed = run_tests(work)
+        (work / f"{target}.py").write_text(source)
+        code, failed = run_tests(work, target)
         print(f"restored: {'green' if code == 0 else 'RED ' + str(sorted(failed))}")
         bad += code != 0
     missing = sorted(tested - set(found))
@@ -99,4 +99,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "strict"))

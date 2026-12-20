@@ -236,3 +236,13 @@ replaced by `$OUT`, `$INSTALL` and `$HOME` (`just strict-publish`) before result
 any proof ran. Each report counts those by reason (scope admission, `unsupported value BitVec`,
 `unknown Type Rational`, `plain check`); `scope_admission` is the first reason alone. A proof that
 fails later (`tcommit three_rms`, "unsolved goals") stays a plain verifier failure.
+
+### What keeps a model out of the strict slice
+
+The strict CLI refuses 275 of the 294 current identities with one message, "outside the explicit
+invariant capture slice". `just slice-facts current INSTALL OUT` reads the lowered model fields that test
+reads, from the CLI's own `--ir-json`, and `just slice-report current JSON MD` turns them into
+capabilities, their overlap and the cheapest additions (`results/slice/current`). The reading is checked
+against the strict run: every refused identity must have a blocker and every identity past the slice none
+(`slice-controls` removes each check and requires its test to go red). The 7 identities that do not load
+have no lowered model and are not classified; the 12 past the slice fail later, in the checker.

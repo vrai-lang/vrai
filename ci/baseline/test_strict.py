@@ -384,5 +384,8 @@ for _name, (_base, _change, _kwargs) in LEGACY_GUARDS.items():
     setattr(Guards, f"test_guard_legacy_{_name}", guard_test(_name, _base, _change, _kwargs))
 
 
+EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate"}
+
+
 if __name__ == "__main__":
     unittest.main()
