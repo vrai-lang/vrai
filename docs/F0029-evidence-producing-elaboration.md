@@ -383,6 +383,10 @@ for publish, bounded publish, tcommit and three independent variations.
 False premises and evaluation faults remain visible. The proof alone
 does not certify safety. [#576](https://github.com/vrai-lang/vrai/issues/576) still
 requires an independent whole family through production `ElabSafe`.
+The [receipt bridge](research/f0029-receipt-bridge.md) derives this endpoint
+on two development families by combining generated outcomes with existing
+G4 translation proofs. A #585 receipt applies only to its finite anchor.
+The first whole-family challenge failed and remains closed to retries.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 
