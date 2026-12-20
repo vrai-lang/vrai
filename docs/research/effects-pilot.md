@@ -61,36 +61,60 @@ plain model, with the effect structure erased.
 
 ## Smallest end-to-end target
 
-`two_counters.m`:
+The four corpus models stay unchanged, so they stay comparable with the #586 inventory.
+Every invariant below is in a new pilot fixture under
+`formal/experimental/semantics/fixtures`, and each fixture is first probed with
+`spock check --json`.
 
-1. **Independent semantics.** Add an effect fragment of its own to `formal/experimental/semantics`:
+Both counter models disable deadlock and select no request. Their checks establish only fault
+freedom and the generated type checks, so a closure on them is a weak claim.
+
+**First priority: the source-to-Composed link.** The question is whether source operations
+connect to the Composed machinery, so that `obs_subst_safety` (`EffectSubst.lean`) carries a
+protocol property, proved once, across a verified handler substitution.
+
+1. **Effect fragment of the independent semantics.** Add it to
+   `formal/experimental/semantics`, written from the source rule rather than by reusing
+   `Surface.Effects`:
    - read `effect` declarations and the model's `type I = H`;
    - dispatch `I::new()` and an operation on an `any I` value to `H`'s implementation;
    - keep instances as handler values.
-   This is written from the source rule, not by reusing `Surface.Effects`.
-2. **Closure.** A closure of 625 states, with `Safe` by `checkSafe`, matching Rust's count.
-3. **Init order.** `init_order.m` has the same start states, and so the same closure.
-4. **Instance inventory and sites.** Checked on the graph, with a soundness lemma: an
-   operation at one path leaves every other path's instance unchanged (`keyed_frame` read at
-   the source level).
+   Deterministic handler operations only; anything else is a gap.
+2. **Write-then-read fixture.** A keyed log where an action writes `v` at key `k`, then reads
+   key `k`. The property is that the value returned equals the value just written.
+   - `Mem` and `Tail` both satisfy it.
+   - A handler whose `last` always returns 0 must violate it on a reachable execution,
+     confirmed by Rust and by a source replay.
+3. **The link.**
+   - Write the fixture's protocol as a Composed `EModel` over the keyed `Log` effect, with
+     `Mem`, `Tail` and the zero handler as Composed `Handler`s.
+   - Show, by `Act.eval` (`EvalFuel.lean`, `Finite.lean`), that on every source state the
+     source successors decode to exactly the outcomes of `EModel.step` under that handler.
+   - Prove `HSim` from `Tail` to `Mem`, and apply `obs_subst_safety` to carry the protocol
+     property from `M[Mem]` to `M[Tail]`.
+   - The zero handler has no such simulation, and its violation shows the property is not
+     vacuous.
+4. **Keyed log observations.** A second fixture adds the invariant "every observed value lies
+   in `0..=round`". Both handlers satisfy it. So does the zero handler, since all-zero
+   observations are reachable at every round, so this invariant alone says nothing about
+   substitution. It is a control on that point, not evidence.
 
-Controls:
+**Second priority: counters.**
 
-- **Handle confusion.** `bump_left` stores the result in `right`, or `bump_cell` updates key
-  `k + 1`. Rust and the semantics must give a different state count, or a planted invariant
-  must fail.
-- **Init-order swap.** `left` gets the operated instance. The start states must differ from
-  `two_counters`.
-- **Handler substitution.** `keyed_log` with an invariant on `seen` and `round`.
-  - `mem` to `tail` under `R := tail.last = last(mem.entries)` preserves it.
-  - A handler whose `last` always returns 0 fails `R`, and a planted invariant separates it.
-
-Every control is first probed with `spock check --json`.
+- **Frame.** An operation on one instance leaves every other instance unchanged. This is
+  stated on the source semantics and linked to `keyed_frame` (`EffectKeyed.lean`) for the
+  keyed family.
+- **Init-order control.** `init_order.spock` calls `a.add(0)` and every instance starts at
+  zero, so a swap there is unobservable. The control fixture uses `add(1)` and initial values
+  that tell the instances apart. A swapped initialization must then change the start states.
+- **Handle confusion.** `bump_left` stores its result in `right`, or `bump_cell` updates key
+  `k + 1`. A planted frame invariant in the fixture must fail on a source replay and in Rust.
+- **Closure.** The 625-state closure of `two_counters.m`, if the kernel cost allows it. If it
+  does not, a smaller fixture with the same structure.
 
 ## Risks
 
-- **Cost.** 625 states under `decide +kernel` has not been measured. If it is too slow, a
-  `Node = 0..1` variant keeps the same structure with fewer states.
-- **Scope of the proof.** The substitution theorem in Composed is about its `EModel`, not
-  about the source semantics. Linking a source step to `EModel.step` for the cohort is the
-  pilot's real question.
+- **Cost.** 625 states under `decide +kernel` has not been measured.
+- **The link is per fixture.** Decoding source values to Composed worlds, and comparing
+  successors state by state, proves the link only on the states checked. A generic link for
+  every effect model is the larger question this pilot is meant to size.
