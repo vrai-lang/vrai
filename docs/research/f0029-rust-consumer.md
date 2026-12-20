@@ -312,8 +312,8 @@ following changes the consumer, issuer, production checker or axiom policy.
    collector and pending-work drain. `finish` composes the conditional
    proof with the existing kernel row facts and `Tr.accept_iff`.
 
-**First open goal** is `F0029.RustSearch.Kernel.First false` for each
-packet. Unfolding it gives
+At `9e161aea5` the first open goal was `F0029.RustSearch.Kernel.First false`
+for each packet. Unfolding it gives
 
 ```lean
 let (owner, iface, f) := firstHeader false
@@ -341,6 +341,22 @@ two front leaves took 5.78 and 5.65 seconds. All 31 axiom reports
 listed only the three standard axioms above. The 239/241 import checks,
 39 source receipt mutations and both packet controls passed. These
 results carry no full-verification credit. Neither packet has a claim.
+
+## Checking the scheduled initializer
+
+[Advance](../../formal/experimental/f0029/RustSearchPlain.lean) retains
+the actual result state of the production call, indexed by recording
+mode. `Advance.resume` composes it with a proof for the remaining
+schedule. The plain-mode proof asks for equality with the complete
+input state. This is stronger than the existential `First false`.
+
+On `one_proc`, reducing only this call first stopped at `exprBodyAt`.
+Registering its stock equation exposed the scoped map comprehension.
+Adding `mapOfAt.eq_def` closed the goal in 2.69 seconds. Both equations
+are local to the proof module. No new literal rule was needed.
+The guarded module build including the continuation and axiom checks
+took 4.66 seconds and peaked at 1,271,742,464 bytes. Both reports used
+only the three standard axioms. These measurements exclude imports.
 
 ## Reproduction
 
@@ -382,6 +398,8 @@ both full verification targets. It stops on the first error. The two
 failure times above come from running those targets individually.
 `experimental-rust-search-front` takes the same four arguments and
 extends the component gate with the two diagnostic prefix checks.
+The `experimental-rust-search-plain` recipe adds the first plain call
+for each model using the same arguments.
 The lane ran the staging recipe and the individual guarded commands
 directly. The outer front recipe was dry-run only.
 

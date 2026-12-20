@@ -116,7 +116,8 @@ for both packets, including IR, F0020 against a quoted candidate,
 F0029 and independent source safety or replay. Neither full concrete
 theorem reduces. The [production prefix](research/f0029-rust-consumer.md#four-checkpoints-on-the-checkpoint-16-packets)
 now reaches the six scheduled bodies in both modes on both checkpoint-16
-packets. The first open obligation is the plain check of `State::init`.
+packets. The [first plain call](research/f0029-rust-consumer.md#checking-the-scheduled-initializer)
+checks `State::init` on `one_proc` and preserves the full checker state.
 The rest of checker acceptance, translation to the candidate and
 request alignment still need kernel evidence. Keep
 issuance closed until both theorems, custody and installed acceptance

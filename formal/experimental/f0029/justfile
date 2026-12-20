@@ -2130,7 +2130,24 @@ experimental-rust-search-front runner shared captures out:
     for model in one_proc two_procs; do
         cp RustSearchFront.lean "$out/$model/"
         (cd "$out/$model" && python3 -B "$runner" --lean-path "$out/$model:$out:$shared" \
-            "$lean" -j1 -M16384 -DwarningAsError=true RustSearchFront.lean)
+            "$lean" -j1 -M16384 -DwarningAsError=true -o RustSearchFront.olean RustSearchFront.lean)
+    done
+
+# Preserve the complete state at the first call in plain mode. Keep
+# packet-specific imports local to each model's private directory.
+experimental-rust-search-plain runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-front "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearchPlain.lean "$out/$model/"
+        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out/$model:$out:$shared" \
+            "$lean" -j1 -M16384 -DwarningAsError=true -o RustSearchPlain.olean RustSearchPlain.lean)
     done
 
 # Full acceptance still requires both Established theorems.
