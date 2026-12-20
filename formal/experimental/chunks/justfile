@@ -5,6 +5,10 @@ default:
 experimental-effects-rust-capture spock out:
     python3 -IB capture_effects.py {{quote(spock)}} {{quote(out)}}
 
+# Validate the retained observations against source and IR, without searching.
+experimental-effects-rust-inventory spock exporter raw out:
+    python3 -IB inventory_effects.py {{quote(spock)}} {{quote(exporter)}} {{quote(raw)}} {{quote(out)}}
+
 # Stage a fresh source-only build. No imports from a sibling checkout or installation.
 experimental-effects-stage exporter out:
     python3 -IB stage_effects.py {{quote(exporter)}} {{quote(out)}}
