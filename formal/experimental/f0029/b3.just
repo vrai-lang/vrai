@@ -29,6 +29,24 @@ b0-stage install out:
         echo "$leaf" >> "$out/modules.list"
     done
 
+# Experimental #605 author diagnostic. Stage one retained packet, never issue.
+b0-v1-stage packet out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    mkdir {{quote(out)}}
+    out=$(cd {{quote(out)}} && pwd -P)
+    [[ "$out" != *:* ]]
+    cp {{quote(packet)}} "$out/rust-run.json"
+    for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission \
+        B0Projection B0Resolve B0Facts B0Declarations B0Frame B0Layout B0Assignments \
+        B0Actions B0Schedule B0Input B0Requests B0Evidence B0V1Translation B0V1Statement \
+        B0V1Source B0V1Plain B0V1Packet B0V1PacketControls B0V1Inventory B0V1Probe \
+        B0V1CopyControl B0V1LegacyControl B0V1InventoryControls; do
+        cp "$leaf.lean" "$out/"
+        echo "$leaf" >> "$out/modules.list"
+    done
+
 b0-contract install out: (b0-stage install out)
     #!/usr/bin/env bash
     set -euo pipefail

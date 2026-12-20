@@ -116,6 +116,39 @@ valid row evidence and successful compilation of the packet proof within
 the available resources. The [two swap cases](research/f0029-rust-capture.md)
 exercise this connection. They leave independent challenge testing open.
 
+### Proposed source receipt for B0
+
+The experimental [source statement](../formal/experimental/f0029/B0V1Statement.lean)
+for #605 is `V1.Certifies tag graph invocation requests result receipt`.
+It fixes `vrai.b0-source/1`, ordinary acceptance, installed B0 eligibility
+and the engine-linked source binding. Each ordered request keeps its name,
+occurrence, position and declaration site. The binding retains the written
+site and physical slot. A closure proves source safety and identifies the
+nonempty checked rows. A violation proves a chronological replay, the
+reported failure under engine priority, its exact occurrence and slot,
+and failure of source safety.
+
+[Structural translation](../formal/experimental/f0029/B0V1Translation.lean)
+derives a typed core and request agreement. The
+[packet proof](../formal/experimental/f0029/B0V1Packet.lean) supplies that
+core to the lowering check and validates the executed rows against it.
+It projects those same rows into the source receipt. The
+[differential theorem](../formal/experimental/f0029/B0V1Differential.lean)
+compares the two source verdicts with the production reading downstream.
+
+The experimental `b0-v1-stage` recipe in [b3.just](../formal/experimental/f0029/b3.just)
+stages one retained Rust packet for guarded checks. The
+[diagnostic](../formal/experimental/f0029/B0V1Probe.lean) walks compiled
+types, bodies and proofs and checks the source theorems' import closures.
+The packet proof still imports legacy modules through the shared validator.
+A [test input](../formal/experimental/f0029/B0V1CopyControl.lean)
+copies a renamed definition without that import. A separate exact-body
+comparison detects this control and makes no claim about arbitrary rewrites.
+
+This proposal leaves installed issuance at `Run.verified` under the existing
+contract. Switching requires clean packet dependencies, independent review,
+the #577 statement audit, human sign-off and installed acceptance.
+
 ### Ordinary checker completeness
 
 The stronger `OrdinaryComplete` question belongs to
