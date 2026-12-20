@@ -89,12 +89,14 @@ run_cmd do
                ``Inputs.origins,
                ``Work.frame,
                ``Selectors.origins,
-               ``separate.lower,
                ``Origins.read,
                ``literalBound,
                ``exclusiveBounds,
+               ``literalRange,
                ``Accepted.domain,
-               ``Fresh.roles] do
+               ``Accepted.domainObservations,
+               ``Fresh.roles,
+               ``Fresh.lowerComparison] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -164,11 +166,13 @@ run_cmd do
 #print axioms Inputs.origins
 #print axioms Work.frame
 #print axioms Selectors.origins
-#print axioms separate.lower
 #print axioms Origins.read
 #print axioms literalBound
 #print axioms exclusiveBounds
+#print axioms literalRange
 #print axioms Accepted.domain
+#print axioms Accepted.domainObservations
 #print axioms Fresh.roles
+#print axioms Fresh.lowerComparison
 
 end Independence.General

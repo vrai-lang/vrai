@@ -69,23 +69,31 @@ preserves names and effective endpoint numbers, interpreting the stored
 exclusive flag. [Regression.sharedKey](SpecializationGeneralBoundKeys.lean)
 exercises both orders through `boundConstAt` in two units.
 
-There is a separate issue with using an exclusive upper entry as a lower
-bound. [Fresh.lowerComparison](SpecializationGeneralExamples.lean) evaluates
-`tyDom` for `1..=3` after requesting both `0..2` and `1..=3`. With the
-exclusive upper first, [boundConstAt](../../Surface/Surface/Check/Expr.lean)
-stores literal 2 with its exclusive flag at key `1`. [tyDom](../../Pipeline/Pipeline/Surface/Tr/Expr.lean)
-discards the lower flag and returns the set {2, 3}. Reversing the order
-gives {1, 2, 3}. [tyOk](../../Pipeline/Pipeline/Surface/Tr/Model.lean)
-also ignores this flag. The gate prints the comparison so a production
-repair can change the result.
-
 [Accepted.domain](SpecializationGeneralDomains.lean) proves the canonical
-`tyDom` term for an ordinary context with empty function environment and
-at least four units of fuel when `separate` holds. This additional source
-check excludes exclusive upper keys that occur as lower keys. It allows
-`0..2` and `0..=1` together. `Fresh.roles` verifies that adding the
-collision fails this extra check while still passing selector admission.
-The selector theorem does not require `separate`.
+`tyDom` term for every admitted literal range in an ordinary context with
+empty function environment and at least four units of fuel. Either key
+can come from an exclusive upper bound, including when the two keys
+coincide. For example, `0..2` can store literal 2 and its predecessor flag
+at key `1` before `1..=3` needs that key as a lower bound. The production
+[recordedRange](../../Pipeline/Pipeline/Surface/Tr/Expr.lean) from
+[#584](https://github.com/vrai-lang/vrai/issues/584) applies the flag in
+either role. `literalRange` uses the source admission check on each first
+writer to justify both predecessor computations.
+
+`Accepted.domainObservations` applies the same observation function as
+the method theorem to the translated domain. Both schedules may add,
+reorder or repeat admitted requests. The target needs only the same
+resolved identity, even if the two schedules use different spellings.
+The theorem retains the common environment and enclosing model.
+
+[Fresh.roles](SpecializationGeneralExamples.lean) certifies one vocabulary
+containing the original requests, the overlapping bounds and the signed
+boundary cases. `Fresh.lowerComparison` applies the domain theorem to
+all three #584 schedules. Executable guards check that `1..=3` gives {1, 2, 3}
+after `0..2`, in reverse order and after `0..=1`. They also check repeats,
+singleton aliases, the minimum signed predecessor and the largest signed
+exclusive endpoint. Each guard checks the enumerated set and tests the
+generated membership predicate on an included and an excluded value.
 
 ## Reproduction
 
@@ -95,8 +103,9 @@ Use a fresh absolute output path. Save stdout outside that directory and
 run the emitted script separately under Bash. It includes the matrix,
 three isolated controls, earlier audits and the [Stage 2 gate](SpecializationGeneralGate.lean).
 The gate checks the axiom dependencies of the listed results and permits
-only `propext`, `Classical.choice` and `Quot.sound`. The executable guards
-and printed lower-bound comparison are separate observations.
+only `propext`, `Classical.choice` and `Quot.sound`. The executable checks of
+[generated membership](../../Pipeline/Pipeline/Surface/Tr/Model.lean) are
+regression evidence. The domain theorem concerns `tyDom`.
 
 The intended consumer is the experimental F0029 elaboration evidence
 provider. Integrating it would require connecting driver requests to

@@ -1,7 +1,7 @@
 import SpecializationGeneralRaw
 import SpecializationGeneralExamples
 
-/-! A separate source condition for production tyDom reads in the ordinary context. -/
+/-! Canonical production range domains across specialization schedules (#584). -/
 namespace Independence.General
 open Surface Check Selector F0029.Raw.Provider.Controls
 
@@ -11,27 +11,8 @@ set_option pp.maxSteps 300
 
 open Pipeline.Surface.Tr
 
-variable {s t : St} {a : Call → Prop} {c : Catalog} {qs xs : List Call}
+variable {s t : St} {a : Call → Prop} {c : Catalog} {qs xs ys : List Call}
   {q : Call} {lo : Int} {sp : Span} {hi b : Endpoint}
-
-def apart (p q : Call) : Bool :=
-  match p.extra, q.extra with
-  | some (.interval _ _ h), some (.interval l u _) =>
-      !h.exclusive || h.key != (lower l u).key
-  | _,_ => true
-
-/-- No exclusive upper key in the vocabulary can supply a lower read.
-Shared upper keys, including differently spelled aliases, are permitted. -/
-def separate (qs : List Call) := qs.all fun p => qs.all (apart p)
-
-theorem separate.lower (safe : separate qs = true) (hq : q ∈ qs)
-    (e : q.extra = some (.interval lo sp hi)) (src : Source (· ∈ qs) b)
-    (eq : (General.lower lo sp).key = b.key) : b.exclusive = false := by
-  obtain ⟨p,hp,l,u,h,ex,rfl|rfl⟩ := src
-  · rfl
-  · have yes := List.all_eq_true.mp (List.all_eq_true.mp safe p hp) q hq
-    simp [apart,ex,e,eq] at yes
-    exact yes
 
 theorem Inputs.source (w : Inputs c a) (src : Source a b) : b.Valid := by
   obtain ⟨p,hp,l,u,h,e,side⟩ := src
@@ -86,10 +67,28 @@ theorem exclusiveBounds {Δ : TypedTLA.TyEnv} (l : Tm .empty Δ .int)
   simp only [exclBounds,Tm.intLit,ev,TypedTLA.inI64b_iff.mpr good.1,
     TypedTLA.inI64b_iff.mpr good.2,Bool.not_true,Bool.false_eq_true,↓reduceIte]
 
+/-- The first writer at either key can be an exclusive upper endpoint.
+Use its checked predecessor even when it supplies the lower literal, or
+when both reads come from the same entry. -/
+theorem literalRange {Δ : TypedTLA.TyEnv} {x y : Endpoint} (hx : x.Fits) (hy : y.Fits) :
+    recordedRange (Φ := .empty) (Γ := Δ) (Tm.intLit x.literal,x.exclusive)
+      (Tm.intLit y.literal,y.exclusive) =
+      Tm.rangeSet (Tm.intLit x.number) (Tm.intLit y.number) := by
+  have upper (l : Tm .empty Δ .int) :
+      (if y.exclusive then exclBounds l (Tm.intLit y.literal) else (l,Tm.intLit y.literal)) =
+        (l,Tm.intLit y.number) := by
+    cases ey : y.exclusive with
+    | false => simp [Endpoint.number,ey]
+    | true => simp only [Endpoint.number,ey,↓reduceIte,exclusiveBounds _ (hy ey)]
+  simp only [recordedRange,upper]
+  cases ex : x.exclusive with
+  | false => simp [Endpoint.number,ex]
+  | true => simp [Endpoint.number,ex,Tm.intLit,hx ex]
+
 /-- A canonical production domain for any spelling of a resolved hit.
 A bound term is translated in the ordinary context and with sufficient
 fuel for tyDom, trBound, trAt and the literal. -/
-theorem Accepted.domain (ok : Accepted c qs) (safe : separate qs = true)
+theorem Accepted.domain (ok : Accepted c qs)
     (sub : xs ⊆ qs) {p : Call} (old : p ∈ xs) (hq : q ∈ qs)
     (same : (c.spec q).id = (c.spec p).id)
     (e : q.extra = some (.interval lo sp hi))
@@ -106,30 +105,51 @@ theorem Accepted.domain (ok : Accepted c qs) (safe : separate qs = true)
   have reads := (records p old).1.alias vq vp (w.well.resolved vq vp same)
   obtain ⟨l,r⟩ := reads lo sp hi e
   obtain ⟨vl,vr⟩ := vq.2.2.2 _ e
-  obtain ⟨x,u,src,_,eq,nx,left⟩ := origin.read w vl l
-  obtain ⟨y,v,_,fit,_,ny,right⟩ := origin.read w vr r
-  have flag := separate.lower safe hq e src eq
-  have loEq : x.literal = lo := by
-    simpa only [Endpoint.number,lower,flag,Bool.false_eq_true,↓reduceIte] using nx.symm
+  obtain ⟨x,u,_,fx,_,nx,left⟩ := origin.read w vl l
+  obtain ⟨y,v,_,fy,_,ny,right⟩ := origin.read w vr r
   have first := literalBound ordinary blank lits back left k unit fn Δ
   have last := literalBound ordinary blank lits back right k unit fn Δ
-  rw [flag,loEq] at first
+  have low : lo = x.number := nx
   refine ⟨z,run,?_⟩
   rw [tyDom]
-  simp only [first,last,bindOk,ny]
-  cases ey : y.exclusive with
-  | false => simp only [Endpoint.number,ey,Bool.false_eq_true,↓reduceIte]; rfl
-  | true =>
-    simp only [Endpoint.number,ey,↓reduceIte,exclusiveBounds _ (fit ey)]
-    rfl
+  simp only [first,last,bindOk,literalRange fx fy,← low,← ny]
+  rfl
+
+def Catalog.domainCode (c : Catalog) (xs : List Call) (l h : String)
+    (fuel unit : Nat) (fn : String) (Δ : TypedTLA.TyEnv) : E TypedTLA.Expr := do
+  let s ← (c.batch.check xs).mapError (·.msg)
+  return (← tyDom fuel .empty Δ (outside s unit fn) (.range l h)).tm.e
+
+/-- Observe the domain in the same enclosing core model on both schedules.
+The second schedule need only mention an alias of the resolved request. -/
+theorem Accepted.domainObservations (ok : Accepted c qs) (sx : xs ⊆ qs) (sy : ys ⊆ qs)
+    {p : Call} (l : q ∈ xs) (r : p ∈ ys) (same : (c.spec q).id = (c.spec p).id)
+    (e : q.extra = some (.interval lo sp hi))
+    (k unit : Nat) (fn : String) (Δ : TypedTLA.TyEnv) (ρ : TypedTLA.ValEnv)
+    (plug : TypedTLA.Expr → Pipeline.Model) :
+    observeCode ρ plug (c.domainCode xs (lower lo sp).key hi.key (k+4) unit fn Δ) =
+      observeCode ρ plug (c.domainCode ys (lower lo sp).key hi.key (k+4) unit fn Δ) := by
+  obtain ⟨s,left,ds⟩ := ok.domain sx l (sx l) rfl e k unit fn Δ
+  obtain ⟨t,right,dt⟩ := ok.domain sy r (sx l) same e k unit fn Δ
+  simp only [Catalog.domainCode,left,right,Except.mapError,bindOk,ds,dt]
 
 namespace Fresh
 
-/-- Method acceptance does not rely on the extra domain condition.
-The earlier collision remains a valid selector schedule. -/
-theorem roles : separate vocabulary = true ∧ separate (low :: vocabulary) = false ∧
-    Infer.withinBudget catalog (low :: vocabulary) = true := by
-  decide +kernel
+/-- The three #584 schedules give the same observations at every
+admissible domain fuel, for any common environment and enclosing model. -/
+theorem lowerComparison (k : Nat) (ρ : TypedTLA.ValEnv)
+    (plug : TypedTLA.Expr → Pipeline.Model) :
+    let see := fun xs => observeCode ρ plug
+      (catalog.domainCode xs "1" "3" (k+4) 1 "sample" (fun _ => none))
+    see [opened,low] = see [low,opened] ∧
+    see [opened,low] = see [closed,low] := by
+  have compare (ys : List Call) (sub : ys ⊆ rangeVocabulary) (hit : low ∈ ys) :=
+    roles.domainObservations (xs := [opened,low]) (q := low)
+      (lo := 1) (sp := atPos 260) (hi := ⟨3,atPos 263,false⟩)
+      (by simp [List.cons_subset,rangeVocabulary,vocabulary]) sub (by simp)
+      hit rfl rfl k 1 "sample" (fun _ => none) ρ plug
+  exact ⟨compare [low,opened] (by simp [List.cons_subset,rangeVocabulary,vocabulary]) (by simp),
+    compare [closed,low] (by simp [List.cons_subset,rangeVocabulary,vocabulary]) (by simp)⟩
 
 end Fresh
 
