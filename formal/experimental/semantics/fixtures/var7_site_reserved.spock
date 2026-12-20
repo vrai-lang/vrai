@@ -1,0 +1,12 @@
+effect E { action new() -> Self; action tick(self) -> Self; }
+struct Option { n: Int }
+impl E for Option {
+  action new() -> Self { Option { n: 0 } }
+  action tick(self) -> Self { self }
+}
+struct S { e: any E }
+impl S {
+  action start() -> S { let e = E::new(); S { e } }
+  action go(self) -> S { let x = self.e.tick(); Self { e: x } }
+}
+model m { type E = Option; init = S::start; next = S::go; deadlock = false; }

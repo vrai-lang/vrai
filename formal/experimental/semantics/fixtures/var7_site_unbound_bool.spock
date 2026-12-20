@@ -1,0 +1,8 @@
+effect E { action new() -> Self; }
+struct S { n: Int }
+impl S {
+  fn blind(self) -> Bool { all x: Bool { true } }
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

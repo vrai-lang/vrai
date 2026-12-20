@@ -124,6 +124,10 @@ experimental-semantics-domain runner out:
         echo "axiom audit: unexpected axiom" >&2; exit 1
     fi
 
+# Regenerate the callable matrix before recording the Rust results and source graphs.
+experimental-semantics-callables:
+    python3 -B callable_cases.py --write
+
 # The Rust half of the controls: run `spock check` on every fixture and compare each model's
 # outcome with `fixtures/rust_outcomes.json`. SPOCK is the spock binary.
 experimental-semantics-rust spock:
@@ -138,6 +142,7 @@ experimental-semantics-rust spock:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    "$py" -B callable_cases.py
     "$py" -B rust_controls.py {{quote(spock)}}
 
 # The effects pilot's link (`SemEffectLink`): the write-then-read source model against the

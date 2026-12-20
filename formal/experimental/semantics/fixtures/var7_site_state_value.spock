@@ -1,0 +1,14 @@
+action step() -> Bool { true }
+effect E { action new() -> Self; action tick(self) -> Self; }
+struct H { n: Int }
+impl E for H {
+  action new() -> Self { H { n: 0 } }
+  action tick(self) -> Self { self }
+}
+struct S { n: Int }
+impl S {
+  fn blind(self) -> Bool { step() }
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

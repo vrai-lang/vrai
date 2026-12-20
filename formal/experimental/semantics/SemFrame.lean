@@ -1365,7 +1365,7 @@ def concreteMethod (items : List Item) (i : ImplItem) : Bool :=
 
 def BodySite.concrete (items : List Item) : BodySite → Bool
   | .free => true
-  | .derived s => s.typeParams.isEmpty
+  | .derived _ => true
   | .method i => concreteMethod items i
 
 def concreteBodies (items : List Item) :=
@@ -1373,7 +1373,7 @@ def concreteBodies (items : List Item) :=
 
 /-- Every concrete body gets the same checks, independently of model
 reachability. Only the owner, receiver and visible methods vary by site. -/
-structure Admission where
+structure BodyChecks where
   types : ActionTypes.Types
   state : StructItem
   consts : List (String × TypeExpr)
@@ -1381,11 +1381,11 @@ structure Admission where
   structs : List StructItem
   bodies : List CallableBody
 
-def admission (items : List Item) (fr : Frame) : Admission :=
+def admission (items : List Item) (fr : Frame) : BodyChecks :=
   ⟨admissionTypes items fr, fr.state, fr.constTys, localInterfaces items,
    items.filterMap (fun | .struct s => some s | _ => none), concreteBodies items⟩
 
-def Admission.context (a : Admission) (owner : Option String) (receiver : Bool) :
+def BodyChecks.context (a : BodyChecks) (owner : Option String) (receiver : Bool) :
     ActionTypes.Context :=
   let who : ActionTypes.Owner := match owner with
     | none => .free
@@ -1397,17 +1397,17 @@ def Admission.context (a : Admission) (owner : Option String) (receiver : Bool) 
   ⟨who, receiver, a.state, a.types, a.consts, if owner.isSome then members owner else [],
    members none, a.effects⟩
 
-def Admission.forBody (a : Admission) (b : CallableBody) :=
+def BodyChecks.forBody (a : BodyChecks) (b : CallableBody) :=
   a.context b.site.owner b.fn.selfParam.isSome
 
-def Admission.bodyIssue (a : Admission) (b : CallableBody) : Option String :=
+def BodyChecks.bodyIssue (a : BodyChecks) (b : CallableBody) : Option String :=
   if ActionTypes.accepts (a.forBody b) b.fn then none else
     let prefixName := (b.site.owner.map (· ++ "::")).getD ""
     some ("unsupported action types in " ++ prefixName ++ b.fn.name.text)
 
 /-- Constants are expression roots without a callable signature. Model
 predicates must fit the arguments supplied by the evaluator. -/
-def Admission.modelIssue (a : Admission) (fr : Frame) : Option String :=
+def BodyChecks.modelIssue (a : BodyChecks) (fr : Frame) : Option String :=
   let free := a.context none false
   -- Atom labels are in scope at model entries, after constant lookup.
   let labels : ActionTypes.Env := fr.domains.flatMap fun (name, xs) =>
@@ -1425,6 +1425,22 @@ def Admission.modelIssue (a : Admission) (fr : Frame) : Option String :=
   else if fr.requests.any (invalid true ·.2) then some "invariant signature"
   else none
 
+/-- Resolve the declarations that supply domain facts even when unused.
+Generic derived fields are outside the concrete owner grammar. -/
+def BodyChecks.declarationIssue (a : BodyChecks) : Item → Option String
+  | .struct s =>
+    if !s.typeParams.isEmpty then
+      if s.derived.isEmpty then none else some "derived field on a generic owner"
+    else if s.fields.any (fun f => (a.types.ty none f.ty).isNone) then
+      some ("unsupported field type in " ++ s.name.text)
+    else none
+  | .type ⟨n, [], .atoms, _⟩ =>
+    if (a.types.nominal.lookup n.text).isSome then none else some ("missing atom domain " ++ n.text)
+  | .type ⟨n, [], d, _⟩ =>
+    if (EffectTypes.payloads d).all (fun t => (a.types.ty none t).isSome) then none
+    else some ("unsupported type declaration " ++ n.text)
+  | _ => none
+
 def hasEffects (items : List Item) : Bool :=
   items.any fun | .trait t => t.keyword == .effect | _ => false
 
@@ -1433,7 +1449,7 @@ def actionIssue (items : List Item) (fr : Frame) : Option String :=
   let a := admission items fr
   match a.bodies.findSome? a.bodyIssue with
   | some w => some w
-  | none => a.modelIssue fr
+  | none => (items.findSome? a.declarationIssue).orElse fun _ => a.modelIssue fr
 
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with

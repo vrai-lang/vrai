@@ -4191,6 +4191,930 @@
    "message": "Q is a handler: only the model's `type I = Q;` and Q's own actions name it, so that the model means the same whichever handler it binds"
   }
  },
+ "var7_site_action_binding.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_action_chosen.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_action_discard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_action_tail.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_site_action_tuple.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_action_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_alias_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_alias_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Self` is the type of a `trait` or `impl`, and this isn't in one"
+  }
+ },
+ "var7_site_alias_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type Self"
+  }
+ },
+ "var7_site_alias_template.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_assume_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_assume_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_assumes_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_assumes_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "check must be fn() -> Bool to be one of the assumptions"
+  }
+ },
+ "var7_site_atom_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_atom_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_builtin.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_builtin_template.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_carrier_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_carrier_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_const_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_const_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_derived_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_site_derived_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_site_derived_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_derived_last.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_part.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_site_derived_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_range_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_derived_shadow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Bool`, found `Int`"
+  }
+ },
+ "var7_site_derived_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "step is an action: it takes a step, in an action"
+  }
+ },
+ "var7_site_derived_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_derived_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_field_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_field_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Self` is the type of a `trait` or `impl`, and this isn't in one"
+  }
+ },
+ "var7_site_free_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_site_free_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_site_free_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_free_last.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Self` is the type of a `trait` or `impl`, and this isn't in one"
+  }
+ },
+ "var7_site_free_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_part.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_site_free_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_range_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_free_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Self` is the type of a `trait` or `impl`, and this isn't in one"
+  }
+ },
+ "var7_site_free_shadow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Bool`, found `Int`"
+  }
+ },
+ "var7_site_free_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "step is an action: it takes a step, in an action"
+  }
+ },
+ "var7_site_free_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_free_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_generic_field.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "there's no type T"
+  }
+ },
+ "var7_site_generic_impl.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_site_handler_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_site_handler_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_handler_last.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<H>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_handler_nested_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_part.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_site_handler_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_range_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_handler_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`H` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_handler_self_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_shadow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Bool`, found `Int`"
+  }
+ },
+ "var7_site_handler_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "step is an action: it takes a step, in an action"
+  }
+ },
+ "var7_site_handler_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_handler_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_invariant_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_invariant_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "internal error: invariant S::check must be fn(self: State) -> Bool"
+  }
+ },
+ "var7_site_method_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_site_method_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_site_method_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_method_last.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<T>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_method_nested_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_part.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_site_method_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_range_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_method_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`T` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_method_self_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_shadow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Bool`, found `Int`"
+  }
+ },
+ "var7_site_method_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "step is an action: it takes a step, in an action"
+  }
+ },
+ "var7_site_method_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_method_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_missing_atoms.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m needs atoms for T: `type T = {a, b};`"
+  }
+ },
+ "var7_site_operation_binding.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_operation_chosen.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_operation_discard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_operation_tail.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_site_operation_tuple.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_operation_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_reserved.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Option is a built-in type"
+  }
+ },
+ "var7_site_signature_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_signature_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_state_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_fixed.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "cannot enumerate the full fixed-width type; supply a finite set with `x in s`"
+  }
+ },
+ "var7_site_state_guard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
+ "var7_site_state_int.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_site_state_last.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_ordinary.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_part.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"
+  }
+ },
+ "var7_site_state_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_range_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_state_shadow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "expected `Bool`, found `Int`"
+  }
+ },
+ "var7_site_state_value.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "step is an action: it takes a step, in an action"
+  }
+ },
+ "var7_site_state_whole.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_state_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_static_binding.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_static_chosen.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_static_discard.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_static_tail.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`all` is a Boolean quantifier, not a step; to take a step for each binding write `any x: T { .. }`"
+  }
+ },
+ "var7_site_static_tuple.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "one_of binds a name"
+  }
+ },
+ "var7_site_static_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_unbound_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_unbound_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_unused_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_unused_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_site_variant_bool.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_variant_bool_field.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_site_variant_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Self` is the type of a `trait` or `impl`, and this isn't in one"
+  }
+ },
+ "var7_site_variant_wild.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
  "var7_spec_in_step.spock": {
   "exit": 150,
   "m": {

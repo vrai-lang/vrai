@@ -1,0 +1,15 @@
+fn blind() -> Bool { pureCall() }
+fn pureCall() -> Bool { true }
+effect E { action new() -> Self; action tick(self) -> Self; }
+struct H { n: Int }
+impl E for H {
+  fn helper(self) -> Bool { blind() }
+  action new() -> Self { H { n: 0 } }
+  action tick(self) -> Self { self }
+}
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

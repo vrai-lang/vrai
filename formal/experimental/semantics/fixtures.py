@@ -210,7 +210,7 @@ def part(ident: str) -> int:
     """Which module holds a fixture: 0 for `SemFixtures`, and 1 to 4 for the handle-discipline
     probes and variants, which only the admission controls read. They are modules of their own,
     imported in a chain, to keep each module's output under the build's size limit."""
-    if ident.startswith(("var7Guardpos", "var7Quant", "var7Domains")):
+    if ident.startswith(("var7Guardpos", "var7Quant", "var7Domains", "var7Site")):
         return 4
     if ident.startswith(("var7Calls", "var7TypesA", "var7TypesB", "var7TypesC",
                          "var7TypesKeyedLocal")):

@@ -73,7 +73,8 @@ def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option
     let go := ts.resolve owner n
     match k with
     | .range lo hi _ =>
-      return ⟨.integer, integerBound ts.integerConsts 64 lo && integerBound ts.integerConsts 64 hi⟩
+      guard (integerBound ts.integerConsts 64 lo && integerBound ts.integerConsts 64 hi)
+      return ⟨.integer, true⟩
     | .tuple [x, y] =>
       let a ← go x
       let b ← go y
