@@ -271,15 +271,17 @@ def ordinary(installation: Path, root: Path) -> None:
     shutil.copy(installation / "spock", plain)
     for case in CASES.values():
         def observe(cli: Path) -> str:
-            run = subprocess.run([cli, "check", case.path, "--model", case.model],
+            run = subprocess.run([cli, "check", case.path, "--model", case.model, "--no-cache"],
                                  text=True, capture_output=True, check=True)
             result = re.sub(r"\d+\.\d+ s", "<time>", run.stdout + run.stderr)
+            require("(ok, cached)" not in result and "answered from the cache" not in result,
+                    f"cached Rust observation from {cli}: {result}")
             require("distinct states" in result and "generated" in result, result)
             return result
 
         before = observe(plain)
         expect(observe(installation / "spock"), before)
-        print("ordinary Rust", case.path.name, before.splitlines()[0], flush=True)
+        print("ordinary Rust (both uncached)", case.path.name, before.splitlines()[0], flush=True)
 
 
 def cases(installation: Path, out: Path) -> None:

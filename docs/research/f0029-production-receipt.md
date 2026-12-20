@@ -97,5 +97,6 @@ templates, dropped obligations, downgrade and both directions of
 cross-family substitution. An added newline in the caller's copy
 keeps experimental evidence only. Ordinary Rust checks compare the
 same executable with and without its supervisor, ignoring elapsed
-time. `experimental-production-transport` substitutes only the guard
+time. Both runs use `--no-cache` and reject cached verdicts independently.
+`experimental-production-transport` substitutes only the guard
 in a disposable install and supplies no kernel evidence.
