@@ -10,7 +10,12 @@ fn disabled() -> Bool { false }
 fn overflow() -> Bool { 9223372036854775807 + 1 == 0 }
 
 impl State {
-    action init() -> State { State { stamp: 0 } }
+    action init() -> State {
+        any {
+            State { stamp: 0 },
+            State { stamp: 1 },
+        }
+    }
     action next(self) -> State { self }
     fn zero(self) -> Bool { self.stamp == 0 }
     fn beyond(self) -> Bool { self.stamp + 9223372036854775807 == 0 }

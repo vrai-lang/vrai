@@ -78,6 +78,27 @@ theorem evidencePredicates (n : Nat) (pos : 0 < n) :
   rw [← goals,← closed]
   exact predicateAgreement c
 
+-- Exact remains the original receipt contract. Predicate preservation
+-- alone does not discharge any assumption or turn it into a certificate.
+theorem receiptBoundary (n : Nat) (pos : 0 < n) :
+    Exact (instanceAtSize n pos) ↔ checked.source.frame.header.assumptions = .absent :=
+  ⟨fun h => h.unconditional,fun empty => exactAt n pos empty⟩
+
+private def reading : EvalRes → String
+  | .ok (.bool b) => toString b
+  | .ok _ => "non-boolean"
+  | .err => "fault"
+
+-- Measure emitted readings at the actual anchor, including false premises.
+#eval show List String × List (List String) × Bool from
+  let m := checked.model
+  (m.assumes.map fun e => reading (m.ev (fun _ => none) e),
+   (m.evA (fun _ => none) m.init).1.map fun v =>
+     m.invs.map fun e => reading (m.ev (Model.env v) e),
+   m.deadlock)
+
+#print axioms receiptBoundary
+run_cmd audit ``receiptBoundary
 #print axioms PredicateAgreement.counts
 run_cmd audit ``PredicateAgreement.counts
 #print axioms predicateAgreement
