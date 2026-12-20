@@ -1,0 +1,17 @@
+// `spock check refines.spock --model m` is ok. `--experimental-certify` exits 150,
+// "cannot key request: invalid qualified name: \"refines abs::main via S::as_abs\"",
+// an evidence failure instead of a refusal. Every corpus model with `refines` stops here.
+use abs;
+struct S { n: 0..=1 }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S { self }
+    fn as_abs(self) -> abs::Abs { abs::Abs { n: self.n } }
+    fn ok(self) -> Bool { self.n <= 1 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    refines = [abs::main via S::as_abs];
+}

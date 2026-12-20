@@ -45,44 +45,134 @@ and requires identical bytes.
 
 ## Rows
 
-[`rows.py`](rows.py) defines one row per identity. A row names:
+[`rows.py`](rows.py) defines one row per identity and path. The paths are:
+
+* `rust`: the ordinary `spock check --json --ignore-expect`;
+* `certified_run`: `--experimental-certified-run`, a certificate bound to an engine run;
+* `certify`: proof-only `--experimental-certify` (auto).
+
+A row names:
 
 * its snapshot, revision and inventory digest;
-* the identity and its source digest;
+* the identity, its source digest and the path;
 * an outcome;
-* a verdict, plus the failing request for a violation;
-* per-request outcomes;
-* wall time and peak memory for each stage.
+* a verdict, plus the failing check for a violation: a request identity, or
+  `mandatory:` with typing, deadlock, fault or initialization;
+* a status for every request: `established`, `refuted`, `open`, `refused`,
+  `not_checked` or `unrun`. Only `established` is success;
+* wall time and peak memory for the process and for each verifier phase.
 
 The outcomes are:
 
 | Outcome | Meaning |
 | --- | --- |
-| `ordinary_rust` | the Rust checker answered |
+| `ordinary_rust` | the Rust checker answered (`rust` only) |
 | `engine_certificate` | a certificate bound to an actual engine run |
-| `proof_only` | a checked proof with no engine run |
+| `proof_only` | a checked proof with no engine run (`certify` only) |
 | `unsupported` | a construct outside the fragment |
 | `load_failure` | the source did not load |
 | `resource_exhausted` | a state, memory or time budget ran out |
 | `open_obligation` | an obligation was neither closed nor refuted |
-| `verifier_failure` | evidence did not check |
+| `verifier_failure` | an evidence failure (driver exit 150) other than a load failure or guard stop |
 | `unavailable` | the needed path cannot run here |
 | `unrun` | not yet attempted |
 
-Only the first three outcomes carry a verdict (`safe` or `violation`).
+Only the three answers carry a verdict (`safe` or `violation`), and no other outcome may
+mark a request established.
 
 Aggregation fails in any of these cases:
 
-* a row is missing, duplicated or outside the inventory;
+* a row is missing for an identity and path, duplicated, or outside the inventory;
 * a row's snapshot, revision or inventory digest differs from the inventory's;
 * a row's source digest differs, so a receipt from changed sources cannot be reused;
-* a row's request accounting differs from the inventory.
+* a row's request accounting differs from the inventory;
+* a failing check is neither a request of the identity nor mandatory.
 
-Phase 1 aggregates to 264 and 294 `unrun` rows.
+## Baseline run
+
+[`run.py`](run.py) runs each identity down each path, one process at a time. Every Lean
+leaf runs under the installation's guard. It appends one attempt to `attempts.jsonl`, with
+exit, wall time, peak RSS and the digest of the stdout it retains. It also re-hashes every
+graph file against the inventory before each identity. `score` derives rows from the
+retained output only.
+
+Each [`results/SNAPSHOT`](results) directory holds the run's `manifest.json` (tools, pins,
+budgets and host), `attempts.jsonl`, `output.tgz`, `rows.jsonl` and `aggregate.json`.
+`just rescore SNAPSHOT OUT` rebuilds both result files from the retained output and
+requires identical bytes.
+
+**Setup.**
+
+* Host: macOS on arm64, 2026-12-20.
+* Driver installation: pins `c83d172dc6e70c8c`, mise Python 3.14.7 and the host guard
+  `delivery-v2/lane_lean.py`. Its Lean leaves are byte-identical to `f19054b8c`.
+* Spock CLI: `bb2128eef4f7596f`.
+* Exporter: `bcfd7cf35db08bb9`.
+* Budgets:
+  * Rust: 600 s and 5,000,000 states, one worker.
+  * Certify: auto, with the driver's 1,024 states, one Lean thread and the 16 GiB guard,
+    plus a 3,600 s backstop.
+* Harness: the run started from `a20eb4b19`. The scoring code it uses is in this commit,
+  and rescoring reproduces both result sets.
+
+| Path | Outcome | Pinned (264) | Current (294) |
+| --- | --- | ---: | ---: |
+| rust | ordinary_rust: safe | 123 | 199 |
+| rust | ordinary_rust: violation | 51 | 72 |
+| rust | resource_exhausted | 8 | 16 |
+| rust | open_obligation | 0 | 1 |
+| rust | load_failure | 82 | 6 |
+| certified_run | unavailable | 264 | 294 |
+| certify | proof_only: safe | 16 | 16 |
+| certify | proof_only: violation | 8 | 8 |
+| certify | resource_exhausted | 23 | 23 |
+| certify | unsupported | 111 | 203 |
+| certify | verifier_failure | 24 | 37 |
+| certify | load_failure | 82 | 7 |
+
+Requests on the certify path, with 751 pinned and 817 current requests in all:
+
+| Snapshot | Established | Refuted | Open | Refused | Not checked |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pinned | 31 | 8 | 79 | 224 | 409 |
+| Current | 31 | 8 | 79 | 487 | 212 |
+
+Cost by stage (pinned / current):
+
+| Stage | Wall time | Peak RSS |
+| --- | --- | --- |
+| Rust processes | 3,137 s / 4,472 s | 2.6 / 3.3 GB |
+| Certify processes | 812 s / 731 s | 11.0 GB, both on FiniteVerify |
+
+**Agreement.** 24 identities in each snapshot have both a Rust answer and a proof-only
+answer. The verdicts and failing checks agree on every one. The 42 G2 cohort identities
+give 13 safe, 7 violations and 22 caps on both snapshots, matching the
+[published G2 result](https://github.com/vrai-lang/vrai/blob/f19054b8c/docs/research/f0029-g2.md#installed-automatic-retry-results).
+
+**Findings.**
+
+* **The pinned corpus no longer loads.** The current CLI rejects 82 of the 264 pinned
+  identities: 78 use the retired `|...|` closure syntax and four put `any T` inside a
+  `Map`. These are load failures on both paths. The pinned baseline therefore measures
+  today's tools against old sources.
+* **Certify fails on every `refines`.** Every model with a `refines` request (24 pinned, 37
+  current) makes `--experimental-certify` exit 150 with "cannot key request: invalid
+  qualified name", where Rust answers. It is a key failure, not a refusal. See the
+  reproducer in [`reproducers/refines-keying`](reproducers/refines-keying).
+* **No engine-bound certificates.** The `certified_run` path is unavailable. Its
+  `certified-check` and the feature-built `spock` come from
+  `formal/experimental/certified`'s `build`, which runs `lake build` and `cargo` outside the
+  guards. No identity has an engine-linked certificate here.
+* **Most refusals are by request kind.** The largest current refusals are
+  "only state invariant requests are supported" (123), "model frame or policy" (51) and
+  fairness (14).
+* **One Rust run needs proof.** `ddmin.ddmin_unbounded` makes `spock check` prove the
+  unbounded model by induction. Five well-definedness obligations fail without a reachable
+  witness, so the row is `open_obligation`.
 
 ```sh
 just test
 just inventory DUMP CURRENT_REVISION OUT
-just unrun snapshots/pinned.json OUT/pinned.jsonl
-just aggregate snapshots/pinned.json ROWS OUT/pinned-aggregate.json
+just baseline INSTALL OUT        # run, score and aggregate both snapshots
+just rescore current OUT         # recheck a published result without running anything
 ```

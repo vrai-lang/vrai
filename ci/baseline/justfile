@@ -39,3 +39,41 @@ unrun inventory out:
 # Reconciled totals for one snapshot. Fails on missing, duplicate or foreign rows.
 aggregate inventory rows out:
     {{python}} -B rows.py aggregate {{quote(inventory)}} {{quote(rows)}} {{quote(out)}}
+
+# INSTALL is an experimental-driver-install directory, whose guard runs every Lean leaf.
+# Every identity of one inventory down each path, sequentially, resuming in OUT.
+run inventory install out:
+    {{python}} -B run.py run {{quote(inventory)}} {{quote(install)}} {{quote(out)}}
+
+# Rows from a run's retained output, without running anything.
+score out rows:
+    {{python}} -B run.py score {{quote(out)}} {{quote(rows)}}
+
+# Both snapshots, each run, scored and aggregated on its own, never pooled. OUT must not exist.
+baseline install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    for s in pinned current; do
+        {{python}} -B run.py run "snapshots/$s.json" {{quote(install)}} "$out/run-$s"
+        {{python}} -B run.py score "$out/run-$s" "$out/$s-rows.jsonl"
+        {{python}} -B rows.py aggregate "snapshots/$s.json" "$out/$s-rows.jsonl" "$out/$s-aggregate.json"
+    done
+
+# Rescore a published run (results/SNAPSHOT) from its retained output and require the
+# published rows and aggregate byte for byte. Runs no checker.
+rescore snapshot out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    from="results/{{snapshot}}"
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    cp "$from/manifest.json" "$from/attempts.jsonl" "$out/"
+    tar -xzf "$from/output.tgz" -C "$out"
+    {{python}} -B run.py score "$out" "$out/rows.jsonl"
+    {{python}} -B rows.py aggregate "snapshots/{{snapshot}}.json" "$out/rows.jsonl" "$out/aggregate.json"
+    cmp "$out/rows.jsonl" "$from/rows.jsonl"
+    cmp "$out/aggregate.json" "$from/aggregate.json"

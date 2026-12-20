@@ -1,0 +1,137 @@
+{
+ "identities": 294,
+ "inventory_sha256": "04fd61b5dd634768da043e5659512a6c8b7840f29cdf7f341f92d068dcc50cce",
+ "paths": {
+  "certified_run": {
+   "answers": {},
+   "outcomes": {
+    "unavailable": 294
+   },
+   "requests": {
+    "assumptions:unrun": 163,
+    "inductive:unrun": 28,
+    "invariants:unrun": 374,
+    "properties:unrun": 155,
+    "rankings:unrun": 8,
+    "refines:unrun": 37,
+    "step_properties:unrun": 52
+   },
+   "stages": {}
+  },
+  "certify": {
+   "answers": {
+    "proof_only:safe": 16,
+    "proof_only:violation": 8
+   },
+   "outcomes": {
+    "load_failure": 7,
+    "proof_only": 24,
+    "resource_exhausted": 23,
+    "unsupported": 203,
+    "verifier_failure": 37
+   },
+   "requests": {
+    "assumptions:established": 12,
+    "assumptions:not_checked": 25,
+    "assumptions:open": 30,
+    "assumptions:refused": 96,
+    "inductive:not_checked": 28,
+    "invariants:established": 19,
+    "invariants:not_checked": 86,
+    "invariants:open": 49,
+    "invariants:refused": 212,
+    "invariants:refuted": 8,
+    "properties:not_checked": 14,
+    "properties:refused": 141,
+    "rankings:not_checked": 8,
+    "refines:not_checked": 37,
+    "step_properties:not_checked": 14,
+    "step_properties:refused": 38
+   },
+   "stages": {
+    "DriverResult": {
+     "peak_bytes": 951713792,
+     "runs": 4,
+     "wall": 2.091
+    },
+    "FiniteVerify": {
+     "peak_bytes": 11035000832,
+     "runs": 20,
+     "wall": 165.889
+    },
+    "InductionAdvance": {
+     "peak_bytes": 1585496064,
+     "runs": 4,
+     "wall": 25.097
+    },
+    "InductionBase": {
+     "peak_bytes": 1443168256,
+     "runs": 4,
+     "wall": 9.65
+    },
+    "InductionInput": {
+     "peak_bytes": 1497579520,
+     "runs": 4,
+     "wall": 4.505
+    },
+    "InductionSafety": {
+     "peak_bytes": 1461174272,
+     "runs": 4,
+     "wall": 20.948
+    },
+    "InductionSelect": {
+     "peak_bytes": 1548943360,
+     "runs": 4,
+     "wall": 12.091
+    },
+    "certify_process": {
+     "peak_bytes": 11035000832,
+     "runs": 294,
+     "wall": 731.302
+    }
+   }
+  },
+  "rust": {
+   "answers": {
+    "ordinary_rust:safe": 199,
+    "ordinary_rust:violation": 72
+   },
+   "outcomes": {
+    "load_failure": 6,
+    "open_obligation": 1,
+    "ordinary_rust": 271,
+    "resource_exhausted": 16
+   },
+   "requests": {
+    "assumptions:established": 137,
+    "assumptions:open": 26,
+    "inductive:established": 13,
+    "inductive:open": 15,
+    "invariants:established": 277,
+    "invariants:open": 58,
+    "invariants:refuted": 39,
+    "properties:established": 114,
+    "properties:open": 16,
+    "properties:refuted": 25,
+    "rankings:established": 2,
+    "rankings:open": 6,
+    "refines:established": 33,
+    "refines:open": 3,
+    "refines:refuted": 1,
+    "step_properties:established": 40,
+    "step_properties:open": 5,
+    "step_properties:refuted": 7
+   },
+   "stages": {
+    "rust_process": {
+     "peak_bytes": 3289694208,
+     "runs": 294,
+     "wall": 4472.452
+    }
+   }
+  }
+ },
+ "request_total": 817,
+ "revision": "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c",
+ "snapshot": "current"
+}
