@@ -2177,12 +2177,10 @@ experimental-rust-search-init runner shared captures out:
     Path("surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     Path("selection").write_text(packet["requested"]["model"], encoding="utf-8")
     PY
-            for leaf in InstanceInput InstanceDispatch InstanceRecord; do
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceRustInit; do
                 python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
                     -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
             done
-            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
-                -DwarningAsError=true InstanceRustInit.lean
         )
     done
     # Cross only the instance and kernel imports. Both original directories
@@ -2192,6 +2190,32 @@ experimental-rust-search-init runner shared captures out:
         InstanceRustSwap.lean "$out/cross/"
     (cd "$out/cross" && python3 -B "$runner" --lean-path "$out/cross:$out:$shared" "$lean" \
         -j1 -M16384 -DwarningAsError=true InstanceRustSwap.lean)
+
+# Continue from the initializer through the actual per-unit diagnostic drain.
+experimental-rust-search-bodies runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    for dep in FamilyInvoke FamilyQuant InstanceArithmetic; do
+        test -f "$shared/$dep.olean"
+    done
+    just experimental-rust-search-init "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearch{Actions,Dispatch,Predicates}.lean Instance{Members,RustBodies}.lean "$out/$model/"
+        (
+            cd "$out/$model"
+            for leaf in RustSearchActions RustSearchDispatch RustSearchPredicates InstanceMembers; do
+                python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$leaf.olean" "$leaf.lean"
+            done
+            python3 -B "$runner" --lean-path "$out/$model:$out:$shared" "$lean" -j1 -M16384 \
+                -DwarningAsError=true InstanceRustBodies.lean
+        )
+    done
 
 # Full acceptance still requires both Established theorems.
 experimental-rust-search-controls runner shared captures out:

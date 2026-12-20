@@ -119,12 +119,13 @@ now reaches the six scheduled bodies in both modes on both checkpoint-16
 packets. The [scheduled initializer](research/f0029-rust-consumer.md#checking-the-scheduled-initializer)
 now checks on both packets in both modes. Plain mode preserves the
 entire checker state. Recording mode retains the annotation log and
-proves the returned expression has the declared state type. The next
-body is `State::read`. The remaining body sweep, settings, recursion,
-translation to the candidate and request alignment still need kernel
-evidence. Keep
-issuance closed until both theorems, custody and installed acceptance
-pass independent review.
+proves the returned expression has the declared state type. The
+[complete body sweep](research/f0029-rust-consumer.md#checking-the-remaining-bodies)
+now proves `defineCallables` returns no diagnostics in either mode on
+both packets. Settings, the second drain, recursion, translation to
+the candidate, discipline and request alignment still need kernel
+evidence. Keep issuance closed until both theorems, custody and
+installed acceptance pass independent review.
 
 Measure [both full inventories](https://github.com/vrai-lang/vrai/issues/586)
 before and after integration. Report ordinary Rust, engine-linked and

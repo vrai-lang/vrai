@@ -409,11 +409,68 @@ axiom reports used only the three standard axioms. These are
 diagnostic imports outside the 239-module generic consumer. The
 consumer source and compiled import checks still passed at 239/241.
 
-The next obligation in each mode is the `State::read` transition
-on the tail of the production schedule, followed by the other four
-bodies and pending-work drain. Settings, the recursion premise on the
-actual final reference graph, translation, discipline, candidate
-equality and request alignment remain open. Neither result can issue.
+## Checking the remaining bodies
+
+Four checkpoints extend `98a32b144`. The stock kernel proved
+`F0029.RustSearch.Kernel.callables r` on both captures for either
+value of `r`. It gives a state `t` such that
+`defineCallables.run (baseState r) = .ok ([],t)` and `bodyPost r t`.
+`swept` retains the corresponding `Bodies` proof for `Residual`.
+
+1. [Actions](../../formal/experimental/f0029/RustSearchActions.lean)
+   checks `read` and `write` after the initializer. The generic `calls`
+   function invokes each actual scoped header in order, passing the
+   returned state to the next call. The first error gives `none`.
+   `callsContinue` requires success and a proof of the remaining list.
+   In plain mode the two actions together preserve the entire state.
+   The first reduction stopped at `binaryAt`, then `defaultBinaryAt`.
+   Local checker equations suffice for the guards and map updates.
+2. [Dispatch](../../formal/experimental/f0029/RustSearchDispatch.lean)
+   reads the owner ID and method keys from the production tables and
+   schedule. The kernel checks the result of `next` against the state
+   obtained by applying the existing `Log.ensure` and `Log.edge` operations
+   for both targets. The plan must exist. Plain mode still records calls
+   in `refs` and `stepped`. `emittedEdges` describes the reference list
+   for arbitrary targets. `rejectDroppedEdges` rules out claiming that
+   the whole plain sweep returned the untouched state.
+3. [Predicates](../../formal/experimental/f0029/RustSearchPredicates.lean)
+   checks the entire remaining list, including the unused `terminated`.
+   A definitional equation handles `fnBlock` for any Boolean body.
+   Both predicates together preserve the dispatch result. The proof
+   checks that the queue is empty and applies `drain_empty` to the
+   actual production operation.
+4. [Recording and composition](../../formal/experimental/f0029/InstanceRustBodies.lean)
+   starts with the recorded initializer's log. `InstanceMembers` and
+   `InstanceDispatch` supply the segments for the remaining declarations.
+   `splitMethods` checks exact order and coverage. `separated` checks
+   distinct type sites across the entire list. `callsOfVisits` lifts
+   these visits to the same `calls` used in plain mode. `recordedPost`
+   keeps the declaration state updated by the resulting log, the
+   composed annotation summary and the outgoing edges at every key.
+   Both modes use `Bodies.pass` for the production collector and drain.
+
+The batch adds 19 theorems and edits one existing proof, `visitOne`.
+It now applies `Family.Decl.visit_one` under the existing `run_root`
+rule. Its statement is unchanged. No family or production source
+changed. The second capture needed zero proof edits.
+
+| Capture | Plain actions, dispatch, predicates (s) | Init bridge, members, composition (s) | Total wall (s) | CPU (s) | Peak RSS in bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `one_proc` | 6.75, 5.46, 7.69 | 0.86, 2.89, 1.10 | 24.74 | 21.91 | 1,411,907,584 |
+| `two_procs` | 5.73, 4.58, 5.47 | 0.65, 2.99, 1.09 | 20.51 | 20.17 | 1,403,994,112 |
+
+These are the 12 successful sequential `lane_lean.py` checks of the
+final sources, with cached parents through the plain initializer and
+`InstanceRecord`. They exclude exploratory failures and staging. All
+22 printed axiom reports used only the three standard axioms. The
+239/241 consumer checks passed again. The diagnostic modules remain
+outside that generic import closure.
+
+The next obligation is `(settings []).run t = .ok (info,last)` for
+the actual post-sweep state, including the pending-work drain after
+model lowering. Recursion on the final reference graph, translation,
+discipline, candidate equality and request alignment remain open.
+Neither result can issue.
 
 ## Reproduction
 
@@ -464,8 +521,12 @@ the plain gate with recording and the crossed-input control. Include
 revision `14b535981` pinned by `experimental-instance-numeric`.
 The finite reader uses a private projection of the packet. The kernel
 checks its quoted graph and selector against the original packet.
-The lane ran the staging and individual guarded commands directly.
-The outer front, plain and init recipes were dry-run only.
+`experimental-rust-search-bodies` extends the initializer recipe with
+the six checks per packet above. It takes the same four arguments.
+Include `FamilyInvoke`, `FamilyQuant` and `InstanceArithmetic` from the
+same numeric build in the shared directory. The lane ran the staging
+and individual guarded commands directly. The outer front, plain,
+init and bodies recipes were dry-run only.
 
 Still required for issuance are full production evidence, duplicate
 and generated-offset fixtures, installed B3 integration, a reviewed

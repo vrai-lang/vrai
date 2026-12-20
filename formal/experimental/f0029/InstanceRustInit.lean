@@ -6,7 +6,7 @@ import InstanceRecord
    check the graph and selector as well as the entire declaration state. -/
 namespace F0029.RustSearch.Kernel
 open _root_.Surface _root_.Surface.Check Family.Decl
-open Pipeline.Surface.Tr.Fragment (checkedHeader fn_items run_root RecordScope leaveBody)
+open Pipeline.Surface.Tr.Fragment (checkedHeader fn_items run_root)
 open Instance.Run (subject start methods initDecl tables)
 
 set_option Elab.async false
@@ -47,22 +47,8 @@ theorem head_eq : firstHeader true = checkedHeader initDecl := by
 theorem visitOne {owner ns id hs s t h l u}
     (a : Tables ns id hs s t) (b : Start owner ns id hs t)
     (mem : h ∈ hs) (v : Visits ns id t [h] l u) :
-    (invoke (checkedHeader h)).run (putLog t l) = .ok ((),putLog t u) := by
-  cases v with
-  | @cons _ _ _ mid _ hit tail =>
-    have eq : mid = u := by cases tail; rfl
-    subst mid
-    have root : RecordScope owner id (putLog t l) :=
-      ⟨⟨b.scope.plain.cur,b.scope.plain.root,b.scope.plain.subs,b.scope.plain.structs,
-        b.scope.plain.types⟩,b.scope.other,b.scope.hit,b.scope.layout⟩
-    refine run_root () (defineCallable h.1 none h.2) (putLog t l) (putLog t u)
-      b.root.cur b.root.cur ?_
-    rw [callable_body root (List.all_eq_true.mp b.valid _ mem)
-      (List.all_eq_true.mp b.args _ mem) (a.installed _ mem).1,hit]
-    change Except.ok ((),leaveBody (putLog t l) (putLog (enterBody ns id h t) u)) = _
-    unfold leaveBody putLog enterBody
-    dsimp only
-    rw [← b.outside,← b.root.synthetic]
+    (invoke (checkedHeader h)).run (putLog t l) = .ok ((),putLog t u) :=
+  run_root () _ _ _ b.root.cur b.root.cur (visit_one a b mem v)
 
 /-- Require a real transformer. An absent summary cannot justify the
     values observed by the next body and by lowering. -/
