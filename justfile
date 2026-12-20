@@ -679,6 +679,16 @@ evidence-test:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
 
+# Experimental #585 foundation. The full gate runs the existing Rust collector
+# and custody regressions first. The verifier itself has no installation step.
+experimental-f0029-sources:
+    python3 -IB ci/experimental/f0029/gate.py --sources
+
+experimental-f0029-verify:
+    python3 -IB ci/experimental/f0029/gate.py
+
+experimental-f0029-foundation: evidence-test experimental-f0029-verify
+
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture

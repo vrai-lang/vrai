@@ -1,0 +1,68 @@
+# F0029. Evidence-producing elaboration and compositional verification
+
+## Decision
+
+For [#543](https://github.com/vrai-lang/vrai/issues/543), Lean checks a raw
+Surface graph and returns evidence indexed by the expressions and environments
+it checked. Lowering consumes those decisions directly. In particular, it
+must preserve binding and declaration identity, specialization, inferred
+types, the order of checks and conversions, including where no conversion
+was recorded. This avoids recovering each decision from a final table that
+may no longer distinguish the intermediate steps.
+
+The verifier is experimental. Ordinary Rust checking and execution keep
+their existing paths. Certification is opt-in and uses the pinned Lean
+kernel without Mathlib or SMT. Define the source semantics independently of
+the producer and the translation. Existing proofs supply semantic requirements,
+reusable results and regression tests. Retire a recovery proof only after
+all callers and the claim it supports have been accounted for.
+
+## Finite Rust evidence
+
+The [#585 foundation](research/f0029-rust-consumer.md) verifies two captured
+Rust searches of Lost Update. It includes the producer and its dependencies,
+the production checker and translation proof, the independent source
+semantics and request classifier, and a downstream receipt projection.
+The packet checker has no search entry point.
+
+1. Establish production acceptance for the selected graph and settings,
+   including both recording modes. Check the complete translation,
+   the executed IR and the ordered requests. Keep
+   [F0020 lowering validation](F0020-lowering-validation.md) separate.
+2. For safety, check the cover and every successor. For a violation, replay
+   the retained trace in order and check the reported occurrence, physical
+   slot and failure diagnosis. Check the same states against the independent
+   source semantics.
+3. Require the kernel proof on the quoted packet before projecting a
+   receipt. The caller still owns custody of the invocation and byte strings.
+   A proof about an independently proposed witness cannot establish which
+   trace an engine actually returned.
+
+The two closed proofs cover a three-state safety certificate and a
+five-state replay. They confer no general every-size, liveness or
+effect-handler guarantee. The [reproduction gate](research/f0029-rust-consumer.md#reproduction)
+checks the statements, axioms, import boundaries and rejection cases from
+one checkout. It has no authority to issue a live certificate.
+
+## Conditions for graduation
+
+Users supply models, properties and any necessary strengthening in the
+inductive list. Vrai owns strategy selection and generates the initialization,
+preservation, safety, required progress and fault-freedom obligations in its
+fragment. A failed induction never establishes a violation. General invariant
+inference, automatic strengthening and proof-search completeness are out of scope.
+
+A capability needs an installed driver, automatic selection respecting
+intent and budgets, independent examples requiring no model-specific Lean,
+measured corpus benefit and sound failure handling. A refusal or resource
+stop withholds the dependent claim.
+
+Keep the [F0028 completeness and preservation objectives](F0028-translation-completeness-plan.md).
+Prove success for every in-scope plain input and independently classify
+the first obstruction for other plain successes. Prove agreement in both
+directions, including faults, order and indexed requests. A missing proof
+does not narrow the source language. Production replacement also requires
+specialization independence ([#551](https://github.com/vrai-lang/vrai/issues/551)),
+compatibility evidence for every reviewed claim and human review under
+[REVIEW.md](../REVIEW.md). This foundation changes no reviewed statement
+or default certification policy.
