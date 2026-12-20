@@ -27,34 +27,54 @@ For every endpoint the audit checks, in Lean:
 2. Every finding the statement walker reports has a ledger row in
    `StatementAuditLedger.lean` with the same kind, key and digest, and no row is
    stale. Findings are: hypotheses, guarantee-side conditionals and splits, and
-   (new at CP13) **premises**. A premise is a constructor or structure Prop field
-   the conclusion opens that has no finding of its own, keyed by constructor field
-   and head (`Evidence.closure#13 Eq`), with its own digest. Premises are
-   classified only by the exact table `PREMISES` in `statement_audit.py`. A field
-   weakened to another head enters no ledger, even after a full regeneration.
-   **This covers constructor and structure fields only** (see residual gap 1).
-3. Opaque, axiom, extern and `implemented_by` code is searched (new at CP14) in
-   the field-precise form of the statement. In that form predicate definitions are
+   **obligations**. An obligation is a leaf of the guarantee that the walk does
+   not open further, such as an equation or `True`, wherever it sits: a conjunct,
+   a disjunct, an implication's conclusion, a quantified or existential body, or a
+   constructor or structure field. Its key is its occurrence and head
+   (`⊢>…Established∃|…Evidence.closure#7∀→ Membership.mem`), and its digest is its
+   own. Obligations replace the CP13 premises, which covered constructor fields
+   only and were deduplicated by field.
+3. Every obligation row must also be pinned, by case, endpoint, key and digest,
+   in the reviewed table `statement_expected/obligations.tsv`, with its printed
+   leaf. Regenerating the ledger (`--ledger`) refuses any obligation the table
+   does not pin: a new key, a moved digest under the same key, or a pinned row no
+   longer stated. Only `just experimental-statement-obligations` rewrites the
+   table, and it prints each change. **Sign the table's diff.** A weakening is
+   then either refused or shown to the reviewer by name, before and after.
+4. Opaque, axiom, extern and `implemented_by` code is searched in the
+   field-precise form of the statement. In that form predicate definitions are
    unfolded, and each projection of a constructed value is reduced to the field it
-   reads. The form is checked `isDefEq` to the statement by Meta, not by the
-   kernel. A constant the reduced form no longer reaches, even transitively,
-   therefore cannot change what the statement says.
-4. The statement stays inside the policy (`StatementAllowlist.lean`):
+   reads. The form is used only if the kernel accepts it: `Kernel.check`
+   type-checks it, and `Kernel.isDefEq` confirms it equals the statement. The
+   kernel ignores Meta's smart-unfolding auxiliaries. Otherwise the statement
+   itself is searched. Every head the reduction consumed (unfolded predicates,
+   projections, constructed values such as a structure-literal function) is
+   searched itself, so its compiled replacement is reported. Opaque code that the
+   kernel-checked form no longer reaches, even transitively, cannot change what
+   the statement says. It can still change what compiled code computes, but only
+   through a constant the search reports. The conclusion walk opens a definition
+   only where the kernel agrees with Meta's reduct. Elsewhere it reports an
+   `unchecked reduction` stuck finding.
+5. The closure digest mixed into every non-obligation row covers each
+   constant's compiled replacement as well as its type and value.
+6. The statement stays inside the policy (`StatementAllowlist.lean`):
    - Constants are admitted by walking the meaning of the policy's entries, within
      its modules. That walk follows definition values, constructors, mutual
      families, structure fields and recursor rules.
    - The request's own generated modules are subjects: followed, never admitted.
-5. The policy is minimal for its cases, and adding a loaded module is rejected.
+7. The policy is minimal for its cases, and adding a loaded module is rejected.
    Every policy mutant that withholds one listed module or entry is run, and
    (new at CP15) each must fail for some case using the policy.
-6. Each detached build's own audit list is non-empty and equals the reviewed
+8. Each detached build's own audit list is non-empty and equals the reviewed
    endpoints, apart from the listed extras.
 
 You are asked to accept:
 
 - **(a)** the reference statements;
-- **(b)** each `.semantic` and `.domain` discharge below, which is prose;
-- **(c)** the policies.
+- **(b)** the obligation table, `statement_expected/obligations.tsv`, and every
+  later diff to it;
+- **(c)** each `.semantic` and `.domain` discharge below, which is prose;
+- **(d)** the policies.
 
 The policies' entries and modules were **derived from the implementation**. First
 the walk's frontier, then the smallest entry set the audit accepts. **An
@@ -94,10 +114,11 @@ The weakening examples run against the detached builds, under
 - **`ElabSafe`'s predicate replaced by `M.plain = true ∧ (Safe M ∨ True)`** (mutated
   `Verify.olean`, no statement change). Rejected in all three families by a new
   unclassified `⊢>Pipeline.Surface.ElabSafe Or` conditional and stale `Safe` rows.
-  - Caveat: replacing `M.plain = true` with `True` in the same predicate changes no
-    key. The strict audit rejects it, because 12 digests are stale, but a
-    regenerated ledger would accept it (`/private/tmp/vrai-577-a2/m82mut2inv`).
-    See residual gap 1.
+  - Replacing `M.plain = true` with `True` in the same predicate changed no key
+    at e59668dae. The strict audit rejected it against the committed ledger (12
+    digests stale), but a regenerated ledger accepted it with the same keys
+    (`/private/tmp/vrai-577-a2/m82mut2inv`). The leaf is now the obligation
+    `…ElabSafe∃∧2∧1 Eq`, and regeneration refuses the mutant. See residual gap 1.
 - **Disabling the field-precise opaque search.** `opaque Pipeline.Surface.Tr.retype`
   comes back as an unclassified finding in every M8.2 endpoint, and no rule
   discharges it any more.
@@ -227,17 +248,41 @@ Still trusted for SI-05:
 
 ## Residual gaps (block graduation until closed or accepted)
 
-1. **Leaf obligations outside constructor fields have no key.** If a ledger is
-   regenerated, the audit rejects these weakenings only by digest, and the
-   regenerated ledger shows the same keys. Both cases were run:
-   - an implication's consequent weakened to `True`: Rust `Evidence.closure#7`,
-     `x ∈ xs` changed to `True`, regenerated with 109 digests moved and no key
-     changed (`/private/tmp/vrai-577-a2/refresh4`);
-   - a conjunct leaf of a predicate definition: `M.plain = true` in `ElabSafe`.
+1. **Leaf obligations had no key outside constructor fields (closed at CP4,
+   pending Ops acceptance).** At e59668dae, both weakenings below **succeeded
+   after a ledger regeneration**. The keys were unchanged and only digests moved.
+   Only the previously committed ledger rejected them.
+   - An implication's consequent weakened to `True`: Rust `Evidence.closure#7`,
+     `x ∈ xs` changed to `True`, regenerated with 109 digests moved
+     (`/private/tmp/vrai-577-a2/refresh4`).
+   - A conjunct of a predicate definition: `M.plain = true` in `ElabSafe` changed
+     to `True`, regenerated with 12 digests moved.
 
-   Other examples of the same shape are `fe.meaning name = .ok r` in `OfElab` and
-   `check xs = .ok s` in `Recorded`. Repair: key every atomic leaf of the
-   guarantee the way premises are keyed, with a digest of its own.
+   Every leaf is now an obligation with an occurrence key and its own digest,
+   pinned by the reviewed table (items 2 and 3): 2840 rows over the 14 cases.
+   Regenerating from mutant inventories (mutation runs, not acceptance, under
+   `/private/tmp/vrai-577-a3/mut/`) is refused for:
+   - `closure#7`: `new …closure#7∀→ True`, `dropped …closure#7∀→ Membership.mem`;
+   - `M.plain = true` to `True`: `new …ElabSafe∃∧2∧1 True` in every M8.2 endpoint;
+   - the same-head mutant `M.plain = false`: `moved …ElabSafe∃∧2∧1 Eq
+     6f0205ef -> 4aec9992`, under an unchanged key.
+
+   The unchanged inventories regenerate. Lean controls cover the same shapes in
+   every leaf position (`StatementAuditControls.lean`), and `statement_audit_test.py`
+   covers the pin itself. What remains:
+   - A definition a leaf only mentions, such as `SourceSem.checkSafe` in
+     `closure#13 … = true`, is pinned by the closure digest alone. A change to its
+     body moves the regenerable non-obligation digests and no obligation.
+   - Digests are the 32-bit structural `Expr.hash` (shown as 64 bits), not
+     collision-resistant. A deliberate same-key, same-digest weakening is
+     conceivable.
+   - The printed leaf elides deep subterms, so a moved digest can show identical
+     text. The table still names the row.
+   - The kernel checks the walk's definition unfoldings and the field-precise
+     form. The vacuity check's `whnf` is not kernel-checked, so a misleading
+     smart-unfolding auxiliary could hide a vacuous premise.
+   - Leaf rows are review burden: a reviewed statement change now also needs an
+     obligation-table review.
 2. **The allowlist walk is not field-precise.** The opaque check now is, but the
    M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
    field-precise statement with projections reduced, without unfolding the entry
