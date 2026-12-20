@@ -336,6 +336,129 @@ theorem tail_reads_back (b : TypedTLA.Behavior (W Int))
     (fun b' => ∀ i, (b' i).got = (b' i).want)
     (fun b₂ hb₂ i => mem_reads_back b₂ hb₂ i) hb
 
+/-! ## The source guarantee for `Tail`, by substitution
+
+`tail_reads_back` is about the Composed model. `tail_source_safe` brings it back to the source
+model `tail`: `Safe writeRead "tail"`, with no check of the property over the source closure.
+What is checked is correspondence, over a box of worlds fixed by bounds alone (`box`: round,
+got and each instance in `0..=3`, and `want = round`), which contains states where the
+property fails:
+
+* `boxClosed`: the box holds the initial world and is closed under the steps of `M[Tail]`;
+* `tailCorresponds`: the source starts are the encoded initial world, every source successor
+  of an encoded box world is an encoded `M[Tail]` step, and the source `diagnose` reports no
+  failure at an encoded box world exactly when `got = want`.
+
+So a reachable source state is the encoding of the last world of a finite behaviour of
+`M[Tail]`, where `tail_reads_back` gives `got = want`, and the predicate correspondence turns
+that into `diagnose = .ok none`. -/
+
+def range4 : List Int := [0, 1, 2, 3]
+
+def box : List (W Int) :=
+  range4.flatMap fun r => range4.flatMap fun g => range4.flatMap fun a => range4.map fun b =>
+    (⟨r, g, r⟩, fun i => if i = 0 then a else b)
+
+def inBox (w : W Int) : Bool := box.any (weq w)
+
+theorem inBox_mem {w : W Int} (h : inBox w = true) : w ∈ box := by
+  obtain ⟨t, ht, he⟩ := List.any_eq_true.1 h
+  rw [weq_eq he]
+  exact ht
+
+def boxClosed : Bool :=
+  inBox initTail && box.all fun w => model.labels.all fun k =>
+    (outs tail k w).all fun o => isOk o && inBox (okState w o)
+
+theorem boxClosed_true : boxClosed = true := by decide +kernel
+
+def tailCorresponds : Bool :=
+  match load writeRead "tail" with
+  | .ready ctx starts =>
+    decide (starts = [enc tailV initTail]) && box.all fun w =>
+      let os := model.labels.flatMap fun k => outs tail k w
+      (successors ctx (enc tailV w)).all (· ∈ os.map fun o => enc tailV (okState w o)) &&
+        decide ((diagnose ctx (enc tailV w) = .ok none) ↔ w.1.got = w.1.want)
+  | _ => false
+
+theorem tailCorresponds_true : tailCorresponds = true := by decide +kernel
+
+abbrev tailSpec := model.toSpec (Handler.keyed tail) tailInit
+
+/-- A world on some behaviour of `M[Tail]`. -/
+def OnBehaviour (w : W Int) : Prop := ∃ b n, tailSpec.IsBehavior b ∧ b n = w
+
+theorem onBehaviour_init : OnBehaviour initTail :=
+  ⟨fun _ => initTail, 0, ⟨⟨rfl, fun _ => rfl⟩, fun _ => Or.inr rfl⟩, rfl⟩
+
+theorem onBehaviour_step {w w' : W Int} (h : OnBehaviour w) (hn : tailSpec.next w w') :
+    OnBehaviour w' := by
+  obtain ⟨b, n, hb, rfl⟩ := h
+  refine ⟨fun i => if i ≤ n then b i else w', n + 1, ⟨?_, fun i => ?_⟩, ?_⟩
+  · show tailSpec.init (if 0 ≤ n then b 0 else w')
+    rw [ite_eq_left (Nat.zero_le n)]
+    exact hb.1
+  · show tailSpec.next (if i ≤ n then b i else w') (if i + 1 ≤ n then b (i + 1) else w') ∨
+      (if i + 1 ≤ n then b (i + 1) else w') = (if i ≤ n then b i else w')
+    by_cases h1 : i + 1 ≤ n
+    · rw [ite_eq_left h1, ite_eq_left (by omega)]
+      exact hb.2 i
+    · rw [ite_eq_right h1]
+      by_cases h2 : i ≤ n
+      · rw [ite_eq_left h2]
+        have : i = n := by omega
+        subst this
+        exact Or.inl hn
+      · rw [ite_eq_right h2]
+        exact Or.inr rfl
+  · show (if n + 1 ≤ n then b (n + 1) else w') = w'
+    rw [ite_eq_right (by omega)]
+
+/-- **The source guarantee, by substitution**: the source model `tail` is safe. The property
+comes from `tail_reads_back`, which comes from `mem_reads_back`; this theorem adds only the
+correspondence checks. -/
+theorem tail_source_safe : Safe writeRead "tail" := by
+  have hc := tailCorresponds_true
+  have hb := boxClosed_true
+  unfold tailCorresponds at hc
+  unfold boxClosed at hb
+  unfold Safe
+  split at hc
+  · rename_i ctx starts e
+    rw [e]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hc hb
+    obtain ⟨hs, hc⟩ := hc
+    obtain ⟨hi, hb⟩ := hb
+    have key : ∀ v, Reachable ctx starts v → ∃ w, w ∈ box ∧ OnBehaviour w ∧ enc tailV w = v := by
+      intro v hv
+      induction hv with
+      | start hv =>
+        rw [hs, List.mem_singleton] at hv
+        exact ⟨initTail, inBox_mem hi, onBehaviour_init, hv.symm⟩
+      | step _ hf ih =>
+        obtain ⟨w, hw, ho, rfl⟩ := ih
+        obtain ⟨o, hom, he⟩ := List.mem_map.1 ((hc w hw).1 _ hf)
+        obtain ⟨k, hk, hko⟩ := List.mem_flatMap.1 hom
+        have hok := (hb w hw k hk o hko).1
+        cases o with
+        | none => simp [isOk] at hok
+        | some o =>
+          cases o with
+          | err _ _ => simp [isOk] at hok
+          | ok a w' =>
+            cases a
+            have hall : (outs tail k w).all isOk = true :=
+              List.all_eq_true.2 fun o' ho' => (hb w hw k hk o' ho').1
+            refine ⟨w', inBox_mem (hb w hw k hk _ hko).2,
+              onBehaviour_step ho ((EModel.toSpec_next _ _ _ _ _).2
+                ⟨k, hk, ⟨(), (mem_isOk hall).2 ⟨w', rfl, hko⟩⟩⟩), he⟩
+    intro v hv
+    obtain ⟨w, hw, ⟨b, n, hbeh, hbn⟩, rfl⟩ := key v hv
+    have hrb := tail_reads_back b hbeh n
+    rw [hbn] at hrb
+    exact ((hc w hw).2).2 hrb
+  · cases hc
+
 /-! ## The control: `Zero` -/
 
 def initZero : W Int := initTail
@@ -394,4 +517,5 @@ end SourceSem.EffectLink
 #print axioms SourceSem.EffectLink.step_frame
 #print axioms SourceSem.EffectLink.mem_reads_back
 #print axioms SourceSem.EffectLink.tail_reads_back
+#print axioms SourceSem.EffectLink.tail_source_safe
 #print axioms SourceSem.EffectLink.zero_no_sim

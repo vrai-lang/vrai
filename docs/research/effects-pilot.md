@@ -159,6 +159,36 @@ Not done:
   exercised.
 - A Composed model of the counters.
 
+## Status at checkpoint 9
+
+- **Source guarantee by substitution.** `tail_source_safe` proves `Safe writeRead "tail"`
+  from `tail_reads_back`, which comes from the one protocol proof `mem_reads_back` through
+  `tail_sim`. What it adds is correspondence, checked over a box of 256 worlds fixed by
+  bounds alone:
+  - the box holds the start and is closed under `M[Tail]`;
+  - the source starts are the encoded start;
+  - every source successor of an encoded box world is an encoded `M[Tail]` step;
+  - the source `diagnose` reports nothing exactly when `got = want`.
+
+  The box contains worlds where the property fails, so this is not a check of the property.
+  `mem_safe` and `tail_safe` remain as regression controls.
+- **Handle discipline.** Load refuses a model that breaks the discipline (`blockHandles` in
+  `SemFrame`). `handle_refusals` covers four variants, each also rejected by Rust:
+  - wrong path (`counters_confused`);
+  - crossed key (`counters_crossed`);
+  - dropped instance (`counters_dropped`);
+  - used twice (`counters_twice`).
+
+  The pilot fixtures and the four corpus models still load.
+
+Hand-written correspondence for `write_read`:
+- the Composed model and three handlers, about 25 lines;
+- the encoders and decoders, about 45 lines;
+- the box, 5 lines.
+
+Changing the handler from `Mem` to `Tail` needed `tail_sim` (10 lines), an encoder, and the
+two checks.
+
 ## Risks
 
 - **Cost.** 625 states under `decide +kernel` has not been measured.

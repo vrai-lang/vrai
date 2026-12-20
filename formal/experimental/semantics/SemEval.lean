@@ -61,10 +61,6 @@ structure Env where
 def Env.bind (env : Env) (x : String) (v : Val) (t : Option VTy) : Env :=
   { env with locals := (x, v) :: env.locals, tys := (x, t) :: env.tys }
 
-def Ident.lookup {α} (x : String) : List (String × α) → Option α
-  | [] => none
-  | (y, a) :: rest => if x = y then some a else Ident.lookup x rest
-
 /-- The context in which a bound handler's operations run: its struct is the record type
 `Self` and `self` read, and its operations are the methods. -/
 def handlerCtx (ctx : Ctx) (i : String) : Option Ctx :=

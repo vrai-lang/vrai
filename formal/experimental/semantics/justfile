@@ -97,7 +97,7 @@ experimental-semantics-domain runner out:
         source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
         two_procs_claim two_procs_reported refused_of_refusals lost_update_refusals \
         interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation \
-        counters_safe swapped_violation confused_violation crossed_violation keyed_isolation; do
+        counters_safe swapped_violation handle_refusals keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
@@ -142,7 +142,8 @@ experimental-semantics-effects runner out:
     "$py" -B "$runner" --lean-path "$out:$composed" "$lean" -j1 -M16384 -o "$out/SemEffectLink.olean" \
         -DwarningAsError=true SemEffectLink.lean > "$out/effects.txt"
     cat "$out/effects.txt"
-    for t in mem_agrees tail_zero_agree step_frame mem_reads_back tail_reads_back zero_no_sim; do
+    for t in mem_agrees tail_zero_agree step_frame mem_reads_back tail_reads_back tail_source_safe \
+        zero_no_sim; do
         grep -q "\.$t' depends on axioms" "$out/effects.txt"
     done
     if grep -E "depends on axioms" "$out/effects.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \

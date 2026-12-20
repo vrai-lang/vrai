@@ -49,6 +49,8 @@ SOURCES = [
     ("countersPilot", HERE / "fixtures", "counters_pilot.spock"),
     ("countersConfused", HERE / "fixtures", "counters_confused.spock"),
     ("countersCrossed", HERE / "fixtures", "counters_crossed.spock"),
+    ("countersDropped", HERE / "fixtures", "counters_dropped.spock"),
+    ("countersTwice", HERE / "fixtures", "counters_twice.spock"),
     ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
     ("initOrder", SPECS, "examples/effects/init_order.spock"),
     ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),

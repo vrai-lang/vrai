@@ -177,6 +177,145 @@ def recordGap (st : StructItem) : Nat → Expr → Option Gap
       | _ => none
     here.orElse fun _ => (children k).findSome? (recordGap st n)
 
+def Ident.lookup {α} (x : String) : List (String × α) → Option α
+  | [] => none
+  | (y, a) :: rest => if x = y then some a else Ident.lookup x rest
+
+/-! ## Handle discipline (effects pilot)
+
+An instance is linear: an operation consumes the instance it runs on and returns the next
+one, which must go back where the consumed one came from. This is the source rule the Rust
+lowering enforces, for the pilot fragment: an action's body is `let` statements and a tail.
+
+* An operation on `self.F` (a field `any I`) or on `self.F[k]` (a table of `any I`) consumes
+  it; an operation on a local instance consumes the local. Nothing is consumed twice.
+* The instance an operation returns (a `let x` or the first name of `let (x, r)`) has the
+  origin of the one it consumed. `let y = x` moves `x` to `y`. `I::new()` returns a fresh instance, with no origin.
+* The tail record puts each live instance with an origin back at it: `F: x`, or
+  `F: self.F.update(k, x)` with the same key `k`. It puts no instance anywhere else, and no
+  field `G` of `self` in another instance field.
+* A tail that is not a record literal leaves no live instance with an origin. -/
+
+inductive Origin where
+  | field (f : String)
+  | key (f k : String)
+  | fresh
+  deriving DecidableEq
+
+def ifaceOf (bound : List String) : TypeExpr → Option String
+  | .mk (.anyTrait ⟨[i], _⟩ []) _ => if i.text ∈ bound then some i.text else none
+  | _ => none
+
+def plainHandles (bound : List String) (st : StructItem) : List String :=
+  st.fields.filterMap fun d => (ifaceOf bound d.ty).map fun _ => d.name.text
+
+def keyedHandles (bound : List String) (st : StructItem) : List String :=
+  st.fields.filterMap fun d => match d.ty with
+    | .mk (.path ⟨[m], _⟩ [_, v]) _ =>
+      if m.text = "Map" ∧ (ifaceOf bound v).isSome then some d.name.text else none
+    | _ => none
+
+def selfField : Expr → Option String
+  | .mk (.field (.mk .selfValue _) f) _ => some f.text
+  | _ => none
+
+def localName : Expr → Option String
+  | .mk (.path ⟨[x], _⟩) _ => some x.text
+  | _ => none
+
+/-- The live instances, and what has been consumed. -/
+structure Handles where
+  live : List (String × Origin) := []
+  used : List String := []
+
+/-- The name a `let` gives the returned instance. -/
+def returnedName : Pattern → Option String
+  | .mk (.path ⟨[x], _⟩) _ => some x.text
+  | .mk (.tuple [.mk (.path ⟨[x], _⟩) _, _]) _ => some x.text
+  | _ => none
+
+def letHandles (bound plain keyed : List String) (hs : Handles) (p : Pattern) (e : Expr) :
+    Except String Handles :=
+  let consume (key : String) (o : Origin) : Except String Handles :=
+    if key ∈ hs.used then .error ("instance used twice: " ++ key) else
+    match returnedName p with
+    | some x => .ok { live := (x, o) :: hs.live, used := key :: hs.used }
+    | none => .error "operation result pattern"
+  match e with
+  | .mk (.method r _ _) _ =>
+    match selfField r, r with
+    | some f, _ => if f ∈ plain then consume ("self." ++ f) (.field f) else .ok hs
+    | none, .mk (.index b k) _ =>
+      match selfField b, localName k with
+      | some f, some kx => if f ∈ keyed then consume ("self." ++ f ++ "[" ++ kx ++ "]") (.key f kx) else .ok hs
+      | some f, none => if f ∈ keyed then .error "instance key" else .ok hs
+      | none, _ => .ok hs
+    | none, _ => match localName r with
+      | some x => match Ident.lookup x hs.live with
+        | some o => consume x o
+        | none => .ok hs
+      | none => .ok hs
+  | .mk (.call (.mk (.path ⟨[i, _], _⟩) _) _) _ =>
+    if i.text ∈ bound then
+      match returnedName p with
+      | some x => .ok { hs with live := (x, .fresh) :: hs.live }
+      | none => .error "operation result pattern"
+    else .ok hs
+  | _ => match localName e with
+    | some x => match Ident.lookup x hs.live with
+      | some o => consume x o
+      | none => .ok hs
+    | none => .ok hs
+
+/-- The field `fname` of the tail record gets `e`. -/
+def fieldOk (plain keyed : List String) (live : List (String × Origin)) (fname : String) (e : Expr) :
+    Bool :=
+  match localName e with
+  | some x => match Ident.lookup x live with
+    | some o => o = .fresh || o = .field fname
+    | none => true
+  | none => match e with
+    | .mk (.method b u [.mk _ k, .mk _ v]) _ =>
+      match selfField b, localName v with
+      | some g, some x =>
+        if u.text = "update" ∧ g ∈ keyed then
+          match Ident.lookup x live with
+          | some o => g = fname && (o = .fresh || some o = (localName k).map (.key g ·))
+          | none => true
+        else true
+      | _, _ => true
+    | _ => match selfField e with
+      | some g => !(g ∈ plain) || g = fname
+      | none => true
+
+/-- The tail record puts the instance with origin `o` back. -/
+def placed (fs : List (Ident × Option Expr)) (x : String) : Origin → Bool
+  | .fresh => true
+  | .field f => fs.any fun (n, e) => n.text = f && match e with
+    | some e => localName e = some x
+    | none => n.text = x
+  | .key f k => fs.any fun (n, e) => n.text = f && match e with
+    | some (.mk (.method b u [.mk _ kk, .mk _ v]) _) =>
+      selfField b = some f && u.text = "update" && localName kk = some k && localName v = some x
+    | _ => false
+
+def blockHandles (bound plain keyed : List String) : Block → Option String
+  | .mk ss t _ =>
+    let step := fun (acc : Except String Handles) (st : Stmt) => match acc, st with
+      | .ok hs, .let_ p _ e _ => letHandles bound plain keyed hs p e
+      | acc, _ => acc
+    match ss.foldl step (.ok {}) with
+    | .error w => some w
+    | .ok hs =>
+      let live := hs.live.filter fun (x, _) => x ∉ hs.used
+      match t with
+      | .mk (.struct _ _ fs _) _ =>
+        if !(fs.all fun (n, e) => fieldOk plain keyed live n.text ((e.getD (.mk (.path ⟨[n], n.span⟩) n.span))))
+        then some "instance put in the wrong place"
+        else if !(live.all fun (x, o) => placed fs x o) then some "instance not put back"
+        else none
+      | _ => if live.any (fun (_, o) => o ≠ .fresh) then some "instance not put back" else none
+
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
   itemsRead items
@@ -236,6 +375,11 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
         | _ => none)
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
     (es.filterMap ModelEntry.handler?)
+  let names := bound.map (·.1)
+  match methods.findSome? (fun f => blockHandles names (plainHandles names state)
+      (keyedHandles names state) f.body) with
+  | some w => .gap (.frame ("handle discipline: " ++ w))
+  | none => pure ()
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
   | some f => .gap (.construct "Nat parameter or result" f.span)
   | none => pure ()

@@ -14,11 +14,13 @@ fragment, agrees on each.
 apart: `left` starts at 10, `right` at 20, each key of `cells` at 0. Shadow fields count what
 each instance should hold; the invariants compare them with what an operation returns. Its
 `swapped` model binds the two initial instances the other way round, and Rust reports
-`State::left_ok` failing after one `bump_left`. `counters_confused.spock` stores the result of
-an operation on `left` in `right`, and `counters_crossed.spock` puts the instance taken at one
-key back at another. Rust's handle discipline rejects both before checking. The source
-semantics has no handle discipline, so it runs them, and each fails an invariant on a reachable
-state: the confusion is observable, not only forbidden.
+`State::left_ok` failing after one `bump_left`. The wrong-path, crossed-key, dropped and
+used-twice variants (`counters_confused`, `counters_crossed`, `counters_dropped`,
+`counters_twice`) break the handle discipline: Rust rejects each before checking, and so does
+the source semantics at load (`SemFrame`, `blockHandles`).
+
+`mem_safe` and `tail_safe` check their closures directly. They are regression controls: the
+guarantee for `tail` is derived by substitution in `SemEffectLink` (`tail_source_safe`).
 
 The closures are computed by `explore`, a breadth-first search with fuel, and then checked
 by `checkSafe`, which does not trust the search.
@@ -91,30 +93,29 @@ theorem swapped_violation :
       (.predicateFalse 0) = true := by
   decide +kernel
 
-/-- Wrong path: `left`'s result stored in `right` leaves `left` at 10, so the next
-operation on `left` returns 11 again where 12 is owed. -/
-theorem confused_violation :
-    checkReported countersConfused "confused"
-      [ct0 (cell 10) (cell 20), ct 1 11 20 11 20 (cell 10) (cell 11) 0 0 0 0 (cell 0) (cell 0),
-       ct 2 12 20 11 20 (cell 10) (cell 11) 0 0 0 0 (cell 0) (cell 0)]
-      (.predicateFalse 0) = true := by
-  decide +kernel
+/-- The refusal a load ends in, if it ends in a frame gap. -/
+def frameGap : Loaded → Option String
+  | .gap (.frame w) => some w
+  | _ => none
 
-/-- Crossed key: the instance taken at `a` put back at `b`, so reading `b` returns 1 where
-no operation at `b` has run. -/
-theorem crossed_violation :
-    checkReported countersCrossed "crossed"
-      [ct0 (cell 10) (cell 20), ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 0 (cell 0) (cell 1),
-       ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 1 (cell 0) (cell 1)]
-      (.predicateFalse 2) = true := by
+/-- **Handle discipline**: the four variants Rust rejects statically are refused at load,
+each for the reason Rust gives. Wrong path: `left`'s result stored in `right`. Crossed key: the
+instance taken at `k` put back at `j`. Dropped: an operation's result not put back. Twice: a
+second operation on an instance already consumed. -/
+theorem handle_refusals :
+    frameGap (load countersConfused "confused") = some "handle discipline: instance put in the wrong place" ∧
+    frameGap (load countersCrossed "crossed") = some "handle discipline: instance put in the wrong place" ∧
+    frameGap (load countersDropped "dropped") = some "handle discipline: instance not put back" ∧
+    frameGap (load countersTwice "twice") = some "handle discipline: instance used twice: p" := by
   decide +kernel
 
 /-! ## Keyed isolation
 
 Over every step of the closure, a key's instance changes only when its own count does: an
 operation at one key leaves every other key's instance unchanged. The crossed model breaks
-it, so the check discriminates: on the first step of `crossed_violation`, `b`'s instance
-changes while its count does not. -/
+it, so the check discriminates: on the crossed model's first step (write at `a`, instance put
+back at `b`), `b`'s instance changes while its count does not. The crossed model itself is
+refused at load (`handle_refusals`). -/
 
 def cellsOf (v : Val) : Option (List Val) := match v with
   | .record _ names vs => match field "cells" names vs.toList with
@@ -141,7 +142,6 @@ def isolatedOver (g : Surface.Graph) (m : String) (S : List Val) : Bool :=
 
 theorem keyed_isolation :
     isolatedOver countersPilot "good" (closureOf countersPilot "good" 256) = true ∧
-    isolatedOver countersCrossed "crossed" (closureOf countersCrossed "crossed" 256) = false ∧
     isolated (ct0 (cell 10) (cell 20)) (ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 0 (cell 0) (cell 1))
       = false := by
   decide +kernel
@@ -153,6 +153,5 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.zero_violation
 #print axioms SourceSem.EffectControls.counters_safe
 #print axioms SourceSem.EffectControls.swapped_violation
-#print axioms SourceSem.EffectControls.confused_violation
-#print axioms SourceSem.EffectControls.crossed_violation
+#print axioms SourceSem.EffectControls.handle_refusals
 #print axioms SourceSem.EffectControls.keyed_isolation
