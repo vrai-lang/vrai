@@ -3,6 +3,7 @@ import SpecializationGeneralCatalog
 import SpecializationGeneralRegistry
 import SpecializationGeneralArguments
 import SpecializationGeneralCache
+import SpecializationGeneralEnsure
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -26,7 +27,11 @@ run_cmd do
                ``allocName,
                ``freshAlloc,
                ``Ready.hit,
-               ``Ready.miss] do
+               ``Ready.miss,
+               ``Job.check,
+               ``stamp,
+               ``matched,
+               ``ensure] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -48,5 +53,9 @@ run_cmd do
 #print axioms freshAlloc
 #print axioms Ready.hit
 #print axioms Ready.miss
+#print axioms Job.check
+#print axioms stamp
+#print axioms matched
+#print axioms ensure
 
 end Independence.General
