@@ -81,6 +81,15 @@ def parse_refusal(data: Any) -> Refusal:
     return Refusal(kind, detail, data.get("lo"), data.get("hi"))
 
 
+def load_refusal(data: Any) -> Refusal:
+    """Read back a refusal as `Refusal.to_json` wrote it."""
+    require(isinstance(data, dict) and set(data) == {"kind", "detail", "lo", "hi"}, f"malformed stored refusal {data!r}")
+    try:
+        return Refusal(RefusalKind(data["kind"]), data["detail"], data["lo"], data["hi"])
+    except ValueError:
+        raise LedgerError(f"unknown refusal kind {data['kind']!r}") from None
+
+
 @dataclass(frozen=True)
 class Family:
     """A request family outside the finite safety fragment, with its owner and exit test."""
@@ -164,17 +173,22 @@ class Disposition:
     first: Refusal | None = None  # refused: the input's first refusal
     input_refusals: int | None = None  # refused: every failing site of the input
     family: Kind | None = None  # out of scope: a registered family
+    evidence: str | None = None  # out of scope: "request" (the classifier refused the kind) or "inherited"
 
     def to_json(self) -> dict[str, Any]:
         return {"class": self.cls.value, "basis": self.basis,
                 "retained_outcome": self.retained_outcome, "retained_verdict": self.retained_verdict,
                 "refusal": self.refusal.to_json() if self.refusal else None, "scope": self.scope,
                 "first": self.first.to_json() if self.first else None,
-                "input_refusals": self.input_refusals, "family": self.family.value if self.family else None}
+                "input_refusals": self.input_refusals, "family": self.family.value if self.family else None, "evidence": self.evidence}
 
 
-DISPOSITION_FIELDS = {"class", "basis", "retained_outcome", "retained_verdict", "refusal", "scope", "first", "input_refusals", "family"}
+DISPOSITION_FIELDS = {"class", "basis", "retained_outcome", "retained_verdict", "refusal", "scope", "first", "input_refusals", "family", "evidence"}
 BASIS = "classifier_admitted"
+# How an out-of-scope occurrence is tied to the classifier. "request": the classifier refused a
+# request entry of this kind (or a strengthening, for inductive). "inherited": the setting comes
+# from a base model, which the classifier does not read, and it refused the input at its base.
+EVIDENCE = ("request", "inherited")
 # Row outcomes that carry a retained engine verdict (#586): an engine certificate or a checked proof.
 CERTIFYING = ("engine_certificate", "proof_only")
 
@@ -186,10 +200,10 @@ def parse_disposition(data: Any) -> Disposition:
         family = Kind(data["family"]) if data["family"] is not None else None
     except ValueError as error:
         raise LedgerError(f"unknown disposition value: {error}") from None
-    refusal = parse_refusal(data["refusal"]) if data["refusal"] is not None else None
-    first = parse_refusal(data["first"]) if data["first"] is not None else None
+    refusal = load_refusal(data["refusal"]) if data["refusal"] is not None else None
+    first = load_refusal(data["first"]) if data["first"] is not None else None
     d = Disposition(cls, data["basis"], data["retained_outcome"], data["retained_verdict"], refusal,
-                    data["scope"], first, data["input_refusals"], family)
+                    data["scope"], first, data["input_refusals"], family, data["evidence"])
     bare = None is d.refusal is d.family is d.scope is d.first
     shape = {
         Class.ADMITTED: d.basis == BASIS and bare and d.retained_outcome is None is d.retained_verdict,
@@ -198,8 +212,8 @@ def parse_disposition(data: Any) -> Disposition:
         Class.REFUSED: (d.refusal is not None and d.scope in ("element", "model") and d.first is not None
                         and d.input_refusals is not None and d.basis is None and d.family is None
                         and d.retained_outcome is None is d.retained_verdict),
-        Class.OUT_OF_SCOPE: d.family is not None and d.basis is None and d.refusal is None and d.scope is None
-        and d.retained_outcome is None is d.retained_verdict,
+        Class.OUT_OF_SCOPE: (d.family is not None and d.evidence in EVIDENCE and d.basis is None
+                             and d.refusal is None and d.scope is None and d.retained_outcome is None is d.retained_verdict),
     }
     require(shape[cls], f"a {cls.value} disposition carries the wrong fields")
     return d

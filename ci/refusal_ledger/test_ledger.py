@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+from collections import Counter
 from pathlib import Path
+import tempfile
 import unittest
 
 import ledger
@@ -16,7 +18,7 @@ import rows as rows_mod
 import temporal
 from anchors import ANCHORS
 from model import (BASIS, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, RefusalKind,
-                   parse_entry)
+                   parse_entry, parse_request)
 
 HERE = Path(__file__).resolve().parent
 BASELINE = HERE.parent / "baseline/snapshots"
@@ -191,14 +193,14 @@ class Controls(unittest.TestCase):
         sites = ledger.read_sites(HERE / "snapshots/pinned.sites.jsonl")
         target = next(i for i in inv.identities if any(r.startswith("properties[") for r in i.requests))
         sites[target.key] = replace(sites[target.key], in_scope=True, first=None, refusals=())
-        with self.assertRaises(LedgerError):
+        with self.assertRaisesRegex(LedgerError, "the classifier admits an input with properties"):
             ledger.build(inv, sites)
 
     def test_classifier_output_that_misses_a_model_is_refused(self) -> None:
         inv = inventory("pinned")
         sites = ledger.read_sites(HERE / "snapshots/pinned.sites.jsonl")
         sites.pop(next(iter(sites)))
-        with self.assertRaises(LedgerError):
+        with self.assertRaisesRegex(LedgerError, "classifier output covers other identities"):
             ledger.build(inv, sites)
 
 
@@ -237,13 +239,28 @@ class RetainedVerdicts(unittest.TestCase):
                          {("engine_certificate", "safe")})
 
     def test_violation_certifies_only_the_failing_request(self) -> None:
-        reqs = {r: rows_mod.Outcome.PROOF_ONLY for r in self.admitted.requests}
-        failing = self.admitted.requests[0]
-        rows = self.with_row(self.admitted, outcome=rows_mod.Outcome.PROOF_ONLY,
-                             verdict=rows_mod.Verdict.VIOLATION, failing_request=failing, requests=reqs)
-        got = self.classes(rows)
-        self.assertEqual(got[0].disposition.retained_verdict, "violation")
-        self.assertTrue(all(e.disposition.cls is Class.ADMITTED for e in got[1:]))
+        # No corpus identity admitted by the classifier has two requests, so admit one in the
+        # classifier output: the join, not the classifier, is under test.
+        identity = next(i for i in self.inv.identities if len(i.requests) >= 2 and all(
+            parse_request(r)[0] in FINITE for r in i.requests))
+        self.sites[identity.key] = replace(self.sites[identity.key], in_scope=True, first=None, refusals=())
+        reqs = {r: rows_mod.Outcome.PROOF_ONLY for r in identity.requests}
+        for at in (0, 1):
+            rows = [replace(r, outcome=rows_mod.Outcome.PROOF_ONLY, verdict=rows_mod.Verdict.VIOLATION,
+                            failing_request=identity.requests[at], requests=reqs) if r.identity == identity.key else r
+                    for r in self.rows]
+            got = [e for e in ledger.build(self.inv, self.sites, rows) if e.occurrence.identity == identity.key]
+            self.assertEqual([e.disposition.cls for e in got][:2],
+                             [Class.CERTIFIED if i == at else Class.ADMITTED for i in range(2)])
+            self.assertEqual(got[at].disposition.retained_verdict, "violation")
+
+    def test_row_that_certifies_an_out_of_scope_occurrence_is_an_error(self) -> None:
+        identity = next(i for i in self.inv.identities if i.requests and all(
+            parse_request(r)[0] not in FINITE for r in i.requests))
+        reqs = {r: rows_mod.Outcome.PROOF_ONLY for r in identity.requests}
+        rows = self.with_row(identity, outcome=rows_mod.Outcome.PROOF_ONLY, verdict=rows_mod.Verdict.SAFE, requests=reqs)
+        with self.assertRaisesRegex(LedgerError, "classifier does not admit it"):
+            ledger.build(self.inv, self.sites, rows)
 
     def test_row_that_refutes_an_admitted_occurrence_is_an_error(self) -> None:
         for bad in (rows_mod.Outcome.UNSUPPORTED, rows_mod.Outcome.LOAD_FAILURE, rows_mod.Outcome.VERIFIER_FAILURE):
@@ -261,8 +278,147 @@ class RetainedVerdicts(unittest.TestCase):
 
     def test_rows_of_another_snapshot_are_refused(self) -> None:
         rows = rows_mod.unrun(inventory("current"))
-        with self.assertRaises(LedgerError):
+        with self.assertRaisesRegex(LedgerError, "do not reconcile with the inventory"):
             ledger.build(self.inv, self.sites, rows)
+
+
+class ClassifierBinding(unittest.TestCase):
+    """Every disposition is tied to what the classifier said, and `check` recomputes it."""
+
+    def setUp(self) -> None:
+        self.inv = inventory("pinned")
+        self.sites = ledger.read_sites(HERE / "snapshots/pinned.sites.jsonl")
+        self.head, self.entries = committed("pinned")
+
+    def check(self, entries, head=None):
+        return ledger.check(self.inv, head or rehead(self.inv, entries), entries, sites=self.sites)
+
+    def test_committed_ledger_matches_the_classifier(self) -> None:
+        self.check(self.entries)
+
+    def test_every_non_finite_occurrence_is_refused_by_its_kind_or_at_its_base(self) -> None:
+        for name in SNAPSHOTS:
+            inv = inventory(name)
+            sites = ledger.read_sites(HERE / "snapshots" / f"{name}.sites.jsonl")
+            by_key = {i.key: i for i in inv.identities}
+            seen = Counter()
+            for e in committed(name)[1]:
+                o, d = e.occurrence, e.disposition
+                if o.kind in FINITE:
+                    continue
+                seen[d.evidence] += 1
+                site, identity = sites[o.identity], by_key[o.identity]
+                if d.evidence == "request":
+                    self.assertTrue(ledger.kind_refused(site, o.kind), o.identity)
+                else:
+                    self.assertEqual(d.evidence, "inherited")
+                    self.assertTrue(ledger.inherited(identity, o.kind) and ledger.base_refused(site), o.identity)
+            self.assertGreater(seen["inherited"], 0)
+            self.assertGreater(seen["request"], seen["inherited"])
+
+    def test_an_unrefused_non_finite_occurrence_is_an_error(self) -> None:
+        target = next(i for i in self.inv.identities if any(r.startswith("step_properties[") for r in i.requests)
+                      and not i.base_chain)
+        site = self.sites[target.key]
+        kept = tuple(r for r in site.refusals if not ledger.kind_refused(replace(site, refusals=(r,)), Kind.STEP_PROPERTIES))
+        self.sites[target.key] = replace(site, refusals=kept)
+        with self.assertRaisesRegex(LedgerError, "no classifier refusal of a step_properties entry"):
+            ledger.build(self.inv, self.sites)
+
+    def test_an_inherited_request_needs_the_base_refusal(self) -> None:
+        target = next(i for i in self.inv.identities if i.base_chain and any(
+            ledger.inherited(i, parse_request(r)[0]) and parse_request(r)[0] not in FINITE for r in i.requests))
+        site = self.sites[target.key]
+        kept = tuple(r for r in site.refusals if not ledger.base_refused(replace(site, refusals=(r,))))
+        self.sites[target.key] = replace(site, refusals=kept)
+        with self.assertRaisesRegex(LedgerError, "not refused at its base"):
+            ledger.build(self.inv, self.sites)
+
+    def test_a_based_identitys_own_setting_uses_its_element_refusal(self) -> None:
+        found = 0
+        for i in self.inv.identities:
+            if i.base_chain and not self.sites[i.key].in_scope:
+                for e in self.entries:
+                    d = e.disposition
+                    if e.occurrence.identity == i.key and d.cls is Class.REFUSED and d.scope == "element":
+                        found += 1
+        self.assertGreater(found, 0)
+
+    def test_an_element_count_that_disagrees_with_the_inventory_is_not_joined(self) -> None:
+        identity = next(i for i in self.inv.identities if not i.base_chain and any(
+            e.disposition.scope == "element" and e.occurrence.identity == i.key for e in self.entries))
+        site = self.sites[identity.key]
+        extra = tuple(site.elements) + (("invariants", 99, None), ("assumptions", 99, None))
+        self.sites[identity.key] = replace(site, elements=extra)
+        entries = ledger.build(self.inv, self.sites)
+        self.assertFalse(any(e.disposition.scope == "element" for e in entries if e.occurrence.identity == identity.key))
+
+    def test_a_refusal_turned_admitted_is_found_by_check(self) -> None:
+        i = next(i for i, e in enumerate(self.entries) if e.disposition.cls is Class.REFUSED)
+        bad = list(self.entries)
+        bad[i] = replace(bad[i], disposition=Disposition(Class.ADMITTED, basis=BASIS))
+        with self.assertRaisesRegex(ledger.Rejected, "not what the classifier and rows give"):
+            self.check(bad)
+
+    def test_a_fabricated_certification_is_found_by_check(self) -> None:
+        i = next(i for i, e in enumerate(self.entries) if e.disposition.cls is Class.ADMITTED)
+        bad = list(self.entries)
+        bad[i] = replace(bad[i], disposition=Disposition(Class.CERTIFIED, basis=BASIS, retained_outcome="engine_certificate",
+                                                         retained_verdict="safe"))
+        with self.assertRaisesRegex(ledger.Rejected, "not what the classifier and rows give"):
+            self.check(bad)
+
+    def test_swapped_refusal_reasons_are_found_by_check(self) -> None:
+        idx = [i for i, e in enumerate(self.entries) if e.disposition.cls is Class.REFUSED]
+        a = idx[0]
+        b = next(i for i in idx if self.entries[i].disposition.refusal != self.entries[a].disposition.refusal)
+        bad = list(self.entries)
+        bad[a] = replace(bad[a], disposition=self.entries[b].disposition)
+        bad[b] = replace(bad[b], disposition=self.entries[a].disposition)
+        with self.assertRaisesRegex(ledger.Rejected, "not what the classifier and rows give"):
+            self.check(bad)
+
+    def test_a_stale_header_is_found_by_check(self) -> None:
+        head = dict(self.head, entries=self.head["entries"] - 1)
+        error = reject_head(self, head)
+        self.assertEqual(error.failures(), {ledger.Failure.ANCHOR})
+        self.assertIn("header", str(error))
+
+    def test_certified_without_a_retained_verdict_is_a_finding(self) -> None:
+        e = replace(self.entries[0], disposition=Disposition(Class.CERTIFIED, basis=BASIS))
+        e = replace(next(x for x in self.entries if x.occurrence.kind in FINITE), disposition=e.disposition)
+        self.assertEqual([f.failure for f in ledger.disposition_findings(e)], [ledger.Failure.DISPOSITION])
+        self.assertIn("no retained verdict", ledger.disposition_findings(e)[0].detail)
+
+    def test_a_finite_only_class_on_another_kind_is_a_finding(self) -> None:
+        base = next(x for x in self.entries if x.occurrence.kind is Kind.PROPERTIES)
+        for d in (Disposition(Class.ADMITTED, basis=BASIS),
+                  Disposition(Class.CERTIFIED, basis=BASIS, retained_outcome="proof_only", retained_verdict="safe")):
+            found = ledger.disposition_findings(replace(base, disposition=d))
+            self.assertEqual([f.failure for f in found], [ledger.Failure.DISPOSITION])
+            self.assertIn("outside the classifier", found[0].detail)
+
+    def test_classifier_output_that_is_refused_with_no_failing_site_is_not_parsed(self) -> None:
+        data = {"entry": "e", "model": "m", "in_scope": False, "first": {"kind": "setting", "name": "x"},
+                "refusals": [], "elements": []}
+        with self.assertRaisesRegex(LedgerError, "refused with no failing site"):
+            ledger.parse_site(data)
+
+    def test_classifier_output_that_repeats_a_model_is_not_read(self) -> None:
+        line = (HERE / "snapshots/pinned.sites.jsonl").read_text().splitlines()[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sites.jsonl"
+            path.write_text(line + "\n" + line + "\n")
+            with self.assertRaisesRegex(LedgerError, "classifier output repeats"):
+                ledger.read_sites(path)
+
+
+def reject_head(case, head):
+    inv = inventory("pinned")
+    entries = committed("pinned")[1]
+    with case.assertRaises(ledger.Rejected) as caught:
+        ledger.check(inv, head, entries)
+    return caught.exception
 
 
 class TemporalReconciliation(unittest.TestCase):
@@ -271,39 +427,73 @@ class TemporalReconciliation(unittest.TestCase):
     def setUp(self) -> None:
         self.entries = committed("pinned")[1]
         self.history = temporal.read_historical()
+        self.rows = temporal.read_rows(HERE / "snapshots/pinned.temporal.jsonl")
+
+    def reconcile(self, entries=None, history=None, rows=None):
+        return temporal.reconcile(self.entries if entries is None else entries,
+                                  self.history if history is None else history,
+                                  self.rows if rows is None else rows)
 
     def test_reconciles(self) -> None:
-        result = temporal.reconcile(self.entries, self.history)
+        result = self.reconcile()
         self.assertEqual((result["unsupported_translator"], result["models"], result["temporal"]), (41, 33, 151))
 
     def test_a_lost_diagnostic_is_refused(self) -> None:
         with self.assertRaisesRegex(LedgerError, "no historical diagnostic"):
-            temporal.reconcile(self.entries, self.history[1:])
+            self.reconcile(history=self.history[1:])
+
+    def test_an_extra_diagnostic_is_refused(self) -> None:
+        extra = temporal.Diagnostic("specs/none.spock nothing", "State::nothing", "established", None)
+        with self.assertRaisesRegex(LedgerError, "no ledger occurrence"):
+            self.reconcile(history=self.history + [extra])
 
     def test_a_dropped_occurrence_is_refused(self) -> None:
         first = next(i for i, e in enumerate(self.entries) if e.occurrence.kind is Kind.PROPERTIES)
-        with self.assertRaisesRegex(LedgerError, "has 150"):
-            temporal.reconcile(self.entries[:first] + self.entries[first + 1:], self.history)
+        with self.assertRaisesRegex(LedgerError, "ledger has 150"):
+            self.reconcile(entries=self.entries[:first] + self.entries[first + 1:])
 
     def test_a_relabelled_translator_failure_is_refused(self) -> None:
         i = next(i for i, d in enumerate(self.history) if d.translator_unsupported)
         history = list(self.history)
         history[i] = replace(history[i], cli="established", error=None)
         with self.assertRaisesRegex(LedgerError, "historical outcomes differ"):
-            temporal.reconcile(self.entries, history)
+            self.reconcile(history=history)
 
     def test_a_translator_failure_recast_as_another_unsupported_reason_is_refused(self) -> None:
         i = next(i for i, d in enumerate(self.history) if d.translator_unsupported)
         history = list(self.history)
         history[i] = replace(history[i], cli="unsupported:shape", error=None)
         with self.assertRaisesRegex(LedgerError, "not 41 across 33"):
-            temporal.reconcile(self.entries, history)
+            self.reconcile(history=history)
 
     def test_an_exchanged_diagnostic_is_refused(self) -> None:
         history = list(self.history)
         history[0] = replace(history[0], name="State::nowhere")
         with self.assertRaisesRegex(LedgerError, "no historical diagnostic"):
-            temporal.reconcile(self.entries, history)
+            self.reconcile(history=history)
+
+    def test_diagnostics_swapped_between_two_occurrences_are_refused(self) -> None:
+        # Same totals, same names: only the per-occurrence pairing differs.
+        i = next(i for i, d in enumerate(self.history) if d.translator_unsupported)
+        j = next(j for j, d in enumerate(self.history) if d.outcome == "established")
+        history = list(self.history)
+        history[i] = replace(history[i], cli=self.history[j].cli, error=self.history[j].error)
+        history[j] = replace(history[j], cli=self.history[i].cli, error=self.history[i].error)
+        with self.assertRaisesRegex(LedgerError, "per-occurrence diagnostics differ"):
+            self.reconcile(history=history)
+        rows = list(self.rows)
+        k = next(k for k, r in enumerate(rows) if r.cli == "established")
+        l = next(l for l, r in enumerate(rows) if r.error is not None)
+        rows[k], rows[l] = (replace(rows[k], cli=rows[l].cli, error=rows[l].error),
+                            replace(rows[l], cli=rows[k].cli, error=rows[k].error))
+        with self.assertRaisesRegex(LedgerError, "per-occurrence diagnostics differ"):
+            self.reconcile(rows=rows)
+
+    def test_a_temporal_occurrence_outside_the_temporal_family_is_refused(self) -> None:
+        entries = [replace(e, disposition=Disposition(Class.OUT_OF_SCOPE, family=Kind.STEP_PROPERTIES, evidence="request"))
+                   if e.occurrence.kind is Kind.PROPERTIES else e for e in self.entries]
+        with self.assertRaisesRegex(LedgerError, "not in the temporal family"):
+            self.reconcile(entries=entries)
 
 
 class Regenerates(unittest.TestCase):

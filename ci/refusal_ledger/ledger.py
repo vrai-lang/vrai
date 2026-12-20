@@ -2,7 +2,7 @@
 
     ledger.py build INVENTORY SITES OUT [ROWS]   dispose every occurrence with the classifier's output;
                                              ROWS are #586 result rows that retain engine verdicts
-    ledger.py check INVENTORY LEDGER         reconcile a ledger against its inventory and anchors
+    ledger.py check INVENTORY LEDGER SITES [ROWS]   reconcile a ledger with its inventory, anchors and classifier
     ledger.py summary LEDGER
 
 `build` joins the inventory (#586) to `sites.jsonl` (the accepted classifier, every failing
@@ -22,6 +22,7 @@ import sys
 
 from anchors import ANCHORS, Anchor
 from model import (BASIS, CERTIFYING, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, Occurrence, Refusal,
+                   RefusalKind,
                    parse_entry, parse_refusal, parse_request, require)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "baseline"))
@@ -97,19 +98,34 @@ def occurrences(inv: Inventory, identity: Identity) -> list[Occurrence]:
     return out
 
 
+def inherited(identity: Identity, kind: Kind) -> bool:
+    """The kind's setting comes from a base model, whose entries the classifier does not read."""
+    return any(s.name == kind.value and s.origin != identity.model for s in identity.settings)
+
+
 def own_refusal(identity: Identity, site: SiteRecord, occ: Occurrence, same: int) -> Refusal | None:
     """The occurrence's own element refusal, when its source index is unambiguous.
 
-    A based model reads settings from another model, and a repeated list entry restarts the
-    index, so the join is made only for an unbased identity whose element count equals the
-    inventory's for that list.
+    A setting inherited from a base model is not an element of the selected model, and a
+    repeated list entry restarts the index, so the join is made only for a setting the model
+    wrote itself whose element count equals the inventory's for that list.
     """
-    if identity.base_chain:
+    if inherited(identity, occ.kind):
         return None
     mine = [e for e in site.elements if e[0] == occ.kind.value]
     if len(mine) != same:
         return None
     return next((r for _, i, r in mine if i == occ.index), None)
+
+
+def kind_refused(site: SiteRecord, kind: Kind) -> bool:
+    """The classifier refused a request entry of this kind, or a strengthening for inductive."""
+    return any((r.kind is RefusalKind.REQUEST and f"key={kind.value}" in r.detail.split(";"))
+               or (kind is Kind.INDUCTIVE and r.kind is RefusalKind.STRENGTHENING) for r in site.refusals)
+
+
+def base_refused(site: SiteRecord) -> bool:
+    return any(r.kind is RefusalKind.FRAME and "key=base" in r.detail.split(";") for r in site.refusals)
 
 
 REFUTING = (Outcome.UNSUPPORTED, Outcome.LOAD_FAILURE, Outcome.VERIFIER_FAILURE)
@@ -143,7 +159,11 @@ def dispose(identity: Identity, site: SiteRecord, occ: Occurrence, same: int, ro
     if occ.kind not in FINITE:
         require(not site.in_scope, f"{identity.key}: the classifier admits an input with {occ.kind.value} requests")
         retained(identity, occ, row, False)
-        return Disposition(Class.OUT_OF_SCOPE, family=occ.kind)
+        if kind_refused(site, occ.kind):
+            return Disposition(Class.OUT_OF_SCOPE, family=occ.kind, evidence="request")
+        require(inherited(identity, occ.kind) and base_refused(site),
+                f"{identity.key}: no classifier refusal of a {occ.kind.value} entry, and not refused at its base")
+        return Disposition(Class.OUT_OF_SCOPE, family=occ.kind, evidence="inherited")
     if site.in_scope:
         found = retained(identity, occ, row, True)
         if found is None:
@@ -213,8 +233,14 @@ def check_anchor(inv: Inventory, anchor: Anchor) -> list[Finding]:
     return found
 
 
-def check(inv: Inventory, head: dict, entries: list[Entry], anchors: dict[str, Anchor] = ANCHORS) -> dict:
-    """Reconcile entries against the inventory. Raises Rejected with every finding."""
+def check(inv: Inventory, head: dict, entries: list[Entry], anchors: dict[str, Anchor] = ANCHORS,
+          sites: dict[str, SiteRecord] | None = None, rows: list[Row] | None = None) -> dict:
+    """Reconcile entries against the inventory. Raises Rejected with every finding.
+
+    With the classifier's `sites` (and any retained `rows`), every disposition is also
+    recomputed, so a refusal turned admitted, a fabricated certification or a swapped reason
+    is a finding and not just a difference from a regenerated file.
+    """
     found: list[Finding] = []
     if inv.snapshot in anchors:
         found += check_anchor(inv, anchors[inv.snapshot])
@@ -252,6 +278,17 @@ def check(inv: Inventory, head: dict, entries: list[Entry], anchors: dict[str, A
         elif o.item != want.item:
             found.append(Finding(Failure.ALTERED, f"{o.identity} {o.kind.value}[{o.index}] names another request"))
         found += disposition_findings(e)
+    if sites is not None and not found:
+        try:
+            derived = {e.occurrence.key: e.disposition for e in build(inv, sites, rows)}
+        except LedgerError as error:
+            found.append(Finding(Failure.DISPOSITION, f"the classifier output cannot be rebuilt: {error}"))
+        else:
+            for e in entries:
+                if derived.get(e.occurrence.key) != e.disposition:
+                    o = e.occurrence
+                    found.append(Finding(Failure.DISPOSITION, f"{o.identity} {o.kind.value}[{o.index}] is "
+                                         f"{e.disposition.cls.value}, not what the classifier and rows give"))
     if found:
         raise Rejected(found)
     return summary(entries)
@@ -288,10 +325,12 @@ def main(argv: list[str]) -> None:
         entries = build(inv, read_sites(Path(argv[2])), rows)
         write(Path(argv[3]), inv, entries)
         print(f"{inv.snapshot}: {json.dumps(summary(entries), sort_keys=True)}")
-    elif argv[:1] == ["check"] and len(argv) == 3:
+    elif argv[:1] == ["check"] and len(argv) in (4, 5):
         inv = load(Path(argv[1]))
         head, entries = read(Path(argv[2]))
-        print(f"{inv.snapshot}: reconciled {json.dumps(check(inv, head, entries), sort_keys=True)}")
+        rows = read_rows(Path(argv[4])) if len(argv) == 5 else None
+        result = check(inv, head, entries, sites=read_sites(Path(argv[3])), rows=rows)
+        print(f"{inv.snapshot}: reconciled {json.dumps(result, sort_keys=True)}")
     elif argv[:1] == ["summary"] and len(argv) == 2:
         print(json.dumps(summary(read(Path(argv[1]))[1]), indent=1, sort_keys=True))
     else:

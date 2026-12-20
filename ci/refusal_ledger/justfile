@@ -15,9 +15,9 @@ test:
 
 # Reconcile the committed ledgers with their inventories and pinned totals.
 check:
-    {{python}} -B ledger.py check ../baseline/snapshots/pinned.json snapshots/pinned.ledger.jsonl
-    {{python}} -B temporal.py snapshots/pinned.ledger.jsonl
-    {{python}} -B ledger.py check ../baseline/snapshots/current.json snapshots/current.ledger.jsonl
+    {{python}} -B ledger.py check ../baseline/snapshots/pinned.json snapshots/pinned.ledger.jsonl snapshots/pinned.sites.jsonl
+    {{python}} -B temporal.py snapshots/pinned.ledger.jsonl snapshots/pinned.temporal.jsonl
+    {{python}} -B ledger.py check ../baseline/snapshots/current.json snapshots/current.ledger.jsonl snapshots/current.sites.jsonl
 
 # Classify every model of one snapshot with the Lean classifier: every failing site, not the first.
 sites snapshot dump runner scope_out out:
@@ -41,6 +41,8 @@ verify dump runner scope_out out:
         cmp "snapshots/$n.sites.jsonl" "$out/$n.sites.jsonl"
         cmp "snapshots/$n.ledger.jsonl" "$out/$n.ledger.jsonl"
     done
+    {{python}} -B temporal.py build "$out/pinned.ledger.jsonl" "$out/pinned.temporal.jsonl"
+    cmp snapshots/pinned.temporal.jsonl "$out/pinned.temporal.jsonl"
 
 # Disable each ledger check in a scratch copy; the tests must fail for every one.
 mutants:

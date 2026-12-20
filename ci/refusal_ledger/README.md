@@ -14,11 +14,11 @@ occurrences. Each gets exactly one disposition, with no default. A result row th
 | `admitted` | the accepted classifier ([#581](../../formal/experimental/scope)) admits the whole input and the occurrence is an invariant or assumption. No retained verdict is joined: admitted, unverified. |
 | `certified` | admitted, and joined by occurrence identity to a retained engine verdict (an engine certificate or checked proof) in the #586 result rows. It records the row's outcome and verdict. |
 | `refused` | an invariant or assumption of an input the classifier refuses. It carries a typed reason (the occurrence's own element refusal, else the input's first refusal), the input's first refusal, and the number of failing sites. |
-| `out_of_scope` | a kind the finite classifier does not read: step properties, temporal properties, inductive strengthenings, rankings, refinements. Each family is registered in [`model.py`](model.py) with its reason, owner and exit test. |
+| `out_of_scope` | a kind the finite classifier does not read: step properties, temporal properties, inductive strengthenings, rankings, refinements. Each family is registered in [`model.py`](model.py) with its reason, owner and exit test. Each occurrence also records its evidence: `request` when the classifier refused a request entry of that kind (a strengthening, for inductive), or `inherited` when the setting comes from a base model, which the classifier does not read, and it refused the input at its base. Anything else stops the build. |
 
 [`ScopeSites.lean`](../../formal/experimental/scope/ScopeSites.lean) runs the classifier once per
 snapshot and writes every failing site in catalog order plus each request element's own verdict.
-[`ledger.py`](ledger.py) joins that to the inventory. An identity whose classifier output is
+[`ledger.py`](ledger.py) joins that to the inventory, and `ledger.py check` recomputes every disposition from the classifier output and any rows. An identity whose classifier output is
 missing, or an in-scope input that holds an out-of-scope kind, stops the build.
 
 ## Failure modes
@@ -40,7 +40,8 @@ missing, or an in-scope input that holds an out-of-scope kind, stops the build.
 ## Temporal reconciliation
 
 [`temporal.py`](temporal.py) meets every pinned `properties` occurrence with one diagnostic of
-[research/translation-gaps](../../research/translation-gaps) and back (151 requests), and holds
+[research/translation-gaps](../../research/translation-gaps) and back (151 requests), commits the
+pairing per occurrence in `snapshots/pinned.temporal.jsonl` so a swap is a difference, and holds
 the anchored outcomes: 55 established, 25 unchecked, 6 unknown, 65 unsupported, of which 41
 translator requests across 33 models. Unnamed formula shapes and singleton operators keep the
 historical reason as their typed diagnostic.

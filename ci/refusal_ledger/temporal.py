@@ -5,7 +5,8 @@ CLI outcome and translator error. Every `properties` occurrence of the pinned le
 meet exactly one historical diagnostic and the reverse. The 41 unsupported translator
 requests across 33 models, and the other outcomes, are anchored below.
 
-    temporal.py LEDGER
+    temporal.py LEDGER ROWS      reconcile the ledger with the history and the committed per-occurrence rows
+    temporal.py build LEDGER OUT write the per-occurrence rows
 """
 
 from __future__ import annotations
@@ -56,7 +57,42 @@ def read_historical(path: Path = HISTORICAL) -> list[Diagnostic]:
     return found
 
 
-def reconcile(entries: list[Entry], history: list[Diagnostic]) -> dict:
+@dataclass(frozen=True)
+class TemporalRow:
+    """One temporal occurrence with the historical diagnostic it meets."""
+
+    identity: str
+    index: int
+    item: str
+    cli: str
+    error: str | None
+
+    def to_json(self) -> dict:
+        return {"identity": self.identity, "index": self.index, "item": self.item, "cli": self.cli,
+                "error": self.error}
+
+
+def build(entries: list[Entry], history: list[Diagnostic]) -> list[TemporalRow]:
+    """Pair each temporal occurrence with its diagnostic by identity and written name."""
+    names = Counter((d.model, d.name) for d in history)
+    require(max(names.values(), default=1) == 1, "a model repeats a temporal request name; pairing would be ambiguous")
+    by_name = {(d.model, d.name): d for d in history}
+    rows = []
+    for e in entries:
+        o = e.occurrence
+        if o.kind is Kind.PROPERTIES:
+            d = by_name.get((o.identity, o.item))
+            require(d is not None, f"{o.identity} {o.item} has no historical diagnostic")
+            assert d is not None
+            rows.append(TemporalRow(o.identity, o.index, o.item, d.cli, d.error))
+    return rows
+
+
+def read_rows(path: Path) -> list[TemporalRow]:
+    return [TemporalRow(**json.loads(line)) for line in path.read_text().splitlines()]
+
+
+def reconcile(entries: list[Entry], history: list[Diagnostic], rows: list[TemporalRow]) -> dict:
     """Every pinned temporal occurrence meets one diagnostic, and the anchored counts hold."""
     ours = Counter((e.occurrence.identity, e.occurrence.item) for e in entries if e.occurrence.kind is Kind.PROPERTIES)
     theirs = Counter((d.model, d.name) for d in history)
@@ -76,15 +112,24 @@ def reconcile(entries: list[Entry], history: list[Diagnostic]) -> dict:
     for e in entries:
         if e.occurrence.kind is Kind.PROPERTIES:
             require(e.disposition.family is Kind.PROPERTIES, f"{e.occurrence.identity}: temporal occurrence is not in the temporal family")
+    require(rows == build(entries, history), "the per-occurrence diagnostics differ from the history and the ledger")
     reasons = Counter(d.cli for d in translator)
     return {"temporal": len(history), "unsupported_translator": len(translator), "models": len(models),
             "outcomes": dict(sorted(outcomes.items())), "translator_reasons": dict(sorted(reasons.items()))}
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
     try:
-        print(json.dumps(reconcile(read(Path(sys.argv[1]))[1], read_historical()), sort_keys=True))
+        if len(sys.argv) == 4 and sys.argv[1] == "build":
+            out = Path(sys.argv[3])
+            require(not out.exists(), f"{out} exists")
+            built = build(read(Path(sys.argv[2]))[1], read_historical())
+            out.write_text("".join(json.dumps(r.to_json(), sort_keys=True) + "\n" for r in built))
+            print(f"{len(built)} temporal rows")
+        elif len(sys.argv) == 3:
+            print(json.dumps(reconcile(read(Path(sys.argv[1]))[1], read_historical(), read_rows(Path(sys.argv[2]))),
+                             sort_keys=True))
+        else:
+            sys.exit(__doc__)
     except LedgerError as error:
         sys.exit(f"temporal: {error}")
