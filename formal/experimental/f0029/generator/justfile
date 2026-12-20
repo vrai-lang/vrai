@@ -32,6 +32,19 @@ barrier-input dump out variant="safe":
     just --justfile ../justfile experimental-action-input {{quote(dump)}} "$PWD/../fixtures/barrier/$variant.spock" example "$out"
     printf %s Peer > "$out/family"
 
+# Run the same fixed-instance search and verifier used for the mutant by auto.
+finite input out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    input={{quote(input)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
+    just --justfile ../challenge/justfile preflight
+    mkdir -m 700 "$out"
+    cp "$input"/{surface.json,selection} "$out/"
+    cp ../{DriverGenerate,FiniteVerify}.lean "$out/"
+    printf %s 1024 > "$out/limit"
+
 # Rebuild the driver proof leaves from a previously exported graph.
 stage input out:
     #!/usr/bin/env bash
@@ -72,7 +85,9 @@ case-leaf shared generator out module:
     module={{quote(module)}}
     [[ "$out" = /private/tmp/* && "$out" != *:* && "$module" =~ ^[A-Za-z]+$ ]]
     just --justfile ../challenge/justfile preflight
-    if [[ "$module" = BarrierControls ]]; then cp "$module.lean" "$out/"; fi
+    case "$module" in
+        BarrierRows|BarrierControls|BarrierViolation) cp "$module.lean" "$out/" ;;
+    esac
     [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
     runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
     version=$(cat ../../../TypedTLA/lean-toolchain)

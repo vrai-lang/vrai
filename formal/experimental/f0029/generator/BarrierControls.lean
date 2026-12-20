@@ -1,28 +1,15 @@
 import ParametricBase
+import BarrierRows
 
 /- Development controls on the emitted base and the anchor interpreter.
    No proof phase imports these examples. -/
 namespace F0029.Induction.Run.Barrier
-open Machine TypedTLA Pipeline Pipeline.SymEval Parametric
+open Machine TypedTLA Pipeline Pipeline.SymEval Parametric F0029.Barrier
 set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 set_option Elab.async false
 
-def cold := Val.inl (.bool false)
-def running := Val.inr (.inl (.bool false))
-def waiting := Val.inr (.inr (.inl (.bool false)))
-def boot := Val.inl (.bool false)
-def gather := Val.inr (.inl (.bool false))
 def invalid := Val.inl (.bool true)
-
-def row (a b phase : Val) (booted : List Val) :=
-  Record.state encode [(.atom 0,a),(.atom 1,b)] (booted,phase)
-
-def both := [Val.atom 0,Val.atom 1]
-def start := row cold cold boot []
-def first := row running cold boot [.atom 0]
-def second := row cold running boot [.atom 1]
-def ready := row running running boot both
 
 -- Either peer can boot first. The only next move then belongs to the other
 -- peer, so a fixed actor cannot establish progress on both reachable rows.
@@ -32,6 +19,10 @@ theorem changingActor :
     target.source.successors first = ([ready],false) ∧
     target.source.successors second = ([ready],false) := by
   exact ⟨by kernel_rfl,by kernel_rfl,by kernel_rfl,by kernel_rfl⟩
+
+theorem cannotOpenEarly :
+    target.source.successors arrived = ([row waiting waiting gather both],false) := by
+  kernel_rfl
 
 -- The supplied observations alone admit a malformed phase or seat.
 -- Neither may be hidden by picking a different symbolic table witness.
@@ -67,10 +58,12 @@ theorem actorFault :
   simp [exactRun,can,AllResults]
 
 #print axioms changingActor
+#print axioms cannotOpenEarly
 #print axioms invalidPhase
 #print axioms invalidSeat
 #print axioms actorFault
 run_cmd audit ``changingActor
+run_cmd audit ``cannotOpenEarly
 run_cmd audit ``invalidPhase
 run_cmd audit ``invalidSeat
 run_cmd audit ``actorFault
