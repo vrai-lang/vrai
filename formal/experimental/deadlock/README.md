@@ -47,14 +47,32 @@ identify the missing path and leave no installation directory.
 The closure-capture recipe uses an installed child for the Rust parent
 tests. Run `closure-schema captures` with that capture directory to check
 the [private wire schema](../../../docs/research/f0029-rust-evidence.md)
-against all four packets and their malformed variants. This test uses
+against all five packets and their malformed variants. This test uses
 uv and jsonschema 4.26.0. The installed checker has no dependency on them.
 The closure-controls and closure-proof recipes stage data for
 separate guarded Lean invocations. The closure-refusals recipe requires
 engine exit 11 to remain visible with strict exit 15 and no evidence.
-A fault on the same three states fails with strict exit 150. Enabled
-violation replay and set-valued two_phase rows remain out of scope.
+A fault on the same three states fails with strict exit 150. Set-valued
+two_phase rows remain out of scope.
 Disabled closures and disabled named replay retain their original paths.
+
+## Experimental mandatory replay
+
+The private v2 packet carries the original exit-11 trace and its origin.
+The parent still withholds installed certification at this checkpoint.
+Use `replay-report` for the typed evidence tests. After `closure-capture`,
+`closure-controls` stages the five captures and shared replay modules.
+Use `closure-proof CAPTURES OUT halt` for the scalar kernel proof and
+its test-only receipt projection. Run the leaves separately under the
+guard. The theorem consumes the same tagged IR rows at all four layers.
+Its projection establishes ElabUnsafe and excludes a named violation,
+a changed trace length and a closure on the same receipt.
+
+The `replay-cases` recipe stages engine-only diagnostics for the current
+capture slice. It retains the historical inventory dependency below and
+makes no assertion about the historical CLI refusal. The importing gate
+checks a blocked execution against a division-by-zero fault on identical
+states and rejects relabeling the fault, policy edits and a skipped step.
 
 ## Feasibility baseline
 

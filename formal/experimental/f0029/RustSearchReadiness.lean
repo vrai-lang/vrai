@@ -10,6 +10,7 @@ open Lean (Json toJson)
 def response (p : Packet) (r : Result) : Json :=
   let result := match r with
     | .closure n => Json.mkObj [("kind", .str "closure"), ("entries", toJson n)]
+    | .deadlock n => Json.mkObj [("kind", .str "deadlock"), ("traceStates", toJson n)]
     | .invariant name i slot n =>
       Json.mkObj [("kind", .str "invariant"), ("name", .str name),
         ("occurrence", toJson i), ("slot", toJson slot), ("traceStates", toJson n)]

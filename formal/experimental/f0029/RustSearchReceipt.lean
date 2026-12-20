@@ -20,6 +20,10 @@ def Projects (p : Packet) (a : Links p) :
     p.requests[i]?.map Request.name = some name ∧
     a.binding.invariants[i]? = some occ ∧ occ.index = i ∧ j = slot ∧
     Replay a.ir i xs ∧ NamedFailure a.translation.model.M (traceOf p xs) slot
+  | .deadlock xs, .deadlock n, .failure .deadlock .deadlock ss =>
+    xs.length = n ∧ sourceRows p.program xs = some ss ∧
+    a.binding.reads .deadlock = some .deadlock ∧ Blocked.Replay a.ir xs ∧
+    Blocked.translated a.translation.model.M (traceOf p xs) = true
   | _, _, _ => False
 
 /-- A source receipt for this exact packet and result. `checked` retains
@@ -71,6 +75,12 @@ theorem Established.receipt {p r} (h : Established p r) : ∃ s, ReceiptFor p r 
     · rw [ha]
       exact ⟨rfl, mappedRows rows, ir, safe⟩
     · simp [Scope.Receipt.accepts, a.bound, evidence, agreement agree, source]
+  | @deadlock _ ss read replay _ _ blocked _ _ mapped source _ _ agree =>
+    refine ⟨⟨a.binding, .failure .deadlock .deadlock ss⟩,
+      ⟨a, rfl, keep, ?_⟩, a.engine, ?_⟩
+    · rw [ha]
+      exact ⟨rfl, mapped, read, replay, blocked⟩
+    · simp [Scope.Receipt.accepts, a.bound, read, evidence, agreement agree, ofPhysical, source]
   | @invariant _ ss _ slot _ _ _ occ _ req atIndex idx read replay
         _ _ named _ _ mapped source _ _ agree =>
     refine ⟨⟨a.binding, .failure (.predicateFalse slot) (.invariant occ) ss⟩,
@@ -107,14 +117,19 @@ theorem ReceiptFor.result_eq {p r r' s} (h : ReceiptFor p r s) (k : ReceiptFor p
     | closure n =>
       simp only [Projects] at right
       exact congrArg Result.closure (left.1.symm.trans right.1)
-    | invariant => simp [Projects] at right
+    | invariant | deadlock => simp [Projects] at right
   · cases r' with
-    | closure => simp [Projects] at right
+    | closure | deadlock => simp [Projects] at right
     | invariant =>
       simp only [Projects] at right
       obtain ⟨rfl, rfl, _, _, _, rfl, rfl, _⟩ := left
       obtain ⟨rfl, rfl, _, _, _, rfl, rfl, _⟩ := right
       rfl
+  · cases r' with
+    | deadlock n =>
+      simp only [Projects] at right
+      exact congrArg Result.deadlock (left.1.symm.trans right.1)
+    | closure | invariant => simp [Projects] at right
   · contradiction
 
 #print axioms Links.restrictions

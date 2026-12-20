@@ -66,6 +66,7 @@ def request (id : CertifiedRun.Identity) (raw : Json) : Except String Request :=
 inductive Answer where
   | closure (cover : List SpockIR.Val)
   | invariant (name : String) (rows : List SpockIR.Val)
+  | deadlock (rows : List SpockIR.Val)
 
 structure Observation where
   id : CertifiedRun.Identity
@@ -115,6 +116,7 @@ def Observed (p : Packet) : Prop :=
   p.observed.cached = false ∧ p.observed.unchecked = [] ∧
   match p.answer with
   | .closure _ => p.observed.origin = none ∧ p.observed.exit = 0
+  | .deadlock xs => p.program.model.deadlock = true ∧ p.observed.origin = some p.id ∧ p.observed.exit = 11 ∧ xs ≠ []
   | .invariant .. => p.program.model.deadlock = false ∧ p.observed.origin = some p.id ∧ p.observed.exit = 12
 
 instance (p : Packet) : Decidable (Observed p) := by
@@ -124,7 +126,8 @@ instance (p : Packet) : Decidable (Observed p) := by
 def decode (raw : Json) : Except String Packet := do
   let w : Wire ← fromJson? raw
   let id := w.requested
-  unless w.schema == "vrai.rust-search/1" && toJson w == raw do throw "invalid wire record"
+  let schema := if w.kind == "deadlock" then "vrai.rust-search/2" else "vrai.rust-search/1"
+  unless w.schema == schema && toJson w == raw do throw "invalid wire record"
   unless !id.entry.isEmpty && !id.model.isEmpty && id == w.observed &&
       [id.bindings,id.graph,id.sources,id.settings,id.tools,id.run,
       w.capture].all digest do throw "bad observation identity"
@@ -153,8 +156,12 @@ def decode (raw : Json) : Except String Packet := do
       let xs ← CertifiedRun.readRows program raw "cover"
       unless xs.length == w.distinct && decide xs.Nodup do throw "invalid cover count or duplicates"
       pure (Answer.closure xs)
+    | "deadlock", 11 => do
+      unless program.model.deadlock && w.cover.isEmpty && !w.rows.isEmpty &&
+          w.name.isEmpty && w.origin == toJson id do throw "invalid mandatory deadlock trace"
+      pure (Answer.deadlock (← CertifiedRun.readRows program raw "rows"))
     | "invariant", 12 => do
-      if program.model.deadlock then throw "enabled deadlock policy requires a closure"
+      if program.model.deadlock then throw "unsupported enabled invariant replay"
       unless w.cover.isEmpty && !w.rows.isEmpty && !w.name.isEmpty && w.origin == toJson id do
         throw "missing or foreign trace"
       pure (Answer.invariant w.name (← CertifiedRun.readRows program raw "rows"))

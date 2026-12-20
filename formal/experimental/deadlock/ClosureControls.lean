@@ -35,9 +35,30 @@ def check (raw : Json) (model : String) (enabled : Bool) : Except String Unit :=
   let ir := {p.program with model := m}
   let obs := {p.observed with mandatory := requiredChecks (!enabled)}
   refuse "IR policy and matching inventory" (inspect {p with program := ir, observed := obs})
-  if enabled then
+  if model == "halt" then
+    let .deadlock 3 := result | throw "expected three-state deadlock"
+    let .deadlock xs := p.answer | throw "expected retained trace"
+    for i in [:xs.length] do
+      let rest := xs.eraseIdx i
+      refuse "missing deadlock state" (inspect {p with answer := .deadlock rest})
+      if Blocked.dead a.ir rest then throw "IR accepted shortened trace"
+    refuse "reversed trace" (inspect {p with answer := .deadlock xs.reverse})
+    refuse "renamed deadlock" (decode (raw.setObjVal! "name" (.str "State::bounded")))
+    refuse "downgraded trace" (decode (raw.setObjVal! "schema" (.str "vrai.rust-search/1")))
+    refuse "deadlock as invariant" (inspect {p with answer := .invariant "State::bounded" xs})
+    refuse "foreign origin" (inspect {p with observed := {p.observed with origin := none}})
+    refuse "changed exit" (inspect {p with observed := {p.observed with exit := 12}})
+    let closure := {p with
+        answer := .closure xs
+        observed := {p.observed with origin := none, exit := 0}}
+    refuse "blocked trace as closure" (inspect closure)
+  else if enabled then
     let .closure 4 := result | throw "expected four-state handshake"
     let .closure xs := p.answer | throw "expected Rust closure"
+    let blocked := {p with
+        answer := .deadlock xs
+        observed := {p.observed with origin := some p.id, exit := 11}}
+    refuse "live handshake as deadlock" (inspect blocked)
     for i in [:xs.length] do
       let rest := xs.eraseIdx i
       refuse "adjusted count" (inspect {p with answer := .closure rest, distinct := rest.length})
@@ -56,7 +77,7 @@ def check (raw : Json) (model : String) (enabled : Bool) : Except String Unit :=
       throw "enabled policy admitted a replay"
 
 run_cmd do
-  for (model, enabled) in [("one_proc",false), ("two_procs",false), ("three_rms",false), ("mc",true)] do
+  for (model, enabled) in [("one_proc",false), ("two_procs",false), ("three_rms",false), ("mc",true), ("halt",true)] do
     let data ← IO.FS.readFile (System.FilePath.mk model / "rust-run.json")
     IO.ofExcept (Lean.Json.parse data >>= fun raw => check raw model enabled)
     Lean.logInfo m!"{model}: original accepted, policy and inventory substitutions rejected"

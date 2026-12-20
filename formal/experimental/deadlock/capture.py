@@ -19,7 +19,7 @@ def require(ok: bool, message: str) -> None:
 
 
 def capture(install: Path, directory: Path, spec: str, model: str, data: bytes,
-            expected: int) -> dict:
+            expected: int, *, historical: bool) -> dict:
     directory.mkdir()
     source = directory / spec
     source.parent.mkdir(exist_ok=True)
@@ -28,7 +28,7 @@ def capture(install: Path, directory: Path, spec: str, model: str, data: bytes,
     token = secrets.token_hex(32)
     options = [("experimental-certified-run", ""), ("experimental-require-certification", ""),
                ("model", model), ("root", ".")]
-    if expected != 150:
+    if historical and expected != 150:
         flags = [a for k, v in options for a in ("--" + k, v) if a]
         refusal = subprocess.run([binary, "check", spec, *flags], cwd=directory,
                                  env={}, capture_output=True, timeout=90)
@@ -99,15 +99,15 @@ def capture(install: Path, directory: Path, spec: str, model: str, data: bytes,
                 distinct=report["distinct"], exit=child.returncode)
 
 
-def run(install: Path, out: Path) -> None:
+def run(install: Path, out: Path, *, historical: bool) -> None:
     data = (HERE / "halt.spock").read_bytes()
     fault = data.replace(b"self.x < 2", b"1 / (2 - self.x) >= 0")
     spock = HERE.parents[2] / "spock"
-    safe = capture(install, out / "safe", Path(SPEC).name, "mc", (spock / SPEC).read_bytes(), 0)
+    safe = capture(install, out / "safe", Path(SPEC).name, "mc", (spock / SPEC).read_bytes(), 0, historical=historical)
     sets = capture(install, out / "sets", "two_phase.spock", "three_rms",
-                   (spock / "specs/two_phase.spock").read_bytes(), 0)
-    dead = capture(install, out / "dead", "halt.spock", "halt", data, 11)
-    error = capture(install, out / "fault", "halt.spock", "halt", fault, 150)
+                   (spock / "specs/two_phase.spock").read_bytes(), 0, historical=historical)
+    dead = capture(install, out / "dead", "halt.spock", "halt", data, 11, historical=historical)
+    error = capture(install, out / "fault", "halt.spock", "halt", fault, 150, historical=historical)
     disabled = out / "disabled"
     disabled.mkdir()
     (disabled / "halt.spock").write_bytes(data.replace(b"deadlock = true", b"deadlock = false"))
@@ -124,4 +124,7 @@ def run(install: Path, out: Path) -> None:
 
 
 if __name__ == "__main__":
-    run(*(Path(p).resolve(strict=True) for p in sys.argv[1:]))
+    engine_only = sys.argv[1:2] == ["--engine-only"]
+    install, out = sys.argv[2:] if engine_only else sys.argv[1:]
+    run(Path(install).resolve(strict=True), Path(out).resolve(strict=True),
+        historical=not engine_only)

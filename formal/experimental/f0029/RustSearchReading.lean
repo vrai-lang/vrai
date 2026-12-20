@@ -14,7 +14,7 @@ set_option Elab.async false
 theorem ReceiptFor.production {p r s} (h : ReceiptFor p r s) :
     match (generalizing := false) r with
     | .closure _ => ElabSafe (Tr.Frontend.tr p.graph) p.id.model
-    | .invariant .. => ElabUnsafe (Tr.Frontend.tr p.graph) p.id.model := by
+    | .invariant .. | .deadlock .. => ElabUnsafe (Tr.Frontend.tr p.graph) p.id.model := by
   obtain ⟨a, _, checked, _⟩ := h.checked
   have plain := a.restrictions.2
   have fe := Tr.tr_meaning_of_accept a.accepted
@@ -22,6 +22,8 @@ theorem ReceiptFor.production {p r s} (h : ReceiptFor p r s) :
   cases checked with
   | closure _ _ _ _ _ _ safe _ _ _ _ _ _ =>
     exact ⟨_, fe, plain, (safeC_iff_safe plain).mp safe⟩
+  | deadlock _ _ _ _ _ unsafeModel _ _ _ _ _ _ =>
+    exact ⟨_, fe, plain, fun safe => unsafeModel ((safeC_iff_safe plain).mpr safe)⟩
   | invariant _ _ _ _ _ _ _ _ fail _ _ _ _ _ _ _ =>
     obtain ⟨_, _, _, unsafeModel⟩ := fail
     exact ⟨_, fe, plain, fun safe => unsafeModel ((safeC_iff_safe plain).mpr safe)⟩

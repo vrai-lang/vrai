@@ -35,77 +35,7 @@ def inventory (path : System.FilePath) : IO Unit := do
   for row in rows do
     IO.println (← IO.ofExcept (probe row))
 
-section Replay
-open SpockIR Pipeline.Lowering
-
-/-- Empty successful expansion is distinct from an evaluation error. -/
-def emptyNext (c : Ctx) (x : Val) : Bool :=
-  match c.successors x with
-  | .ok [] => true
-  | _ => false
-
-def trail (c : Ctx) : Val → List Val → Bool
-  | x, [] => CertifiedRun.good c x && emptyNext c x
-  | x, y :: ys =>
-    CertifiedRun.row c x && containsRow (c.successors x) y &&
-      holds (c.inModel x y) && trail c y ys
-
-def dead (c : Ctx) : List Val → Bool
-  | [] => false
-  | x :: xs =>
-    c.prog.model.deadlock && c.prog.model.terminal.isNone && CertifiedRun.initial c &&
-      containsRow c.initStates x && holds (c.stateIn x) && trail c x xs
-
-variable {c : Ctx}
-
-inductive CleanPath (c : Ctx) : Val → List Val → Prop
-  | last {x} : IRHolds c x → c.successors x = .ok [] → CleanPath c x []
-  | step {x y ys} : (∃ l, c.successors x = .ok l ∧ IRLocal c x l) →
-      Certificate273.Next c x y → CleanPath c y ys → CleanPath c x (y :: ys)
-
-theorem trail_ok : ∀ {x xs}, trail c x xs = true → CleanPath c x xs
-  | x, [], h => by
-    simp only [trail, Bool.and_eq_true] at h
-    refine .last (CertifiedRun.good_sound h.1) ?_
-    have e := h.2
-    unfold emptyNext at e
-    split at e <;> first | assumption | contradiction
-  | x, y :: ys, h => by
-    simp only [trail, Bool.and_eq_true, holds_iff] at h
-    obtain ⟨l,expand,mem⟩ := containsRow_ok h.1.1.2
-    exact .step (CertifiedRun.row_sound h.1.1.1) ⟨l,expand,mem,h.1.2⟩ (trail_ok h.2)
-
-theorem dead_sound {x xs} (h : dead c (x :: xs) = true) :
-    Certificate273.Init c x ∧ CleanPath c x xs ∧ ¬ IRSafe c := by
-  simp only [dead, Bool.and_eq_true, holds_iff, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨⟨⟨on,noTerminal⟩,init⟩,start⟩,allowed⟩,path⟩ := h
-  obtain ⟨l,expand,mem⟩ := containsRow_ok start
-  have hp := trail_ok path
-  refine ⟨⟨l,expand,mem,allowed⟩,hp,?_⟩
-  have reached : IRReach c x := .init expand mem allowed
-  clear start path expand mem allowed
-  intro safe
-  induction hp with
-  | @last v _ next =>
-    obtain ⟨_,result,checks⟩ := safe.local_ v reached
-    obtain ⟨_,terminal,_⟩ := checks.quiet on (Except.ok.inj (result.symm.trans next))
-    rw [noTerminal] at terminal
-    contradiction
-  | step _ edge _ ih =>
-    obtain ⟨_,next,member,admit⟩ := edge
-    exact ih (.step reached next member admit)
-
-end Replay
-
-def translated (M : Model) (tr : List TypedTLA.Val) : Bool :=
-  M.plain && Witness.clean M tr && tr.tail.all (fun s => !badAt M s) &&
-    tr.head?.any (fun s => M.invs.all (fun f => isTrue (M.ev (Model.env s) f))) &&
-    replayDead M tr
-
-theorem translated_sound {M tr} (h : translated M tr = true) : ¬ SafeC M := by
-  simp only [translated, Bool.and_eq_true] at h
-  intro safe
-  exact replay_refutes (tr := tr) (.inr (.inr h.2)) ((safeC_iff_safe h.1.1.1.1).mp safe)
+open F0029.RustSearch.Blocked
 
 #print axioms dead_sound
 #print axioms translated_sound

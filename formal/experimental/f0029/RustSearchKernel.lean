@@ -91,7 +91,7 @@ theorem fromInputs {p : Packet} {M : Model} {r : Result}
 open Lean Elab Tactic in
 elab "certifyRows" : tactic => do
   match capture.1.answer with
-  | .invariant .. => evalTactic (← `(tactic| exact confirms_sound (by decide +kernel)))
+  | .deadlock .. | .invariant .. => evalTactic (← `(tactic| exact confirms_sound (by decide +kernel)))
   | .closure xs =>
     let p := capture.1
     let some ss := sourceRows p.program xs | throwError "unsupported state representation"
@@ -119,6 +119,7 @@ private def dropRow (p : Packet) : Packet :=
   | .closure xs =>
     let rest := xs.eraseIdx 1
     {p with answer := .closure rest, distinct := rest.length}
+  | .deadlock xs => {p with answer := .deadlock (xs.eraseIdx 1)}
   | .invariant name xs => {p with answer := .invariant name (xs.eraseIdx 1)}
 
 theorem missingRow :

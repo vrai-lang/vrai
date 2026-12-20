@@ -19,6 +19,13 @@ stage install out:
     just capture {{quote(install)}} {{quote(out)}}
     just gate {{quote(out)}}
 
+# Exercise the original semantic controls with an enabled engine. The
+# historical stage recipe separately requires the pre-closure strict refusal.
+replay-cases install out:
+    just inventory {{quote(install)}} {{quote(out)}}
+    python3 -IB capture.py --engine-only {{quote(install)}} {{quote(out)}}
+    just gate {{quote(out)}}
+
 # Capture only. A previously sealed child may supply search events, never a new verdict.
 closure-capture guard install out:
     #!/usr/bin/env bash
@@ -39,8 +46,8 @@ closure-controls captures out:
     out={{quote(out)}}
     mkdir -m 700 "$out"
     cp ClosureControls.lean "$out/"
-    cp ../f0029/RustSearch{Packet,Links,Rows,Quote,Chunks,Receipt,}.lean "$out/"
-    for model in mc one_proc two_procs three_rms; do
+    cp ../f0029/RustSearch{Packet,Links,Rows,Quote,Chunks,Receipt,IR,}.lean "$out/"
+    for model in mc one_proc two_procs three_rms halt; do
         mkdir "$out/$model"
         cp {{quote(captures)}}/"$model/rust-run.json" "$out/$model/"
     done
@@ -58,17 +65,22 @@ closure-schema captures:
 
 # Compile separately on a guarded host. The production and test leaves
 # consume the same input. This diagnostic route cannot render claim.json.
-closure-proof captures out:
+closure-proof captures out model="mc":
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
     mkdir -m 700 "$out"
-    cp {{quote(captures)}}/mc/rust-run.json "$out/"
+    case {{quote(model)}} in mc|halt) ;; *) exit 2 ;; esac
+    cp {{quote(captures)}}/{{quote(model)}}/rust-run.json "$out/"
     cd ../f0029
-    cp RustSearch{Kernel,Front,Edges,Sweep,Inventory,Statements}.lean "$out/"
+    cp RustSearch{Readiness,Kernel,Front,Edges,Sweep,Inventory,Statements,Reading}.lean "$out/"
     cp RustScalar{Front,Align,Established}.lean "$out/"
     sed '1s/^import InstanceRustInventory$/import RustScalarEstablished/' RustSearchVerify.lean > "$out/RustSearchVerify.lean"
-    cp RustScalarReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+    if [[ {{quote(model)}} = halt ]]; then
+        cp ../deadlock/RustDeadlockReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+    else
+        cp RustScalarReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+    fi
 
 # Exercise the typed reporting boundary independently of a verifier installation.
 replay-report guard:

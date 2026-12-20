@@ -15,7 +15,7 @@ theorem closure_checked : observed closure "closure 4" = true := by decide +kern
 theorem blocked_checked : observed blocked "deadlock 3" = true := by decide +kernel
 theorem fault_checked : observed fault "step fault" = true := by decide +kernel
 
-open F0029.RustSearch Pipeline
+open F0029.RustSearch F0029.RustSearch.Blocked Pipeline
 
 def closureIR := ((checkedOk "IR" (SpockIR.Ctx.load closure.prog)).toOption.get
   (by decide +kernel)).val
