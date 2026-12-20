@@ -328,6 +328,74 @@ seven new theorem declarations and zero edits to existing proof bodies.
 The previous continuation now names the suffix after `checkGivens`.
 No production code, certificates or installed selection policy changed.
 
+## State fields and constructor definitions
+
+The checker prefix through `Check.defineTypes` now covers **12/42 on each
+G2 snapshot**. The inputs are the same exported graphs and selections as
+the constant gate. There are 13 distinct proofs because the pinned
+Consensus export differs. The table groups them by the outcome recorded
+by the installed driver. These proofs do not award new verdicts.
+
+| Retained method or result | G2 slots | Models |
+| --- | --- | --- |
+| Finite closure | 07, 18, 25, 26, 27, 30 | Consensus, Lost Update (one), TCommit, Two Phase, Smokers, Echo |
+| Fixed induction | 14 | Snapshot store |
+| Violation replay | 19, 20, 28 | Lost Update (two), Missionaries, Die Harder |
+| Inconclusive | 15, 29 | Key-value store, Die Hardest |
+
+[InstanceColumns](../../formal/experimental/f0029/InstanceColumns.lean)
+uses the every-N scalar lookup and collection loop. Its reader allows
+eight nested layers of sets, maps, sequences, options or tuples above a
+scalar. The proof accounts for each recursive `tyAt` call inside the
+production depth. [InstanceDefinitions](../../formal/experimental/f0029/InstanceDefinitions.lean)
+adapts the every-N item walk to these fields and to positional payloads.
+It reuses the constructor register, type update and scope lemmas.
+Production builds the entire type and constructor tables in source
+order, including auxiliary records. The frame proof keeps every other
+state component, including the constant table. Direct use of the
+original every-N field reader admitted eight of these selections.
+
+[InstanceFields](../../formal/experimental/f0029/InstanceFields.lean)
+connects that exact result to the continuation of `checkModelInfo`
+starting at `declareCallables`. The state owner resolves in unit zero
+to the checked ID. The sole matching source record supplies the ordered
+field names. Reading back the production types to depth 32 recovers the
+evidence checker's state shape, retaining record, variant and secondary
+atom names. Separately, production `Front.lay` at its own depth gives
+the same Typed TLA type as erasing that shape. These equalities concern
+state types. They leave expression checking and value correspondence
+open.
+
+[Two controls](../../formal/experimental/f0029/InstanceFieldControl.lean)
+keep the snapshot store's erased state type unchanged. Exchanging
+`written` and `missed` also preserves the nominal shape but breaks field
+order. Replacing the `Val` in `store` with `TxId` keeps all field names
+and breaks nominal agreement. The kernel proves that neither altered
+table can be the output of the production pass.
+
+The other 30 slots fall into disjoint groups. Four use imports, 21 more
+declare aliases, and the last five contain direct ranges (01, 06, 10,
+33, 34). Range checking records endpoint expressions and names in
+additional tables. A frame restricted to type and constructor updates
+cannot justify that step. The field gate does not credit those inputs.
+
+The guarded run used the isolated driver modules from `e3d8995d0` and
+cached proof dependencies. Re-exporting all 84 reports matched all 45
+distinct graphs, selections and inventories. The 13 selected inputs
+rebuilt the reader, allocation, constant and field proofs. The field
+step alone took 19.22 summed wall seconds. Echo was largest at 3.95 s
+and 1,915,846,656 bytes peak RSS. The two controls took another 2.06 s
+together. All reported only `propext`, `Classical.choice` and
+`Quot.sound`. The [shared case](../../formal/experimental/f0029/InstanceFieldCase.lean)
+requires no model-specific Lean. The change adds 13 theorem declarations
+including the controls, with zero edits to prior proof bodies. The
+existing continuation now names the suffix after `defineTypes`.
+
+Use `experimental-instance-fields` with the same arguments as
+`experimental-instance-constants` and a fresh output directory. It
+rebuilds the entire prerequisite gate first. The combined host run
+remains pending.
+
 ## Boundary of the full checker proofs
 
 All five full checker examples use one file, direct selectors and one nonempty atom domain.

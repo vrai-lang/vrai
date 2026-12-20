@@ -12,8 +12,7 @@ def Witness.owner {g name} : Witness g name → String
 namespace Names
 
 /-- The remaining passes can still reject an input. -/
-def afterBindings : Check.M ModelInfo := do
-  defineTypes
+def afterDefinitions : Check.M ModelInfo := do
   declareCallables
   declareDerived
   declareSpecs
@@ -23,6 +22,10 @@ def afterBindings : Check.M ModelInfo := do
   if let some d ← firstError (← drainPending) then throw d
   markRecursion
   return info
+
+def afterBindings : Check.M ModelInfo := do
+  defineTypes
+  afterDefinitions
 
 def rest : Check.M ModelInfo := do
   declareConsts false
