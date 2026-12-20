@@ -36,6 +36,49 @@ theorem mixed :
 -- The absent second row faults without losing the first worker's result.
 theorem partialMap : run (row sent) = ([row waiting],true) := by kernel_rfl
 
+-- Use the exact semantic clause of evidenceStep as the rejection criterion.
+private def Agrees (f : Val → List Val × Bool) : Prop :=
+  ∀ v, f v = (instanceAtSize 2 (by decide)).source.successors v
+
+private theorem reject (f : Val → List Val × Bool) (v : Val) (diff : f v ≠ run v) :
+    ¬ Agrees f := fun h => diff ((h v).trans ((evidenceStep 2 (by decide)).2.2.2 v).symm)
+
+private def skipGuard : Action → Action
+  | .oneOf x d a => .oneOf x d (skipGuard a)
+  | .letAct x e a => .letAct x e (skipGuard a)
+  | .req _ a => a
+  | a => a
+
+theorem rejectMissingGuard :
+    ¬ Agrees (fun v => evalActionM machineCfg (Model.env v) (skipGuard (emittedNext 2))) := by
+  apply reject _ (state waiting waiting [])
+  decide +kernel
+
+theorem rejectReverse : ¬ Agrees (fun v => ((run v).1.reverse, (run v).2)) := by
+  apply reject _ (state sent sent both)
+  decide +kernel
+
+theorem rejectDuplicate :
+    ¬ Agrees (fun v => evalActionM machineCfg (Model.env v)
+      (.any [emittedNext 2, emittedNext 2])) := by
+  apply reject _ (state waiting sent [])
+  decide +kernel
+
+-- Reusing the one-worker action on a partial table at size two loses just the fault.
+theorem rejectWrongSize :
+    evalActionM machineCfg (Model.env (row sent)) (emittedNext 1) = ([row waiting],false) ∧
+    ¬ Agrees (fun v => evalActionM machineCfg (Model.env v) (emittedNext 1)) := by
+  refine ⟨by kernel_rfl, reject _ (row sent) ?_⟩
+  decide +kernel
+
+#print axioms rejectMissingGuard
+run_cmd audit ``rejectMissingGuard
+#print axioms rejectReverse
+#print axioms rejectDuplicate
+#print axioms rejectWrongSize
+run_cmd audit ``rejectReverse
+run_cmd audit ``rejectDuplicate
+run_cmd audit ``rejectWrongSize
 #print axioms blocked
 #print axioms ordered
 #print axioms mixed
