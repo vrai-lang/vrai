@@ -142,7 +142,7 @@ experimental-semantics-effects runner out:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
-    "$py" -B firewall.py --effects SemEffectLink
+    "$py" -B firewall.py --effects SemEffectTransfer SemEffectLink
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     composed="$out/composed-oleans"
@@ -156,9 +156,14 @@ experimental-semantics-effects runner out:
         (cd "../../${m%%.*}" && "$py" -B "$runner" --lean-path "$composed" "$lean" -j1 -M16384 \
             -o "$composed/$rel.olean" "$rel.lean" > /dev/null)
     done
+    "$py" -B "$runner" --lean-path "$out:$composed" "$lean" -j1 -M16384 -o "$out/SemEffectTransfer.olean" \
+        -DwarningAsError=true SemEffectTransfer.lean > "$out/effects.txt"
     "$py" -B "$runner" --lean-path "$out:$composed" "$lean" -j1 -M16384 -o "$out/SemEffectLink.olean" \
-        -DwarningAsError=true SemEffectLink.lean > "$out/effects.txt"
+        -DwarningAsError=true SemEffectLink.lean >> "$out/effects.txt"
     cat "$out/effects.txt"
+    for t in reachable_onBehaviour transfer_safe; do
+        grep -q "EffectTransfer\.$t' depends on axioms" "$out/effects.txt"
+    done
     for t in mem_agrees tail_zero_agree step_frame mem_reads_back tail_reads_back tail_source_safe \
         zero_no_sim; do
         grep -q "\.$t' depends on axioms" "$out/effects.txt"
