@@ -1435,6 +1435,7 @@ experimental-instance-agreement installation family out:
         # Both templates must prove Completed for these exact inputs. Rebuild
         # the family derivation on the packet, even for an existing fixture.
         templates=(InductionSelect)
+        inputs=(InstanceInput)
         case "$name" in
             tcommit|two_phase)
                 cp InstanceAnchor.lean "$dir/InstanceDerivation.lean"
@@ -1442,7 +1443,10 @@ experimental-instance-agreement installation family out:
                     cp "$family/formal/experimental/f0029/$leaf.lean" "$dir/"
                     templates+=("$leaf")
                 done ;;
-            *) cp InstanceSegments.lean "$dir/InstanceDerivation.lean" ;;
+            *)
+                cp InstanceDispatch.lean "$dir/"
+                inputs+=(InstanceDispatch)
+                cp InstanceSegments.lean "$dir/InstanceDerivation.lean" ;;
         esac
         (
             cd "$dir"
@@ -1450,7 +1454,7 @@ experimental-instance-agreement installation family out:
                 python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                     -DwarningAsError=true -o "$1.olean" "$1.lean"
             }
-            for leaf in "${templates[@]}" InstanceInput InstanceDerivation InstanceAgreement FiniteVerify InstanceFinite; do
+            for leaf in "${templates[@]}" "${inputs[@]}" InstanceDerivation InstanceAgreement FiniteVerify InstanceFinite; do
                 build_leaf "$leaf"
             done
             mv claim.json finite-claim.json
@@ -1475,6 +1479,53 @@ experimental-instance-agreement installation family out:
         grep -F '(kernel) application type mismatch' rejected.log
         grep -F 'request.fst = subject.fst' rejected.log
     )
+
+# Reuse the original five-case gate and its Pipeline build. Keep the
+# newer literal-aware family proofs out of the original module directory.
+experimental-instance-numeric installation family numeric_family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    numeric={{quote(numeric_family)}}
+    out={{quote(out)}}
+    [[ "$numeric" = /* ]]
+    test "$(git -C "$numeric" rev-parse HEAD)" = 14b5359816e0e69c4e06a11c91357fd952af8559
+    test -z "$(git -C "$numeric" status --porcelain)"
+    just experimental-instance-agreement {{quote(installation)}} {{quote(family)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/numeric"
+    cp -R "$out/shared/modules" "$modules"
+    build_numeric() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$1.olean" "$1.lean"
+    }
+    (
+        cd "$numeric/formal/experimental/f0029"
+        for leaf in FamilyResolution FamilyReaders FamilyFields FamilyBounds FamilyDefine FamilyAllocate \
+            FamilyTypes FamilyMethods FamilyTables FamilyRefs FamilyLinks FamilyTableControls FamilyRecursion \
+            FamilyFinish FamilyBodyEntry FamilyBodies FamilyLocals FamilyBinders FamilyInvoke FamilyNotes \
+            FamilySteps FamilyChoices FamilySegments FamilyEvidence FamilyCtor FamilyLiteral FamilyReads \
+            FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer FamilyBehavior FamilyLookups; do
+            build_numeric "$leaf"
+        done
+    )
+    for leaf in InstanceBodies InstanceIntFields InstanceArithmetic; do build_numeric "$leaf"; done
+    "$tools/python" -B -OO instance_numeric.py {{quote(installation)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    for dir in "$out"/proof-current-{18,19}; do
+        cp Instance{Input,Dispatch,Record,Members,Agreement,Finite,Packet}.lean "$tools/FiniteVerify.lean" "$dir/"
+        cp InstanceProgram.lean "$dir/InstanceDerivation.lean"
+        (
+            cd "$dir"
+            for leaf in InstanceInput InstanceDispatch InstanceRecord InstanceMembers InstanceDerivation \
+                InstanceAgreement FiniteVerify InstanceFinite InstancePacket; do
+                python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+                    -o "$leaf.olean" "$leaf.lean"
+            done
+        )
+    done
 
 # Check the production selection prefix for both retained G2 snapshots.
 # The two report directories are read-only. No new driver verdicts.

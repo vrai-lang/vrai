@@ -455,8 +455,9 @@ declarations including private lemmas and controls, no model-specific
 Lean and no edits to previous proof bodies.
 
 Use `experimental-instance-values` with the same five arguments as
-`experimental-instance-constants` and a fresh output directory. The
-combined host run, including the entire prerequisite gate, is pending.
+`experimental-instance-constants` and a fresh output directory.
+Review passed at `c0b75cc89`. The isolated combined host gate passed
+at that revision with exit 0 and only the standard axioms.
 
 ## Callable tables and requested declarations
 
@@ -502,7 +503,8 @@ therefore reaches the start of production body checking. For 28 and 29
 the two local checks for `GOAL = 4` in the actual state at entry to
 `defineConsts`, including recording and literal agreement. It does
 not run the other constants or account for their intervening writes.
-The full checker result paired with a certificate remains at 2/42.
+At this checkpoint the full checker result paired with a certificate
+covered 2/42.
 
 The [control](../../formal/experimental/f0029/InstanceCallControl.lean)
 replaces only the body of the snapshot store's `add` with the body of
@@ -525,15 +527,88 @@ zero model-specific Lean for the positive cases.
 
 Use `experimental-instance-calls` with the same five arguments as
 `experimental-instance-fields` and a fresh output directory. The combined
-host run rebuilds the field gate first and remains pending.
+host run rebuilds the field gate first. Review passed at `b1e515ed3`
+and the isolated host gate is pending.
+
+## Numeric bodies and production annotations
+
+G2 selections 18 and 19 now pair full production acceptance with
+finite certificates. Both snapshots export identical inputs for each
+selection. Together with 25 and 26, this brings the paired check to
+**4/42 per snapshot**. The remaining three selections with an empty
+constant schedule that reach body checking are 07, 14 and 15.
+These are Consensus and the two stores. The numeric proofs use the
+single-domain declaration pass in `InstanceInput`. They do not assume
+the result of the broader callable gate.
+
+| Lost Update request | Kernel result on the same graph | Corrupted packet rejected |
+| --- | --- | --- |
+| `one_proc` | Three-state closure | Rebuild the tree after removing one entry |
+| `two_procs` | Five states, violation of `State::no_lost_update` at occurrence and slot 0 | Remove an interior state while retaining both endpoints and the failure label |
+
+[InstanceIntFields](../../formal/experimental/f0029/InstanceIntFields.lean)
+keeps the signed literal value through contextual checking for a record
+field and a map comprehension. It records the map binder's pattern under
+the selected atom type. [InstanceArithmetic](../../formal/experimental/f0029/InstanceArithmetic.lean)
+checks the order, expected types and fuel of the production calls for
+addition of a literal, map length, equality and implication. These are
+static checking rules. Execution agreement for checked addition remains
+open.
+
+[InstanceRecord](../../formal/experimental/f0029/InstanceRecord.lean)
+and [InstanceMembers](../../formal/experimental/f0029/InstanceMembers.lean)
+use the actual field and variant tables. A local path must resolve in
+the binder scope and a constructor must be unshadowed. Each input
+uses the same proof for all six methods in source order, including
+the unrequested `terminated` predicate. The initializer comes first.
+Ordinary actions and predicates can occur on either side of the
+[shared dispatcher](../../formal/experimental/f0029/InstanceDispatch.lean).
+
+[InstanceProgram](../../formal/experimental/f0029/InstanceProgram.lean)
+checks distinct write sites, combines the summaries of all six bodies
+and adds the model reference writes. It proves the actual production
+checker result, the selected init and next definitions, and the matching
+state layout. [InstancePacket](../../formal/experimental/f0029/InstancePacket.lean)
+proves that in any translator context with that checker state the
+ordinary unit-zero type, resolution and pattern reads at every span
+match the summary. Conversion reads are absent. The kernel also rules
+out a checker result with the first direct integer field initializer
+retyped as `Nat`. This control changes a recorded entry, leaving the
+graph untouched.
+
+The two inputs used the same nine guarded Lean invocations from
+`InstanceInput` through `InstancePacket`, including the installation's
+`FiniteVerify`. With dependencies cached, summed wall time and maximum
+RSS were 14.98 s and 1,167,802,368 bytes for 18 and 14.56 s and
+1,176,141,824 bytes for 19. All axiom reports contained only
+`propext`, `Classical.choice` and `Quot.sound`. The original three
+fixtures also passed after extracting the dispatcher. This adds 18
+theorem declarations including private lemmas and controls. Two old
+theorems and the dispatcher moved unchanged. No prior proof bodies
+were edited and neither selection required model-specific Lean.
+
+Run `experimental-instance-numeric` with the installation, the original
+every-N checkout at `989b0adf6`, a second clean detached checkout at
+[14b535981](https://github.com/vrai-lang/vrai/commit/14b5359816e0e69c4e06a11c91357fd952af8559),
+the current and pinned G2 captures and a fresh output directory, all
+absolute paths. It runs the original five-example gate first and
+builds the newer literal and annotation rules in a separate directory.
+The [packet check](../../formal/experimental/f0029/instance_numeric.py)
+requires the fresh installed CLI artifact to match both retained
+artifacts after canonical encoding. It checks each receipt against
+its own verification packet. The local run re-exported all 84 requests,
+checked the retained artifacts and rejected changed report digests
+under Python `-OO`. The combined host run with fresh CLI results and
+independent review are pending.
 
 ## Boundary of the full checker proofs
 
-All five full checker examples use one file, direct selectors and one nonempty atom domain.
+All seven full checker examples use one file, direct selectors and one nonempty atom domain.
 The original three exercise integer fields, literal record returns,
-an actor dispatch and field comparisons. The G2 pair adds maps, variants,
+an actor dispatch and field comparisons. The G2 commit protocols add maps, variants,
 sets, guards, quantifiers, helper calls and payloads via the every-N
-proofs. There are no auxiliary invariant projections,
+proofs. Lost Update adds integer map values, addition and map length.
+There are no auxiliary invariant projections,
 imports, generic specializations or constraint filters here. This is
 one-way production acceptance for the checked examples. It establishes
 neither checker equivalence on arbitrary input nor semantic equivalence

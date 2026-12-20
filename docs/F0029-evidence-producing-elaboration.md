@@ -313,9 +313,15 @@ source declarations. Seven selections with empty constant schedules
 reach the start of body checking. In two others the literal subchecks
 now start at the actual entry to `defineConsts`. The order of writes
 across multiple constants still needs a proof.
-Full production checker acceptance paired with a certificate remains
-at 2/42 G2 selections. The installed receipt
-still covers the experimental semantics. The next shared work concerns
+[Checking numeric bodies](research/f0029-instance-agreement.md#numeric-bodies-and-production-annotations)
+brings full production checker acceptance paired with a certificate
+to 4/42 G2 selections per snapshot. Both Lost Update instances now
+connect the production checker state to the behavior, layout and
+annotation readers, including absence of conversions. The finite proof
+checks a three-state closure or a five-state violation trace on the
+same input. This additional check runs outside the installed driver.
+The installed receipt still covers the experimental semantics and
+coverage remains 20/42. The next shared work concerns
 range and alias definitions, body checking, translation and execution
 agreement, and user strengthening.
 
