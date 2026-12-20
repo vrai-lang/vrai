@@ -218,8 +218,9 @@ An action's body is statements and a tail.
 * A function touches no instance.
 * No parameter of a method or function has a type that names the state, a handler struct or
   an interface.
-* Each operation of an interface is implemented with the same kind, `self`, parameter types
-  and result type.
+* Each effect interface is well formed (`declCheck`), no type has a method defined twice, and
+  each operation of a bound interface is implemented with the same kind, `spec` flag, `self`,
+  parameter types and result type (`conformance`).
 * Each state field is typed `any I`, `Map<K, any I>`, or neither, with no instance or handler
   struct inside `K` or the field's type; each handler struct field holds no instance.
 -/
@@ -496,37 +497,6 @@ def stepReach (methods : List FnItem) (next : String) : List String :=
     acc ++ (acc.flatMap fun m => (methods.find? (·.name.text = m)).map selfCalls |>.getD []).filter (· ∉ acc)
   (List.range (methods.length + 1)).foldl (fun acc _ => grow acc |>.eraseDups) [next]
 
-/-- A type as a string, with `Self` and `handler` both written `Self`, or `none` for a type
-this check does not compare. -/
-def tyKey (handler : String) : Nat → TypeExpr → Option String
-  | 0, _ => none
-  | n + 1, .mk k _ =>
-    let all := fun (ts : List TypeExpr) =>
-      ts.foldr (fun t acc => match tyKey handler n t, acc with
-        | some a, some b => some (a :: b) | _, _ => none) (some [])
-    match k with
-    | .path ⟨[x], _⟩ [] => some (if x.text = "Self" ∨ x.text = handler then "Self" else x.text)
-    | .path ⟨segs, _⟩ args =>
-      (all args).map fun a => segs.foldl (fun acc t => acc ++ "." ++ t.text) "" ++ "<" ++
-        a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ">"
-    | .tuple ts => (all ts).map fun a => "(" ++ a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ")"
-    | _ => none
-
-/-- What is wrong with an implementation, if anything: each operation of the interface must
-be implemented with the same kind, `self`, parameter types and result type. -/
-def conformance (handler : String) (iface : TraitItem) (ops : List FnItem) : Option String :=
-  let key := tyKey handler 64
-  iface.items.findSome? fun t =>
-    match ops.find? (·.name.text = t.name.text) with
-    | none => some ("an operation not implemented: " ++ t.name.text)
-    | some f =>
-      if f.kind == t.kind && f.selfParam.isSome == t.selfParam.isSome &&
-          f.params.length == t.params.length &&
-          (f.params.zip t.params).all (fun (pf, pt) => match pf, pt with
-            | Param.mk _ a _, Param.mk _ b _ => (key a).isSome && key a == key b) &&
-          (key f.ret).isSome && key f.ret == key t.ret then none
-      else some ("an operation implemented with another signature: " ++ t.name.text)
-
 /-- A parameter type that holds no instance and no state: it names none of `bad`, and is no
 `any` type and no function type. -/
 def typeOk (bad : List String) : Nat → TypeExpr → Bool
@@ -536,6 +506,84 @@ def typeOk (bad : List String) : Nat → TypeExpr → Bool
     | .tuple ts => ts.all (typeOk bad n)
     | .range _ _ _ => true
     | _ => false
+
+/-- A range bound as a string: an integer literal, its negation, or a name. -/
+def boundKey : Expr → Option String
+  | .mk (.int n) _ => some (toString n)
+  | .mk (.unary .neg (.mk (.int n) _)) _ => some (toString (-n))
+  | .mk (.path ⟨[x], _⟩) _ => some x.text
+  | _ => none
+
+/-- A type as a string, with `Self` and each of `selfs` written `Self`, or `none` for a type
+this check does not compare. -/
+def tyKey (selfs : List String) : Nat → TypeExpr → Option String
+  | 0, _ => none
+  | n + 1, .mk k _ =>
+    let all := fun (ts : List TypeExpr) =>
+      ts.foldr (fun t acc => match tyKey selfs n t, acc with
+        | some a, some b => some (a :: b) | _, _ => none) (some [])
+    match k with
+    | .path ⟨[x], _⟩ [] => some (if x.text = "Self" ∨ x.text ∈ selfs then "Self" else x.text)
+    | .path ⟨segs, _⟩ args =>
+      (all args).map fun a => segs.foldl (fun acc t => acc ++ "." ++ t.text) "" ++ "<" ++
+        a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ">"
+    | .tuple ts => (all ts).map fun a => "(" ++ a.foldl (fun acc t => acc ++ "," ++ t) "" ++ ")"
+    | .range lo hi inc => match boundKey lo, boundKey hi with
+      | some a, some b => some (a ++ (if inc then "..=" else "..") ++ b)
+      | _, _ => none
+    | _ => none
+
+/-- Whether a trait method is a read: `&self`. -/
+def isRead (t : TraitMethod) : Bool := t.selfParam.any (·.mode == .borrow)
+
+/-- What is wrong with an effect interface's declaration, if anything, as the Rust checker
+reads it: no two operations share a name; a read gives no instance; any other operation is an
+`action` and not `spec`; one without `self` returns `Self`, and one with `self` returns `Self`
+or `(Self, T)`. In the interface, only `Self` and its own name mean `Self`. -/
+def declCheck (iface : TraitItem) : Option String :=
+  let names := iface.items.map (·.name.text)
+  let isSelf := fun (t : TypeExpr) => tyKey [iface.name.text] 64 t == some "Self"
+  if names.eraseDups.length ≠ names.length then some "two operations of an interface share a name"
+  else iface.items.findSome? fun t =>
+    if isRead t then
+      if typeOk ["Self", iface.name.text] 64 t.ret then none
+      else some ("a read that gives an instance: " ++ t.name.text)
+    else if t.kind != FnKind.action || t.isSpec then some ("an operation that is not an action: " ++ t.name.text)
+    else match t.selfParam, t.ret with
+      | none, r => if isSelf r then none else some ("a constructor that does not return Self: " ++ t.name.text)
+      | some _, r =>
+        if isSelf r then none else match r with
+        | .mk (.tuple [a, _]) _ => if isSelf a then none
+          else some ("an operation that returns neither Self nor Self and a result: " ++ t.name.text)
+        | _ => some ("an operation that returns neither Self nor Self and a result: " ++ t.name.text)
+
+/-- What is wrong with an implementation, if anything: each operation of the interface must
+be implemented with the same kind, `spec` flag, `self` (borrowed for a read), parameter types
+and result type, reading the interface's name as `Self` in the interface and the handler's name
+as `Self` in the implementation. -/
+def conformance (handler : String) (iface : TraitItem) (ops : List FnItem) : Option String :=
+  let mine := tyKey [handler] 64
+  let want := tyKey [iface.name.text] 64
+  iface.items.findSome? fun t =>
+    match ops.find? (·.name.text = t.name.text) with
+    | none => some ("an operation not implemented: " ++ t.name.text)
+    | some f =>
+      if f.kind == t.kind && f.isSpec == t.isSpec && f.selfParam.isSome == t.selfParam.isSome &&
+          (!isRead t || f.selfParam.any (·.mode == .borrow)) &&
+          f.params.length == t.params.length &&
+          (f.params.zip t.params).all (fun (pf, pt) => match pf, pt with
+            | Param.mk _ a _, Param.mk _ b _ => (mine a).isSome && mine a == want b) &&
+          (mine f.ret).isSome && mine f.ret == want t.ret then none
+      else some ("an operation implemented with another signature: " ++ t.name.text)
+
+/-- A type with a method defined twice across its implementations, if any. Rust refuses this
+for inherent and effect implementations; load refuses it for every implementation. -/
+def definedTwice (items : List Item) : Option String :=
+  let methods := items.flatMap fun
+    | .impl im => im.items.map fun f => im.ty.text ++ "::" ++ f.name.text
+    | _ => []
+  methods.findSome? fun m =>
+    if (methods.filter (· = m)).length > 1 then some ("a method defined twice: " ++ m) else none
 
 /-- The discipline over every method and function: no parameter type names one of `bad` (the
 state, the handler structs, the interfaces); an action is checked by `blockHandles`, with
@@ -601,11 +649,11 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
   | some g => .gap g
   | none => pure ()
   let bound ← mapM' (fun (i, h) => do
-      let iface ← opt ("effect " ++ i.text) (items.findSome? fun
+      let iface ← opt ("handle discipline: no effect interface " ++ i.text) (items.findSome? fun
         | .trait t => if t.keyword == .effect ∧ t.name.text = i.text ∧ t.typeParams = [] then some t else none
         | _ => none)
-      let st ← opt ("handler " ++ h.text) (structs.find? fun s => s.name.text = h.text ∧ s.typeParams = [])
-      let ops ← opt ("implementation of " ++ i.text) (items.findSome? fun
+      let st ← opt ("handle discipline: a handler that is not a struct: " ++ h.text) (structs.find? fun s => s.name.text = h.text ∧ s.typeParams = [])
+      let ops ← opt ("handle discipline: no implementation of " ++ i.text) (items.findSome? fun
         | .impl im =>
           if im.ty.text = h.text ∧ im.typeParams = [] ∧ im.traitPath.map (·.segments.map (·.text)) = some [i.text]
           then some im.items else none
@@ -613,6 +661,9 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       pure (i.text, (⟨iface, st, ops⟩ : EffectBinding)))
     (es.filterMap ModelEntry.handler?)
   let names := bound.map (·.1)
+  let effects := items.filterMap fun
+    | .trait t => if t.keyword == .effect ∧ t.typeParams = [] then some t else none
+    | _ => none
   let handlers := bound.map (·.2.struct.name.text)
   let plainType := typeOk (names ++ handlers) 64
   let fieldOk := fun (d : FieldDecl) => (ifaceOf names d.ty).isSome || plainType d.ty ||
@@ -621,6 +672,8 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | _ => false
   -- A model that binds no effect has no instances to discipline.
   match if names = [] then none
+      else if let some w := effects.findSome? declCheck then some w
+      else if let some w := definedTwice items then some w
       else if let some w := bound.findSome? (fun (_, b) => conformance b.struct.name.text b.iface b.ops) then
         some w
       else if !(state.fields.all fieldOk) ∨

@@ -284,6 +284,43 @@ theorem conformance_refusals :
     ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
   decide +kernel
 
+
+/-- **Interfaces and implementations are checked as Rust checks them.** Each fifth-round
+variant Rust rejects, and seven more controls, is refused at load with the reason given:
+- an implementation whose parameter, range, set, tuple or result types differ from the
+interface's, that drops `self` or adds a parameter, or that implements a `spec` read, a read or
+a borrowed read as a plain function, an action or a moving read;
+- an interface that names its handler as a result, has two operations of one name, has a read
+that gives an instance, an operation that is not an action, or a constructor that does not
+return `Self`;
+- a handler that is not a struct, and a method defined twice across two implementations on one
+handler, bound or not;
+- an implementation's own action, not an operation of the interface, called on an instance (the
+result shape is read from the interface, which has no such operation). -/
+theorem trait_refusals :
+    ([
+      (var6ExtraImplOpCalled, "handle discipline: unsupported use of an instance"),
+      (var6Q01ParamTypesSwapped, "handle discipline: an operation implemented with another signature: mix"),
+      (var6Q04TwoTraitsOneHandler, "handle discipline: a method defined twice: Cell::reset"),
+      (var6Q05bRangeParamDiffers, "handle discipline: an operation implemented with another signature: lim"),
+      (var6Q06bNestedTupleDiffers, "handle discipline: an operation implemented with another signature: nest"),
+      (var6Q07SpecVsFn, "handle discipline: an operation implemented with another signature: peek"),
+      (var6Q07bReadVsAction, "handle discipline: an operation implemented with another signature: peek"),
+      (var6Q08TraitNamesHandler, "handle discipline: an operation that returns neither Self nor Self and a result: reset"),
+      (var6Q09SetParamDiffers, "handle discipline: an operation implemented with another signature: st"),
+      (var6Q10SelfDropped, "handle discipline: an operation implemented with another signature: reset"),
+      (var6Q11ExtraParam, "handle discipline: an operation implemented with another signature: reset"),
+      (var6Q12RetNonselfDiffers, "handle discipline: an operation implemented with another signature: peek"),
+      (var6Q13TwoTraitsClashUnbound, "handle discipline: a method defined twice: Cell::reset"),
+      (var6DeclConstructorNotSelf, "handle discipline: a constructor that does not return Self: new"),
+      (var6DeclOpNotAction, "handle discipline: an operation that is not an action: reset"),
+      (var6DeclReadGivesInstance, "handle discipline: a read that gives an instance: copy"),
+      (var6DeclTwoOpsOneName, "handle discipline: two operations of an interface share a name"),
+      (var6HandlerNotStruct, "handle discipline: a handler that is not a struct: Tag"),
+      (var6ImplReadMovesSelf, "handle discipline: an operation implemented with another signature: peek")
+    ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
+  decide +kernel
+
 end SourceSem.EffectControls
 
 #print axioms SourceSem.EffectControls.mem_safe
@@ -297,5 +334,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.variant_refusals
 #print axioms SourceSem.EffectControls.commit_refusals
 #print axioms SourceSem.EffectControls.conformance_refusals
+#print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation

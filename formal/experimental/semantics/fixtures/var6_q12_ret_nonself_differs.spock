@@ -1,0 +1,94 @@
+type Node;
+
+effect Counter {
+    action new() -> Self;
+    action add(self, by: Int) -> (Self, Int);
+    action reset(self) -> Self;
+    fn peek(&self) -> Int;
+}
+
+struct Cell { n: Int }
+
+impl Counter for Cell {
+    action new() -> Self { Cell { n: 0 } }
+    action add(self, by: Int) -> (Self, Int) {
+        let m = self.n + by;
+        (Cell { n: m }, m)
+    }
+    action reset(self) -> Self { Cell { n: 0 } }
+    fn peek(&self) -> Bool { true }
+}
+
+struct State {
+    steps: Int,
+    seen_l: Int,
+    seen_c: Int,
+    seen_k: Node,
+    left: any Counter,
+    right: any Counter,
+    cells: Map<Node, any Counter>,
+    cells2: Map<Node, any Counter>,
+    cv: Map<Node, Int>,
+}
+
+impl State {
+    action init_good() -> State {
+        let p = Counter::new();
+        let q = Counter::new();
+        let c = Counter::new();
+        let c2 = Counter::new();
+        State {
+            steps: 0, seen_l: 0, seen_c: 0, seen_k: FIRST, left: p, right: q,
+            cells: { k -> c for k: Node }, cells2: { k -> c2 for k: Node }, cv: { k -> 0 for k: Node },
+        }
+    }
+
+
+    action bump_right(self) -> State {
+        require self.steps < 3;
+        let (h, r) = self.right.add(1);
+        Self { ..self, steps: self.steps + 1, right: h }
+    }
+
+    action bump_cell(self, k: Node) -> State {
+        require self.steps < 3;
+        let (h, r) = self.cells[k].add(1);
+        Self { ..self, steps: self.steps + 1, seen_c: r, seen_k: k, cells: self.cells.update(k, h) }
+    }
+
+    action bump_left(self) -> State {
+        require self.steps < 3;
+        let (l, r) = self.left.add(1);
+        Self { ..self, steps: self.steps + 1, seen_l: r, left: l }
+    }
+
+    action bump_x(self, j: Node) -> State {
+        require self.steps < 3;
+        let (h, r) = self.cells2[j].add(1);
+        Self { ..self, steps: self.steps + 1, cells2: self.cells2.update(j, h) }
+    }
+
+    action next_good(self) -> State {
+        any {
+            self.bump_left(),
+            self.bump_right(),
+            any k: Node { self.bump_cell(k) },
+            any j: Node { self.bump_x(j) },
+        }
+    }
+
+    fn ok(self) -> Bool { self.steps >= 0 }
+}
+
+
+const FIRST: Node;
+
+model good {
+    type Node = {a, b};
+    const FIRST = a;
+    type Counter = Cell;
+    init = State::init_good;
+    next = State::next_good;
+    invariants = [State::ok];
+    deadlock = false;
+}

@@ -976,6 +976,209 @@
    "message": "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
   }
  },
+ "var6_decl_constructor_not_self.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "an operation without `self` is the constructor: `action new(..) -> Self;`"
+  }
+ },
+ "var6_decl_op_not_action.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "reset is an operation of Counter: `action reset(self, ..)`, or a read `fn reset(&self, ..) -> T`"
+  }
+ },
+ "var6_decl_read_gives_instance.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a read of Counter gives a value, not a Counter"
+  }
+ },
+ "var6_decl_two_ops_one_name.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Counter has two operations reset"
+  }
+ },
+ "var6_extra_impl_op_called.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Counter has no operation extra"
+  }
+ },
+ "var6_handler_not_struct.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "the handler of Counter is a struct; Tag isn't one"
+  }
+ },
+ "var6_impl_read_moves_self.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::peek must be the read peek of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q00_control.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q01_param_types_swapped.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::mix must be the action mix of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q01b_param_names_swapped.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q02_extra_impl_op.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q03_impl_handler_in_tuple.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q03b_impl_handler_ret.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q04_two_traits_one_handler.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset is defined twice"
+  }
+ },
+ "var6_q04b_two_traits_distinct.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q05_range_param.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q05b_range_param_differs.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::lim must be the action lim of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q06_nested_tuple_ret.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q06b_nested_tuple_differs.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::nest must be the action nest of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q07_spec_vs_fn.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::peek must be the read peek of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q07b_read_vs_action.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::peek must be the read peek of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q07c_read_ok.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q08_trait_names_handler.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "an operation returns Counter, or Counter and a result: `-> (Counter, T)`"
+  }
+ },
+ "var6_q09_set_param_differs.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::st must be the action st of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q09b_set_param_same.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var6_q10_self_dropped.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset must be the action reset of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q11_extra_param.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset must be the action reset of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q12_ret_nonself_differs.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::peek must be the read peek of Counter, with Cell for Counter"
+  }
+ },
+ "var6_q13_two_traits_clash_unbound.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell::reset is defined twice"
+  }
+ },
  "var_dup_pattern.spock": {
   "exit": 150,
   "good": {

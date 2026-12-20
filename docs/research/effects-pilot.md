@@ -208,19 +208,19 @@ two checks.
     deferred.
   - Bounded table keys are still a gap.
 
-**Admission repair (after the checkpoint 12 reviews).** Four review rounds found shapes that
+**Admission repair (after the checkpoint 12 reviews).** Five review rounds found shapes that
 Rust rejects and load admitted: 6 shapes in the first round, 4 of 16 variants in the second,
-4 of 26 in the third, and 5 implementation mismatches in the fourth. Admission is now an
+4 of 26 in the third, 5 implementation mismatches in the fourth, and 3 interface and
+implementation checks in the fifth. Admission is now an
 allowlist of instance shapes (`blockHandles`), and every other shape is refused. These Rust
 rules are mirrored directly:
 - after an operation, a `require` and `one_of` are refused (`any` and refutable `let`s are
   refused everywhere);
 - an operation's result is bound as `h` when the interface declares it to return `Self`, and
   as `(h, r)` when it returns a pair;
-- each implementation provides every interface operation with the same kind, `self`,
-  parameter types and result type.
+- every interface and implementation check in the table below.
 
-The 61 review probes and variants are fixtures, with 23 more controls:
+The 83 review probes and variants are fixtures, with 30 more controls:
 - the 7 first-round probes, refused (`probe_refusals`);
 - the 16 second-round variants and 12 more controls, refused (`variant_refusals`). Two of
   them are refused by the record-literal check and the rest by the handle discipline. The 12
@@ -235,6 +235,8 @@ The 61 review probes and variants are fixtures, with 23 more controls:
   `commit_refusals`, each with its full reason;
 - 10 fourth-round variants, refused (`conformance_refusals`): implementations that differ from
   their interface, and `any` or a refutable `let` used as a value;
+- 22 fifth-round variants and 7 more controls. The refused ones are in `trait_refusals`, each
+  with its full reason;
 - shapes both checkers admit: names shadowed in nested blocks, branches and quantifiers, a
   pure block beside a live instance, quantifiers after an operation, and a `require` before one.
 
@@ -259,6 +261,36 @@ fixtures:
 - a handle name shadowed by a pure `let`;
 - refutable and wildcard `let`s after an operation;
 - `one_of` in init before an operation.
+
+The Rust checker's interface and implementation checks, and their counterparts at load. The
+first five rows mirror `check_decl` in the effects module and the rest `conforms` and the
+lowering's callable table. Each refused fixture's full reason is asserted in `trait_refusals`
+or `conformance_refusals`.
+
+| Rust check | Lean counterpart | Fixtures |
+| --- | --- | --- |
+| an interface has two operations of one name | `declCheck`: two operations of an interface share a name | `var6_decl_two_ops_one_name` |
+| a read gives no instance | `declCheck`: a read that gives an instance | `var6_decl_read_gives_instance` |
+| an operation other than a read is an `action`, not `spec` | `declCheck`: an operation that is not an action | `var6_decl_op_not_action` |
+| an operation without `self` returns `Self` | `declCheck`: a constructor that does not return Self | `var6_decl_constructor_not_self` |
+| an operation with `self` returns `Self` or `(Self, T)`, with only `Self` or the interface's name for `Self` | `declCheck`, where the handler's name is not `Self` | `var6_q08_trait_names_handler` |
+| the handler is a struct | the bound handler must be a struct | `var6_handler_not_struct` |
+| the handler implements every operation | `conformance`: an operation not implemented | `var5_m06` |
+| same kind (`action` or `fn`) | `conformance` | `var6_q07b`, `var6_decl_op_not_action` |
+| same `spec` flag | `conformance` | `var6_q07_spec_vs_fn` |
+| `self` present in both | `conformance` | `var6_q10_self_dropped` |
+| a read takes `&self` in the implementation | `conformance` | `var6_impl_read_moves_self` |
+| same number of parameters | `conformance` | `var6_q11_extra_param` |
+| same parameter types, the handler's name read as `Self` | `conformance`, comparing paths, tuples, sets and ranges with literal or named bounds | `var5_m07`, `var6_q01`, `var6_q05b`, `var6_q09`; admitted: `var6_q01b`, `var6_q05`, `var6_q09b` |
+| same result type | `conformance` | `var5_m01` to `m05`, `var6_q06b`, `var6_q12`; admitted: `var6_q03`, `var6_q03b`, `var6_q06` |
+| a method is defined once per type | `definedTwice`, over every implementation of a type | `var6_q04`, `var6_q13`; admitted: `var6_q04b` |
+| an operation called on an instance is one of the interface's | the result shape is read from the interface, so a call of anything else is refused | `var6_extra_impl_op_called`; admitted: `var6_q02_extra_impl_op` |
+
+Safe-direction differences:
+- `definedTwice` also counts methods of plain-trait implementations, which Rust keys apart.
+- A parameter or result type with a range whose bound is not a literal or a name is refused.
+- An operation implemented in an implementation other than the one for its interface is
+  refused as not implemented.
 
 What is proved about admission is agreement on these fixtures. It is not a proof that the
 allowlist implies Rust's discipline in general.

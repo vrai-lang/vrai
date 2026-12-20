@@ -1,5 +1,5 @@
-"""Regenerate SemFixtures.lean, SemAdmissionFixtures.lean and SemAdmissionFixtures2.lean from the
-fixture sources with a surface_ast_dump binary.
+"""Regenerate SemFixtures.lean and SemAdmissionFixtures{,2,3}.lean from the fixture sources with
+a surface_ast_dump binary.
 
 Usage: python3 -B fixtures.py DUMP
 
@@ -139,6 +139,35 @@ SOURCES = [
     ("var5N11QuantRefutableBody", HERE / "fixtures", "var5_n11_quant_refutable_body.spock"),
     ("var5N31AnyValueAfter", HERE / "fixtures", "var5_n31_any_value_after.spock"),
     ("var5N32AnyRangeValueAfter", HERE / "fixtures", "var5_n32_any_range_value_after.spock"),
+    ("var6ExtraImplOpCalled", HERE / "fixtures", "var6_extra_impl_op_called.spock"),
+    ("var6Q00Control", HERE / "fixtures", "var6_q00_control.spock"),
+    ("var6Q01ParamTypesSwapped", HERE / "fixtures", "var6_q01_param_types_swapped.spock"),
+    ("var6Q01bParamNamesSwapped", HERE / "fixtures", "var6_q01b_param_names_swapped.spock"),
+    ("var6Q02ExtraImplOp", HERE / "fixtures", "var6_q02_extra_impl_op.spock"),
+    ("var6Q03ImplHandlerInTuple", HERE / "fixtures", "var6_q03_impl_handler_in_tuple.spock"),
+    ("var6Q03bImplHandlerRet", HERE / "fixtures", "var6_q03b_impl_handler_ret.spock"),
+    ("var6Q04TwoTraitsOneHandler", HERE / "fixtures", "var6_q04_two_traits_one_handler.spock"),
+    ("var6Q04bTwoTraitsDistinct", HERE / "fixtures", "var6_q04b_two_traits_distinct.spock"),
+    ("var6Q05RangeParam", HERE / "fixtures", "var6_q05_range_param.spock"),
+    ("var6Q05bRangeParamDiffers", HERE / "fixtures", "var6_q05b_range_param_differs.spock"),
+    ("var6Q06NestedTupleRet", HERE / "fixtures", "var6_q06_nested_tuple_ret.spock"),
+    ("var6Q06bNestedTupleDiffers", HERE / "fixtures", "var6_q06b_nested_tuple_differs.spock"),
+    ("var6Q07SpecVsFn", HERE / "fixtures", "var6_q07_spec_vs_fn.spock"),
+    ("var6Q07bReadVsAction", HERE / "fixtures", "var6_q07b_read_vs_action.spock"),
+    ("var6Q07cReadOk", HERE / "fixtures", "var6_q07c_read_ok.spock"),
+    ("var6Q08TraitNamesHandler", HERE / "fixtures", "var6_q08_trait_names_handler.spock"),
+    ("var6Q09SetParamDiffers", HERE / "fixtures", "var6_q09_set_param_differs.spock"),
+    ("var6Q09bSetParamSame", HERE / "fixtures", "var6_q09b_set_param_same.spock"),
+    ("var6Q10SelfDropped", HERE / "fixtures", "var6_q10_self_dropped.spock"),
+    ("var6Q11ExtraParam", HERE / "fixtures", "var6_q11_extra_param.spock"),
+    ("var6Q12RetNonselfDiffers", HERE / "fixtures", "var6_q12_ret_nonself_differs.spock"),
+    ("var6Q13TwoTraitsClashUnbound", HERE / "fixtures", "var6_q13_two_traits_clash_unbound.spock"),
+    ("var6DeclConstructorNotSelf", HERE / "fixtures", "var6_decl_constructor_not_self.spock"),
+    ("var6DeclOpNotAction", HERE / "fixtures", "var6_decl_op_not_action.spock"),
+    ("var6DeclReadGivesInstance", HERE / "fixtures", "var6_decl_read_gives_instance.spock"),
+    ("var6DeclTwoOpsOneName", HERE / "fixtures", "var6_decl_two_ops_one_name.spock"),
+    ("var6HandlerNotStruct", HERE / "fixtures", "var6_handler_not_struct.spock"),
+    ("var6ImplReadMovesSelf", HERE / "fixtures", "var6_impl_read_moves_self.spock"),
     ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
     ("initOrder", SPECS, "examples/effects/init_order.spock"),
     ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),
@@ -172,9 +201,11 @@ def module(name: str, imports: str, dump: str, sources: list[tuple[str, Path, st
 
 
 def part(ident: str) -> int:
-    """Which module holds a fixture: 0 for `SemFixtures`, and 1 or 2 for the handle-discipline
+    """Which module holds a fixture: 0 for `SemFixtures`, and 1 to 3 for the handle-discipline
     probes and variants, which only the admission controls read. They are modules of their own,
     imported in a chain, to keep each module's output under the build's size limit."""
+    if ident.startswith("var6"):
+        return 3
     if ident.startswith(("var3", "var4", "var5")):
         return 2
     return 1 if ident.startswith(("probe", "var")) else 0
@@ -182,7 +213,9 @@ def part(ident: str) -> int:
 
 def main() -> None:
     dump = sys.argv[1]
-    module("SemAdmissionFixtures2", "import SemQuote", dump, [s for s in SOURCES if part(s[0]) == 2])
+    module("SemAdmissionFixtures3", "import SemQuote", dump, [s for s in SOURCES if part(s[0]) == 3])
+    module("SemAdmissionFixtures2", "import SemAdmissionFixtures3", dump,
+           [s for s in SOURCES if part(s[0]) == 2])
     module("SemAdmissionFixtures", "import SemAdmissionFixtures2", dump,
            [s for s in SOURCES if part(s[0]) == 1])
     module("SemFixtures", "import SemAdmissionFixtures", dump, [s for s in SOURCES if part(s[0]) == 0])
