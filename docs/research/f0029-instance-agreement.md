@@ -287,8 +287,9 @@ does not assert that the syntactic scan finds every semantic dependency,
 or that the ordinary schedule always works for forward references.
 The result is checked separately for each export. The theorem reduces
 `checkModelInfo` to the remaining production passes starting with
-`defineTypes`. Type checking constant values, evaluation agreement and
-type checking imported aliases in their interpretation units remain open.
+`defineTypes`. The [literal check](#literal-constant-values) below handles
+part of the remaining value work separately. Type checking imported
+aliases in their interpretation units remains open.
 
 Two controls keep the source fixed.
 
@@ -395,6 +396,66 @@ Use `experimental-instance-fields` with the same arguments as
 `experimental-instance-constants` and a fresh output directory. It
 rebuilds the entire prerequisite gate first. The combined host run
 remains pending.
+
+## Literal constant values
+
+On each G2 snapshot **27/42 selections** contain direct root-unit
+`Int` literals. The common [case](../../formal/experimental/f0029/InstanceValueCase.lean)
+requires a nonempty list and proves agreement for every matching
+declaration. The matches cover 53 of 104 constant declarations counted
+by selection, all supplied by the model. Eleven selections have only
+such declarations. The filter requires both units to be zero, an
+unqualified `Int` annotation and an integer literal node. For example,
+in EWD840 this includes the root `N` and excludes the imported
+`sync_termination_detection::N` whose value is a reference.
+
+* [InstanceLiteral](../../formal/experimental/f0029/InstanceLiteral.lean)
+  proves the production `constTy` and `withBody` expression checks for
+  a fresh declaration and occurrence. The ordinary recording contains
+  the exact type at the source span with no requested conversion.
+  In a fresh translation context for that key, production `trDest`
+  at any fuel of at least three yields the literal. Evaluating it under
+  checked 64-bit semantics gives the same result as `Raw.literal`.
+* [InstanceValues](../../formal/experimental/f0029/InstanceValues.lean)
+  ties the declaration, value unit and raw expression to the actual
+  production table after `declareConsts false` and `checkGivens`.
+  It proves agreement with the value looked up by key in the selected
+  evidence program's source and core tables, including constrained FIFO.
+  Each literal starts from the same declared state.
+* [InstanceConstantLoop](../../formal/experimental/f0029/InstanceConstantLoop.lean)
+  also proves the result of `Check.defineConsts` itself for a singleton
+  schedule. The [schedule check](../../formal/experimental/f0029/InstanceScheduleCase.lean)
+  covers selections 08, 10, 11, 22, 23 and 24. Both loops return
+  together with no diagnostics and exactly the predicted type and
+  occurrence updates.
+
+The loop starts from the declared state too. Production first runs
+`defineTypes`, `declareCallables`, `declareDerived` and `declareSpecs`.
+We still need to show that the relevant freshness and lookup facts
+survive those passes, compose writes across multiple declarations and
+connect the full translation context. There is no new claim of complete
+checker acceptance, arithmetic operator agreement or driver coverage.
+
+On both EWD840 exports the [control](../../formal/experimental/f0029/InstanceValueControl.lean)
+changes just the numeral at the same span. Translation and evaluation
+give a different result and the original core lookup rejects it.
+The two signed 64-bit endpoints evaluate successfully. One unit beyond
+either endpoint gives an evaluation fault. These boundary inputs are raw
+literal nodes, so this check makes no claim about parsing a minus sign.
+
+The guarded run rebuilt reader, type, constant and value cases for 29
+distinct inputs, including separate pinned exports for 08 and 09. It
+used the same isolated modules and exports as the field run. The value
+step took 53.93 summed wall seconds, peaking at 3,218,145,280 bytes for
+B-tree (5.83 s). The seven schedule checks took another 7.14 s and the
+two control runs 2.49 s. Axiom reports contained only `propext`,
+`Classical.choice` and `Quot.sound`. The templates add 20 theorem
+declarations including private lemmas and controls, no model-specific
+Lean and no edits to previous proof bodies.
+
+Use `experimental-instance-values` with the same five arguments as
+`experimental-instance-constants` and a fresh output directory. The
+combined host run, including the entire prerequisite gate, is pending.
 
 ## Boundary of the full checker proofs
 

@@ -1612,3 +1612,34 @@ experimental-instance-fields installation family current pinned out:
         check_case InstanceFieldCase
         if [[ "$slot" = current-14 ]]; then check_case InstanceFieldControl; fi
     done
+
+# Check the production Int literal subcomputations in the declared state.
+experimental-instance-values installation family current pinned out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    out={{quote(out)}}
+    just experimental-instance-constants {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    modules="$out/shared/modules"
+    for leaf in InstanceLiteral InstanceValues InstanceConstantLoop; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+    check_case() {
+        cp "$1.lean" "$dir/"
+        (cd "$dir" && python3 -B "$runner" --lean-path "$PWD:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$1.olean" "$1.lean")
+    }
+    for slot in current-{02,03,04,05,08,09,10,11,12,13,16,17,21,22,23,24,28,29,31,32,33,34,35,36,37,38,39} pinned-{08,09}; do
+        dir="$out/proof-$slot"
+        echo "Values $slot"
+        check_case InstanceValueCase
+        case "$slot" in
+            *-09) check_case InstanceValueControl ;;
+            *-08|*-10|*-11|*-22|*-23|*-24) check_case InstanceScheduleCase ;;
+        esac
+    done

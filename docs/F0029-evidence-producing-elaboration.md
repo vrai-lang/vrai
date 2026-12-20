@@ -295,7 +295,12 @@ evidence checker's state owner and atom domains to production type IDs.
 The [constant and use checks](research/f0029-instance-agreement.md#constant-declarations-and-use-bindings)
 also cover 42/42 per snapshot, including the qualified declaration
 order and the unit in which a supplied expression is interpreted.
-This leaves the types and evaluated values of constants open.
+The [constant value check](research/f0029-instance-agreement.md#literal-constant-values)
+connects 53 of 104 declarations across 27/42 selections per snapshot to
+production checking, translation and checked 64-bit literal evaluation.
+Six single-declaration selections also run both production constant
+loops from the declared state. Composing these checks with the
+intervening definition passes and handling other expressions remain open.
 The [field definition check](research/f0029-instance-agreement.md#state-fields-and-constructor-definitions)
 reaches 12/42 per snapshot. It checks the production state after
 `defineTypes`, including declaration IDs, source field order and the
