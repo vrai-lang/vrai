@@ -49,7 +49,6 @@ impl Captured {
 
     pub fn accepted(&self, reply: Claim, process: CheckerVerdict) -> Result<(u8, Value)> {
         let inventory = &self.frozen.inputs.inventory;
-        let identity = self.identity()?;
         let receipt = reply.input.clone();
         let exit = self.output.status.code().context("engine did not exit")?;
         let (claim, claims, mandatory) = match (&reply.result, &self.observed.report.outcome) {
@@ -130,6 +129,7 @@ impl Captured {
             }
             _ => bail!("checked conclusion contradicts the engine"),
         };
+        let identity = self.identity()?;
         let scope = CertifiedScope::SourceModel;
         let candidate = CertificationCandidate { identity: identity.clone(), scope, claim };
         let expected = Expected { identity: &identity, inventory, scope };

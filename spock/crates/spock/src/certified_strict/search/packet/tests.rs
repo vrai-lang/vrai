@@ -233,5 +233,6 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     corrupt_events(&two)?;
     same_cover_substitutions(directory, &source, &one)?;
     substitutions::run(directory, &source, &one, &two)?;
+    crate::certified_strict::search::checker::tests::replies(&one, &two)?;
     Ok(())
 }

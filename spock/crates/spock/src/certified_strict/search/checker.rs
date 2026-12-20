@@ -16,6 +16,9 @@ use std::{
 // downgrade that installation to the capture-only profile.
 const SEAL: Option<&str> = option_env!("VRAI_B3_SEAL");
 
+#[cfg(test)]
+pub(super) mod tests;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
