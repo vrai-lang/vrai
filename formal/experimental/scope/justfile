@@ -26,7 +26,7 @@ experimental-scope runner out:
             echo "firewall: $m imports outside Surface.Syntax" >&2; exit 1
         fi
     done
-    for m in ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls ScopeAudit; do
+    for m in ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls ScopeReceiptAudit ScopeBind ScopeAudit; do
         if grep -E '^import ' "$m.lean" | grep -vE '^import (Surface\.(Syntax|Json|Check\.Model)|Scope[A-Za-z]+)$'; then
             echo "firewall: $m imports outside Surface" >&2; exit 1
         fi
@@ -45,7 +45,7 @@ experimental-scope runner out:
         done
     )
     for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage \
-        ScopeReceipt ScopeSyntaxCheck ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls; do
+        ScopeReceipt ScopeSyntaxCheck ScopeFixtures ScopeControls ScopeDomain ScopeReceiptControls ScopeReceiptAudit; do
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" -DwarningAsError=true "$m.lean"
     done
     "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 ScopeAudit.lean > "$out/axioms.txt"
@@ -105,6 +105,12 @@ experimental-scope-mutants runner out:
          "      | _ => none", cover),
         ("M3 element sites", "ScopeClassify.lean",
          "    (inv.assumptions ++ inv.invariants).map (.element · d) ++\n", "", cover),
+        ("R1 reading: deadlock policy", "ScopeReceipt.lean",
+         "  | .deadlock => if b.deadlock.enabled then some .deadlock else none",
+         "  | .deadlock => some .deadlock", "ScopeReceipt"),
+        ("R2 source order: stability", "ScopeClassify.lean",
+         "  | y :: ys => if x.pos ≤ y.pos then x :: y :: ys else y :: insertSite x ys",
+         "  | y :: ys => if x.pos < y.pos then x :: y :: ys else y :: insertSite x ys", "ScopeClassify"),
     ]
     def build(src, dst, module):
         return subprocess.run([py, "-B", runner, "--lean-path", f"{dst}:{out}", lean, "-j1", "-M16384",
@@ -123,7 +129,7 @@ experimental-scope-mutants runner out:
         (src / file).write_text(text.replace(old, new))
         module = file.removesuffix(".lean")
         start = chain.index(module) if module in chain else len(chain)
-        early = next((m for m in chain[start:] if build(src, dst, m).returncode != 0), None)
+        early = next((m for m in chain[start:] if m != target and build(src, dst, m).returncode != 0), None)
         if early:
             failed.append(f"{name}: {early} failed before the target"); continue
         if build(src, dst, target).returncode == 0:
@@ -134,9 +140,10 @@ experimental-scope-mutants runner out:
     print("all mutants red; the unmutated targets in OUT are green")
     PY
 
-# Joint identity regression against the independent semantics (#531). Supply the lane
-# runner, an out directory already built by experimental-scope, and the directory holding
-# the semantics modules.
+# Joint identity regression and end-to-end receipts against the independent semantics
+# (#531, #581). Supply the lane runner, an out directory already built by
+# experimental-scope, and the directory holding the semantics modules, including
+# SemVerdict and SemVerdictControls.
 experimental-scope-joint runner out semantics:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -156,15 +163,135 @@ experimental-scope-joint runner out semantics:
     if grep -E '^import ' ScopeJoint.lean | grep -vE '^import (ScopeControls|SemSystem)$'; then
         echo "firewall: ScopeJoint imports outside the two lanes" >&2; exit 1
     fi
+    if grep -E '^import ' ScopeReceiptJoint.lean | grep -vE '^import (ScopeReceipt|SemVerdictControls)$'; then
+        echo "firewall: ScopeReceiptJoint imports outside the two lanes" >&2; exit 1
+    fi
+    if grep -E '^import ' ScopeReceiptJointAudit.lean | grep -vE '^import ScopeReceiptJoint$'; then
+        echo "firewall: ScopeReceiptJointAudit imports outside the joint receipts" >&2; exit 1
+    fi
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     (
         cd "$semantics"
-        for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem; do
+        for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict SemFixtures \
+            SemVerdictControls; do
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" "$m.lean"
         done
     )
-    "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/ScopeJoint.olean" -DwarningAsError=true ScopeJoint.lean
+    for m in ScopeJoint ScopeReceiptJoint ScopeReceiptJointAudit; do
+        "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" -DwarningAsError=true "$m.lean"
+    done
+
+# Bind real installed-driver reports to the classifier (#581). Supply the lane runner, an out
+# directory built by experimental-scope, and an installation from the f0029
+# experimental-driver-install recipe. For each case the installed CLI certifies the model;
+# the installation's exporter re-reads the input independently and must agree with the
+# report's graph; the ScopeBind leaf computes the admitted Binding from that export alone;
+# and the report's ordered requests, slot, mode and mandatory rows must match it. Tampered
+# reports (exchanged duplicates, a wrong slot, a substituted model) must not match.
+experimental-scope-bind runner out installation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    installation={{quote(installation)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* && -f "$out/ScopeReceipt.olean" && -f "$out/Surface/Json.olean" ]]
+    [[ "$installation" = /* && -x "$installation/spock" && -x "$installation/proof-only/surface_ast_dump" ]]
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    "$py" -B - "$py" "$runner" "$lean" "$out" "$installation" "$PWD" <<'PY'
+    import copy, json, pathlib, shutil, subprocess, sys, tempfile
+    py, runner, lean, out, inst, here = sys.argv[1:]
+    here = pathlib.Path(here)
+    repo = here.parents[2]
+    cases = [(repo / "spock/specs/lost_update.spock", "one_proc"),
+             (repo / "spock/specs/lost_update.spock", "two_procs"),
+             (here / "fixtures/joint.spock", "joint")]
+    def certify(path, model):
+        run = subprocess.run([f"{inst}/spock", "check", "--experimental-certify=finite", "--json",
+                              "--model", model, path.name], cwd=path.parent, capture_output=True, text=True)
+        report = json.loads(run.stdout.splitlines()[0])
+        assert report["exit"] == run.returncode, (model, report["exit"], run.returncode)
+        return report
+    def bind(path, model, options):
+        work = pathlib.Path(tempfile.mkdtemp(prefix="bind-", dir=out))
+        dump = subprocess.run([f"{inst}/proof-only/surface_ast_dump", path.name], cwd=path.parent,
+                              check=True, capture_output=True, text=True).stdout
+        (work / "surface.json").write_text(dump)
+        (work / "selection").write_text(model)
+        (work / "options.json").write_text(json.dumps(options))
+        shutil.copyfile(here / "ScopeBind.lean", work / "ScopeBind.lean")
+        subprocess.run([py, "-B", runner, "--lean-path", f"{work}:{out}", lean, "-j1", "-M16384",
+                        "-DwarningAsError=true", "ScopeBind.lean"], cwd=work, check=True, capture_output=True)
+        binding = json.loads((work / "binding.json").read_text())
+        surface = json.loads(dump)
+        shutil.rmtree(work)
+        return surface, binding
+    def mismatch(report, surface, binding, model):
+        """The first disagreement between a report and the source binding, or None."""
+        ev, art = report["evidence"], report["artifact"]
+        if art["surface"] != surface: return "graph"
+        if art["selection"] != model or binding is None or binding["model"] != model: return "selection"
+        if binding["mode"] != "proof_only": return "mode"
+        keys = [c["subject"]["key"] for c in ev["claims"]]
+        invs = binding["invariants"]
+        if len(keys) != len(invs): return "request count"
+        for k, o in zip(keys, invs):
+            if (k["kind"] != "invariant" or k["name"] != "::".join(o["key"]) or k["occurrence"] != o["index"]
+                    or k["origin"]["setting"]["position"] != o["index"]):
+                return f"request {o['index']}"
+        mandatory = [row["subject"] for row in ev["mandatory"]]
+        if ("assumptions" in mandatory) != bool(binding["assumptions"]): return "assumptions"
+        if ("deadlock" in mandatory) != binding["deadlock"]: return "deadlock"
+        concl = ev["conclusion"]
+        if concl["status"] == "violation":
+            slots = binding["slots"]
+            k = concl["key"]
+            if not (0 <= concl["slot"] < len(slots)) or slots[concl["slot"]] != {"request": k["occurrence"]}:
+                return "slot"
+            if k != keys[k["occurrence"]]: return "violated request"
+        return None
+    failed = []
+    reports = {}
+    for path, model in cases:
+        report = certify(path, model)
+        options = [["experimental-certify", "finite"], ["json", ""], ["model", model]]
+        surface, binding = bind(path, model, options)
+        reports[model] = (report, surface, binding)
+        why = mismatch(report, surface, binding, model)
+        print(f"{'bound' if why is None else 'UNBOUND'} {model}: {report['verdict']}, "
+              f"{len(binding['invariants']) if binding else 0} requests", flush=True)
+        if why: failed.append(f"{model}: {why}")
+    # Controls: each tampered report must disagree with the source binding.
+    def tamper(model, edit, expect):
+        report, surface, binding = copy.deepcopy(reports[model])
+        edit(report)
+        why = mismatch(report, surface, binding, model)
+        print(f"{'red ' if why == expect else 'MISS'} {model}: {expect}", flush=True)
+        if why != expect: failed.append(f"control {model} {expect}: got {why}")
+    def swap(r):
+        c = r["evidence"]["claims"]; c[0], c[2] = c[2], c[0]
+    def slot(r):
+        r["evidence"]["conclusion"]["slot"] += 1
+    tamper("joint", swap, "request 0")
+    tamper("two_procs", slot, "slot")
+    one, two = reports["one_proc"], reports["two_procs"]
+    why = mismatch(one[0], two[1], two[2], "two_procs")
+    print(f"{'red ' if why == 'selection' else 'MISS'} one_proc report for two_procs: selection", flush=True)
+    if why != "selection": failed.append(f"control substituted model: got {why}")
+    if failed:
+        print("\n".join(failed), file=sys.stderr); sys.exit(1)
+    print("every installed report is bound to the classifier's inventory")
+    PY
 
 # Regenerate ScopeFixtures.lean. Supply the absolute path of a built surface_ast_dump.
 experimental-scope-fixtures dump:
