@@ -998,3 +998,11 @@ experimental-grammar-export table inputs binary out workers="2":
 
 experimental-grammar-test:
     python3 -B -m unittest discover -s ci/experimental/grammar -p 'test_*.py' -v
+
+# Experimental Linux CI only. No restored target directory or result receipts.
+experimental-clean-install:
+    python3 -IB ci/experimental/grammar/install.py build
+
+# Exercise the same controls against a supplied binary without claiming a clean build.
+experimental-installed-controls binary:
+    python3 -IB ci/experimental/grammar/install.py {{quote(binary)}}
