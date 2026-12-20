@@ -100,6 +100,47 @@ the same source bytes, graph, domain, mandatory and declared outcomes,
 certification assumptions, conclusions and artifacts across invocations.
 Production correspondence and any new blind trial remain separate decisions.
 
+## Installed development comparison
+
+The `installed` recipe in the challenge justfile ran from `467350569`
+against the installation built at `d55cfdc06`. The checker, exporter and
+CLI fingerprints match the barrier run. The baseline is the public
+development cohort at `33c143177`. The `readings` comparison passed on
+all five pairs of retained packets. Each command selected its strategy
+automatically in one attempt. The source bytes, graphs, declared and
+mandatory outcomes, certification assumptions and proof artifacts matched.
+
+* Publish and bounded publish both certified `recorded` at every positive
+  worker count with deadlock checking. Only bounded publish has a generated
+  check, the bound at slot zero before the user request.
+* Unchanged tcommit certified `consistent` with deadlock checking disabled.
+  It exercises the single-map generator. Strengthened prepared 2PC uses
+  the record generator with deadlock checking enabled and requests
+  `consistent`, `all_prepared`, `decision` and `votes` in that order.
+  Both cover every positive manager count and retain the three-manager
+  anchor.
+* Premature commit still produced a one-step finite violation of
+  `State::all_prepared`, occurrence 1, slot 1, at the three-manager anchor.
+
+Values are baseline → current. Step time is the `ParametricStep` phase
+within verification. The finite replay has no induction step.
+
+| Input | Elapsed s | Verifier s | Step s | Verifier peak MiB | Current receipt prefix |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Publish | 37.07 → 34.14 | 15.40 → 13.14 | 1.36 → 1.07 | 1035.0 → 1060.4 | `a08892a5034f` |
+| Bounded publish | 32.69 → 30.53 | 12.15 → 11.75 | 1.05 → 0.95 | 1060.0 → 1036.4 | `5d1d0b8ee974` |
+| Tcommit | 46.86 → 35.22 | 19.80 → 13.64 | 2.06 → 1.25 | 1122.0 → 1117.5 | `d7a9e407c611` |
+| Prepared | 87.43 → 81.41 | 40.41 → 34.45 | 2.66 → 2.69 | 1723.0 → 1727.7 | `9dc749f3e9a2` |
+| Premature | 4.69 → 4.51 | 2.66 → 2.67 | n/a | 993.6 → 998.7 | `4f8c87f7c63c` |
+
+Summing unrounded times, the five commands took 208.75 → 185.80 s
+including 90.42 → 75.66 s of verification. The largest per-input peak
+increase was 25.5 MiB on publish. Prepared remained the largest proof,
+with a 4.7 MiB peak increase and 0.03 s more step time. Premature replay
+verification rose by 0.01 s. These are single observations with different
+tool builds and uncontrolled host load. They establish preservation of
+the measured guarantees but cannot isolate a speedup from the generator.
+
 ## Distinguishing deadlock from an invariant violation
 
 The `deadlock` recipe changes only the guard on `start`. Every peer must
