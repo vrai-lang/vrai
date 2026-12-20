@@ -35,17 +35,70 @@ input dump declaration out:
 
 # The original selector suffices for anchor controls. No every-size trial here.
 test runner modules dump declaration out:
+    just input {{quote(dump)}} {{quote(declaration)}} {{quote(out)}}
+    just _compile {{quote(runner)}} {{quote(modules)}} {{quote(out)}} InductionSelect
+    just _compile {{quote(runner)}} {{quote(modules)}} {{quote(out)}} FamilyHoldoutControls
+
+_compile runner modules out leaf:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
-    just input {{quote(dump)}} {{quote(declaration)}} "$out"
+    leaf={{quote(leaf)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$out" = /* && "$modules$out" != *:* ]]
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in InductionSelect FamilyHoldoutControls; do
-        df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
-        (cd "$out" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
-            -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
-    done
+    df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
+    (cd "$out" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+
+audit-input out:
+    mkdir -m 700 {{quote(out)}}
+    cp AuditImports.lean {{quote(out)}}/
+
+audit runner modules out:
+    just audit-input {{quote(out)}}
+    just _compile {{quote(runner)}} {{quote(modules)}} {{quote(out)}} AuditImports
+    just audit-check {{quote(modules)}} {{quote(out)}}
+
+# Match the *local* frozen cache. A different build may have different object bytes.
+audit-check modules out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B - {{quote(modules)}} {{quote(out)}} <<'PY'
+    import hashlib
+    from pathlib import Path
+    import sys
+
+    modules, out = map(Path, sys.argv[1:])
+    src = Path.cwd().parent
+    names = (out / "imports.txt").read_text().splitlines()
+    if len(names) != 100 or len(set(names)) != 100:
+        raise SystemExit("expected exactly 100 distinct project dependencies")
+
+    def fingerprint(files: dict[str, Path]) -> str:
+        result = hashlib.sha256()
+        for name, file in sorted(files.items()):
+            digest = hashlib.sha256(file.read_bytes()).hexdigest()
+            result.update(f"{digest}  {name}\n".encode())
+        return result.hexdigest()
+
+    sources = {"InductionSelect": src / "DriverSelect.lean",
+               "ParametricInput": src / "ParametricInput.lean",
+               "FamilyActionEvidence": src / "FamilyActionEvidence.lean"}
+    objects = {}
+    for name in names:
+        leaf = Path(*name.split("."))
+        local = src / leaf.with_suffix(".lean")
+        sources[name] = local if local.is_file() else src.parents[1] / leaf.parts[0] / leaf.with_suffix(".lean")
+        objects[name] = modules / leaf.with_suffix(".olean")
+    for files, frozen in (
+        (sources, "269684959317dacdabd476a69361dd9403e1e41f899131028d9d8141da27ab6a"),
+        (objects, "252b770ee7e68fdc0970a1b7979e57419cfd1cc131410ab22dc41cdf7da7e7b0"),
+    ):
+        actual = fingerprint(files)
+        print(len(files), actual)
+        if actual != frozen:
+            raise SystemExit("dependency fingerprint differs from local freeze")
+    PY
