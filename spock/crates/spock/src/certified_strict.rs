@@ -31,10 +31,10 @@ use spock_ir::Program;
 use spock_report::evidence::{
     CandidateClaim, CertificationCandidate, CertificationSetup, CertifiedScope, CheckerVerdict,
     ClaimKind, ClaimResult, Digest, EngineObservation, EntryPath, EvidenceError, ExecutionProfile,
-    Expected, Generator, Mandatory, MandatoryResult, ModelBinding, ModelKey, Name, OmissionReason,
-    Origin, QualifiedName, RawExecution, RawViolation, Request, RequestInventory, RequestKey,
-    Resolution, RunIdentity, RunScope, SourceSite, StrictVerdict, Text, ToolIdentity,
-    VerificationReport, accept, strict, wire::ReportRecord,
+    Expected, Mandatory, MandatoryResult, ModelBinding, ModelKey, Name, OmissionReason, Origin,
+    QualifiedName, RawExecution, RawViolation, Request, RequestInventory, RequestKey, Resolution,
+    RunIdentity, RunScope, SourceSite, StrictVerdict, Text, ToolIdentity, VerificationReport,
+    accept, strict, wire::ReportRecord,
 };
 
 /// The flag that selects this path. It is removed before the collector sees the arguments.
@@ -123,8 +123,17 @@ fn execute(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -> Print
         printed.files = local.files.keys().cloned().collect();
         let identity = expected_identity(&selection, &local, &pins, &nonce)?;
         let inventory = inventory(&selection.model_key()?, &local.program, &local.names)?;
-        let report = if local.expect_is_set {
-            unsupported(identity, inventory)?
+        let report = if !local.program.model.refinements.is_empty() {
+            unsupported(identity, inventory, "refinement certification is unsupported", |kind| {
+                kind == ClaimKind::Refinement
+            })?
+        } else if local.expect_is_set {
+            unsupported(
+                identity,
+                inventory,
+                "the model's expect setting is not part of a certified run",
+                ClaimKind::is_safety,
+            )?
         } else {
             let collected = collect(&directory, &nonce)?;
             printed.engine = Some(json!({"exit": collected.exit, "report": collected.report}));
@@ -159,7 +168,7 @@ fn judge(
     // lowered from the files it read, not only one whose sources digest the collector claims.
     // Compared as the checker reads it: serialized, without derived fields IR never writes.
     let mut lowered = local.program.clone();
-    lowered.files = local.names.clone();
+    lowered.files = local.names.files.clone();
     if serde_json::to_value(&lowered).ok() != packet.value.get("program").cloned() {
         return fail(
             EvidenceError::Rejected(spock_report::evidence::Rejection::Identity),
@@ -206,19 +215,20 @@ fn judge(
     .or_else(|error| fail(error.clone(), format!("evidence does not assemble: {error:?}")))
 }
 
-/// A model whose `expect` is not the default is outside a certified run: classified from the
-/// CLI's own lowering, before any collector runs, so no search or tool failure can mask it.
+/// Refuse from the CLI's own lowering before a collector or checker can mask the reason.
 fn unsupported(
     identity: RunIdentity,
     inventory: RequestInventory,
+    reason: &str,
+    applies: fn(ClaimKind) -> bool,
 ) -> Result<VerificationReport, Failure> {
     let affected = inventory
         .requests()
         .iter()
-        .filter(|r| r.key.kind.is_safety())
+        .filter(|r| applies(r.key.kind))
         .map(|r| r.key.clone())
         .collect();
-    let reason = text("the model's expect setting is not part of a certified run")?;
+    let reason = text(reason)?;
     let claim = CandidateClaim::Unsupported { reason, affected };
     let candidate = CertificationCandidate {
         identity: identity.clone(),
@@ -324,11 +334,17 @@ impl Selection {
     }
 }
 
+/// Source names from this lowering, independent of the collector's artifact.
+struct RequestNames {
+    /// The program's files, relative to the root, in its order.
+    files: Vec<String>,
+    refinements: Vec<spock_types::RefinementRequest>,
+}
+
 /// The model as this process lowers it, and the source files it reads.
 struct Local {
     program: Program,
-    /// The program's files, relative to the root, in its order.
-    names: Vec<String>,
+    names: RequestNames,
     files: BTreeMap<String, String>,
     /// The collector's `graph` digest: entry, contents and resolution edges.
     graph: Digest,
@@ -380,6 +396,7 @@ impl Local {
         let edges = Local::edges(selection, &source)?;
         let graph = python_digest(&json!([selection.entry, files, edges]))?;
         let expect_is_set = loaded.expect != spock_types::Expect::Ok;
+        let names = RequestNames { files: names, refinements: loaded.refinement_requests };
         Ok(Local { program: loaded.program, names, files, graph, expect_is_set })
     }
 
@@ -556,6 +573,7 @@ fn request_keys(
     model: &ModelKey,
     program: &Program,
     files: &[String],
+    refinements: &[spock_types::RefinementRequest],
 ) -> Result<Vec<RequestKey>, Failure> {
     let site = |span: spock_ir::Span| -> Result<SourceSite, Failure> {
         let Some(file) = files.get(span.file as usize) else {
@@ -587,8 +605,34 @@ fn request_keys(
         });
     };
     let m = &program.model;
+    // Lowering appends one step and the initial and fairness properties for each
+    // refinement. Account for each generated check exactly once, without interpreting
+    // a display label as a declaration or discarding any user-written checks.
+    if refinements.len() != m.refinements.len() {
+        return malformed("refinement source inventory mismatch");
+    }
+    let mut steps = m.step_properties.as_slice();
+    let mut properties = m.properties.as_slice();
+    for (source, lowered) in refinements.iter().zip(&m.refinements).rev() {
+        let Some((&step, rest)) = steps.split_last() else {
+            return malformed("missing refinement step");
+        };
+        if step != source.step || function(step)?.span != source.span || lowered.map != source.map {
+            return malformed("refinement step or mapping mismatch");
+        }
+        steps = rest;
+        for _ in 0..=lowered.fairness.len() {
+            let Some((property, rest)) = properties.split_last() else {
+                return malformed("missing refinement property");
+            };
+            if property.span != source.span {
+                return malformed("refinement property site mismatch");
+            }
+            properties = rest;
+        }
+    }
     for (kind, list) in
-        [(ClaimKind::Invariant, &m.invariants), (ClaimKind::StepProperty, &m.step_properties)]
+        [(ClaimKind::Invariant, m.invariants.as_slice()), (ClaimKind::StepProperty, steps)]
     {
         for (position, id) in list.iter().enumerate() {
             let f = function(*id)?;
@@ -596,21 +640,23 @@ fn request_keys(
             push(kind, name(&f.name)?, origin);
         }
     }
-    for property in &m.properties {
+    for property in properties {
         push(
             ClaimKind::Temporal,
             name(&property.name)?,
             Origin::Source { site: site(property.span)? },
         );
     }
-    for (index, refinement) in m.refinements.iter().enumerate() {
-        let map = function(refinement.map)?;
-        let origin = Origin::Generated {
-            by: Generator::Refinement,
-            site: site(map.span)?,
-            index: index as u32,
+    for (position, refinement) in refinements.iter().enumerate() {
+        let Ok(position) = u32::try_from(position) else {
+            return malformed("too many refinement entries");
         };
-        push(ClaimKind::Refinement, name(&map.name)?, origin);
+        let origin = Origin::Refinement {
+            site: site(refinement.span)?,
+            mapping: name(&function(refinement.map)?.name)?,
+            position,
+        };
+        push(ClaimKind::Refinement, name(&refinement.target)?, origin);
     }
     Ok(keys)
 }
@@ -618,9 +664,9 @@ fn request_keys(
 fn inventory(
     model: &ModelKey,
     program: &Program,
-    files: &[String],
+    names: &RequestNames,
 ) -> Result<RequestInventory, Failure> {
-    let requests = request_keys(model, program, files)?
+    let requests = request_keys(model, program, &names.files, &names.refinements)?
         .into_iter()
         .map(|key| Request { key, resolution: Resolution::Resolved })
         .collect();
@@ -883,7 +929,7 @@ impl Packet {
         program.model.properties.clear();
         program.model.refinements.clear();
         let files = program.files.clone();
-        request_keys(model, &program, &files)
+        request_keys(model, &program, &files, &[])
     }
 
     fn candidate(

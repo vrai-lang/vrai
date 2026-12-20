@@ -157,7 +157,7 @@ impl Fixture {
     /// The collector's artifact for a pass of `demo`, as JSON.
     fn ok(&self) -> Value {
         let mut program = serde_json::to_value(&self.local.program).unwrap();
-        program["files"] = json!(self.local.names);
+        program["files"] = json!(self.local.names.files);
         let requested = json!({
             "entry": "main.spock", "model": "demo", "bindings": "00",
             "sources": "00",

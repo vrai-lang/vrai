@@ -359,6 +359,13 @@ pub enum Origin {
         site: SourceSite,
         position: u32,
     },
+    /// A `refines` entry. The request name is the resolved target spec. The mapping,
+    /// written entry span and list position distinguish uses of that spec.
+    Refinement {
+        site: SourceSite,
+        mapping: QualifiedName,
+        position: u32,
+    },
     Generated {
         by: Generator,
         site: SourceSite,

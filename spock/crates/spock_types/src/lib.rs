@@ -95,6 +95,20 @@ pub struct Loaded {
     /// What the model may get wrong without failing to load: a `symmetry` the code may
     /// break ([`symmetry`]).
     pub warnings: Vec<Warning>,
+    /// Effective source entries in the same order as the IR refinements.
+    #[cfg(feature = "experimental-certified-run")]
+    pub refinement_requests: Vec<RefinementRequest>,
+}
+
+/// Names and provenance lost in the display labels of generated refinement checks.
+/// Only the certification inventory uses these, outside the serialized IR.
+#[cfg(feature = "experimental-certified-run")]
+#[derive(Clone, Debug)]
+pub struct RefinementRequest {
+    pub target: String,
+    pub span: spock_ir::Span,
+    pub map: spock_ir::FnId,
+    pub step: spock_ir::FnId,
 }
 
 /// What a model may get wrong without failing to load, with what to do about it.
