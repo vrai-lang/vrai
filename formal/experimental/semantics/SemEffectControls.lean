@@ -344,6 +344,23 @@ theorem keyed_log_safe :
   ⟨checkSafe_sound keyed_log_mem_closed, keyed_log_mem_count,
     checkSafe_sound keyed_log_tail_closed, keyed_log_tail_count⟩
 
+/-- At load, the generated check is present and holds at every start. -/
+def startsChecked (g : Surface.Graph) (m : String) : Bool :=
+  match load g m with
+  | .ready ctx starts =>
+    ctx.frame.bounded == .ok true &&
+      starts.all fun v => generated ctx.frame v == .ok (some (.verdict .holds))
+  | _ => false
+
+/-- **The corpus effect models, accounted.** Each of the three corpus effect models bounds a
+table key (`Map<Node, ...>`, `Node = 0..2`), so each has the generated check, and it holds at
+every start. `keyed_log_safe` checks the two `keyed_log` closures; the 625-state
+`two_counters` closure is not checked here. -/
+theorem corpus_bounded_keys :
+    startsChecked keyedLog "mem" = true ∧ startsChecked keyedLog "tail" = true ∧
+    startsChecked twoCounters "m" = true := by
+  decide +kernel
+
 theorem keyed_isolation :
     isolatedOver countersPilot "good" (closureOf countersPilot "good" 256) = true ∧
     isolated (ct0 (cell 10) (cell 20)) (ct 1 10 20 10 20 (cell 10) (cell 20) 1 0 1 0 (cell 0) (cell 1))
@@ -430,4 +447,5 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.bounded_nested_keys
 #print axioms SourceSem.EffectControls.bounded_pair_keys
 #print axioms SourceSem.EffectControls.keyed_log_safe
+#print axioms SourceSem.EffectControls.corpus_bounded_keys
 #print axioms SourceSem.EffectControls.keyed_isolation

@@ -125,9 +125,14 @@ def scalarType (fr : Frame) (x : String) : Bool :=
       | some cs => cs.all fun | ⟨_, .none, _⟩ => true | _ => false
       | none => false)
 
+/-- Whether `f` holds of some type, reading every type, so that a gap in any of them is a gap
+whatever the others give, as the `Map` case reads both its key and value types. -/
 def anyRes (f : TypeExpr → Res Bool) : List TypeExpr → Res Bool
   | [] => .ok false
-  | t :: ts => do if ← f t then pure true else anyRes f ts
+  | t :: ts => do
+    let b ← f t
+    let r ← anyRes f ts
+    pure (b || r)
 
 /-- Does a declared type state a bound anywhere, including in a variant's positional
 payloads and through a range alias? A type shape this slice does not read is a gap, so an

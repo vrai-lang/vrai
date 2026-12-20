@@ -370,3 +370,24 @@ Still gaps: a pair pattern in a quantifier binder (`any (a, b): ...`), tuples ot
 pairs, pairs of non-scalar types as binder domains, and the other type shapes `typeBound`
 does not read.
 
+### Corpus accounting
+
+The semantics carries three corpus effect models, each with a table keyed by `Node = 0..2`.
+
+| Model | Rust | Source semantics |
+| --- | --- | --- |
+| `keyed_log` `mem` | ok, 103 states | `Safe`, closure of 103 states (`keyed_log_safe`) |
+| `keyed_log` `tail` | ok, 83 states | `Safe`, closure of 83 states (`keyed_log_safe`) |
+| `two_counters` `m` | ok, 625 states | loads; the generated check is present and holds at the start (`corpus_bounded_keys`); the closure is not checked (it exceeded 16 GiB under `decide +kernel`) |
+
+Before this work, all three were gaps at the bounded table key. No other corpus model is
+imported by the semantics (besides `specs/lost_update.spock`, which has no table key bound), so
+this account claims nothing about the rest of the corpus. `typeBound` also reads every payload
+type of a variant now (`anyRes` no longer stops at the first bounded one), so an unread payload
+type is a gap whatever the others give, as in the `Map` case.
+
+The checkpoints, in order: keys read and their controls (`bounded_keys`); `keyed_log_safe`;
+keys in sequences and handler instances (`bounded_nested_keys`); pair keys
+(`bounded_pair_keys`); the general statement (`checks_keys_in_range`); this account
+(`corpus_bounded_keys`).
+
