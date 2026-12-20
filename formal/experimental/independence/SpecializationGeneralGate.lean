@@ -11,6 +11,7 @@ import SpecializationGeneralWork
 import SpecializationGeneralDrain
 import SpecializationGeneralAgreement
 import SpecializationGeneralDerive
+import SpecializationGeneralValidate
 import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 
@@ -62,7 +63,13 @@ run_cmd do
                ``Selectors.independent,
                ``Selectors.observations,
                ``Selectors.comparison,
-               ``Infer.derives] do
+               ``Infer.derives,
+               ``Infer.coversAll_sound,
+               ``Infer.method_sound,
+               ``Infer.owners_sound,
+               ``Infer.endpointOK_sound,
+               ``Infer.call_sound,
+               ``Infer.sound] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -112,5 +119,11 @@ run_cmd do
 #print axioms Selectors.observations
 #print axioms Selectors.comparison
 #print axioms Infer.derives
+#print axioms Infer.coversAll_sound
+#print axioms Infer.method_sound
+#print axioms Infer.owners_sound
+#print axioms Infer.endpointOK_sound
+#print axioms Infer.call_sound
+#print axioms Infer.sound
 
 end Independence.General
