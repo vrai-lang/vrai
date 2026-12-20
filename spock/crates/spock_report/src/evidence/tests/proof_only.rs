@@ -148,7 +148,7 @@ fn refusals_and_open_goals_are_distinct_and_neither_can_hide_a_failed_verifier()
             "unsupported",
         ),
         (
-            Conclusion::Inconclusive { obligation: text("closure: limit 1024 states") },
+            Conclusion::Inconclusive { obligation: text("closure: limit 1024 states"), stop: None },
             "inconclusive",
         ),
     ] {
@@ -316,7 +316,7 @@ fn unresolved_sibling() -> (RunIdentity, RequestInventory, Candidate) {
 #[test]
 fn unresolved_request_precedes_an_open_obligation() {
     let (run, inventory, mut candidate) = unresolved_sibling();
-    candidate.conclusion = Conclusion::Inconclusive { obligation: text("state cap") };
+    candidate.conclusion = Conclusion::Inconclusive { obligation: text("state cap"), stop: None };
     let report = assess(&run, &inventory, candidate, Process::NotRun).unwrap();
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["claims"][1]["why"]["reason"], "unresolved");
@@ -446,4 +446,131 @@ fn family_replay_needs_the_checked_positive_size_and_matching_domain() {
     candidate.conclusion = violation(2);
     candidate.domain = Domain::Instance;
     assert!(verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).is_err());
+}
+
+mod finite_only {
+    use super::*;
+    use crate::evidence::outcome::{
+        EffectiveLimits, Exhaustion, LoadFailure, Mode, Phase, Stage, Stop,
+    };
+    use crate::evidence::proof_only::assess_in;
+
+    fn limits() -> EffectiveLimits {
+        EffectiveLimits {
+            states: Some(1024),
+            depth: None,
+            memory_bytes: None,
+            wall_ms: Some(30_000),
+        }
+    }
+
+    fn graduated() -> (RunIdentity, RequestInventory, Candidate) {
+        let (mut run, inventory, mut candidate) = fixture();
+        run.certification.as_mut().unwrap().strategy = text("finite_only");
+        candidate.identity = run.clone();
+        (run, inventory, candidate)
+    }
+
+    fn cap(limit: u64) -> Conclusion {
+        Conclusion::Inconclusive {
+            obligation: text("more than 1024 states"),
+            stop: Some(Stop::Exhausted(Exhaustion::States {
+                phase: Phase::Search,
+                stage: Stage::Successor,
+                limit,
+                observed: limit,
+            })),
+        }
+    }
+
+    fn graduated_assess(
+        run: &RunIdentity,
+        inventory: &RequestInventory,
+        candidate: Candidate,
+    ) -> Result<Report, EvidenceError> {
+        assess_in(run, inventory, candidate, Process::NotRun, Mode::FiniteOnly, &limits())
+    }
+
+    #[test]
+    fn load_failure_is_its_own_status_with_no_receipt() {
+        let (run, inventory, mut candidate) = graduated();
+        candidate.conclusion =
+            Conclusion::LoadFailure { failure: LoadFailure::AssumptionRejected { index: 1 } };
+        let report = graduated_assess(&run, &inventory, candidate).unwrap();
+        assert_eq!(report.exit_code(), EXIT_INCOMPLETE);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["schema"], "vrai.evidence-report/3");
+        assert_eq!(json["conclusion"]["status"], "load_failure");
+        assert_eq!(json["conclusion"]["failure"]["kind"], "assumption_rejected");
+        assert!(json["receipt"].is_null() && json["method"].is_null());
+        assert_eq!(json["claims"][0]["status"], "unchecked");
+        assert_eq!(json["claims"][0]["why"]["detail"], "assumption 1 is false");
+    }
+
+    #[test]
+    fn exhaustion_is_typed_and_bound_to_the_effective_limit() {
+        let (run, inventory, mut candidate) = graduated();
+        candidate.conclusion = cap(1024);
+        let report = graduated_assess(&run, &inventory, candidate.clone()).unwrap();
+        assert_eq!(report.exit_code(), EXIT_INCOMPLETE);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["conclusion"]["stop"]["resource"], "states");
+        assert_eq!(json["claims"][0]["why"]["reason"], "budget");
+        candidate.conclusion = cap(512);
+        let wrong = graduated_assess(&run, &inventory, candidate);
+        assert!(matches!(wrong, Err(EvidenceError::Malformed(_))), "{wrong:?}");
+    }
+
+    #[test]
+    fn an_untyped_or_open_stop_is_malformed_in_finite_only() {
+        let (run, inventory, mut candidate) = graduated();
+        for stop in [None, Some(Stop::OpenGoal {})] {
+            candidate.conclusion = Conclusion::Inconclusive { obligation: text("stopped"), stop };
+            let result = graduated_assess(&run, &inventory, candidate.clone());
+            assert!(matches!(result, Err(EvidenceError::Malformed(_))), "{result:?}");
+        }
+    }
+
+    #[test]
+    fn an_unresolved_request_cannot_hide_malformed_exhaustion() {
+        let (_, inventory, _) = unresolved_sibling();
+        let (run, _, mut candidate) = graduated();
+        candidate.conclusion = cap(512);
+        let result = graduated_assess(&run, &inventory, candidate.clone());
+        assert!(matches!(result, Err(EvidenceError::Malformed(_))), "{result:?}");
+        candidate.conclusion = cap(1024);
+        let report = graduated_assess(&run, &inventory, candidate).unwrap();
+        assert!(matches!(report.conclusion(), Conclusion::Unsupported { .. }));
+    }
+
+    #[test]
+    fn the_versions_do_not_mix() {
+        // A typed shape under an experimental strategy, and finite-only under the v2 rules.
+        let (run, inventory, mut candidate) = fixture();
+        candidate.conclusion = cap(1024);
+        assert!(assess(&run, &inventory, candidate.clone(), Process::NotRun).is_err());
+        candidate.conclusion = Conclusion::LoadFailure { failure: LoadFailure::NoInitialState {} };
+        assert!(assess(&run, &inventory, candidate, Process::NotRun).is_err());
+        let (run, inventory, candidate) = graduated();
+        assert!(assess(&run, &inventory, candidate, Process::NotRun).is_err());
+        let (run, inventory, mut candidate) = fixture();
+        candidate.conclusion = cap(1024);
+        let crossed =
+            assess_in(&run, &inventory, candidate, Process::NotRun, Mode::FiniteOnly, &limits());
+        assert!(crossed.is_err());
+    }
+
+    #[test]
+    fn finite_only_safety_still_needs_the_verifier_receipt() {
+        let (run, inventory, candidate) = graduated();
+        let stdout = output(&inventory, &candidate);
+        let process = Process::Finished { sent: digest('c'), exit: Some(0), stdout: &stdout };
+        let report =
+            assess_in(&run, &inventory, candidate.clone(), process, Mode::FiniteOnly, &limits())
+                .unwrap();
+        assert_eq!(report.exit_code(), EXIT_CERTIFIED);
+        assert_eq!(report.method(), Some(Method::FiniteClosure));
+        assert_eq!(serde_json::to_value(&report).unwrap()["schema"], "vrai.evidence-report/3");
+        assert!(graduated_assess(&run, &inventory, candidate).is_err());
+    }
 }

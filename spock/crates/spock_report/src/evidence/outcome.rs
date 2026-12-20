@@ -51,6 +51,19 @@ pub enum LoadFailure {
     NoInitialState {},
 }
 
+impl LoadFailure {
+    /// A one-line description for claim rows. Never parsed back.
+    pub fn detail(&self) -> Text {
+        Text(match self {
+            LoadFailure::ConstantFault { key } => format!("constant fault in {}", key.as_str()),
+            LoadFailure::AssumptionFault { index } => format!("assumption {index} faulted"),
+            LoadFailure::AssumptionRejected { index } => format!("assumption {index} is false"),
+            LoadFailure::InitFault {} => "initialization fault".to_owned(),
+            LoadFailure::NoInitialState {} => "no initial state".to_owned(),
+        })
+    }
+}
+
 /// Where a cooperative stop happened. There is deliberately no verification phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,6 +150,19 @@ fn bound(effective: Option<u64>, reported: u64, resource: &str) -> Result<(), Ev
 }
 
 impl Exhaustion {
+    /// The exhausted resource's wire name.
+    pub fn resource(&self) -> Text {
+        Text(
+            match self {
+                Exhaustion::States { .. } => "states",
+                Exhaustion::Depth { .. } => "depth",
+                Exhaustion::Memory { .. } => "memory",
+                Exhaustion::Time { .. } => "time",
+            }
+            .to_owned(),
+        )
+    }
+
     /// Check the stop against the CLI's own limits. A disagreement is malformed evidence,
     /// never an inconclusive result.
     pub fn validate(&self, limits: &EffectiveLimits) -> Result<(), EvidenceError> {

@@ -1,6 +1,7 @@
 //! Opt-in proof-only results for the F0029 Surface graph and its core.
 //! No engine observation or v1 strict receipt can supply a kernel conclusion.
 
+use crate::evidence::outcome::{EffectiveLimits, Incomplete, LoadFailure, Mode, Stop};
 use crate::evidence::{
     ClaimStatus, CoverageError, Digest, EXIT_CERTIFIED, EXIT_INCOMPLETE, EXIT_VIOLATION,
     EvidenceError, ExecutionProfile, Mandatory, ModelKey, Name, OmissionReason, Rejection, Request,
@@ -106,9 +107,52 @@ pub enum Conclusion {
         reason: Text,
         affected: Vec<RequestKey>,
     },
+    /// Finite-only (`vrai.evidence-report/3`) only.
+    LoadFailure {
+        failure: LoadFailure,
+    },
+    /// The typed `stop` is required in finite-only mode and absent in the other modes, whose
+    /// `vrai.evidence-report/2` shape it keeps.
     Inconclusive {
         obligation: Text,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<Stop>,
     },
+}
+
+impl Conclusion {
+    /// The exit-15 conclusion as its typed finite-only shape. A missing stop is malformed.
+    fn incomplete(&self) -> Result<Option<Incomplete>, EvidenceError> {
+        Ok(Some(match self {
+            Conclusion::Safe { .. }
+            | Conclusion::Violation { .. }
+            | Conclusion::RequiredViolation { .. } => return Ok(None),
+            Conclusion::Unsupported { reason, affected } => {
+                Incomplete::Unsupported { reason: reason.clone(), affected: affected.clone() }
+            }
+            Conclusion::LoadFailure { failure } => {
+                Incomplete::LoadFailure { failure: failure.clone() }
+            }
+            Conclusion::Inconclusive { obligation, stop: Some(stop) } => {
+                Incomplete::Inconclusive { obligation: obligation.clone(), stop: stop.clone() }
+            }
+            Conclusion::Inconclusive { stop: None, .. } => {
+                return Err(EvidenceError::Malformed("untyped finite-only stop".to_owned()));
+            }
+        }))
+    }
+
+    fn of(incomplete: Incomplete) -> Conclusion {
+        match incomplete {
+            Incomplete::Unsupported { reason, affected } => {
+                Conclusion::Unsupported { reason, affected }
+            }
+            Incomplete::LoadFailure { failure } => Conclusion::LoadFailure { failure },
+            Incomplete::Inconclusive { obligation, stop } => {
+                Conclusion::Inconclusive { obligation, stop: Some(stop) }
+            }
+        }
+    }
 }
 
 /// Wire data only. The pinned verifier must derive the statement from the checked theorem.
@@ -168,7 +212,9 @@ impl Report {
         match self.conclusion {
             Conclusion::Safe { .. } => EXIT_CERTIFIED,
             Conclusion::Violation { .. } | Conclusion::RequiredViolation { .. } => EXIT_VIOLATION,
-            Conclusion::Unsupported { .. } | Conclusion::Inconclusive { .. } => EXIT_INCOMPLETE,
+            Conclusion::Unsupported { .. }
+            | Conclusion::LoadFailure { .. }
+            | Conclusion::Inconclusive { .. } => EXIT_INCOMPLETE,
         }
     }
 
@@ -252,7 +298,15 @@ fn status(conclusion: &Conclusion, key: Option<&RequestKey>) -> ClaimStatus {
                 })
             }
         }
-        Conclusion::Inconclusive { obligation } => {
+        Conclusion::LoadFailure { failure } => {
+            ClaimStatus::Unchecked(OmissionReason::PrerequisiteUnavailable {
+                detail: failure.detail(),
+            })
+        }
+        Conclusion::Inconclusive { stop: Some(Stop::Exhausted(exhaustion)), .. } => {
+            ClaimStatus::Unknown(UnknownReason::Budget { resource: exhaustion.resource() })
+        }
+        Conclusion::Inconclusive { obligation, .. } => {
             ClaimStatus::Unknown(UnknownReason::OpenObligation { obligation: obligation.clone() })
         }
     }
@@ -268,7 +322,43 @@ pub fn assess(
     candidate: Candidate,
     process: Process<'_>,
 ) -> Result<Report, EvidenceError> {
+    let unlimited =
+        EffectiveLimits { states: None, depth: None, memory_bytes: None, wall_ms: None };
+    assess_in(run, inventory, candidate, process, Mode::Experimental, &unlimited)
+}
+
+/// [`assess`] for a mode. Finite-only conclusions use the typed exit-15 shapes of
+/// `vrai.evidence-report/3`, validated against `limits` before any precedence applies. The
+/// other modes keep `vrai.evidence-report/2` and refuse those shapes.
+pub fn assess_in(
+    run: &RunIdentity,
+    inventory: &RequestInventory,
+    candidate: Candidate,
+    process: Process<'_>,
+    mode: Mode,
+    limits: &EffectiveLimits,
+) -> Result<Report, EvidenceError> {
     bind_identity(&candidate.identity, run)?;
+    let finite_only =
+        run.certification.as_ref().is_some_and(|s| s.strategy.as_str() == "finite_only");
+    if finite_only != (mode == Mode::FiniteOnly) {
+        return Err(reject(Rejection::Identity));
+    }
+    if mode == Mode::Experimental
+        && matches!(
+            candidate.conclusion,
+            Conclusion::LoadFailure { .. } | Conclusion::Inconclusive { stop: Some(_), .. }
+        )
+    {
+        return Err(EvidenceError::Malformed("typed stop outside finite-only mode".to_owned()));
+    }
+    let incomplete = match mode {
+        Mode::FiniteOnly => candidate.conclusion.incomplete()?,
+        Mode::Experimental => None,
+    };
+    if let Some(incomplete) = &incomplete {
+        incomplete.validate(limits, mode)?;
+    }
     if inventory.model() != &run.model {
         return Err(EvidenceError::Coverage(CoverageError::Identity));
     }
@@ -285,7 +375,7 @@ pub fn assess(
             || !run.model.binding.bindings.is_empty()
             || !matches!(
                 (strategy, &candidate.domain),
-                (Some("finite" | "replay" | "inductive"), Domain::Instance)
+                (Some("finite" | "finite_only" | "replay" | "inductive"), Domain::Instance)
                     | (Some("parametric" | "replay"), Domain::PositiveAtoms { .. })
             )
         {
@@ -303,7 +393,7 @@ pub fn assess(
         Conclusion::Safe { covered, mandatory, obligations } => {
             check_safety(inventory, covered, mandatory, *obligations)?;
             Some(match strategy {
-                Some("finite") => Method::FiniteClosure,
+                Some("finite" | "finite_only") => Method::FiniteClosure,
                 Some("inductive") => Method::Induction,
                 Some("parametric") => Method::ParametricInduction,
                 _ => return Err(reject(Rejection::CheckerContradiction)),
@@ -338,9 +428,11 @@ pub fn assess(
             requested_keys(inventory, affected.clone())?;
             None
         }
-        Conclusion::Inconclusive { .. } => None,
+        Conclusion::LoadFailure { .. } | Conclusion::Inconclusive { .. } => None,
     };
-    if method == Some(Method::Replay) && !matches!(strategy, Some("finite" | "replay")) {
+    if method == Some(Method::Replay)
+        && !matches!(strategy, Some("finite" | "finite_only" | "replay"))
+    {
         return Err(reject(Rejection::CheckerContradiction));
     }
     let claims = inventory
@@ -375,8 +467,11 @@ pub fn assess(
         .collect();
     // Preserve the actual open obligations on resolved rows. A missing
     // prerequisite takes precedence in the summary unless failure was proved.
-    let mut conclusion = candidate.conclusion;
-    if matches!(conclusion, Conclusion::Inconclusive { .. }) {
+    let mut conclusion = match incomplete {
+        Some(incomplete) => Conclusion::of(incomplete.summarize(inventory, limits, mode)?),
+        None => candidate.conclusion,
+    };
+    if mode == Mode::Experimental && matches!(conclusion, Conclusion::Inconclusive { .. }) {
         for request in inventory.requests() {
             if let Resolution::Unresolved { reason } = &request.resolution {
                 conclusion = Conclusion::Unsupported {
@@ -388,7 +483,10 @@ pub fn assess(
         }
     }
     Ok(Report {
-        schema: "vrai.evidence-report/2",
+        schema: match mode {
+            Mode::FiniteOnly => "vrai.evidence-report/3",
+            Mode::Experimental => "vrai.evidence-report/2",
+        },
         policy: candidate.policy,
         scope: candidate.scope,
         domain: candidate.domain,
