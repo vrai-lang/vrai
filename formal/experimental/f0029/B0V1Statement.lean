@@ -64,6 +64,18 @@ structure Certifies (tag : String) (g : Graph) (call : Scope.Invocation)
     Layout g.entry q requests s.binding
   bound : Scope.Bound limits g call s.binding
   engine : s.binding.mode = .engineLinked
+  accepted : s.accepts limits g call (Outcome.evidence g call.model s.binding) = true
   verdict : Verdict g call requests s.binding result s.claim
+
+/-- Independent agreement is observable even for a cover whose predicates
+    are all true. It includes the complete slot sequence and deadlock policy. -/
+theorem Certifies.agrees {tag g call requests result s}
+    (h : Certifies tag g call requests result s) :
+    Outcome.Agrees g call.model s.binding := by
+  obtain ⟨_,plain⟩ := h.checker
+  have sound := Outcome.receipt_sound plain h.accepted
+  cases hc : s.claim with
+  | closure rows => exact (sound.1 rows hc).2
+  | failure f why tr => exact (sound.2 f why tr hc).2.1
 
 end F0029.B0.V1

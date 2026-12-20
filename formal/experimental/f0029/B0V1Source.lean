@@ -60,7 +60,7 @@ theorem certify {c : Machine.Checked g call.model}
   obtain ⟨bound,checked,_⟩ := Scope.accepts_sound accepted
   obtain ⟨_,plain⟩ := derived.accepted
   have sound := Outcome.receipt_sound plain accepted
-  refine ⟨rfl,derived.accepted,⟨q,derived.spec,derived.bounded,sites⟩,bound,engine,?_⟩
+  refine ⟨rfl,derived.accepted,⟨q,derived.spec,derived.bounded,sites⟩,bound,engine,accepted,?_⟩
   generalize hc : s.claim = claim at matched checked ⊢
   unfold Matches at matched
   split at matched
