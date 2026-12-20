@@ -46,7 +46,7 @@ CONSUMER_ALLOWED = GENERIC_ALLOWED | {"SemOutcome"}
 # The instances and controls on top of them.
 DOMAIN_ALLOWED = CONSUMER_ALLOWED | {"SemCorrupt", "SemVerdictControls", "ScopeReceiptJoint"}
 # The effects pilot's link to the Composed development.
-EFFECTS_ALLOWED = DOMAIN_ALLOWED | {"SemEffectControls", "Composed.System", "Composed.EffectSubst", "Composed.EffectKeyed"}
+EFFECTS_ALLOWED = DOMAIN_ALLOWED | {"SemEffectControls", "SemEffectTransfer", "Composed.System", "Composed.EffectSubst", "Composed.EffectKeyed"}
 NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}

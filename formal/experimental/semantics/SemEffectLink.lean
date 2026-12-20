@@ -1,4 +1,5 @@
 import SemEffectControls
+import SemEffectTransfer
 import Composed.EffectSubst
 import Composed.EffectKeyed
 
@@ -385,78 +386,49 @@ theorem tailCorresponds_true : tailCorresponds = true := by decide +kernel
 
 abbrev tailSpec := model.toSpec (Handler.keyed tail) tailInit
 
-/-- A world on some behaviour of `M[Tail]`. -/
-def OnBehaviour (w : W Int) : Prop := ∃ b n, tailSpec.IsBehavior b ∧ b n = w
-
-theorem onBehaviour_init : OnBehaviour initTail :=
-  ⟨fun _ => initTail, 0, ⟨⟨rfl, fun _ => rfl⟩, fun _ => Or.inr rfl⟩, rfl⟩
-
-theorem onBehaviour_step {w w' : W Int} (h : OnBehaviour w) (hn : tailSpec.next w w') :
-    OnBehaviour w' := by
-  obtain ⟨b, n, hb, rfl⟩ := h
-  refine ⟨fun i => if i ≤ n then b i else w', n + 1, ⟨?_, fun i => ?_⟩, ?_⟩
-  · show tailSpec.init (if 0 ≤ n then b 0 else w')
-    rw [ite_eq_left (Nat.zero_le n)]
-    exact hb.1
-  · show tailSpec.next (if i ≤ n then b i else w') (if i + 1 ≤ n then b (i + 1) else w') ∨
-      (if i + 1 ≤ n then b (i + 1) else w') = (if i ≤ n then b i else w')
-    by_cases h1 : i + 1 ≤ n
-    · rw [ite_eq_left h1, ite_eq_left (by omega)]
-      exact hb.2 i
-    · rw [ite_eq_right h1]
-      by_cases h2 : i ≤ n
-      · rw [ite_eq_left h2]
-        have : i = n := by omega
-        subst this
-        exact Or.inl hn
-      · rw [ite_eq_right h2]
-        exact Or.inr rfl
-  · show (if n + 1 ≤ n then b (n + 1) else w') = w'
-    rw [ite_eq_right (by omega)]
-
 /-- **The source guarantee, by substitution**: the source model `tail` is safe. The property
-comes from `tail_reads_back`, which comes from `mem_reads_back`; this theorem adds only the
-correspondence checks. -/
+comes from `tail_reads_back`, which comes from `mem_reads_back`; the reachability induction is
+`EffectTransfer.transfer_safe`, and this proof supplies only its premises: the box `box`, the
+encoder `enc tailV`, the checked correspondence, and `P w := w.1.got = w.1.want`. -/
 theorem tail_source_safe : Safe writeRead "tail" := by
   have hc := tailCorresponds_true
   have hb := boxClosed_true
   unfold tailCorresponds at hc
   unfold boxClosed at hb
-  unfold Safe
   split at hc
   · rename_i ctx starts e
-    rw [e]
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hc hb
     obtain ⟨hs, hc⟩ := hc
     obtain ⟨hi, hb⟩ := hb
-    have key : ∀ v, Reachable ctx starts v → ∃ w, w ∈ box ∧ OnBehaviour w ∧ enc tailV w = v := by
-      intro v hv
-      induction hv with
-      | start hv =>
-        rw [hs, List.mem_singleton] at hv
-        exact ⟨initTail, inBox_mem hi, onBehaviour_init, hv.symm⟩
-      | step _ hf ih =>
-        obtain ⟨w, hw, ho, rfl⟩ := ih
-        obtain ⟨o, hom, he⟩ := List.mem_map.1 ((hc w hw).1 _ hf)
-        obtain ⟨k, hk, hko⟩ := List.mem_flatMap.1 hom
-        have hok := (hb w hw k hk o hko).1
+    have hall : ∀ w ∈ box, ∀ k ∈ model.labels, (outs tail k w).all isOk = true :=
+      fun w hw k hk => List.all_eq_true.2 fun o ho => (hb w hw k hk o ho).1
+    refine EffectTransfer.transfer_safe writeRead "tail" tailSpec box (enc tailV)
+      (fun w => w.1.got = w.1.want) e ?_ ?_ ?_ ?_ ?_
+    · intro v hv
+      rw [hs, List.mem_singleton] at hv
+      exact ⟨initTail, inBox_mem hi, ⟨rfl, fun _ => rfl⟩, hv.symm⟩
+    · intro w hw w' hn
+      obtain ⟨k, hk, ⟨a, hr⟩⟩ := (EModel.toSpec_next _ _ _ _ _).1 hn
+      obtain ⟨_, he, hm⟩ := (mem_isOk (hall w hw k hk)).1 hr
+      cases he
+      exact inBox_mem (hb w hw k hk _ hm).2
+    · intro w hw u hu
+      obtain ⟨o, hom, he⟩ := List.mem_map.1 ((hc w hw).1 u hu)
+      obtain ⟨k, hk, hko⟩ := List.mem_flatMap.1 hom
+      have hok := (hb w hw k hk o hko).1
+      cases o with
+      | none => simp [isOk] at hok
+      | some o =>
         cases o with
-        | none => simp [isOk] at hok
-        | some o =>
-          cases o with
-          | err _ _ => simp [isOk] at hok
-          | ok a w' =>
-            cases a
-            have hall : (outs tail k w).all isOk = true :=
-              List.all_eq_true.2 fun o' ho' => (hb w hw k hk o' ho').1
-            refine ⟨w', inBox_mem (hb w hw k hk _ hko).2,
-              onBehaviour_step ho ((EModel.toSpec_next _ _ _ _ _).2
-                ⟨k, hk, ⟨(), (mem_isOk hall).2 ⟨w', rfl, hko⟩⟩⟩), he⟩
-    intro v hv
-    obtain ⟨w, hw, ⟨b, n, hbeh, hbn⟩, rfl⟩ := key v hv
-    have hrb := tail_reads_back b hbeh n
-    rw [hbn] at hrb
-    exact ((hc w hw).2).2 hrb
+        | err _ _ => simp [isOk] at hok
+        | ok a w' =>
+          cases a
+          exact ⟨w', (EModel.toSpec_next _ _ _ _ _).2
+            ⟨k, hk, ⟨(), (mem_isOk (hall w hw k hk)).2 ⟨w', rfl, hko⟩⟩⟩, he⟩
+    · intro w hw hP
+      exact ((hc w hw).2).2 hP
+    · intro b hbeh i
+      exact tail_reads_back b hbeh i
   · cases hc
 
 /-! ## The control: `Zero` -/
