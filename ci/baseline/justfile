@@ -1,0 +1,41 @@
+# #586 full-corpus certification baseline: identity inventories and result rows.
+# DUMP is a surface_ast_dump binary (an experimental-driver-install's proof-only/surface_ast_dump).
+# Every OUT path must not exist yet. Snapshots are never pooled: each has its own inventory,
+# rows and aggregate. Set PYTHON to a Python 3.10 or later when python3 is older.
+
+python := env_var_or_default("PYTHON", "python3")
+
+default:
+    @just --list
+
+# Tool-free: base inheritance, request order, aggregation failures, snapshot binding.
+test:
+    {{python}} -B test_baseline.py
+
+# Both inventories and their changes. The pinned one must reproduce the 264 historical identities.
+inventory dump current out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    {{python}} -B inventory.py snapshot pinned 8fa28feb63178f2a4ad68dd500343afe10a7ba20 {{quote(dump)}} "$out/pinned.json"
+    {{python}} -B inventory.py snapshot current {{quote(current)}} {{quote(dump)}} "$out/current.json"
+    {{python}} -B inventory.py changes "$out/pinned.json" "$out/current.json" "$out/changes.json"
+
+# Rebuild the committed inventories at their recorded revisions and require identical bytes.
+verify dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    current=$({{python}} -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' snapshots/current.json)
+    just inventory {{quote(dump)}} "$current" "$out"
+    for f in pinned.json current.json changes.json; do cmp "snapshots/$f" "$out/$f"; done
+
+# Every identity of one inventory as an unrun row: the accounting before any run.
+unrun inventory out:
+    {{python}} -B rows.py unrun {{quote(inventory)}} {{quote(out)}}
+
+# Reconciled totals for one snapshot. Fails on missing, duplicate or foreign rows.
+aggregate inventory rows out:
+    {{python}} -B rows.py aggregate {{quote(inventory)}} {{quote(rows)}} {{quote(out)}}

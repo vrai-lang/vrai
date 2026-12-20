@@ -52,6 +52,8 @@ jobs:
       - uses: extractions/setup-just@v3
       - name: Differential and guard unit tests
         run: just -f ci/differential/justfile test
+      - name: Baseline inventory and aggregation tests (#586)
+        run: just -f ci/baseline/justfile test
 
   changes:
     runs-on: ubuntu-latest
