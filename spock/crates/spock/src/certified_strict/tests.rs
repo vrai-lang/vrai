@@ -313,6 +313,59 @@ fn a_checker_that_stops_reading_early_is_never_an_acceptance() {
 }
 
 #[test]
+fn inline_temporal_keys_follow_the_effective_list_and_written_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("inline.spock");
+    let source = "struct S { n: 0..=1 }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S { self }
+    fn ok(self) -> Bool { self.n <= 1 }
+    fn live() -> Temporal { always(S::ok) }
+}
+model base {
+    init = S::init;
+    next = S::next;
+    properties = [S::live, eventually(S::ok), eventually(S::ok)];
+}
+model child { ..base; }
+model replaced { ..child; properties = [always(S::ok)]; }
+";
+    std::fs::write(&path, source).unwrap();
+    let load = |model: &str| {
+        let selection = Selection::of(std::slice::from_ref(&path), Some(model), None).ok().unwrap();
+        let local = Local::load(&selection).map_err(|e| e.detail).unwrap();
+        (selection.model_key().ok().unwrap(), local)
+    };
+    let (child, mut local) = load("child");
+    let goals = inventory(&child, &local.program, &local.names).map_err(|e| e.detail).unwrap();
+    let [named, first, second] = goals.requests() else { panic!("{goals:?}") };
+    assert_eq!(named.key.name.qualified(), Some("S::live"));
+    assert_ne!(first.key.origin, second.key.origin);
+    for (request, index) in [(first, 1), (second, 2)] {
+        assert_eq!(request.key.model, child);
+        assert_eq!(request.key.name, RequestName::InlineTemporal(index));
+        let Origin::Source { site } = &request.key.origin else { panic!("{request:?}") };
+        assert_eq!(&source[site.lo as usize..site.hi as usize], "eventually(S::ok)");
+    }
+    let (base, parent) = load("base");
+    let inherited = inventory(&base, &parent.program, &parent.names).map_err(|e| e.detail).unwrap();
+    assert_ne!(child, base);
+    assert_eq!(first.key.origin, inherited.requests()[1].key.origin);
+    let (replaced, other) = load("replaced");
+    let updated = inventory(&replaced, &other.program, &other.names).map_err(|e| e.detail).unwrap();
+    let [only] = updated.requests() else { panic!("{updated:?}") };
+    assert_eq!(only.key.name, RequestName::InlineTemporal(0));
+    let Origin::Source { site } = &only.key.origin else { panic!("{only:?}") };
+    assert_eq!(&source[site.lo as usize..site.hi as usize], "always(S::ok)");
+
+    local.program.model.properties[1].name = "S::live".to_owned();
+    assert_eq!(inventory(&child, &local.program, &local.names).ok().unwrap(), goals);
+    local.program.model.properties[0].name = "property 1".to_owned();
+    assert!(inventory(&child, &local.program, &local.names).is_err());
+}
+
+#[test]
 fn refines_is_one_source_request_instead_of_generated_step_and_initial_checks() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/refines-keying/refines.spock");
     let path = path.canonicalize().unwrap();
@@ -323,7 +376,7 @@ fn refines_is_one_source_request_instead_of_generated_step_and_initial_checks() 
     let [invariant, refinement] = goals.requests() else { panic!("{goals:?}") };
     assert_eq!(invariant.key.kind, ClaimKind::Invariant);
     assert_eq!(refinement.key.kind, ClaimKind::Refinement);
-    assert_eq!(refinement.key.name.as_str(), "abs::main");
+    assert_eq!(refinement.key.name.qualified(), Some("abs::main"));
     assert_eq!(refinement.key.occurrence, 1);
 }
 
@@ -341,9 +394,9 @@ fn inherited_refinements_keep_the_resolved_pair_and_each_written_occurrence() {
     assert_eq!(keys.len(), 7);
     assert_eq!(keys[0].kind, ClaimKind::Invariant);
     assert_eq!(keys[1].kind, ClaimKind::StepProperty);
-    assert_eq!(keys[1].name.as_str(), "S::same");
+    assert_eq!(keys[1].name.qualified(), Some("S::same"));
     assert_eq!(keys[2].kind, ClaimKind::Temporal);
-    assert_eq!(keys[2].name.as_str(), "S::live");
+    assert_eq!(keys[2].name.qualified(), Some("S::live"));
     let expected = [
         ("abs::main", "S::one", "abs::main via S::one"),
         ("abs::main", "S::two", "main via S::two"),
@@ -353,7 +406,7 @@ fn inherited_refinements_keep_the_resolved_pair_and_each_written_occurrence() {
     for (index, (target, map, written)) in expected.into_iter().enumerate() {
         let key = keys[index + 3];
         assert_eq!(key.kind, ClaimKind::Refinement);
-        assert_eq!(key.name.as_str(), target);
+        assert_eq!(key.name.qualified(), Some(target));
         assert_eq!(key.occurrence as usize, index + 3);
         let Origin::Refinement { site, mapping, position } = &key.origin else { panic!("{key:?}") };
         assert_eq!(mapping.as_str(), map);

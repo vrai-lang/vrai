@@ -308,3 +308,30 @@ fn unsupported_refinement_exits_fifteen_without_search_or_certifying_the_invaria
     assert_eq!(refinement.key.kind, ClaimKind::Refinement);
     assert!(matches!(refinement.certified, ClaimStatus::Unsupported(_)));
 }
+
+#[test]
+fn ddmin_inherits_one_unsupported_inline_request_in_each_selected_model() {
+    use spock_report::evidence::{ClaimStatus, Origin, RequestName, wire::ReportRecord};
+
+    let run = Run::new(ACCEPT);
+    let source = include_str!("../../../specs/ddmin.spock");
+    let file = run.spec("ddmin.spock", source);
+    let strict = ["check", "--experimental-certified-run", "--experimental-require-certification"];
+    for model in ["ddmin_monotone", "ddmin_stateful", "ddmin_dual_minimal", "ddmin_tight_budget"] {
+        let (code, out) = run.spock_model(&strict, &file, model);
+        assert_eq!(code, 15, "{out}");
+        let report: ReportRecord = serde_json::from_value(out["evidence"].clone()).unwrap();
+        assert_eq!(report.raw.exit, None);
+        assert_eq!(report.claims.len(), 5);
+        let row = &report.claims[4];
+        assert!(matches!(row.certified, ClaimStatus::Unsupported(_)));
+        assert_eq!(row.key.model.binding.model.as_str(), model);
+        assert_eq!(row.key.occurrence, 4);
+        assert_eq!(row.key.name, RequestName::InlineTemporal(0));
+        let Origin::Source { site } = &row.key.origin else { panic!("{row:?}") };
+        assert_eq!(
+            &source[site.lo as usize..site.hi as usize],
+            "eventually(ConcreteState::is_done)"
+        );
+    }
+}
