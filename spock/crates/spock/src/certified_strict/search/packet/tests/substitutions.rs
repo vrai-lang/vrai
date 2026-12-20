@@ -1,6 +1,6 @@
 //! Adversarial custody checks with real additional Rust searches.
 use super::*;
-use spock_report::evidence::{Origin, SourceSite};
+use spock_report::evidence::{Origin, RequestName, SourceSite};
 
 fn site(request: &Request) -> &SourceSite {
     let Origin::Setting { site, .. } = &request.key.origin else { panic!("not a setting") };
@@ -22,8 +22,8 @@ fn repeated(directory: &Path, file: &Path, body: &str) -> Result<()> {
     let p = c.packet()?;
     assert_eq!(p.name, "State::no_lost_update");
     assert_eq!(p.rows.len(), 5);
-    let names: Vec<_> = p.requests.iter().map(|r| r.key.name.as_str()).collect();
-    assert_eq!(names, ["State::valid", p.name, "State::valid"]);
+    let names: Vec<_> = p.requests.iter().map(|r| r.key.name.qualified()).collect();
+    assert_eq!(names, [Some("State::valid"), Some(p.name), Some("State::valid")]);
     for (index, r) in p.requests.iter().enumerate() {
         assert_eq!(r.key.occurrence as usize, index);
         assert!(
@@ -33,6 +33,9 @@ fn repeated(directory: &Path, file: &Path, body: &str) -> Result<()> {
     let original = p.requests;
     assert_eq!(site(&original[0]), site(&original[2]));
     inventory(&c, "missing last occurrence", &original[..2])?;
+    let mut changed = original.to_vec();
+    changed[1].key.name = RequestName::InlineTemporal(1);
+    inventory(&c, "inline temporal name for violated invariant", &changed)?;
     let mut changed = original.to_vec();
     changed.swap(0, 1);
     // Even a renumbered permutation must fail against the original request list.

@@ -12,6 +12,18 @@ on:
       - "spock/specs/tcommit.spock"
   workflow_dispatch:
 
+concurrency:
+  group: >-
+    b3-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 permissions:
   contents: read
 
@@ -36,3 +48,11 @@ jobs:
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
       - name: Recheck the 34-state tcommit closure in a fresh invocation
         run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"
+
+  scan-logs:
+    if: always()
+    needs: [installed]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

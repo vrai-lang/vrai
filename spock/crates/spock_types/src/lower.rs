@@ -239,6 +239,10 @@ fn lower_prepared<'a>(
         allow_abstract,
         program,
         expect: crate::Expect::Ok,
+        #[cfg(feature = "experimental-certified-run")]
+        refinement_requests: Vec::new(),
+        #[cfg(feature = "experimental-certified-run")]
+        temporal_sources: Vec::new(),
         specs: HashMap::new(),
         types: HashMap::new(),
         alias_stack: HashSet::new(),
@@ -404,7 +408,15 @@ fn lower_prepared<'a>(
             warnings.push(crate::Warning { code: "law-unchecked", diagnostic, fix, verify });
         }
     }
-    Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect, warnings })
+    Ok(crate::Loaded {
+        program: lowerer.program,
+        expect: lowerer.expect,
+        warnings,
+        #[cfg(feature = "experimental-certified-run")]
+        refinement_requests: lowerer.refinement_requests,
+        #[cfg(feature = "experimental-certified-run")]
+        temporal_sources: lowerer.temporal_sources,
+    })
 }
 
 /// Where a model sets `symmetry`, and the file's other models that check without one, for
@@ -1080,6 +1092,10 @@ struct Lowerer<'a> {
     allow_abstract: bool,
     program: ir::Program,
     expect: crate::Expect,
+    #[cfg(feature = "experimental-certified-run")]
+    refinement_requests: Vec<crate::RefinementRequest>,
+    #[cfg(feature = "experimental-certified-run")]
+    temporal_sources: Vec<crate::TemporalSource>,
     /// Every unit's specs, by qualified name, with their units.
     specs: HashMap<String, (&'a ast::SpecItem, usize)>,
     /// Types, constants, constructors and callables are by qualified name: `State`,
@@ -7951,12 +7967,13 @@ impl<'a> Lowerer<'a> {
                         "past-time predicates need a whole property of the form always(history)",
                     );
                 }
-                m.properties.push(ir::Property {
-                    name,
-                    locals: body.locals,
-                    formula,
-                    span: self.sp(e.span),
+                let span = self.sp(e.span);
+                #[cfg(feature = "experimental-certified-run")]
+                self.temporal_sources.push(match &e.kind {
+                    ExprKind::Path(_) => crate::TemporalSource::Named(span),
+                    _ => crate::TemporalSource::Inline(span),
                 });
+                m.properties.push(ir::Property { name, locals: body.locals, formula, span });
             }
         }
         m.fairness = match &behavior {

@@ -127,7 +127,11 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
                 cover.is_empty()
                     && !trace.is_empty()
                     && trace.iter().all(|step| step.fields.len() == program.state_fields().len())
-                    && inputs.inventory.requests().iter().any(|r| r.key.name.as_str() == name),
+                    && inputs
+                        .inventory
+                        .requests()
+                        .iter()
+                        .any(|r| r.key.name.qualified() == Some(name.as_str())),
                 "invalid witness or unrequested name"
             );
         }

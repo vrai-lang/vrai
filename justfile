@@ -990,3 +990,11 @@ fuzz-one file:
 
 fuzz-shrink file:
     python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release shrink {{quote(file)}}
+
+# #586, strict on main and proof on a build with the experimental proof-only driver.
+experimental-refines-keying mode spock:
+    python3 -IB ci/refines_keying.py {{quote(mode)}} {{quote(spock)}}
+
+# The four inline temporal requests on installed strict and proof-only builds.
+experimental-ddmin-keying mode spock:
+    python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
