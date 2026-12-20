@@ -1277,7 +1277,7 @@ experimental-family-passes runner modules dump out:
         FamilyEvidence FamilyCtor FamilyLiteral FamilyReads FamilyCompare FamilyNumbers FamilyPayload FamilyQuant FamilyInfer \
         FamilyBehavior FamilyLookups FamilyDomain FamilyChoiceTr FamilyVariables FamilyInline FamilyGuard \
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
-        FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues \
+        FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues FamilyFieldSteps \
         FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyDispatchTr FamilyLogic \
         FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
@@ -1296,7 +1296,7 @@ experimental-family-passes runner modules dump out:
             current+=(FamilyManagerMap FamilyPreparedRequests FamilyPreparedLayout FamilyPreparedValues
                 FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges FamilyCalls
                 FamilyPreparedSites FamilyPreparedDispatch FamilyPreparedTerms FamilyPreparedGuards
-                FamilyPreparedWait)
+                FamilyPreparedWait FamilyPreparedDecisions FamilyPreparedManagers FamilyPreparedStep)
         fi
         stamp=false
         if [[ $name = bounded_publish || $name = bad_stamp ]]; then
