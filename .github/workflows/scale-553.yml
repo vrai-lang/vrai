@@ -1,0 +1,39 @@
+name: Cover cost 553
+on:
+  push:
+    branches: [codex/553-scale]
+    paths:
+      - ".github/workflows/scale-553.yml"
+      - "ci/experimental/scale/**"
+      - "spock/crates/spock/src/certified_strict/search/packet/tests/scale.rs"
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'vrai-lang/vrai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: scale-553
+          save: "off"
+      - name: Install toolchains
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
+      - name: Cold installation, fresh Rust captures and Lean measurements
+        env:
+          SCALE_RUNNER: ${{ runner.environment }}
+        run: just -f ci/experimental/scale/justfile baseline "$RUNNER_TEMP/scale"
+  scan-logs:
+    if: always()
+    needs: [measure]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

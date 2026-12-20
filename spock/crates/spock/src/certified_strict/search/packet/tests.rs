@@ -1,4 +1,5 @@
 //! Exercised by experimental-rust-evidence-accept. No packet injection in the CLI.
+mod scale;
 mod substitutions;
 use super::*;
 use crate::certified_strict::search::{collect, input::Call, observe, report};

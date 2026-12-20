@@ -1,0 +1,35 @@
+# GitHub-hosted Ubuntu x64 only. The Mac delivery lane never builds this suite.
+baseline out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
+    root=$(git rev-parse --show-toplevel)
+    out={{quote(out)}}
+    mkdir "$out" "$out/captures"
+    echo "host $RUNNER_OS $RUNNER_ARCH $SCALE_RUNNER $ImageOS $ImageVersion"
+    cat /etc/os-release
+    lscpu
+    nproc
+    grep MemTotal /proc/meminfo
+    for f in /sys/fs/cgroup/{cpu.max,memory.max}; do [[ ! -f "$f" ]] || cat "$f"; done
+    cat "$root/formal/TypedTLA/lean-toolchain"
+    rustc +1.97 -Vv
+    python3 --version
+    git rev-parse HEAD
+    /usr/bin/time -f 'INSTALL %e wall %M peak_KiB' just -f "$root/formal/experimental/f0029/b3.just" b3-install "$out/build"
+    export VRAI_B3_INSTALL="$out/build/install" VRAI_SCALE_WORK="$out/captures"
+    export CARGO_TARGET_DIR="$out/build/target"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    cat "$VRAI_B3_INSTALL/build.txt"
+    testargs=(--locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence)
+    (cd "$root/spock"; /usr/bin/time -f 'HARNESS %e wall %M peak_KiB' cargo +1.97 test "${testargs[@]}" --no-run)
+    for n in 100 625 1000 2500 5000 10000; do
+        dst="$out/captures/$n"
+        mkdir "$dst"
+        sed "s/LAST/$((n-1))/g" ring.spock.in > "$dst/ring.spock"
+    done
+    (cd "$root/spock"; cargo +1.97 test "${testargs[@]}" scale_captures -- --ignored --test-threads=1 --nocapture)
+    python3 -IB -u bench.py "$out"

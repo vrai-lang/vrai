@@ -1,0 +1,14 @@
+struct Ring { pos: Int }
+impl Ring {
+    action start() -> Ring { Ring { pos: 0 } }
+    action advance(self) -> Ring {
+        if self.pos < LAST { Ring { pos: self.pos + 1 } } else { Ring { pos: 0 } }
+    }
+    fn in_range(self) -> Bool { 0 <= self.pos && self.pos <= LAST }
+}
+model cycle {
+    init = Ring::start;
+    next = Ring::advance;
+    invariants = [Ring::in_range];
+    deadlock = false;
+}
