@@ -1,0 +1,40 @@
+# Reuse the checked family work directory. Never import a family-specific
+# translation or a per-request object from another selection.
+stage family generator shared out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    family={{quote(family)}}
+    generator={{quote(generator)}}
+    shared={{quote(shared)}}
+    for dir in "$family" "$generator" "$shared" "$out"; do
+        [[ "$dir" = /private/tmp/* && "$dir" != *:* ]]
+    done
+    just --justfile ../challenge/justfile preflight
+    cmp ../DriverUniversal.lean "$family/DriverUniversal.lean"
+    cmp ../challenge/FamilyInductionEvidence.lean "$family/FamilyInductionEvidence.lean"
+    [[ -f "$family/DriverUniversal.olean" && -f "$generator/RecordGenerator.olean" ]]
+    [[ -f "$shared/Pipeline/Surface/Verify.olean" && -f "$shared/FamilyTableControls.olean" ]]
+    mkdir -m 700 "$out"
+    printf '%s:%s:%s:%s\n' "$out" "$family" "$generator" "$shared" > "$out/path"
+
+# Run the emitted command directly from the staging directory, one leaf at a time.
+leaf out module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$module" =~ ^[a-zA-Z]+$ && -f "$out/path" ]]
+    just --justfile ../challenge/justfile preflight
+    case "$module" in
+        Receipt*) src=../bridge ;;
+        Family*) src=.. ;;
+        *) src=. ;;
+    esac
+    cp "$src/$module.lean" "$out/"
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$(cat "$out/path")" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$module.olean" "$module.lean"
+    printf '\n'
