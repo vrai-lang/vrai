@@ -29,15 +29,25 @@ def nodeTypes : List Name :=
   [``Surface.Expr, ``Surface.Block, ``Surface.Stmt, ``Surface.Binder, ``Surface.TypeExpr,
    ``Surface.Arg]
 
+def mentionsNode (ty : Expr) : Bool :=
+  (ty.find? fun e => e.constName?.any nodeTypes.contains).isSome
+
+/-- Whether a field type holds syntax. It fails closed: a type that mentions a node type
+through anything but `List`, `Option`, pairs and Surface inductives is an error, since the
+sampler could not put a marker in it. -/
 partial def holdsNode (visited : List Name) (ty : Expr) : MetaM Bool := do
+  let unknown : MetaM Bool := do
+    if mentionsNode ty then throwError "the sampler cannot reach syntax inside {ty}"
+    return false
   match ty.getAppFn.constName? with
-  | none => return false
+  | none => unknown
   | some n =>
     if nodeTypes.contains n then return true
     if n == ``List || n == ``Option || n == ``Prod then
       return (← ty.getAppArgs.anyM (holdsNode visited))
-    if visited.contains n || !(`Surface).isPrefixOf n then return false
-    let some (.inductInfo info) := (← getEnv).find? n | return false
+    if visited.contains n then return false
+    if !(`Surface).isPrefixOf n then unknown else
+    let some (.inductInfo info) := (← getEnv).find? n | unknown
     info.ctors.anyM fun c => do
       forallTelescope (← getConstInfo c).type fun xs _ =>
         xs.anyM fun x => do holdsNode (n :: visited) (← inferType x)
@@ -169,8 +179,14 @@ def rootSpans (it : Surface.Item) : List Nat :=
     | .node _ n => some n.span.lo
     | _ => none
 
+/-- The item, and for an impl also its one-parameter form, which `itemBodySites` walks on
+its generic branch. -/
+def branches : Surface.Item → List Surface.Item
+  | .impl i => [.impl i, .impl { i with typeParams := [default] }]
+  | it => [it]
+
 def itemListed (it : Surface.Item) (ks : List Nat) : Bool :=
-  itemSkipped it || ks.all (rootSpans it).contains
+  (branches it).all fun b => itemSkipped b || ks.all (rootSpans b).contains
 
 def allItemsListed (ps : List (Surface.Item × List Nat)) : Bool := ps.all fun (it, ks) => itemListed it ks
 
@@ -201,5 +217,19 @@ elab "#check_syntax_traversals" : command => liftTermElabM do
   logInfo m!"{nodes.length} node samples and {items.length} item samples, {k' - 1} markers"
 
 #check_syntax_traversals
+
+/-- A Surface type that holds syntax in an `Array`, which the sampler cannot reach. -/
+structure _root_.Surface.ArrayProbe where
+  guards : Array Surface.Expr
+
+/-- Control: the sampler refuses the probe instead of skipping its field. -/
+elab "#check_sampler_fails_closed" : command => liftTermElabM do
+  let refused ← try
+      discard <| holdsNode [] (mkConst ``Surface.ArrayProbe)
+      pure false
+    catch _ => pure true
+  unless refused do throwError "the sampler skipped syntax inside an Array"
+
+#check_sampler_fails_closed
 
 end Scope.SyntaxCheck

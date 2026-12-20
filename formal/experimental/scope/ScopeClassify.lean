@@ -331,13 +331,16 @@ def elementTest (o : RequestOcc) (d : Decls) : Option Refusal :=
 
 /-! ## Options -/
 
-/-- One option of the invocation. A `model` option must name the selected model. -/
+/-- One option of the invocation, as the certify command parses it. The strategy is
+`finite`, or `auto` (also written bare), which resolves to finite exactly when no
+`--witness`, no `--family` and no strengthening list is given; all three are refused here,
+the strengthening list at its entry. A `model` option must name the selected model. -/
 def optionTest (model name value : String) : Option Refusal :=
   if name = "experimental-certify" then
-    if value = "" ∨ value = "finite" then none else some (.setting name)
+    if value = "" ∨ value = "auto" ∨ value = "finite" then none else some (.setting name)
   else if name = "model" then
     if value = model then none else some (.setting name)
-  else if name ∈ ["root", "json", "no-cache", "witness"] then none
+  else if name ∈ ["root", "json", "no-cache"] then none
   else if name = "max-distinct" then
     match value.toNat? with
     | some n => if 1 ≤ n ∧ n ≤ 1024 then none else some (.setting name)

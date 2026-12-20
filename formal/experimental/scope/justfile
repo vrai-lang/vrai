@@ -90,6 +90,11 @@ experimental-scope-mutants runner out:
         ("S2 syntax check: impl type arguments", "ScopeClassify.lean",
          "    (i.tyArgs.flatMap fun t => visits ⟨d, .typeOf i.ty.text, []⟩ lim.depth (.ty t)) ++\n", "",
          check),
+        ("S3 syntax check: fail closed", "ScopeSyntaxCheck.lean",
+         '    if mentionsNode ty then throwError "the sampler cannot reach syntax inside {ty}"\n', "",
+         check),
+        ("S4 syntax check: generic impl signatures", "ScopeClassify.lean",
+         ".member f true :: sigSites lim d f ++", ".member f true ::", check),
         ("T2 item bodies: alias", "ScopeClassify.lean",
          "| .type ⟨n, _, .alias t, _⟩ => visits ⟨d, .typeOf n.text, []⟩ lim.depth (.ty t)",
          "| .type ⟨_, _, .alias _, _⟩ => []", cover),
@@ -116,7 +121,8 @@ experimental-scope-mutants runner out:
         if text.count(old) != 1:
             failed.append(f"{name}: anchor not found once"); continue
         (src / file).write_text(text.replace(old, new))
-        start = chain.index(file.removesuffix(".lean"))
+        module = file.removesuffix(".lean")
+        start = chain.index(module) if module in chain else len(chain)
         early = next((m for m in chain[start:] if build(src, dst, m).returncode != 0), None)
         if early:
             failed.append(f"{name}: {early} failed before the target"); continue

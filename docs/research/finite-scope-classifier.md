@@ -32,7 +32,21 @@ Set difference was a classifier defect: the earlier test recognized only set lit
 
 ## Invocation
 
-The invocation must opt in with `--experimental-certify` (empty or `finite`). A `--model` option must name the selected model. Both are sites of the catalog, so an invocation without the opt-in, or with a conflicting model option, is refused with `setting`.
+Every option is a site of the catalog. `covered_invocation` proves that an input in scope opts in, names one model and passes every option test. The table classifies each option the certify command accepts (its `unsupported_option` list), checked against the command's own parsing. Any other option is refused with `setting`.
+
+| Option | Classification |
+|---|---|
+| `--experimental-certify=finite` | in scope |
+| `--experimental-certify`, or `=auto` | in scope. Auto resolves to finite exactly when there is no `--witness`, no `--family` and no strengthening list, and all three are refused. |
+| `--experimental-certify=replay`, `=inductive`, `=parametric` | refused, `setting "experimental-certify"` |
+| `--witness FILE` | refused, `setting "witness"`. With auto it selects replay, and with finite the command refuses it. |
+| `--family CARRIER` | refused, `setting "family"`. With auto it selects parametric. |
+| `--max-distinct N` | in scope for `1 <= N <= 1024`, else refused |
+| `--model NAME` | in scope when it names the selected model, else refused |
+| `--root`, `--json`, `--no-cache` | in scope |
+| no opt-in | refused, `setting "experimental-certify"` |
+
+A strengthening list (`inductive`) is refused at its model entry as `strengthening`.
 
 ## Source order
 
@@ -67,7 +81,7 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - `children_listed` covers `Node.children` for each of the six node kinds;
 - `item_roots_listed` covers `itemBodySites` for every item that is not skipped.
 
-`skipped_refused` proves that skipped trait, spec and interface items and trait impls are refused at their item sites. Test, use and model items are skipped for the reasons above. A field added to `Surface.Syntax` gets a marker that no traversal lists, so the theorem stops elaborating.
+`skipped_refused` proves that skipped trait, spec and interface items and trait impls are refused at their item sites. Test, use and model items are skipped for the reasons above. A field added to `Surface.Syntax` gets a marker that no traversal lists, so the theorem stops elaborating. The sampler fails closed: a field that holds syntax through any container but a list, an option, a pair or a Surface inductive is an error, and `Surface.ArrayProbe` is the control. An impl is checked on both of its branches, as written and with one type parameter.
 
 `Sub` and `Root` remain the vocabulary of `covered`. `children_complete` and `root_sites` tie them to the two checked traversals.
 
@@ -78,7 +92,7 @@ A traversal that skipped a field would leave a node with no site, so `covered` w
 - M1 drops the qualified-path guard on `init` and `next`.
 - M2 drops the Boolean guard on `deadlock`.
 - M3 drops the request element sites.
-- S1 and S2 drop the `random` outcome child and impl type arguments, and require `ScopeSyntaxCheck` to fail.
+- S1 to S4 require `ScopeSyntaxCheck` to fail. They drop the `random` outcome child, impl type arguments, the sampler's fail-closed check and the signatures on the generic impl branch.
 
 The gate builds the unmutated targets green. Trait arguments on an impl are now refused, like a trait path.
 
@@ -102,23 +116,25 @@ The kind comes from declared types in the source only. A subtraction is admitted
 
 ## Depth bound
 
-**Decision: 128 syntax levels.** The controls now use 128, down from the provisional 256.
+**Decision: 127 syntax levels.** The controls now use 127, down from the provisional 256.
 
 The classifier counts nesting of syntax nodes: each expression, block, statement, binder, type or argument is one level. Two other budgets apply to the same inputs.
 
 | Budget | What it counts | Limit |
 |---|---|---|
-| Classifier | syntax levels | 128 |
+| Classifier | syntax levels | 127 |
 | Checker `checkDepth` | recursion steps of the plain checker | 100000 |
 | Resolver `ModelResolve.expression` | `visit` fuel | 256 |
 
 **Evidence.**
 
 - **Measured.** Across all 168 inputs, the deepest is `sailfish` and `bcast_folklore` at 19 levels; `barriers` follows at 18. The inputs are every `spock/specs` model, every scope fixture and every F0029 fixture. They were measured with the classifier's own `nesting`, over every item root and every model entry value, whether in scope or not. That leaves a margin of more than six times.
-- **Resolver, by reading `visit`.** The resolver spends one unit of fuel per expression level, and one more when it narrows a natural to an integer at the same node. A `let` value costs one unit, while the classifier counts the block, the statement and the value as three levels. So reaching a node at syntax depth `k` costs the resolver at most `2k`, and 128 levels fit its 256. This is an argument from the code, not a theorem. The firewall keeps resolver modules out of this lane, so proving it belongs to the resolver.
+- **Resolver, by reading `visit`.** The resolver spends one unit of fuel per expression level, and one more when it narrows a natural to an integer at the same node. A `let` value costs one unit, while the classifier counts the block, the statement and the value as three levels. So reaching a node at syntax depth `k` costs the resolver at most `2k`. At 128 levels a constant root would need exactly 256 fuel, with no margin, so the bound is 127, which needs at most 254. This is an argument from the code, not a theorem. The firewall keeps resolver modules out of this lane, so proving it belongs to the resolver.
 - **Checker.** Its budget of 100000 is far above both numbers.
 
-`covered` holds for any budget, so the bound can change without reopening coverage. A `Depth` refusal at 128 is a scope exclusion and is witnessed like any other.
+`covered` holds for any budget, so the bound can change without reopening coverage. A `Depth` refusal is a scope exclusion and is witnessed like any other.
+
+Refusing an input that is too deep is sound: it only narrows the admitted language. The only risk from a bound that is too low is completeness, an input the graduation could have admitted. The corpus measurement bounds that risk.
 
 ## Ledger controls and translator outcomes
 

@@ -15,9 +15,9 @@ open Surface Scope
 
 def graph (s : String) : Option Graph := (Lean.Json.parse s >>= Surface.decodeGraph).toOption
 
-/-- The depth bound: 128 syntax levels. The deepest input in the corpus nests 19, and the
+/-- The depth bound: 127 syntax levels. The deepest input in the corpus nests 19, and the
 resolver spends at most two of its 256 levels per syntax level. See the classifier note. -/
-def lim : Limits := ⟨128⟩
+def lim : Limits := ⟨127⟩
 
 /-- An opted-in invocation of a model. -/
 def call (m : String) (opts : List (String × String) := []) : Invocation :=
@@ -259,6 +259,21 @@ def overState : List Item → List Item :=
   | .setting "model" => true
   | _ => false
 #guard inScope (run lim (graph lostUpdate) "two_procs" [("model", "two_procs")])
+-- A bare or auto opt-in with a witness resolves to replay, and a family to parametric:
+-- neither is a finite run.
+#guard refused ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", ""), ("witness", "w.json")]⟩) fun
+  | .setting "witness" => true
+  | _ => false
+#guard refused (run lim (graph lostUpdate) "two_procs" [("family", "Proc")]) fun
+  | .setting "family" => true
+  | _ => false
+#guard inScope ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", "auto")]⟩)
+#guard refused ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", "replay")]⟩) fun
+  | .setting "experimental-certify" => true
+  | _ => false
 
 /-! Second review regressions. -/
 
