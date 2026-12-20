@@ -92,6 +92,9 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         subprocess.run([lean, "-j1", "-M16384", *flags, "-o", stem + ".olean", stem + ".lean"],
                        cwd=shared, env={"LEAN_PATH": str(shared)}, check=True)
     results = {
+        "b0_safe": dict(kind="closure", entries=2),
+        "b0_bad": dict(kind="invariant", name="Lamps::daylight", occurrence=2,
+                       slot=2, traceStates=2),
         "one_proc": dict(kind="closure", entries=3),
         "two_procs": dict(kind="invariant", name="State::no_lost_update", occurrence=0,
                           slot=0, traceStates=5),
@@ -101,6 +104,8 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
                               slot=0, traceStates=1),
     }
     controls = {
+        "b0_safe": "RustB0ReceiptControls",
+        "b0_bad": "RustB0ReceiptControls",
         "three_rms": "RustFamilyReceiptControls",
         "singleton_safe": "RustSingletonReceiptControls",
         "singleton_bad": "RustSingletonReceiptControls",

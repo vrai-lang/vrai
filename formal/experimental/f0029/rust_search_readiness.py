@@ -155,9 +155,15 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                 evidence["raw"] == dict(exit=code, cached=False) and
                 cert["scope"] == "source_model" and cert["receipt"] == claim["input"],
                 f"{model}: engine, source claim or receipt mismatch")
-        key, = [row["key"] for row in evidence["claims"]]
-        require(key["model"] == identity["model"] and key["occurrence"] == 0 and
-                key["name"] == invariant, "wrong source request")
+        expected = {
+            "b0_safe": ["Lamps::exclusive", "Lamps::exclusive"],
+            "b0_bad": ["Lamps::exclusive", "Lamps::exclusive", "Lamps::daylight"],
+        }.get(model, [invariant])
+        keys = [row["key"] for row in evidence["claims"]]
+        require([key["name"] for key in keys] == expected, "wrong source request order")
+        for i, key in enumerate(keys):
+            require(key["model"] == identity["model"] and key["occurrence"] == i and
+                    key["origin"]["setting"]["position"] == i, "wrong source occurrence")
         receipts.add(claim["input"])
         if code == 0:
             require(report["distinct"] == entries and report["outcome"]["kind"] == "ok",
@@ -168,10 +174,12 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         else:
             require(len(report["trace"]) == entries and report["outcome"]["name"] == invariant,
                     "wrong replay")
+            occurrence = expected.index(invariant)
+            key = keys[occurrence]
             require(cert["status"] == "violation" and cert["key"] == key and
                     evidence["outcome"] == "failure" and
-                    claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
-                                           slot=0, traceStates=entries), "uncertified named replay")
+                    claim["result"] == dict(kind="invariant", name=key["name"], occurrence=occurrence,
+                                           slot=occurrence, traceStates=entries), "uncertified named replay")
         if reports is not None:
             if repeat:
                 prior = CASES["parse"]((reports / "three_rms.json").read_bytes())

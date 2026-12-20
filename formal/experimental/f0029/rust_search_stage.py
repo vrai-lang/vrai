@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "82b3abfd75339a46ba67c9be870c9bf44e250bb5fc58f1ec99fb6c771906c6b4"
+PIN = "01c63ab0db5bdf78ea68cbab67179bc4b81b172830c345f582af0a7926c30e85"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -116,6 +116,48 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
     return static
 
 
+def b0_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list[str]],
+               audit: dict, parser: dict) -> dict[str, list[str]]:
+    """Only the transitive proof of the B0 endpoint. No fixtures or controls."""
+    front = out / "front/b0"
+    front.mkdir()
+    allowed = set((HERE / "rust-b0.modules").read_text().split())
+    edges = {}
+    for name in sorted(allowed):
+        if name in shared:
+            edges[name] = shared[name]
+        else:
+            src = (HERE / (name + ".lean")).read_text()
+            edges[name] = sorted(audit["project"](parser["imports"](src)))
+    audit["check"]({"RustB0Established"}, {**core, **edges}, core.keys() | allowed)
+    parents = {}
+    local = {}
+    added = {}
+    for name in TopologicalSorter(edges).static_order():
+        if name in core:
+            continue
+        deps = edges[name]
+        if name in shared:
+            parents[name] = deps
+            continue
+        if name == "RustSearchKernel" or local.keys() & set(deps):
+            local[name] = deps
+            if name == "RustSearchKernel":
+                continue
+            dest = front
+        else:
+            require(name.startswith("B0"), "unexpected shared B0 module")
+            added[name] = deps
+            dest = out / "src"
+        shutil.copyfile(HERE / (name + ".lean"), dest / (name + ".lean"))
+    require((len(parents), len(added), len(local)) == (48, 57, 6), "unexpected B0 proof inventory")
+    (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **added}, local=local)))
+    first, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
+    require(first == "import InstanceRustInventory", "unexpected verification entry point")
+    (front / "RustSearchVerify.lean").write_text("import RustB0Established\n" + body)
+    return added
+
+
 def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     formal = FORMAL
     here = HERE
@@ -149,8 +191,9 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
     shared = front_sources(out, edges, audit, parser, generic)
     static = family_sources(out, edges, shared, audit, parser)
+    b0 = b0_sources(out, edges, {**shared, **static}, audit, parser)
     reviewed(out)
-    return {**edges, **shared, **static}
+    return {**edges, **shared, **static, **b0}
 
 
 def toolchain() -> Path:

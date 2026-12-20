@@ -39,13 +39,15 @@ def family_cases(work: Path) -> None:
     require(fixed.startswith(b"import RustFamilyEstablished\n") and
             fixed.partition(b"\n")[2] == single.partition(b"\n")[2], "changed verifier body")
     checker = runpy.run_path(str(work / "rust_search_check.py"))
-    route = checker["family_plan"]
+    route = checker["proof_route"]
+    graph = {"files": []}
     for name in ("one_proc", "two_procs", "three_rms"):
         proposed = json.dumps(dict(model=name)).encode()
-        require(route(name, proposed) == (name == "three_rms"), "wrong proof selection")
+        require(route(name, graph, proposed) == ("family" if name == "three_rms" else "instance"),
+                "wrong proof selection")
         other = "one_proc" if name == "three_rms" else "three_rms"
         with rejected("different proof selection", "model selection mismatch"):
-            route(other, proposed)
+            route(other, graph, proposed)
     rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
     rows["RustSearchReadiness"] = ["RustSearchQuote"]
     rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]
@@ -55,13 +57,44 @@ def family_cases(work: Path) -> None:
             del rows["RustFamilyEstablished"]
         path = work / (stage + "-imports.json")
         path.write_text(json.dumps(list(rows.items())))
-        audit(work, path.name, True)
+        audit(work, path.name, "family")
         with rejected("family graph for Lost Update", "compiled consumer import"):
-            audit(work, path.name, False)
+            audit(work, path.name, "instance")
         for missing in ("FamilyTail", "RustSearchInventory", "RustSearchSweep", "RustSearchChunks"):
             path.write_text(json.dumps([(k, v) for k, v in rows.items() if k != missing]))
             with rejected("missing " + missing, "compiled consumer import"):
-                audit(work, path.name, True)
+                audit(work, path.name, "family")
+
+
+def b0_cases(work: Path) -> None:
+    checker = runpy.run_path(str(work / "rust_search_check.py"))
+    require = STAGE["require"]
+    plan = checker["plan_for"]("b0")
+    single = (work / "RustSearchVerify.lean").read_bytes()
+    b0 = (work / "front/b0/RustSearchVerify.lean").read_bytes()
+    require(b0.startswith(b"import RustB0Established\n") and
+            b0.partition(b"\n")[2] == single.partition(b"\n")[2], "changed B0 verifier body")
+    for model in ("three_rms", "one_proc", "other"):
+        for items in (["Model", "Impl", "Struct"], ["Impl", "Struct", "Model"]):
+            graph = {"files": [{"ast": {"items": [{tag: {}} for tag in items]}}]}
+            proposed = json.dumps(dict(model=model)).encode()
+            require(checker["proof_route"](model, graph, proposed) == "b0", "name-dependent B0 route")
+    rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
+    rows["RustSearchReadiness"] = ["RustSearchQuote"]
+    rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]
+    audit = checker["imports"]
+    for stage in ("verified", "front"):
+        if stage == "front":
+            del rows["RustB0Established"]
+        path = work / (stage + "-imports.json")
+        path.write_text(json.dumps(list(rows.items())))
+        audit(work, path.name, "b0")
+        with rejected("B0 imports for family", "compiled consumer import"):
+            audit(work, path.name, "family")
+        for missing in ("B0Complete", "B0Guarantee", "RustSearchSweep", "RustSearchInventory"):
+            path.write_text(json.dumps([(k, v) for k, v in rows.items() if k != missing]))
+            with rejected("missing B0 dependency " + missing, "compiled consumer import"):
+                audit(work, path.name, "b0")
 
 
 def source_cases(work: Path) -> None:
@@ -78,6 +111,8 @@ def source_cases(work: Path) -> None:
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
                  "front/InstanceRustProduction.lean", "front/InstanceRustInventory.lean",
                  "front/InstanceInput.lean", "front/InstanceRustGraph.lean", "src/FamilyLookups.lean",
+                 "front/b0/plan.json", "front/b0/RustB0Established.lean", "front/b0/RustSearchVerify.lean",
+                 "src/B0Complete.lean", "src/B0Guarantee.lean",
                  "front/family/plan.json", "front/family/ParametricInput.lean",
                  "front/family/FamilyTail.lean",
                  "front/family/RustFamilyEstablished.lean", "front/family/RustSearchVerify.lean",
@@ -125,7 +160,7 @@ def import_cases(work: Path) -> None:
             path.write_text(json.dumps(rows))
         if filename in ("front-imports.json", "verified-imports.json"):
             with rejected("Lost Update graph for family", "compiled consumer import"):
-                audit(work, filename, True)
+                audit(work, filename, "family")
         for label, changed in [
             ("lost module", rows[1:]),
             ("fixture module", [*rows, (fixture, [])]),
@@ -216,6 +251,8 @@ def process_cases(work: Path) -> None:
                               "Anchor.attachFamily"]),
         ("RustFamilyInventory", ["Anchor.alignment"]),
         ("RustFamilyEstablished", ["established"]),
+        ("RustSearchFront", ["entered", "sweep_accepts", "recursion", "finish"]),
+        ("RustB0Established", ["productionB0", "eligibleB0", "projections", "established"]),
     ]:
         lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
         read(0, "\n".join(lines), leaf)
@@ -247,6 +284,7 @@ def main() -> None:
         with TemporaryDirectory() as archive:
             STAGE["sources"](Path(archive), work)
         family_cases(work)
+        b0_cases(work)
         source_cases(work)
         import_cases(work)
         conclusion_cases(work)

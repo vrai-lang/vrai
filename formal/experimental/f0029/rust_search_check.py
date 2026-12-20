@@ -10,9 +10,17 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import Literal
 
 HERE = Path(__file__).resolve().parent
-FAMILY = HERE / "front/family"
+Route = Literal["instance", "family", "b0"]
+SOURCES = {"instance": HERE / "front", "family": HERE / "front/family", "b0": HERE / "front/b0"}
+SUFFIX = {
+    "instance": ("InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
+                 "InstanceRustProduction", "InstanceRustInventory"),
+    "family": ("RustFamilyEstablished",),
+    "b0": ("RustB0Established",),
+}
 ENDPOINTS = {
     "RustSearchReadiness": (),
     "RustSearchKernel": ("Kernel.checked", "Kernel.Components.establish"),
@@ -29,6 +37,9 @@ ENDPOINTS = {
                          "Kernel.Anchor.recording", "Kernel.Anchor.attachFamily"),
     "RustFamilyInventory": ("Kernel.Anchor.alignment",),
     "RustFamilyEstablished": ("Kernel.established",),
+    "RustSearchFront": ("Kernel.entered", "Kernel.sweep_accepts", "Kernel.recursion", "Kernel.finish"),
+    "RustB0Established": ("Kernel.productionB0", "Kernel.eligibleB0", "Kernel.projections",
+                          "Kernel.established"),
     "RustSearchVerify": ("Run.verified",),
 }
 # The candidate model is quoted by the consumer. This theorem proves the
@@ -54,6 +65,12 @@ example : ∃ s, Pipeline.Surface.Front.run capture.1.graph capture.1.id.model =
   obtain ⟨s,c⟩ := Induction.Run.components Anchor.size Anchor.positive
   exact ⟨s,Anchor.recording c⟩
 """
+B0_FRONT = """
+namespace F0029.RustSearch.Kernel
+example : ∃ q a, B0.SpecB0 capture.1.graph capture.1.id.model q ∧ B0.Within B0.installed q ∧
+    B0.elaborate capture.1.graph capture.1.id.model = .ok a ∧ B0.Built q a :=
+  productionB0 Plain.acceptance eligibleB0
+"""
 REPORT_FRONT = """
 run_cmd do
   IO.FS.writeFile "front-imports.json" (importGraph (← Lean.getEnv)).compress
@@ -77,34 +94,37 @@ def require(ok: bool, reason: str) -> None:
         raise ValueError(reason)
 
 
-def family_plan(model: str, proposed: bytes) -> bool:
-    # A selector chooses a proof attempt only. Both routes must still prove
-    # the full packet, including graph, model, requests and executed IR.
+def proof_route(model: str, graph: dict, proposed: bytes) -> Route:
+    # This is dispatch only. The kernel checks B0 membership and the installed
+    # bounds. A name shared with a legacy fixture cannot override this shape.
     require(model == json.loads(proposed)["model"], "model selection mismatch")
-    return model == "three_rms"
+    files = graph["files"]
+    if len(files) == 1:
+        items = files[0]["ast"]["items"]
+        if len(items) == 3 and sorted(k for item in items for k in item) == ["Impl", "Model", "Struct"]:
+            return "b0"
+    return "family" if model == "three_rms" else "instance"
 
 
-def plan_for(family: bool) -> dict:
-    return json.loads((FAMILY / "plan.json" if family else HERE / "front.json").read_bytes())
+def plan_for(route: Route) -> dict:
+    path = HERE / "front.json" if route == "instance" else SOURCES[route] / "plan.json"
+    return json.loads(path.read_bytes())
 
 
-def imports(work: Path, filename: str, family: bool = False) -> None:
+def imports(work: Path, filename: str, route: Route = "instance") -> None:
     expected = json.loads((HERE / "edges.json").read_bytes())
     if filename != "loaded.json":
         expected["RustSearchReadiness"] = ["RustSearchQuote"]
     if filename == "rows-imports.json":
         expected["RustSearchChunks"] = ["RustSearch"]
     if filename in ("front-imports.json", "verified-imports.json"):
-        plan = plan_for(family)
+        plan = plan_for(route)
         expected.update(plan["shared"])
         expected.update(plan["local"])
         # The main file is absent from its own import graph. The installed
         # kernel wrapper also imports the projection and import audit helpers.
         if filename == "front-imports.json":
-            leaves = (("RustFamilyEstablished",) if family else
-                      ("InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
-                       "InstanceRustProduction", "InstanceRustInventory"))
-            for leaf in leaves:
+            for leaf in SUFFIX[route]:
                 del expected[leaf]
         expected["RustSearchKernel"] = ["RustSearchChunks", "RustSearchQuote", "RustSearchReadiness"]
     def project(name: str) -> bool:
@@ -146,8 +166,8 @@ def audit_process(proc: subprocess.CompletedProcess[bytes], leaf: str) -> None:
         }, "unexpected endpoint audit")
 
 
-def conclusion(work: Path, output: str, data: bytes, proposed: bytes, family: bool = False) -> bytes:
-    imports(work, output + "-imports.json", family)
+def conclusion(work: Path, output: str, data: bytes, proposed: bytes, route: Route = "instance") -> bytes:
+    imports(work, output + "-imports.json", route)
     require((work / "rust-run.json").read_bytes() == data, f"input changed during {output}")
     result = (work / (output + ".json")).read_bytes()
     require(result == proposed, f"{output} and proposed result disagree")
@@ -155,28 +175,27 @@ def conclusion(work: Path, output: str, data: bytes, proposed: bytes, family: bo
 
 
 def proof(work: Path, leaf: str, after: str, output: str, data: bytes, proposed: bytes,
-          family: bool = False) -> bytes:
-    template = ((FAMILY if family else HERE) / (leaf + ".lean")).read_text()
+          route: Route = "instance") -> bytes:
+    template = ((HERE if route == "instance" else SOURCES[route]) / (leaf + ".lean")).read_text()
     (work / (leaf + ".lean")).write_text("import RustSearchReadiness\n" + template + after)
     check(work, leaf)
-    return conclusion(work, output, data, proposed, family)
+    return conclusion(work, output, data, proposed, route)
 
 
-def production(work: Path, data: bytes, proposed: bytes) -> bool:
-    # InstanceInput or InductionSelect reads this projection. Kernel.sameInput
-    # or Kernel.Anchor.selected proves equality with the packet's own pair.
+def production(work: Path, data: bytes, proposed: bytes) -> Route:
     packet = json.loads(data)
-    family = family_plan(packet["requested"]["model"], proposed)
-    (work / "surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False,
-                                                 separators=(",", ":")), encoding="utf-8")
-    (work / "selection").write_text(packet["requested"]["model"], encoding="utf-8")
-    plan = plan_for(family)["local"]
-    suffix = (["RustFamilyEstablished"] if family else
-              ["InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
-               "InstanceRustProduction", "InstanceRustInventory"])
-    require(list(plan)[-len(suffix):] == suffix, "missing production endpoint")
-    report = (FAMILY_FRONT if family else FRONT) + REPORT_FRONT
-    source = FAMILY if family else HERE / "front"
+    model = packet["requested"]["model"]
+    route = proof_route(model, packet["graph"], proposed)
+    if route != "b0":
+        # The legacy providers compare this separate projection with the packet.
+        (work / "surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False,
+                                                     separators=(",", ":")), encoding="utf-8")
+        (work / "selection").write_text(model, encoding="utf-8")
+    plan = plan_for(route)["local"]
+    suffix = SUFFIX[route]
+    require(tuple(plan)[-len(suffix):] == suffix, "missing production endpoint")
+    report = {"b0": B0_FRONT, "family": FAMILY_FRONT, "instance": FRONT}[route] + REPORT_FRONT
+    source = SOURCES[route]
     for leaf in plan:
         if leaf == "RustSearchKernel":
             continue  # The already checked, capture-specific row theorem.
@@ -185,9 +204,9 @@ def production(work: Path, data: bytes, proposed: bytes) -> bool:
         (work / path).write_text(src + (report if leaf == suffix[0] else ""))
         check(work, leaf)
         if leaf == suffix[0]:
-            conclusion(work, "front", data, proposed, family)
+            conclusion(work, "front", data, proposed, route)
             print("both production checker passes proved", file=sys.stderr)
-    return family
+    return route
 
 
 def verify(work: Path, data: bytes) -> dict:
@@ -202,9 +221,9 @@ def verify(work: Path, data: bytes) -> dict:
     print("executable premises passed, kernel check pending", file=sys.stderr)
     proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
     print("row theorem checked, production proof pending", file=sys.stderr)
-    family = production(work, data, proposed)
+    route = production(work, data, proposed)
     print("translation and alignment proved, final packet check pending", file=sys.stderr)
-    return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed, family))
+    return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed, route))
 
 
 def main() -> None:

@@ -18,6 +18,8 @@ MODELS = {
     "two_procs": (SOURCE, 12, 5, "State::no_lost_update"),
     "singleton_safe": (SINGLETON, 0, 1, "State::no_lost_update"),
     "singleton_bad": (SINGLETON, 12, 1, "State::terminated"),
+    "b0_safe": (SINGLETON.with_name("b0_safe.spock"), 0, 2, "Lamps::exclusive"),
+    "b0_bad": (SINGLETON.with_name("b0_bad.spock"), 12, 2, "Lamps::daylight"),
 }
 COLLECTOR = runpy.run_path(str(SPOCK / "crates/spock/src/certified_run.py"))
 parse = COLLECTOR["parse"]
