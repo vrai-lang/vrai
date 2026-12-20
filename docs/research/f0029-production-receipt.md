@@ -203,20 +203,21 @@ proofs, pins and an endpoint checker for each new family.
 
 ## #587 template revalidation
 
-`experimental-production-pins` needs local Git objects for the M8 baseline
-`545d60136` and #587 at `f1313cc98`. It follows the portable verifier's
-imports, checks the M8 map, then substitutes only the #587 version of
-`ParametricInput.lean`.
-It compares the resulting map with the driver's file reader. The
-candidate fingerprints live in the test only. Each family rejects
-the old pin on the new bytes, the new pin on the old bytes and a
-one-byte edit to `DriverUniversal.lean` under the candidate pin.
+`experimental-production-pins` follows the portable verifier's imports
+and compares the resulting maps with the driver's file reader. The
+test needs local Git objects for the M8 baseline `545d60136` and #587
+at `f1313cc98`. Substituting only `ParametricInput.lean` reproduces
+both historical maps. The production and portable readers pin the
+reviewed repair at `c8dd16959`. The two historical fingerprints
+live only in the test. Each family rejects all six mismatched pairs
+of pins and template versions. A one-byte edit to `DriverUniversal.lean`
+also fails under each of the three matching pins.
 
-| Family | Templates | M8 SHA-256 prefix | Candidate SHA-256 prefix |
-| --- | ---: | --- | --- |
-| publish | 43 | `99f1bb2779a4` | `7ea5974ff7f7` |
-| tcommit | 38 | `26c22a84a50a` | `4f4df8537ceb` |
-| bounded_publish | 43 | `af30bcffc394` | `77f82ab9b949` |
+| Family | Templates | M8 prefix | #587 prefix | Reviewed repair prefix |
+| --- | ---: | --- | --- | --- |
+| publish | 43 | `99f1bb2779a4` | `7ea5974ff7f7` | `769362477abd` |
+| tcommit | 38 | `26c22a84a50a` | `4f4df8537ceb` | `7dd5a2ea2432` |
+| bounded_publish | 43 | `af30bcffc394` | `77f82ab9b949` | `496704df297a` |
 
 A matching map only establishes input identity. The candidate template
 projects `header` through `checked.source.frame.header`. The installed
@@ -224,16 +225,14 @@ proof's `FamilyDispatcher.nextProof` stops at its first `bodyStep`
 on all three graphs. Independently, the publish `expectedFamily`
 statement reaches 15 additional project modules through `graphAt`.
 The #520 statement audit rejects the dependency on `ModelSource`.
-The M8 driver and portable verifier retain the previous pins.
 
 The repair keeps `Frame.select` on the raw request for all three public
 family statements. A private `headerAgreement` theorem checks equality
 with the compact projection of the evidence header by kernel reduction.
 Only a nonempty assumption inventory can take the alternative projection
 when the legacy parser fails. The production path still requires
-`assumptions = .absent` through `exactAt`. Neither old map authorizes the
-repaired file. The driver must reject it until independent review and
-revalidation of the production and portable inputs.
+`assumptions = .absent` through `exactAt`. The endpoint statements,
+heartbeat limits and #520 dependency policy are unchanged.
 
 To reproduce the dispatcher check, give
 `experimental-production-pin-probes` the lane runner, an M8 installation's
@@ -245,3 +244,15 @@ selector. Both compile through `FamilyPasses`. Only the M8 baseline passes
 the checkout's template on the same input and compiles through the
 production endpoint. These scripts isolate the shared template change
 from the other family changes in #587 and cannot issue receipts.
+
+For an installed recheck, render `experimental-production-refresh`
+with the lane runner, a trusted M8.2 installation and a fresh output
+path under `/private/tmp`. Run the rendered script outside just. The
+seed supplies the CLI, exporter and graph-independent modules. The
+recipe installs the checkout's driver and proof sources, runs the
+production gate and projects the three accepted packets into
+`reports/`. A failed gate stops before projection. For a separate
+cold portable build, give the [portable](f0029-portable-report.md)
+`cohort` recipe the runner, a new directory and this run's
+`acceptance/` directory. Its producer tests require byte equality
+with the checked-in examples before the independent reader runs.

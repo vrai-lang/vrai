@@ -94,8 +94,13 @@ Use the [portable justfile](../../formal/experimental/f0029/portable/justfile).
 For a checkout with no prior installation, `demo` takes an absent
 directory and the family name (default `publish`). It stages the
 verifier, source and corresponding [portable example](../../formal/experimental/f0029/portable/examples)
-projected from M8.2 host acceptance at `60f366d42`. The reader has no dependency on the example
-file or its digest. It treats the supplied report as untrusted data.
+for testing the reader. The original examples came from M8.2 host
+acceptance at `60f366d42`. For the [#587 repair](f0029-production-receipt.md#587-template-revalidation)
+the reader fixtures change only the template digest and the claim seal.
+They exercise independent reconstruction. To check issuance, `issue-test`
+requires the projection of a fresh installed report and packet to match
+the example byte for byte. The reader itself treats any supplied report
+as untrusted data.
 
 On the producer, `issue` takes an M8 replay directory containing
 `report.json` and `packet.json` and a new output file. `issue-test`
