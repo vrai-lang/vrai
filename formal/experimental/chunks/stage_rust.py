@@ -1,0 +1,50 @@
+"""Stage only the IR reader, evaluator and experiment alongside the pilot."""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import runpy
+import sys
+
+
+HERE = Path(__file__).resolve().parent
+FORMAL = HERE.parents[1]
+PACKETS = {
+    "two_counters": "12984f3f723781d8dd44deb47aef8fa1ad07d7d770a202f5faca8257d852a54d",
+    "init_order": "8371c40783033001b62da82fff920efda934c45f1f70642b7ba78454bd98d7bf",
+}
+
+
+def stage(observed: Path, out: Path) -> None:
+    for name, expected in PACKETS.items():
+        packet = (observed / f"{name}.json").read_bytes()
+        if hashlib.sha256(packet).hexdigest() != expected:
+            raise ValueError(f"not the frozen CP4 program and ordered rows for {name}")
+        with (out / f"{name}.json").open("xb") as dest:
+            dest.write(packet)
+    for package, leaves in [("Composed", ["Act"]),
+                            ("SpockIR", ["Syntax", "Value", "Json", "ValueJson", "Eval"])]:
+        (out / package).mkdir()
+        for leaf in leaves:
+            path = f"{package}/{leaf}.lean"
+            (out / path).write_bytes((FORMAL / package / path).read_bytes())
+    # Reuse just the existing IR ToExpr declarations from the reviewed input
+    # boundary. The installed checker imports a different source semantics.
+    quote = (HERE.parent / "f0029/RustSearchQuote.lean").read_bytes()
+    if hashlib.sha256(quote).hexdigest() != "1e41f3ce4e8f656e2985f5babbe7d8962f10fcb1b7a62a8b9c2fcb3f0c045770":
+        raise ValueError("review changed IR quotation before reusing it")
+    body = quote.decode()
+    block = body[body.index("open Lean (Json "):body.index("deriving instance Lean.ToExpr for CertifiedRun.")]
+    (out / "CaptureIRQuote.lean").write_text(
+        "import SpockIR.ValueJson\nimport Lean.Elab.Deriving.ToExpr\nnamespace EffectsQuote\n" +
+        block + "end EffectsQuote\n")
+    for path in (HERE / "rust").glob("*.lean"):
+        if path.name != "RustRowProbe.lean":
+            with (out / path.name).open("xb") as dest:
+                dest.write(path.read_bytes())
+
+
+if __name__ == "__main__":
+    exporter, observed, out = map(Path, sys.argv[1:])
+    runpy.run_path(str(HERE / "stage_effects.py"))["stage"](exporter, out)
+    stage(observed, out)

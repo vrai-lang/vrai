@@ -27,6 +27,10 @@ experimental-effects-rust-probe runner modules inventory:
 experimental-effects-stage exporter out:
     python3 -IB stage_effects.py {{quote(exporter)}} {{quote(out)}}
 
+# Separate proof tree for the captured Rust frontiers, with no installed code.
+experimental-effects-rust-stage exporter observed out:
+    python3 -IB stage_rust.py {{quote(exporter)}} {{quote(observed)}} {{quote(out)}}
+
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
