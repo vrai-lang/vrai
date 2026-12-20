@@ -2,7 +2,7 @@
 input dump source model out:
     cd .. && just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}}
 
-check runner modules dump source model out:
+check runner modules dump source model out mode="ready":
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -12,11 +12,43 @@ check runner modules dump source model out:
     just input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence \
-            FamilyPredicateEvidence FamilyStartReady; do
+    leaves=(InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence FamilyPredicateEvidence)
+    case {{quote(mode)}} in
+        ready) leaves+=(FamilyStartReady) ;;
+        preserve) ;;
+        *) exit 2 ;;
+    esac
+    for leaf in "${leaves[@]}"; do
         df -k . /private/tmp | awk 'NR > 1 && $4 < 14680064 { exit 1 } END { if (NR != 3) exit 1 }'
         sourceDir="$out"
         if [[ -f "$leaf.lean" ]]; then sourceDir="$PWD"; fi
         (cd "$sourceDir" && python3 -B "$runner" --lean-path "$out:$modules" "$lean" -j1 -M16384 \
-            -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean")
+            -DwarningAsError=true -o "$out/$leaf.olean" "$leaf.lean") 2>&1 | tee "$out/$leaf.log"
     done
+
+# These anchor observations check fixture coverage. No expected expressions
+# or proof arguments are fed to the emitter.
+readings out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(out)}}
+    grep -Fx '(3, 2, false)' choices/FamilyStartEvidence.log
+    grep -Fx '([], [["true", "true", "false", "true"], ["true", "false", "true", "false"], ["true", "false", "true", "false"]], false)' choices/FamilyPredicateEvidence.log
+    grep -Fx '(2, 2, false)' checks/FamilyStartEvidence.log
+    grep -Fx '(["true", "false", "fault", "true"], [["true", "true", "false", "true"], ["true", "false", "fault", "false"]], false)' checks/FamilyPredicateEvidence.log
+    grep -Fx '(1, 1, true)' mixed/FamilyStartEvidence.log
+    grep -Fx '([], [["true", "true"]], true)' mixed/FamilyPredicateEvidence.log
+
+checkpoint runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    run() {
+        just check {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "model-evidence/$1.spock" "$2" "$out/$2" "$3"
+    }
+    run choices choices ready
+    run assumptions checks ready
+    run partial mixed preserve
+    just readings "$out"

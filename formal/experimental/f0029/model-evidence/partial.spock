@@ -1,0 +1,25 @@
+// A successful initial state and a checked arithmetic fault coexist.
+type Worker;
+
+struct State {
+    stamp: 0..=1,
+}
+
+impl State {
+    action init() -> State {
+        any {
+            State { stamp: 1 },
+            State { stamp: 9223372036854775807 + 1 },
+        }
+    }
+    action stay(self) -> State { self }
+    action next(self) -> State { self.stay() }
+    fn published(self) -> Bool { self.stamp == 1 }
+}
+
+model mixed {
+    type Worker = {w1, w2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::published];
+}
