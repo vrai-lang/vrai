@@ -1,0 +1,17 @@
+// #584. The production Lean frontend enumerates Choice as {2, 3}: the exclusive upper
+// bound 2 of Earlier is stored under the same effective endpoint key as Choice's inclusive
+// lower bound 1 and is reused, so it proves x != 1 Safe. Rust reaches 0 -> 1. Kept with
+// the default expectation (every pair agrees) so the run fails until the frontend is fixed.
+type Earlier = 0..2;
+type Choice = 1..=3;
+struct S { x: 0..=3 }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action next(self) -> S { any i: Choice { S { x: i } } }
+    fn not_one(self) -> Bool { self.x != 1 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::not_one];
+}
