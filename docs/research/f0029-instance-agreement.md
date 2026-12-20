@@ -1123,6 +1123,47 @@ checks for 28 and 29. Peak RSS across the 84 invocations was
 reused earlier reader proofs and did not rerun downstream G2
 certificates. The isolated installed gate and review are pending.
 
+## Production settings after the range bodies
+
+[InstanceDirect](../../formal/experimental/f0029/InstanceDirect.lean)
+proves the settings pass for any number of atom domains and supplied
+constants, including zero. The input has direct init and next references,
+no assumptions or filters, a written invariant list and optionally a
+deadlock setting. This pass reads the original entries after the
+declaration and constant passes. It retains the order of the invariants
+and the reference writes, including their source spans.
+
+[InstanceDirectEnd](../../formal/experimental/f0029/InstanceDirectEnd.lean)
+uses `single_loop` and `body_cons` from the every-N proofs. It transports
+the actual log from one body to the next, discharges the empty diagnostic
+and pending-queue cases, and requires an acyclic action graph before
+recursion marking. [InstanceRangeEnd](../../formal/experimental/f0029/InstanceRangeEnd.lean)
+checks the three header signatures and their order on both selectors.
+For **every** ordinary recording log, the production settings pass
+succeeds on the declared table. Giving `next` the resolvable initializer
+instead proves the receiver error in `Check.behavior` at the offending
+reference. These proofs do not assume successful body runs.
+
+The separate `afterBodies` implication still needs `Visits` for init,
+next and positive and an empty final call graph. Each visit requires
+the exact production body result, including all prior recordings and
+the restored caller context. Only the executable check has crossed
+the body boundary so far. On both selectors it observed 106 additional
+type entries, three pattern entries and 16 resolutions, increasing to
+19 after settings. There were no recorded conversions, resolution
+conflicts, pending items or call edges. These observations supply no
+theorem premises.
+
+Run `experimental-instance-range-settings` with the installation,
+the completed transfer and range directories and a fresh output
+directory. It reuses both CLI packets. The four direct Lean invocations
+with retained imports took 30.28 summed wall seconds with a peak RSS
+of 1,438,679,040 bytes. All ten printed axiom reports listed only
+`propext`, `Classical.choice` and `Quot.sound`. This adds 14 named
+theorems including the receiver control and a private lemma. It
+changes no existing proof bodies or installed code. The isolated
+host gate and independent review are pending.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.

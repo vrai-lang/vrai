@@ -1702,6 +1702,37 @@ experimental-instance-ranges installation transfer out:
         grep -F 'subject = (Finite.Run.graph, Finite.Run.selection)' rejected.log
     )
 
+# Continue from a completed range gate without running the installed CLI again.
+experimental-instance-range-settings installation transfer ranges out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    transfer={{quote(transfer)}}
+    ranges={{quote(ranges)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$transfer" = /* && "$ranges" = /* && "$out" = /* ]]
+    [[ "$out$transfer$ranges" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    test -f "$transfer/shared/modules/FamilyBodies.olean"
+    for name in guarded exposed; do
+        test -f "$ranges/$name/InstanceRangeLimit.olean"
+        test -f "$ranges/$name/InstanceRangeOutput.olean"
+    done
+    mkdir -m 700 "$out"
+    mkdir "$out"/{modules,guarded,exposed}
+    modules="$out/modules:$ranges/modules:$transfer/shared/modules"
+    for leaf in InstanceDirect InstanceDirectEnd; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$out/modules/$leaf.olean" "$leaf.lean"
+    done
+    for name in guarded exposed; do
+        python3 -B "$runner" --lean-path "$ranges/$name:$modules" "$lean" -j1 -M16384 \
+            -DwarningAsError=true -o "$out/$name/InstanceRangeEnd.olean" InstanceRangeEnd.lean
+    done
+
 # Check the production selection prefix for both retained G2 snapshots.
 # The two report directories are read-only. No new driver verdicts.
 experimental-instance-readers installation family current pinned out:

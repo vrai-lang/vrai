@@ -371,8 +371,12 @@ empty type table. For the literal models observed at the output
 of production translation, the kernel checks all 36 states of the
 guarded closure and the exposed one-state step fault. It compares
 ordered successors, faults and predicate results at every certificate
-state. The graph-to-output link still relies on running `Tr.accept`.
-A proof of that link remains necessary for production correspondence.
+state. The [production settings pass](research/f0029-instance-agreement.md#production-settings-after-the-range-bodies)
+also succeeds on either declared table for any ordinary body recording
+log. We still need the production runs of init, next and positive,
+the generated range check and translation. The graph-to-output link
+still relies on running `Tr.accept`. A proof of that link remains
+necessary for production correspondence.
 
 **Six-checkpoint reassessment, counting from D1/D2.** D2 already
 worked. D1 required a reader change. The combined case now has
