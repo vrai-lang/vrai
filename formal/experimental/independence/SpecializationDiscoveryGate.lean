@@ -1,3 +1,4 @@
+import SpecializationDiscoveryEvidence
 import SpecializationDiscoveryInventory
 import SpecializationDiscoveryTraversal
 import SpecializationDiscoveryOccurrence
@@ -14,7 +15,8 @@ run_cmd do
                ``split_run, ``resolved_ground, ``owner_at, ``method_origin, ``definition_origin,
                ``select_origin, ``occurrence_origin, ``selected_method,
                ``call_first, ``visit_nonempty, ``unit_origin,
-               ``check_inventory, ``extracted, ``next_twice, ``probes, ``Extracted.planned, ``Extracted.reader, ``Extracted.each] do
+               ``check_inventory, ``extracted, ``next_twice, ``probes, ``Extracted.planned, ``Extracted.reader, ``Extracted.each,
+               ``replies_length, ``target_origin, ``refusal, ``emitted, ``Extracted.evidence] do
     let axioms ← collectAxioms decl
     unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
       throwError "unexpected axioms for {decl}: {axioms}"
@@ -39,4 +41,9 @@ run_cmd do
 #print axioms Extracted.planned
 #print axioms Extracted.reader
 #print axioms Extracted.each
+#print axioms replies_length
+#print axioms target_origin
+#print axioms refusal
+#print axioms emitted
+#print axioms Extracted.evidence
 end Independence.Discovery
