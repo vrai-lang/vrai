@@ -22,6 +22,7 @@ FamilyOutcomeTransfer FamilyElabSafe FamilyPublishSafe
 ALIASES = {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyNoTypeCheck"}
 COMMON = ["DriverSelect", "ParametricInput", "RecordBase", "RecordStep", "DriverUniversal"]
 DOMAIN = {"positive_atoms": {"carrier": "Worker"}}
+ENTRY = "publish.spock"
 
 
 def templates(directory: Path) -> dict[str, str]:
@@ -29,30 +30,43 @@ def templates(directory: Path) -> dict[str, str]:
             for name in COMMON + LEAVES}
 
 
+def source_digests(directory: Path) -> tuple[str, str]:
+    # This fixture is one UTF-8 unit with no import edges. Match Local::load.
+    body = (directory / ENTRY).read_bytes()
+    return digest(body), digest(encode([ENTRY, {ENTRY: body.decode()}, []]))
+
+
+def checked_manifest(directory: Path) -> dict:
+    manifest = decode((directory / "production.json").read_bytes())
+    source, graph = source_digests(directory)
+    require(manifest.get("source") == source and manifest.get("graph") == graph,
+            "inconsistent production source or graph")
+    return manifest
+
+
 def install(directory: Path) -> None:
     """Run only at trusted installation. No model-specific olean is installed."""
     here = Path(__file__).resolve().parent
-    source = here / "fixtures/publish.spock"
-    body = source.read_bytes()
-    graph = digest(encode([source.name, {source.name: body.decode()}, []]))
-    exported = subprocess.check_output([directory / "surface_ast_dump", source.name],
-                                       cwd=source.parent, env=dict(os.environ, VRAI_CAPTURE="1"))
+    shutil.copyfile(here / "fixtures" / ENTRY, directory / ENTRY)
+    source, graph = source_digests(directory)
+    exported = subprocess.check_output([directory / "surface_ast_dump", ENTRY],
+                                       cwd=directory, env=dict(os.environ, VRAI_CAPTURE="1"))
     surface = decode(exported)
-    require(surface["entry"] == source.name and surface["lowered"] == {"workers": None},
+    require(surface["entry"] == ENTRY and surface["lowered"] == {"workers": None},
             "wrong production export")
     for leaf in LEAVES:
         require(not (directory / "modules" / (leaf + ".olean")).exists(), "cached verdict")
         shutil.copyfile(here / (ALIASES.get(leaf, leaf) + ".lean"), directory / (leaf + ".lean"))
     shutil.copyfile(here / "production.py", directory / "production.py")
-    manifest = dict(source=digest(body), graph=graph, export=digest(encode(surface)),
+    manifest = dict(source=source, graph=graph, export=digest(encode(surface)),
                     templates=templates(directory), lean=digest(LEAN.read_bytes()))
     (directory / "production.json").write_bytes(encode(manifest))
 
 
 def binding(directory: Path, q: dict) -> dict | None:
+    manifest = checked_manifest(directory)
     if strategy(q) != "parametric" or q["domain"] != DOMAIN or selection(q) != "workers":
         return None
-    manifest = decode((directory / "production.json").read_bytes())
     identity = q["identity"]
     if identity["graph"] != manifest["graph"]:
         return None

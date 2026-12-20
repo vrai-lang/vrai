@@ -39,22 +39,12 @@ def transport(installation: Path, root: Path) -> None:
     from cohort_induction import installed_tools
     from driver import decode, digest, encode, require
     from driver_cases import contains
-    from production_cases import PUBLISH, cases, certify
+    from production_cases import PUBLISH, cases, certify, disposable
 
     print("TRANSPORT ONLY, no Lean proofs", flush=True)
     stage = root / "installation"
-    stage.mkdir()
-    # Resolve the executable to this disposable bundle, even on macOS.
-    shutil.copy(installation / "spock", stage)
-    tools = stage / "proof-only"
-    tools.mkdir()
-    for item in (installation / "proof-only").iterdir():
-        if item.name == "driver.py":
-            shutil.copy(item, tools / "worker.py")
-        elif item.suffix == ".lean":
-            shutil.copy(item, tools)
-        else:
-            (tools / item.name).symlink_to(item)
+    tools = disposable(installation, stage)
+    (tools / "driver.py").rename(tools / "worker.py")
     shutil.copy(__file__, tools / "driver.py")
     cases(stage, root / "replay")
     # Exercise both user-facing recipes in the disposable installation only.

@@ -55,7 +55,9 @@ def pins() -> str:
     files = [LEAN, runner(), runner().with_name("lean_guard.py"), HERE / "runner"]
     if PRODUCTION or (HERE / "production.json").exists():
         require(PRODUCTION, "missing production modules")
-        files.extend([HERE / "production.py", HERE / "production.json"])
+        import production
+        production.checked_manifest(HERE)
+        files.extend([HERE / "production.py", HERE / "production.json", HERE / production.ENTRY])
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))

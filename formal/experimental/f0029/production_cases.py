@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
@@ -93,17 +94,58 @@ def corruptions(tools: Path, packet: dict, out: Path) -> None:
     reject("downgrade", changed)
 
 
+def disposable(installation: Path, stage: Path) -> Path:
+    """Keep all mutations local. The CLI discovers its tools beside the executable."""
+    stage.mkdir()
+    shutil.copy(installation / "spock", stage)
+    tools = stage / "proof-only"
+    tools.mkdir()
+    for item in (installation / "proof-only").iterdir():
+        if item.suffix in (".py", ".lean", ".json", ".spock"):
+            shutil.copy(item, tools)
+        else:
+            (tools / item.name).symlink_to(item)
+    return tools
+
+
+def manifest_controls(installation: Path, other: Path) -> None:
+    stage = other.parent / "damaged"
+    path = disposable(installation, stage) / "production.json"
+    original = json.loads(path.read_bytes())
+    missing = original.copy()
+    del missing["source"]
+    graph = digest(encode([other.name, {other.name: other.read_text()}, []]))
+    require(graph != original["graph"], "expected distinct source graph")
+
+    def refuse(name: str, source: Path) -> None:
+        row = certify(stage, source, 150)
+        require("inconsistent production source" in row["error"], f"{name}: {row['error']}")
+        print("rejected", name)
+
+    for name, source, metadata in (
+        ("missing source", PUBLISH, missing),
+        ("zero source", PUBLISH, dict(original, source="0" * 64)),
+        ("crossed graph", other, dict(original, graph=graph)),
+    ):
+        path.write_bytes(encode(metadata))
+        refuse(name, source)
+    path.write_bytes(encode(original))
+    (path.parent / PUBLISH.name).write_bytes(other.read_bytes())
+    refuse("changed retained source", PUBLISH)
+
+
 def cases(installation: Path, out: Path) -> None:
     tools = installation / "proof-only"
     out.mkdir(mode=0o700)
-    row = certify(installation, PUBLISH)
-    (out / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
-    packet = replay(installation, row, out)
-    corruptions(tools, packet, out)
     # Even a byte-only change at the same path with the same AST is a different source.
     with TemporaryDirectory(dir="/private/tmp") as folder:
         other = Path(folder) / PUBLISH.name
         other.write_bytes(PUBLISH.read_bytes() + b"\n")
+        manifest_controls(installation, other)
+        row = certify(installation, PUBLISH)
+        (out / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
+        packet = replay(installation, row, out)
+        corruptions(tools, packet, out)
         fallback = certify(installation, other)
         require("production" not in fallback["artifact"], "silently upgraded different source")
         expect(fallback["evidence"]["method"], "parametric_induction")

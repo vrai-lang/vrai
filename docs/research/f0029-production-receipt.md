@@ -19,8 +19,14 @@ claim change or public graduation follows.
 
 ## Binding and refusal
 
-The trusted production installation pins the unchanged publish source
-and its capture-mode export. Match the CLI's source graph digest (entry,
+The trusted production installation retains a byte copy of publish
+and exports that copy in capture mode. When computing tool pins and
+again before deciding eligibility, the driver derives both the file
+digest and the single-unit graph digest from the same retained bytes.
+Missing or inconsistent metadata fails with 150, even if the caller
+would otherwise receive experimental evidence.
+
+Match the CLI's source graph digest (entry,
 source contents and import edges), canonical Surface JSON, selected
 model and positive family. Record SHA-256 of the source bytes, source
 graph, export, entire request including invocation and settings, Lean
@@ -76,8 +82,10 @@ shared assembly. Neither a compiled fixture nor user Lean is an input.
 
 `experimental-production-test` saves the CLI report, reconstructed
 packet and independent verifier output under `acceptance`. It requires
-a matching replay, ten specific refusals and an experimental-only
-receipt after appending a newline to a copy of the source.
+a matching replay and ten packet refusals. Four installation controls
+remove or zero the source digest, substitute a different graph digest,
+or change the retained file. With an intact installation, appending a
+newline to the caller's copy yields an experimental-only receipt.
 `experimental-production-transport` substitutes only the guard in a
 disposable install. It exercises the CLI, pins, template dependencies
 and error handling but supplies no kernel evidence.
