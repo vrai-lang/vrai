@@ -1,0 +1,20 @@
+// An exclusive range bound at the minimum has no predecessor, so loading faults.
+
+struct State {
+    x: -9223372036854775808..-9223372036854775808,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+model predecessor {
+    init = State::init;
+    next = State::next;
+}

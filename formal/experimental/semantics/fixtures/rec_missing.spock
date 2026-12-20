@@ -1,0 +1,26 @@
+// A missing field without a spread is a gap; the Rust checker rejects the file.
+
+struct State {
+    x: Int,
+    y: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0, y: 0 }
+    }
+
+    action next(self) -> State {
+        State { x: 1 }
+    }
+
+    fn holds(self) -> Bool {
+        self.x < 2
+    }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::holds];
+}

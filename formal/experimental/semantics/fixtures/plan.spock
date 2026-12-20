@@ -1,0 +1,157 @@
+// One constant per position a declared type checks, after Rust's `Plan`: a range leaf
+// inside a map key, a map value, a set element, a sequence element, a variant payload and a
+// record field, and a `Nat` map key. Each model breaks one of them; `fine` breaks none.
+
+type D;
+type R = 0..3;
+
+type Mode =
+    | Idle
+    | Busy(R);
+
+struct State {
+    x: R,
+    n: Nat,
+}
+const K: Map<R, Bool>;
+const V: Map<D, R>;
+const E: Set<R>;
+const Q: Seq<R>;
+const P: Mode;
+const F: State;
+const NK: Map<Nat, Bool>;
+const NP: Mode;
+
+impl State {
+    action init() -> State {
+        State { x: 0, n: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn used(self) -> Bool {
+        K == K && V == V && E == E && Q == Q && P == P && F == F && NK == NK && NP == NP
+    }
+}
+
+model map_key {
+    type D = {a, b};
+    const K = { k -> true for k in {7} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model map_value {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 7 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model set_elem {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {7};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model seq_elem {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [7];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model payload {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(7);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model field {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 7, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model nat_key {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {0 - 1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}
+
+model fine {
+    type D = {a, b};
+    const K = { k -> true for k in {1} };
+    const V = { q -> 1 for q: D };
+    const E = {1};
+    const Q = [1];
+    const P = Mode::Busy(1);
+    const F = State { x: 1, n: 0 };
+    const NK = { k -> true for k in {1} };
+    const NP = Mode::Busy(1);
+    init = State::init;
+    next = State::next;
+    invariants = [State::used];
+}

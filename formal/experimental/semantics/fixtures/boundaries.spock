@@ -1,0 +1,99 @@
+// Where else a declared type meets a value. Nat positions are checked at parameters, `let`
+// annotations, helper results and state fields; range bounds there are not checked, except
+// on state fields, where they are the generated slot.
+
+type R = 0..3;
+
+struct State {
+    x: Int,
+    s: Set<Nat>,
+}
+
+fn take_range(v: R) -> Bool {
+    true
+}
+
+fn take_nats(v: Set<Nat>) -> Bool {
+    true
+}
+
+fn give_range() -> R {
+    7
+}
+
+fn give_nats() -> Seq<Nat> {
+    [0 - 1]
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0, s: {0} }
+    }
+
+    action init_negative() -> State {
+        State { x: 0, s: {0 - 1} }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn param_range(self) -> Bool { take_range(7) }
+
+    fn param_nats(self) -> Bool { take_nats({0 - 1}) }
+
+    fn let_range(self) -> Bool {
+        let y: R = 7;
+        y == 7
+    }
+
+    fn let_nats(self) -> Bool {
+        let y: Set<Nat> = {0 - 1};
+        y.len() == 1
+    }
+
+    fn result_range(self) -> Bool { give_range() == 7 }
+
+    fn result_nats(self) -> Bool { give_nats().len() == 1 }
+}
+
+model param_range {
+    init = State::init;
+    next = State::next;
+    invariants = [State::param_range];
+}
+
+model param_nats {
+    init = State::init;
+    next = State::next;
+    invariants = [State::param_nats];
+}
+
+model let_range {
+    init = State::init;
+    next = State::next;
+    invariants = [State::let_range];
+}
+
+model let_nats {
+    init = State::init;
+    next = State::next;
+    invariants = [State::let_nats];
+}
+
+model result_range {
+    init = State::init;
+    next = State::next;
+    invariants = [State::result_range];
+}
+
+model result_nats {
+    init = State::init;
+    next = State::next;
+    invariants = [State::result_nats];
+}
+
+model field_nats {
+    init = State::init_negative;
+    next = State::next;
+}

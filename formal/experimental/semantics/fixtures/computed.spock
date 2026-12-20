@@ -1,0 +1,31 @@
+// A range alias with a computed endpoint is a gap: loading reads it and stops.
+
+const N: Int;
+
+type C = 0..=N;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 1 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn computed(self) -> Bool {
+        all k: C { k >= 0 }
+    }
+}
+
+model computed {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::computed];
+    deadlock = false;
+}

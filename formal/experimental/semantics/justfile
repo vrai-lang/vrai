@@ -1,0 +1,135 @@
+default:
+    @just --list
+
+# Check the independent source semantics (#531) with stock Lean, one module at a time.
+# The core modules compile against a scratch path that holds only the surface syntax and
+# the classifier's source vocabulary, so no resolver, checker or translator module can be
+# imported. The JSON decoder and the classifier's inventory join the path afterwards, for
+# the fixtures and the joint regression only. `firewall.py` also rejects any other core
+# import. Supply the absolute lane runner path and an empty or absent absolute scratch
+# directory. The recipe picks the newest Python 3.10 or later on the path unless PYTHON
+# is set.
+experimental-semantics runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
+    # A reused scratch path could already hold modules the core must not see.
+    if [[ -e "$out" && -n "$(ls -A "$out")" ]]; then
+        echo "experimental-semantics: $out must be empty or absent" >&2; exit 1
+    fi
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    # Firewall: the semantics reads Surface syntax and the shared vocabulary only.
+    core="SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict"
+    "$py" -B firewall.py --self-test
+    "$py" -B firewall.py $core
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check_module() {
+        "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" "${@:2}" "$1.lean"
+    }
+    mkdir -p "$out/Surface"
+    (cd ../../Surface && check_module Surface/Syntax)
+    (cd ../scope && check_module ScopeIdentity -DwarningAsError=true)
+    for module in $core; do
+        check_module "$module" -DwarningAsError=true
+    done
+    (cd ../../Surface && check_module Surface/Json)
+    (cd ../scope && for m in ScopeSyntax ScopeInventory; do check_module "$m" -DwarningAsError=true; done)
+    for module in SemQuote SemFixtures SemControls SemVerdictControls SemJoint; do
+        check_module "$module" -DwarningAsError=true
+    done
+
+# The composed domain theorems (#531, #580, #581): a `Safe` result is a finite claim, and a
+# replay a finite violation, only for graphs the plain checker accepts and the classifier
+# admits, and a receipt only under the binding the classifier admitted. They import the
+# checker and the classifier, so they are not part of the core recipe above. Supply the
+# absolute lane runner path and the scratch path on which the classifier's
+# `experimental-scope` and then `experimental-scope-joint` (with this directory as its
+# semantics) have run.
+experimental-semantics-domain runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
+    for m in ScopeClassify ScopeReceipt ScopeJoint ScopeReceiptJoint SemSystem; do
+        [[ -f "$out/$m.olean" ]] || { echo "experimental-semantics-domain: run the scope joint recipe on $out first" >&2; exit 1; }
+    done
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    "$py" -B firewall.py --generic SemVerdict SemDomain SemOutcome
+    "$py" -B firewall.py --domain SemOutcomeLostUpdate
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check_module() {
+        "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    for m in SemCheck SemVerdict SemFixtures SemVerdictControls; do
+        check_module "$m" > /dev/null
+    done
+    : > "$out/domain.txt"
+    for m in SemDomain SemOutcome SemOutcomeLostUpdate; do
+        check_module "$m" >> "$out/domain.txt"
+    done
+    cat "$out/domain.txt"
+    for t in finite_claim source_closure source_replay receipt_sound one_proc_claim two_procs_claim; do
+        grep -q "\.$t' depends on axioms" "$out/domain.txt"
+    done
+    if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
+        | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
+        echo "axiom audit: unexpected axiom" >&2; exit 1
+    fi
+
+# Print the exact statement and axioms of every #581 theorem, and the definitions they are
+# written in, for audit. Run it on the scratch path where `experimental-semantics-domain`
+# has run. Fails if any theorem is missing from the output or uses another axiom.
+experimental-semantics-audit runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
+    [[ -f "$out/SemOutcomeLostUpdate.olean" ]] || { echo "experimental-semantics-audit: run the domain recipe on $out first" >&2; exit 1; }
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    "$py" -B audit.py > "$out/SemAudit.lean"
+    "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true "$out/SemAudit.lean" > "$out/audit.txt"
+    cat "$out/audit.txt"
+    want=$(grep -c '^#print axioms' "$out/SemAudit.lean")
+    got=$(grep -cE "' (depends on axioms|does not depend on any axioms)" "$out/audit.txt")
+    [[ "$want" = "$got" ]] || { echo "axiom audit: $got of $want theorems reported" >&2; exit 1; }
+    if grep -E "depends on axioms" "$out/audit.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
+        | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
+        echo "axiom audit: unexpected axiom" >&2; exit 1
+    fi
+    echo "audited $want theorems"
+
+# Regenerate the fixture graphs from fixtures/*.spock with a surface_ast_dump binary.
+experimental-semantics-fixtures dump:
+    python3 -B fixtures.py {{quote(dump)}}
