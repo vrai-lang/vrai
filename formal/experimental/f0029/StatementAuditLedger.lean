@@ -62,6 +62,7 @@ def finite_closure : List Entry := [
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.stepProps Membership.mem", "24354a484ccc8e79", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.terminal Eq", "187a705a765f2926", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.assumes Membership.mem", "c2e4fc2272cac453", .semantic "each listed member is well typed"⟩,
+  ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.result>F0029.Finite.Meaning stuck F0029.Finite.instToExprCandidate.toExpr.match_1", "944ec875d75a9c22", .construction `F0029.Finite.Run.verified⟩,
   ⟨`F0029.Finite.certify, .decidable, "Option.instDecidableEq", "-", .kernel⟩,
   ⟨`F0029.Finite.certify, .decidable, "instDecidableEqNat", "-", .kernel⟩,
   ⟨`F0029.Finite.certify, .decidable, "F0029.Machine.instDecidableEqLoad", "-", .kernel⟩
@@ -110,6 +111,7 @@ def finite_failure : List Entry := [
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.stepProps Membership.mem", "24354a484ccc8e79", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.terminal Eq", "187a705a765f2926", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.typed.Pipeline.Model.Typed.assumes Membership.mem", "c2e4fc2272cac453", .semantic "each listed member is well typed"⟩,
+  ⟨`F0029.Finite.certify, .conditional, "⊢.F0029.Finite.Certified.result>F0029.Finite.Meaning stuck F0029.Finite.instToExprCandidate.toExpr.match_1", "944ec875d75a9c22", .construction `F0029.Finite.Run.verified⟩,
   ⟨`F0029.Finite.certify, .decidable, "Option.instDecidableEq", "-", .kernel⟩,
   ⟨`F0029.Finite.certify, .decidable, "instDecidableEqNat", "-", .kernel⟩,
   ⟨`F0029.Finite.certify, .decidable, "F0029.Machine.instDecidableEqLoad", "-", .kernel⟩
@@ -177,6 +179,7 @@ def filtered_closure : List Entry := [
   ⟨`F0029.Finite.Filtered.certifyFiltered, .conditional, "⊢.F0029.Finite.Filtered.CertifiedFiltered.typed.Pipeline.Model.Typed.stepProps Membership.mem", "4b987d7daabd37b6", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.Filtered.certifyFiltered, .conditional, "⊢.F0029.Finite.Filtered.CertifiedFiltered.typed.Pipeline.Model.Typed.terminal Eq", "078f73c9dd0a1cfd", .semantic "each listed member is well typed"⟩,
   ⟨`F0029.Finite.Filtered.certifyFiltered, .conditional, "⊢.F0029.Finite.Filtered.CertifiedFiltered.typed.Pipeline.Model.Typed.assumes Membership.mem", "15bd575bd42f344b", .semantic "each listed member is well typed"⟩,
+  ⟨`F0029.Finite.Filtered.certifyFiltered, .conditional, "⊢.F0029.Finite.Filtered.CertifiedFiltered.result>F0029.Finite.Filtered.MeaningFiltered stuck F0029.Finite.Filtered.acceptsFiltered.match_1", "c70f269d8d3d7ec1", .construction `F0029.Finite.Filtered.Run.verified⟩,
   ⟨`F0029.Finite.Filtered.certifyFiltered, .decidable, "F0029.Machine.instDecidableEqLoad", "-", .kernel⟩
 ]
 

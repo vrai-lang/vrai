@@ -142,9 +142,12 @@ def atomic : List Name :=
     ``Membership.mem, ``Nonempty]
 
 /-- Walk the guarantee side. Conjunctions, disjunctions, existentials,
-Prop structures and Prop-valued definitions are opened. Every Prop
-antecedent met on the way is a conditional finding. -/
-partial def conclusion (path : String) (e : Expr) (fuel : Nat) : MetaM (Array Finding) := do
+Prop structures, the constructors of other Prop inductives and Prop-valued
+definitions are opened. Every Prop antecedent met on the way is a
+conditional finding. A head that cannot be opened, such as a match stuck on
+a variable, is a `stuck` conditional, so it needs a ledger entry too. -/
+partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet := {}) :
+    MetaM (Array Finding) := do
   if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
   let e ← instantiateMVars e
   let e := e.consumeMData
@@ -154,28 +157,50 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) : MetaM (Array Fi
       let t ← inferType x
       if ← isProp t then
         let here := #[{ kind := .conditional, key := s!"{path} {head t}", detail := ← pp t }]
-        return here ++ (← conclusion path body (fuel - 1))
-      conclusion path body (fuel - 1)
-  let .const head _ := e.getAppFn | return #[]
+        return here ++ (← conclusion path body (fuel - 1) seen)
+      conclusion path body (fuel - 1) seen
+  let stuck := fun (what : String) => do
+    return #[{ kind := .conditional, key := s!"{path} stuck {what}", detail := ← pp e }]
+  let .const head us := e.getAppFn | stuck (StatementAudit.head e)
   if atomic.contains head then return #[]
   let args := e.getAppArgs
   if head == ``And || head == ``Or then
-    return (← conclusion path args[0]! (fuel - 1)) ++ (← conclusion path args[1]! (fuel - 1))
+    return (← conclusion path args[0]! (fuel - 1) seen) ++
+      (← conclusion path args[1]! (fuel - 1) seen)
   if head == ``Exists then
     return ← lambdaTelescope args[1]! fun xs body => do
       let mut out := #[]
       for x in xs do
         out := out ++ (← witness s!"{path}∃" (← inferType x) fuel)
-      return out ++ (← conclusion path body (fuel - 1))
+      return out ++ (← conclusion path body (fuel - 1) seen)
   let env ← getEnv
   if isStructure env head then
     return ← structureConclusion path e fuel
   match env.find? head with
+  | some (.inductInfo ind) =>
+    -- A recursive occurrence repeats guarantees already listed.
+    if seen.contains head then return #[]
+    let mut out := #[]
+    for ctor in ind.ctors do
+      let ty ← instantiateForall (← inferType (.const ctor us)) (args.take ind.numParams)
+      out := out ++ (← forallTelescope ty fun fields _ => do
+        let mut acc := #[]
+        let mut i := 0
+        for x in fields do
+          let ft ← inferType x
+          let here := s!"{path}|{ctor}#{i}"
+          if ← isProp ft then
+            acc := acc ++ (← conclusion here ft (fuel - 1) (seen.insert head))
+          else
+            acc := acc ++ (← witness here ft fuel)
+          i := i + 1
+        return acc)
+    return out
   | some (.defnInfo _) =>
     let e' ← whnfD e
-    if e' == e then return #[]
-    conclusion s!"{path}>{head}" e' (fuel - 1)
-  | _ => return #[]
+    if e' == e then return ← stuck (toString head)
+    conclusion s!"{path}>{head}" e' (fuel - 1) seen
+  | _ => stuck (toString head)
 where
   /-- A witness of a structure type guarantees its Prop fields. -/
   witness (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do

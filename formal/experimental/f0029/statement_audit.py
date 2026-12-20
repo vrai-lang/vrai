@@ -212,6 +212,10 @@ RULES: list[tuple[str, str, str]] = [
      "domain:translation is claimed only for a well-typed input"),
     ("hypothesis", r"#\d+ prop ", "construction"),
     ("field", r"#\d+\.", "construction"),
+    # A generic lemma's result matches on its candidate. Each consumer fixes
+    # the candidate, so the match reduces there and is audited in full.
+    ("conditional", r"^⊢\.F0029\.Finite\.(Filtered\.)?Certified(Filtered)?\.result>"
+     r"F0029\.Finite\.(Filtered\.)?Meaning(Filtered)? stuck ", "construction"),
     ("conditional", r"\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
     ("conditional", r"Pipeline\.Model\.(NotDead|Quiet) Eq$", "runtime:" + INVENTORY),
     ("conditional", r"Source\.safe Eq$", "runtime:" + INVENTORY),

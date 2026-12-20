@@ -38,6 +38,22 @@ theorem guardedConclusion (c : Checked g name) (candidate : Candidate)
     (h : accepts c candidate = true) : Guarded c candidate :=
   ⟨fun hr => certify c candidate hr h⟩
 
+/-- The same weakening inside an inductive conclusion's constructor. -/
+inductive Shown (c : Checked g name) (candidate : Candidate) : Prop
+  | shown : (ready c = true → Certified c candidate) → Shown c candidate
+
+theorem inductiveConclusion (c : Checked g name) (candidate : Candidate)
+    (h : accepts c candidate = true) : Shown c candidate :=
+  .shown fun hr => certify c candidate hr h
+
+/-- A conclusion stuck on a match over the candidate hides its branches. -/
+def Branch (c : Checked g name) : Candidate → Prop
+  | .closure _ => ready c = true → True
+  | _ => True
+
+theorem stuckConclusion (c : Checked g name) (candidate : Candidate) : Branch c candidate := by
+  cases candidate <;> simp [Branch]
+
 instance : Inhabited Candidate := ⟨.failure .generated []⟩
 
 /-- The candidate is an opaque constant, so nobody can read what is accepted. -/
@@ -105,6 +121,10 @@ run_cmd liftTermElabM do
     "unclassified field\t#2.F0029.StatementAudit.Controls.Premised.ready"
   expect "conditional conclusion" (← audit ``guardedConclusion)
     "unclassified conditional\t⊢.F0029.StatementAudit.Controls.Guarded.result Eq"
+  expect "inductive conclusion" (← audit ``inductiveConclusion)
+    "unclassified conditional\t⊢|F0029.StatementAudit.Controls.Shown.shown#0 Eq"
+  expect "stuck conclusion" (← audit ``stuckConclusion)
+    "unclassified conditional\t⊢>F0029.StatementAudit.Controls.Branch stuck F0029.StatementAudit.Controls.Branch.match_1"
   expect "opaque" (← audit ``viaOpaque)
     "unclassified opaque\topaque F0029.StatementAudit.Controls.oracle"
   expect "implemented_by" (← audit ``viaImplemented)
