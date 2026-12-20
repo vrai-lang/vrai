@@ -126,9 +126,11 @@ def readiness(directory: Path) -> None:
         evidence = result["evidence"]
         identity = evidence["identity"]
         assumptions = identity["certification"]["assumptions"]
-        require(isinstance(assumptions, list) and
-                "Lean compiled #eval rendering of F0029.RustSearch.response into verified.json" in assumptions,
-                f"{model}: missing compiled rendering assumption")
+        require(isinstance(assumptions, list), f"{model}: missing declared assumptions")
+        require("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr"
+                in assumptions, f"{model}: missing compiled input quotation assumption")
+        require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
+                in assumptions, f"{model}: missing compiled rendering assumption")
         cert = evidence["certification"]
         require(claim["schema"] == "vrai.rust-search-claim/1" and
                 evidence["schema"] == "vrai.evidence-report/1" and

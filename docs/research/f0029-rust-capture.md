@@ -68,17 +68,28 @@ source scope, checker digest, invocation nonce and receipt together.
    produced them. No prebuilt objects are distributed.
 3. The [checker](../../formal/experimental/f0029/rust_search_check.py) stages
    private packet bytes and checks compiled import edges and endpoint axioms.
-   The Lean decoder and quotation bridge supply the concrete packet.
-   The issuance gate is `Run.verified : Established capture.1 capture.2`.
-   The `AFTER` wrapper reasserts that type. Lean's compiled `#eval` applies
-   [F0029.RustSearch.response](../../formal/experimental/f0029/RustSearchReadiness.lean)
-   to that same pair and writes `verified.json`. The kernel theorem covers
-   the typed capture and result. Connecting it to these JSON bytes requires
-   trusting compiled evaluation and rendering. Both receipts disclose this
-   assumption under `evidence.identity.certification.assumptions`.
+   On input, [`rustCapture%`](../../formal/experimental/f0029/RustSearchQuote.lean)
+   reads `rust-run.json` and uses compiled `Json.parse`, `decode` and
+   `ToExpr` to quote the packet and a proposed result. The reply binds
+   the SHA-256 digest of the bytes. The kernel does not establish that
+   those bytes produced `capture.1`. The general `verify_sound` theorem
+   starts from a `Lean.Json` value and is not applied to this input.
+4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
+   [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
+   that deadlock checking is disabled in the scope binding, executed IR,
+   translated model and checked machine, and that `Tr.deadlockOf` on the
+   recorded frontend agrees with the IR. `Links.inventory` requires this
+   check to succeed. The Rust path does not call `driver.py` for it.
+5. On output, the `AFTER` wrapper reasserts the issuance theorem's type.
+   Lean's compiled `#eval` applies
+   [`F0029.RustSearch.response`](../../formal/experimental/f0029/RustSearchReadiness.lean)
+   to that same pair and writes `verified.json`. The theorem covers the
+   typed capture and result. Both receipts disclose compiled input
+   quotation and output rendering under
+   `evidence.identity.certification.assumptions`.
    The earlier executable, row and frontend summaries must agree byte for
    byte. JSON encoding, Python comparison and reply transport are trusted too.
-4. Only after those checks does Python write `claim.json` with the exact
+6. Only after those checks does Python write `claim.json` with the exact
    packet digest. Rust checks the subprocess success marker, reply digest,
    input, model, nonce, count or named failure, occurrence, physical slot,
    length and inventory before issuing source evidence. Changes to a reply,
