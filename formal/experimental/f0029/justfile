@@ -2116,6 +2116,23 @@ experimental-rust-search-components runner shared captures out:
         run_module RustSearchKernel "$out/$model"
     done
 
+# Diagnostic prefix and conditional composition. The packet-specific
+# Kernel import must come from the same private model directory.
+experimental-rust-search-front runner shared captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    shared={{quote(shared)}}
+    out={{quote(out)}}
+    just experimental-rust-search-components "$runner" "$shared" {{quote(captures)}} "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for model in one_proc two_procs; do
+        cp RustSearchFront.lean "$out/$model/"
+        (cd "$out/$model" && python3 -B "$runner" --lean-path "$out/$model:$out:$shared" \
+            "$lean" -j1 -M16384 -DwarningAsError=true RustSearchFront.lean)
+    done
+
 # Full acceptance still requires both Established theorems.
 experimental-rust-search-controls runner shared captures out:
     #!/usr/bin/env bash

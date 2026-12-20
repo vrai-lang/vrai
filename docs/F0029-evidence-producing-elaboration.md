@@ -114,8 +114,11 @@ receipt mutations with the expanded suite. The stock kernel proved
 the [row facts](research/f0029-rust-consumer.md#kernel-evidence-on-the-private-captures)
 for both packets, including IR, F0020 against a quoted candidate,
 F0029 and independent source safety or replay. Neither full concrete
-theorem reduces. Production checker acceptance, translation to that
-candidate and request alignment still need kernel evidence. Keep
+theorem reduces. The [production prefix](research/f0029-rust-consumer.md#four-checkpoints-on-the-checkpoint-16-packets)
+now reaches the six scheduled bodies in both modes on both checkpoint-16
+packets. The first open obligation is the plain check of `State::init`.
+The rest of checker acceptance, translation to the candidate and
+request alignment still need kernel evidence. Keep
 issuance closed until both theorems, custody and installed acceptance
 pass independent review.
 

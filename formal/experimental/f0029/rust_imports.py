@@ -15,6 +15,7 @@ PROBES = "RustSearchProbes"
 CONTROL_ONLY = {PROBES, "SemCorrupt"}
 ENTRY = {"RustSearchVerify": {"RustSearchQuote"}, "RustSearchControls": {PROBES},
          "RustSearchKernel": {"RustSearchQuote"},
+         "RustSearchFront": {"RustSearchKernel"},
          "RustSearchImportAudit": {"RustSearchQuote", PROBES}}
 LIBRARY = {"Init", "Lean", "Std"}
 
