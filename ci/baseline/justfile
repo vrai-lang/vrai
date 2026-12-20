@@ -15,6 +15,14 @@ test:
     {{python}} -B test_baseline.py
     {{python}} -B test_strict.py
     {{python}} -B test_slice_blockers.py
+    just hosted-test
+
+hosted-test:
+    {{python}} -B -m unittest test_hosted
+
+# Plan only. Reads the frozen rows without invoking any installed tool.
+hosted-plan count="12":
+    {{python}} -B hosted_plan.py {{quote(count)}}
 
 # Remove each guard of the strict scorer in turn: its test must go red, and green again restored.
 strict-controls:
