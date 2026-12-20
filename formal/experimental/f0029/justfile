@@ -1486,6 +1486,11 @@ experimental-record-tools delivery out:
     build -p spock-cli --bin spock
     cp "$target/spock" "$out/"
 
+experimental-bounded-export dump out:
+    mkdir -m 700 {{quote(out)}}
+    (cd fixtures && VRAI_CAPTURE=1 {{quote(dump)}} bounded_publish.spock) >{{quote(out)}}/surface.json
+    printf %s workers >{{quote(out)}}/selection
+
 experimental-record-export dump:
     python3 -B record_family_cases.py export {{quote(dump)}}
 

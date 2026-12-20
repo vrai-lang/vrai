@@ -1,0 +1,34 @@
+// A generated stamp bound precedes the requested recorded invariant.
+type Worker;
+type Phase = | Waiting | Sent
+
+struct State {
+    phase: Map<Worker, Phase>,
+    stamp: 0..=1,
+}
+
+impl State {
+    action init() -> State {
+        State { phase: { w -> Waiting for w: Worker }, stamp: 0 }
+    }
+
+    action publish(self, w: Worker) -> State {
+        require self.phase[w] == Waiting || self.stamp == 1;
+        Self { ..self, phase: self.phase.update(w, Sent), stamp: 1 }
+    }
+
+    action next(self) -> State {
+        any w: Worker { self.publish(w) }
+    }
+
+    fn recorded(self) -> Bool {
+        all w: Worker { self.phase[w] == Waiting || self.stamp == 1 }
+    }
+}
+
+model workers {
+    type Worker = {w1, w2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}
