@@ -174,6 +174,8 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
         out := out ++ (← witness s!"{path}∃" (← inferType x) fuel)
       return out ++ (← conclusion path body (fuel - 1) seen)
   let env ← getEnv
+  -- Core library Props, such as hash map invariants, are not opened.
+  if inCore env head then return #[]
   if isStructure env head then
     return ← structureConclusion path e fuel
   match env.find? head with
@@ -206,7 +208,8 @@ where
   witness (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
     let t ← whnfD t
     let .const s _ := t.getAppFn | return #[]
-    if isStructure (← getEnv) s then structureConclusion path t fuel else return #[]
+    let env ← getEnv
+    if !inCore env s && isStructure env s then structureConclusion path t fuel else return #[]
   structureConclusion (path : String) (t : Expr) (fuel : Nat) : MetaM (Array Finding) := do
     let .const s us := t.getAppFn | return #[]
     let env ← getEnv

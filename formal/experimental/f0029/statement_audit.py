@@ -8,6 +8,7 @@ first and must reject every weakened endpoint.
 
 import json
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -62,6 +63,21 @@ CASES = [
                                 "F0029.Induction.Run.inputExact"],
          summaries=["F0029.Induction.Run.summary"]),
 ]
+
+
+# The installed Rust search checker (#585). Each case audits the final
+# endpoint the checker compiles for that packet, at its installation.
+INSTALLED = [
+    Case(f"rust_{model}", "", model, [], endpoints=["F0029.RustSearch.Run.verified"],
+         summaries=["F0029.RustSearch.response"])
+    for model in ("one_proc", "two_procs")
+]
+# The downstream receipt interface must accept the shipped statement as is.
+RECEIPT = """
+namespace F0029.RustSearch.Run
+example : ∃ s, ReceiptFor capture.1 capture.2 s := verified.receipt
+end F0029.RustSearch.Run
+"""
 
 
 def require(condition: bool, reason: str) -> None:
@@ -166,6 +182,32 @@ def run_case(lane: Lane, dump: Path, out: Path, case: Case, strict: bool) -> Pat
     return work
 
 
+def installed_case(lane: Lane, installation: Path, runs: Path, out: Path, case: Case,
+                   strict: bool) -> Path:
+    """Rebuild the checker's last leaf on its own compiled packet directory."""
+    work = out / case.name
+    shutil.copytree(runs / case.model, work)
+    require((work / "rust-run.json").is_file() and (work / "proposal.json").is_file(),
+            f"{case.name}: not a checked packet directory")
+    stated = (installation / "RustSearchVerify.lean").read_bytes()
+    require(stated == (HERE / "RustSearchVerify.lean").read_bytes(),
+            "installed RustSearchVerify.lean differs from the audited source")
+    after = runpy.run_path(str(installation / "rust_search_check.py"))["AFTER"]
+    (work / "RustSearchVerify.lean").write_text("import RustSearchReadiness\n" + stated.decode()
+                                                + after)
+    lane.run(work, "RustSearchVerify.lean", module=True)
+    require((work / "verified.json").read_bytes() == (work / "proposal.json").read_bytes(),
+            f"{case.name}: verified and proposed results disagree")
+    shutil.copyfile(HERE / "RustSearchReceipt.lean", work / "RustSearchReceipt.lean")
+    lane.run(work, "RustSearchReceipt.lean", module=True)
+    text = audit_file(case, "RustSearchVerify", strict).replace(
+        "import StatementAuditLedger\n", "import RustSearchReceipt\nimport StatementAuditLedger\n"
+        + RECEIPT, 1)
+    (work / "Audit.lean").write_text(text)
+    lane.run(work, "Audit.lean", module=False)
+    return work
+
+
 def build_audit(lane: Lane, build: Path, controls: bool) -> None:
     """The audit and ledger modules, then the controls, which must pass."""
     build.mkdir()
@@ -201,6 +243,10 @@ TYPED = "each listed member is well typed"
 REACH = "the guarantee quantifies over reachable states"
 MEMBER = "the guarantee quantifies over each listed member"
 TRACE = "conditions on the states of the reported trace"
+RUST = r"^⊢>F0029\.RustSearch\.Established"
+DEADLOCK = ("deadlock freedom is claimed only under the model's deadlock policy, "
+            "which Agrees binds to the source semantics")
+WITNESS = "a fact about the rows or trace the checker built, proved for that witness"
 FILTER = "the stated meaning excludes states the model constraints reject"
 
 # (kind, key pattern, discharge). The first match wins. A finding that
@@ -212,6 +258,19 @@ RULES: list[tuple[str, str, str]] = [
      "domain:translation is claimed only for a well-typed input"),
     ("hypothesis", r"#\d+ prop ", "construction"),
     ("field", r"#\d+\.", "construction"),
+    # The installed Rust endpoint has no hypotheses. Its conclusion opens
+    # Evidence, whose constructor facts are guarantees about the rows or
+    # trace the checker produced. No driver.py check runs on this path.
+    ("conditional", RUST + r".*(Quiet|quiet) Eq( #\d+)?$", "semantic:" + DEADLOCK),
+    ("conditional", RUST + r".*(InitOk|StepOk|IRSafe\.init|IRLocal\.steps|CoverOK\.init) Eq$",
+     "semantic:" + FILTER),
+    ("conditional", RUST + r".* (TypedTLA\.Reachable|Pipeline\.Lowering\.IRReach|"
+     r"SourceSem\.Reachable|Pipeline\.Model\.(Init|Next))$", "semantic:" + REACH),
+    ("conditional", RUST + r".* Membership\.mem( #\d+)?$", "semantic:" + MEMBER),
+    ("conditional", RUST + r".*\.Pipeline\.Model\.Typed\.\w+ ", "semantic:" + TYPED),
+    ("conditional", RUST + r".* Ne$", "semantic:step properties exclude stuttering steps"),
+    ("conditional", RUST + r".*Explains\.", "semantic:" + TRACE),
+    ("conditional", RUST + r".* stuck ", "semantic:" + WITNESS),
     # A generic lemma's result matches on its candidate. Each consumer fixes
     # the candidate, so the match reduces there and is audited in full.
     ("conditional", r"^⊢\.F0029\.Finite\.(Filtered\.)?Certified(Filtered)?\.result>"
@@ -238,20 +297,23 @@ def classify(case: str, endpoint: str, kind: str, key: str) -> str | None:
     for rule_kind, pattern, discharge in RULES:
         if rule_kind == kind and re.search(pattern, key):
             if discharge == "construction":
-                consumer = CONSUMERS[case].get(endpoint)
+                consumer = CONSUMERS.get(case, {}).get(endpoint)
                 return None if consumer is None else f".construction `{consumer}"
             tag, _, why = discharge.partition(":")
             return f".{tag}" + (f" {json.dumps(why)}" if why else "")
     return None
 
 
-def write_ledger(run: Path) -> None:
-    """Regenerate the ledger from a run's inventories. Review the diff."""
+def write_ledger(runs: list[Path]) -> None:
+    """Regenerate the ledger from inventory runs. Review the diff."""
     lines = []
     missing = []
-    for case in CASES:
+    for case in CASES + INSTALLED:
         lines.append(f"def {case.name} : List Entry := [")
-        rows = (run / case.name / "inventory.txt").read_text().splitlines()
+        found = [run / case.name / "inventory.txt" for run in runs
+                 if (run / case.name / "inventory.txt").is_file()]
+        require(len(found) == 1, f"{case.name}: need exactly one inventory")
+        rows = found[0].read_text().splitlines()
         for row in rows:
             endpoint, kind, key, digest, _ = row.split("\t", 4)
             discharge = classify(case.name, endpoint, kind, key)
@@ -286,7 +348,21 @@ def check_runtime_names() -> None:
 
 def main() -> None:
     if sys.argv[1] == "--ledger":
-        write_ledger(Path(sys.argv[2]))
+        write_ledger([Path(a) for a in sys.argv[2:]])
+        return
+    if sys.argv[1] == "--installed":
+        strict = sys.argv[2] != "--inventory"
+        runner, installation, runs, out = (Path(a) for a in sys.argv[2 if strict else 3:])
+        require(runner.name == "lane_lean.py" and (installation / "manifest.json").is_file()
+                and runs.is_dir(), "arguments")
+        require(not out.exists(), f"{out} exists")
+        out.mkdir(parents=True)
+        lane = Lane(runner, installation / "modules", out / "audit")
+        build_audit(lane, out / "audit", False)
+        for case in INSTALLED:
+            work = installed_case(lane, installation, runs, out, case, strict)
+            print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
+                  "findings", flush=True)
         return
     strict = sys.argv[1] != "--inventory"
     args = sys.argv[1 if strict else 2:]
