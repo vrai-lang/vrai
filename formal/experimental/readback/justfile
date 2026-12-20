@@ -66,7 +66,7 @@ stage install retained plain out scope="base":
     mkdir "$out"
     case {{quote(scope)}} in
       base) ;;
-      keyed)
+      keyed|substitution)
         echo "11151bab25259ed902de6741ac79ff53a446981356835d3466ff33f00f6978ab  ../scope/ScopeClassify.lean" | shasum -a 256 --check
         cp ../scope/Scope{Classify,Coverage,Receipt}.lean ScopeKeyed.lean ../f0029/RustSearchLinks.lean "$out/"
         (cd "$out" && git apply --no-index -) < keyed-scope.patch
@@ -92,6 +92,43 @@ stage install retained plain out scope="base":
         test "$(wc -l < "$out/$ref.graph")" -eq 1
     done
     cmp "$out/$admission.graph" "$out/$transfer.graph"
+    if [[ {{quote(scope)}} == substitution ]]; then
+        # Keep the CL-531 model, codecs, simulation and transfer proof.
+        # Remove fixture exploration. Check the reference invariant symbolically.
+        cl=1cf3f9ca1a0070836e575282c5f99e37d0406fda
+        git show "$cl:$semantics/SemFixtures.lean" | grep '^def writeRead ' | cmp - "$out/$transfer.graph"
+        git show "$cl:$semantics/SemEffectTransfer.lean" | cmp - "$out/SemEffectTransfer.lean"
+        for mod in SemEffectLink SemEffectControls; do
+            git show "$cl:$semantics/$mod.lean" > "$out/$mod.pin"
+        done
+        git show "$cl:formal/Composed/Composed/EffectKeyed.lean" > "$out/ReadBackKeyed.lean"
+        cp ReadBackBox.lean.in "$out/"
+        (
+            cd "$out"
+            echo "d283df533d08151e5e38c8e046fb3cd4984ed155846ac1b1aab875c73ed3c874  SemEffectLink.pin" | shasum -a 256 --check
+            echo "6bb1a5cef6156873df4ef0d986798807b9aa0fc88e2163dd60feb89c0296196f  SemEffectControls.pin" | shasum -a 256 --check
+            echo "a6e53ffee95e907bcb2c7113b142a93d9766358fb2e5f361467477d34a10025b  ReadBackKeyed.lean" | shasum -a 256 --check
+            {
+                echo 'import ReadBackIndependent'
+                echo 'import SemEffectTransfer'
+                echo 'import Composed.EffectSubst'
+                echo 'import ReadBackKeyed'
+                echo 'namespace SourceSem.EffectLink'
+                echo 'open Composed SourceSem SourceSem.Fixtures'
+                sed -n '55p' SemEffectControls.pin
+                sed -n '36,140p;146,158p;184,189p;199,214p;270,273p' SemEffectLink.pin
+                echo 'end SourceSem.EffectLink'
+            } > ReadBackComposed.lean
+            {
+                echo 'import ReadBackReference'
+                echo 'namespace SourceSem.EffectLink'
+                echo 'open Composed SourceSem SourceSem.Fixtures'
+                sed -n '312,432p' SemEffectLink.pin
+                echo 'end SourceSem.EffectLink'
+            } | sed -e '/^theorem tailCorresponds_true /r ReadBackBox.lean.in' \
+                -e '/^theorem tailCorresponds_true /d' > ReadBackSubstitute.lean
+        )
+    fi
     cp ../semantics/SemQuote.lean "$out/"
     {
         echo 'import SemQuote'
@@ -139,7 +176,7 @@ cp10 install retained plain out guards scope="base": (stage install retained pla
     out={{quote(out)}}
     cd "$out"
     set --
-    if [[ {{quote(scope)}} == keyed ]]; then
+    if [[ {{quote(scope)}} != base ]]; then
         set -- ScopeKeyed ScopeClassify ScopeCoverage ScopeReceipt RustSearchLinks
     fi
     for mod in "$@" SemFrame SemEval SemSystem SemEffectTransfer SemCheck SemVerdict SemEngine SemDomain SemOutcome \
@@ -226,11 +263,16 @@ cp20 install retained plain out guards scope="base": (cp17 install retained plai
         "ReadBackInventoryControls" "ReadBackEvidenceChecks")
 
 # Use only the isolated keyed scope variant. Recheck its transitive consumers.
-cp21 install retained plain out guards: (cp20 install retained plain out guards "keyed") \
+cp21 install retained plain out guards scope="keyed": (cp20 install retained plain out guards scope) \
     (verify install out guards "ReadBackBound" "13" "ReadBackBound")
 
-cp22 install retained plain out guards: (cp21 install retained plain out guards) \
+cp22 install retained plain out guards scope="keyed": (cp21 install retained plain out guards scope) \
     (verify install out guards "ReadBackObserved" "11" "ReadBackObserve" "ReadBackObserved")
 
-cp23 install retained plain out guards: (cp22 install retained plain out guards) \
+cp23 install retained plain out guards scope="keyed": (cp22 install retained plain out guards scope) \
     (verify install out guards "ReadBackPaths" "18" "ReadBackReach" "ReadBackPaths")
+
+# Pin the CL-531 model and substitution, without its fixture searches.
+cp24 install retained plain out guards: (cp23 install retained plain out guards "substitution") \
+    (verify install out guards "ReadBackTransfer" "20" "ReadBackKeyed" "ReadBackComposed" \
+        "ReadBackReference" "ReadBackSubstitute" "ReadBackClosure" "ReadBackTransfer")
