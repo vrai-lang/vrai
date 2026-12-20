@@ -3,12 +3,12 @@ import ScopeIdentity
 /-!
 # Semantic observations (#531)
 
-The shared source vocabulary (zero-based positions, request occurrences, `Verdict`,
-`LoadStop`) is the classifier's `ScopeIdentity` (#580). This module adds only what belongs
-to the semantics: gaps, a slot verdict that may be a gap, and the diagnosed failure.
+The source identities (zero-based positions, request occurrences, slots and the deadlock
+policy) are the classifier's `ScopeIdentity` (#580). Observations belong to the semantics:
+gaps, predicate verdicts, load stops and diagnosed failures. A load stop names its
+occurrence with those identities: a binding by name and entry position, an assumption by
+its index in the list.
 -/
-
-deriving instance DecidableEq for Surface.Span
 
 namespace SourceSem
 open Surface
@@ -22,16 +22,32 @@ inductive Gap where
   | frame (why : String)
   deriving DecidableEq
 
-/-- One predicate slot at one state: a `Scope.Verdict`, or a gap. -/
+/-- What a predicate slot evaluates to at one state. -/
+inductive Verdict where
+  | holds
+  | fails
+  | faults
+  deriving DecidableEq
+
+/-- One predicate slot at one state: a verdict, or a gap. -/
 inductive Pred where
-  | verdict (v : Scope.Verdict)
+  | verdict (v : Verdict)
   | gap (g : Gap)
+  deriving DecidableEq
+
+/-- Why loading or initialization stopped. These are never refusals and get no receipt. -/
+inductive LoadStop where
+  | binding (name : String) (entry : Nat)
+  | assumptionFalse (index : Nat)
+  | assumptionFault (index : Nat)
+  | initFault
+  | emptyStart
   deriving DecidableEq
 
 /-- The mandatory failure at a state, by physical slot, in diagnosis priority order: a step
 fault, then the lowest faulting slot, then the lowest false slot, then an enabled deadlock.
-Every `Scope.GeneratedOcc` shares slot 0, present when the state type states a bound;
-invariant occurrence `i` is slot `i` plus the number of generated slots. -/
+Slots are numbered by `Scope.Slot.physical`: every `Scope.GeneratedOcc` shares slot 0,
+present when the state type states a bound, then one slot per invariant occurrence. -/
 inductive Failure where
   | stepFault
   | predicateFault (slot : Nat)

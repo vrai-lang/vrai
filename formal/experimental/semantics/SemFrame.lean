@@ -24,11 +24,11 @@ structure Frame where
   functions : List FnItem
   init : FnItem
   next : FnItem
-  /-- Assumption occurrences by list index. -/
-  assumptions : List (Nat × FnItem)
-  /-- Invariant occurrences by list index, duplicates kept. -/
-  requests : List (Nat × FnItem)
-  deadlock : Bool
+  /-- Assumption occurrences, repeats kept. -/
+  assumptions : List (Scope.RequestOcc × FnItem)
+  /-- Invariant occurrences, duplicates kept. -/
+  requests : List (Scope.RequestOcc × FnItem)
+  deadlock : Scope.DeadlockPolicy
 
 def bare : Expr → Option Ident
   | .mk (.path ⟨[x], _⟩) _ => some x
@@ -55,10 +55,6 @@ def opt {α} (why : String) : Option α → Res α
   | some a => .ok a
   | none => .gap (.frame why)
 
-/-- Entries the model sets with `key = value`, first occurrence. -/
-def setting (es : List ModelEntry) (key : String) : Option (Expr × Span) :=
-  es.findSome? fun | .set k v s => if k.text = key then some (v, s) else none | _ => none
-
 def readList : Expr → Res (List Expr)
   | .mk (.seq xs) _ => .ok xs
   | .mk (.set xs) _ => .ok xs
@@ -71,6 +67,13 @@ def mapM' {α β} (f : α → Res β) : List α → Res (List β)
 def indexed {α} : Nat → List α → List (Nat × α)
   | _, [] => []
   | i, a :: as => (i, a) :: indexed (i + 1) as
+
+/-- Entries the model sets with `key = value`, first occurrence, with its entry position. -/
+def settingAt (es : List ModelEntry) (key : String) : Option (Nat × Expr × Span) :=
+  (indexed 0 es).findSome? fun | (j, .set k v s) => if k.text = key then some (j, v, s) else none | _ => none
+
+def setting (es : List ModelEntry) (key : String) : Option (Expr × Span) :=
+  (settingAt es key).map (·.2)
 
 def keys : List String := ["init", "next", "assumptions", "invariants", "deadlock"]
 
@@ -131,29 +134,29 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
   let method := fun (n : String) => opt ("method " ++ n) (methods.find? (·.name.text = n))
   let init ← method im.text
   let next ← method nm.text
-  let assumptions ← match setting es "assumptions" with
+  let assumptions ← match settingAt es "assumptions" with
     | none => pure []
-    | some (v, _) => do
+    | some (j, v, _) => do
       let xs ← readList v
       mapM' (fun (i, e) => do
           let f ← opt "assumption name" (bare e)
           let fn ← opt ("function " ++ f.text) (functions.find? (·.name.text = f.text))
-          pure (i, fn))
+          pure (⟨.assumptions, j, i, e⟩, fn))
         (indexed 0 xs)
-  let requests ← match setting es "invariants" with
+  let requests ← match settingAt es "invariants" with
     | none => pure []
-    | some (v, _) => do
+    | some (j, v, _) => do
       let xs ← readList v
       mapM' (fun (i, e) => do
           let (o, mem) ← opt "invariant path" (pair e)
           if o.text ≠ io.text then .gap (.frame "invariant owner") else
           let fn ← method mem.text
-          pure (i, fn))
+          pure (⟨.invariants, j, i, e⟩, fn))
         (indexed 0 xs)
-  let deadlock ← match setting es "deadlock" with
-    | none => pure true
-    | some (.mk (.bool b) _, _) => pure b
-    | some (e, _) => .gap (.construct "deadlock" (exprSpan e))
+  let deadlock ← match settingAt es "deadlock" with
+    | none => pure .absent
+    | some (j, .mk (.bool b) vs, _) => pure (.explicit j b vs)
+    | some (_, e, _) => .gap (.construct "deadlock" (exprSpan e))
   pure { unit, domains, variants, consts, state, methods, functions, init, next,
          assumptions, requests, deadlock }
 

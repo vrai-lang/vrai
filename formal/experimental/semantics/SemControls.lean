@@ -96,7 +96,7 @@ theorem init_duplicates : (load initial "init_twice").obs = .ready [st 0, st 1] 
 
 /-- An unused constant that divides by zero fails before a false assumption. -/
 theorem unused_constant_first :
-    (load loadOrder "unused_fault").obs = .stop (.binding 0) := by decide +kernel
+    (load loadOrder "unused_fault").obs = .stop (.binding "A" 0) := by decide +kernel
 
 /-- Repairing the constant exposes the false assumption. -/
 theorem repaired_assumption :
@@ -105,7 +105,7 @@ theorem repaired_assumption :
 /-- Constants run in dependency order: `A = B / 0` needs `B = 1 / 0`, so `B` faults first.
 Rules out declaration order, which reports `A`. -/
 theorem dependency_order :
-    (load loadOrder "dependency").obs = .stop (.binding 1) := by decide +kernel
+    (load loadOrder "dependency").obs = .stop (.binding "B" 1) := by decide +kernel
 
 /-- Assumptions run in list order, false before faulting ... -/
 theorem false_before_fault :
@@ -117,7 +117,7 @@ theorem fault_before_false :
 
 /-- Negating the minimum integer overflows (#524). -/
 theorem negated_minimum :
-    (load loadOrder "negated_minimum").obs = .stop (.binding 0) := by decide +kernel
+    (load loadOrder "negated_minimum").obs = .stop (.binding "A" 0) := by decide +kernel
 
 /-! ## Predicate slots and deadlock -/
 
@@ -172,20 +172,20 @@ theorem add_overflow : add maxI64 1 = .fault := by decide
 theorem false_and_fault : (load exprs "false_and_fault").obs = .ready [st 0] := by decide +kernel
 
 /-- ... and a faulting left side faults. -/
-theorem fault_and_false : (load exprs "fault_and_false").obs = .stop (.binding 0) := by decide +kernel
+theorem fault_and_false : (load exprs "fault_and_false").obs = .stop (.binding "A" 0) := by decide +kernel
 
 /-- `all` stops at the first false element in canonical order, before a later fault ... -/
 theorem all_false_first : (load exprs "all_false_first").obs = .ready [st 0] := by decide +kernel
 
 /-- ... and a fault at an earlier element is a fault, not false. -/
-theorem all_fault_first : (load exprs "all_fault_first").obs = .stop (.binding 0) := by decide +kernel
+theorem all_fault_first : (load exprs "all_fault_first").obs = .stop (.binding "A" 0) := by decide +kernel
 
 /-- Arguments are evaluated although the callee ignores them. -/
-theorem ignored_argument : (load exprs "ignored_argument").obs = .stop (.binding 1) := by decide +kernel
+theorem ignored_argument : (load exprs "ignored_argument").obs = .stop (.binding "B" 1) := by decide +kernel
 
 /-- A block returning the negated minimum overflows (#531, #524). -/
 theorem block_negated_minimum :
-    (load exprs "block_negated_minimum").obs = .stop (.binding 1) := by decide +kernel
+    (load exprs "block_negated_minimum").obs = .stop (.binding "B" 1) := by decide +kernel
 
 /-- Storing a negative into a `Nat` field is a step fault. -/
 def natSt (n : Int) : Val := .record "State" ["n"] (.ofList [.int n])

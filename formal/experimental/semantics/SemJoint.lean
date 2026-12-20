@@ -31,35 +31,49 @@ def frameOf (g : Surface.Graph) (m : String) : Option Frame :=
 /-- Invariant occurrences: the same zero-based indices, duplicates kept. -/
 def sameInvariants (g : Surface.Graph) (m : String) : Bool :=
   match inventoryOf g m, frameOf g m with
-  | some inv, some fr => fr.requests.map (·.1) == inv.invariants.map (·.index)
+  | some inv, some fr =>
+    fr.requests.map (fun (o, _) => (o.entry, o.index, o.key, (Scope.RequestOcc.span o).lo)) ==
+      inv.invariants.map fun o => (o.entry, o.index, o.key, (Scope.RequestOcc.span o).lo)
   | _, _ => false
 
 /-- Assumption occurrences: the same indices and names, repeats kept. -/
 def sameAssumptions (g : Surface.Graph) (m : String) : Bool :=
   match inventoryOf g m, frameOf g m with
   | some inv, some fr =>
-    fr.assumptions.map (fun (i, f) => (i, [f.name.text])) ==
-      inv.assumptions.map fun r => (r.index, r.key)
+    fr.assumptions.map (fun (o, f) => (o.index, [f.name.text], (Scope.RequestOcc.span o).lo)) ==
+      inv.assumptions.map fun r => (r.index, r.key, (Scope.RequestOcc.span r).lo)
   | _, _ => false
 
-/-- Slots at a state: one generated slot exactly when the inventory lists any generated
-check, then one slot per invariant occurrence. -/
+/-- Slots: the semantics' slots by shared identity equal the inventory's, with the same
+physical numbers, and the semantics evaluates exactly that many at a state. -/
 def sameSlots (g : Surface.Graph) (m : String) (v : Val) : Bool :=
-  match inventoryOf g m, observe g m v with
-  | some inv, some (_, ps) =>
-    ps.length == (if inv.generated.isEmpty then 0 else 1) + inv.invariants.length
-  | _, _ => false
+  match inventoryOf g m, frameOf g m, observe g m v with
+  | some inv, some fr, some (_, ps) =>
+    let theirs := Scope.slots inv.generated inv.invariants
+    match fr.slots, fr.bounded with
+    | .ok mine, .ok b =>
+      mine == theirs && b == !inv.generated.isEmpty &&
+        mine.map (Scope.Slot.physical b) == theirs.map (Scope.Slot.physical !inv.generated.isEmpty) &&
+        ps.length == theirs.length
+    | _, _ => false
+  | _, _, _ => false
 
 /-- The deadlock policy agrees, including the implicit default. -/
 def sameDeadlock (g : Surface.Graph) (m : String) : Bool :=
   match inventoryOf g m, frameOf g m with
-  | some inv, some fr => fr.deadlock == inv.deadlock.enabled
+  | some inv, some fr =>
+    fr.deadlock.enabled == inv.deadlock.enabled &&
+      (match fr.deadlock, inv.deadlock with
+        | .absent, .absent => true
+        | .explicit j b _, .explicit j' b' _ => j == j' && b == b'
+        | _, _ => false)
   | _, _ => false
 
 /-- A constant fault names a binding entry the inventory lists, with the expected name. -/
 def faultBinding (g : Surface.Graph) (m : String) (name : String) : Bool :=
   match inventoryOf g m, (load g m).obs with
-  | some inv, .stop (.binding e) => inv.bindings.any fun b => b.entry == e && b.name.text == name
+  | some inv, .stop (.binding k e) =>
+    k == name && inv.bindings.any fun b => b.entry == e && b.name.text == k
   | _, _ => false
 
 def start : Val :=

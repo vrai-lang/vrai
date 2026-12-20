@@ -70,7 +70,7 @@ def constOrder (cs : List (String × Nat × Expr)) : List (String × Nat × Expr
 /-- The outcome of loading and initialization. -/
 inductive Loaded where
   | gap (g : Gap)
-  | stop (s : Scope.LoadStop)
+  | stop (s : LoadStop)
   | ready (ctx : Ctx) (starts : List Val)
 
 def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Expr) → Loaded ⊕ Ctx
@@ -78,17 +78,17 @@ def evalConsts (fr : Frame) : List (String × Val) → List (String × Nat × Ex
   | acc, (k, entry, e) :: rest =>
     match eval budget ⟨fr, acc⟩ ⟨[], none⟩ e with
     | .ok v => evalConsts fr (acc ++ [(k, v)]) rest
-    | .fault => .inl (.stop (.binding entry))
+    | .fault => .inl (.stop (.binding k entry))
     | .gap g => .inl (.gap g)
 
-def checkAssumptions (ctx : Ctx) : List (Nat × FnItem) → Option Loaded
+def checkAssumptions (ctx : Ctx) : List (Scope.RequestOcc × FnItem) → Option Loaded
   | [] => none
-  | (i, f) :: rest =>
+  | (a, f) :: rest =>
     match evalBlock budget ctx ⟨[], none⟩ f.body with
     | .ok (.bool true) => checkAssumptions ctx rest
-    | .ok (.bool false) => some (.stop (.assumptionFalse i))
+    | .ok (.bool false) => some (.stop (.assumptionFalse a.index))
     | .ok _ => some (.gap (.frame "assumption value"))
-    | .fault => some (.stop (.assumptionFault i))
+    | .fault => some (.stop (.assumptionFault a.index))
     | .gap g => some (.gap g)
 
 def blockSpan : Block → Span
@@ -116,7 +116,11 @@ def load (g : Graph) (m : String) : Loaded :=
         | .done [] false => .stop .emptyStart
         | .done sts false => .ready ctx (dedup sts)
 
-/-- The candidates of `next` at a state, in order with duplicates, and the fault flag. -/
+/-- The candidates of `next` at a state, in order with duplicates, and the fault flag.
+The fragment's successors (section 2.2: ordered, deduplicated) are `successors` below,
+derived from this list by keeping first occurrences; the flag is the step fault. The raw
+list is the observation so that order, multiplicity and a fault beside a success stay
+visible to correspondence proofs. -/
 def step (ctx : Ctx) (v : Val) : Run := runBody ctx (some v) ctx.frame.next
 
 /-- The successor states: candidates with the first occurrence of each kept. -/
@@ -183,6 +187,16 @@ def generated (fr : Frame) (v : Val) : Res (Option Pred) := do
     pure (some (.verdict (if rows.all id then .holds else .fails)))
   | _ => .gap (.frame "state value")
 
+/-- Does the state type state any bound, so that slot 0 exists? -/
+def Frame.bounded (fr : Frame) : Res Bool := do
+  let marks ← mapM' (fun (d : FieldDecl) => typeBound fr bodyDepth d.ty) fr.state.fields
+  pure (marks.any id)
+
+/-- The predicate slots of the selection, by shared identity, in physical order. -/
+def Frame.slots (fr : Frame) : Res (List Scope.Slot) := do
+  let b ← fr.bounded
+  pure ((if b then [.generated] else []) ++ fr.requests.map fun (o, _) => .request o.index)
+
 def predOf : Res Val → Pred
   | .ok (.bool true) => .verdict .holds
   | .ok (.bool false) => .verdict .fails
@@ -220,7 +234,7 @@ def diagnose (ctx : Ctx) (v : Val) : Res (Option Failure) :=
       | none => match firstIndex (· == .verdict .fails) 0 ps with
         | some i => .ok (some (.predicateFalse i))
         | none =>
-          if ctx.frame.deadlock ∧ ws = [] then .ok (some .deadlock) else .ok none
+          if ctx.frame.deadlock.enabled ∧ ws = [] then .ok (some .deadlock) else .ok none
 
 def Follows (ctx : Ctx) (v w : Val) : Prop := w ∈ successors ctx v
 
@@ -253,7 +267,7 @@ def Violation (g : Graph) (m : String) (tr : List Val) (f : Failure) : Prop :=
 /-- What loading shows, without the context. -/
 inductive LoadObs where
   | gap (g : Gap)
-  | stop (s : Scope.LoadStop)
+  | stop (s : LoadStop)
   | ready (starts : List Val)
   deriving DecidableEq
 
