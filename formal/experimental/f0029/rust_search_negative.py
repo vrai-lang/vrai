@@ -281,17 +281,56 @@ def process_cases(work: Path) -> None:
         raise AssertionError("diagnostics issued a claim")
 
 
+def versioned_cases(work: Path, base: dict[str, list[str]]) -> None:
+    edges = STAGE["source_profile"](work, base)
+    front = work / "front/source"
+    plan = json.loads((front / "plan.json").read_bytes())
+    require = STAGE["require"]
+    checker = runpy.run_path(str(work / "rust_search_check.py"))
+    require(checker["SOURCE_PROFILE"] and "RustSearchVerify" in plan["verified"] and
+            "B0V1Kernel" in plan["verified"] and "RustSearchVerify" not in plan["selection"],
+            "source installation lacks distinct selection and issuance")
+    first, body = (front / "RustSearchVerify.lean").read_bytes().split(b"\n", 1)
+    require(first == b"import B0V1Kernel" and
+            body == (work / "RustSearchVerify.lean").read_bytes().partition(b"\n")[2],
+            "isolated gate body changed")
+    pin = STAGE["SOURCE_PIN"]
+    with rejected("legacy pin for source installation", "reviewed consumer sources differ"):
+        STAGE["reviewed"](work)
+    shared = [work / "src" / (name + ".lean") for name in edges if name not in base]
+    for path in [*shared, *sorted(front.iterdir()), work / "rust_search_check.py",
+                 work / "src/CertifiedRun/Order.lean"]:
+        data = path.read_bytes()
+        try:
+            path.write_bytes(data + b"\n")
+            with rejected(f"changed isolated {path.relative_to(work)}", "reviewed consumer sources differ"):
+                STAGE["reviewed"](work, pin)
+        finally:
+            path.write_bytes(data)
+    STAGE["reviewed"](work, pin)
+    graph = work / "isolated-imports.json"
+    for stage, expected in plan.items():
+        rows = list(expected.items())
+        graph.write_text(json.dumps(rows))
+        checker["compiled_imports"](graph, expected)
+        for module in ("Pipeline.Surface.Tr.Full", "Pipeline.Surface.Verify"):
+            graph.write_text(json.dumps([*rows, (module, [])]))
+            with rejected(f"{stage} includes {module}", "compiled consumer import"):
+                checker["compiled_imports"](graph, expected)
+
+
 def main() -> None:
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         with TemporaryDirectory() as archive:
-            STAGE["sources"](Path(archive), work)
+            base = STAGE["sources"](Path(archive), work)
         family_cases(work)
         b0_cases(work)
         source_cases(work)
         import_cases(work)
         conclusion_cases(work)
         process_cases(work)
+        versioned_cases(work, base)
 
 
 if __name__ == "__main__":

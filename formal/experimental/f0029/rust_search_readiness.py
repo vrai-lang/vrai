@@ -39,7 +39,14 @@ def failed(directory: Path, model: str) -> dict:
 
 def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
-    for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+    source = directory / "checker/front/source"
+    isolated = () if not source.is_dir() else (
+        "front/source/plan.json", "front/source/B0V1Select.lean", "front/source/B0V1Kernel.lean",
+        "front/source/RustSearchVerify.lean", "front/source/B0V1Audit.lean",
+        "modules/B0V1Inventory.olean", "modules/B0V1Translation.olean", "modules/B0V1Packet.olean",
+        "modules/B0V1Statement.olean", "modules/B0V1Plain.olean", "modules/B0V1Source.olean",
+    )
+    for leaf in (*isolated, "modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
                  "modules/CertifiedRun/Order.olean", "modules/CertifiedRun/Transport.olean",
                  "modules/RustSearchInputs.olean", "modules/RustSearchValidation.olean",
                  "modules/RustSearchQuotation.olean", "modules/RustSearchChunks.olean", "modules/B0Complete.olean",
@@ -142,6 +149,7 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         report = engine["report"]
         ordinary, program = order["execute"](directory / "spock", source, model, code)
         require(order["stable"](report) == ordinary, f"{model}: engine observation changed")
+        require("order" in result, f"{model}: missing order decision: {result.get('error')}")
         observed = result["order"]
         digest = sha256(json.dumps(program, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         packet = observed["packet_sha256"]

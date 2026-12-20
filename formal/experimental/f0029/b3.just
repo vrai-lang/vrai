@@ -65,6 +65,11 @@ b0-v1-substitutions proofs out:
 b0-v1-rejections proofs out:
     python3 -IB b0_v1_substitutions.py check {{quote(proofs)}} {{quote(out)}}
 
+# Isolated #605 installation only. Require a versioned source receipt for
+# both B0 inputs and preserve the existing continuation refusals.
+b0-v1-reports install reports:
+    python3 -IB rust_search_readiness.py {{quote(install)}} --source-reports {{quote(reports)}}
+
 b0-contract install out: (b0-stage install out)
     #!/usr/bin/env bash
     set -euo pipefail
