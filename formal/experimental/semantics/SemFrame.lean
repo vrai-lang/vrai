@@ -104,13 +104,17 @@ def entriesRead (es : List ModelEntry) : Res Unit :=
   | some _ => .gap (.frame "model entry")
   | none => if sets.eraseDups.length = sets.length then .ok () else .gap (.frame "repeated key")
 
-/-- Every item is one this slice reads. -/
+/-- Every item is one this slice reads. Rust rejects laws on effects before
+selecting a model or specializing a generic trait (`pure::check_effect_laws`). -/
 def itemsRead (items : List Item) : Res Unit :=
   match items.find? (fun
       | .const _ | .type _ | .struct _ | .impl _ | .fn _ | .model _ => false
-      | .trait t => t.keyword != .effect
+      | .trait t => t.keyword != .effect || !t.laws.isEmpty
       | _ => true) with
-  | some _ => .gap (.frame "declaration")
+  | some item => .gap (.frame (match item with
+      | .trait t => if t.keyword == .effect then "handle discipline: law on effect " ++ t.name.text
+                    else "declaration"
+      | _ => "declaration"))
   | none => .ok ()
 
 def isNat (t : TypeExpr) : Bool :=

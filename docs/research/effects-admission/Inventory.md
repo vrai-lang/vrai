@@ -111,8 +111,8 @@ checks the receiver and arity. The action tail still requires an action.
 
 Of these 15 additional selections, `fa1a36bb7` loaded all 11 new negative
 cases and all three positives. It already refused the collision, which
-guards against allowing a derived function to hide an action. The current
-table has 370 selections across 293 files, including 267 effect selections.
+guards against allowing a derived function to hide an action. The table
+at `9edcce447` has 370 selections across 293 files, including 267 effect selections.
 Only `unknown_pure` changed in the original 466 runs, leaving 26 READY,
 71 GAP, 312 REFUSE, 55 PASS and two PARSE.
 
@@ -121,6 +121,27 @@ It does not establish argument types or evaluation of derived functions.
 Field lookup remains separate. Replacing `self.bogus()` with `self.bogus`
 in the unknown-method control produces a new probe outside the 466 runs.
 Rust reports `` `S` has no field bogus `` and Lean loads it.
+
+### Effect declarations with laws
+
+The parser preserves laws as function bodies in `TraitItem.laws`. Rust
+[rejects them on effects](../../../spock/crates/spock_types/src/pure.rs#L114-L126).
+`itemsRead` now rejects the declaration before model selection and before
+filtering for monomorphic interfaces. `admitted_traits_law_free` proves
+that every trait in an item list accepted by this check has no laws.
+
+`effect_law_admission` checks all three pairs. On both `fa1a36bb7` and
+`9edcce447` the six selections loaded with lowering erased. Rust rejected
+the three law-bearing declarations and accepted their twins.
+
+| Declaration | Refuses | Loads |
+|---|---|---|
+| Bound | [One law](../../../formal/experimental/semantics/fixtures/var7_law_bound.spock) | [Original private-local fixture](../../../formal/experimental/semantics/fixtures/var7_local_interface_private.spock) |
+| Unbound | [One law](../../../formal/experimental/semantics/fixtures/var7_law_unused.spock) | [No laws](../../../formal/experimental/semantics/fixtures/var7_law_unused_ok.spock) |
+| Unbound generic | [Two laws](../../../formal/experimental/semantics/fixtures/var7_law_generic.spock) | [No laws](../../../formal/experimental/semantics/fixtures/var7_law_generic_ok.spock) |
+
+These five new files bring the table to 375 selections across 298 files,
+including 272 effect selections. The original 466 probes are unchanged.
 
 ### Remaining READY cases
 

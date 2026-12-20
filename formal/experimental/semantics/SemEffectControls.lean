@@ -428,6 +428,27 @@ theorem pure_self_calls :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- Declaration admission excludes laws independently of the binding or type parameters. -/
+theorem admitted_traits_law_free {items : List Surface.Item} {t : Surface.TraitItem}
+    (h : itemsRead items = .ok ()) (ht : .trait t ∈ items) : t.laws = [] := by
+  unfold itemsRead at h
+  split at h
+  · contradiction
+  · rename_i absent
+    have valid := List.find?_eq_none.mp absent _ ht
+    simp at valid
+    exact valid.2
+
+/-- The bound twin is the existing private-local control. The other pairs
+have no binding, and one declaration is generic with two laws. -/
+theorem effect_law_admission :
+    [(var7LawBound, "E"), (var7LawUnused, "Spare"), (var7LawGeneric, "Spare")].all
+      (fun (g, name) => frameGap (load g "m") =
+        some ("handle discipline: law on effect " ++ name)) = true ∧
+    [var7LocalInterfacePrivate, var7LawUnusedOk, var7LawGenericOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -453,6 +474,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.keyed_caller_refusals
 #print axioms SourceSem.EffectControls.expression_root_admission
 #print axioms SourceSem.EffectControls.pure_self_calls
+#print axioms SourceSem.EffectControls.admitted_traits_law_free
+#print axioms SourceSem.EffectControls.effect_law_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts
