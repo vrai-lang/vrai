@@ -311,3 +311,18 @@ fn a_checker_that_stops_reading_early_is_never_an_acceptance() {
         }
     }
 }
+
+#[test]
+fn refines_is_one_source_request_instead_of_generated_step_and_initial_checks() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/refines-keying/refines.spock");
+    let path = path.canonicalize().unwrap();
+    let selection = Selection::of(&[path], Some("m"), None).ok().unwrap();
+    let local = Local::load(&selection).map_err(|e| e.detail).unwrap();
+    let model = selection.model_key().ok().unwrap();
+    let goals = inventory(&model, &local.program, &local.names).map_err(|e| e.detail).unwrap();
+    let [invariant, refinement] = goals.requests() else { panic!("{goals:?}") };
+    assert_eq!(invariant.key.kind, ClaimKind::Invariant);
+    assert_eq!(refinement.key.kind, ClaimKind::Refinement);
+    assert_eq!(refinement.key.name.as_str(), "abs::main");
+    assert_eq!(refinement.key.occurrence, 1);
+}
