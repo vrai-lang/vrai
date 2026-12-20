@@ -34,3 +34,5 @@ jobs:
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
       - name: Rebuild checker, certify three searches and challenge the receipts
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
+      - name: Recheck the 34-state tcommit closure in a fresh invocation
+        run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"

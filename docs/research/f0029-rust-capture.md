@@ -25,7 +25,8 @@ and an empty build directory. It restores no Lean or Rust build products.
   downstream receipt checks described below. The capture directories
   contain the input and engine streams. The CLI reports in `out/reports`
   are from separate fresh searches. Keep both directories private.
-* For separate timings, run `b3-install out` on an empty destination,
+* The hosted job follows `b3-integration out` with `b3-tcommit-repeat out`.
+  For separate timings, run `b3-install out` on an empty destination,
   then `b3-check out` and `b3-tcommit-repeat out`. The first installed
   certification in the check is transaction commit. The repeat uses the
   same installation, requires a fresh invocation and packet digest and
@@ -34,6 +35,9 @@ and an empty build directory. It restores no Lean or Rust build products.
   process. The first call and repeat start in separate harnesses.
 * `b3-negative` checks source substitutions, compiled import records,
   process output and response substitutions without launching a search.
+  The installed controls also change one byte of the transaction header
+  template, then try the edit again with a recomputed manifest and seal.
+  Both must fail before search with strict exit 150.
 
 The binary requires the opt-in Cargo feature `experimental-rust-evidence`.
 The strict invocation uses `check`, both `--experimental-certified-run` and
@@ -69,7 +73,12 @@ source scope, checker digest, invocation nonce and receipt together.
    checks the import inventories and the source digest including
    `RustSearchReadiness.lean`, `rust_search_check.py` and its embedded Lean
    wrappers and the [two production proof plans](f0029-rust-consumer.md#installed-proof-selection).
-   It compiles 323 shared modules sequentially into an empty
+   The [transaction manifest](../../ci/experimental/f0029/anchor.sha256)
+   pins `ParametricInput.lean` from the reviewed header repair at `c8dd16959`.
+   Relative to `5ae57aa9a`, only `front/family/ParametricInput.lean`
+   changes in the 390 staged inputs. The fixed-size proof checks the
+   packet's own graph and model at three managers.
+   The installer compiles 323 shared modules sequentially into an empty
    directory from the integrated checkout and checks those sources again.
    The manifest binds the source digest, fresh object bytes, local proof
    inputs, interpreter and Lean executable. Cargo embeds the manifest digest
