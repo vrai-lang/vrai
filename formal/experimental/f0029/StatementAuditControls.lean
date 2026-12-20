@@ -237,6 +237,16 @@ inductive Loose : Prop
 theorem obliged : Obliged := .mk rfl
 theorem loose : Loose := .mk trivial
 
+/-- A constructed value with an opaque field. A statement that reads only
+the other field cannot depend on it. -/
+structure Halves where
+  shown : Nat
+  hidden : Nat
+opaque oracleHalf : Nat
+def halves : Halves := { shown := innerBound, hidden := oracleHalf }
+theorem readsShown : halves.shown = innerBound := rfl
+theorem readsHidden : halves.hidden = halves.hidden := rfl
+
 /-- A statement over a field of a structure the policy lists. -/
 theorem fieldOnly (M : Pipeline.Model) : M.invs = M.invs := rfl
 
@@ -247,9 +257,8 @@ theorem safeOnly (M : Pipeline.Model) (h : Pipeline.Safe M) : Pipeline.Safe M :=
 theorem plainActions (Φ : TypedTLA.FnTyEnv) (τ : TypedTLA.Ty) :
     Pipeline.Surface.Tr.Alg.act Φ τ = Pipeline.Surface.Tr.Alg.act Φ τ := rfl
 
-/-- The finite allowlist without the graph projection `same` does not state. -/
-def certifyPolicy : Allowlist :=
-  { Allowlist.finite with entries := Allowlist.finite.entries.erase `Surface.Graph.models }
+/-- The finite allowlist, which `same` restates. -/
+def certifyPolicy : Allowlist := Allowlist.finite
 
 /-- Every module the meaning of `roots` reaches, for a policy built in a control. -/
 def modulesOf (roots : List Name) : MetaM (List Name) := do
@@ -404,6 +413,18 @@ run_cmd liftTermElabM do
     throwError "premise of obliged: {← premises ``obliged}"
   unless (← premises ``loose) == #["F0029.StatementAudit.Controls.Loose.mk#0 True"] do
     throwError "premise of loose: {← premises ``loose}"
+  -- An opaque field the statement never projects is not reached.
+  let opaques := fun (n : Name) => do
+    return ((← findings n).filter (·.kind == .opaque)).map (·.key)
+  unless (← opaques ``readsShown).isEmpty do
+    throwError "unread opaque field reached: {← opaques ``readsShown}"
+  unless (← opaques ``readsHidden) == #["opaque F0029.StatementAudit.Controls.oracleHalf"] do
+    throwError "read opaque field missed: {← opaques ``readsHidden}"
+  -- A policy with an entry its statements never use accepts the mutant
+  -- that withholds it.
+  let padded : Allowlist := ⟨[``Pipeline.Safe, ``Pipeline.Exact], ← modulesOf [``Pipeline.Safe]⟩
+  unless (← acceptedPolicyMutants [``safeOnly] [] padded).contains "without entry Pipeline.Exact" do
+    throwError "policy mutants missed an unused entry"
   -- A structure's meaning includes its fields, so an entry admits them.
   let fields ← allows ``fieldOnly ⟨[``Pipeline.Model], ← modulesOf [``Pipeline.Model]⟩
   unless fields.isEmpty do throwError "allowlist rejected a field of a listed structure: {fields}"

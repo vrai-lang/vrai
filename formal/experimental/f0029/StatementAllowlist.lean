@@ -42,8 +42,7 @@ def elaboration : Allowlist where
 
 /-- A finite closure or failure claim and the generic lemma behind it. -/
 def finite : Allowlist where
-  entries := [`F0029.Finite.Certified, `F0029.Finite.ready, `F0029.Finite.accepts,
-    `Surface.Graph.models]
+  entries := [`F0029.Finite.Certified, `F0029.Finite.ready, `F0029.Finite.accepts]
   modules := finiteModules
 
 /-- The filtered finite claim adds the model constraints. -/
@@ -55,8 +54,7 @@ def filtered : Allowlist where
 
 /-- The induction result and the driver's views of the request. -/
 def inductionEntries : List Name := [`F0029.Induction.Result, `F0029.Induction.Initialization,
-  `F0029.Induction.Preservation, `F0029.Induction.Safety, `F0029.Driver.views,
-  `F0029.Driver.Views.requested, `F0029.Driver.Views.strengthened]
+  `F0029.Induction.Preservation, `F0029.Induction.Safety, `F0029.Driver.views]
 
 def inductionModules : List Name := machine ++ [`DriverInput, `Induction]
 
@@ -64,18 +62,15 @@ def fixedInduction : Allowlist where
   entries := inductionEntries
   modules := inductionModules
 
-/-- The family claim also states each member's size and atom layout. -/
+/-- The family claim also states each member's source index. -/
 def parametric : Allowlist where
-  entries := inductionEntries ++ [`F0029.Frame.Header.atomSpan, `F0029.Machine.Source.index]
+  entries := inductionEntries ++ [`F0029.Machine.Source.index]
   modules := inductionModules
 
 /-- A replayed family member: its finite failure certificate and the
 derivation the driver compared with the request. -/
 def replay : Allowlist where
-  entries := [`F0029.Finite.Certified, `F0029.Driver.views, `F0029.Driver.Views.strengthened,
-    `F0029.Frame.Header.atomSpan, `F0029.Machine.Derivation.predicates,
-    `F0029.Machine.Derivation.functions, `F0029.Machine.Derivation.helpers,
-    `F0029.Machine.Derivation.methods, `F0029.Machine.Derivation.ranges]
+  entries := [`F0029.Finite.Certified, `F0029.Driver.views]
   modules := finiteModules ++ [`DriverInput]
 
 /-- The installed Rust search claim, `Established`. Its links carry the
@@ -131,16 +126,16 @@ def rust : Allowlist where
 family modules each request builds are subjects: followed, never admitted. -/
 
 /-- The claim's vocabulary: `ElabSafe` of the typed front end over the
-request graph, and the family source plan the slot contract is stated over. -/
+request graph, and the family source plan the slot contract is stated over.
+It is the smallest set the audit accepts, derived from the implementation:
+a starting inventory for review, not its own justification. -/
 def m82Entries : List Name := [
-  `Pipeline.Surface.ElabSafe, `Pipeline.Surface.Tr.Frontend.tr, `Pipeline.Surface.Tr.accept,
-  `Surface.Graph, `Pipeline.Model.ev, `Pipeline.Model.env,
-  `F0029.Machine.Source, `F0029.Machine.Source.index, `F0029.Machine.Source.bind,
-  `F0029.Machine.Checked, `F0029.Machine.Derivation, `F0029.Machine.Term.eval,
-  `F0029.Machine.Program.lookup, `F0029.Machine.produce, `F0029.Machine.Shape.core,
-  `F0029.Frame.Header, `F0029.Family.Decl.key, `F0029.Family.Decl.selectedBehavior,
-  `F0029.Family.Decl.source, `F0029.Family.Decl.variableAt, `F0029.Family.Decl.actorSet,
-  `F0029.Family.Decl.arm?, `F0029.Family.Decl.guarded?, `F0029.Family.Decl.invocation?,
+  `Pipeline.Surface.ElabSafe, `Pipeline.Surface.Tr.Frontend.tr,
+  `F0029.Machine.Source.index, `F0029.Machine.Source.bind, `F0029.Machine.Term.eval,
+  `F0029.Machine.produce, `F0029.Machine.Shape.core,
+  `F0029.Family.Decl.selectedBehavior, `F0029.Family.Decl.source,
+  `F0029.Family.Decl.variableAt, `F0029.Family.Decl.actorSet, `F0029.Family.Decl.arm?,
+  `F0029.Family.Decl.guarded?, `F0029.Family.Decl.invocation?,
   `F0029.Driver.views, `Pipeline.Surface.Tr.Fragment.headers]
 
 def m82Modules : List Name := [
@@ -154,8 +149,9 @@ def m82Modules : List Name := [
   `Pipeline.Surface.Tr.Full, `Pipeline.Surface.Tr.Fx, `Pipeline.Surface.Tr.Model,
   `Pipeline.Surface.Tr.Pattern, `Pipeline.Surface.Tr.Props, `Pipeline.Surface.Tr.Reading,
   -- Fields of Frontend.tr that ElabSafe does not read: the effect form, the
-  -- diff reading, refinement and the symmetric model. The walk is not
-  -- field-precise, so they are listed (#577 CP12 finding).
+  -- diff reading, refinement and the symmetric model. The opaque check
+  -- reduces the projection and no longer reaches them, but this walk does
+  -- not, so they are listed (#577 open finding).
   `Pipeline.Surface.Tr.FxRefine, `Pipeline.Surface.Tr.IRDiff, `Pipeline.Surface.Tr.Refine,
   `Pipeline.Surface.Tr.Sym, `Pipeline.Surface.Diff, `Pipeline.IR.RefineSymVerify,
   `Pipeline.SymModel, `Pipeline.Fx, `Pipeline.FxLink, `Pipeline.FxModel, `Pipeline.FxTyping,
@@ -174,25 +170,16 @@ def m82_publish : Allowlist := ⟨m82Entries, m82Modules⟩
 def m82_tcommit : Allowlist := ⟨m82Entries, m82Modules⟩
 def m82_bounded_publish : Allowlist := ⟨m82Entries, m82Modules⟩
 /-! SI-05 gate at 26314a8c1: the original SpecializationAudit inventory and
-Discovery.independence. The entries are the statements' own vocabulary. -/
+Discovery.independence. The entries are the smallest set of the statements'
+vocabulary the audit accepts, derived from the implementation for review. -/
 
 def si05Entries : List Name := [
-  `Independence.Batch, `Independence.Batch.code, `Independence.Cases.Family,
-  `Independence.Cases.Family.batch, `Independence.Cases.Family.profiles, `Independence.Discovery.Execution,
-  `Independence.Discovery.Execution.recording, `Independence.Discovery.Gap, `Independence.Discovery.Hit,
-  `Independence.Discovery.Hit.key, `Independence.Discovery.Inventory, `Independence.Discovery.Inventory.c,
-  `Independence.Discovery.Inventory.defs, `Independence.Discovery.Inventory.hits, `Independence.Discovery.Outcome,
-  `Independence.Discovery.Outcome.accepted, `Independence.Discovery.assess, `Independence.Discovery.schedule,
-  `Independence.General.Call, `Independence.General.Catalog.batch, `Independence.Profile,
-  `Independence.Selector.Arg, `Independence.Selector.Decl, `Independence.Selector.Decl.batch,
-  `Independence.Selector.Decl.key, `Independence.Selector.Decl.profile, `Independence.Selector.Recorded,
-  `Independence.Selector.aliased, `Independence.Selector.args, `Independence.Selector.held,
-  `Independence.Selector.mismatch, `Independence.Selector.mixed, `Independence.Selector.original,
-  `Independence.Selector.reducePair, `Independence.Source.Fits, `Independence.Source.Log,
-  `Independence.observeCode, `Independence.translate, `Pipeline.Model,
-  `Pipeline.Surface.Tr.E, `Surface.Graph, `Surface.Span,
-  `TypedTLA.EvalRes, `TypedTLA.Expr, `TypedTLA.Val,
-  `TypedTLA.ValEnv]
+  `Independence.Batch.code, `Independence.Cases.Family.batch,
+  `Independence.Cases.Family.profiles, `Independence.Discovery.assess,
+  `Independence.Discovery.schedule, `Independence.General.Catalog.batch,
+  `Independence.Selector.Recorded, `Independence.Selector.aliased, `Independence.Selector.args,
+  `Independence.Selector.mismatch, `Independence.Selector.original,
+  `Independence.Selector.reducePair, `Independence.observeCode]
 
 def si05 : Allowlist where
   entries := si05Entries

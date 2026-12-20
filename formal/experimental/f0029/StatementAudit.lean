@@ -435,7 +435,55 @@ def closureHashWith (find : Name → Option ConstantInfo) (deps : Array Name)
 def closureHash (env : Environment) (deps : Array Name) (spliced : List Name) : UInt64 :=
   closureHashWith env.find? deps spliced
 
-def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Finding) :=
+/-- The statement with its predicate definitions unfolded and each
+projection of a constructed value reduced to that field. The audit
+checks that it is definitionally the statement, so a constant it no longer
+mentions, such as an unread field of a front end, cannot change what the
+statement says. Past the unfolding budget it is the statement itself. -/
+def fieldPrecise (e : Expr) (spliced : List Name) : MetaM Expr := do
+  let budget ← IO.mkRef (4096 : Nat)
+  let field (s : Expr) (i : Nat) (rest : Array Expr) : MetaM (Option Expr) := do
+    -- One unfolding of a definition whose value is a constructor, such as a
+    -- structure literal. Nothing is evaluated.
+    let s := s.consumeMData.headBeta
+    let spliceHead := match s.getAppFn with
+      | .const c _ => spliced.contains c
+      | _ => false
+    let s ← if (s.isApp || s.isConst) && !spliceHead then
+        pure ((← unfoldDefinition? s).map (·.headBeta) |>.getD s)
+      else pure s
+    let .const k _ := s.getAppFn | return none
+    let some (.ctorInfo c) := (← getEnv).find? k | return none
+    let some f := s.getAppArgs[c.numParams + i]? | return none
+    return some (mkAppN f rest).headBeta
+  let out ← transform e (pre := fun e => do
+    if let .proj _ i s := e then
+      if let some f ← field s i #[] then return .visit f
+      return .continue
+    let .const c _ := e.getAppFn | return .continue
+    let env ← getEnv
+    if inCore env c then return .continue
+    let args := e.getAppArgs
+    if let some p := env.getProjectionFnInfo? c then
+      if let some s := args[p.numParams]? then
+        if let some f ← field s p.i (args.extract (p.numParams + 1) args.size) then
+          return .visit f
+      return .continue
+    let some (.defnInfo d) := env.find? c | return .continue
+    -- Only a predicate is unfolded. Data stays folded unless projected.
+    unless ← forallTelescopeReducing d.type fun _ b => return b.isProp do return .continue
+    if (← budget.get) == 0 then return .continue
+    budget.modify (· - 1)
+    let some e' ← unfoldDefinition? e | return .continue
+    return .visit e'.headBeta)
+  if (← budget.get) == 0 then return e
+  unless ← isDefEq out e do throwError "field-precise form differs from the statement"
+  return out
+
+def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Finding) := do
+  -- Under the default transparency, before the splice predicate below
+  -- unfolds irreducible definitions too.
+  let precise ← fieldPrecise (← getConstInfo endpoint).type spliced
   -- Spliced request data stays folded, so a finding names it, not its value.
   withCanUnfoldPred (fun _ info => return !spliced.contains info.name) do
   let info ← getConstInfo endpoint
@@ -470,7 +518,10 @@ def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Findin
   -- entry, which a refreshed ledger then shows by name.
   out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
     if f.hash == 0 || f.kind == .premise then f else { f with hash := mixHash f.hash ch }
-  out := out ++ (← opaqueFindings (deps.filter (· != endpoint)))
+  -- Opaque code matters only where the statement can reach it once each
+  -- projection of a constructed value is reduced to the field it reads.
+  let reached ← closure precise.getUsedConstants
+  out := out ++ (← opaqueFindings (reached.filter (· != endpoint)))
   for h in ← decidableHeads endpoint deps do
     out := out.push { kind := .decidable, key := toString h }
   return distinguish out
@@ -666,6 +717,27 @@ def splicedErrors (spliced : List Name) : MetaM (Array String) := do
       if body.isSort && !body.isProp then errors := errors.push s!"spliced {n} is a type"
     | some _ => errors := errors.push s!"spliced {n} is not a definition"
   return errors
+
+/-- Mutations of a reviewed policy, each of which must be rejected:
+withholding any one listed module or entry, or listing one more loaded
+module. An accepted one means the policy lists something the statements
+do not need. -/
+def acceptedPolicyMutants (endpoints subjects : List Name) (p : Allowlist) :
+    MetaM (Array String) := do
+  let env ← getEnv
+  let mut out := #[]
+  for m in p.modules do
+    if (← allowlistErrors endpoints subjects { p with modules := p.modules.erase m }).isEmpty then
+      out := out.push s!"without module {m}"
+  for e in p.entries do
+    if (← allowlistErrors endpoints subjects { p with entries := p.entries.erase e }).isEmpty then
+      out := out.push s!"without entry {e}"
+  let extra := env.header.moduleNames.find? fun m =>
+    !core m && !p.modules.contains m && !subjects.contains m
+  if let some m := extra then
+    if (← allowlistErrors endpoints subjects { p with modules := p.modules ++ [m] }).isEmpty then
+      out := out.push s!"with module {m}"
+  return out
 
 /-- Fail unless the findings of every endpoint match the ledger exactly.
 With `allowlist`, the policy and the request's own modules, every endpoint

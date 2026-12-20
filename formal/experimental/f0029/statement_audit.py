@@ -469,6 +469,16 @@ run_cmd do
     (some (F0029.StatementAudit.Allowlist.{case.allowlist}, [{modules}]))
   unless errors.isEmpty || !{str(strict).lower()} do
     throwError "statement audit failed for {case.name}:\\n{{"\\n".intercalate errors.toList}}"
+  -- The policy is the reason the statements pass. Withholding an item this
+  -- case does not need is recorded, since another case of the policy may
+  -- need it. Listing one more module must fail here.
+  let accepted ← liftTermElabM <| acceptedPolicyMutants endpoints [{modules}]
+    F0029.StatementAudit.Allowlist.{case.allowlist}
+  IO.FS.writeFile "unneeded.txt" ("".intercalate (accepted.filter (·.startsWith "without")
+    |>.map (· ++ "\\n")).toList)
+  let extra := accepted.filter (·.startsWith "with module")
+  unless extra.isEmpty || !{str(strict).lower()} do
+    throwError "policy {case.allowlist} accepts its mutants:\\n{{"\\n".intercalate extra.toList}}"
 """
 
 
@@ -748,9 +758,6 @@ RULES: list[tuple[str, str, str]] = [
      "claim says nothing about deadlock"),
     ("conditional", r"@m82_.*@^⊢ Eq$",
      "semantic:the generated-predicate clause applies only when the plan has one"),
-    ("opaque", r"@m82_.*@^opaque Pipeline\.Surface\.Tr\.retype$",
-     "semantic:the partial retype is reached only through Frontend.tr's reading field; "
-     "ElabSafe reads its meaning field, whose closure from Tr.accept excludes retype"),
     # SI-05 gate (26314a8c1). Every binder is one the theorem quantifies over.
     ("hypothesis", r"@si05@^#\d+ (data|instance) ", "domain:every argument the SI-05 theorem "
      "quantifies over"),
@@ -961,6 +968,19 @@ def check_runtime_names() -> None:
                 f"runtime check driver.py:{name} does not exist")
 
 
+def check_policies(works: dict[str, Path]) -> None:
+    """Every listed module and entry of a policy is needed by some case that
+    uses it. Run only once all of a policy's cases have run."""
+    for policy in {c.allowlist for c in CASES + INSTALLED + [e.case for e in EXTERNAL]}:
+        users = [c.name for c in CASES + INSTALLED + [e.case for e in EXTERNAL]
+                 if c.allowlist == policy]
+        if not all(u in works for u in users):
+            continue
+        unneeded = set.intersection(*(set((works[u] / "unneeded.txt").read_text().split("\n")) - {""}
+                                      for u in users))
+        require(not unneeded, f"policy {policy} lists what no case needs: {sorted(unneeded)}")
+
+
 def main() -> None:
     if sys.argv[1] == "--ledger":
         write_ledger([Path(a) for a in sys.argv[2:]])
@@ -975,14 +995,18 @@ def main() -> None:
         require(not out.exists(), f"{out} exists")
         out.mkdir(parents=True)
         build_audit(Lane(runner, m82 / "family/modules", out / "audit"), out / "audit", False)
+        works: dict[str, Path] = {}
         for ext in EXTERNAL:
             if only and ext.case.name not in only:
                 continue
             # An M8.2 build keeps its checker sources beside the endpoints.
             root, build = (m82, m82) if ext.tree == "m82" else (si05_root, si05)
-            work = external_case(runner, root, build, out, ext, strict)
-            print(ext.case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
+            works[ext.case.name] = external_case(runner, root, build, out, ext, strict)
+            print(ext.case.name, "audited",
+                  sum(1 for _ in (works[ext.case.name] / "inventory.txt").open()),
                   "findings", flush=True)
+        if strict:
+            check_policies(works)
         return
     if sys.argv[1] == "--installed":
         strict = sys.argv[2] != "--inventory"
@@ -993,12 +1017,14 @@ def main() -> None:
         out.mkdir(parents=True)
         lane = Lane(runner, installation / "modules", out / "audit")
         build_audit(lane, out / "audit", strict)
+        works = {}
         for case in INSTALLED:
-            work = installed_case(lane, installation, runs, out, case, strict)
+            work = works[case.name] = installed_case(lane, installation, runs, out, case, strict)
             print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
                   "findings", flush=True)
         if strict:
             check_runtime_names()
+            check_policies(works)
         return
     strict = sys.argv[1] != "--inventory"
     args = sys.argv[1 if strict else 2:]
@@ -1009,14 +1035,16 @@ def main() -> None:
     out.mkdir(parents=True)
     lane = Lane(runner, modules, out / "audit")
     build_audit(lane, out / "audit", strict)
+    works = {}
     for case in CASES:
         if only and case.name not in only:
             continue
-        work = run_case(lane, dump, out, case, strict)
+        work = works[case.name] = run_case(lane, dump, out, case, strict)
         print(case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()), "findings",
               flush=True)
     if strict:
         check_runtime_names()
+        check_policies(works)
         if not only:
             check_coverage()
             mutation_controls(lane, dump, out)
