@@ -507,11 +507,12 @@ def typeOk (bad : List String) : Nat → TypeExpr → Bool
     | .range _ _ _ => true
     | _ => false
 
-/-- A range bound as a string: an integer literal, its negation, or a name. -/
+/-- Compare the syntax, ignoring spans, as in Rust's signature comparison. In particular
+the unary expression `-0` and the literal `0` have different shapes. -/
 def boundKey : Expr → Option String
-  | .mk (.int n) _ => some (toString n)
-  | .mk (.unary .neg (.mk (.int n) _)) _ => some (toString (-n))
-  | .mk (.path ⟨[x], _⟩) _ => some x.text
+  | .mk (.int n) _ => some ("int " ++ toString n)
+  | .mk (.unary .neg (.mk (.int n) _)) _ => some ("neg " ++ toString n)
+  | .mk (.path ⟨[x], _⟩) _ => some ("name " ++ x.text)
   | _ => none
 
 /-- A type as a string, with `Self` and each of `selfs` written `Self`, or `none` for a type

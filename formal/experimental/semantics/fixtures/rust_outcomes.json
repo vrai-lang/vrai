@@ -1179,6 +1179,69 @@
    "message": "Cell::reset is defined twice"
   }
  },
+ "var7_min_pair.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_neg_zero_hi.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick must be the action tick of E, with H for E"
+  }
+ },
+ "var7_neg_zero_hi_ex.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick must be the action tick of E, with H for E"
+  }
+ },
+ "var7_neg_zero_lo.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick must be the action tick of E, with H for E"
+  }
+ },
+ "var7_neg_zero_read.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::peek must be the read peek of E, with H for E"
+  }
+ },
+ "var7_neg_zero_ret.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick must be the action tick of E, with H for E"
+  }
+ },
+ "var7_neg_zero_reverse.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "H::tick must be the action tick of E, with H for E"
+  }
+ },
+ "var7_neg_zero_same.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_zero_same.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var_dup_pattern.spock": {
   "exit": 150,
   "good": {

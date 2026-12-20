@@ -168,6 +168,9 @@ SOURCES = [
     ("var6DeclTwoOpsOneName", HERE / "fixtures", "var6_decl_two_ops_one_name.spock"),
     ("var6HandlerNotStruct", HERE / "fixtures", "var6_handler_not_struct.spock"),
     ("var6ImplReadMovesSelf", HERE / "fixtures", "var6_impl_read_moves_self.spock"),
+    # The admission audit names each probe by its file stem in Inventory.md.
+    *[("var7" + "".join(word.capitalize() for word in p.stem.split("_")[1:]), p.parent, p.name)
+      for p in sorted((HERE / "fixtures").glob("var7_*.spock"))],
     ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
     ("initOrder", SPECS, "examples/effects/init_order.spock"),
     ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),
@@ -204,7 +207,7 @@ def part(ident: str) -> int:
     """Which module holds a fixture: 0 for `SemFixtures`, and 1 to 3 for the handle-discipline
     probes and variants, which only the admission controls read. They are modules of their own,
     imported in a chain, to keep each module's output under the build's size limit."""
-    if ident.startswith("var6"):
+    if ident.startswith(("var6", "var7")):
         return 3
     if ident.startswith(("var3", "var4", "var5")):
         return 2
