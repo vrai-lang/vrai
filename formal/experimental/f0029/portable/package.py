@@ -17,7 +17,7 @@ ALIASES = {
     "FamilyColumn": "FamilySetColumn",
     "FamilyChecks": "FamilyAbsent",
 }
-READER = ("PortableDigest", "PortableInput", "PublishInput", "PortablePublish")
+READER = ("PortableDigest", "PortableBase", "PortableInput", "PublishInput", "PortablePublish")
 IMPORT = re.compile(r"^(?:(?:public|private|meta|all) )*import +([\w.]+)\s*$", re.MULTILINE)
 
 

@@ -21,12 +21,19 @@ bootstrap runner bundle work:
     mkdir -m 700 "$work"
     origin="$PWD"
     cd "$work"
+    cp "$bundle/base" base
     while IFS= read -r name; do
         [[ "$name" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]]
         if [[ "$name" = */* ]]; then mkdir -p "${name%/*}"; fi
         cp "$bundle/$name.lean" "$name.lean"
+    done < base
+    for name in PortableDigest PortableBase; do
+        cp "$bundle/$name.lean" "$name.lean"
+        python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o "$name.olean" "$name.lean"
+    done
+    while IFS= read -r name; do
         python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -o "$name.olean" "$name.lean"
-    done < "$bundle/base"
+    done < base
     cd "$origin"
 
 # This phase alone cannot issue a verdict. Copy untrusted data only under fixed names.
@@ -64,10 +71,19 @@ input-test runner bundle source report work: (preflight runner bundle source rep
     set -euo pipefail
     runner={{quote(runner)}}
     work={{quote(work)}}
+    bundle={{quote(bundle)}}
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
     cp PublishControls.lean "$work/"
     cd "$work"
     python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PublishControls.olean PublishControls.lean
+    cp "$bundle/PortableBase.lean" "$bundle/Frame.lean" .
+    printf '%s\n' Frame > base
+    if python3 -B "$runner" --lean-path "$work" "$lean" -j1 -M16384 -DwarningAsError=true -o PortableBase.olean PortableBase.lean > negative.log 2>&1; then
+        echo 'accepted incomplete base' >&2
+        exit 1
+    fi
+    grep -Fq 'error: stale base sources' negative.log || { cat negative.log >&2; exit 1; }
+    echo 'rejected incomplete base'
 
 # A continuation for a host that started bootstrap separately in the same clean run.
 finish runner bundle base source report work: (preflight runner bundle source report work)

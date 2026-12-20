@@ -70,6 +70,8 @@ checks the producer against that capture. Separately, a verifier
 distributor runs `package` on the trusted checkout with an absent
 output directory. Neither Python program is part of the reader.
 
+The reader checks an ordered SHA-256 manifest of the shared Lean
+sources against a constant in `PortableBase` before compiling them.
 Before compiling the graph-dependent modules, the reader hashes the
 staged Lean sources under the same logical names used in M8.2. It
 compares the resulting template map and the separate endpoint checker
