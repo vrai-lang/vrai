@@ -57,7 +57,8 @@ def pins() -> str:
         require(PRODUCTION, "missing production modules")
         import production
         production.checked_manifest(HERE)
-        files.extend([HERE / "production.py", HERE / "production.json", HERE / production.ENTRY])
+        files.extend([HERE / "production.py", HERE / "production.json"])
+        files.extend(HERE / entry for entry in production.FAMILIES)
     files.extend(sorted(HERE.glob("*.lean")))
     files.extend(sorted(p for p in MODULES.rglob("*") if p.is_file()))
     return digest(encode([(str(path), digest(path.read_bytes())) for path in files]))
@@ -122,10 +123,10 @@ class OpenObligation(Exception):
 
 
 def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False,
-             record: bool = False) -> dict:
+             record: bool = False, source: str | None = None) -> dict:
     """Exit, guard and fresh outputs must agree. No stdout marker suffices."""
     name = leaf + ".lean"
-    template = "DriverSelect.lean" if leaf == "InductionSelect" else name
+    template = "DriverSelect.lean" if leaf == "InductionSelect" else (source or leaf) + ".lean"
     # Keep the CLI's phase names. Both installed templates are pinned.
     if record and leaf in ("ParametricBase", "ParametricStep"):
         template = name.replace("Parametric", "Record")
@@ -274,6 +275,9 @@ def induction(work: Path, q: dict, *, proposing: bool, candidate: dict | None = 
     if not proposing:
         require(isinstance(candidate, dict) and ("production" in candidate) == (binding is not None)
                 and encode(candidate.get("production")) == encode(binding), "wrong production binding")
+        if binding is not None:
+            require(encode(candidate.get("subject")) == encode(production.FAMILIES[binding["entry"]].subject()),
+                    "wrong production subject")
     phases = (["ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"]
               if strategy(q) == "parametric"
               else ["InductionInput", "InductionBase", "InductionSafety", "InductionAdvance",
@@ -285,10 +289,11 @@ def induction(work: Path, q: dict, *, proposing: bool, candidate: dict | None = 
     summary = decode((work / "claim.json").read_bytes())
     artifact = induction_claim(q, summary)
     if binding is not None:
-        require(summary["anchor"] == binding["anchor"], "wrong production anchor")
+        family = production.FAMILIES[binding["entry"]]
+        require(encode(summary) == encode(family.subject()), "wrong production subject")
         artifact["production"] = binding
         if not proposing:
-            production.prove(work, metrics[-1])
+            family.prove(work, metrics[-1])
     return artifact, metrics
 
 

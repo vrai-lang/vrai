@@ -1578,7 +1578,7 @@ experimental-record-check delivery out:
 certify installation source="fixtures/publish.spock" model="workers" carrier="Worker":
     {{quote(installation)}}/spock check {{quote(source)}} --model {{quote(model)}} --experimental-certify --family {{quote(carrier)}}
 
-# Re-export unchanged publish and verify a saved CLI result without a new proposal.
+# Re-export a reviewed family and verify a saved CLI result without a new proposal.
 experimental-production-recheck installation report out:
     {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}} {{quote(report)}}
 
@@ -1589,7 +1589,7 @@ experimental-production-transport installation:
 experimental-production-test installation out:
     {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}}
 
-# Import the verifier's contract against a completed publish gate.
+# Each endpoint checker imports a different instantiation of the same modules.
 experimental-production-endpoints runner family out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1597,17 +1597,28 @@ experimental-production-endpoints runner family out:
     family={{quote(family)}}
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$family" = /* && "$out" = /private/tmp/* ]]
-    test -f "$family/publish/FamilyPublishSafe.olean"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     mkdir -m 700 "$out"
-    cp ProductionEndpoints.lean "$out/"
-    printf '%s\n' 'import ProductionEndpoints' 'open F0029.Induction.Run' \
-        '#print axioms checkedExport' '#print axioms checkedPublish' > "$out/Audit.lean"
-    for leaf in ProductionEndpoints Audit; do
-        (cd "$out" && python3 -B "$runner" --lean-path "$out:$family/publish:$family/modules" \
-            "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
-    done
+    check_endpoints() {
+        local dir="$out/$1" modules="$family/$1" checker="$2" theorem="$3" leaf
+        mkdir "$dir"
+        cp "$checker.lean" "$dir/"
+        printf '%s\n' "import $checker" 'open F0029.Induction.Run' \
+            '#print axioms checkedExport' "#print axioms $theorem" > "$dir/Audit.lean"
+        for leaf in "$checker" Audit; do
+            (cd "$dir" && python3 -B "$runner" --lean-path "$dir:$modules:$family/modules" \
+                "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+        done
+    }
+    check_endpoints publish ProductionEndpoints checkedPublish
+    check_endpoints tcommit TcommitEndpoints checkedCommit
+
+# Reuse a completed gate's modules and binaries with a fresh installation.
+experimental-production-accept runner base out: \
+    (experimental-production-endpoints runner join(base, "family") join(out, "endpoints")) \
+    (experimental-driver-install runner join(base, "family/modules") join(base, "tools/surface_ast_dump") join(base, "tools/spock") join(out, "driver")) \
+    (experimental-production-test join(out, "driver") join(out, "acceptance"))
 
 _production-scratch out:
     #!/usr/bin/env bash

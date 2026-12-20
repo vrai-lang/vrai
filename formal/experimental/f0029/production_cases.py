@@ -1,12 +1,15 @@
-"""Installed publish acceptance and independent replay of the exact CLI packet."""
+"""Installed family acceptance and independent replay of the exact CLI packet."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 from blind_evidence import export, request, verify_proof, wire
 from blind_review import recheck, verify
@@ -14,12 +17,33 @@ from cohort_induction import installed_tools
 from driver import LEAN, VERSION, digest, encode, require
 from driver_cases import check, expect
 from driver_report import report_for
-from production import COMMON, LEAVES, templates
+from finite_cases import SPECS
+from production import FAMILIES
 from record_family_cases import PUBLISH
 
 
+@dataclass(frozen=True)
+class Case:
+    path: Path
+    model: str
+    carrier: str
+    anchor: int
+    stem: str
+    deadlock: bool
+    invariant: str
+    generated: tuple[str, ...]
+    checker: str
+
+
+CASES = {case.path.name: case for case in (
+    Case(PUBLISH, "workers", "Worker", 2, "w", True, "State::recorded", (), "ProductionEndpoints"),
+    Case(SPECS / "tcommit.spock", "three_rms", "RM", 3, "r", False, "State::consistent", (), "TcommitEndpoints"),
+)}
+
+
 def certify(installation: Path, source: Path, code: int = 0) -> dict:
-    return check(installation / "spock", source, "workers", code, "--family", "Worker")
+    case = CASES[source.name]
+    return check(installation / "spock", source, case.model, code, "--family", case.carrier)
 
 
 def replay(installation: Path, row: dict, out: Path) -> dict:
@@ -29,39 +53,53 @@ def replay(installation: Path, row: dict, out: Path) -> dict:
             "expected a production-backed family receipt")
     require(all(item["status"] == "established" for item in report["claims"] + report["mandatory"]),
             "unestablished obligation")
-    body = PUBLISH.read_bytes()
-    case = dict(entry=PUBLISH.name, model="workers", carrier="Worker",
-                files={PUBLISH.name: digest(body)})
     identity = report["identity"]
+    entry = identity["model"]["entry"]
+    case = CASES[entry]
+    body = case.path.read_bytes()
+    subject = dict(entry=entry, model=case.model, carrier=case.carrier, files={entry: digest(body)})
     expect(identity["tools"], installed_tools(installation))
-    surface = export(installation, {PUBLISH.name: body}, case, identity["graph"])
-    q = request(row, surface, case)
+    surface = export(installation, {entry: body}, subject, identity["graph"])
+    q = request(row, surface, subject)
     artifact = row["artifact"]
-    # Check the existing induction contract and the extra guarantee separately.
     induction = {k: v for k, v in artifact.items() if k != "production"}
     verify_proof(dict(row, artifact=induction), q)
-    expect(artifact["subject"], dict(entry=PUBLISH.name, selection="workers", carrier="Worker",
-                                     anchor=2, stem="w", generated=0, deadlock=True,
-                                     invariants=[["State", "recorded"]], assumptions=[], inductive=[]))
-    expect(artifact["production"], dict(
-        schema="vrai.production-elab-safe/1", model="workers", carrier="Worker",
-        anchor=2, claim="every_positive_n", source=digest(body), graph=identity["graph"],
-        export=digest(encode(surface)), request=digest(encode(q)), toolchain=VERSION,
-        lean=digest(LEAN.read_bytes()), templates=templates(tools)))
+    expect(artifact["subject"], dict(entry=entry, selection=case.model, carrier=case.carrier,
+            anchor=case.anchor, stem=case.stem, generated=len(case.generated), deadlock=case.deadlock,
+            invariants=[case.invariant.split("::")], assumptions=[], inductive=[]))
+    expected = dict(schema="vrai.production-elab-safe/2", entry=entry, model=case.model,
+                    carrier=case.carrier, anchor=case.anchor, claim="every_positive_n",
+                    generated=list(case.generated), invariants=[case.invariant], deadlock=case.deadlock,
+                    source=digest(body), graph=identity["graph"], export=digest(encode(surface)),
+                    request=digest(encode(q)), toolchain=VERSION, lean=digest(LEAN.read_bytes()),
+                    endpoint=case.checker, endpoint_sha256=digest((tools / (case.checker + ".lean")).read_bytes()),
+                    templates=FAMILIES[entry].templates(tools))
+    expect(encode(artifact["production"]), encode(expected))
     packet = dict(request=q, artifact=artifact)
     expect(digest(wire(packet)), report["receipt"])
+    start = monotonic()
     recheck(tools, wire(packet), report, out)
-    print("rechecked", report["receipt"], len(COMMON + LEAVES), "templates")
+    elapsed = monotonic() - start
+    guard = json.loads((out / "recheck.stderr").read_bytes())
+    stats = dict(entry=entry, receipt=report["receipt"], templates=len(expected["templates"]),
+                 verify_seconds=elapsed, guard_seconds=sum(p["wall"] for p in guard),
+                 peak_bytes=max(p["peak_bytes"] for p in guard))
+    (out / "metrics.json").write_text(json.dumps(stats, indent=2))
+    print("rechecked", report["receipt"], stats["templates"], "templates", stats, flush=True)
     return packet
+
+
+def rejected(tools: Path, path: Path, packet: dict, reason: str = "wrong production binding") -> None:
+    result = verify(tools, wire(packet), path)
+    require(result.returncode != 0 and not result.stdout and
+            ("ValueError: " + reason).encode() in result.stderr,
+            f"{path.name} did not refuse at the expected boundary: {result.stderr[-500:]!r}")
+    print("rejected", path.name)
 
 
 def corruptions(tools: Path, packet: dict, out: Path) -> None:
     def reject(name: str, changed: dict, reason: str = "wrong production binding") -> None:
-        result = verify(tools, wire(changed), out / name)
-        require(result.returncode != 0 and not result.stdout and
-                ("ValueError: " + reason).encode() in result.stderr,
-                f"{name} did not refuse at the expected boundary: {result.stderr[-500:]!r}")
-        print("rejected", name)
+        rejected(tools, out / name, changed, reason)
 
     changed = deepcopy(packet)
     changed["request"]["surface"]["files"][0]["ast"]["items"].pop()
@@ -77,10 +115,34 @@ def corruptions(tools: Path, packet: dict, out: Path) -> None:
     reject("model", changed)
     changed = deepcopy(packet)
     changed["request"]["requests"][0]["key"]["name"] = "State::replacement"
-    reject("invariant", changed)
+    reject("invariant", changed, "wrong invariant")
     changed = deepcopy(packet)
-    changed["request"]["mandatory"].remove("deadlock")
-    reject("deadlock", changed)
+    mandatory = changed["request"]["mandatory"]
+    if "deadlock" in mandatory:
+        mandatory.remove("deadlock")
+    else:
+        mandatory.append("deadlock")
+    reject("deadlock", changed, "mandatory coverage")
+    changed = deepcopy(packet)
+    changed["request"]["requests"].clear()
+    changed["artifact"]["production"]["request"] = digest(encode(changed["request"]))
+    reject("dropped-request", changed, "incomplete requests")
+    changed = deepcopy(packet)
+    changed["request"]["mandatory"].remove("type_checks")
+    reject("type-checks", changed, "mandatory coverage")
+    changed = deepcopy(packet)
+    changed["request"]["identity"]["settings"] = "0" * 64
+    reject("settings", changed)
+    changed = deepcopy(packet)
+    changed["request"]["domain"]["positive_atoms"]["carrier"] += "x"
+    reject("carrier", changed)
+    changed = deepcopy(packet)
+    changed["artifact"]["subject"]["generated"] ^= 1
+    reject("generated-count", changed, "wrong production subject")
+    for key in ("generated", "invariants", "endpoint_sha256"):
+        changed = deepcopy(packet)
+        del changed["artifact"]["production"][key]
+        reject("missing-" + key, changed)
     changed = deepcopy(packet)
     changed["request"]["identity"]["invocation"] += "x"
     reject("invocation", changed)
@@ -88,7 +150,7 @@ def corruptions(tools: Path, packet: dict, out: Path) -> None:
     changed["artifact"]["production"]["templates"]["FamilyElabSafe"] = "0" * 64
     reject("template", changed)
     changed = deepcopy(packet)
-    changed["artifact"]["production"]["anchor"] = 3
+    changed["artifact"]["production"]["anchor"] += 1
     reject("anchor", changed)
     changed = deepcopy(packet)
     del changed["artifact"]["production"]
@@ -122,9 +184,14 @@ def substituted_install(installation: Path, other: Path, graph: str, expected_ex
     expect(digest(encode(surface)), expected_export)
 
     here = Path(__file__).resolve().parent
-    pilot = other.parent / "pilot"
+    pilot = other.parent / "pilot/formal/experimental/f0029"
     (pilot / "fixtures").mkdir(parents=True)
     shutil.copy(other, pilot / "fixtures")
+    for case in CASES.values():
+        if case.path != PUBLISH:
+            target = pilot / FAMILIES[case.path.name].source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(case.path, target)
     for name in ("justfile", "driver.py", "production.py"):
         shutil.copy(here / name, pilot)
     for template in here.glob("*.lean"):
@@ -157,7 +224,12 @@ def substituted_install(installation: Path, other: Path, graph: str, expected_ex
 def manifest_controls(installation: Path, other: Path) -> None:
     stage = other.parent / "damaged"
     path = disposable(installation, stage) / "production.json"
-    original = json.loads(path.read_bytes())
+    manifest = json.loads(path.read_bytes())
+    original = manifest[PUBLISH.name]
+
+    def write(metadata: dict) -> None:
+        path.write_bytes(encode({**manifest, PUBLISH.name: metadata}))
+
     missing = original.copy()
     del missing["source"]
     graph = digest(encode([other.name, {other.name: other.read_text()}, []]))
@@ -173,12 +245,12 @@ def manifest_controls(installation: Path, other: Path) -> None:
         ("zero source", PUBLISH, dict(original, source="0" * 64)),
         ("crossed graph", other, dict(original, graph=graph)),
     ):
-        path.write_bytes(encode(metadata))
+        write(metadata)
         refuse(name, source)
-    path.write_bytes(encode(original))
+    write(original)
     (path.parent / PUBLISH.name).write_bytes(other.read_bytes())
     refuse("changed retained source", PUBLISH)
-    path.write_bytes(encode(dict(original, source=digest(other.read_bytes()), graph=graph)))
+    write(dict(original, source=digest(other.read_bytes()), graph=graph))
     refuse("changed retained source and both digests", other)
     substituted_install(installation, other, graph, original["export"])
 
@@ -187,28 +259,68 @@ def manifest_controls(installation: Path, other: Path) -> None:
         template = path.parent / (name + ".lean")
         template.write_bytes(imports_only(template))
         original["templates"][name] = digest(template.read_bytes())
-    path.write_bytes(encode(original))
+    write(original)
     row = certify(stage, PUBLISH, 150)
     require("stale production template" in row["error"], row["error"])
     print("rejected imports-only endpoints with matching manifest")
 
 
+def ordinary(installation: Path, root: Path) -> None:
+    """Compare the same Rust executable with and without the installed supervisor."""
+    plain = root / "spock"
+    shutil.copy(installation / "spock", plain)
+    for case in CASES.values():
+        def observe(cli: Path) -> str:
+            run = subprocess.run([cli, "check", case.path, "--model", case.model],
+                                 text=True, capture_output=True, check=True)
+            result = re.sub(r"\d+\.\d+ s", "<time>", run.stdout + run.stderr)
+            require("distinct states" in result and "generated" in result, result)
+            return result
+
+        before = observe(plain)
+        expect(observe(installation / "spock"), before)
+        print("ordinary Rust", case.path.name, before.splitlines()[0], flush=True)
+
+
 def cases(installation: Path, out: Path) -> None:
     tools = installation / "proof-only"
     out.mkdir(mode=0o700)
-    # Even a byte-only change at the same path with the same AST is a different source.
+    expect(set(FAMILIES), set(CASES))
+    packets = {}
     with TemporaryDirectory(dir="/private/tmp") as folder:
-        other = Path(folder) / PUBLISH.name
-        other.write_bytes(PUBLISH.read_bytes() + b"\n")
-        manifest_controls(installation, other)
-        row = certify(installation, PUBLISH)
-        (out / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
-        packet = replay(installation, row, out)
-        corruptions(tools, packet, out)
-        fallback = certify(installation, other)
-        require("production" not in fallback["artifact"], "silently upgraded different source")
-        expect(fallback["evidence"]["method"], "parametric_induction")
-        expect(fallback["artifact"]["subject"], row["artifact"]["subject"])
+        root = Path(folder)
+        ordinary(installation, root)
+        for entry, case in CASES.items():
+            target = out if case.path == PUBLISH else out / case.path.stem
+            if target != out:
+                target.mkdir()
+            other = root / entry
+            other.write_bytes(case.path.read_bytes() + b"\n")
+            if case.path == PUBLISH:
+                manifest_controls(installation, other)
+            row = certify(installation, case.path)
+            (target / "report.json").write_text(json.dumps(row, indent=2, allow_nan=False))
+            packet = replay(installation, row, target)
+            packets[entry] = packet
+            corruptions(tools, packet, target)
+            fallback = certify(installation, other)
+            require("production" not in fallback["artifact"], "silently upgraded different source")
+            expect(fallback["evidence"]["method"], "parametric_induction")
+            expect(fallback["artifact"]["subject"], row["artifact"]["subject"])
+
+    for entry, packet in packets.items():
+        for other, foreign in packets.items():
+            if entry == other:
+                continue
+            prefix = Path(entry).stem + "-from-" + Path(other).stem
+            crossed = deepcopy(packet)
+            crossed["artifact"] = deepcopy(foreign["artifact"])
+            crossed["artifact"]["production"]["request"] = digest(encode(packet["request"]))
+            rejected(tools, out / prefix, crossed)
+            changed = deepcopy(packet)
+            for field in ("templates", "endpoint", "endpoint_sha256"):
+                changed["artifact"]["production"][field] = foreign["artifact"]["production"][field]
+            rejected(tools, out / (prefix + "-proof"), changed)
 
 
 if __name__ == "__main__":
@@ -218,6 +330,8 @@ if __name__ == "__main__":
         cases(installation, out)
     else:
         saved, = sys.argv[3:]
-        row = report_for(Path(saved).read_bytes(), 0, PUBLISH.name, "workers", "auto")
+        raw = Path(saved).read_bytes()
+        case = CASES[json.loads(raw)["evidence"]["identity"]["model"]["entry"]]
+        row = report_for(raw, 0, case.path.name, case.model, "auto")
         out.mkdir(mode=0o700)
         replay(installation, row, out)
