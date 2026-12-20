@@ -8,7 +8,8 @@ Every entry of the selected model is inventoried before any scope test or transl
 in order, whatever its kind. Request lists keep every element, duplicates included, with
 its zero-based index. The deadlock policy keeps its absent default. Entries outside the
 fragment are kept as `other`, so a setting is never discarded. Generated range checks are
-read from the bounded types written in the state struct's fields.
+read from the bounded types written in the state struct's fields, followed through
+variant payloads.
 
 `restore_exact` proves that the inventory reconstructs the written entries exactly.
 -/
@@ -163,15 +164,33 @@ def structFields (items : List Item) (name : String) : List FieldDecl :=
     | .struct s => if s.name.text = name ∧ s.typeParams = [] then some s.fields else none
     | _ => none).getD []
 
-/-- Range types written anywhere in one field type, in preorder, within the depth budget. -/
-def boundsIn (depth : Nat) (field : Nat) (f : FieldDecl) : List GeneratedOcc :=
-  (indexed 0 (preorder depth (.ty f.ty))).filterMap fun
-    | (site, .node (.ty (.mk (.range _ _ _) s))) => some ⟨field, f.name, site, s⟩
-    | _ => none
+/-- The payload types of a variant declaration. -/
+def payloadTypes (items : List Item) (name : String) : List TypeExpr :=
+  items.flatMap fun
+    | .type ⟨n, _, .alias t, _⟩ => if n.text = name then [t] else []
+    | .type ⟨n, _, .variant cs, _⟩ =>
+      if n.text = name then cs.flatMap fun c => match c.payload with
+        | .none => []
+        | .positional ts => ts
+        | .named fs => fs.map (·.ty)
+      else []
+    | _ => []
+
+/-- Range types written in a type, in preorder within the depth budget, followed through
+type aliases and the payloads of named variants, as the generated check reads them. -/
+def boundsOf (depth : Nat) (items : List Item) : Nat → TypeExpr → List Span
+  | 0, _ => []
+  | k + 1, t => (preorder depth (.ty t)).flatMap fun
+    | .node (.ty (.mk (.range _ _ _) s)) => [s]
+    | .node (.ty (.mk (.path ⟨[v], _⟩ _) _)) => (payloadTypes items v.text).flatMap (boundsOf depth items k)
+    | _ => []
+
+def boundsIn (depth : Nat) (items : List Item) (field : Nat) (f : FieldDecl) : List GeneratedOcc :=
+  (indexed 0 (boundsOf depth items (items.length + 1) f.ty)).map fun (site, s) => ⟨field, f.name, site, s⟩
 
 def generatedChecks (depth : Nat) (items : List Item) (m : ModelItem) : List GeneratedOcc :=
   match stateName m with
-  | some s => (indexed 0 (structFields items s)).flatMap fun (i, f) => boundsIn depth i f
+  | some s => (indexed 0 (structFields items s)).flatMap fun (i, f) => boundsIn depth items i f
   | none => []
 
 def inventory (depth : Nat) (items : List Item) (m : ModelItem) : Inventory :=

@@ -1,0 +1,12 @@
+// A Seq<Bool> value with no written Seq type.
+struct State { n: 0..=3 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { let xs = [true, false]; xs[0] }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

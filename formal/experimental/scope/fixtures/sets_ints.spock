@@ -1,0 +1,20 @@
+// Subtraction operand kinds: ints.
+type Proc;
+struct State { a: Set<Proc>, b: Set<Proc>, n: 0..=3, m: Int }
+impl State {
+    action init() -> State { State { a: {}, b: {}, n: 3, m: 0 } }
+    action drop(self) -> State {
+        let k = self.n;
+        require k >= 1;
+        Self { ..self, n: k - 1, m: self.m - self.n }
+    }
+    action next(self) -> State { any { self.drop(), self } }
+    fn small(self) -> Bool { self.n <= 3 }
+}
+model sets {
+    type Proc = {p, q};
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    deadlock = false;
+}

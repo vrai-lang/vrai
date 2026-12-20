@@ -1,0 +1,16 @@
+// F10 generic helper result used in integer subtraction.
+struct Box<T> { v: T }
+impl<T> Box<T> {
+    fn pick(a: T, b: T) -> T { a }
+}
+struct State { n: 0..=3 }
+impl State {
+    action init() -> State { State { n: Box::<Int>::pick(3, 2) - 1 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.n <= 3 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}

@@ -9,10 +9,18 @@ experimental-scope runner out:
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
-    py="${PYTHON:-python3}"
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     # Firewall: the classifier reads Surface syntax only. No F0029 module, resolver,
     # translator or evidence may be imported by any scope module.
-    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger"
+    core="ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage"
     for m in $core; do
         if grep -E '^import ' "$m.lean" | grep -vE '^import (Surface\.Syntax|Scope[A-Za-z]+)$'; then
             echo "firewall: $m imports outside Surface.Syntax" >&2; exit 1
@@ -23,6 +31,10 @@ experimental-scope runner out:
             echo "firewall: $m imports outside Surface" >&2; exit 1
         fi
     done
+    # The syntax check reads the declarations through the Lean metaprogramming API only.
+    if grep -E '^import ' ScopeSyntaxCheck.lean | grep -vE '^import (Lean|ScopeClassify)$'; then
+        echo "firewall: ScopeSyntaxCheck imports outside Lean and the classifier" >&2; exit 1
+    fi
     mkdir -p "$out/Surface/Check"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -32,17 +44,95 @@ experimental-scope runner out:
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/Surface/$m.olean" "Surface/$m.lean"
         done
     )
-    for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger \
-        ScopeFixtures ScopeControls ScopeDomain; do
+    for m in ScopeFirst ScopeSyntax ScopeIdentity ScopeInventory ScopeClassify ScopeLedger ScopeCoverage \
+        ScopeSyntaxCheck ScopeFixtures ScopeControls ScopeDomain; do
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" -DwarningAsError=true "$m.lean"
     done
     "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 ScopeAudit.lean > "$out/axioms.txt"
     cat "$out/axioms.txt"
-    test "$(grep -c "depends on axioms" "$out/axioms.txt")" = "$(grep -c '^#print axioms' ScopeAudit.lean)"
+    test "$(grep -cE "depends on axioms|does not depend on any axioms" "$out/axioms.txt")" = "$(grep -c '^#print axioms' ScopeAudit.lean)"
     if grep -E "depends on axioms" "$out/axioms.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
         | sed 's/ //g' | grep -vxE 'propext|Classical\.choice|Quot\.sound'; then
         echo "axiom audit: unexpected axiom" >&2; exit 1
     fi
+
+# Mutation controls for the coverage proofs. Each mutant removes one traversal branch,
+# shape guard or site family from a scratch copy; the modules before the target must still
+# build and ScopeCoverage must fail. Supply the lane runner and an out directory already
+# built by experimental-scope; mutant outputs go to a fresh directory inside it.
+experimental-scope-mutants runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* && -f "$out/ScopeCoverage.olean" && -f "$out/ScopeSyntaxCheck.olean" ]]
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    "$py" -B - "$py" "$runner" "$lean" "$out" <<'PY'
+    import pathlib, shutil, subprocess, sys, tempfile
+    py, runner, lean, out = sys.argv[1:]
+    chain = ["ScopeSyntax", "ScopeInventory", "ScopeClassify"]
+    cover, check = "ScopeCoverage", "ScopeSyntaxCheck"
+    mutants = [
+        ("T1 children: random outcome", "ScopeSyntax.lean",
+         "| .random _ s b => [.expr s, .block b]", "| .random _ s _ => [.expr s]", cover),
+        ("S1 syntax check: random outcome", "ScopeSyntax.lean",
+         "| .random _ s b => [.expr s, .block b]", "| .random _ s _ => [.expr s]", check),
+        ("S2 syntax check: impl type arguments", "ScopeClassify.lean",
+         "    (i.tyArgs.flatMap fun t => visits ⟨d, .typeOf i.ty.text, []⟩ lim.depth (.ty t)) ++\n", "",
+         check),
+        ("S3 syntax check: fail closed", "ScopeSyntaxCheck.lean",
+         '    if ← reachesNode [] ty then throwError "the sampler cannot reach syntax inside {ty}"\n', "",
+         check),
+        ("S4 syntax check: generic impl signatures", "ScopeClassify.lean",
+         ".member f true :: sigSites lim d f ++", ".member f true ::", check),
+        ("T2 item bodies: alias", "ScopeClassify.lean",
+         "| .type ⟨n, _, .alias t, _⟩ => visits ⟨d, .typeOf n.text, []⟩ lim.depth (.ty t)",
+         "| .type ⟨_, _, .alias _, _⟩ => []", cover),
+        ("M1 entry shape: init and next path", "ScopeClassify.lean",
+         "if v.isRef then none else some (.frame pos k.text s)", "none", cover),
+        ("M2 entry shape: deadlock Boolean", "ScopeClassify.lean",
+         "      | .mk (.bool _) _ => none\n      | _ => some (.frame pos k.text s)",
+         "      | _ => none", cover),
+        ("M3 element sites", "ScopeClassify.lean",
+         "    (inv.assumptions ++ inv.invariants).map (.element · d) ++\n", "", cover),
+    ]
+    def build(src, dst, module):
+        return subprocess.run([py, "-B", runner, "--lean-path", f"{dst}:{out}", lean, "-j1", "-M16384",
+                               "-o", f"{dst}/{module}.olean", f"{module}.lean"],
+                              cwd=src, capture_output=True, text=True)
+    root = pathlib.Path(tempfile.mkdtemp(prefix="mutants-", dir=out))
+    failed = []
+    for name, file, old, new, target in mutants:
+        src = root / name.split()[0] / "src"
+        dst = root / name.split()[0] / "out"
+        shutil.copytree(".", src, ignore=shutil.ignore_patterns("fixtures", "justfile"))
+        dst.mkdir()
+        text = (src / file).read_text()
+        if text.count(old) != 1:
+            failed.append(f"{name}: anchor not found once"); continue
+        (src / file).write_text(text.replace(old, new))
+        module = file.removesuffix(".lean")
+        start = chain.index(module) if module in chain else len(chain)
+        early = next((m for m in chain[start:] if build(src, dst, m).returncode != 0), None)
+        if early:
+            failed.append(f"{name}: {early} failed before the target"); continue
+        if build(src, dst, target).returncode == 0:
+            failed.append(f"{name}: {target} still builds"); continue
+        print(f"red  {name}: {target} fails", flush=True)
+    if failed:
+        print("\n".join(failed), file=sys.stderr); sys.exit(1)
+    print("all mutants red; the unmutated targets in OUT are green")
+    PY
 
 # Joint identity regression against the independent semantics (#531). Supply the lane
 # runner, an out directory already built by experimental-scope, and the directory holding
@@ -54,7 +144,15 @@ experimental-scope-joint runner out semantics:
     out={{quote(out)}}
     semantics={{quote(semantics)}}
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* && -f "$out/ScopeControls.olean" && "$semantics" = /* ]]
-    py="${PYTHON:-python3}"
+    py="${PYTHON:-}"
+    if [[ -z "$py" ]]; then
+        for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            if command -v "$c" > /dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+                py="$c"; break
+            fi
+        done
+    fi
+    [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
     if grep -E '^import ' ScopeJoint.lean | grep -vE '^import (ScopeControls|SemSystem)$'; then
         echo "firewall: ScopeJoint imports outside the two lanes" >&2; exit 1
     fi
@@ -62,8 +160,7 @@ experimental-scope-joint runner out semantics:
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     (
         cd "$semantics"
-        for m in SemQuote SemIdentity SemValue SemFrame SemEval SemSystem; do
-            [[ -f "$m.lean" ]] || continue
+        for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem; do
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" "$m.lean"
         done
     )
@@ -82,7 +179,16 @@ experimental-scope-fixtures dump:
     cases = [("lostUpdate", "spock/specs/lost_update.spock")] + [
         (n, f"formal/experimental/scope/fixtures/{f}.spock") for n, f in
         [("helperBound", "helper_bound"), ("helperForward", "helper_forward"), ("lifts", "lifts"),
-         ("localLet", "local_let"), ("bindings", "bindings"), ("joint", "joint")]]
+         ("localLet", "local_let"), ("bindings", "bindings"), ("joint", "joint"), ("payload", "payload"),
+         ("setsField", "sets_field"), ("setsLocal", "sets_local"), ("setsInts", "sets_ints"),
+         ("setsMeet", "sets_meet"), ("setsLen", "sets_len"), ("aliasComputed", "alias_computed"),
+         ("topFn", "top_fn"), ("genericVariant", "generic_variant"), ("seqBool", "seq_bool"),
+         ("genericTwo", "generic_two"), ("pushOrder", "push_order"), ("subShapes", "sub_shapes"),
+         ("constDiff", "const_diff"), ("constUnion", "const_union"), ("constVariant", "const_variant"),
+         ("genericSet", "generic_set"), ("genericSub", "generic_sub"), ("seqBoolLit", "seq_bool_lit"),
+         ("seqSeq", "seq_seq")]] + [
+        (n, f"formal/experimental/f0029/fixtures/{f}.spock") for n, f in
+        [("guarded", "guarded"), ("publish", "publish")]]
     lines = ["/-! Generated by `just experimental-scope-fixtures` from `surface_ast_dump`. Do not edit. -/", "",
              "namespace Scope.Fixtures", ""]
     for name, path in cases:

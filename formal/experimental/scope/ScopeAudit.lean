@@ -1,4 +1,6 @@
 import ScopeDomain
+import ScopeCoverage
+import ScopeSyntaxCheck
 
 #print axioms Scope.classify
 #print axioms Scope.first_iff
@@ -14,3 +16,16 @@ import ScopeDomain
 #print axioms Scope.row_defect
 #print axioms Scope.always_refusing
 #print axioms Scope.refuse_everything
+#print axioms Scope.children_complete
+#print axioms Scope.preorder_reach
+#print axioms Scope.root_sites
+#print axioms Scope.covered
+#print axioms Scope.covered_items
+#print axioms Scope.covered_entries
+#print axioms Scope.entry_value
+#print axioms Scope.covered_elements
+#print axioms Scope.covered_members
+#print axioms Scope.covered_invocation
+#print axioms Scope.SyntaxCheck.children_listed
+#print axioms Scope.SyntaxCheck.item_roots_listed
+#print axioms Scope.SyntaxCheck.skipped_refused

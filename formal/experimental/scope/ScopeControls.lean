@@ -15,11 +15,16 @@ open Surface Scope
 
 def graph (s : String) : Option Graph := (Lean.Json.parse s >>= Surface.decodeGraph).toOption
 
-/-- Provisional until the frozen depth bound is measured. -/
-def lim : Limits := ⟨256⟩
+/-- The depth bound: 127 syntax levels. The deepest input in the corpus nests 19, and the
+resolver spends at most two of its 256 levels per syntax level. See the classifier note. -/
+def lim : Limits := ⟨127⟩
+
+/-- An opted-in invocation of a model. -/
+def call (m : String) (opts : List (String × String) := []) : Invocation :=
+  ⟨m, ("experimental-certify", "finite") :: opts⟩
 
 def run (lim : Limits) (g : Option Graph) (m : String) (opts : List (String × String) := []) : Option Outcome :=
-  g.map fun g => classifyInput lim g ⟨m, opts⟩
+  g.map fun g => classifyInput lim g (call m opts)
 
 def Outcome.inv? : Outcome → Option Inventory
   | .inScope i => some i
@@ -86,7 +91,7 @@ def bump : List ModelEntry → List ModelEntry :=
     | .const n (.mk (.int 2) s) sp => .const n (.mk (.int 3) s) sp
     | e => e
 
-#guard (((mutate bindings "bounded" bump).map fun g => classifyInput lim g ⟨"bounded", []⟩).bind
+#guard (((mutate bindings "bounded" bump).map fun g => classifyInput lim g (call "bounded")).bind
   Outcome.inv? |>.map fun i => i.bindings.map fun b => match b.value with
     | .mk (.int n) _ => n
     | _ => 0) == some [3]
@@ -103,7 +108,7 @@ def swap : List ModelEntry → List ModelEntry
   | a :: i :: n :: rest => a :: n :: i :: rest
   | es => es
 
-#guard refused ((mutate lostUpdate "two_procs" swap).map fun g => classifyInput lim g ⟨"two_procs", []⟩) fun
+#guard refused ((mutate lostUpdate "two_procs" swap).map fun g => classifyInput lim g (call "two_procs")) fun
   | .order 1 _ "init" "next" => true
   | _ => false
 
@@ -111,7 +116,7 @@ def swap : List ModelEntry → List ModelEntry
 def constrain (es : List ModelEntry) : List ModelEntry :=
   es ++ [.set ⟨"constraints", default⟩ (.mk (.seq [.mk (.path ⟨[⟨"State", default⟩, ⟨"terminated", default⟩], default⟩) default]) default) default]
 
-#guard refused ((mutate lostUpdate "two_procs" constrain).map fun g => classifyInput lim g ⟨"two_procs", []⟩) fun
+#guard refused ((mutate lostUpdate "two_procs" constrain).map fun g => classifyInput lim g (call "two_procs")) fun
   | .request 5 0 "constraints" _ => true
   | _ => false
 
@@ -119,7 +124,7 @@ def constrain (es : List ModelEntry) : List ModelEntry :=
 def strengthen (es : List ModelEntry) : List ModelEntry :=
   es ++ [.set ⟨"inductive", default⟩ (.mk (.seq [.mk (.path ⟨[⟨"State", default⟩, ⟨"terminated", default⟩], default⟩) default]) default) default]
 
-#guard refused ((mutate lostUpdate "two_procs" strengthen).map fun g => classifyInput lim g ⟨"two_procs", []⟩) fun
+#guard refused ((mutate lostUpdate "two_procs" strengthen).map fun g => classifyInput lim g (call "two_procs")) fun
   | .strengthening 5 _ => true
   | _ => false
 
@@ -134,11 +139,11 @@ def huge : List ModelEntry → List ModelEntry :=
     | .const n (.mk _ s) sp => .const n (.mk (.int 9223372036854775808) s) sp
     | e => e
 
-#guard refused ((mutate bindings "bounded" tuple).map fun g => classifyInput lim g ⟨"bounded", []⟩) fun
+#guard refused ((mutate bindings "bounded" tuple).map fun g => classifyInput lim g (call "bounded")) fun
   | .constValue "LIMIT" "tuple" _ => true
   | _ => false
 
-#guard refused ((mutate bindings "bounded" huge).map fun g => classifyInput lim g ⟨"bounded", []⟩) fun
+#guard refused ((mutate bindings "bounded" huge).map fun g => classifyInput lim g (call "bounded")) fun
   | .literal _ => true
   | _ => false
 
@@ -156,6 +161,143 @@ def huge : List ModelEntry → List ModelEntry :=
   | .frame 0 "three_procs" _ => true
   | _ => false
 
+-- A generated check from a bounded variant payload is a request, so the model is in scope.
+#guard inScope (run lim (graph payload) "modes")
+#guard ((inv payload "modes").map fun i => i.generated.map (·.name.text) == ["mode"] &&
+  i.slots.map (Slot.physical i.bounded) == [0]) == some true
+
+-- A second impl of the state struct is refused, so none of its bodies goes unread.
+def twice (g : Graph) : Graph :=
+  { g with files := g.files.map fun file => { file with ast := ⟨file.ast.items.flatMap fun
+    | .impl i => [.impl i, .impl i]
+    | it => [it]⟩ } }
+
+#guard refused ((graph lostUpdate).map fun g => classifyInput lim (twice g) (call "two_procs")) fun
+  | .declaration "State" _ => true
+  | _ => false
+
+-- A quantifier over a state collection is not over a fixed domain.
+def overState : List Item → List Item :=
+  List.map fun
+    | .impl i => .impl { i with items := i.items.map fun f =>
+        if f.name.text = "terminated" then
+          { f with body := .mk [] (.mk (.quant .all [.mk (.mk (.path ⟨[⟨"p", default⟩], default⟩) default)
+              (.in_ (.mk (.field (.mk .selfValue default) ⟨"pc", default⟩) default)) ⟨7, 9⟩]
+              (.mk [] (.mk (.bool true) default) default)) default) default }
+        else f }
+    | it => it
+
+#guard refused ((graph lostUpdate).map fun g => classifyInput lim
+    { g with files := g.files.map fun file => { file with ast := ⟨overState file.ast.items⟩ } }
+    (call "two_procs")) fun
+  | .expression "binder domain" ⟨7, 9⟩ => true
+  | _ => false
+
+-- Subtraction: set difference through field reads and through a local binding is refused;
+-- integer subtraction through a local binding, a range field and an `Int` field is admitted.
+#guard refused (run lim (graph setsField) "sets") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard refused (run lim (graph setsLocal) "sets") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard inScope (run lim (graph setsInts) "sets")
+-- Integer subtraction through a helper result, a table lookup, a binder and a parameter.
+#guard inScope (run lim (graph subShapes) "shapes")
+
+/-! The first graduation admits literal range aliases and finite set union. -/
+
+#guard inScope (run lim (graph guarded) "guarded")
+#guard inScope (run lim (graph guarded) "exposed")
+#guard inScope (run lim (graph publish) "workers")
+-- The alias bound is a generated check: `values` carries the key alias and its value range.
+#guard ((run lim (graph guarded) "guarded").bind Outcome.inv?).map (·.generated.length) = some 3
+
+/-! Still excluded, each with a witnessed refusal. -/
+
+#guard refused (run lim (graph setsMeet) "sets") fun
+  | .expression "set or bit operator" _ => true
+  | _ => false
+#guard refused (run lim (graph aliasComputed) "computed") fun
+  | .bounds "Slot" _ => true
+  | _ => false
+#guard refused (run lim (graph topFn) "topfn") fun
+  | .declaration "same" _ => true
+  | _ => false
+
+/-! Review regressions. -/
+
+-- Set difference under a length read, between two set fields.
+#guard refused (run lim (graph setsLen) "sets") fun
+  | .expression "set difference" _ => true
+  | _ => false
+-- A parameterized variant is refused, and its payload bound is still kept by the inventory.
+#guard refused (run lim (graph genericVariant) "modes") fun
+  | .generic "Mode" _ => true
+  | _ => false
+#guard ((graph genericVariant).map fun g =>
+    let items := (g.files.head?.map (·.ast.items)).getD []
+    (modelsNamed items "modes").map fun m => (inventory lim.depth items m).generated.length) = some [1]
+-- Sequences hold integers only.
+#guard refused (run lim (graph seqBool) "flags") fun
+  | .declaration "Seq" _ => true
+  | _ => false
+-- The generic helper has exactly one static function.
+#guard refused (run lim (graph genericTwo) "cells") fun
+  | .generic "Cell" _ => true
+  | _ => false
+-- Two refusals of one rank: the earlier one in the source wins, here the closed function
+-- before the state impl.
+#guard refused (run lim (graph pushOrder) "pushes") fun
+  | .expression "method push" s => s.lo < 130
+  | _ => false
+-- The invocation must opt in, and a `model` option must name the selected model.
+#guard refused ((graph lostUpdate).map fun g => classifyInput lim g ⟨"two_procs", []⟩) fun
+  | .setting "experimental-certify" => true
+  | _ => false
+#guard refused (run lim (graph lostUpdate) "two_procs" [("model", "one_proc")]) fun
+  | .setting "model" => true
+  | _ => false
+#guard inScope (run lim (graph lostUpdate) "two_procs" [("model", "two_procs")])
+-- A bare or auto opt-in with a witness resolves to replay, and a family to parametric:
+-- neither is a finite run.
+#guard refused ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", ""), ("witness", "w.json")]⟩) fun
+  | .setting "witness" => true
+  | _ => false
+#guard refused (run lim (graph lostUpdate) "two_procs" [("family", "Proc")]) fun
+  | .setting "family" => true
+  | _ => false
+#guard inScope ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", "auto")]⟩)
+#guard refused ((graph lostUpdate).map fun g =>
+    classifyInput lim g ⟨"two_procs", [("experimental-certify", "replay")]⟩) fun
+  | .setting "experimental-certify" => true
+  | _ => false
+
+/-! Second review regressions. -/
+
+-- Model constants: union is admitted, difference and variant values are not.
+#guard inScope (run lim (graph constUnion) "m")
+#guard refused (run lim (graph constDiff) "m") fun
+  | .expression "set difference" _ => true
+  | _ => false
+#guard refused (run lim (graph constVariant) "m") fun
+  | .constValue "M" "variant" _ => true
+  | _ => false
+-- Sequence literals hold integers, whether or not a Seq type is written.
+#guard refused (run lim (graph seqBoolLit) "m") fun
+  | .expression "sequence" _ => true
+  | _ => false
+#guard refused (run lim (graph seqSeq) "m") fun
+  | .expression "sequence" _ => true
+  | _ => false
+-- The generic helper is specialized at scalars, and its result has the specialization's kind.
+#guard refused (run lim (graph genericSet) "m") fun
+  | .generic "Box" _ => true
+  | _ => false
+#guard inScope (run lim (graph genericSub) "m")
+
 /-! Both sides of the depth bound. -/
 
 def depthOf (s m : String) : Nat :=
@@ -169,8 +311,13 @@ def depthOf (s m : String) : Nat :=
 
 /-! Ledger rows. -/
 
-def rowOf (s m : String) (translated : Bool) : Option Row :=
-  (graph s).map fun g => row lim g ⟨m, []⟩ translated
+/-- Stubs, not translator runs. `recordedRefusal` restates the round 5 record that the
+translator refused these selections; no translator runs here. -/
+def recordedRefusal : Translator := fun _ _ => false
+def acceptsAll : Translator := fun _ _ => true
+
+def rowOf (s m : String) (tr : Translator) : Option Row :=
+  (graph s).map fun g => row tr lim g (call m)
 
 def isDefect : Option Row → Bool
   | some .defect => true
@@ -182,10 +329,10 @@ def isExcluded : Option Row → Bool
 
 -- Round 5 recorded the helper-choice selections refused at declarations. Under the ledger
 -- that refusal is a completeness defect, not an exclusion.
-#guard isDefect (rowOf helperBound "bins" false)
-#guard isDefect (rowOf lifts "lifts" false)
-#guard isDefect (rowOf localLet "counters" false)
+#guard isDefect (rowOf helperBound "bins" recordedRefusal)
+#guard isDefect (rowOf lifts "lifts" recordedRefusal)
+#guard isDefect (rowOf localLet "counters" recordedRefusal)
 -- A translator that accepts the forward call does not make it in scope.
-#guard isExcluded (rowOf helperForward "bins" true)
+#guard isExcluded (rowOf helperForward "bins" acceptsAll)
 
 end Scope.Controls

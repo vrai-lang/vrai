@@ -5,9 +5,10 @@ import SemSystem
 # Joint identity regression with the independent semantics
 
 Compiled against both implementations: the classifier's inventory and the semantics'
-frame, load and predicate slots (`formal/experimental/semantics`). Both read the same
-exported source. Each check compares the occurrences or physical slots the two name.
-These are elaborator checks over one fixture with two models.
+frame, slots and load (`formal/experimental/semantics`). Both read the same exported
+source and name occurrences with the shared `Scope` identities. Each check compares the
+occurrences or physical slots the two produce. These are elaborator checks over one
+fixture with two models, and the variant payload fixture.
 -/
 
 namespace Scope.Joint
@@ -20,36 +21,57 @@ def frameOf (m : String) : Option SourceSem.Frame :=
 
 def invOf (m : String) : Option Inventory := (run lim (graph joint) m).bind Outcome.inv?
 
-def member (o : RequestOcc) : String := o.key.getLast?.getD ""
+def frameIn (src m : String) : Option SourceSem.Frame :=
+  (graph src).bind fun g => match SourceSem.readFrame g m with
+    | .ok fr => some fr
+    | _ => none
 
-/-- The semantics' physical slots, by its own `Slot.physical`: one generated slot when a
-field states a bound, then one slot per invariant occurrence. -/
-def semSlots (fr : SourceSem.Frame) : List Nat :=
-  let g := if fr.state.fields.any (fun d => (SourceSem.bounded 8 d.ty (.int 0)).isSome) then 1 else 0
-  ((if g = 1 then [SourceSem.Slot.generated] else []) ++
-    fr.requests.map (fun (p : SourceSem.RequestId × FnItem) => SourceSem.Slot.request p.1.index)).map (SourceSem.Slot.physical g)
+def invIn (src m : String) : Option Inventory := (run lim (graph src) m).bind Outcome.inv?
+
+/-- An occurrence by identity: list, entry position, index, written path and span. -/
+def occ (o : RequestOcc) : RequestList × Nat × Nat × List String × Nat × Nat :=
+  (o.list, o.entry, o.index, o.key, o.span.lo, o.span.hi)
+
+/-- The semantics' physical slots, from its own slot list and bound test. -/
+def semSlots (fr : SourceSem.Frame) : Option (List Nat) :=
+  match fr.slots, fr.bounded with
+  | .ok ss, .ok b => some (ss.map (Slot.physical b))
+  | _, _ => none
 
 -- Both lanes place both models in scope or read their frames.
 #guard (invOf "joint").isSome && (invOf "faulty").isSome
 #guard (frameOf "joint").isSome && (frameOf "faulty").isSome
 
--- Duplicate invariants: the same occurrences, by index and member, duplicates kept.
-#guard ((invOf "joint").map fun i => i.invariants.map fun o => (o.index, o.key, o.span.lo, o.span.hi)) ==
-  ((frameOf "joint").map fun fr => fr.requests.map fun (r, _) =>
-    (r.index, [r.owner, r.member], r.site.span.lo, r.site.span.hi))
+-- Duplicate invariants: the same occurrences, duplicates kept.
+#guard ((invOf "joint").map fun i => i.invariants.map occ) ==
+  ((frameOf "joint").map fun fr => fr.requests.map (occ ·.1))
 #guard ((invOf "joint").map fun i => i.invariants.length) == some 3
 
--- Repeated assumptions: the same occurrences, by index and function name.
-#guard ((invOf "joint").map fun i => i.assumptions.map fun o => (o.index, member o, o.span.lo, o.span.hi)) ==
-  ((frameOf "joint").map fun fr => fr.assumptions.map fun (a, _) =>
-    (a.index, a.name, a.site.span.lo, a.site.span.hi))
+-- Repeated assumptions: the same occurrences.
+#guard ((invOf "joint").map fun i => i.assumptions.map occ) ==
+  ((frameOf "joint").map fun fr => fr.assumptions.map (occ ·.1))
 #guard ((invOf "joint").map fun i => i.assumptions.length) == some 2
 
--- Two generated bounds share slot 0, then invariant occurrences: the same physical slots.
+-- Two generated bounds share slot 0, then invariant occurrences: the same slots.
 #guard ((invOf "joint").map fun i => i.generated.length) == some 2
+#guard (invOf "joint").map Inventory.slots == ((frameOf "joint").bind fun fr => match fr.slots with
+  | .ok ss => some ss
+  | _ => none)
 #guard ((invOf "joint").map fun i => i.slots.map (Slot.physical i.bounded)) ==
-  (frameOf "joint").map semSlots
+  (frameOf "joint").bind semSlots
 #guard ((invOf "joint").map fun i => i.slots.map (Slot.physical i.bounded)) == some [0, 1, 2, 3]
+
+-- A variant payload bound is the only request: it lands in slot 0 on both sides, and both
+-- count the selection as bounded.
+#guard ((invIn payload "modes").map fun i => (i.generated.length, i.slots, i.bounded)) ==
+  some (1, [.generated], true)
+#guard (invIn payload "modes").map Inventory.slots == ((frameIn payload "modes").bind fun fr =>
+  match fr.slots with
+  | .ok ss => some ss
+  | _ => none)
+#guard ((invIn payload "modes").map fun i => i.slots.map (Slot.physical i.bounded)) ==
+  (frameIn payload "modes").bind semSlots
+#guard (frameIn payload "modes").bind semSlots == some [0]
 
 -- The semantics evaluates exactly that many predicate slots at a start.
 #guard match (graph joint).map (SourceSem.load · "joint"), invOf "joint" with
@@ -58,21 +80,23 @@ def semSlots (fr : SourceSem.Frame) : List Nat :=
 
 -- Constant faults: the semantics stops loading at the binding the inventory names.
 #guard match (graph joint).map (fun g => (SourceSem.load g "faulty").obs), invOf "faulty" with
-  | some (.stop (.constantFault k)), some i => i.bindings.map (·.name.text) == [k] && k == "LIMIT"
+  | some (.stop (.binding k j)), some i => i.bindings.map (fun b => (b.name.text, b.entry)) == [(k, j)]
   | _, _ => false
 
 -- Implicit deadlock policy: absent, so enabled, in both.
 #guard match invOf "joint", frameOf "joint" with
-  | some i, some fr => (match i.deadlock with | .absent => true | _ => false) && i.deadlock.enabled &&
-    fr.policy.deadlock && fr.policy.site.isNone
+  | some i, some fr =>
+    (match i.deadlock, fr.deadlock with
+     | .absent, .absent => true
+     | _, _ => false) && i.deadlock.enabled && fr.deadlock.enabled
   | _, _ => false
 
 -- Discriminating mutants: one slot per generated bound, or a dropped duplicate invariant,
 -- no longer agrees with the semantics.
 #guard ((invOf "joint").map fun i =>
   i.generated.map (fun _ => 0) ++ i.invariants.map (fun o => o.index + i.generated.length)) !=
-  (frameOf "joint").map semSlots
-#guard ((invOf "joint").map fun i => (i.invariants.eraseIdx 2).map fun o => (o.index, o.key)) !=
-  ((frameOf "joint").map fun fr => fr.requests.map fun (r, _) => (r.index, [r.owner, r.member]))
+  (frameOf "joint").bind semSlots
+#guard ((invOf "joint").map fun i => (i.invariants.eraseIdx 2).map occ) !=
+  ((frameOf "joint").map fun fr => fr.requests.map (occ ·.1))
 
 end Scope.Joint

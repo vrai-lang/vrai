@@ -36,7 +36,7 @@ Observation types (predicate verdicts, load stops, failures and gaps) belong to 
 
 ## Joint regression
 
-`formal/experimental/scope/ScopeJoint.lean` compiles against both the classifier's inventory and the semantics' frame and load, on one exported fixture with two models. It checks duplicate invariants, repeated assumptions (index, name and element span), two generated bounds sharing slot 0, the physical slots and the number of predicate slots evaluated at a start, a faulting constant named by both, and the implicit deadlock policy. A per-bound slot assignment and a dropped duplicate both fail it. Run `just experimental-scope-joint RUNNER OUT SEMANTICS` after `just experimental-scope RUNNER OUT`.
+`formal/experimental/scope/ScopeJoint.lean` compiles against both the classifier's inventory and the semantics' frame and load, on one exported fixture with two models. It checks duplicate invariants, repeated assumptions (index, name and element span), two generated bounds sharing slot 0, the physical slots and the number of predicate slots evaluated at a start, a faulting constant named by both, and the implicit deadlock policy. A per-bound slot assignment and a dropped duplicate both fail it. A second fixture has a variant payload bound as its only request. Both sides place it in slot 0 and count the selection as bounded. Run `just experimental-scope-joint RUNNER OUT SEMANTICS` after `just experimental-scope RUNNER OUT`.
 
 ## Open points for the semantics lane
 
