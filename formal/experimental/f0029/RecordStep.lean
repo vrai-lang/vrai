@@ -22,6 +22,7 @@ macro "progress_record " h:ident : tactic => `(tactic| (
   first
     | (solve
        | obtain ⟨i⟩ := inhabited
+         try simp only [← exists_or]
          refine Exists.intro i ?_
          preserve_record)
     | (solve | preserve_record)

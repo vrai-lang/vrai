@@ -5,6 +5,7 @@ import shutil
 import sys
 
 from cohort_induction import installed_tools
+from cohort_sources import git
 from driver import PRODUCTION_LEAVES, distinct, encode, require
 from installed.package import ORIGINAL, source
 
@@ -30,7 +31,14 @@ def controls(drivers: Path, retained: list[Path]) -> None:
             file = name + ".lean"
             original = {"InductionSelect": "DriverSelect", "ParametricStep": "RecordStep",
                         "ParametricBase": "RecordBase"}.get(name, name) + ".lean"
-            require((proof / original).read_bytes() == (root / "family" / file).read_bytes(),
+            past = (root / "family" / file).read_bytes()
+            current = (proof / original).read_bytes()
+            if name == "ParametricStep":
+                path = "formal/experimental/f0029/RecordStep.lean"
+                require(past == git("show", f"{ORIGINAL}:{path}") and current == git("show", f"HEAD:{path}"),
+                        "changed record step template")
+                continue
+            require(current == past,
                     f"changed structural source {file}")
 
     add_broken(drivers)

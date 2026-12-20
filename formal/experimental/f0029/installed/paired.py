@@ -23,6 +23,8 @@ def preflight() -> None:
 
 def installations(drivers: Path, *, original: bool = False) -> dict[str, dict]:
     revision = git("rev-parse", "HEAD").decode().strip()
+    # The historical admission comparison also predates the shared actor witness.
+    driver_revision = "ff633e585551d44c7a63c89324dbe6c66077123c" if original else revision
     pins = decode((drivers / "tools.json").read_bytes())
     locks = {}
     for profile in ("structural", "production"):
@@ -33,7 +35,7 @@ def installations(drivers: Path, *, original: bool = False) -> dict[str, dict]:
             for leaf in PRODUCTION_LEAVES:
                 require((templates / (leaf + ".lean")).read_bytes() == source(leaf, original=original),
                         f"changed production leaf {leaf}")
-        lock = installation_lock(directory, revision, revision)
+        lock = installation_lock(directory, driver_revision, revision)
         require(lock["tools"] == pins[profile], f"{profile} differs from CP4")
         locks[profile] = lock
     for name in ("spock", "exporter"):

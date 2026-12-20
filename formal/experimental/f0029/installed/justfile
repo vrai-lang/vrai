@@ -37,10 +37,20 @@ rule-stage installation survey key:
     file={{quote(survey)}}/"$key/source/$key.spock"
     sha=$(awk -F '\t' -v key="$key" '$1==key {print $7}' ../challenge/GrammarResults.tsv)
     echo "$sha  $file" | shasum -a 256 -s -c -
+    just rule-source {{quote(installation)}} "$file" sample Actor
+
+rule-source installation file model carrier:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../challenge/justfile preflight
+    tools={{quote(installation)}}/proof-only
+    [[ "$tools" = /private/tmp/* && "$tools" != *:* ]]
     dir=$(mktemp -d /private/tmp/rules576.XXXXXXXX)
     wd="$dir/proof"
-    just --justfile ../justfile experimental-action-input "$tools/surface_ast_dump" "$file" sample "$dir/input"
-    printf %s Actor > "$dir/input/family"
+    file={{quote(file)}}
+    if [[ "$file" != /* ]]; then file="$PWD/$file"; fi
+    just --justfile ../justfile experimental-action-input "$tools/surface_ast_dump" "$file" {{quote(model)}} "$dir/input"
+    printf %s {{quote(carrier)}} > "$dir/input/family"
     just --justfile ../generator/justfile stage "$dir/input" "$wd"
     cp "$tools"/production/*.lean "$wd/"
     cp ../Family{Actions,Init}.lean ../realized/DerivedTerms.lean "$wd/"

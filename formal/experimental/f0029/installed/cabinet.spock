@@ -1,0 +1,45 @@
+type Drawer;
+type Position = | Shut | Open
+type Seal = | Factory | Service
+
+struct State {
+    doors: Map<Drawer, Position>,
+    seals: Set<Seal>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            doors: { d -> Shut for d: Drawer },
+            seals: {Factory}
+        }
+    }
+
+    action pull(self, d: Drawer) -> State {
+        require self.doors[d] != Open;
+        Self { ..self, doors: self.doors.update(d, Open), seals: {} }
+    }
+
+    action push(self, d: Drawer) -> State {
+        require self.doors[d] == Open;
+        Self { ..self, doors: self.doors.update(d, Shut) }
+    }
+
+    action next(self) -> State {
+        any {
+            any d: Drawer { self.pull(d) },
+            any d: Drawer { self.push(d) }
+        }
+    }
+
+    fn intact(self) -> Bool {
+        all d: Drawer { !(Factory in self.seals) || self.doors[d] == Shut }
+    }
+}
+
+model cabinet {
+    type Drawer = {d1, d2, d3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::intact];
+}
