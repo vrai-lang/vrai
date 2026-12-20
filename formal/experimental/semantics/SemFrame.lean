@@ -231,13 +231,12 @@ def ifaceOf (bound : List String) : TypeExpr → Option String
   | .mk (.anyTrait ⟨[i], _⟩ []) _ => if i.text ∈ bound then some i.text else none
   | _ => none
 
-def plainHandles (bound : List String) (st : StructItem) : List String :=
-  st.fields.filterMap fun d => (ifaceOf bound d.ty).map fun _ => d.name.text
+def plainIfaces (bound : List String) (st : StructItem) : List (String × String) :=
+  st.fields.filterMap fun d => (ifaceOf bound d.ty).map fun i => (d.name.text, i)
 
-def keyedHandles (bound : List String) (st : StructItem) : List String :=
+def keyedIfaces (bound : List String) (st : StructItem) : List (String × String) :=
   st.fields.filterMap fun d => match d.ty with
-    | .mk (.path ⟨[m], _⟩ [_, v]) _ =>
-      if m.text = "Map" ∧ (ifaceOf bound v).isSome then some d.name.text else none
+    | .mk (.path ⟨[m], _⟩ [_, v]) _ => if m.text = "Map" then (ifaceOf bound v).map fun i => (d.name.text, i) else none
     | _ => none
 
 def selfField : Expr → Option String
@@ -248,19 +247,28 @@ def localName : Expr → Option String
   | .mk (.path ⟨[x], _⟩) _ => some x.text
   | _ => none
 
+/-- A name, `_`, or a tuple of these: a pattern that always matches. -/
+def irrefutable : Pattern → Bool
+  | .mk (.path ⟨[_], _⟩) _ | .mk .wild _ => true
+  | .mk (.tuple ps) _ => ps.all fun
+    | .mk (.path ⟨[_], _⟩) _ | .mk .wild _ => true
+    | _ => false
+  | _ => false
+
 /-- What an expression names: `self.f` for a field of `self`, `self().m` for a call of a
 method on `self`, `self` for `self` as a value, `x` for a local, `A::b` for a longer path, and
-`?` for a construct this check does not look inside, record literals included. `self` as the
-receiver of a field or method is not a value. -/
+`?` for a construct this check does not look inside, record literals and nested `require`s
+included. `!fallible` marks what may fail or choose: a refutable `let` and an `any` (a call of
+`one_of` shows as the name `one_of`). `self` as the receiver of a
+field or method is not a value. -/
 def mentions : Nat → Expr → List String
   | 0, _ => ["?"]
   | n + 1, .mk k _ =>
     let go := mentions n
     let blk : Block → List String := fun
       | .mk ss t _ => (ss.flatMap fun
-          | .let_ _ _ e _ => go e
-          | .require e _ => go e
-          | .requireLet _ e _ => go e) ++ go t
+          | .let_ p _ e _ => (if irrefutable p then [] else ["!fallible"]) ++ go e
+          | .require _ _ | .requireLet _ _ _ => ["?"]) ++ go t
     let dom : Binder → List String := fun
       | .mk _ (.in_ e) _ => go e
       | .mk _ (.type _) _ => []
@@ -283,16 +291,22 @@ def mentions : Nat → Expr → List String
     | .method r _ as => go r ++ args as
     | .call c as => go c ++ args as
     | .quant _ bs b => bs.flatMap dom ++ blk b
-    | .any bs (.arms as) => bs.flatMap dom ++ as.flatMap go
-    | .any bs (.block b) => bs.flatMap dom ++ blk b
+    | .any bs (.arms as) => "!fallible" :: bs.flatMap dom ++ as.flatMap go
+    | .any bs (.block b) => "!fallible" :: bs.flatMap dom ++ blk b
     | _ => ["?"]
 
 /-- What the discipline knows inside one body. -/
 structure HCtx where
   bound : List String
-  plain : List String
-  keyed : List String
+  /-- The fields holding one instance, and the tables of instances, with their interfaces. -/
+  plainI : List (String × String)
+  keyedI : List (String × String)
   acts : List String
+  /-- Each operation `(interface, op, returns a pair)`. -/
+  arity : List (String × String × Bool)
+
+def HCtx.plain (c : HCtx) : List String := c.plainI.map (·.1)
+def HCtx.keyed (c : HCtx) : List String := c.keyedI.map (·.1)
 
 structure Handles where
   /-- Every instance bound so far, with its origin. -/
@@ -303,6 +317,10 @@ structure Handles where
   keyable : List String := []
   /-- The keys instances were taken at. -/
   keys : List String := []
+  /-- Each instance's interface. -/
+  ifaces : List (String × String) := []
+  /-- Whether an operation has run: from then on nothing may fail or choose. -/
+  committed : Bool := false
 
 def Handles.live (hs : Handles) : List (String × Origin) := hs.insts.filter (·.1 ∉ hs.used)
 
@@ -310,7 +328,8 @@ def pureE (c : HCtx) (hs : Handles) (e : Expr) : Bool :=
   (mentions 256 e).all fun x =>
     x ≠ "?" && x ≠ "self" && !((c.plain ++ c.keyed).any fun f => x = "self." ++ f) &&
       !(c.acts.any fun m => x = "self()." ++ m) && !(hs.insts.any (·.1 = x)) &&
-      !(c.bound.any fun i => x.startsWith (i ++ "::"))
+      !(c.bound.any fun i => x.startsWith (i ++ "::")) &&
+      !(hs.committed && (x = "!fallible" || x = "one_of"))
 
 /-- The names a `let` pattern binds, if it is a name or a tuple of names. -/
 def patternNames : Pattern → Option (List String)
@@ -330,47 +349,59 @@ def letHandles (c : HCtx) (mayMake : Bool) (hs : Handles) (p : Pattern) (e : Exp
   if xs.eraseDups.length ≠ xs.length then refuse else
   if xs.any fun x => hs.insts.any (·.1 = x) || x ∈ hs.keys then .error "instance name rebound" else
   -- An operation's receiver: `self.F`, `self.F[k]` or a live local instance.
-  let receiver : Expr → Option (String × Origin × List String) := fun r =>
+  let receiver : Expr → Option (String × Origin × List String × String) := fun r =>
     match selfField r, r with
-    | some f, _ => if f ∈ c.plain then some ("self." ++ f, .field f, []) else none
+    | some f, _ => (Ident.lookup f c.plainI).map fun i => ("self." ++ f, .field f, [], i)
     | none, .mk (.index b k) _ => match selfField b, localName k with
-      | some f, some kx =>
-        if f ∈ c.keyed ∧ kx ∈ hs.keyable then some ("self." ++ f ++ "[" ++ kx ++ "]", .key f kx, [kx])
-        else none
+      | some f, some kx => match Ident.lookup f c.keyedI with
+        | some i => if kx ∈ hs.keyable then
+            some ("self." ++ f ++ "[" ++ kx ++ "]", .key f kx, [kx], i) else none
+        | none => none
       | _, _ => none
-    | none, _ => match localName r with
-      | some y => (Ident.lookup y hs.insts).map fun o => (y, o, [])
-      | none => none
-  let consume (key : String) (o : Origin) (ks : List String) (rest : List String) :
+    | none, _ => match localName r, localName r >>= (Ident.lookup · hs.ifaces) with
+      | some y, some i => (Ident.lookup y hs.insts).map fun o => (y, o, [], i)
+      | _, _ => none
+  let consume (key : String) (o : Origin) (ks : List String) (i : String) (op : Bool) :
       Except String Handles :=
     if key ∈ hs.used then .error ("instance used twice: " ++ key) else
     if xs.any (· ∈ ks) then .error "instance name rebound" else
     match xs with
-    | x :: ys => if ys.length = rest.length then
+    | x :: _ =>
         .ok { hs with insts := (x, o) :: hs.insts, used := key :: hs.used, keys := ks ++ hs.keys,
-                      keyable := hs.keyable.filter (· ∉ xs) }
-      else refuse
+                      keyable := hs.keyable.filter (· ∉ xs), ifaces := (x, i) :: hs.ifaces,
+                      committed := hs.committed || op }
     | [] => refuse
+  let bare := match p with | .mk (.path _) _ => true | _ => false
+  let pureLet : Except String Handles :=
+    if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) }
+    else if pureE c { hs with committed := false } e then
+      .error "a choice or refutable `let` after an operation"
+    else refuse
   match e with
-  | .mk (.method r _ as) _ =>
+  | .mk (.method r op as) _ =>
     match receiver r with
-    | some (key, o, ks) =>
-      if as.all (fun | .mk _ v => pureE c hs v) ∧ xs.length ≤ 2 then consume key o ks (xs.drop 1)
-      else refuse
-    | none => if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) } else refuse
+    | some (key, o, ks, i) =>
+      match c.arity.find? (fun (j, o', _) => j = i ∧ o' = op.text) with
+      | none => refuse
+      | some (_, _, pair) =>
+        if !(as.all fun | .mk _ v => pureE c hs v) then refuse
+        else if (pair && xs.length = 2 && !bare) || (!pair && bare) then consume key o ks i true
+        else .error "operation result bound with the wrong shape"
+    | none => pureLet
   | .mk (.call (.mk (.path ⟨[i, op], _⟩) _) []) _ =>
     if i.text ∈ c.bound ∧ op.text = "new" then
       if !mayMake then .error "instance made outside init" else
       match xs with
-      | [x] => .ok { hs with insts := (x, .fresh) :: hs.insts, keyable := hs.keyable.filter (· ≠ x) }
+      | [x] => .ok { hs with insts := (x, .fresh) :: hs.insts, keyable := hs.keyable.filter (· ≠ x),
+                             ifaces := (x, i.text) :: hs.ifaces }
       | _ => refuse
-    else if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) } else refuse
+    else pureLet
   | .mk (.path ⟨[y], _⟩) _ =>
-    match Ident.lookup y.text hs.insts, xs with
-    | some o, [_] => consume y.text o [] []
-    | some _, _ => refuse
-    | none, _ => if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) } else refuse
-  | _ => if pureE c hs e then .ok { hs with keyable := hs.keyable.filter (· ∉ xs) } else refuse
+    match Ident.lookup y.text hs.insts, Ident.lookup y.text hs.ifaces, xs with
+    | some o, some i, [_] => consume y.text o [] i false
+    | some _, _, _ => refuse
+    | none, _, _ => pureLet
+  | _ => pureLet
 
 inductive Place where
   | plain
@@ -423,7 +454,9 @@ def blockHandles (c : HCtx) (params : List String) (mayMake : Bool) : Block → 
   | .mk ss t _ =>
     let step := fun (acc : Except String Handles) (st : Stmt) => match acc, st with
       | .ok hs, .let_ p _ e _ => letHandles c mayMake hs p e
-      | .ok hs, .require e _ => if pureE c hs e then .ok hs else refuse
+      | .ok hs, .require e _ =>
+        if hs.committed then .error "a `require` after an operation"
+        else if pureE c hs e then .ok hs else refuse
       | .ok _, _ => refuse
       | acc, _ => acc
     match ss.foldl step (.ok { keyable := params }) with
@@ -473,10 +506,11 @@ def typeOk (bad : List String) : Nat → TypeExpr → Bool
 /-- The discipline over every method and function: no parameter type names one of `bad` (the
 state, the handler structs, the interfaces); an action is checked by `blockHandles`, with
 `I::new()` allowed only outside the step; a function must be pure. -/
-def methodsHandles (bound plain keyed bad : List String) (methods functions : List FnItem)
+def methodsHandles (bound : List String) (plainI keyedI : List (String × String))
+    (arity : List (String × String × Bool)) (bad : List String) (methods functions : List FnItem)
     (next : String) : Option String :=
-  let c : HCtx := ⟨bound, plain, keyed,
-    methods.filterMap fun f => if f.kind == .action then some f.name.text else none⟩
+  let c : HCtx := ⟨bound, plainI, keyedI,
+    methods.filterMap (fun f => if f.kind == .action then some f.name.text else none), arity⟩
   let step := stepReach methods next
   (methods ++ functions).findSome? fun f =>
     let params := f.params.map fun | .mk n _ _ => n.text
@@ -556,7 +590,9 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
       else if !(state.fields.all fieldOk) ∨
           !(bound.all fun b => b.2.struct.fields.all (plainType ·.ty)) then
         some "instance in an unsupported field"
-      else methodsHandles names (plainHandles names state) (keyedHandles names state)
+      else methodsHandles names (plainIfaces names state) (keyedIfaces names state)
+        (bound.flatMap fun (i, b) => b.ops.map fun f =>
+          (i, f.name.text, match f.ret with | .mk (.tuple _) _ => true | _ => false))
         ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
         nm.text with
   | some w => .gap (.frame ("handle discipline: " ++ w))

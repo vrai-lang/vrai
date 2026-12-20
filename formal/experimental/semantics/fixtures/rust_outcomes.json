@@ -668,6 +668,244 @@
    "message": "field x is given twice"
   }
  },
+ "var3_c00_control.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_c01_move.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_v01_pair_as_inst.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "bind add's result as `let (h, r) = ..`, naming the Counter it returns"
+  }
+ },
+ "var3_v02_self_op_destructured.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "bind reset's result as `let h = ..`, naming the Counter it returns"
+  }
+ },
+ "var3_v03_alias_field_dup.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "var3_v04_alias_field_drop.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "var3_v05_computed_key.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_v06_field_key.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a per-key instance is taken at a key a local or parameter names: `self.f[k]`"
+  }
+ },
+ "var3_v07_two_keys_same_table.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "cells2[..] is a Counter that an operation already used: the next operation takes the Counter the last one returned"
+  }
+ },
+ "var3_v08_nested_comp.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "cells2 holds a Counter per key: give it `{ k -> h for k: K }` with h from Counter::new()"
+  }
+ },
+ "var3_v09_inst_in_actioncall.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell is a handler: only the model's `type I = Cell;` and Cell's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var3_v10_any_tail_inst.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "the Counter in l is dropped: put it back with `left: l`"
+  }
+ },
+ "var3_v11_shadow_param_tuple.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 62,
+   "kind": "ok"
+  }
+ },
+ "var3_v12_inst_in_tuple.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "var3_v13_copy_table.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "var3_v14_swap.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "left must get the Counter the last operation on it returned"
+  }
+ },
+ "var3_v15_move_then_use.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "l is a Counter that an operation already used: the next operation takes the Counter the last one returned"
+  }
+ },
+ "var3_v16_spread_local.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_v17_require_after.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`"
+  }
+ },
+ "var3_v18_update_computed_key.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "cells2 holds a Counter per key: put the instance back with `cells2: self.cells2.update(k, h)`, k the key it was taken at and h what the last operation returned"
+  }
+ },
+ "var3_v19_handler_field.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "Cell is a handler: only the model's `type I = Cell;` and Cell's own actions name it, so that the model means the same whichever handler it binds"
+  }
+ },
+ "var3_v20_fn_alias_param.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_v21_alias_param_action.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "there's no trait Counter"
+  }
+ },
+ "var3_v22_one_of_after_op.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "`one_of` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`"
+  }
+ },
+ "var3_v23_alias_valid.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "this is a Counter, a trait: it can only receive one of Counter's operations or be put back into the state"
+  }
+ },
+ "var3_v24_new_via_path_call.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "State::mk is an action of State, which holds a handler: it runs only as a step of `self` (`self.mk(..)`), or as the model's `init`"
+  }
+ },
+ "var3_v25_new_in_unreachable_helper.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var3_v26_single_binder_init.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "bind add's result as `let (h, r) = ..`, naming the Counter it returns"
+  }
+ },
+ "var4_one_of_literal_after.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 120,
+   "kind": "ok"
+  }
+ },
+ "var4_quant_range_after.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var4_quant_set_after.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var4_refutable_after.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`"
+  }
+ },
+ "var4_require_before.spock": {
+  "exit": 0,
+  "good": {
+   "distinct": 91,
+   "kind": "ok"
+  }
+ },
+ "var4_require_nested.spock": {
+  "exit": 150,
+  "good": {
+   "kind": "error",
+   "message": "`require` is a guard of an action; a function has no guards"
+  }
+ },
  "var_dup_pattern.spock": {
   "exit": 150,
   "good": {

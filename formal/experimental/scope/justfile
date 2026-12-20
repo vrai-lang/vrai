@@ -173,7 +173,7 @@ experimental-scope-joint runner out semantics:
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     (
         cd "$semantics"
-        for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict SemAdmissionFixtures SemFixtures \
+        for m in SemQuote SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemVerdict SemAdmissionFixtures2 SemAdmissionFixtures SemFixtures \
             SemVerdictControls; do
             "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$m.olean" "$m.lean"
         done

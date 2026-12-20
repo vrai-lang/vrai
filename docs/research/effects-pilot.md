@@ -208,28 +208,40 @@ two checks.
     deferred.
   - Bounded table keys are still a gap.
 
-**Admission repair (after the checkpoint 12 reviews).** Two review rounds found shapes that
-Rust rejects and load admitted: 6 shapes in the first round, then 4 of 16 variants in the
-second. Admission is now an allowlist of instance shapes (`blockHandles`), and every other
-shape is refused.
+**Admission repair (after the checkpoint 12 reviews).** Three review rounds found shapes that
+Rust rejects and load admitted: 6 shapes in the first round, 4 of 16 variants in the second,
+and 4 of 26 in the third. Admission is now an allowlist of instance shapes (`blockHandles`), and
+every other shape is refused. Two rules of the Rust discipline are mirrored directly. After an
+operation, a `require`, a choice, `one_of` and a refutable `let` are refused. An operation's
+result is bound as `h` when it returns `Self` and as `(h, r)` when it returns a pair.
 
-The 23 review probes and variants are fixtures, with 17 more controls:
+The 49 review probes and variants are fixtures, with 23 more controls:
 - the 7 first-round probes, refused (`probe_refusals`);
-- the 16 second-round variants and 12 more controls, refused (`variant_refusals`), two of
-  them by the record-literal check and the rest by the handle discipline. The 12 are: a field
-  copy, a copy through a bound state record, a handler record in an instance field, a key's
-  name reused for its instance, a handler parameter, one name bound twice by a pattern, a table
-  comprehension with a constant key or over a set, state fields holding instances in a tuple
-  or a sequence, a rebound key parameter, and an unused function with a state parameter;
-- 5 shapes both checkers admit: instance and key names shadowed in nested blocks, branches
-  and quantifiers, and a pure nested block beside a live instance.
+- the 16 second-round variants and 12 more controls, refused (`variant_refusals`). Two of
+  them are refused by the record-literal check and the rest by the handle discipline. The 12
+  are:
+  - a field copy, and a copy through a bound state record;
+  - a handler record in an instance field, and a handler parameter;
+  - a key's name reused for its instance, and one name bound twice by a pattern;
+  - a table comprehension with a constant key or over a set;
+  - state fields holding instances in a tuple or a sequence;
+  - a rebound key parameter, and an unused function with a state parameter;
+- the 26 third-round variants and 6 more controls (`commit_refusals` for the refused ones, each
+  with its full reason);
+- shapes both checkers admit: names shadowed in nested blocks, branches and quantifiers, a
+  pure block beside a live instance, quantifiers after an operation, and a `require` before one.
 
 `SemAdmission` covers every fixture and corpus effect model: `load` refuses exactly when Rust
-rejects, except for eight listed exceptions, each refused on purpose. Two are shapes Rust admits
-and the allowlist refuses: a key parameter rebound to a constant, and an unused function with a
-state parameter. For models that bind an effect the agreement is exact: ready when Rust
-admits, and otherwise a handle-discipline or record-literal refusal. The substitution theorem
-and `SemEffectLink` are unchanged.
+rejects, except for eleven listed exceptions, each refused on purpose. Five are shapes Rust
+admits and the allowlist refuses:
+- a key bound by a `let`;
+- a key parameter rebound by a `let` (two fixtures);
+- `one_of` over a nonempty literal set after an operation;
+- an unused function with a state parameter.
+
+For models that bind an effect the agreement is exact: ready when Rust admits, and otherwise a
+handle-discipline or record-literal refusal. The substitution theorem and `SemEffectLink` are
+unchanged.
 
 What is proved about admission is agreement on these fixtures. It is not a proof that the
 allowlist implies Rust's discipline in general.

@@ -38,6 +38,10 @@ EXCEPTIONS = {
     ("counters_branch.spock", "branch"): "handle discipline: an operation inside an `if` branch",
     ("var_key_param_rebound.spock", "good"): "handle discipline: a key parameter rebound by a `let`",
     ("var_fn_state_unused.spock", "good"): "handle discipline: a state parameter, even in an unused function",
+    ("var3_v05_computed_key.spock", "good"): "handle discipline: a key bound by a `let`",
+    ("var3_v11_shadow_param_tuple.spock", "good"): "handle discipline: a key parameter rebound by a `let`",
+    ("var4_one_of_literal_after.spock", "good"):
+        "handle discipline: `one_of` after an operation, even over a nonempty literal set",
     ("bits.spock", "xor"): "fixed-width integers are not read",
     ("bits.spock", "shl"): "fixed-width integers are not read",
     ("bits.spock", "shr"): "fixed-width integers are not read",

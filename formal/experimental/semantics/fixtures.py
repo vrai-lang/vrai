@@ -1,5 +1,5 @@
-"""Regenerate SemFixtures.lean and SemAdmissionFixtures.lean from the fixture sources with a
-surface_ast_dump binary.
+"""Regenerate SemFixtures.lean, SemAdmissionFixtures.lean and SemAdmissionFixtures2.lean from the
+fixture sources with a surface_ast_dump binary.
 
 Usage: python3 -B fixtures.py DUMP
 
@@ -95,6 +95,40 @@ SOURCES = [
     ("varSelfIfalias", HERE / "fixtures", "var_self_ifalias.spock"),
     ("varSelfTuple", HERE / "fixtures", "var_self_tuple.spock"),
     ("varSelfTupleNested", HERE / "fixtures", "var_self_tuple_nested.spock"),
+    ("var3C00Control", HERE / "fixtures", "var3_c00_control.spock"),
+    ("var3C01Move", HERE / "fixtures", "var3_c01_move.spock"),
+    ("var3V01PairAsInst", HERE / "fixtures", "var3_v01_pair_as_inst.spock"),
+    ("var3V02SelfOpDestructured", HERE / "fixtures", "var3_v02_self_op_destructured.spock"),
+    ("var3V03AliasFieldDup", HERE / "fixtures", "var3_v03_alias_field_dup.spock"),
+    ("var3V04AliasFieldDrop", HERE / "fixtures", "var3_v04_alias_field_drop.spock"),
+    ("var3V05ComputedKey", HERE / "fixtures", "var3_v05_computed_key.spock"),
+    ("var3V06FieldKey", HERE / "fixtures", "var3_v06_field_key.spock"),
+    ("var3V07TwoKeysSameTable", HERE / "fixtures", "var3_v07_two_keys_same_table.spock"),
+    ("var3V08NestedComp", HERE / "fixtures", "var3_v08_nested_comp.spock"),
+    ("var3V09InstInActioncall", HERE / "fixtures", "var3_v09_inst_in_actioncall.spock"),
+    ("var3V10AnyTailInst", HERE / "fixtures", "var3_v10_any_tail_inst.spock"),
+    ("var3V11ShadowParamTuple", HERE / "fixtures", "var3_v11_shadow_param_tuple.spock"),
+    ("var3V12InstInTuple", HERE / "fixtures", "var3_v12_inst_in_tuple.spock"),
+    ("var3V13CopyTable", HERE / "fixtures", "var3_v13_copy_table.spock"),
+    ("var3V14Swap", HERE / "fixtures", "var3_v14_swap.spock"),
+    ("var3V15MoveThenUse", HERE / "fixtures", "var3_v15_move_then_use.spock"),
+    ("var3V16SpreadLocal", HERE / "fixtures", "var3_v16_spread_local.spock"),
+    ("var3V17RequireAfter", HERE / "fixtures", "var3_v17_require_after.spock"),
+    ("var3V18UpdateComputedKey", HERE / "fixtures", "var3_v18_update_computed_key.spock"),
+    ("var3V19HandlerField", HERE / "fixtures", "var3_v19_handler_field.spock"),
+    ("var3V20FnAliasParam", HERE / "fixtures", "var3_v20_fn_alias_param.spock"),
+    ("var3V21AliasParamAction", HERE / "fixtures", "var3_v21_alias_param_action.spock"),
+    ("var3V22OneOfAfterOp", HERE / "fixtures", "var3_v22_one_of_after_op.spock"),
+    ("var3V23AliasValid", HERE / "fixtures", "var3_v23_alias_valid.spock"),
+    ("var3V24NewViaPathCall", HERE / "fixtures", "var3_v24_new_via_path_call.spock"),
+    ("var3V25NewInUnreachableHelper", HERE / "fixtures", "var3_v25_new_in_unreachable_helper.spock"),
+    ("var3V26SingleBinderInit", HERE / "fixtures", "var3_v26_single_binder_init.spock"),
+    ("var4OneOfLiteralAfter", HERE / "fixtures", "var4_one_of_literal_after.spock"),
+    ("var4QuantRangeAfter", HERE / "fixtures", "var4_quant_range_after.spock"),
+    ("var4QuantSetAfter", HERE / "fixtures", "var4_quant_set_after.spock"),
+    ("var4RefutableAfter", HERE / "fixtures", "var4_refutable_after.spock"),
+    ("var4RequireBefore", HERE / "fixtures", "var4_require_before.spock"),
+    ("var4RequireNested", HERE / "fixtures", "var4_require_nested.spock"),
     ("twoCounters", SPECS, "examples/effects/two_counters.spock"),
     ("initOrder", SPECS, "examples/effects/init_order.spock"),
     ("keyedLog", SPECS, "examples/effects/keyed_log.spock"),
@@ -127,17 +161,21 @@ def module(name: str, imports: str, dump: str, sources: list[tuple[str, Path, st
     (HERE / f"{name}.lean").write_text("\n".join(lines) + "\n")
 
 
-def admission_only(ident: str) -> bool:
-    """The handle-discipline probes and variants, which only the admission controls read. They
-    are a module of their own, which `SemFixtures` imports, to keep each module's output under
-    the build's size limit."""
-    return ident.startswith(("probe", "var"))
+def part(ident: str) -> int:
+    """Which module holds a fixture: 0 for `SemFixtures`, and 1 or 2 for the handle-discipline
+    probes and variants, which only the admission controls read. They are modules of their own,
+    imported in a chain, to keep each module's output under the build's size limit."""
+    if ident.startswith(("var3", "var4")):
+        return 2
+    return 1 if ident.startswith(("probe", "var")) else 0
 
 
 def main() -> None:
     dump = sys.argv[1]
-    module("SemAdmissionFixtures", "import SemQuote", dump, [s for s in SOURCES if admission_only(s[0])])
-    module("SemFixtures", "import SemAdmissionFixtures", dump, [s for s in SOURCES if not admission_only(s[0])])
+    module("SemAdmissionFixtures2", "import SemQuote", dump, [s for s in SOURCES if part(s[0]) == 2])
+    module("SemAdmissionFixtures", "import SemAdmissionFixtures2", dump,
+           [s for s in SOURCES if part(s[0]) == 1])
+    module("SemFixtures", "import SemAdmissionFixtures", dump, [s for s in SOURCES if part(s[0]) == 0])
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ experimental-semantics runner out:
     done
     (cd ../../Surface && check_module Surface/Json)
     (cd ../scope && for m in ScopeSyntax ScopeInventory; do check_module "$m" -DwarningAsError=true; done)
-    for module in SemQuote SemAdmissionFixtures SemFixtures SemControls SemVerdictControls SemJoint; do
+    for module in SemQuote SemAdmissionFixtures2 SemAdmissionFixtures SemFixtures SemControls SemVerdictControls SemJoint; do
         check_module "$module" -DwarningAsError=true
     done
 
@@ -83,7 +83,7 @@ experimental-semantics-domain runner out:
     check_module() {
         "$py" -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" -DwarningAsError=true "$1.lean"
     }
-    for m in SemCheck SemVerdict SemAdmissionFixtures SemFixtures SemVerdictControls; do
+    for m in SemCheck SemVerdict SemAdmissionFixtures2 SemAdmissionFixtures SemFixtures SemVerdictControls; do
         check_module "$m" > /dev/null
     done
     : > "$out/domain.txt"
@@ -98,7 +98,7 @@ experimental-semantics-domain runner out:
         source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
         two_procs_claim two_procs_reported refused_of_refusals lost_update_refusals \
         interleaving_not_detected twice_refusals past_bound_refusals mem_safe tail_safe zero_violation \
-        counters_safe swapped_violation handle_refusals handle_boundary probe_refusals variant_refusals admission_agrees keyed_log_counts keyed_isolation; do
+        counters_safe swapped_violation handle_refusals handle_boundary probe_refusals variant_refusals commit_refusals admission_agrees keyed_log_counts keyed_isolation; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \

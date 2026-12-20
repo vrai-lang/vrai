@@ -139,16 +139,75 @@ shapes Rust admits (listed exceptions in `SemAdmission`): a key parameter reboun
 and an unused function with a state parameter. A handler record in an instance field, and a
 handler parameter given a handler record, are refused earlier, by the record-literal check. -/
 theorem variant_refusals :
-    [varFieldFreshInStep, varFreshWholeRecord, varInitFreshDroppedTuple, varInitFreshTuple,
-      varInitFreshTwice, varInstRebindTuplepat, varKeyAliasTwoTakes, varKeyRebindInnerQuant,
-      varKeyTupleRebind, varNestedBlockRebind, varNestedIf, varSelfBlockalias, varSelfFnarg,
-      varSelfIfalias, varSelfTuple, varSelfTupleNested, countersCopy, varKeyParamRebound,
-      varSelfRecordLocal, varKeyPatternReuse, varFnStateUnused, varDupPattern, varMapofConstKey,
-      varMapofSetDomain, varTupleField, varSeqField].all
-      (fun g => (frameGap (load g "good")).any (·.startsWith "handle discipline: ")) = true ∧
+    ([
+      (varFieldFreshInStep, "handle discipline: unsupported use of an instance"),
+      (varFreshWholeRecord, "handle discipline: instance made outside init"),
+      (varInitFreshDroppedTuple, "handle discipline: unsupported use of an instance"),
+      (varInitFreshTuple, "handle discipline: unsupported use of an instance"),
+      (varInitFreshTwice, "handle discipline: instance not put back exactly once"),
+      (varInstRebindTuplepat, "handle discipline: instance name rebound"),
+      (varKeyAliasTwoTakes, "handle discipline: instance not put back exactly once"),
+      (varKeyRebindInnerQuant, "handle discipline: unsupported use of an instance"),
+      (varKeyTupleRebind, "handle discipline: instance name rebound"),
+      (varNestedBlockRebind, "handle discipline: unsupported use of an instance"),
+      (varNestedIf, "handle discipline: unsupported use of an instance"),
+      (varSelfBlockalias, "handle discipline: unsupported use of an instance"),
+      (varSelfFnarg, "handle discipline: unsupported use of an instance"),
+      (varSelfIfalias, "handle discipline: unsupported use of an instance"),
+      (varSelfTuple, "handle discipline: unsupported use of an instance"),
+      (varSelfTupleNested, "handle discipline: unsupported use of an instance"),
+      (countersCopy, "handle discipline: unsupported use of an instance"),
+      (varKeyParamRebound, "handle discipline: unsupported use of an instance"),
+      (varSelfRecordLocal, "handle discipline: unsupported use of an instance"),
+      (varKeyPatternReuse, "handle discipline: instance name rebound"),
+      (varFnStateUnused, "handle discipline: instance or state as a parameter"),
+      (varDupPattern, "handle discipline: unsupported use of an instance"),
+      (varMapofConstKey, "handle discipline: unsupported use of an instance"),
+      (varMapofSetDomain, "handle discipline: unsupported use of an instance"),
+      (varTupleField, "handle discipline: instance in an unsupported field"),
+      (varSeqField, "handle discipline: instance in an unsupported field")
+    ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true ∧
     [varHandlerLiteral, varFnHandlerParam].all
       (fun g => match load g "good" with | .gap (.construct "record type" _) => true | _ => false) =
       true := by
+  decide +kernel
+
+/-- **Operations commit, and results keep their shape.** Each third-round variant Rust rejects,
+and three shapes Rust admits (listed exceptions in `SemAdmission`: a key bound by a `let`, a key
+parameter rebound by a `let`, and `one_of` over a nonempty literal after an operation), is
+refused at load with the reason given. Mirrored from the Rust discipline: after an operation a
+`require` is refused, and so are `one_of`, `any` and refutable `let`s (Rust admits `one_of`
+over a nonempty literal set there; load refuses every `one_of`); an operation's result is bound
+as `h` when the operation returns `Self` and as `(h, r)` when it returns a pair. -/
+theorem commit_refusals :
+    ([
+      (var3V01PairAsInst, "handle discipline: operation result bound with the wrong shape"),
+      (var3V02SelfOpDestructured, "handle discipline: operation result bound with the wrong shape"),
+      (var3V03AliasFieldDup, "handle discipline: unsupported use of an instance"),
+      (var3V04AliasFieldDrop, "handle discipline: unsupported use of an instance"),
+      (var3V05ComputedKey, "handle discipline: unsupported use of an instance"),
+      (var3V06FieldKey, "handle discipline: unsupported use of an instance"),
+      (var3V07TwoKeysSameTable, "handle discipline: unsupported use of an instance"),
+      (var3V08NestedComp, "handle discipline: unsupported use of an instance"),
+      (var3V09InstInActioncall, "handle discipline: instance not put back exactly once"),
+      (var3V10AnyTailInst, "handle discipline: instance not put back exactly once"),
+      (var3V11ShadowParamTuple, "handle discipline: unsupported use of an instance"),
+      (var3V12InstInTuple, "handle discipline: unsupported use of an instance"),
+      (var3V13CopyTable, "handle discipline: unsupported use of an instance"),
+      (var3V14Swap, "handle discipline: instance put in the wrong place"),
+      (var3V15MoveThenUse, "handle discipline: instance used twice: l"),
+      (var3V17RequireAfter, "handle discipline: a `require` after an operation"),
+      (var3V18UpdateComputedKey, "handle discipline: instance put in the wrong place"),
+      (var3V19HandlerField, "handle discipline: instance in an unsupported field"),
+      (var3V21AliasParamAction, "handle discipline: unsupported use of an instance"),
+      (var3V22OneOfAfterOp, "handle discipline: a choice or refutable `let` after an operation"),
+      (var3V23AliasValid, "handle discipline: unsupported use of an instance"),
+      (var3V24NewViaPathCall, "handle discipline: unsupported use of an instance"),
+      (var3V26SingleBinderInit, "handle discipline: operation result bound with the wrong shape"),
+      (var4OneOfLiteralAfter, "handle discipline: a choice or refutable `let` after an operation"),
+      (var4RefutableAfter, "handle discipline: unsupported use of an instance"),
+      (var4RequireNested, "handle discipline: unsupported use of an instance")
+    ] : List (Surface.Graph × String)).all (fun (g, w) => frameGap (load g "good") = some w) = true := by
   decide +kernel
 
 /-- **The boundary refuses, it does not skip.** An operation inside an `if` branch is outside
@@ -214,5 +273,6 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.handle_boundary
 #print axioms SourceSem.EffectControls.probe_refusals
 #print axioms SourceSem.EffectControls.variant_refusals
+#print axioms SourceSem.EffectControls.commit_refusals
 #print axioms SourceSem.EffectControls.keyed_log_counts
 #print axioms SourceSem.EffectControls.keyed_isolation
