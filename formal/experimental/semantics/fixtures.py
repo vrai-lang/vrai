@@ -212,7 +212,7 @@ def part(ident: str) -> int:
     imported in a chain, to keep each module's output under the build's size limit."""
     if ident.startswith(("var3", "var4", "var5", "var7Root", "var7Pure", "var7Law", "var7Key", "var7Names")):
         return 2
-    if ident.startswith("var7Feat"):
+    if ident.startswith(("var7Feat", "var7Recv")):
         return 1
     if ident.startswith(("var6", "var7")):
         return 3

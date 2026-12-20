@@ -1,0 +1,6 @@
+struct S { n: Int }
+impl S {
+  action start() -> S { S { n: 0 } }
+  action go(self) -> Int { self.n }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

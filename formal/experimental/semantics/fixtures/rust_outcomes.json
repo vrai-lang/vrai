@@ -2307,6 +2307,244 @@
    "message": "e is a E: give it the E the last operation returned"
   }
  },
+ "var7_recv_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_bound.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_closure.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_closure_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_const.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_const_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_ctor.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_derived.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_double.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start takes parameters, and init can't"
+  }
+ },
+ "var7_recv_free.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_generic_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_handler_helper.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_hidden.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_init_alt.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_init_borrow.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start takes parameters, and init can't"
+  }
+ },
+ "var7_recv_init_fn.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "init is an action"
+  }
+ },
+ "var7_recv_init_param.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start takes parameters, and init can't"
+  }
+ },
+ "var7_recv_init_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start must return a struct to be init"
+  }
+ },
+ "var7_recv_init_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::start takes parameters, and init can't"
+  }
+ },
+ "var7_recv_method.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_method_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_next_arg.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_recv_next_borrow_effect.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_next_fn.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "next is an action"
+  }
+ },
+ "var7_recv_next_noarg.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_recv_next_scalar.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_recv_next_self.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_next_state.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_next_wrong.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::go must take only `self` and return the state init returns"
+  }
+ },
+ "var7_recv_self_alias_chain.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_self_type.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_signature.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_recv_signature_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_recv_valid.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_root_const_label.spock": {
   "exit": 150,
   "m": {

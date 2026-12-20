@@ -25,7 +25,7 @@ structure Frame where
   variants : List (String × List String)
   /-- Variant declarations with their constructors' payloads. -/
   ctors : List (String × List CtorDecl)
-  /-- Type aliases `type R = T;`, by name. Only range targets are read. -/
+  /-- Type aliases `type R = T;`, by name, for ranges and action results. -/
   aliases : List (String × TypeExpr)
   /-- Top-level `const` items in declaration order, with the entry position and value of
   the model binding. -/
@@ -862,14 +862,15 @@ def boundsIssue (visit : Expr → Option String) : Nat → TypeExpr → Option S
   | _ + 1, .mk (.range lo hi _) _ => (visit lo).orElse fun _ => visit hi
   | n + 1, .mk k _ => (components k).findSome? (boundsIssue visit n)
 
-/-- Check argument labels before evaluation erases them. The other checks depend
-on the enclosing owner's access to the representation. -/
-def bodyIssue (bad paths specs : List String) : Nat → Expr → Option String
-  | 0, _ => some "body depth"
-  | n + 1, .mk k _ =>
+/-- Check argument labels before evaluation erases them. Nested expressions
+can capture the enclosing receiver. Type bounds always start without one. -/
+def bodyIssue (bad paths specs : List String) : Nat → Bool → Expr → Option String
+  | 0, _, _ => some "body depth"
+  | n + 1, hasSelf, .mk k _ =>
     let go := bodyIssue bad paths specs n
     let named := fun (args : List Arg) => args.any fun | .mk label _ => label.isSome
     let here := match k with
+      | .selfValue => if hasSelf then none else some "self without a receiver"
       | .path ⟨o :: m :: _, _⟩ =>
         if o.text ∈ paths then some "qualified access to an opaque type"
         else if m.text ∈ specs then some "spec read in a handler" else none
@@ -879,7 +880,8 @@ def bodyIssue (bad paths specs : List String) : Nat → Expr → Option String
       | .call _ args => if named args then some "named call argument" else none
       | _ => if (localTypes k).any (containsName bad 64) then some "opaque local type" else none
     here.orElse fun _ =>
-      ((exprTypes k).findSome? (boundsIssue go 64)).orElse fun _ => (children k).findSome? go
+      ((exprTypes k).findSome? (boundsIssue (go false) 64)).orElse fun _ =>
+        (children k).findSome? (go hasSelf)
 
 /-- An action may yield its own state, including the first component of a pair.
 The optional value in the second position is still subject to opacity. -/
@@ -905,7 +907,8 @@ def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
     let locals := if privateBody then [] else
       r.ifaces ++ (if owner.any (· ∈ bad) then "Self" :: bad else bad)
     let paths := if privateBody then r.ifaces ++ bad.filter (fun x => owner != some x) else bad
-    bodyIssue locals paths (if privateBody then r.specReads else []) 256 (.mk (.block f.body) f.span)
+    bodyIssue locals paths (if privateBody then r.specReads else []) 256 f.selfParam.isSome
+      (.mk (.block f.body) f.span)
 
 /-- A carrier's derived fields are read like stored fields. Rust checks these
 even if there is no explicit read in an action (effects/mod.rs, check_file). -/
@@ -932,12 +935,12 @@ def derivedIssue (r : Roles) (items : List Item) (s : StructItem) : Option Strin
 unreached functions. Only the representation checks depend on type reachability. -/
 def itemIssue (r : Roles) (items : List Item) (seen : List String) (item : Item) : Option String :=
   let active := fun (key : String) => !r.ifaces.isEmpty && key ∈ seen
-  let bound := boundsIssue (bodyIssue (r.ifaces ++ r.protectedTypes) r.protectedTypes [] 256) 64
+  let bound := boundsIssue (bodyIssue (r.ifaces ++ r.protectedTypes) r.protectedTypes [] 256 false) 64
   let fnBounds := fun (f : FnItem) => (f.ret :: params f).findSome? bound
   let callable := fun (owner : Option String) (f : FnItem) =>
     (fnBounds f).orElse fun _ =>
       if active f.name.text then fnIssue r owner f
-      else bodyIssue [] [] [] 256 (.mk (.block f.body) f.span)
+      else bodyIssue [] [] [] 256 f.selfParam.isSome (.mk (.block f.body) f.span)
   let bad := containsName r.protectedTypes 64
   match item with
   | .struct s =>
@@ -974,7 +977,7 @@ def check (items : List Item) (names : List String) (bindings : List Expr) : Opt
   if "" ∈ seen then some "type reachability depth" else
   (items.findSome? (itemIssue r items seen)).orElse fun _ =>
     let opaqueNames := r.ifaces ++ r.protectedTypes
-    bindings.findSome? (bodyIssue opaqueNames opaqueNames [] 256)
+    bindings.findSome? (bodyIssue opaqueNames opaqueNames [] 256 false)
 
 end EffectTypes
 
@@ -1047,6 +1050,32 @@ def blocking (items : List Item) (bound : List (String × EffectBinding)) : List
     if b.struct.name.text ++ "::" ++ t.name.text ∈ stops then some (i, t.name.text) else none
 
 end Commitment
+
+/-- The single entry unit's state, spelled directly, as `Self` on its
+impl, or through local aliases. A simple chain visits at most every alias. -/
+def returnsState (state : String) (aliases : List (String × TypeExpr)) (ret : TypeExpr) : Bool :=
+  match ret with
+  | .mk (.path ⟨[x], _⟩ []) _ => x.text == "Self" || resolves aliases.length x.text
+  | _ => false
+where
+  resolves : Nat → String → Bool
+    | 0, name => name == state
+    | n + 1, name =>
+      name == state || match Ident.lookup name aliases with
+        | some (.mk (.path ⟨[x], _⟩ []) _) => resolves n x.text
+        | _ => false
+
+/-- Rust's `behavior` checks the selected actions' signatures. The pilot
+runs init with no locals and supplies the state only as next's receiver. -/
+def behaviorIssue (state : String) (aliases : List (String × TypeExpr))
+    (init next : FnItem) : Option String :=
+  if init.kind != .action then some "init is an action"
+  else if init.selfParam.isSome || !init.params.isEmpty then some "init takes parameters"
+  else if !returnsState state aliases init.ret then some "init must return the state"
+  else if next.kind != .action then some "next is an action"
+  else if next.selfParam.isNone || !next.params.isEmpty then some "next must take only self"
+  else if !returnsState state aliases next.ret then some "next must return the state"
+  else none
 
 private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
@@ -1144,6 +1173,9 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   let method := fun (n : String) => opt ("method " ++ n) (methods.find? (·.name.text = n))
   let init ← method im.text
   let next ← method nm.text
+  match behaviorIssue state.name.text aliases init next with
+  | some w => .gap (.frame ("handle discipline: " ++ w))
+  | none => pure ()
   let assumptions ← match settingAt es "assumptions" with
     | none => pure []
     | some (j, v, _) => do

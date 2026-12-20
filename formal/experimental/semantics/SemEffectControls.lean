@@ -583,6 +583,58 @@ theorem default_feature_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- The selected actions have exactly the inputs supplied by runBody. -/
+theorem behavior_signature {state : String} {aliases : List (String × Surface.TypeExpr)}
+    {init next : Surface.FnItem} (h : behaviorIssue state aliases init next = none) :
+    init.kind = .action ∧ init.selfParam = none ∧ init.params = [] ∧
+    returnsState state aliases init.ret = true ∧
+    next.kind = .action ∧ next.selfParam ≠ none ∧ next.params = [] ∧
+    returnsState state aliases next.ret = true := by
+  unfold behaviorIssue at h
+  repeat' first | contradiction | split at h
+  cases hi : init.kind <;> cases hn : next.kind <;> simp_all <;> contradiction
+
+/-- Expression children inherit the receiver. A type written inside the
+same expression checks its range bounds without any receiver. -/
+theorem body_receiver_scope {bad paths specs : List String} {n : Nat} {hasSelf : Bool}
+    {k : Surface.ExprKind} {s : Surface.Span}
+    (h : EffectTypes.bodyIssue bad paths specs (n + 1) hasSelf (.mk k s) = none) :
+    (k = .selfValue → hasSelf = true) ∧
+    (∀ t ∈ EffectTypes.exprTypes k,
+      EffectTypes.boundsIssue (EffectTypes.bodyIssue bad paths specs n false) 64 t = none) ∧
+    (∀ e ∈ children k, EffectTypes.bodyIssue bad paths specs n hasSelf e = none) := by
+  have clean (a b : Option String) :
+      a.orElse (fun _ => b) = none ↔ a = none ∧ b = none := by
+    cases a <;> simp [Option.orElse]
+  simp only [EffectTypes.bodyIssue, clean, List.findSome?_eq_none_iff] at h
+  refine ⟨?_, h.2⟩
+  rintro rfl
+  simpa using h.1
+
+/-- Check unbound uses even in dead branches, type bounds, private
+helpers and closures. The unused generic method and the named state
+parameter are conservative refusals. -/
+theorem receiver_admission :
+    ([
+      ([var7RecvInitSelf, var7RecvInitBorrow, var7RecvInitParam, var7RecvDouble],
+        "init takes parameters"),
+      ([var7RecvInitFn], "init is an action"),
+      ([var7RecvInitScalar], "init must return the state"),
+      ([var7RecvNextFn], "next is an action"),
+      ([var7RecvNextArg, var7RecvNextNoarg, var7RecvNextWrong, var7RecvNextState],
+        "next must take only self"),
+      ([var7RecvNextScalar], "next must return the state"),
+      ([var7RecvNextSelf, var7RecvHidden, var7RecvFree, var7RecvMethod,
+        var7RecvHandlerHelper, var7RecvCtor, var7RecvConst, var7RecvBound,
+        var7RecvSignature, var7RecvClosure, var7RecvGenericUnused], "self without a receiver")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7RecvValid, var7RecvSelfType, var7RecvSelfAliasChain, var7RecvNextBorrowEffect,
+     var7RecvInitAlt, var7RecvMethodOk, var7RecvDerived, var7RecvClosureOk, var7RecvConstOk,
+     var7RecvAliasOk, var7RecvSignatureOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -618,6 +670,9 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.free_receiver_admission
 #print axioms SourceSem.EffectControls.default_feature_boundary
 #print axioms SourceSem.EffectControls.default_feature_admission
+#print axioms SourceSem.EffectControls.behavior_signature
+#print axioms SourceSem.EffectControls.body_receiver_scope
+#print axioms SourceSem.EffectControls.receiver_admission
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

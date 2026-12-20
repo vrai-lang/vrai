@@ -51,6 +51,8 @@ EXCEPTIONS = {
     ("var7_names_generic.spock", "m"): "a generic struct and a later ordinary struct share a name",
     ("var7_names_generic_field.spock", "m"): "duplicate stored fields in an unused generic struct",
     ("var7_names_generic_method.spock", "m"): "duplicate parameters in an unused generic impl",
+    ("var7_recv_generic_unused.spock", "m"): "unbound self in an unused generic impl",
+    ("var7_recv_next_state.spock", "m"): "the step evaluator requires an explicit receiver",
 }
 
 

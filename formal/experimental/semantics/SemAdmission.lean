@@ -429,6 +429,47 @@ private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (var7ReadAsInst, "m", false, true),
     (var7ReadSpecAction, "m", false, true),
     (var7ReadStateTag, "m", false, true),
+    (var7RecvAliasOk, "m", true, false),
+    (var7RecvBound, "m", false, false),
+    (var7RecvClosure, "m", false, false),
+    (var7RecvClosureOk, "m", true, false),
+    (var7RecvConst, "m", false, true),
+    (var7RecvConstOk, "m", true, true),
+    (var7RecvCtor, "m", false, true),
+    (var7RecvDerived, "m", true, false),
+    (var7RecvDouble, "m", false, false),
+    (var7RecvFree, "m", false, false)
+  ]
+
+private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
+
+private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
+  -- exception: unbound self in an unused generic impl
+    (var7RecvGenericUnused, "m", false, false),
+    (var7RecvHandlerHelper, "m", false, true),
+    (var7RecvHidden, "m", false, false),
+    (var7RecvInitAlt, "m", true, false),
+    (var7RecvInitBorrow, "m", false, false),
+    (var7RecvInitFn, "m", false, false),
+    (var7RecvInitParam, "m", false, true),
+    (var7RecvInitScalar, "m", false, false),
+    (var7RecvInitSelf, "m", false, true),
+    (var7RecvMethod, "m", false, false),
+    (var7RecvMethodOk, "m", true, false),
+    (var7RecvNextArg, "m", false, false),
+    (var7RecvNextBorrowEffect, "m", true, true),
+    (var7RecvNextFn, "m", false, false),
+    (var7RecvNextNoarg, "m", false, false),
+    (var7RecvNextScalar, "m", false, false),
+    (var7RecvNextSelf, "m", false, true),
+  -- exception: the step evaluator requires an explicit receiver
+    (var7RecvNextState, "m", false, false),
+    (var7RecvNextWrong, "m", false, false),
+    (var7RecvSelfAliasChain, "m", true, false),
+    (var7RecvSelfType, "m", true, false),
+    (var7RecvSignature, "m", false, false),
+    (var7RecvSignatureOk, "m", true, false),
+    (var7RecvValid, "m", true, true),
     (var7RootConstLabel, "m", false, true),
     (var7RootConstLocal, "m", false, true),
     (var7RootConstOk, "m", true, true),
@@ -436,14 +477,14 @@ private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootConstSibling, "m", true, true),
     (var7RootConstSibling, "sibling", false, true),
     (var7RootDerivedHandle, "m", false, true),
-    (var7RootDerivedLabel, "m", false, true),
-    (var7RootDerivedLocal, "m", false, true),
-    (var7RootDerivedOk, "m", true, true)
+    (var7RootDerivedLabel, "m", false, true)
   ]
 
-private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
+private theorem batch11_ok : batch11.all agreesRow = true := by decide +kernel
 
-private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
+private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7RootDerivedLocal, "m", false, true),
+    (var7RootDerivedOk, "m", true, true),
     (var7RootFnLabel, "m", false, true),
     (var7RootFnPositional, "m", true, true),
     (var7RootPlainFn, "m", false, false),
@@ -473,14 +514,14 @@ private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnusedCtl, "m", false, true),
     (var7UnusedField, "m", false, true),
     (var7UnusedGuard, "m", true, true),
-    (var7UpdateLabelKey, "m", false, true),
-    (var7UpdateLabelPlain, "m", false, true),
-    (var7UpdateLabelValue, "m", false, true)
+    (var7UpdateLabelKey, "m", false, true)
   ]
 
-private theorem batch11_ok : batch11.all agreesRow = true := by decide +kernel
+private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
 
-private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
+private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7UpdateLabelPlain, "m", false, true),
+    (var7UpdateLabelValue, "m", false, true),
     (var7UpdateLabels, "mem", false, true),
     (var7UpdateLabels, "tail", false, true),
     (var7Variant, "m", false, true),
@@ -512,14 +553,14 @@ private def batch12 : List (Surface.Graph × String × Bool × Bool) := [
     (varNestedIf, "good", false, true),
     (varNestedIfLet, "good", true, true),
     (varNestedUse, "good", true, true),
-    (varQuantBinder, "good", true, true),
-    (varSelfBlockalias, "good", false, true),
-    (varSelfFnarg, "good", false, true)
+    (varQuantBinder, "good", true, true)
   ]
 
-private theorem batch12_ok : batch12.all agreesRow = true := by decide +kernel
+private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
 
-private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
+private def batch14 : List (Surface.Graph × String × Bool × Bool) := [
+    (varSelfBlockalias, "good", false, true),
+    (varSelfFnarg, "good", false, true),
     (varSelfIfalias, "good", false, true),
     (varSelfRecordLocal, "good", false, true),
     (varSelfTuple, "good", false, true),
@@ -540,13 +581,13 @@ private def batch13 : List (Surface.Graph × String × Bool × Bool) := [
     (keyedLog, "tail", true, true)
   ]
 
-private theorem batch13_ok : batch13.all agreesRow = true := by decide +kernel
+private theorem batch14_ok : batch14.all agreesRow = true := by decide +kernel
 
-def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10 ++ batch11 ++ batch12 ++ batch13
+def table := batch0 ++ batch1 ++ batch2 ++ batch3 ++ batch4 ++ batch5 ++ batch6 ++ batch7 ++ batch8 ++ batch9 ++ batch10 ++ batch11 ++ batch12 ++ batch13 ++ batch14
 
 theorem admission_agrees : table.all (fun (g, m, r, e) => agrees g m r e) = true := by
   change table.all agreesRow = true
-  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok, batch11_ok, batch12_ok, batch13_ok]
+  simp [table, batch0_ok, batch1_ok, batch2_ok, batch3_ok, batch4_ok, batch5_ok, batch6_ok, batch7_ok, batch8_ok, batch9_ok, batch10_ok, batch11_ok, batch12_ok, batch13_ok, batch14_ok]
 
 /-- Exact boundary on listed effect selections. The flag is the recorded Rust
 admission bit after the explicit conservative exclusions. No claim for other inputs. -/
