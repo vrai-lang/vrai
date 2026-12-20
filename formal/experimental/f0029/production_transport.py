@@ -28,7 +28,7 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
                      stem="w", generated=0, deadlock=True, invariants=[["State", "recorded"]],
                      assumptions=[], inductive=[])
         (cwd / "claim.json").write_text(json.dumps(claim))
-    failed = leaf.stem == "FamilyPublishSafe" and Path("stop").exists()
+    failed = Path("stop").exists() and leaf.stem == Path("stop").read_text()
     status = dict(exit=int(failed), stop_reason=None, mode="direct", peak_bytes=1234, wall=1.5)
     return subprocess.CompletedProcess(args, int(failed), b"", json.dumps(status).encode())
 
@@ -69,8 +69,9 @@ def transport(installation: Path, root: Path) -> None:
     require(result.returncode != 0 and not result.stdout
             and b"ValueError: wrong production binding" in result.stderr,
             f"isolated verifier failed to reject the wrong model: {result.stderr[-500:]!r}")
-    (tools / "stop").touch()
-    contains(certify(stage, PUBLISH, 150)["error"], "FamilyPublishSafe exit 1")
+    for leaf in ("FamilyPublishSafe", "ProductionEndpoints"):
+        (tools / "stop").write_text(leaf)
+        contains(certify(stage, PUBLISH, 150)["error"], f"{leaf} exit 1")
     (tools / "stop").unlink()
     with (tools / "FamilyElabSafe.lean").open("ab") as template:
         template.write(b"\n")

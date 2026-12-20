@@ -21,15 +21,25 @@ FamilyOutcomeTransfer FamilyElabSafe FamilyPublishSafe
 """.split()
 ALIASES = {"FamilyTail": "FamilyPublishStep", "FamilyInstance": "FamilyNoTypeCheck"}
 COMMON = ["DriverSelect", "ParametricInput", "RecordBase", "RecordStep", "DriverUniversal"]
+WORK_NAMES = {"DriverSelect": "InductionSelect", "RecordBase": "ParametricBase", "RecordStep": "ParametricStep"}
 DOMAIN = {"positive_atoms": {"carrier": "Worker"}}
 ENTRY = "publish.spock"
 # M4 at 7bed1dd40. A fixture change needs review alongside the proof.
 REVIEWED_SHA256 = "02a05c013f4586af22f0a21f0ced8958cb4248bb5687340c4cf3f911bc79553d"
+# SHA-256 of the canonical installed-name -> source SHA-256 map at ec41e3544.
+REVIEWED_TEMPLATES_SHA256 = "a6dfe1c7f6c62c3af2398ce9ba3d087b77758387ace3cd3a4ac2d7d60a3b4453"
+CHECKER = "ProductionEndpoints"
+CHECKER_SHA256 = "d4cc1598c954be50ee57c852501d44a0ebf27020025e3bccf7e5051453ed6dec"
 
 
-def templates(directory: Path) -> dict[str, str]:
-    return {name: digest((directory / (name + ".lean")).read_bytes())
-            for name in COMMON + LEAVES}
+def templates(directory: Path, *, compiled: bool = False) -> dict[str, str]:
+    names = WORK_NAMES if compiled else {}
+    actual = {name: digest((directory / (names.get(name, name) + ".lean")).read_bytes())
+              for name in COMMON + LEAVES}
+    require(digest(encode(actual)) == REVIEWED_TEMPLATES_SHA256, "stale production template")
+    require(digest((directory / (CHECKER + ".lean")).read_bytes()) == CHECKER_SHA256,
+            "stale production endpoint checker")
+    return actual
 
 
 def source_digests(directory: Path) -> tuple[str, str]:
@@ -45,6 +55,7 @@ def checked_manifest(directory: Path) -> dict:
     source, graph = source_digests(directory)
     require(manifest.get("source") == source and manifest.get("graph") == graph,
             "inconsistent production source or graph")
+    require(templates(directory) == manifest.get("templates"), "stale production template manifest")
     return manifest
 
 
@@ -58,7 +69,7 @@ def install(directory: Path) -> None:
     surface = decode(exported)
     require(surface["entry"] == ENTRY and surface["lowered"] == {"workers": None},
             "wrong production export")
-    for leaf in LEAVES:
+    for leaf in [*LEAVES, CHECKER]:
         require(not (directory / "modules" / (leaf + ".olean")).exists(), "cached verdict")
         shutil.copyfile(here / (ALIASES.get(leaf, leaf) + ".lean"), directory / (leaf + ".lean"))
     shutil.copyfile(here / "production.py", directory / "production.py")
@@ -75,7 +86,6 @@ def binding(directory: Path, q: dict) -> dict | None:
     if identity["graph"] != manifest["graph"]:
         return None
     require(digest(encode(q["surface"])) == manifest["export"], "wrong production export")
-    require(templates(directory) == manifest["templates"], "stale production template")
     require(digest(LEAN.read_bytes()) == manifest["lean"], "stale production Lean")
     # Recheck the same tuple as the CLI, including the shared module tree.
     checker = digest(encode([digest((directory / "driver.py").read_bytes()),
@@ -90,7 +100,9 @@ def prove(work: Path, phase: dict) -> None:
     """Charge the guarded production leaves to the universal verification phase."""
     from driver import run_leaf
 
-    for leaf in LEAVES:
-        result = run_leaf(work, leaf, module=True)
+    for leaf in [*LEAVES, CHECKER]:
+        result = run_leaf(work, leaf, module=leaf != CHECKER)
         phase["wall"] += result["wall"]
         phase["peak_bytes"] = max(phase["peak_bytes"], result["peak_bytes"])
+    # Check the actual inputs copied for this request, including the record aliases.
+    templates(work, compiled=True)

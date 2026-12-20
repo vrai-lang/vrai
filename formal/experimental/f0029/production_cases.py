@@ -109,8 +109,13 @@ def disposable(installation: Path, stage: Path) -> Path:
     return tools
 
 
+def imports_only(template: Path) -> bytes:
+    return b"".join(line for line in template.read_bytes().splitlines(keepends=True)
+                    if line.startswith(b"import "))
+
+
 def substituted_install(installation: Path, other: Path, graph: str, expected_export: str) -> None:
-    """A byte-only edit must not become trusted by rebuilding the bundle."""
+    """Rebuilding must not bless a different fixture or empty endpoint proofs."""
     body = other.read_bytes()
     case = dict(entry=other.name, model="workers", files={other.name: digest(body)})
     surface = export(installation, {other.name: body}, case, graph)
@@ -125,14 +130,28 @@ def substituted_install(installation: Path, other: Path, graph: str, expected_ex
     for template in here.glob("*.lean"):
         (pilot / template.name).symlink_to(template)
     tools = installation / "proof-only"
-    target = other.parent / "substituted"
-    result = subprocess.run(["just", "experimental-driver-install", (tools / "runner").read_text(),
-                             (tools / "modules").resolve(), tools / "surface_ast_dump",
-                             installation / "spock", target], cwd=pilot, capture_output=True)
-    require(result.returncode != 0 and b"expected reviewed publish fixture" in result.stderr
-            and not (target / "proof-only/production.json").exists(),
-            f"expected substituted fixture refusal, got exit {result.returncode}: {result.stderr[-500:]!r}")
-    print("rejected pre-install substitution with identical export")
+
+    def reject(name: str, reason: bytes) -> None:
+        target = other.parent / name
+        result = subprocess.run(["just", "experimental-driver-install", (tools / "runner").read_text(),
+                                 (tools / "modules").resolve(), tools / "surface_ast_dump",
+                                 installation / "spock", target], cwd=pilot, capture_output=True)
+        require(result.returncode != 0 and reason in result.stderr
+                and not (target / "proof-only/production.json").exists(),
+                f"expected {name} refusal, got exit {result.returncode}: {result.stderr[-500:]!r}")
+        print("rejected pre-install", name)
+
+    reject("substitution with identical export", b"expected reviewed publish fixture")
+    shutil.copy(PUBLISH, pilot / "fixtures")
+    checker = pilot / "ProductionEndpoints.lean"
+    checker.unlink()
+    checker.write_bytes(imports_only(here / checker.name))
+    reject("imports-only endpoint checker", b"stale production endpoint checker")
+    shutil.copy(here / checker.name, checker)
+    for name in ("FamilyElabSafe.lean", "FamilyPublishSafe.lean"):
+        (pilot / name).unlink()
+        (pilot / name).write_bytes(imports_only(here / name))
+    reject("imports-only endpoints", b"stale production template")
 
 
 def manifest_controls(installation: Path, other: Path) -> None:
@@ -162,6 +181,16 @@ def manifest_controls(installation: Path, other: Path) -> None:
     path.write_bytes(encode(dict(original, source=digest(other.read_bytes()), graph=graph)))
     refuse("changed retained source and both digests", other)
     substituted_install(installation, other, graph, original["export"])
+
+    shutil.copy(PUBLISH, path.parent)
+    for name in ("FamilyElabSafe", "FamilyPublishSafe"):
+        template = path.parent / (name + ".lean")
+        template.write_bytes(imports_only(template))
+        original["templates"][name] = digest(template.read_bytes())
+    path.write_bytes(encode(original))
+    row = certify(stage, PUBLISH, 150)
+    require("stale production template" in row["error"], row["error"])
+    print("rejected imports-only endpoints with matching manifest")
 
 
 def cases(installation: Path, out: Path) -> None:

@@ -1589,6 +1589,26 @@ experimental-production-transport installation:
 experimental-production-test installation out:
     {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}}
 
+# Import the verifier's contract against a completed publish gate.
+experimental-production-endpoints runner family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    family={{quote(family)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$family" = /* && "$out" = /private/tmp/* ]]
+    test -f "$family/publish/FamilyPublishSafe.olean"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir -m 700 "$out"
+    cp ProductionEndpoints.lean "$out/"
+    printf '%s\n' 'import ProductionEndpoints' 'open F0029.Induction.Run' \
+        '#print axioms checkedExport' '#print axioms checkedPublish' > "$out/Audit.lean"
+    for leaf in ProductionEndpoints Audit; do
+        (cd "$out" && python3 -B "$runner" --lean-path "$out:$family/publish:$family/modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean")
+    done
+
 _production-scratch out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1603,5 +1623,6 @@ experimental-production-check delivery out: (_production-scratch out) \
     (experimental-induction-modules join(delivery, "lane_lean.py") join(out, "modules")) \
     (experimental-driver-modules join(delivery, "lane_lean.py") join(out, "modules")) \
     (experimental-family-passes join(delivery, "lane_lean.py") join(out, "modules") join(out, "tools/surface_ast_dump") join(out, "family")) \
+    (experimental-production-endpoints join(delivery, "lane_lean.py") join(out, "family") join(out, "endpoints")) \
     (experimental-driver-install join(delivery, "lane_lean.py") join(out, "family/modules") join(out, "tools/surface_ast_dump") join(out, "tools/spock") join(out, "driver")) \
     (experimental-production-test join(out, "driver") join(out, "acceptance"))

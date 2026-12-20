@@ -28,6 +28,15 @@ Changing the pin requires reviewing the new fixture alongside the proof.
 Missing or inconsistent metadata fails with 150, even if the caller
 would otherwise receive experimental evidence.
 
+The driver also pins the SHA-256 of the canonical map of 40 installed
+template names to source digests reviewed at `ec41e3544`. Installation
+checks the map before writing the manifest. Verification checks both
+the installed map and the actual proof inputs in the fresh work
+directory, accounting for renamed modules. Updating the manifest alone
+cannot authorize new proofs. The driver pins the
+[endpoint check](../../formal/experimental/f0029/ProductionEndpoints.lean)
+separately and includes it in the checker digest.
+
 Match the CLI's source graph digest (entry,
 source contents and import edges), canonical Surface JSON, selected
 model and positive family. Record SHA-256 of the source bytes, source
@@ -77,8 +86,12 @@ recipes too when the lane guard must run outside just.
 
 The installed check uses `--experimental-certify --family Worker` and
 selects `workers` on the unchanged fixture. Verification rebuilds 35
-additional production modules after the five family phases. Their
-summed guard time and maximum RSS are included in `DriverUniversal`.
+additional production modules after the five family phases. A final
+Lean check imports the result, uses `rawElabSafe` and `publishElabSafe`
+at the two types above and audits their dependencies. The
+`experimental-production-endpoints` gate imports this check against
+the completed family gate. `DriverUniversal` includes the summed guard
+time and maximum RSS for the production modules and endpoint check.
 The installed templates are the existing M4 proofs, including the M5
 shared assembly. Neither a compiled fixture nor user Lean is an input.
 
@@ -90,6 +103,10 @@ and without matching digests, and substitution before installation.
 The last control checks that a newline leaves the export unchanged
 but prevents installation. With an intact installation, appending that
 newline to the caller's copy yields an experimental-only receipt.
+Three more controls strip the proofs down to imports. Installation
+must refuse stripped endpoints or a stripped checker. Replacing both
+endpoints and updating the installed manifest must fail with 150.
+
 `experimental-production-transport` substitutes only the guard in a
 disposable install. It exercises the CLI, pins, template dependencies
 and error handling but supplies no kernel evidence.
