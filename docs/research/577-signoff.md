@@ -536,12 +536,19 @@ it means (gap 1), and each definition is pinned by a 32-bit hash.
    admitted, and the opaque search had the same blind spot since CP4. CP13
    replaces it by plain delta (item 4) in both the predicate and the field
    step, for both consumers. Controls `readsSelA`, `readsSelA3`, `readsSelB`,
-   `readsPairSel` (a structure value chosen by recursion on the selector) and
-   `readsSelCompiled` (an `implemented_by` on the selector, for the opaque
-   search) are each accepted or missed at b3358e4b0 and refused or reported at
-   CP13. Reverting only the predicate step makes `readsSelA`, `readsSelA3`,
-   `readsSelB` and `readsSelCompiled` red again; reverting only the field step
-   makes `readsPairSel` red. The review found that a plain `match` or `if`
+   `readsPairSel` (a structure value chosen by recursion on the selector),
+   and `readsSelCompiled` and `readsPairCompiledSel` (an `implemented_by` on
+   the selector through each step, for the opaque search) are each accepted
+   or missed at b3358e4b0 and refused or reported at CP13. Reverting only the
+   predicate step makes `readsSelA`, `readsSelA3`, `readsSelB` and
+   `readsSelCompiled` red again; reverting only the field step makes
+   `readsPairSel` and `readsPairCompiledSel` red. The reviewer's own probes
+   `epA`, `epA3` and `epB` are admitted at b3358e4b0 and refused at CP13;
+   `epC` and `epS` are refused at both. A mutant whose predicate step returns
+   a well-typed term that is not the statement makes the kernel disagree:
+   nothing is consumed, every probe is refused, and the unread field of
+   `readsPair` is reached again. Removing the kernel check altogether is not
+   caught by a control, since plain delta gives no form for it to refuse. The review found that a plain `match` or `if`
    on the selector, which has no smart-unfolding auxiliary, was already
    refused; plain delta keeps such a matcher in the form too.
    The rest of

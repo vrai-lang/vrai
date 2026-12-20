@@ -410,6 +410,10 @@ def viaCompiled (M : Pipeline.Model) : Prop := selP M selCompiled
 
 theorem readsSelCompiled (M : Pipeline.Model) (h : viaCompiled M) : viaCompiled M := h
 
+/-- The same compiled selector choosing a structure value, for the field step. -/
+theorem readsPairCompiledSel (M : Pipeline.Model) (h : (pairRec selCompiled).safe M) :
+    (pairRec selCompiled).safe M := h
+
 -- More predicate unfoldings than the budget allows: a balanced conjunction
 -- of 4100 predicates, each a read of `pair.safe`. The reduction gives up and
 -- the allowlist walks the statement.
@@ -661,11 +665,13 @@ run_cmd liftTermElabM do
   for control in [``readsSelA, ``readsSelA3, ``readsSelB, ``readsPairSel] do
     expect s!"smart-unfolded selector {control}" (← allows control safePolicy [main])
       s!"{control}: forbidden Pipeline.blockSize from Pipeline.Model"
-  -- So does a compiled replacement on such a selector, for the opaque search.
-  unless (← opaques ``readsSelCompiled).contains
-      ("implemented_by F0029.StatementAudit.Controls.selImpl " ++
-        "F0029.StatementAudit.Controls.selCompiled") do
-    throwError "control smart-unfolded compiled selector was dropped: {← opaques ``readsSelCompiled}"
+  -- So does a compiled replacement on such a selector, for the opaque search,
+  -- through a predicate and through a structure value.
+  for control in [``readsSelCompiled, ``readsPairCompiledSel] do
+    unless (← opaques control).contains
+        ("implemented_by F0029.StatementAudit.Controls.selImpl " ++
+          "F0029.StatementAudit.Controls.selCompiled") do
+      throwError "control compiled selector {control} was dropped: {← opaques control}"
   -- Past the budget the allowlist walks the statement and consumes nothing,
   -- so the unread field the chain ends at is reached again.
   let .ok #[chain] ← reduced [``readsChain] [] | throwError "control: no reduction of readsChain"
