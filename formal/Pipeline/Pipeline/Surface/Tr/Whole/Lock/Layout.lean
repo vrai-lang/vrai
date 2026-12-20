@@ -84,10 +84,9 @@ theorem Tables.range (h : Tables st) :
   have upper (Δ : TyEnv) : trBound 1000 .empty Δ c "2" = .ok (Tm.intLit 2,false) :=
     Tables.bound (cx := c) (k := 997) h h.hi h.upper
   let key : Open .empty .bool := fun Δ => do
-    let (l,_) ← trBound 1000 .empty Δ c "1"
-    let (r,excl) ← trBound 1000 .empty Δ c "2"
-    let (l,r) := if excl then exclBounds l r else (l,r)
-    return Tm.mem (← varAt "type_ok.398" .int) (Tm.rangeSet l r)
+    let l ← trBound 1000 .empty Δ c "1"
+    let r ← trBound 1000 .empty Δ c "2"
+    return Tm.mem (← varAt "type_ok.398" .int) (recordedRange l r)
   have chart (v : SOpen .empty) :
       tyOk c 0 399 MapField v = .ok (some (fun Δ => do
         let map ← (do (← v Δ).at MapTy "a map")
@@ -96,10 +95,9 @@ theorem Tables.range (h : Tables st) :
     simp only [pc,m]
     rfl
   let check (v : SOpen .empty) : Open .empty .bool := fun Δ => do
-    let (l,_) ← trBound 1000 .empty Δ c "0"
-    let (r,excl) ← trBound 1000 .empty Δ c "1"
-    let (l,r) := if excl then exclBounds l r else (l,r)
-    return Tm.mem (← (← v Δ).at .int "an integer") (Tm.rangeSet l r)
+    let l ← trBound 1000 .empty Δ c "0"
+    let r ← trBound 1000 .empty Δ c "1"
+    return Tm.mem (← (← v Δ).at .int "an integer") (recordedRange l r)
   have bit (v : SOpen .empty) : tyOk c 0 399 Bit v = .ok (some (check v)) := by
     rw [tyOk]; rfl
   change (do match ← tyOk c 0 400 (.def_ 1) (fun _ => Tm.var (Φ := .empty) "self") with

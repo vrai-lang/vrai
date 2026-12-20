@@ -77,10 +77,9 @@ theorem Tables.range (h : Tables st) :
   have upper (Δ : TyEnv) : trBound 1000 .empty Δ c "2" = .ok (Tm.intLit 2,false) :=
     Tables.bound (cx := c) (k := 997) h h.hi h.upper
   let key : Open .empty .bool := fun Δ => do
-    let (l,_) ← trBound 1000 .empty Δ c "1"
-    let (r,excl) ← trBound 1000 .empty Δ c "2"
-    let (l,r) := if excl then exclBounds l r else (l,r)
-    return Tm.mem (← varAt "type_ok.398" .int) (Tm.rangeSet l r)
+    let l ← trBound 1000 .empty Δ c "1"
+    let r ← trBound 1000 .empty Δ c "2"
+    return Tm.mem (← varAt "type_ok.398" .int) (recordedRange l r)
   have chart (v : SOpen .empty) :
       tyOk c 0 399 MapField v = .ok (some (fun Δ => do
         let map ← (do (← v Δ).at MapTy "a map")

@@ -1,4 +1,5 @@
 import CertifiedRun.Proof
+import Surface.Json
 
 namespace CertifiedRun
 open Lean (Json)

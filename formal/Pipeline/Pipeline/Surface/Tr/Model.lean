@@ -64,10 +64,9 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       throw "translator: static scalar has no proof layout"
     | .range lo hi =>
       return some fun Γ => do
-        let (l, _) ← trBound 1000 Φ Γ cx lo
-        let (h, excl) ← trBound 1000 Φ Γ cx hi
-        let (l, h) := if excl then exclBounds l h else (l, h)
-        return Tm.mem (← (← v Γ).at .int "an integer") (Tm.rangeSet l h)
+        let l ← trBound 1000 Φ Γ cx lo
+        let h ← trBound 1000 Φ Γ cx hi
+        return Tm.mem (← (← v Γ).at .int "an integer") (recordedRange l h)
     | .set t =>
       let τt ← cx.lay t
       let some p ← tyOk cx main fuel t (xv τt) | return none
