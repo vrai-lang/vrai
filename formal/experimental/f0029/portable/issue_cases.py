@@ -12,8 +12,10 @@ def cases(saved: Path) -> None:
     row = json.loads((saved / "report.json").read_bytes())
     packet = (saved / "packet.json").read_bytes()
     original = project(canonical(row), packet)
-    if original != (Path(__file__).parent / "examples/publish.json").read_bytes():
-        raise ValueError("accepted capture no longer reproduces the portable publish example")
+    binding = row["artifact"]["production"]
+    example = Path(__file__).parent / "examples" / Path(binding["entry"]).with_suffix(".json").name
+    if original != example.read_bytes():
+        raise ValueError("accepted capture no longer reproduces the portable example")
     artifact = json.loads(original)
     if digest(canonical(artifact["claim"])) != artifact["seal"]:
         raise ValueError("bad portable seal")
@@ -53,8 +55,9 @@ def cases(saved: Path) -> None:
     data = json.loads(packet)
     data["request"]["identity"]["model"]["binding"]["model"] = "other"
     reseal("selected model", data, deepcopy(row))
-    for field, value in [("deadlock", False), ("carrier", "Other"), ("anchor", 999),
-                         ("invariants", []), ("model", "other"), ("generated", ["fake"])]:
+    for field, value in [("deadlock", not binding["deadlock"]), ("carrier", "Other"), ("anchor", 999),
+                         ("invariants", []), ("model", "other"),
+                         ("generated", [] if binding["generated"] else ["fake"])]:
         data = json.loads(packet)
         data["artifact"]["production"][field] = value
         reseal("production " + field, data, deepcopy(row))
@@ -77,6 +80,28 @@ def cases(saved: Path) -> None:
     changed = deepcopy(row)
     changed["evidence"]["conclusion"]["stop"] = {"stage": "initial"}
     reseal("typed stop in v2", json.loads(packet), changed)
+    data = json.loads(packet)
+    del data["artifact"]["production"]["lean"]
+    reseal("missing Lean digest", data, deepcopy(row))
+    for part in [(), ("artifact",), ("artifact", "production"), ("request",),
+                 ("request", "identity"), ("request", "identity", "tools")]:
+        data = json.loads(packet)
+        target = data
+        for key in part:
+            target = target[key]
+        target["witness"] = None
+        reseal("extra witness in " + (".".join(part) or "packet"), data, deepcopy(row))
+    for bad in ["0" * 63, "A" * 64, "g" * 64, None]:
+        data = json.loads(packet)
+        data["artifact"]["production"]["lean"] = bad
+        reseal(f"invalid Lean digest {bad!r}", data, deepcopy(row))
+    for tool in ["spock", "exporter", "checker"]:
+        data = json.loads(packet)
+        data["request"]["identity"]["tools"][tool] = "wrong"
+        reseal("invalid " + tool + " digest", data, deepcopy(row))
+    data = json.loads(packet)
+    data["request"]["identity"]["invocation"] = "wrong"
+    reseal("invalid invocation digest", data, dict(deepcopy(row), invocation="wrong"))
     if accepted:
         raise ValueError(f"issued portable claims for {accepted}")
 

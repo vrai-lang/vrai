@@ -3,6 +3,7 @@
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 # Only the sender consumes M8's saved-report contract. No driver modules
@@ -11,7 +12,10 @@ PILOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PILOT))
 from driver import VERSION, check_request, decode, digest, inventory, safe
 from driver_report import report_for
-from production import Family, PUBLISH
+from production import Family, FAMILIES
+
+ENDPOINTS = {"publish.spock": "checkedPublish", "tcommit.spock": "checkedCommit",
+             "bounded_publish.spock": "checkedBounded"}
 
 
 def canonical(value: object) -> bytes:
@@ -26,12 +30,24 @@ def statement(name: str, text: str) -> dict:
 def project(saved: bytes, packet: bytes) -> bytes:
     """No invocation nonce, host paths, tool identities or proof code cross this boundary."""
     try:
-        return validated_projection(saved, packet, PUBLISH)
+        data = decode(packet)
+        family = FAMILIES[data["request"]["surface"]["entry"]]
+        return validated_projection(saved, packet, data, family)
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError("malformed production evidence") from error
 
 
 def check_binding(family: Family, q: dict, artifact: dict) -> None:
+    identity = q["identity"]
+    tools = identity["tools"]
+    if (set(artifact) != {"proof", "subject", "production"}
+            or set(q) != {"assumptions", "domain", "identity", "inductive", "limits", "mandatory",
+                          "requests", "surface"}
+            or set(identity) != {"certification", "graph", "invocation", "model", "profile",
+                                 "settings", "tools"}
+            or set(identity["certification"]) != {"assumptions", "strategy", "toolchain"}
+            or set(tools) != {"checker", "exporter", "spock"}):
+        raise ValueError("unexpected parametric packet fields")
     check_request(q)
     inventory(q, family.subject())
     source = (PILOT / family.source).read_bytes()
@@ -43,6 +59,14 @@ def check_binding(family: Family, q: dict, artifact: dict) -> None:
                     claim="every_positive_n", toolchain=VERSION, request=digest(canonical(q)),
                     source=family.source_sha, graph=graph, export=family.export_sha,
                     endpoint=family.checker, endpoint_sha256=family.checker_sha)
+    if set(binding) != expected.keys() | {"lean", "templates"}:
+        raise ValueError("unexpected production binding fields")
+    # Historical tool digests must be well formed. Only M8 replay checks the
+    # actual installation. Source, export, templates and checker are pinned here.
+    digests = [identity["invocation"], identity["settings"], *tools.values(),
+               binding["lean"], *binding["templates"].values()]
+    if not all(isinstance(item, str) and re.fullmatch("[0-9a-f]{64}", item) for item in digests):
+        raise ValueError("invalid historical digest")
     if (digest(source) != family.source_sha or digest(canonical(q["surface"])) != family.export_sha
             or q["identity"]["graph"] != graph or digest(canonical(binding["templates"])) != family.templates_sha
             or q["domain"] != dict(positive_atoms=dict(carrier=family.carrier))
@@ -51,7 +75,9 @@ def check_binding(family: Family, q: dict, artifact: dict) -> None:
         raise ValueError("inconsistent reviewed production binding")
 
 
-def validated_projection(saved: bytes, packet: bytes, family: Family) -> bytes:
+def validated_projection(saved: bytes, packet: bytes, data: dict, family: Family) -> bytes:
+    if set(data) != {"request", "artifact"}:
+        raise ValueError("expected exact M8 verifier packet")
     result = report_for(saved, 0, family.entry, family.model, "auto")
     evidence = result["evidence"]
     # #582 reserves /3 for finite_only. M8 parametric evidence has one winning attempt.
@@ -69,7 +95,6 @@ def validated_projection(saved: bytes, packet: bytes, family: Family) -> bytes:
                    or type(row["wall"]) not in (float, int) or not math.isfinite(row["wall"])
                    or row["wall"] < 0 for row in phases)):
         raise ValueError("incomplete parametric verification")
-    data = decode(packet)
     q = data["request"]
     artifact = data["artifact"]
     check_binding(family, q, artifact)
@@ -97,7 +122,8 @@ def validated_projection(saved: bytes, packet: bytes, family: Family) -> bytes:
         axioms=["Classical.choice", "Quot.sound", "propext"],
         statements=[
             statement("checkedExport", "ElabSafe (Tr.Frontend.tr raw.1) raw.2"),
-            statement("checkedPublish", '∀ n : Nat, 0 < n → ElabSafe (Tr.Frontend.tr (graphAt n)) "workers"'),
+            statement(ENDPOINTS[family.entry],
+                      f'∀ n : Nat, 0 < n → ElabSafe (Tr.Frontend.tr (graphAt n)) "{family.model}"'),
         ])
     return canonical(dict(claim=claim, seal=digest(canonical(claim)), surface=q["surface"]))
 
