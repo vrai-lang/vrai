@@ -25,7 +25,16 @@ def require(ok: bool, message: str) -> None:
 
 
 def digest(path: Path) -> str:
+    require(path.is_file() and not path.is_symlink(), f"missing or indirect file {path}")
     return sha256(path.read_bytes()).hexdigest()
+
+
+def reviewed(out: Path) -> None:
+    inputs = [out / "RustSearchVerify.lean", out / "edges.json"]
+    inputs.extend(p for p in (out / "src").rglob("*") if p.is_file())
+    files = {str(p.relative_to(out)): digest(p) for p in inputs}
+    actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+    require(actual == PIN, f"reviewed consumer sources differ: {actual}")
 
 
 def archive(rev: str, dest: Path, *paths: str) -> None:
@@ -62,9 +71,7 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
         shutil.copyfile(src, dst)
     shutil.copyfile(here / "RustSearchVerify.lean", out / "RustSearchVerify.lean")
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
-    files = {str(p.relative_to(out)): digest(p) for p in out.rglob("*") if p.is_file()}
-    actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    require(actual == PIN, f"reviewed consumer sources differ: {actual}")
+    reviewed(out)
     return edges
 
 
@@ -91,5 +98,37 @@ def stage(delivery: Path, out: Path) -> None:
     print(f"staged {len(edges)} reviewed inputs at {out}")
 
 
+def seal(delivery: Path, work: Path, out: Path) -> None:
+    """Trust this fresh guarded build, then freeze its outputs into the CLI build."""
+    reviewed(work)
+    require(out.is_relative_to("/private/tmp") and out.resolve() == out and ":" not in str(out),
+            "expected a fresh canonical /private/tmp directory")
+    out.mkdir(mode=0o700)
+    here = Path(__file__).resolve().parent
+    for name in ["rust_search_check.py", "RustSearchReadiness.lean"]:
+        shutil.copyfile(here / name, out / name)
+    for name in ["RustSearchVerify.lean", "edges.json"]:
+        shutil.copyfile(work / name, out / name)
+    for module in json.loads((out / "edges.json").read_text()):
+        obj = Path("modules") / (module.replace(".", "/") + ".olean")
+        require(not (work / obj).is_symlink(), "indirect module")
+        (out / obj).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(work / obj, out / obj)
+    runner = delivery / "lane_lean.py"
+    lean = Path.home() / ".elan/toolchains" / VERSION / "bin/lean"
+    require(delivery.is_absolute() and delivery.name == "delivery-v2", "expected lane guard")
+    (out / "tools").write_text(f"{runner}\n{lean}\n")
+    hashes = {str(p.relative_to(out)): digest(p) for p in out.rglob("*") if p.is_file()}
+    python = Path(sys.executable).resolve()
+    for p in [runner, delivery / "lean_guard.py", lean, python]:
+        hashes[str(p)] = digest(p)
+    manifest = out / "manifest.json"
+    manifest.write_text(json.dumps(dict(python=str(python), hashes=hashes), sort_keys=True))
+    print(digest(manifest))
+
+
 if __name__ == "__main__":
-    stage(*map(Path, sys.argv[1:]))
+    if sys.argv[1] == "seal":
+        seal(*map(Path, sys.argv[2:]))
+    else:
+        stage(*map(Path, sys.argv[1:]))

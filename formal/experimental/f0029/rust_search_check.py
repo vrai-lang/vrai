@@ -1,0 +1,99 @@
+"""Installed #585 checker. Its only input is the parent's private rust-run.json."""
+from __future__ import annotations
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+# The reviewed target remains intact. Reassert its precise type before
+# projecting the very pair used in that theorem, never the proposed result.
+AFTER = """
+namespace F0029.RustSearch.Run
+example : Established capture.1 capture.2 := verified
+run_cmd do
+  IO.FS.writeFile "verified-imports.json" (importGraph (← Lean.getEnv)).compress
+#eval IO.FS.writeFile "verified.json" (response capture.1 capture.2).compress
+end F0029.RustSearch.Run
+"""
+
+
+def require(ok: bool, reason: str) -> None:
+    if not ok:
+        raise ValueError(reason)
+
+
+def imports(work: Path, verified: bool) -> None:
+    expected = json.loads((HERE / "edges.json").read_bytes())
+    if verified:
+        expected["RustSearchReadiness"] = ["RustSearchQuote"]
+    def project(name: str) -> bool:
+        return name.split(".")[0] not in {"Init", "Std", "Lean"}
+    path = work / ("verified-imports.json" if verified else "loaded.json")
+    loaded = {name: sorted(set(filter(project, deps)))
+              for name, deps in json.loads(path.read_bytes()) if project(name)}
+    require(loaded == expected, "compiled consumer import closure mismatch")
+
+
+def check(work: Path, leaf: str, compile_module: bool) -> None:
+    runner, lean = (HERE / "tools").read_text().splitlines()
+    cmd = [sys.executable, "-B", runner, "--lean-path", f"{work}:{HERE / 'modules'}",
+           lean, "-j1", "-M16384", "-DwarningAsError=true"]
+    if compile_module:
+        cmd.extend(["-o", leaf + ".olean"])
+    proc = subprocess.run([*cmd, leaf + ".lean"], cwd=work, capture_output=True)
+    if proc.returncode:
+        detail = (proc.stdout + proc.stderr)[-3000:].decode(errors="replace")
+        raise ValueError(f"{leaf} exit {proc.returncode}: {detail}")
+    status = json.loads(proc.stderr.splitlines()[-1])
+    require(status["mode"] == "direct" and status["exit"] == 0 and status["stop_reason"] is None,
+            "guard did not complete")
+    print(f"{leaf}: {status['wall']:.3f}s, {status['peak_bytes']} bytes", file=sys.stderr)
+    require(b"sorryAx" not in proc.stdout, "unchecked declaration")
+    if not compile_module:
+        require(b"F0029.RustSearch.Run.verified" in proc.stdout, "missing endpoint audit")
+
+
+def verify(work: Path, data: bytes) -> dict:
+    packet = work / "rust-run.json"
+    packet.write_bytes(data)
+    first = "RustSearchReadiness"
+    target = "RustSearchVerify"
+    (work / (first + ".lean")).write_bytes((HERE / (first + ".lean")).read_bytes())
+    check(work, first, True)
+    imports(work, False)
+    require(packet.read_bytes() == data, "input changed during readiness")
+    proposed = (work / "proposal.json").read_bytes()
+    print("executable premises passed, kernel check pending", file=sys.stderr)
+    template = (HERE / (target + ".lean")).read_text()
+    (work / (target + ".lean")).write_text("import RustSearchReadiness\n" + template + AFTER)
+    check(work, target, False)
+    imports(work, True)
+    require(packet.read_bytes() == data, "input changed during verification")
+    result = (work / "verified.json").read_bytes()
+    require(result == proposed, "theorem and proposed result disagree")
+    return json.loads(result)
+
+
+def main() -> None:
+    packet = Path("rust-run.json")
+    claim = Path("claim.json")
+    require(packet.is_file() and not packet.is_symlink() and not claim.exists(), "invalid stage")
+    data = packet.read_bytes()
+    with TemporaryDirectory(dir="/private/tmp") as folder:
+        result = verify(Path(folder), data)
+    require(packet.read_bytes() == data, "parent input changed")
+    reply = dict(schema="vrai.rust-search-claim/1", input=sha256(data).hexdigest(), **result)
+    with claim.open("x") as f:
+        json.dump(reply, f, separators=(",", ":"))
+    print("certified")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, IndexError) as error:
+        sys.exit(str(error))

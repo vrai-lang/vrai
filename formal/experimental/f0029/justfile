@@ -1676,6 +1676,31 @@ experimental-production-accept runner base out gate="family": \
 experimental-rust-search-stage delivery out:
     python3 -IB rust_search_stage.py {{quote(delivery)}} {{quote(out)}}
 
+# A new installed binary pins the outputs of this fresh, guarded module build.
+experimental-rust-search-package delivery work out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir -m 700 "$out"
+    python3 -IB rust_search_stage.py seal {{quote(delivery)}} {{quote(work)}} "$out/checker" > "$out/seal"
+
+experimental-rust-search-install delivery work out: (experimental-rust-search-package delivery work out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    seal=$(cat "$out/seal")
+    [[ "$seal" =~ ^[a-f0-9]{64}$ ]]
+    target="$HOME/Library/Caches/vrai-fleet-cargo-target/debug"
+    python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked -p spock_types \
+        --example surface_ast_dump --features experimental-certified-run
+    cp "$target/examples/surface_ast_dump" "$out/"
+    python3 -B "$delivery/cargo_guard.py" "$PWD/../../../spock" -- build --locked -p spock-cli \
+        --bin spock --features experimental-rust-evidence --config "env.VRAI_B3_SEAL=\"$seal\""
+    cp "$target/spock" "$out/"
+    { git rev-parse HEAD; rustc +1.97 -Vv; shasum -a 256 ../../../spock/Cargo.lock "$delivery/cargo_guard.py"; } > "$out/build.txt"
+
 # #585. Only the staged B3 CLI asks the engine for its compiler input.
 experimental-rust-evidence-tools delivery out:
     #!/usr/bin/env bash
