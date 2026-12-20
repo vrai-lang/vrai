@@ -82,7 +82,7 @@ theorem finish (q : Requests i h s) (a : MethodsReady owner ns i hs s)
   rw [StateT.run_bind,mark u safe]
   rfl
 
-theorem noEdges (none : l.refs = {}) : Acyclic (putLog s l) := by
+theorem noEdges (none : ∀ x, l.refs.getD x [] = []) : Acyclic (putLog s l) := by
   intro _ _ _ _
   refine ⟨1,by decide,?_⟩
   simp [edges,putLog,none,Safe]

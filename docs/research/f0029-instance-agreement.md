@@ -1209,6 +1209,41 @@ reports listed only `propext`, `Classical.choice` and `Quot.sound`.
 There are 21 new named theorems and no prior proof edits. The
 isolated gate and review are pending.
 
+## Body writes after range declarations
+
+[InstanceRangeSegment](../../formal/experimental/f0029/InstanceRangeSegment.lean)
+uses the existing every-N `Segment.run` field to carry the declaration
+log into a sequence of production bodies. The finite vacancy test
+accounts for writes at both ends of the alias, both ends of every
+range field and the selected constant. A segment cannot write to a
+previously occupied site. Its frame property therefore preserves
+every earlier integer type, including the ones the generated test
+needs. The checker prefix requires a present annotation summary and
+proves that applying it to the declaration log yields the final notes.
+
+The call graph premise now asks for no successors at every key.
+This is the equation a segment supplies and the recursion check reads.
+It allows a key that maps to an empty list. The new
+`prefixFromSegment` reduces the checker and generated invariant to
+one annotated derivation for the three bodies, distinct and vacant
+write sites, and empty outgoing lists.
+
+Both selections have a kernel proof that the three root expression
+sites are distinct and vacant. Adding the alias upper endpoint or
+the selected constant makes the freshness premise false. A separate
+executable check reads every new type write from the production
+checker. On each selection all 106 were distinct and vacant and the
+table grew by 106. That observation does not supply the segment
+derivation or discharge its proof obligations.
+
+The extended `experimental-instance-range-settings` gate includes both
+checks. With earlier imports cached, nine sequential guarded runs took
+16.82 summed wall seconds and peaked at 1,229,586,432 bytes. All 31
+printed axiom reports listed only `propext`, `Classical.choice` and
+`Quot.sound`. Six new theorems, three existing premise changes and
+zero edits to existing proof bodies. No installed code changed.
+The isolated gate and independent review are pending.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.

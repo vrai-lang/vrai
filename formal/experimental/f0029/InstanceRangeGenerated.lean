@@ -43,7 +43,7 @@ theorem atStart :
 graph and preservation of the earlier Int sites. -/
 theorem prefixFromBodies {l : Log}
     (runs : Visits nominal ownerId atEntry methods (capture atEntry) l)
-    (none : l.refs = {}) (keep : Keeps l) :
+    (none : ∀ x, l.refs.getD x [] = []) (keep : Keeps l) :
     Front.run subject.1 subject.2 = .ok (completed l) ∧
     stateOf (completed l) = .ok (.def_ ownerId,shape) ∧
     typeOkOf (completed l) (.def_ ownerId) shape 0 = .ok (some generated) ∧

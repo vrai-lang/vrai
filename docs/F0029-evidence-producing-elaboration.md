@@ -375,8 +375,10 @@ state. The [production settings pass](research/f0029-instance-agreement.md#produ
 also succeeds on either declared table for any ordinary body recording
 log. The [generated range check](research/f0029-instance-agreement.md#generated-range-invariant)
 matches the quoted model's first invariant when the earlier integer
-recordings survive. The production runs of init, next and positive,
-preservation of those recordings and the three body translations
+recordings survive. The [body segment proof](research/f0029-instance-agreement.md#body-writes-after-range-declarations)
+derives preservation from fresh writes. Both executions record 106
+distinct fresh type sites. Deriving those writes from the production
+runs of init, next and positive and proving the three body translations
 remain open. The graph-to-output link still relies on running
 `Tr.accept`. A proof of that link remains necessary for production
 correspondence.

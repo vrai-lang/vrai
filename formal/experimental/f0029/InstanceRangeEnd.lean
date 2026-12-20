@@ -53,7 +53,7 @@ theorem settings (l : Log) :
 
 theorem afterBodies {l : Log}
     (runs : Visits nominal ownerId atEntry methods (capture atEntry) l)
-    (none : l.refs = {}) :
+    (none : ∀ x, l.refs.getD x [] = []) :
     Check.checkModelInfo subject.1 subject.2 true false =
       .ok (Direct.info witness.header,
         {Direct.result ownerId witness.header (putLog atEntry l) with effects := []}) :=

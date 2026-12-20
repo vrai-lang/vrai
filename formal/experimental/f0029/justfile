@@ -1729,7 +1729,7 @@ experimental-instance-range-settings installation transfer ranges out:
             -o "$out/modules/$leaf.olean" "$leaf.lean"
     done
     for name in guarded exposed; do
-        for leaf in InstanceRangeEnd InstanceRangeIntervals InstanceRangeGenerated; do
+        for leaf in InstanceRangeEnd InstanceRangeIntervals InstanceRangeGenerated InstanceRangeSegment; do
             python3 -B "$runner" --lean-path "$out/$name:$ranges/$name:$modules" "$lean" -j1 -M16384 \
                 -DwarningAsError=true -o "$out/$name/$leaf.olean" "$leaf.lean"
         done
