@@ -44,20 +44,27 @@ def Kind.tag : Kind → String
 /-- `key` names the premise by position and head symbol. `detail` is
 its printed type, for review only. `hash` is the structural hash of the
 premise itself, mixed with the hash of the endpoint's non-core definition
-closure, and the ledger pins it. An obligation's hash is its own, unmixed.
-Zero means the key alone identifies it. -/
+closure, and the ledger pins it. An obligation's hash is its own, unmixed,
+and `reach` hashes the definitions it mentions, transitively, so a change to
+one of them moves that obligation too. `full` is an obligation's printed
+type with nothing elided, which the reviewed table pins by SHA-256. Zero
+means the key alone identifies it. -/
 structure Finding where
   kind : Kind
   key : String
   detail : String := ""
   hash : UInt64 := 0
+  reach : UInt64 := 0
+  uses : Array Name := #[]
+  full : String := ""
   deriving BEq, Repr, Inhabited
 
 def hex (h : UInt64) : String :=
   String.ofList ((List.range 16).reverse.map fun i =>
     "0123456789abcdef".toList[((h >>> (4 * i).toUInt64) &&& 15).toNat]!)
 
-def Finding.digest (f : Finding) : String := if f.hash == 0 then "-" else hex f.hash
+def Finding.digest (f : Finding) : String :=
+  if f.hash == 0 then "-" else if f.reach == 0 then hex f.hash else s!"{hex f.hash}.{hex f.reach}"
 
 def Finding.render (f : Finding) : String :=
   s!"{f.kind.tag}\t{f.key}\t{f.digest}\t{f.detail}"
@@ -112,6 +119,16 @@ def pp (e : Expr) : MetaM String := do
     ppExpr e
   return (toString fmt).replace "\n" " " |>.splitOn " " |>.filter (· ≠ "") |> " ".intercalate
 
+/-- The whole term, implicit arguments and universes included, on one line.
+Only the SHA-256 of this text enters the reviewed table. -/
+def ppFull (e : Expr) : MetaM String := do
+  let fmt ← withOptions (fun o => ((((((o.setBool `pp.fieldNotation false).setBool `pp.fullNames true).setBool
+      `pp.deepTerms true).setBool `pp.explicit true).setBool `pp.universes true).setBool
+      `pp.proofs true).insert `pp.maxSteps (.ofNat 100000000)) <|
+    ppExpr e
+  return (toString fmt).replace "\t" " " |>.replace "\n" " " |>.splitOn " " |>.filter (· ≠ "")
+    |> " ".intercalate
+
 /-- Metadata and local names are not part of the statement. Literals are:
 `0 < n` and `2 < n` state different domains. -/
 partial def normalize (e : Expr) : Expr :=
@@ -128,7 +145,9 @@ def describe (t : Expr) : MetaM (String × UInt64) := do
 
 def finding (kind : Kind) (key : String) (t : Expr) : MetaM Finding := do
   let (detail, hash) ← describe t
-  return { kind, key, detail, hash }
+  if kind != .obligation then return { kind, key, detail, hash }
+  let t ← instantiateMVars t
+  return { kind, key, detail, hash, uses := t.getUsedConstants, full := ← ppFull t }
 
 /-! ### Binder types -/
 
@@ -137,6 +156,24 @@ reduction may take a smart-unfolding auxiliary that the kernel never
 reads, so a reduct the walk opens is checked here first. -/
 def kernelAgrees (a b : Expr) : MetaM Bool := do
   return Kernel.isDefEqGuarded (← getEnv) (← getLCtx) a b
+
+/-- Meta's `isProp`, confirmed by the kernel. A smart-unfolding auxiliary
+could make a proposition's type reduce to data in Meta and so keep the
+proposition out of the walk, or out of the vacuity check. -/
+def isPropKernel (t : Expr) : MetaM Bool := do
+  let byMeta ← isProp t
+  let t ← instantiateMVars t
+  let env ← getEnv
+  let lctx ← getLCtx
+  let kernel := match Kernel.check env lctx t with
+    | .ok ty => match Kernel.whnf env lctx ty with
+      | .ok (.sort u) => some u.normalize.isZero
+      | .ok _ => some false
+      | .error _ => none
+    | .error _ => none
+  unless kernel == some byMeta do
+    throwError "the kernel does not confirm whether {t} is a proposition"
+  return byMeta
 
 /-- `whnfD` of a type, checked by the kernel. A type whose head Meta reads
 differently from the kernel would hide the fields of its structure. -/
@@ -165,7 +202,7 @@ partial def structureFields (path : String) (t : Expr) (seen : List Name) :
     for x in fields, name in info.fieldNames do
       let ft ← inferType x
       let here := s!"{path}.{s}.{name}"
-      if ← isProp ft then
+      if ← isPropKernel ft then
         out := out.push (← finding .field here ft)
       else
         let fh ← whnfKernel ft
@@ -223,7 +260,7 @@ where
       return ← forallBoundedTelescope e (some 1) fun xs body => do
         let some x := xs[0]? | return #[]
         let t ← inferType x
-        if ← isProp t then
+        if ← isPropKernel t then
           -- The antecedent is pinned too: narrowing it weakens the guarantee.
           let here := #[← finding .conditional s!"{path} {head t}" t,
             ← finding .obligation s!"{occ} if {head t}" t]
@@ -242,7 +279,7 @@ where
     -- such as a user `≤` that unfolds to an implication.
     let mut hides := false
     for a in args do
-      if ← isProp a then hides := true
+      if ← isPropKernel a then hides := true
       else if let .const c _ := a.getAppFn then
         -- A user instance, or an anonymous one built from a core constructor.
         if (!inCore env c || (env.find? c matches some (.ctorInfo _))) &&
@@ -261,7 +298,7 @@ where
         for x in xs, i in [0:xs.size] do
           let t ← inferType x
           -- A Prop witness is guaranteed, so it is opened like the body.
-          if ← isProp t then
+          if ← isPropKernel t then
             out := out ++ (← conclusion s!"{path}∃" s!"{occ}∃{i}" t (fuel - 1) seen)
           else
             out := out ++ (← witness s!"{path}∃" s!"{occ}∃{i}" t fuel)
@@ -288,7 +325,7 @@ where
             let ft ← inferType x
             let here := s!"{path}|{ctor}#{i}"
             let occHere := s!"{occ}|{ctor}#{i}"
-            if ← isProp ft then
+            if ← isPropKernel ft then
               acc := acc ++ (← conclusion here occHere ft (fuel - 1) (seen.insert head))
             else
               acc := acc ++ (← witness here occHere ft fuel)
@@ -329,7 +366,7 @@ where
       let mut out := #[]
       for x in fields, name in info.fieldNames do
         let ft ← inferType x
-        if ← isProp ft then
+        if ← isPropKernel ft then
           out := out ++ (← conclusion s!"{path}.{s}.{name}" s!"{occ}.{s}.{name}" ft (fuel - 1))
         else
           out := out ++ (← witness s!"{path}.{s}.{name}" s!"{occ}.{s}.{name}" ft (fuel - 1))
@@ -337,11 +374,17 @@ where
 
 /-! ### Constants the statement depends on -/
 
-/-- Follow definition values, constructor and field types, an inductive's
-mutual family and theorem types (never proofs) from the statement. Stop at
-the core library. -/
-def closure (roots : Array Name) : MetaM (Array Name) := do
-  let env ← getEnv
+/-- The constants one declaration's meaning refers to. -/
+def successors : ConstantInfo → Array Name
+  | .defnInfo d => d.type.getUsedConstants ++ d.value.getUsedConstants
+  | .inductInfo i => i.type.getUsedConstants ++ i.ctors.toArray ++ i.all.toArray
+  | .ctorInfo c => c.type.getUsedConstants.push c.induct
+  | info => info.type.getUsedConstants
+
+/-- `closure`, with each declaration's successors read through `next`, so
+that walks from many roots share that work. -/
+def closureWith (env : Environment) (next : Name → MetaM (Array Name)) (roots : Array Name) :
+    MetaM (Array Name) := do
   let mut seen : NameSet := {}
   let mut todo := roots.toList
   let mut out := #[]
@@ -353,15 +396,15 @@ def closure (roots : Array Name) : MetaM (Array Name) := do
       if seen.contains n || inCore env n then continue
       seen := seen.insert n
       out := out.push n
-      let some info := env.find? n | continue
-      let mut next := info.type.getUsedConstants
-      match info with
-      | .defnInfo d => next := next ++ d.value.getUsedConstants
-      | .inductInfo i => next := next ++ i.ctors.toArray ++ i.all.toArray
-      | .ctorInfo c => next := next.push c.induct
-      | _ => pure ()
-      todo := next.toList ++ todo
+      todo := (← next n).toList ++ todo
   return out
+
+/-- Follow definition values, constructor and field types, an inductive's
+mutual family and theorem types (never proofs) from the statement. Stop at
+the core library. -/
+def closure (roots : Array Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  closureWith env (fun n => return (env.find? n).elim #[] successors) roots
 
 /-- The toolchain derives `I.ctorIdx` for every inductive `I`, with a
 compiled `I.ctorIdx._impl`. Its kernel definition is a plain `casesOn`. -/
@@ -433,12 +476,19 @@ def decidableHeads (endpoint : Name) (deps : Array Name) : MetaM (Array Name) :=
 /-- A premise that reduces to `False`, or a closed decidable premise that
 evaluates to `false`. A statement under such a premise says nothing. -/
 def vacuous (t : Expr) : MetaM Bool := do
-  if (← whnfD t).isConstOf ``False then return true
+  -- The kernel's reduction too: Meta's may take a smart-unfolding auxiliary
+  -- the kernel never reads, and miss a `False`.
+  let kernelIs := fun (e : Expr) (c : Name) => do
+    return match Kernel.whnf (← getEnv) (← getLCtx) e with
+      | .ok r => r.isConstOf c
+      | .error _ => false
+  if (← whnfD t).isConstOf ``False || (← kernelIs t ``False) then return true
   if t.hasFVar || t.hasMVar then return false
   try
     let inst ← synthInstance (mkApp (.const ``Decidable []) t)
-    let r ← withTransparency .all <| whnf (mkApp2 (.const ``Decidable.decide []) t inst)
-    return r.isConstOf ``Bool.false
+    let d := mkApp2 (.const ``Decidable.decide []) t inst
+    let r ← withTransparency .all <| whnf d
+    return r.isConstOf ``Bool.false || (← kernelIs d ``Bool.false)
   catch _ => return false
 
 /-! ### The audit -/
@@ -546,7 +596,7 @@ def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Findin
     for x in xs, i in [0:xs.size] do
       let d ← x.fvarId!.getDecl
       let t := d.type
-      let prop ← isProp t
+      let prop ← isPropKernel t
       let bi := if d.binderInfo.isInstImplicit then "instance" else if prop then "prop" else "data"
       if prop then
         if ← vacuous t then out := out.push (← finding .vacuous s!"#{i}" t)
@@ -561,8 +611,39 @@ def findings (endpoint : Name) (spliced : List Name := []) : MetaM (Array Findin
   -- The endpoint's own name is not part of what it states.
   let ch := closureHash (← getEnv) (deps.filter (· != endpoint)) spliced
   -- An obligation digest is its own: a change to one obligation moves only
-  -- its entry, which a refreshed ledger then shows by name.
-  out := (#[← finding .statement "⊢" info.type] ++ out).map fun f =>
+  -- its entry, which a refreshed ledger then shows by name. Its reach is
+  -- the closure of the definitions it mentions, such as a checker's body.
+  let env ← getEnv
+  let succ ← IO.mkRef ({} : Std.HashMap Name (Array Name))
+  let next := fun (n : Name) => do
+    if let some s := (← succ.get)[n]? then return s
+    let s := (env.find? n).elim #[] successors
+    succ.modify (·.insert n s)
+    return s
+  let deep ← IO.mkRef ({} : Std.HashMap Name UInt64)
+  let reach := fun (uses : Array Name) => do
+    let mut h : UInt64 := 11
+    for c in uses do
+      if inCore env c || c == endpoint then continue
+      let d ← match (← deep.get)[c]? with
+        | some d => pure d
+        | none => do
+          let d := closureHash env ((← closureWith env next #[c]).filter (· != endpoint)) spliced
+          deep.modify (·.insert c d)
+          pure d
+      h := mixHash h (mixHash (hash c) d)
+    return if h == 0 then 1 else h
+  let mut pinned := #[]
+  for f in out do
+    if f.kind == .obligation then pinned := pinned.push { f with reach := ← reach f.uses }
+    else pinned := pinned.push f
+  -- Every definition the statement reaches is pinned in one row as well, for
+  -- the hypotheses, binder fields and conditionals, whose own digests mix
+  -- in the closure but are classified by key.
+  let definitions : Finding :=
+    { kind := .obligation, key := "⊢ definitions", detail := s!"{deps.size - 1} non-core constants"
+      hash := if ch == 0 then 1 else ch, full := s!"closure {hex ch}" }
+  out := (#[← finding .statement "⊢" info.type, definitions] ++ pinned).map fun f =>
     if f.hash == 0 || f.kind == .obligation then f else { f with hash := mixHash f.hash ch }
   -- Opaque code matters only where the statement can reach it once each
   -- projection of a constructed value is reduced to the field it reads. A
@@ -832,6 +913,7 @@ def check (endpoints : List Name) (summaries : List Name) (ledger : List Entry)
 def inventory (endpoint : Name) (summary : Bool := false) (spliced : List Name := []) :
     MetaM (Array String) := do
   let fs ← if summary then summaryFindings endpoint else findings endpoint spliced
-  return fs.map Finding.render
+  -- An obligation's row ends with its whole printed term.
+  return fs.map fun f => if f.kind == .obligation then s!"{f.render}\t{f.full}" else f.render
 
 end F0029.StatementAudit

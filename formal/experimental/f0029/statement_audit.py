@@ -41,6 +41,7 @@ Declared gaps. The audit covers statements, not these:
   statements are what pin such a shape.
 """
 
+import hashlib
 import json
 import re
 import runpy
@@ -684,50 +685,85 @@ FILTER = "the stated meaning excludes states the model constraints reject"
 # Every guarantee leaf the reviewed statements state (#577): one row per
 # case, endpoint and occurrence, with the digest of that leaf alone and its
 # printed text. --ledger refuses an obligation this table does not pin, so a
-# weakened leaf cannot enter a regenerated ledger, even under an unchanged
-# key. Only --obligations rewrites the table; a reviewer signs its diff.
+# leaf whose term changes cannot enter a regenerated ledger unreviewed, even
+# under an unchanged key. A digest is the term's own 32-bit hash, then the
+# hash of every definition it mentions; the SHA-256 of the whole printed
+# term and the elided print must match as well. What a pin does not cover
+# is residual gap 1 of docs/research/577-signoff.md: a change the table
+# shows still needs a reviewer who reads it. Only --obligations rewrites
+# the table; a reviewer signs its diff.
 OBLIGATIONS = HERE / "statement_expected" / "obligations.tsv"
 OBLIGATION = ('.semantic "a guarantee the statement states, pinned by '
               'statement_expected/obligations.tsv"')
-Obligations = dict[tuple[str, str, str], tuple[str, str]]
+Obligations = dict[tuple[str, str, str], tuple[str, str, str]]
+DIGEST = re.compile(r"[0-9a-f]{16}(\.[0-9a-f]{16})?")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def read_obligations(path: Path = OBLIGATIONS) -> Obligations:
-    """(case, endpoint, key) to (digest, printed leaf)."""
+    """(case, endpoint, key) to (digest, SHA-256 of the whole printed term,
+    elided print)."""
     table: Obligations = {}
     for line in path.read_text().splitlines():
         if not line or line.startswith("#"):
             continue
-        case, endpoint, key, digest, detail = line.split("\t", 4)
+        case, endpoint, key, digest, sha, detail = line.split("\t", 5)
         require((case, endpoint, key) not in table, f"obligation listed twice: {case} {endpoint} {key}")
-        table[(case, endpoint, key)] = (digest, detail)
+        require(DIGEST.fullmatch(digest) is not None and SHA256.fullmatch(sha) is not None,
+                f"malformed obligation row: {case} {endpoint} {key}")
+        table[(case, endpoint, key)] = (digest, sha, detail)
     return table
 
 
 def stated_obligations(case: str, rows: list[str]) -> Obligations:
-    """The obligation rows of one case's inventory."""
+    """The obligation rows of one case's inventory. An obligation row ends
+    with the whole printed term, which only its SHA-256 leaves."""
     stated: Obligations = {}
     for row in rows:
-        endpoint, kind, key, digest, detail = row.split("\t", 4)
-        if kind == "obligation":
-            stated[(case, endpoint, key)] = (digest, detail)
+        endpoint, kind, key, digest, rest = row.split("\t", 4)
+        if kind != "obligation":
+            continue
+        detail, sep, full = rest.partition("\t")
+        require(bool(sep) and "\t" not in full and bool(full),
+                f"{case}: {endpoint} obligation {key} has no whole print")
+        require((case, endpoint, key) not in stated, f"{case}: {endpoint} obligation {key} twice")
+        stated[(case, endpoint, key)] = (digest, hashlib.sha256(full.encode()).hexdigest(), detail)
     return stated
 
 
 def obligation_changes(case: str, stated: Obligations, reviewed: Obligations) -> list[str]:
     """Each obligation of `case` that the reviewed table does not pin: a new
-    key, a moved digest under the same key, or a reviewed row no longer stated."""
+    key, a moved digest, a changed print under the same key, or a reviewed
+    row no longer stated."""
     changes = []
-    for k, (digest, detail) in stated.items():
+    for k, (digest, sha, detail) in stated.items():
         if k not in reviewed:
             changes.append(f"{case}: {k[1]} new {k[2]} {digest}: {detail}")
-        elif reviewed[k][0] != digest:
-            changes.append(f"{case}: {k[1]} moved {k[2]} {reviewed[k][0]} -> {digest}: "
-                           f"{reviewed[k][1]} -> {detail}")
-    for k, (digest, detail) in reviewed.items():
+            continue
+        was, was_sha, was_detail = reviewed[k]
+        if was != digest:
+            changes.append(f"{case}: {k[1]} moved {k[2]} {was} -> {digest}: "
+                           f"{was_detail} -> {detail}")
+        elif was_sha != sha or was_detail != detail:
+            changes.append(f"{case}: {k[1]} reprinted {k[2]} {was_sha[:16]} -> {sha[:16]}: "
+                           f"{was_detail} -> {detail}")
+    for k, (digest, _, detail) in reviewed.items():
         if k[0] == case and k not in stated:
             changes.append(f"{case}: {k[1]} dropped {k[2]} {digest}: {detail}")
     return changes
+
+
+def check_stated(works: dict[str, Path]) -> None:
+    """Each strict run states exactly the reviewed obligations, prints
+    included, so neither a regenerated ledger nor a doctored table row
+    can stand in for what the run itself found."""
+    reviewed = read_obligations()
+    changes = []
+    for name, work in works.items():
+        rows = (work / "inventory.txt").read_text().splitlines()
+        changes += obligation_changes(name, stated_obligations(name, rows), reviewed)
+    require(not changes, "the run states obligations the reviewed table does not pin:\n"
+            + "\n".join(changes))
 
 
 def case_inventories(runs: list[Path]) -> list[tuple[Case, list[str]]]:
@@ -745,13 +781,13 @@ def write_obligations(runs: list[Path]) -> None:
     """Rewrite the reviewed obligation table from inventory runs and print
     every change. This is the review step: sign the diff, then --ledger."""
     reviewed = read_obligations()
-    lines = ["# case\tendpoint\tkey\tdigest\tleaf. Rewritten only by statement_audit.py "
-             "--obligations; review every change."]
+    lines = ["# case\tendpoint\tkey\tdigest\tsha256 of the whole print\tleaf. Rewritten only by "
+             "statement_audit.py --obligations; review every change."]
     changes = []
     for case, rows in case_inventories(runs):
         stated = stated_obligations(case.name, rows)
         changes += obligation_changes(case.name, stated, reviewed)
-        lines += ["\t".join([*k, d, detail]) for k, (d, detail) in stated.items()]
+        lines += ["\t".join([*k, *v]) for k, v in stated.items()]
     OBLIGATIONS.write_text("\n".join(lines) + "\n")
     print(f"{len(lines) - 1} obligations, {len(changes)} changed", flush=True)
     for change in changes:
@@ -968,7 +1004,7 @@ def write_ledger(runs: list[Path]) -> None:
 
 
 RUNTIME = re.compile(r'\.runtime "driver\.py:([a-z_]+)"')
-OBLIGATION_ROW = re.compile(r'^  ⟨`([^,]+), \.obligation, ("(?:[^"\\]|\\.)*"), "([0-9a-f]+)", ', re.M)
+OBLIGATION_ROW = re.compile(r'^  ⟨`([^,]+), \.obligation, ("(?:[^"\\]|\\.)*"), "([0-9a-f.]+)", ', re.M)
 
 
 def check_obligation_table() -> None:
@@ -978,7 +1014,7 @@ def check_obligation_table() -> None:
     blocks = dict(re.findall(r"^def (\w+) : List Entry := \[(.*?)^\]", ledger, re.M | re.S))
     rows = {(case, ep, json.loads(key), digest) for case, block in blocks.items()
             for ep, key, digest in OBLIGATION_ROW.findall(block)}
-    table = {(c, e, k, d) for (c, e, k), (d, _) in read_obligations().items()}
+    table = {(c, e, k, d) for (c, e, k), (d, _, _) in read_obligations().items()}
     require(rows == table, "ledger obligations differ from statement_expected/obligations.tsv:\n"
             + "\n".join(f"{'ledger only' if r in rows else 'table only'} {r}"
                          for r in sorted(rows ^ table)[:20]))
@@ -1048,6 +1084,7 @@ def main() -> None:
                   "findings", flush=True)
         if strict:
             check_obligation_table()
+            check_stated(works)
             check_policies(works)
         return
     if sys.argv[1] == "--installed":
@@ -1067,6 +1104,7 @@ def main() -> None:
         if strict:
             check_runtime_names()
             check_obligation_table()
+            check_stated(works)
             check_policies(works)
         return
     strict = sys.argv[1] != "--inventory"
@@ -1088,6 +1126,7 @@ def main() -> None:
     if strict:
         check_runtime_names()
         check_obligation_table()
+        check_stated(works)
         check_policies(works)
         if not only:
             check_coverage()

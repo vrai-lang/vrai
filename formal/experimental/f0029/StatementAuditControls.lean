@@ -267,6 +267,33 @@ run_cmd liftTermElabM do
 
 theorem viaLies (n : Nat) (h : Lies n) : Lies n := h
 
+/-- A false premise whose smart-unfolding auxiliary, added after the
+theorem below, says otherwise: Meta unfolds `Absurd n` to `n = n`, the
+kernel to `False`. -/
+def Absurd (_ : Nat) : Prop := False
+
+theorem fromAbsurd (h : Absurd 0) : innerBound = 6 := h.elim
+
+run_cmd liftTermElabM do
+  let nat := mkConst ``Nat
+  let value := Expr.lam `n nat (mkApp3 (mkConst ``Eq [1]) nat (.bvar 0) (.bvar 0)) .default
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.Absurd._sunfold []
+    (.forallE `n nat (.sort 0) .default) value .abbrev .safe [`F0029.StatementAudit.Controls.Absurd._sunfold]
+
+/-- A family of propositions whose smart-unfolding auxiliary returns data:
+Meta reads a premise of type `p : Sorted 0` as data, the kernel as a
+proposition. -/
+def Sorted (_ : Nat) : Type := Prop
+
+theorem fromSorted (p : Sorted 0) (h : p) : p := h
+
+run_cmd liftTermElabM do
+  let nat := mkConst ``Nat
+  addDecl <| .defnDecl <| mkDefinitionValEx `F0029.StatementAudit.Controls.Sorted._sunfold []
+    (.forallE `n nat (.sort 1) .default) (.lam `n nat nat .default) .abbrev .safe
+    [`F0029.StatementAudit.Controls.Sorted._sunfold]
+
+
 /-- Recursion that stays stuck on a variable. -/
 def Even : Nat → Prop
   | 0 => True
@@ -322,6 +349,9 @@ def expect (what : String) (errors : Array String) (marker : String) : MetaM Uni
 def audit (control : Name) : MetaM (Array String) :=
   check [control] [] (entriesFor control)
 
+-- Each audit below hashes the closure of every definition an obligation
+-- mentions, so this block needs more than the default budget.
+set_option maxHeartbeats 1000000 in
 run_cmd liftTermElabM do
   -- The unchanged restatement passes under the original's entries.
   let ok ← audit ``same
@@ -548,9 +578,9 @@ def expectUnpinned (what : String) (orig mutant : Array Finding) (key : String)
 run_cmd liftTermElabM do
   let leaves := fun (n : Name) => do
     return ((← findings n).filter (·.kind.tag == "obligation")).map (·.key)
-  unless (← leaves ``obliged) == #["⊢|F0029.StatementAudit.Controls.Obliged.mk#0 Eq"] do
+  unless (← leaves ``obliged).erase "⊢ definitions" == #["⊢|F0029.StatementAudit.Controls.Obliged.mk#0 Eq"] do
     throwError "obligation of obliged: {← leaves ``obliged}"
-  unless (← leaves ``loose) == #["⊢|F0029.StatementAudit.Controls.Loose.mk#0 True"] do
+  unless (← leaves ``loose).erase "⊢ definitions" == #["⊢|F0029.StatementAudit.Controls.Loose.mk#0 True"] do
     throwError "obligation of loose: {← leaves ``loose}"
 
 -- The weakenings reported at e59668dae, and same-head mutations, in every
@@ -601,6 +631,40 @@ run_cmd do
       ← `(command| axiom pinned : Pinned)] `F0029.StatementAudit.Controls.pinned
   expectUnpinned "same-head constructor field" (← field (← `(term| innerBound = 5)))
     (← field (← `(term| innerBound = 6))) "⊢|F0029.StatementAudit.Controls.Pinned.mk#0 Eq" true
+
+-- A definition the leaf only mentions: `okCheck n = true` keeps its term,
+-- its print and its own hash when the body of `okCheck` is weakened, as
+-- `SourceSem.checkSafe` would be. The digest still moves.
+set_option hygiene false in
+run_cmd do
+  let ep := `F0029.StatementAudit.Controls.mentions
+  let run := fun (body : TSyntax `term) => do
+    scratchFindings #[← `(command| def okCheck (n : Nat) : Bool := $body),
+      ← `(command| axiom mentions : ∀ n, n < 3 → okCheck n = true)] ep
+  let strong ← run (← `(term| decide (n < 3)))
+  let weak ← run (← `(term| decide (n < 1000)))
+  let key := "⊢ Eq"
+  let leaf := fun (fs : Array Finding) => fs.find? (fun f => f.kind.tag == "obligation" && f.key == key)
+  let (some s, some w) := (leaf strong, leaf weak) |
+    throwError "control mentioned definition: no {key} in {obligationRows strong}"
+  unless s.hash == w.hash && s.detail == w.detail do
+    throwError "control mentioned definition: the leaf itself changed, {s.detail} to {w.detail}"
+  expectUnpinned "mentioned definition body" strong weak key true
+
+-- A false premise is vacuous though Meta's unfolding of it is not `False`.
+run_cmd liftTermElabM do
+  unless (← findings ``fromAbsurd).any (fun f => f.kind.tag == "vacuous" && f.key == "#0") do
+    throwError "control smart-unfolded vacuous premise was accepted"
+
+-- A premise Meta takes for data is refused, not walked past. The kernel
+-- check of its structure's reduction refuses it too; either check alone does.
+run_cmd liftTermElabM do
+  let refused ← try
+      let _ ← findings ``fromSorted
+      pure false
+    catch _ => pure true
+  unless refused do
+    throwError "control smart-unfolded proposition read as data was accepted"
 
 -- A head the field-precise reduction consumes is searched itself, so the
 -- compiled replacement of `mkHalves` is reported though only `shown` is read.

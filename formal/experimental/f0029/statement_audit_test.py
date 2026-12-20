@@ -1,5 +1,6 @@
 """Controls for the reviewed obligation pin of the statement audit (#577)."""
 
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,9 +10,11 @@ import statement_audit
 from statement_audit import obligation_changes, read_obligations, stated_obligations
 
 KEY = "⊢>Pipeline.Surface.ElabSafe∧1 Eq"
+DIGEST = "0000000012345678.00000000000000c3"
+FULL = "@Eq.{1} Bool (Pipeline.Model.plain M) Bool.true"
 ROWS = [
     "E\tstatement\t⊢\t00000000000000a1\tT",
-    f"E\tobligation\t{KEY}\t0000000012345678\tPipeline.Model.plain M = Bool.true",
+    f"E\tobligation\t{KEY}\t{DIGEST}\tPipeline.Model.plain M = Bool.true\t{FULL}",
     "E\tconditional\t⊢>Pipeline.Surface.ElabSafe Or\t00000000000000b2\tP ∨ Q",
 ]
 
@@ -27,10 +30,35 @@ class ObligationPin(unittest.TestCase):
         doctored = [ROWS[0], ROWS[1].replace("0000000012345678", "0000000087654321"), ROWS[2]]
         changes = obligation_changes("c", stated_obligations("c", doctored), self.reviewed)
         self.assertEqual(len(changes), 1)
-        self.assertIn(f"moved {KEY} 0000000012345678 -> 0000000087654321", changes[0])
+        self.assertIn(f"moved {KEY} {DIGEST} -> 0000000087654321.", changes[0])
+
+    def test_mentioned_definition_change_is_refused(self) -> None:
+        """Same term, same print: only a definition the leaf mentions changed."""
+        doctored = [ROWS[0], ROWS[1].replace(".00000000000000c3", ".00000000000000c4"), ROWS[2]]
+        changes = obligation_changes("c", stated_obligations("c", doctored), self.reviewed)
+        self.assertEqual(len(changes), 1)
+        self.assertIn(f"moved {KEY} {DIGEST} -> 0000000012345678.00000000000000c4", changes[0])
+
+    def test_whole_print_change_is_refused(self) -> None:
+        """A colliding 32-bit hash still prints differently."""
+        doctored = [ROWS[0], ROWS[1].replace(FULL, FULL.replace("Bool.true", "Bool.false")), ROWS[2]]
+        changes = obligation_changes("c", stated_obligations("c", doctored), self.reviewed)
+        self.assertEqual(len(changes), 1)
+        self.assertIn(f"reprinted {KEY}", changes[0])
+
+    def test_elided_print_change_is_refused(self) -> None:
+        doctored = [ROWS[0], ROWS[1].replace("M = Bool.true", "M = Bool.false"), ROWS[2]]
+        changes = obligation_changes("c", stated_obligations("c", doctored), self.reviewed)
+        self.assertEqual(len(changes), 1)
+        self.assertIn(f"reprinted {KEY}", changes[0])
+
+    def test_row_without_whole_print_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            stated_obligations("c", [ROWS[1].rsplit("\t", 1)[0]])
 
     def test_leaf_weakened_to_true_is_refused(self) -> None:
-        weak = [ROWS[0], f"E\tobligation\t{KEY[:-3]} True\t0000000000000777\tTrue", ROWS[2]]
+        weak = [ROWS[0], f"E\tobligation\t{KEY[:-3]} True\t0000000000000777.0000000000000001\tTrue\tTrue",
+                ROWS[2]]
         changes = obligation_changes("c", stated_obligations("c", weak), self.reviewed)
         self.assertTrue(any(c.startswith("c: E new ⊢>Pipeline.Surface.ElabSafe∧1 True") for c in changes))
         self.assertTrue(any(c.startswith(f"c: E dropped {KEY}") for c in changes))
@@ -41,7 +69,8 @@ class ObligationPin(unittest.TestCase):
     def test_table_round_trip_and_duplicates(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "obligations.tsv"
-            row = f"c\tE\t{KEY}\t0000000012345678\tPipeline.Model.plain M = Bool.true"
+            sha = hashlib.sha256(FULL.encode()).hexdigest()
+            row = f"c\tE\t{KEY}\t{DIGEST}\t{sha}\tPipeline.Model.plain M = Bool.true"
             path.write_text(f"# header\n{row}\n")
             self.assertEqual(read_obligations(path), self.reviewed)
             path.write_text(f"{row}\n{row}\n")
@@ -54,10 +83,23 @@ class ObligationPin(unittest.TestCase):
     def test_ledger_differing_from_the_table_is_refused(self) -> None:
         table = read_obligations()
         key = next(iter(table))
-        doctored = {**table, key: ("0" * 16, table[key][1])}
+        doctored = {**table, key: ("0" * 16, *table[key][1:])}
         with patch.object(statement_audit, "read_obligations", return_value=doctored):
             with self.assertRaises(SystemExit):
                 statement_audit.check_obligation_table()
+
+    def test_strict_run_differing_from_the_table_is_refused(self) -> None:
+        """check_stated compares the run itself, not the regenerated ledger."""
+        table = {("c", "E", KEY): stated_obligations("c", ROWS)[("c", "E", KEY)]}
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            with patch.object(statement_audit, "read_obligations", return_value=table):
+                (work / "inventory.txt").write_text("\n".join(ROWS) + "\n")
+                statement_audit.check_stated({"c": work})
+                (work / "inventory.txt").write_text(
+                    "\n".join([ROWS[0], ROWS[1].replace("M = Bool.true", "M = Bool.false")]) + "\n")
+                with self.assertRaises(SystemExit):
+                    statement_audit.check_stated({"c": work})
 
 
 if __name__ == "__main__":
