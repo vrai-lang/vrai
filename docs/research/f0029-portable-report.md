@@ -40,6 +40,45 @@ An exit-1 violation needs a separate replay proof. Exit 15
 (`evidence_failure`) never earn this artifact. A failed portable
 verification is an evidence failure and earns no model verdict.
 
+## Publish wire format
+
+The report is one compact UTF-8 JSON object, sorted keys and no trailing
+newline. It contains exactly `claim`, `seal` and `surface`. The seal is
+lowercase SHA-256 of the canonical claim bytes. The claim includes the
+SHA-256 of the full canonical Surface bytes. It also carries the entry,
+source and source-graph digests, policy, strategy, limits, ordered
+requests with sites, mandatory obligations, generated predicates,
+subject, toolchain, template map and checker pins, trust list, axiom
+allowance and the two statement texts with UTF-8 SHA-256 digests.
+`cached=false` requires a fresh proof. Reusing this deterministic
+artifact makes no assertion of a fresh invocation.
+
+The Lean reader constructs the complete expected claim and seal from
+its policy and the independently supplied source. It compares the
+envelope byte for byte and checks the remaining graph bytes against
+the reviewed export pin before decoding. This rejects duplicate keys
+and ignores no extra fields. Each external file is limited to 64 KiB.
+The current statement hashes identify the displayed types. The
+definition-closure audit under #577 is a separate obligation.
+
+## Experimental recipes
+
+Use the [portable justfile](../../formal/experimental/f0029/portable/justfile).
+On the producer, `issue` takes an M8 replay directory containing
+`report.json` and `packet.json` and a new output file. `issue-test`
+checks the producer against that capture. Separately, a verifier
+distributor runs `package` on the trusted checkout with an absent
+output directory. Neither Python program is part of the reader.
+
+Render `recheck` with the absolute lane runner, verifier directory,
+source, report and two absent absolute work directories under
+`/private/tmp`. Run the rendered script outside just. The required
+host monitor wraps each stock Lean process. The input phase emits
+no verdict. Only successful reconstruction of the endpoints and the
+subject check can establish safety. The split `bootstrap` and `finish`
+recipes are for continuing a single controlled build. Never accept
+someone else's compiled base as an input to a clean recheck.
+
 ## Statement boundary with #577
 
 The publish roots in `F0029.Induction.Run` are `checkedExport` and

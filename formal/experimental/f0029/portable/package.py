@@ -17,10 +17,13 @@ ALIASES = {
     "FamilyColumn": "FamilySetColumn",
     "FamilyChecks": "FamilyAbsent",
 }
+READER = ("PortableDigest", "PortableInput", "PublishInput", "PortablePublish")
 IMPORT = re.compile(r"^(?:(?:public|private|meta|all) )*import +([\w.]+)\s*$", re.MULTILINE)
 
 
 def source(module: str) -> Path:
+    if module in READER:
+        return PILOT / "portable" / (module + ".lean")
     package = module.split("/")[0]
     if package in {"Cert", "Composed", "Pipeline", "SpockIR", "Surface", "TypedTLA"}:
         return FORMAL / package / (module + ".lean")
@@ -53,8 +56,9 @@ def package(out: Path) -> None:
         dynamic[module] = depends
         return depends
 
-    visit("DriverUniversal")
-    visit("ProductionEndpoints")
+    visit("PortablePublish")
+    for name in READER:
+        del dynamic[name]
     for phase, dependent in (("base", False), ("proof", True)):
         names = [name for name, flag in dynamic.items() if flag == dependent]
         if not names:
