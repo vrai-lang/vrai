@@ -33,3 +33,10 @@ baseline out:
     done
     (cd "$root/spock"; cargo +1.97 test "${testargs[@]}" scale_captures -- --ignored --test-threads=1 --nocapture)
     python3 -IB -u bench.py "$out"
+
+# Extract fixed and marginal costs from the log of a single hosted run.
+summarize log:
+    python3 -B summary.py {{quote(log)}}
+
+test-accounting:
+    python3 -B -m unittest test_summary
