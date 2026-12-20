@@ -22,12 +22,20 @@ impl State {
         self.x < 2
     }
 
-    fn tiny(self) -> Bool {
-        self.x < 1
-    }
-
     fn not_two(self) -> Bool {
         self.x != 2
+    }
+
+    fn below_three(self) -> Bool {
+        self.x < 3
+    }
+
+    fn nonzero(self) -> Bool {
+        10 / (2 - self.x) != 0
+    }
+
+    fn nonzero_too(self) -> Bool {
+        20 / (2 - self.x) != 0
     }
 
     fn divides(self) -> Bool {
@@ -52,7 +60,7 @@ model fault_then_false {
 model two_false {
     init = State::init;
     next = State::next;
-    invariants = [State::tiny, State::small];
+    invariants = [State::small, State::not_two];
     deadlock = false;
 }
 
@@ -72,7 +80,21 @@ model step_fault {
 model deadlock_and_false {
     init = State::init;
     next = State::next;
-    invariants = [State::small];
+    invariants = [State::below_three];
+}
+
+model two_faults {
+    init = State::init;
+    next = State::next;
+    invariants = [State::nonzero, State::nonzero_too];
+    deadlock = false;
+}
+
+model step_fault_and_fault {
+    init = State::init;
+    next = State::jump;
+    invariants = [State::nonzero];
+    deadlock = false;
 }
 
 model deadlock_only {

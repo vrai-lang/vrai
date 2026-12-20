@@ -149,9 +149,8 @@ theorem source_reported {lim : Scope.Limits} {g : Graph} {call : Scope.Invocatio
   ⟨r.1, c.2, r.2⟩
 
 /-- An accepted receipt, read through the semantics' evidence check, is a source claim:
-a closure is a `FiniteClaim`, a failure is a `FiniteViolation` read in source terms that the
-engine's order names too, and in both the binding agrees with the semantics, so a failing
-slot names the bound slot. -/
+a closure is a `FiniteClaim`, a failure is a `FiniteViolation` read in source terms, and in
+both the binding agrees with the semantics, so a failing slot names the bound slot. -/
 theorem receipt_sound {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
     {p : Check.St} {r : Scope.Receipt Val}
     (plainCheckerAccepts : Check.checkModel g call.model false = .ok p)
@@ -160,7 +159,6 @@ theorem receipt_sound {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
       FiniteClaim lim g call.model call.options ∧ Agrees g call.model r.binding) ∧
     (∀ f why tr, r.claim = .failure f why tr →
       FiniteViolation lim g call.model call.options tr (ofPhysical f) ∧
-        EngineNames g call.model tr (ofPhysical f) ∧
         Agrees g call.model r.binding ∧ r.binding.reads f = some why) := by
   obtain ⟨hb, he, hr⟩ := Scope.accepts_sound accepted
   refine ⟨fun S e => ?_, fun f why tr e => ?_⟩
@@ -168,11 +166,23 @@ theorem receipt_sound {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
     simp only [evidence, Bool.and_eq_true] at he
     exact source_closure plainCheckerAccepts hb he.1 he.2
   · rw [e] at he
-    simp only [evidence, Bool.and_eq_true] at he
+    simp only [evidence, checkReported, Bool.and_eq_true] at he
     have hw := hr f why tr e
-    have := source_reported (f := ofPhysical f) plainCheckerAccepts hb he.1
-      (by rw [to_of]; exact hw) he.2
-    exact ⟨this.1, this.2.1, this.2.2.1, hw⟩
+    have := source_replay (f := ofPhysical f) plainCheckerAccepts hb he.1
+      (by rw [to_of]; exact hw) he.2.1
+    exact ⟨this.1, this.2.1, hw⟩
+
+/-- An accepted receipt's failure is the one the engine's order names too: the evidence
+check withholds a receipt whose failure the two orders dispute. -/
+theorem receipt_reported {lim : Scope.Limits} {g : Graph} {call : Scope.Invocation}
+    {r : Scope.Receipt Val}
+    (accepted : r.accepts lim g call (evidence g call.model r.binding) = true) :
+    ∀ f why tr, r.claim = .failure f why tr → EngineNames g call.model tr (ofPhysical f) := by
+  obtain ⟨_, he, _⟩ := Scope.accepts_sound accepted
+  intro f why tr e
+  rw [e] at he
+  simp only [evidence, Bool.and_eq_true] at he
+  exact (checkReported_sound he.2).2
 
 end SourceSem.Outcome
 
@@ -184,3 +194,4 @@ end SourceSem.Outcome
 #print axioms SourceSem.Outcome.source_replay
 #print axioms SourceSem.Outcome.source_reported
 #print axioms SourceSem.Outcome.receipt_sound
+#print axioms SourceSem.Outcome.receipt_reported

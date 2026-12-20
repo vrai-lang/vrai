@@ -17,8 +17,9 @@ fault and the first failing slot faults or no slot faults. Two shapes disagree: 
 slot beside a step fault, and a false slot before a faulting one.
 
 A reported failure is certified only when both orders name it at the last state of a
-replayed trace (`checkReported`). When they disagree, no failure can be certified for that
-trace (`reported_agree`).
+replayed trace (`checkReported`). That is exactly a replay together with the checked
+agreement condition at the trace's last state (`checkReported_iff`, `replay_engine`). When
+they disagree, no failure can be certified for that trace (`reported_agree`).
 -/
 
 namespace SourceSem
@@ -316,5 +317,57 @@ theorem reported_agree {g : Graph} {m : String} {tr : List Val} {f : Failure}
     simp only [hw] at e ⊢
     rw [e, d]
   · cases r
+
+/-- The checked agreement condition at the last state of a trace. -/
+def agreeAt (g : Graph) (m : String) (tr : List Val) : Bool :=
+  match load g m, tr.getLast? with
+  | .ready ctx _, some w =>
+    match step ctx w with
+    | .done _ fault => ordersAgree (preds ctx w) fault
+    | .gap _ => false
+  | _, _ => false
+
+/-- A replay and the checked agreement condition give the engine's report. -/
+theorem replay_engine {g : Graph} {m : String} {tr : List Val} {f : Failure}
+    (r : Replay g m tr f) (a : agreeAt g m tr = true) : EngineNames g m tr f := by
+  unfold Replay at r
+  unfold agreeAt at a
+  unfold EngineNames
+  split at r
+  · rename_i ctx starts s rest hl
+    obtain ⟨w, hw, d⟩ := path_last r.2
+    obtain ⟨ws, fault, hs, ng⟩ := diagnose_gap d
+    rw [hl] at a ⊢
+    simp only [hw, hs] at a ⊢
+    rw [(orders_agree_iff hs ng).mpr a, d]
+  · cases r
+
+theorem engineNames_iff {g : Graph} {m : String} {tr : List Val} {f : Failure} :
+    engineNames g m tr f = true ↔ EngineNames g m tr f := by
+  unfold engineNames EngineNames
+  split <;> simp
+
+/-- `checkReported` is exactly a checked replay and the checked agreement condition. -/
+theorem checkReported_iff {g : Graph} {m : String} {tr : List Val} {f : Failure} :
+    checkReported g m tr f = true ↔ checkReplay g m tr f = true ∧ agreeAt g m tr = true := by
+  constructor
+  · intro h
+    refine ⟨by simp only [checkReported, Bool.and_eq_true] at h; exact h.1, ?_⟩
+    have e := reported_agree h
+    have r := (checkReported_sound h).1
+    unfold Replay at r
+    unfold agreeAt
+    split at r
+    · rename_i ctx starts s rest hl
+      obtain ⟨w, hw, d⟩ := path_last r.2
+      obtain ⟨ws, fault, hs, ng⟩ := diagnose_gap d
+      rw [hl] at e ⊢
+      simp only [hw] at e ⊢
+      rw [hs]
+      exact (orders_agree_iff hs ng).mp e
+    · cases r
+  · intro ⟨h, a⟩
+    simp only [checkReported, Bool.and_eq_true]
+    exact ⟨h, engineNames_iff.mpr (replay_engine (checkReplay_sound h) a)⟩
 
 end SourceSem

@@ -88,20 +88,24 @@ The fragment leaves open which failure is reported first when a state has severa
 
 Whether some failure exists does not depend on the order (`engine_none_iff`), so neither do `Safe` and the existence of a `Violation`. Where nothing is a gap, the two orders name the same failure exactly when `ordersAgree` holds (`orders_agree_iff`): no slot fails, or the step does not fault and the first failing slot faults or no slot faults. They differ in two shapes only: a failing slot beside a faulting step, where the engine names the slot, and a false slot before a faulting one, where the engine names the false slot.
 
-Since the receipt certifies the engine's answer, `checkReported` accepts a failure only when the trace replays to it under `diagnose` and `engineDiagnose` names it at the last state. Where the orders disagree, no failure is certified for the trace (`reported_agree`), and `evidence` in `SemOutcome` withholds the receipt. `source_reported` and `receipt_sound` carry `EngineNames` beside the replay.
+Since the receipt certifies the engine's answer, `checkReported` accepts a failure only when the trace replays to it under `diagnose` and `engineDiagnose` names it at the last state. It is exactly a checked replay and the checked condition `agreeAt` at the last state (`checkReported_iff`), and a replay with `agreeAt` gives the engine's report (`replay_engine`). Where the orders disagree, no failure is certified for the trace (`reported_agree`), and `evidence` in `SemOutcome` withholds the receipt. `receipt_sound` keeps its statement; `receipt_reported` and `source_reported` add `EngineNames`.
 
-The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures/orders_range.spock`. Each records the failure `spock check --json` reported.
+`engineDiagnose` is a model of the engine's order, checked only against the probes below. That it matches the engine on every graph is a trusted step.
+
+The controls in `SemEngineControls` run on `fixtures/orders.spock` and `fixtures/orders_range.spock`. `failuresAt` checks which failures are present at the last state. Each control records the failure `spock check --json` reported.
 
 | Control | Failures at the last state | Engine | `diagnose` | Certified |
 | --- | --- | --- | --- | --- |
-| `two_false` | two false invariants | first | first | yes |
+| `two_false` | two false invariants | first | first | yes, the second is not |
+| `two_faults` | two faulting invariants | first | first | yes, the second is not |
 | `fault_then_false` | faulting invariant, then a false one | the fault | the fault | yes |
-| `deadlock_and_false` | false invariant, no successors | invariant | invariant | yes |
+| `deadlock_and_false` | false invariant, deadlock | invariant | invariant | yes, the deadlock is not |
 | `step_fault`, `deadlock_only` | one failure | it | it | yes |
 | `duplicates` | the same invariant listed twice | occurrence 0 | occurrence 0 | yes, occurrence 1 is not |
 | `lost_update` | `State::no_lost_update` | it | it | yes |
 | `false_then_fault` | false invariant, then a faulting one | the false one | the fault | no |
 | `step_fault_and_false` | false invariant, faulting step | invariant | step fault | no |
+| `step_fault_and_fault` | faulting invariant, faulting step | invariant | step fault | no |
 | `range_and_fault` | generated range check false, faulting invariant | slot 0 | the fault | no |
 
 ## Declared types meeting values

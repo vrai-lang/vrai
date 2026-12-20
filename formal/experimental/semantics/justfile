@@ -89,9 +89,10 @@ experimental-semantics-domain runner out:
         check_module "$m" >> "$out/domain.txt"
     done
     cat "$out/domain.txt"
-    for t in orders_agree_iff engine_none_iff reported_agree false_then_fault step_fault_and_false range_and_fault \
-        finite_claim source_closure source_replay source_reported receipt_sound one_proc_claim two_procs_claim \
-        two_procs_reported; do
+    for t in orders_agree_iff engine_none_iff reported_agree replay_engine checkReported_iff two_faults \
+        false_then_fault step_fault_and_false step_fault_and_fault range_and_fault finite_claim \
+        source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
+        two_procs_claim two_procs_reported; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
