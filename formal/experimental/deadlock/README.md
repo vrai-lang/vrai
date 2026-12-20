@@ -1,8 +1,47 @@
-# F0029 deadlock feasibility (#585 and #586)
+# F0029 experimental deadlock checking (#585 and #586)
 
-Research probes only, based on `94bcd76a5`. No receipt or new CLI capability.
-The installed driver still rejects enabled deadlock checking at Rust
-`Inputs::load` and Lean `RustSearchLinks.align`.
+## Enabled closures
+
+The strict Rust parent includes initialization and type checks on every
+search. It adds deadlock exactly when enabled by the independently lowered
+program. The observed execution, exported program, staged packet and
+reconstructed request inventory must agree. The Lean decoder and the
+kernel's Observed premise check the ordered mandatory list separately.
+Links.deadlockPolicy ties that list to the IR, Scope binding, production
+translation and F0029 source header. Alignment checks Tr.deadlockOf, and
+Evidence requires the independent source reader to agree on policy and
+slots. Terminal exemptions remain outside this fragment.
+
+For two_phase_handshake.spock the setting is absent, hence enabled.
+The four scalar rows come from the original Rust search. RustScalarFront
+checks the recording pass and pending work against the production call
+schedule. RustScalarAlign checks translation, effect discipline and
+alignment on that result, with a kernel equality for the proposed request
+references. RustScalarEstablished joins these facts to the plain pass and
+the existing row theorem. No atom domain, specialized model name or
+handwritten transition relation enters these proof templates.
+
+The only issuance endpoint is Run.verified. Its downstream test derives
+ReceiptFor and ElabSafe, checks the absent setting and mandatory list,
+and rejects a count of three. Capture decoding and quotation, compiled
+response rendering, process custody and the build of installed objects
+remain trusted. A diagnostic reconstruction cannot attest to Rust custody.
+
+The closure-capture recipe uses an installed child for the Rust parent
+tests. The closure-controls and closure-proof recipes stage data for
+separate guarded Lean invocations. The closure-refusals recipe requires
+engine exit 11 to remain visible with strict exit 15 and no evidence.
+A fault on the same three states fails with strict exit 150. Enabled
+violation replay and set-valued two_phase rows remain out of scope.
+Disabled closures and disabled named replay retain their original paths.
+
+## Feasibility baseline
+
+The following measurements and estimates describe the earlier research
+probes at `7947e925d`, using the installation at `94bcd76a5`. At that
+baseline both Rust Inputs::load and Lean RustSearchLinks.align excluded
+enabled deadlock checks. The historical stage recipe checks this refusal
+and therefore requires the baseline installation.
 
 ## Conditional reach of a policy change
 

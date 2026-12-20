@@ -44,3 +44,20 @@ closure-controls captures out:
         mkdir "$out/$model"
         cp {{quote(captures)}}/"$model/rust-run.json" "$out/$model/"
     done
+
+closure-refusals install:
+    python3 -IB refusals.py {{quote(install)}}
+
+# Compile separately on a guarded host. The production and test leaves
+# consume the same input. This diagnostic route cannot render claim.json.
+closure-proof captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -m 700 "$out"
+    cp {{quote(captures)}}/mc/rust-run.json "$out/"
+    cd ../f0029
+    cp RustSearch{Kernel,Front,Edges,Sweep,Inventory,Statements}.lean "$out/"
+    cp RustScalar{Front,Align,Established}.lean "$out/"
+    sed '1s/^import InstanceRustInventory$/import RustScalarEstablished/' RustSearchVerify.lean > "$out/RustSearchVerify.lean"
+    cp RustScalarReceiptControls.lean "$out/RustSearchReceiptControls.lean"
