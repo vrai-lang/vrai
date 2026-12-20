@@ -1,0 +1,28 @@
+default:
+    @just --list
+
+# Stage a fresh source-only build. No imports from a sibling checkout or installation.
+experimental-effects-stage exporter out:
+    python3 -IB stage_effects.py {{quote(exporter)}} {{quote(out)}}
+
+# All checks run sequentially through the fleet guard.
+experimental-effects-inputs runner exporter out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /private/tmp/* ]]
+    just experimental-effects-stage {{quote(exporter)}} "$out"
+    version=$(cat ../../Surface/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cd "$out"
+    for leaf in Surface/Syntax ScopeIdentity SemObservation SemValue SemFrame SemEval SemSystem \
+        SemCheck SemVerdict SemChunks ChunkPlan Surface/Json SemQuote EffectGraphs EffectInputs EffectProbe; do
+        python3 -IB -c 'import os, time
+    while max(os.getloadavg()) >= 14:
+        print("waiting for load", os.getloadavg(), flush=True)
+        time.sleep(30)'
+        echo "checking $leaf"
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$leaf.olean" "$leaf.lean"
+    done
