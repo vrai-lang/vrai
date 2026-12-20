@@ -85,3 +85,7 @@ closure-proof captures out model="mc":
 # Exercise the typed reporting boundary independently of a verifier installation.
 replay-report guard:
     python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock_report --lib --features experimental-evidence evidence::
+
+# Validate the replies saved by the installed strict acceptance run.
+replay-replies reports:
+    uv run --no-project --with jsonschema==4.26.0 python -IB packet_schema.py --reports {{quote(reports)}}

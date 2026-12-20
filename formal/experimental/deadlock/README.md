@@ -59,7 +59,22 @@ Disabled closures and disabled named replay retain their original paths.
 ## Experimental mandatory replay
 
 The private v2 packet carries the original exit-11 trace and its origin.
-The parent still withholds installed certification at this checkpoint.
+The accepted installation has no replay pin. It continues to return strict
+15 with no evidence. The isolated installer candidate includes the reviewed
+halt graph digest in the manifest sealed into the CLI. It requires the
+exact selection, enabled policy and retained engine result. An added newline
+in the spec must still produce the same engine trace with strict 15 and no
+verifier launch. A changed manifest and a recomputed seal on disk must fail
+before search.
+
+Only the isolated candidate may attempt issuance. Its acceptance gate
+matches the input digest and result from the final Run.verified process to
+the claim consumed by the strict parent. The required result is engine 11,
+strict 1 and a source-model mandatory violation. The raw deadlock observation
+remains visible. No named predicate or other mandatory check earns evidence.
+Check the saved claims with `replay-replies REPORTS`. The CI projection is
+separate from issuance and all five captures must pass the statement audit.
+
 Use `replay-report` for the typed evidence tests. After `closure-capture`,
 `closure-controls` stages the five captures and shared replay modules.
 Use `closure-proof CAPTURES OUT halt` for the scalar kernel proof and

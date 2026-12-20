@@ -113,8 +113,12 @@ parent compares them with the retained execution. Lean separately
 requires the source, Scope binding, translation and IR to agree.
 Engine exit 11 with a nonempty chronological trace, matching origin,
 empty cover and empty name is the only deadlock packet. The strict
-parent continues to withhold certification until the installed
-`Run.verified` path is enabled. A guard fault is an error, never a deadlock.
+parent withholds certification on the accepted installation. Only the
+isolated replay candidate seals a `deadlock_replay` graph pin into the
+checker manifest. It also requires the exact `halt.spock` selection and
+the reviewed export. This admits a proof attempt. Issuance still requires
+the response from `Run.verified` on this invocation’s packet. A guard
+fault is an error, never a deadlock.
 
 The strict exit 15 for unreviewed enabled closures applies only within
 the explicit-invariant capture slice. The existing

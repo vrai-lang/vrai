@@ -64,5 +64,26 @@ def check(captures: Path) -> None:
             reject("enabled replay with matching inventory", dict(packet, program=program, mandatory=ENABLED))
 
 
+def replies(reports: Path) -> None:
+    schema = json.loads(SCHEMA.read_bytes())
+    validator = Draft202012Validator(schema).evolve(schema=schema["$defs"]["claim"])
+    for model in ("one_proc", "two_procs", "three_rms", "mc", "halt"):
+        reply = json.loads((reports / f"{model}.json").read_bytes())["claim"]
+        validator.validate(reply)
+        version = 1 if model == "halt" else 2
+        other = dict(reply, schema=f"vrai.rust-search-claim/{version}")
+        if validator.is_valid(other):
+            raise ValueError(f"{model}: accepted crossed reply version")
+        if model == "halt":
+            for extra in (dict(slot=0), dict(name="State::bounded"), dict(occurrence=0),
+                          dict(traceStates=0)):
+                if validator.is_valid(dict(reply, result={**reply["result"], **extra})):
+                    raise ValueError(f"accepted malformed mandatory reply {extra}")
+        print(f"{model}: checked installed reply and rejected crossed schema")
+
+
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--reports":
+        replies(Path(sys.argv[2]))
+    else:
+        check(Path(sys.argv[1]))
