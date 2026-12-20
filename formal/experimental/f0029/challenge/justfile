@@ -45,3 +45,29 @@ check runner modules dump fixture out: (stage dump fixture out)
         (cd "$out" && "{{python_bin}}/python3" -B "$runner" --lean-path "$out:$modules" "$lean" \
             -j1 -M16384 -DwarningAsError=true -o "$leaf.olean" "$leaf.lean") 2>&1 | tee "$out/$leaf.log"
     done
+
+# Supply current experimental-driver-modules and a new private output path.
+cohort runner modules dump out: preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    mkdir -m 700 "$out"
+    for fixture in publish bounded_publish tcommit; do
+        just check {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$fixture" "$out/$fixture"
+    done
+    just readings "$out"
+
+readings out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just --justfile ../model-evidence/justfile cohort-readings {{quote(out)}}
+    cd {{quote(out)}}
+    for entry in publish:15 bounded_publish:15 tcommit:19; do
+        dir=${entry%:*}
+        [[ $(grep -hF 'depends on axioms:' "$dir"/*.log | wc -l) -eq ${entry#*:} ]]
+        if grep -hF 'depends on axioms:' "$dir"/*.log | grep -vF '[propext, Classical.choice, Quot.sound]'; then exit 1; fi
+        for theorem in structuralEverySize structuralAnchor; do
+            grep -Fx "'F0029.Induction.Run.$theorem' depends on axioms: [propext, Classical.choice, Quot.sound]" "$dir/FamilyInductionEvidence.log"
+        done
+    done

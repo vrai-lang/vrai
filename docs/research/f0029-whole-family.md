@@ -62,3 +62,57 @@ map needs independent revalidation before integration. The production
 cost baseline is [tcommit](f0029-family-tcommit.md#marginal-cost), with
 11 family-specific modules and 55 theorem declarations. Count structural
 proof generation separately from the unautomated production obligations.
+
+## Checkpoints 5–8 · Reassessment
+
+The [shared bridge](../../formal/experimental/f0029/challenge/FamilyInductionEvidence.lean)
+uses uniqueness of the successful `produce` result to identify the checked
+model from #587 with the one proven safe by induction. It transports
+source safety through `ModelAgreement.safety` to the emitted model.
+`structuralEverySize` takes only a size and positivity. It returns
+`Exact` and `StructuralSafety` for that very `instanceAtSize`, including
+size, `Result`, full agreement and `Safe (emittedModel n)`.
+`structuralAnchor` joins the original export to the result projected
+onto the actual request list, retaining the header. Load readiness,
+fault-free nonempty initialization, preservation and local safety come
+from induction. No second initialization proof is required.
+
+There are zero handwritten family-specific terms or hypotheses in this
+bridge. Remaining input obligations are the fragment and the inductiveness
+of all requested properties together, including any generated bound.
+Record induction reasons over arbitrary encoded columns. For instance,
+an enumeration column cannot be assumed to equal one of its constructors
+without a proved restriction. Progress uses the sufficient fixed-actor
+test from the sheet. A failed proof leaves an obligation open. The
+single-map regression has a different shape (one doubly universal
+request and deadlock disabled) outside the author's record fragment.
+
+The [development gate](../../formal/experimental/f0029/challenge/justfile)
+uses the `cohort` recipe with absolute paths to the lane runner, current
+driver modules, exporter and a fresh output directory. It pins mise
+Python 3.14.7 by versioned path and digest. The stage chooses development
+templates explicitly to test both interfaces. It does not exercise
+automatic selection. The host must supply current `RecordGenerator`.
+The first bounded run refused an integer column because the old G4
+cache predated M6. Rebuilding that module from this branch in a private
+directory fixed the mismatch without altering the cache or any pins.
+
+| Input | Guarded leaves | Preservation goals | Wall s | Last five leaves s | Peak bytes | Axiom reports |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| publish | 9 | 1 | 13.260 | 5.634 | 1,087,799,296 | 15 |
+| bounded publish | 9 | 1 | 9.147 | 4.441 | 1,109,934,080 | 15 |
+| tcommit | 9 | 3 | 13.219 | 5.946 | 1,178,681,344 | 19 |
+
+These are direct sequential lane runs with the current generator, cached
+dependencies and a fresh directory per input. Peak is the largest leaf
+RSS. The last five leaves check action, start, predicates, model and
+the joint conclusion. The separate `readings` check passed on the
+captured outputs, including all 49 reports with only `propext`,
+`Classical.choice` and `Quot.sound`. No host acceptance, installation,
+independent protocol result or production certification is counted here.
+
+Proceed to installed integration after review. Require evidence before
+claim emission in proposal and verification. Preserve complete phase
+accounting in Rust and the independent report reader. Test automatic
+selection on development files before freezing. The production gap
+above remains unchanged.
