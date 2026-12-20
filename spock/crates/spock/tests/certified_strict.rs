@@ -287,3 +287,24 @@ fn a_resolution_changed_during_the_run_is_rejected_with_identical_files() {
     // The swap happened and the graph still loads: the rejection is the changed resolution.
     assert!(spec.join("a/X.spock").exists());
 }
+
+#[test]
+fn unsupported_refinement_exits_fifteen_without_search_or_certifying_the_invariant() {
+    let run = Run::new(ACCEPT);
+    run.spec("abs.spock", include_str!("refines-keying/abs.spock"));
+    let file = run.spec("refines.spock", include_str!("refines-keying/refines.spock"));
+    let strict = ["check", "--experimental-certified-run", "--experimental-require-certification"];
+    let (code, out) = run.spock_model(&strict, &file, "m");
+    assert_eq!(code, 15, "{out}");
+    assert_eq!(out["engine"], Value::Null);
+    let report: spock_report::evidence::wire::ReportRecord =
+        serde_json::from_value(out["evidence"].clone()).unwrap();
+    assert_eq!(report.raw.exit, None);
+    assert_eq!(report.certified_claims, 0);
+    let [invariant, refinement] = report.claims.as_slice() else { panic!("{report:?}") };
+    use spock_report::evidence::{ClaimKind, ClaimStatus};
+    assert_eq!(invariant.key.kind, ClaimKind::Invariant);
+    assert!(matches!(invariant.certified, ClaimStatus::Unchecked(_)));
+    assert_eq!(refinement.key.kind, ClaimKind::Refinement);
+    assert!(matches!(refinement.certified, ClaimStatus::Unsupported(_)));
+}

@@ -70,7 +70,7 @@ Run `just evidence-test` for the unit tests, doctests and strict CLI controls. T
 3. The CLI runs `certified-check` itself on the exact artifact bytes, with a 600 s limit, and records the verdict with `CheckerVerdict::from_process` over the digest of those bytes. No verdict is read from a file, a flag or stdin.
 4. The candidate (outcome, identity, coverage, receipt) is decoded from the same bytes, and `accept` binds it to the CLI's identity and inventory. `requested` must equal `observed`. Tool pins arrive only as a digest and match only when it equals the digest of the CLI's own pins. The artifact's serialized `program` must equal the CLI's own lowering, since coverage is keyed from it.
 5. The CLI re-reads the source graph, its resolution edges and its lowered program, and re-pins the tools, afterwards. A change is a rejection (150), including a new module that shadows an imported item while every file's content stays the same. The checker's verdict counts only when the checker read the whole artifact.
-6. A model with a non-default `expect` is unsupported (15), classified from the CLI's own lowering before any collector or checker runs; its `raw.exit` is null.
+6. A model with a refinement request or a non-default `expect` is unsupported (15). The CLI classifies it from its own lowering before the collector or checker runs. Its `raw.exit` is null. A refinement refusal marks the refinement requests unsupported and leaves independent requests unchecked.
 
 It prints one JSON object: `verdict`, `exit`, `invocation`, `files` (the source graph, relative to the root), `evidence` (`vrai.evidence-report/1`), `engine` (the search's exit and public report) and `error`.
 
@@ -83,6 +83,14 @@ Not yet bound: binding values (a strict run selects no bindings, and the artifac
 - Two occurrences of one expression at two sites are two requests, and each needs its own result.
 - Two records equal in everything but the index are one occurrence transported twice, and the inventory rejects them.
 - An unresolved request stays in the inventory with its location and reason. It is unsupported in the certified tier.
+
+### Refinement requests
+
+Each effective `refines` entry contributes one F0023 request. Its `name` is the resolved target spec. Its `origin.refinement` contains the qualified `mapping`, the written entry's `site` and its zero-based list `position`. Its `occurrence` follows the model's source invariants, step properties and temporal properties. Repeating the same spec and mapping creates distinct requests.
+
+The experimental loader retains this provenance alongside the IR. The CLI matches the generated step by function ID and checks the step and initial and fairness property spans against the entry before excluding those generated checks from the source inventory. Missing or mismatched checks fail as evidence errors. Display labels have no role in identity. Refinement certification remains open under [#518](https://github.com/vrai-lang/vrai/issues/518).
+
+Run `just experimental-refines-keying strict SPOCK` with an installed strict binary. Use `just experimental-refines-keying proof SPOCK` with a build that includes the experimental proof-only driver. Both controls require an unsupported report and exit 15.
 
 ## Decisions for the coordinator
 

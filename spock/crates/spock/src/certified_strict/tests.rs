@@ -326,3 +326,58 @@ fn refines_is_one_source_request_instead_of_generated_step_and_initial_checks() 
     assert_eq!(refinement.key.name.as_str(), "abs::main");
     assert_eq!(refinement.key.occurrence, 1);
 }
+
+#[test]
+fn inherited_refinements_keep_the_resolved_pair_and_each_written_occurrence() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/refines-keying/mixed.spock");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let selection =
+        Selection::of(&[path.canonicalize().unwrap()], Some("inherited"), None).ok().unwrap();
+    let mut local = Local::load(&selection).map_err(|e| e.detail).unwrap();
+    let model = selection.model_key().ok().unwrap();
+    let read = |program: &Program| inventory(&model, program, &local.names).map_err(|e| e.detail);
+    let goals = read(&local.program).unwrap();
+    let keys: Vec<_> = goals.requests().iter().map(|r| &r.key).collect();
+    assert_eq!(keys.len(), 7);
+    assert_eq!(keys[0].kind, ClaimKind::Invariant);
+    assert_eq!(keys[1].kind, ClaimKind::StepProperty);
+    assert_eq!(keys[1].name.as_str(), "S::same");
+    assert_eq!(keys[2].kind, ClaimKind::Temporal);
+    assert_eq!(keys[2].name.as_str(), "S::live");
+    let expected = [
+        ("abs::main", "S::one", "abs::main via S::one"),
+        ("abs::main", "S::two", "main via S::two"),
+        ("fair", "S::one", "fair via S::one"),
+        ("abs::main", "S::one", "abs::main via S::one"),
+    ];
+    for (index, (target, map, written)) in expected.into_iter().enumerate() {
+        let key = keys[index + 3];
+        assert_eq!(key.kind, ClaimKind::Refinement);
+        assert_eq!(key.name.as_str(), target);
+        assert_eq!(key.occurrence as usize, index + 3);
+        let Origin::Refinement { site, mapping, position } = &key.origin else { panic!("{key:?}") };
+        assert_eq!(mapping.as_str(), map);
+        assert_eq!(*position as usize, index);
+        assert_eq!(site.file.as_str(), "mixed.spock");
+        assert_eq!(&source[site.lo as usize..site.hi as usize], written);
+        let wire = serde_json::to_vec(key).unwrap();
+        assert_eq!(&serde_json::from_slice::<RequestKey>(&wire).unwrap(), key);
+    }
+    // Display labels are irrelevant, but a missing check or crossed mapping must fail closed.
+    let program = &mut local.program;
+    for id in &program.model.step_properties[1..] {
+        program.fns[id.index()].name = "renamed step".to_owned();
+    }
+    for property in &mut program.model.properties[1..] {
+        property.name = "renamed property".to_owned();
+    }
+    assert_eq!(read(program).unwrap(), goals);
+    let mut crossed = program.clone();
+    crossed.model.refinements[0].map = program.model.refinements[1].map;
+    assert!(read(&crossed).is_err());
+    let mut missing = program.clone();
+    missing.model.step_properties.remove(1);
+    assert!(read(&missing).is_err());
+    program.model.properties.remove(4); // The fair spec's generated fairness check.
+    assert!(read(program).is_err());
+}
