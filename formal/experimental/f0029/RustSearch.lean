@@ -2,6 +2,7 @@ import RustSearchLinks
 import RustSearchRows
 import RustSearchIR
 import SemVerdict
+import SemEngine
 import SemDomain
 import SemOutcome
 
@@ -10,7 +11,7 @@ import SemOutcome
    a second set of states or for which request should have failed. -/
 namespace F0029.RustSearch
 open Pipeline
-open SourceSem.Outcome (FiniteViolation agrees source_closure source_replay)
+open SourceSem.Outcome (FiniteViolation agrees source_closure source_reported)
 
 inductive Result where
   | closure (entries : Nat)
@@ -54,8 +55,9 @@ inductive Evidence (p : Packet) (a : Links p) : Answer → Result → Prop
     Finite.Certified a.core (.failure (.invariant i slot owner member) (traceOf p xs)) →
     SourceSem.namesSlot p.graph p.id.model (.predicateFalse slot) (.request i) = true →
     sourceRows p.program xs = some ss →
-    SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse slot) = true →
+    SourceSem.checkReported p.graph p.id.model ss (.predicateFalse slot) = true →
     FiniteViolation limits p.graph p.id.model p.options ss (.predicateFalse slot) →
+    SourceSem.EngineNames p.graph p.id.model ss (.predicateFalse slot) →
     SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
     Evidence p a (.invariant name xs) (.invariant name i slot xs.length)
 
@@ -97,15 +99,16 @@ def validate (p : Packet) (a : Links p) (agree : agrees p.graph p.id.model a.bin
     let ⟨ok⟩ ← requireFact "F0029 replay" (Finite.accepts a.core candidate = true)
     let ⟨names⟩ ← requireFact "source slot mismatch"
       (SourceSem.namesSlot p.graph p.id.model (.predicateFalse slot) (.request i) = true)
-    let ⟨source⟩ ← requireFact "source replay"
-      (SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse slot) = true)
+    let ⟨source⟩ ← requireFact "source replay or engine diagnosis mismatch"
+      (SourceSem.checkReported p.graph p.id.model ss (.predicateFalse slot) = true)
     have ir := replay_ok raw
-    have bad := source_replay (call := p.call) (f := .predicateFalse slot)
+    have report := source_reported (call := p.call) (f := .predicateFalse slot)
       (why := .invariant occ) a.plainOK a.bound agree read.2 source
-    return ⟨.invariant name i slot xs.length,
-      .invariant (owner := owner) (member := member) identity.1 identity.2 atIndex read.1 bad.2.2
-        ir.1 ir.2 (sameRows mapped) (Witness.replayNamedInvC_sound named)
-        (Finite.certify a.core candidate a.ready ok) names mapped source bad.1 bad.2.1⟩
+    return ⟨.invariant name i slot xs.length, by
+      obtain ⟨bad,engine,bindings,resolution⟩ := report
+      exact .invariant (owner := owner) (member := member) identity.1 identity.2 atIndex read.1
+        resolution ir.1 ir.2 (sameRows mapped) (Witness.replayNamedInvC_sound named)
+        (Finite.certify a.core candidate a.ready ok) names mapped source bad engine bindings⟩
 
 def Established (p : Packet) (r : Result) : Prop := ∃ a : Links p, Evidence p a p.answer r
 
@@ -127,23 +130,37 @@ theorem inspect_sound {p : Packet} {r : Result} (h : inspect p = .ok r) : Establ
     have e : v.val = r := Except.ok.inj h
     exact e ▸ v.property
 
-/-- Rust can stop at a false invariant before expanding the state. If
-    source replay rejects that diagnosis, even a legal trace and a false
-    predicate do not suffice to certify the reported failure. -/
+/-- Both checks concern the same chronological rows and physical slot. -/
+theorem report_checked {p : Packet} {name xs ss i slot n}
+    (reported : p.answer = .invariant name xs)
+    (rows : sourceRows p.program xs = some ss)
+    (h : inspect p = .ok (.invariant name i slot n)) :
+    SourceSem.checkReported p.graph p.id.model ss (.predicateFalse slot) = true := by
+  obtain ⟨a,e⟩ := inspect_sound h
+  rw [reported] at e
+  cases e with
+  | invariant _ _ _ _ _ _ _ _ _ _ _ mapped accepted _ _ _ =>
+    rw [rows] at mapped
+    cases mapped
+    exact accepted
+
 theorem refuse_mismatch {p : Packet} {name xs ss i slot n}
     (reported : p.answer = .invariant name xs)
     (rows : sourceRows p.program xs = some ss)
     (rejected : SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse slot) = false) :
-    inspect p ≠ .ok (.invariant name i slot n) := by
-  intro h
-  obtain ⟨a,e⟩ := inspect_sound h
-  rw [reported] at e
-  cases e with
-  | invariant _ _ _ _ _ _ _ _ _ _ _ mapped accepted _ _ =>
-    rw [rows] at mapped
-    cases mapped
-    rw [rejected] at accepted
-    cases accepted
+    inspect p ≠ .ok (.invariant name i slot n) :=
+  fun h => Bool.eq_false_iff.mp rejected
+    (SourceSem.checkReported_iff.mp (report_checked reported rows h)).1
+
+/-- If the two orders disagree at the last state, no choice of reported
+    invariant slot can turn the trace into an accepted diagnosis. -/
+theorem refuse_disagreement {p : Packet} {name xs ss i slot n}
+    (reported : p.answer = .invariant name xs)
+    (rows : sourceRows p.program xs = some ss)
+    (disagree : SourceSem.agreeAt p.graph p.id.model ss = false) :
+    inspect p ≠ .ok (.invariant name i slot n) :=
+  fun h => Bool.eq_false_iff.mp disagree
+    (SourceSem.checkReported_iff.mp (report_checked reported rows h)).2
 
 def verify (raw : Lean.Json) : Except String Result := (decode raw).bind inspect
 
@@ -157,4 +174,5 @@ theorem verify_sound {raw : Lean.Json} {r : Result} (h : verify raw = .ok r) :
 #print axioms verify_sound
 #print axioms check
 #print axioms refuse_mismatch
+#print axioms refuse_disagreement
 end F0029.RustSearch

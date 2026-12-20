@@ -82,7 +82,7 @@ theorem matchesResult_sound {p : Packet} {r : Result} (h : matchesResult p r = t
 
 run_cmd do
   for decl in [``replay_ok, ``Links.translated, ``validate, ``check, ``refuse_mismatch,
-      ``verify_sound, ``matchesResult_sound] do
+      ``refuse_disagreement, ``verify_sound, ``matchesResult_sound] do
     let axs ← Lean.collectAxioms decl
     unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
       throwError "unapproved dependency in {decl}"

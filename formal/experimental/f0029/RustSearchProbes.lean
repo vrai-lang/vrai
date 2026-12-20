@@ -59,6 +59,9 @@ def exercise (role : String) (p : Packet) : Except String Unit := do
       observed := {p.observed with exit := 0, origin := none}})
     let tr := traceOf p rows
     let some ss := sourceRows p.program rows | throw "missing source trace"
+    unless SourceSem.agreeAt p.graph p.id.model ss &&
+        SourceSem.engineNames p.graph p.id.model ss (.predicateFalse 0) do
+      throw "reported invariant lacks diagnosis agreement"
     if replayB a.ir 1 rows then throw "IR accepted wrong occurrence"
     if Pipeline.Witness.replayNamedInvC a.translation.model.M tr 1 then
       throw "production translation accepted wrong slot"
@@ -66,6 +69,8 @@ def exercise (role : String) (p : Packet) : Except String Unit := do
       throw "F0029 accepted wrong slot"
     if SourceSem.checkReplay p.graph p.id.model ss (.predicateFalse 1) then
       throw "source accepted wrong slot"
+    if SourceSem.engineNames p.graph p.id.model ss (.predicateFalse 1) then
+      throw "engine order named wrong slot"
     if SourceSem.checkReplay p.graph p.id.model ss .stepFault ||
         SourceSem.checkReplay p.graph p.id.model ss (.predicateFault 0) then
       throw "source accepted a fault in place of the reported false invariant"
