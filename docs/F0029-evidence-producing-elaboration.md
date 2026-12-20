@@ -387,6 +387,16 @@ The [receipt bridge](research/f0029-receipt-bridge.md) derives this endpoint
 on two development families by combining generated outcomes with existing
 G4 translation proofs. A #585 receipt applies only to its finite anchor.
 The first whole-family challenge failed and remains closed to retries.
+The disclosed barrier is now a development regression in
+`formal/experimental/f0029/fixtures/barrier`. The experimental record
+generator proves membership in nullary enums at initialization and
+after every return, separately from the requested invariants. Progress
+may choose an enabled actor from the current state. Preservation and
+fault freedom still cover every actor. On the safe barrier the generated
+`DriverUniversal` proof establishes structural safety and production
+request agreement for every positive size with deadlock checking enabled.
+Installed integration and a production `ElabSafe` proof for this family
+remain open.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
 

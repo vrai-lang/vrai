@@ -44,8 +44,8 @@ def start := recordValue (Parametric.initialMap 2 waiting) []
 def run (v : Val) := evalActionM Surface.elabCfg (Model.env v) (translatedAction 2).a
 
 theorem represented (xs : List Val) :
-    Parametric.Record.rep 2 Val.set (recordValue finished xs) :=
-  ⟨finished,_,xs,rfl,Parametric.initialTable 2 sent⟩
+    Parametric.Record.rep 2 Val.set (fun f _ => ∀ i, f i = sent) (recordValue finished xs) :=
+  ⟨finished,_,xs,rfl,Parametric.initialTable 2 sent,fun _ => rfl⟩
 
 theorem blockedCase :
     observed (instanceAtSize 2 (by decide)) blocked = false ∧ run blocked = ([],false) := by

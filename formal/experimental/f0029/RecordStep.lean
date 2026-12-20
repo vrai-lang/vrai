@@ -11,9 +11,27 @@ set_option linter.unusedSimpArgs false
 -- Expose membership under set union and aliasing at each table write.
 -- Keep an unclosed VC as an unsolved goal for the proposal diagnostic.
 macro "preserve_record" : tactic => `(tactic| (
-  simp [invariant,write,mem_canonSet,key_inj,int_mem_range] at *
+  simp [wellFormed,invariant,write,mem_canonSet,key_inj,int_mem_range] at *
   repeat' apply And.intro
   all_goals first | (solve | grind) | skip))
+
+-- Positivity discharges actor-independent choices. For dependent guards
+-- reason about the impossibility of all alternatives being blocked.
+macro "progress_record " h:ident : tactic => `(tactic| (
+  haveI inhabited : Nonempty (Fin _) := ⟨⟨0,$h⟩⟩
+  first
+    | (solve
+       | obtain ⟨i⟩ := inhabited
+         refine Exists.intro i ?_
+         preserve_record)
+    | (solve | preserve_record)
+    | (solve
+       | apply Classical.byContradiction
+         intro blocked
+         simp [wellFormed,invariant,mem_canonSet,key_inj,int_mem_range,not_or,
+           not_and,Classical.not_forall] at *
+         grind)
+    | skip))
 
 run_cmd do
   let (code,count) ← Lean.ofExcept (Record.generate checked true)

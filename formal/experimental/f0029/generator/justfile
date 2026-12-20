@@ -20,3 +20,62 @@ leaf shared out module:
     printf '%q ' python3 -B "$runner" --lean-path "$out:$shared" "$lean" -j1 -M16384 \
         --root=.. -DwarningAsError=true -o "$out/$module.olean" "$src"
     printf '\n'
+
+# Public development regression only. Never invoke the challenge scorer.
+barrier-input dump out variant="safe":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    variant={{quote(variant)}}
+    [[ "$out" = /private/tmp/* && ! -e "$out" && "$variant" =~ ^(safe|mutant)$ ]]
+    just --justfile ../challenge/justfile preflight
+    just --justfile ../justfile experimental-action-input {{quote(dump)}} "$PWD/../fixtures/barrier/$variant.spock" example "$out"
+    printf %s Peer > "$out/family"
+
+# Rebuild the driver proof leaves from a previously exported graph.
+stage input out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    input={{quote(input)}}
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && ! -e "$out" ]]
+    just --justfile ../challenge/justfile preflight
+    mkdir -m 700 "$out"
+    cp "$input"/{surface.json,selection,family} "$out/"
+    cp ../DriverSelect.lean "$out/InductionSelect.lean"
+    cp ../RecordBase.lean "$out/ParametricBase.lean"
+    cp ../RecordStep.lean "$out/ParametricStep.lean"
+    cp ../{DriverProbe,ParametricInput,FamilyActionEvidence,DriverUniversal}.lean "$out/"
+    cp ../model-evidence/Family{Start,Predicate,Model}Evidence.lean "$out/"
+    cp ../challenge/FamilyInductionEvidence.lean "$out/"
+
+# Extend a freshly staged bridge translation for the publish sample.
+publish-sample generator out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && -f "$out/translation" && ! -e "$out/RecordRules.olean" ]]
+    cmp ../FamilySetColumn.lean "$out/FamilyColumn.lean"
+    cp {{quote(generator)}}/RecordRules.olean "$out/"
+    for module in FamilyAgreement FamilyEffect FamilySamples; do
+        cp "../$module.lean" "$out/"
+        echo "$module" >> "$out/translation"
+    done
+
+# Execute the emitted command from the fresh proof directory.
+case-leaf shared generator out module:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shared={{quote(shared)}}
+    generator={{quote(generator)}}
+    out={{quote(out)}}
+    module={{quote(module)}}
+    [[ "$out" = /private/tmp/* && "$out" != *:* && "$module" =~ ^[A-Za-z]+$ ]]
+    [[ -f "$out/$module.lean" && -f "$generator/RecordGenerator.olean" && -f "$shared/DriverInput.olean" ]]
+    just --justfile ../challenge/justfile preflight
+    runner=/Users/vera/github/vrai/.codex-fleet/delivery-v2/lane_lean.py
+    version=$(cat ../../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    printf '%q ' python3 -B "$runner" --lean-path "$out:$generator:$shared" "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$module.olean" "$module.lean"
+    printf '\n'

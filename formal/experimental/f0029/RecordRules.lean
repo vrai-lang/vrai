@@ -2,8 +2,8 @@ import ParametricLogic
 import InductionProgress
 
 /- A total symbolic table paired with an arbitrary product of other columns.
-The columns need no well-formedness assumptions. Their values (including
-the contents of every message set) are constrained by the supplied checks. -/
+The representation carries a separately proved domain predicate. Reads
+still reflects exactly the supplied checks, including on malformed rows. -/
 namespace F0029.Induction.Parametric.Record
 open Machine TypedTLA Pipeline Pipeline.SymEval
 
@@ -52,20 +52,20 @@ run_cmd audit ``actor
 end Offers
 
 variable {X : Type} {n : Nat} {c : Checked g name}
-  {encode : X → Val} {inv : (Fin n → Val) → X → Prop}
+  {encode : X → Val} {valid inv : (Fin n → Val) → X → Prop}
   {m : Entries} {f : Fin n → Val} {x : X}
 
 def state (encode : X → Val) (m : Entries) (x : X) := Val.pair (.map m) (encode x)
 
-def rep (n : Nat) (encode : X → Val) (v : Val) : Prop :=
-  ∃ (m : Entries) (f : Fin n → Val) (x : X), v = state encode m x ∧ Table m f
+def rep (n : Nat) (encode : X → Val) (valid : (Fin n → Val) → X → Prop) (v : Val) : Prop :=
+  ∃ (m : Entries) (f : Fin n → Val) (x : X), v = state encode m x ∧ Table m f ∧ valid f x
 
 def Reads (c : Checked g name) (encode : X → Val) (inv : (Fin n → Val) → X → Prop) :=
   ∀ m f x, Table m f → (observed c (state encode m x) = true ↔ inv f x)
 
-theorem asserted (reads : Reads c encode inv) (t : Table m f) (good : inv f x) :
-    assertion c (rep n encode) (state encode m x) :=
-  ⟨⟨m,f,x,rfl,t⟩,(reads m f x t).mpr good⟩
+theorem asserted (reads : Reads c encode inv) (t : Table m f) (good : valid f x ∧ inv f x) :
+    assertion c (rep n encode valid) (state encode m x) :=
+  ⟨⟨m,f,x,rfl,t,good.1⟩,(reads m f x t).mpr good.2⟩
 
 def initialRecord (n : Nat) (a tail : Val) : Outcomes :=
   retR (pairR (match rows (fun _ => .ok a) (canonSet (atoms n)) with
@@ -82,8 +82,9 @@ theorem initialRecord_eq (n : Nat) (a tail : Val) :
 
 theorem start (reads : Reads c encode inv) {a : Val}
     (ready : c.load = .ready) (free : c.source.assumptions = [])
-    (init : c.source.initial = initialRecord n a (encode x)) (good : inv (fun _ => a) x) :
-    Initialization c (rep n encode) := by
+    (init : c.source.initial = initialRecord n a (encode x))
+    (good : valid (fun _ => a) x ∧ inv (fun _ => a) x) :
+    Initialization c (rep n encode valid) := by
   have h := asserted reads (initialTable n a) good
   rw [initialRecord_eq] at init
   constructor
@@ -95,15 +96,15 @@ theorem start (reads : Reads c encode inv) {a : Val}
     exact hv.symm ▸ h.1
 
 theorem advance (reads : Reads c encode inv)
-    (ok : ∀ m f x, Table m f → inv f x →
-      AllResults (assertion c (rep n encode)) (c.source.successors (state encode m x)))
-    (live : ∀ m f x, Table m f → inv f x → can (c.source.successors (state encode m x))) :
-    Preservation c (rep n encode) ∧ Safety c (rep n encode) := by
+    (ok : ∀ m f x, Table m f → valid f x ∧ inv f x →
+      AllResults (assertion c (rep n encode valid)) (c.source.successors (state encode m x)))
+    (live : ∀ m f x, Table m f → valid f x ∧ inv f x → can (c.source.successors (state encode m x))) :
+    Preservation c (rep n encode valid) ∧ Safety c (rep n encode valid) := by
   constructor
-  · rintro _ ⟨⟨m,f,x,rfl,t⟩,h⟩
-    exact (ok m f x t ((reads m f x t).mp h)).2
-  · rintro _ ⟨⟨m,f,x,rfl,t⟩,h⟩
-    have prior := (reads m f x t).mp h
+  · rintro _ ⟨⟨m,f,x,rfl,t,wf⟩,h⟩
+    exact (ok m f x t ⟨wf,(reads m f x t).mp h⟩).2
+  · rintro _ ⟨⟨m,f,x,rfl,t,wf⟩,h⟩
+    have prior := And.intro wf ((reads m f x t).mp h)
     exact ⟨(ok m f x t prior).1,observations c h,fun _ => live m f x t prior⟩
 
 run_cmd audit ``start

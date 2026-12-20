@@ -1,0 +1,85 @@
+type Peer;
+
+type Seat = | Cold | Run | Wait | Through
+
+type Phase = | Boot | Gather | Release
+
+struct State {
+    seat: Map<Peer, Seat>,
+    booted: Set<Peer>,
+    phase: Phase,
+}
+
+impl State {
+    action init() -> State {
+        State { seat: { x -> Cold for x: Peer }, booted: {}, phase: Boot }
+    }
+
+    action boot(self, x: Peer) -> State {
+        require (self.phase == Boot && self.seat[x] == Cold);
+        Self { ..self, seat: self.seat.update(x, Run), booted: self.booted | {x} }
+    }
+
+    action start(self) -> State {
+        require (self.phase == Boot && all y: Peer { y in self.booted });
+        Self { ..self, phase: Gather }
+    }
+
+    action arrive(self, x: Peer) -> State {
+        require (self.phase == Gather && self.seat[x] == Run);
+        Self { ..self, seat: self.seat.update(x, Wait) }
+    }
+
+    action open(self) -> State {
+        require (self.phase == Gather && all y: Peer { self.seat[y] == Wait });
+        Self { ..self, phase: Release }
+    }
+
+    action pass(self, x: Peer) -> State {
+        require (self.phase == Release && self.seat[x] == Wait);
+        Self { ..self, seat: self.seat.update(x, Through) }
+    }
+
+    action close(self) -> State {
+        require (self.phase == Release && all y: Peer { self.seat[y] == Through });
+        Self { ..self, phase: Gather }
+    }
+
+    action reset(self, x: Peer) -> State {
+        require (self.phase == Gather && self.seat[x] == Through);
+        Self { ..self, seat: self.seat.update(x, Run) }
+    }
+
+    action next(self) -> State {
+        any {
+            any x: Peer { self.boot(x) },
+            self.start(),
+            any x: Peer { self.arrive(x) },
+            self.open(),
+            any x: Peer { self.pass(x) },
+            self.close(),
+            any x: Peer { self.reset(x) },
+        }
+    }
+
+    // No peer is released while another has yet to arrive.
+    fn property(self) -> Bool {
+        !(self.phase == Release) || all x: Peer { (self.seat[x] == Wait || self.seat[x] == Through) }
+    }
+
+    // A peer is booted exactly when it has left Cold, and only Boot has peers not booted.
+    fn strengthening(self) -> Bool {
+        all x: Peer {
+            ((x in self.booted) || self.seat[x] == Cold)
+                && (!(x in self.booted) || !(self.seat[x] == Cold))
+                && (self.phase == Boot || (x in self.booted))
+        }
+    }
+}
+
+model example {
+    type Peer = {n1, n2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::property, State::strengthening];
+}
