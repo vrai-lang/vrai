@@ -226,6 +226,8 @@ class External:
     imports: list[str]
     path: list[str]
     inventory: str
+    # Endpoints audited here that the build's own inventory does not list.
+    extra: tuple[str, ...] = ()
 
 
 M82_FAMILIES = [
@@ -248,7 +250,8 @@ EXTERNAL = [
                   + ["Independence.Discovery.independence"],
                   allowlist="si05"),
              "si05", ["SpecializationAudit", "SpecializationDiscoveryGate"], ["lib"],
-             "formal/experimental/independence/SpecializationAudit.lean"),
+             "formal/experimental/independence/SpecializationAudit.lean",
+             ("Independence.Discovery.independence",)),
 ]
 
 
@@ -287,8 +290,10 @@ def external_case(runner: Path, root: Path, build: Path, out: Path, ext: Externa
     """Audit one external leaf in a fresh directory, against its own build."""
     case = ext.case
     own = external_inventory(ext, root)
-    require(set(own) <= set(case.endpoints) and len(own) == len(set(own)),
-            f"{case.name}: endpoints without a reviewed case: {sorted(set(own) - set(case.endpoints))}")
+    require(own and len(own) == len(set(own)) and set(own).isdisjoint(ext.extra)
+            and set(own) | set(ext.extra) == set(case.endpoints),
+            f"{case.name}: the build audits {sorted(own)}, the reviewed case "
+            f"{sorted(set(case.endpoints) - set(ext.extra))}")
     work = out / case.name
     work.mkdir()
     lane = Lane(runner, build / ext.path[-1], out / "audit")
@@ -650,6 +655,9 @@ CONSUMERS = {
         "F0029.Induction.Run.transfer": "F0029.Induction.Run.certified"},
 }
 CONSUMERS["record"] = CONSUMERS["parametric"]
+CONSUMERS["si05"] = {
+    "Independence.Selector.ofReduction": "Independence.Selector.heldRecorded",
+    "Independence.Selector.Recorded.stable": "Independence.Selector.heldObservations"}
 
 INVENTORY = "driver.py:inventory"
 TYPED = "each listed member is well typed"
@@ -669,7 +677,6 @@ FILTER = "the stated meaning excludes states the model constraints reject"
 M82 = r"^⊢>Pipeline\.Surface\.ElabSafe>Pipeline\.Safe"
 NOTDEAD = M82 + r">Pipeline\.Model\.Local>Pipeline\.Model\.NotDead Eq$"
 SI05_RECORDED = r"^⊢>Independence\.Selector\.Recorded"
-SI05_DOMAIN = "domain:a condition the SI-05 theorem is stated under"
 RULES: list[tuple[str, str, str]] = [
     # M8.2 production families (60f366d42).
     ("hypothesis", r"@m82_.*@^#[02] data Nat$", "domain:every family size and slot index"),
@@ -695,7 +702,15 @@ RULES: list[tuple[str, str, str]] = [
     # SI-05 gate (26314a8c1). Every binder is one the theorem quantifies over.
     ("hypothesis", r"@si05@^#\d+ (data|instance) ", "domain:every argument the SI-05 theorem "
      "quantifies over"),
-    ("hypothesis", r"@si05@^#\d+ prop ", SI05_DOMAIN),
+    # A lemma's premises are closed by the endpoint that applies it; the
+    # schedule memberships are the claim's own domain.
+    ("hypothesis", r"@si05@^#2 prop ∀$", "construction"),
+    ("hypothesis", r"@si05@^#(4 prop Independence\.Selector\.Recorded|[89] prop "
+     r"Independence\.Source\.Fits)$", "construction"),
+    ("hypothesis", r"@si05@^#(5|6|7|10|11|12|13) prop (Membership\.mem|HasSubset\.Subset)$",
+     "domain:the claim covers each schedule that retains the site"),
+    ("hypothesis", r"@si05@^#5 prop Eq$",
+     "domain:independence is claimed for an assessment the gate accepted"),
     ("conditional", r"@si05@" + SI05_RECORDED + r" (Independence\.Source\.Fits|Membership\.mem)$",
      "semantic:Recorded quantifies over every fitting schedule and its members"),
     ("conditional", r"@si05@" + SI05_RECORDED + r"∃\.Independence\.Profile\.inputs Membership\.mem$",
