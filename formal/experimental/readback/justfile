@@ -98,8 +98,10 @@ stage install retained plain out:
     } > "$out/ReadBackEdges.lean"
     for model in tail zero; do
         if [[ "$model" == tail ]]; then role=Tail; else role=Zero; fi
-        sed -e "s/@MODEL@/$model/g" -e "s/@ROLE@/$role/g" \
-            ReadBackTranslate.lean.in > "$out/ReadBackTranslate$role.lean"
+        for step in Translate Publish; do
+            sed -e "s/@MODEL@/$model/g" -e "s/@ROLE@/$role/g" \
+                "ReadBack$step.lean.in" > "$out/ReadBack$step$role.lean"
+        done
         for mode in Plain Recorded; do
             if [[ "$mode" == Plain ]]; then record=false; else record=true; fi
             name="$role$mode"

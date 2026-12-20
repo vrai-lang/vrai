@@ -1,0 +1,70 @@
+import ReadBackInventory
+import ReadBackSites
+import ReadBackLowering
+namespace F0029.RustSearch.ReadBack.Tests
+open Pipeline Pipeline.Surface
+
+set_option maxRecDepth 32768
+set_option Elab.async false
+set_option maxHeartbeats 8000000
+set_option cbv.maxSteps 1200000
+attribute [local cbv_opaque] String.hash Std.HashMap.toList
+attribute [local cbv_eval] Tr.trBlockA.eq_def Tr.trA.eq_def Tr.tr.eq_def
+  Tr.trFields.eq_def Tr.trDest.eq_def Tr.trAt.eq_def Tr.trPath.eq_def Tr.tyDom.eq_def
+  Tr.typeDom.eq_def Tr.binderDom.eq_def Tr.Tm.tup.eq_def
+  Tr.trAny.eq_def Tr.inlineA.eq_def Tr.bindParamsA.eq_def
+  Tr.trMethod.eq_def Tr.trBinary.eq_def Tr.Tm.field.eq_def
+  Tr.trBlockAt.eq_def Tr.trBlock.eq_def Tr.trQuant.eq_def
+  Tr.trLet.eq_def Tr.trLetValue.eq_def Tr.trCall.eq_def
+
+namespace @ROLE@Translation
+
+def ref := written% "@MODEL@"
+def src := (Keyed.binding @MODEL@ @MODEL@Core.layout).get (by decide +kernel)
+
+def published : {x // Keyed.published st full.val = .ok x} := by
+  refine ⟨?_, ?_⟩
+  rotate_left
+  conv => lhs; cbv
+
+def resolved : {x // CertifiedRun.resolve st ref.expr = .ok x} := by
+  refine ⟨?_, ?_⟩
+  rotate_left
+  conv => lhs; cbv
+
+theorem written : CertifiedRun.refs st "invariants" = [ref.expr] := by
+  kernel_rfl
+
+theorem alignment :
+    alignOne @MODEL@ st src.1 src.2 0 (@MODEL@Core.core.source.index 0) ref published.val.claim = .ok () := by
+  simp -zeta only [alignOne,resolved.property]
+  kernel_rfl
+
+def inventory : Keyed.Inventory @MODEL@Input.admitted @MODEL@Core st full.val @MODEL@Wire.2 where
+  observation := by decide +kernel
+  layout := @MODEL@Produced.2.1
+  declarations := by kernel_rfl
+  recorded := by kernel_rfl
+  bound := src.1
+  entry := src.2
+  source := by kernel_rfl
+  independent := SourceSem.Outcome.agrees_sound (by kernel_rfl)
+  pub := published.val
+  production := published.property
+  behavior := by kernel_rfl
+  ref := ref
+  projected := by kernel_rfl
+  written := written
+  aligned := alignment
+
+theorem attached :
+    ∃ s t, Front.run @MODEL@.graph @MODEL@.id.model = .ok s ∧
+      Tr.trFull s = .ok t ∧ Tr.accept @MODEL@.graph @MODEL@.id.model = .ok t ∧
+      t.model.M = candidate ∧
+      Lowering.checkLowering @MODEL@Input.admitted.ir candidate = true ∧
+      Nonempty (Keyed.Inventory @MODEL@Input.admitted @MODEL@Core s t @MODEL@Wire.2) :=
+  ⟨st,full.val,front,full.property,accepted,same,@MODEL@Translated.lowered,⟨inventory⟩⟩
+
+end @ROLE@Translation
+
+end F0029.RustSearch.ReadBack.Tests
