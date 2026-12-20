@@ -1,0 +1,6 @@
+struct Abs { n: 0..=1 }
+impl Abs {
+    action init() -> Abs { Abs { n: 0 } }
+    action next(self) -> Abs { self }
+}
+spec main { init = Abs::init; next = Abs::next; }
