@@ -271,18 +271,22 @@ def family_endpoint(summary: dict, production: bool) -> str:
 
 
 def admission(result: dict, *, production: bool) -> dict:
-    """Only a successful structural probe may report a production capability gap."""
+    """Select applicability before reporting a failed initialization."""
     if "production_gap" not in result:
         return result
-    gap = result["production_gap"]
-    require(result["outcome"] == "candidate" and set(result) == {"outcome", "production_gap"}
+    structural = result.copy()
+    gap = structural.pop("production_gap")
+    failed_start = (set(structural) == {"outcome", "reason"}
+                    and structural["outcome"] == "inconclusive"
+                    and isinstance(structural["reason"], str) and structural["reason"])
+    require((structural == {"outcome": "candidate"} or failed_start)
             and set(gap) == {"reason", "deadlock", "generated", "assumptions"}
             and type(gap["deadlock"]) is bool and type(gap["generated"]) is int
             and gap["generated"] in (0, 1) and isinstance(gap["assumptions"], list)
             and isinstance(gap["reason"], str) and gap["reason"], "malformed production capability")
     if family_endpoint(gap, production) == PRODUCTION_ENDPOINT:
         return dict(outcome="unsupported", reason="production proof capability: " + gap["reason"])
-    return dict(outcome="candidate")
+    return structural
 
 
 def induction_claim(q: dict, summary: dict, *, production: bool = False) -> dict:

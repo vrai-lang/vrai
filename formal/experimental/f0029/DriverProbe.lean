@@ -110,14 +110,13 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
     let _ ← generate false
     let _ ← generate true
     gap := productionGap g h
-  if !startsOK c then
+  let structural := if startsOK c then Json.mkObj [("outcome",.str "candidate")] else
     let reason := startFailure c target.source.frame.header.invs.length
-    return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str ("initialization: " ++ reason))]
-  let candidate := Json.mkObj [("outcome",.str "candidate")]
-  let some reason := gap | return candidate
+    Json.mkObj [("outcome",.str "inconclusive"),("reason",.str ("initialization: " ++ reason))]
+  let some reason := gap | return structural
   -- Same policy inputs as DriverSelect.summary. Only the installed supervisor
   -- knows which endpoint is required. Structural admission is unchanged.
-  return candidate.setObjVal! "production_gap" (Json.mkObj [
+  return structural.setObjVal! "production_gap" (Json.mkObj [
     ("reason",.str reason), ("deadlock",toJson target.model.deadlock),
     ("generated",toJson (target.source.index 0)),
     ("assumptions",toJson (target.source.frame.header.assumptions.refs.map (·.id.text)))])

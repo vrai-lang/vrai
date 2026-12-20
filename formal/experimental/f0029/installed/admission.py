@@ -26,7 +26,14 @@ TABLE = Path(__file__).resolve().parents[1] / "challenge/GrammarResults.tsv"
 def cases() -> dict[str, str]:
     with TABLE.open(newline="") as stream:
         return {r["probe"]: r["source_sha256"] for r in csv.DictReader(stream, delimiter="\t")
-                if r["exit"] in ("0", "150") and r["probe"] not in PRE_ATTEMPT}
+                if (r["exit"] in ("0", "150") and r["probe"] not in PRE_ATTEMPT)
+                or r["probe"] == "initial-false"}
+
+
+def direct_dispatch(data: bytes) -> bytes:
+    original = b"any { any x: Actor { self.mark(x) }, self.stay() }"
+    require(data.count(original) == 1, "unexpected dispatcher")
+    return data.replace(original, b"self.stay()")
 
 
 def prepare(work: Path, installation: Path, survey: Path) -> None:
@@ -37,12 +44,11 @@ def prepare(work: Path, installation: Path, survey: Path) -> None:
         data = (survey / key / "source" / entry).read_bytes()
         require(digest(data) == sha, f"changed development source {key}")
         inputs[key] = data
-    require(len(inputs) == 35 and DEFECTS <= inputs.keys(), "incomplete development controls")
-    # This additional input should still use structural induction even on a
-    # production installation. Only the copy in the private work area changes.
-    original = b"any { any x: Actor { self.mark(x) }, self.stay() }"
-    require(inputs["bounded"].count(original) == 1, "unexpected bounded source")
-    inputs["bounded-global"] = inputs["bounded"].replace(original, b"self.stay()")
+    require(len(inputs) == 36 and DEFECTS <= inputs.keys(), "incomplete development controls")
+    # Cross the dispatch boundary with two different endpoint policies and
+    # with a false initial observation. Only private copies change.
+    for key in ("bounded", "initial-false"):
+        inputs[key + "-global"] = direct_dispatch(inputs[key])
     graphs = {}
     for key, data in inputs.items():
         entry = key + ".spock"
@@ -60,8 +66,17 @@ def check(work: Path) -> None:
     rows = decode((work / "readings.json").read_bytes())
     candidate = {"outcome": "candidate"}
     bounded = rows.pop("bounded-global")
+    mixed = rows.pop("initial-false-global")
     require(rows.keys() == cases().keys() and decode((work / "proposal.json").read_bytes())
             == candidate, "missing probes or changed reference")
+    initial = rows.pop("initial-false")
+    require(initial == dict(outcome="inconclusive", reason="initialization: start[0] slot 0 "
+                            "invariants[0] State::valid is false")
+            and driver.admission(mixed, production=False) == initial,
+            "lost structural initialization diagnosis")
+    require(driver.admission(mixed, production=True) == dict(
+        outcome="unsupported", reason="production proof capability: " + GAPS["global-dispatch"]),
+        "initial failure masked unsupported production dispatch")
     for name, reason in GAPS.items():
         row = rows[name]
         require(row.get("production_gap", {}).get("reason") == reason,
@@ -90,7 +105,7 @@ def check(work: Path) -> None:
         else:
             raise ValueError("malformed probe became an admission decision")
     print("PASS 9 production refusals, 7 positives and 19 remaining failures admitted,"
-          " 3 structural policies, 2 malformed probes rejected")
+          " 3 structural policies, mixed initialization precedence, 2 malformed probes rejected")
 
 
 if __name__ == "__main__":
