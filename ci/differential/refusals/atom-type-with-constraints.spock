@@ -1,0 +1,17 @@
+// F0029 refuses (unsupported, "expected a final nonempty list of resolved state constraints
+// on an inline model") the unused atom type of atom-type-without-parameter.spock when the
+// model has constraints. With a `take(self, p: Port)` action in next it is certified.
+// Minimized from directed seed 162, then by hand.
+type Port;
+struct S { owner: Port }
+impl S {
+    action init() -> S { any p: Port { S { owner: p } } }
+    fn admits(self) -> Bool { true }
+    action next(self) -> S { self }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    constraints = [S::admits];
+}

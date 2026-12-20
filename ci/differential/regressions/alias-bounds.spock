@@ -1,0 +1,25 @@
+// A literal range alias used as a field, a binder and a map key. raise stops at the alias's
+// upper bound, so the search stays inside 0..=2.
+// expect rust~f0029 agree
+// expect rust~production agree
+type Tier = 0..=2;
+struct S { tier: Tier, load: Map<Tier, 0..=1> }
+impl S {
+    action init() -> S { S { tier: 0, load: { t -> 0 for t: Tier } } }
+    action raise(self) -> S {
+        require self.tier < 2;
+        S { ..self, tier: self.tier + 1 }
+    }
+    action fill(self, t: Tier) -> S {
+        require self.load[t] < 1;
+        S { ..self, load: self.load.update(t, 1) }
+    }
+    action next(self) -> S { any { self.raise(), any t: Tier { self.fill(t) } } }
+    fn within(self) -> Bool { self.tier >= 0 && self.tier <= 2 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::within];
+    deadlock = false;
+}

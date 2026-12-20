@@ -1,0 +1,17 @@
+// F0029 refuses (unsupported, "requested model frame, declarations or typing") the same
+// unused atom type once the model also lists an inductive strengthening. Minimized from
+// directed seed 209, then by hand: the Seq field the minimizer kept is not needed.
+type Port;
+struct S { log: 0..=1 }
+impl S {
+    action init() -> S { S { log: 0 } }
+    fn log_ok(self) -> Bool { self.log <= 1 }
+    action next(self) -> S { self }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    invariants = [S::log_ok];
+    inductive = [S::log_ok];
+}

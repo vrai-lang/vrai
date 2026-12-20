@@ -1,0 +1,17 @@
+// F0029 refuses (unsupported, F0029.Machine.Stop.declarations) a model that binds an atom
+// type no action parameter uses. Using it in a Set field with an inline `any p: Port`
+// binder in next also refuses; an action with a `p: Port` parameter is certified.
+// Minimized from directed seed 163, then by hand.
+type Port;
+struct S { log: 0..=1 }
+impl S {
+    action init() -> S { S { log: 0 } }
+    fn log_ok(self) -> Bool { self.log <= 1 }
+    action next(self) -> S { self }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    invariants = [S::log_ok];
+}

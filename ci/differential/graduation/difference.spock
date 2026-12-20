@@ -1,0 +1,16 @@
+// Set difference stays outside the first graduation: F0029 must refuse it. A decided cell is listed under graduation.
+type Port;
+struct S { seen: Set<Port> }
+impl S {
+    action init() -> S { S { seen: {} } }
+    action see(self, p: Port) -> S { S { seen: self.seen | {p} } }
+    action drop(self, p: Port) -> S { S { seen: self.seen - {p} } }
+    action next(self) -> S { any p: Port { self.see(p), self.drop(p) } }
+    fn partial(self) -> Bool { exists q: Port { !(q in self.seen) } }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    invariants = [S::partial];
+}

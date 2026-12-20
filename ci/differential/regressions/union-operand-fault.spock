@@ -1,0 +1,17 @@
+// The right operand of the union overflows Int (2^63 - 1 + 1) on the first step, so the
+// fault happens inside a union operand, before the union is built.
+// expect rust~f0029 agree
+// expect rust~production agree
+struct S { marks: Set<Int>, n: Int }
+impl S {
+    action init() -> S { S { marks: {}, n: 9223372036854775807 } }
+    action mark(self) -> S { S { ..self, marks: self.marks | {self.n + 1} } }
+    action next(self) -> S { self.mark() }
+    fn ok(self) -> Bool { true }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    deadlock = false;
+}

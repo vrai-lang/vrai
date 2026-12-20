@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 import coverage_cases
-from driver import require
+from driver import SCRATCH, require
 from driver_report import report_for
 from finite_cases import SPECS, variants
 from induction_control import control, later_start, message_controls, parametric_control, table_controls
@@ -324,7 +324,7 @@ def regressions(cli: Path, out: Path) -> None:
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(dir="/private/tmp") as root:
+    with TemporaryDirectory(dir=SCRATCH) as root:
         finite_cases(Path(sys.argv[1]).resolve(), Path(root))
         induction_cases(Path(sys.argv[1]).resolve(), Path(root))
         regressions(Path(sys.argv[1]).resolve(), Path(root))

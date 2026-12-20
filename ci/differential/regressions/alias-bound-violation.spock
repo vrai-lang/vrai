@@ -1,0 +1,17 @@
+// raise has no upper guard, so the third step writes 3 into the alias 0..=2: a range
+// violation at the alias's bound, two states after the bound itself is reached.
+// expect rust~f0029 agree
+// expect rust~production agree
+type Tier = 0..=2;
+struct S { tier: Tier }
+impl S {
+    action init() -> S { S { tier: 0 } }
+    action raise(self) -> S { S { tier: self.tier + 1 } }
+    action next(self) -> S { self.raise() }
+    fn ok(self) -> Bool { true }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}

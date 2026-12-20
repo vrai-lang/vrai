@@ -1,0 +1,28 @@
+// layer-order.spock with the split arms swapped: Rust expands phase 3 first, meets the
+// step fault, and agrees with F0029 state by state.
+// expect rust~f0029 agree
+// expect rust~production agree
+struct S { credit: Nat, phase: 0..=3 }
+impl S {
+    action init() -> S { S { credit: 5, phase: 0 } }
+    action split(self) -> S {
+        require self.phase == 0;
+        any { S { credit: 0, phase: 3 }, S { credit: 5, phase: 1 } }
+    }
+    action bad(self) -> S {
+        require self.phase == 1;
+        S { ..self, phase: 2 }
+    }
+    action spend(self) -> S {
+        require self.phase == 3;
+        S { ..self, credit: self.credit - 1 }
+    }
+    action next(self) -> S { any { self.split(), self.bad(), self.spend() } }
+    fn phase_ok(self) -> Bool { self.phase != 2 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::phase_ok];
+    deadlock = false;
+}

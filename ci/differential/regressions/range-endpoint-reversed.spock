@@ -1,0 +1,15 @@
+// #584 control: range-endpoint-reuse.spock with the declarations reversed. Production Lean
+// enumerates Choice as {1, 2, 3} and refutes x != 1, as Rust does.
+type Choice = 1..=3;
+type Earlier = 0..2;
+struct S { x: 0..=3 }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action next(self) -> S { any i: Choice { S { x: i } } }
+    fn not_one(self) -> Bool { self.x != 1 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::not_one];
+}

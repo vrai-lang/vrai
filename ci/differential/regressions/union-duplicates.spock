@@ -1,0 +1,19 @@
+// Finite set union whose operands repeat elements: {p} | {p}, a literal {p, p} and a union
+// with the set itself. The invariant fails once both atoms are in the set.
+// expect rust~f0029 agree
+// expect rust~production agree
+type Port;
+struct S { seen: Set<Port> }
+impl S {
+    action init() -> S { S { seen: {} } }
+    action see(self, p: Port) -> S { S { seen: self.seen | {p} | {p} } }
+    action again(self, p: Port) -> S { S { seen: {p, p} | self.seen | self.seen } }
+    action next(self) -> S { any p: Port { self.see(p), self.again(p) } }
+    fn partial(self) -> Bool { exists q: Port { !(q in self.seen) } }
+}
+model m {
+    type Port = {p1, p2};
+    init = S::init;
+    next = S::next;
+    invariants = [S::partial];
+}

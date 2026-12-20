@@ -1,0 +1,26 @@
+// Minimized from directed seed 122. Two initial states: credit 0 violates credit_ok, and
+// credit 1 faults on its first step (Nat 1 - 2). Rust checks invariants as each state is
+// discovered and reports the violation of credit 0. F0029 reports the step fault of
+// credit 1, the first-listed initial state. Swapping the arms makes F0029 report the
+// violation (first-failure-order-swapped.spock), and fault-before-invariant.spock shows that
+// at a state that both violates and faults, F0029 reports the fault. Both answers are real
+// failures of the program; they differ in which failure is reported first.
+// expect rust~f0029 witness_order
+// expect rust~production agree
+// expect production~f0029 agree
+struct S { credit: Nat }
+impl S {
+    action init() -> S { any { S { credit: 1 }, S { credit: 0 } } }
+    action spend(self) -> S {
+        require self.credit >= 1;
+        S { credit: self.credit - 2 }
+    }
+    action next(self) -> S { self.spend() }
+    fn credit_ok(self) -> Bool { self.credit > 0 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::credit_ok];
+    deadlock = false;
+}

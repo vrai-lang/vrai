@@ -7,7 +7,7 @@ experimental-elaboration runner out:
     set -euo pipefail
     runner={{quote(runner)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$out" = /* ]]
     mkdir "$out/TypedTLA"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -209,7 +209,7 @@ experimental-frame runner out:
     set -euo pipefail
     runner={{quote(runner)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$out" = /* ]]
     mkdir "$out/Surface" "$out/Pipeline"
     mkdir -p "$out/Pipeline/Surface/GenG"
     version=$(cat ../../TypedTLA/lean-toolchain)
@@ -227,7 +227,7 @@ experimental-machine runner out: (experimental-row-controls runner out)
     set -euo pipefail
     runner={{quote(runner)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$out" = /* ]]
     mkdir -p "$out/Pipeline/Surface/GenG"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -251,7 +251,7 @@ experimental-atom runner modules study:
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     study={{quote(study)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$study" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     scratch=$(mktemp -d /private/tmp/f0029-inputs.XXXXXX)
@@ -295,7 +295,7 @@ experimental-integration runner modules study:
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     study={{quote(study)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$study" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
     scratch=$(mktemp -d /private/tmp/f0029-integration.XXXXXX)
@@ -351,7 +351,7 @@ experimental-cohort runner modules study:
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     study={{quote(study)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$study" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     scratch=$(mktemp -d /private/tmp/f0029-cohort.XXXXXX)
@@ -386,7 +386,7 @@ experimental-machine-census runner modules study suffix:
     modules={{quote(modules)}}
     study={{quote(study)}}
     suffix={{quote(suffix)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* && "$suffix" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$study" = /* && "$suffix" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     scratch=$(mktemp -d /private/tmp/f0029-census.XXXXXX)
@@ -409,7 +409,7 @@ experimental-suffix runner modules dump out:
     modules={{quote(modules)}}
     dump={{quote(dump)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* && "$out" = /private/tmp/* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$dump" = /* && "$out" = /private/tmp/* ]]
     root=$(git rev-parse --show-toplevel)
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -535,7 +535,7 @@ experimental-certification runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for module in CertificateControls TwoPhaseCertControls StoreCertControls; do
@@ -549,7 +549,7 @@ experimental-nbacc runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for module in NbaccTree NbaccSafety NbaccControls NbaccCompare; do
@@ -566,7 +566,7 @@ _experimental-symbolic runner modules family:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -586,7 +586,7 @@ experimental-bakery-initial runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/BakeryCompare.olean" -DwarningAsError=true BakeryCompare.lean
@@ -597,7 +597,7 @@ experimental-bosco runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     mkdir -p "$modules/SpockIR" "$modules/Pipeline/IR"
@@ -616,7 +616,7 @@ experimental-snapshot-safety runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -633,7 +633,7 @@ experimental-bakery-safety runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -651,7 +651,7 @@ experimental-ewd runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for module in EwdInput EwdProjection EwdTree EwdSafety EwdControls EwdCompare; do
@@ -664,7 +664,7 @@ experimental-chameneos runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -683,7 +683,7 @@ experimental-queens runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -699,7 +699,7 @@ experimental-substring runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -717,7 +717,7 @@ experimental-medium runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -739,7 +739,7 @@ experimental-fifo runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -756,7 +756,7 @@ experimental-btree runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -772,7 +772,7 @@ experimental-finite runner modules: (experimental-row-controls runner modules)
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -798,7 +798,7 @@ experimental-certified runner modules dump source name out limit="1024" recheck=
     out={{quote(out)}}
     limit={{quote(limit)}}
     recheck={{quote(recheck)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$dump" = /* ]]
     [[ "$source" = /* && "$out" = /private/tmp/* && "$limit" =~ ^[0-9]+$ ]]
     [[ -z "$recheck" || "$recheck" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
@@ -861,7 +861,7 @@ experimental-rejection runner modules folder:
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     folder={{quote(folder)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$folder" = /private/tmp/* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$folder" = /private/tmp/* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     cp FiniteReject.lean "$folder/"
@@ -878,7 +878,7 @@ experimental-certification-comparison runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for module in TwoPhaseKernel TwoPhaseExternal TwoPhaseCompiled TwoPhaseCompiledControl; do
@@ -894,7 +894,7 @@ experimental-snapshot-storage runner modules limit="300000":
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     limit={{quote(limit)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$limit" =~ ^[1-9][0-9]*$ ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$limit" =~ ^[1-9][0-9]*$ ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/SnapshotPages.olean" -DwarningAsError=true SnapshotPages.lean
@@ -922,7 +922,7 @@ experimental-induction-modules runner modules: (experimental-finite runner modul
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     build() {
@@ -948,7 +948,7 @@ experimental-induction runner modules dump source name out witness="" evidence="
     witness={{quote(witness)}}
     evidence={{quote(evidence)}}
     [[ -n "$witness" || "$evidence" = prove ]]
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$dump" = /* ]]
     [[ "$source" = /* && "$out" = /private/tmp/* && "$out" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -1138,7 +1138,7 @@ experimental-parametric-pilot runner modules dump out:
     modules={{quote(modules)}}
     dump={{quote(dump)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$dump" = /* ]]
     [[ "$out" = /private/tmp/* && "$out" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
@@ -1195,7 +1195,7 @@ experimental-driver-modules runner modules:
     set -euo pipefail
     runner={{quote(runner)}}
     modules={{quote(modules)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$modules" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator RecordRules RecordGenerator \
@@ -1212,8 +1212,8 @@ experimental-driver-install runner modules dump cli out:
     runner={{quote(runner)}}
     modules={{quote(modules)}}
     out={{quote(out)}}
-    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
-    [[ "$out" = /private/tmp/* && "$out" != *:* && -f "$modules/FiniteFiles.olean" ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) && "$modules" = /* && "$modules" != *:* ]]
+    [[ ( "$out" = /private/tmp/* || "$out" = /tmp/* ) && "$out" != *:* && -f "$modules/FiniteFiles.olean" ]]
     mkdir -m 700 "$out"
     cp {{quote(cli)}} "$out/spock"
     dir="$out/proof-only"
@@ -1244,7 +1244,7 @@ experimental-driver-cti installation:
     set -euo pipefail
     tools={{quote(installation)}}/proof-only
     runner=$(cat "$tools/runner")
-    [[ "$tools" = /* && "$runner" = /*/delivery-v2/lane_lean.py ]]
+    [[ "$tools" = /* && ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     tmp=$(mktemp -d /private/tmp/f0029-cti.XXXXXXXX)
@@ -1403,7 +1403,7 @@ experimental-instance-agreement installation family out:
     out={{quote(out)}}
     runner=$(cat "$tools/runner")
     [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
-    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) ]]
     test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
     test -z "$(git -C "$family" status --porcelain)"
     mkdir -m 700 "$out"
@@ -1537,7 +1537,7 @@ experimental-instance-readers installation family current pinned out:
     out={{quote(out)}}
     runner=$(cat "$tools/runner")
     [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
-    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) ]]
     test "$(git -C "$family" rev-parse HEAD)" = 989b0adf69d7ceb04fc25ceaabcfd51fe81fded2
     test -z "$(git -C "$family" status --porcelain)"
     mkdir -m 700 "$out"
@@ -1582,7 +1582,7 @@ experimental-instance-types installation family current pinned out:
     out={{quote(out)}}
     just experimental-instance-readers {{quote(installation)}} "$family" {{quote(current)}} {{quote(pinned)}} "$out"
     runner=$(cat "$tools/runner")
-    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     (cd "$family/formal/experimental/f0029" && just experimental-family-passes \
@@ -1616,7 +1616,7 @@ experimental-instance-constants installation family current pinned out:
     out={{quote(out)}}
     just experimental-instance-types {{quote(installation)}} {{quote(family)}} {{quote(current)}} {{quote(pinned)}} "$out"
     runner=$(cat "$tools/runner")
-    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    [[ ( "$runner" = /*/delivery-v2/lane_lean.py || "$runner" = /*/ci/guard/linux_lean.py ) ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     modules="$out/shared/modules"

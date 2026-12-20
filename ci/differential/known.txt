@@ -1,0 +1,7 @@
+# KEY PAIR CLASS REASON: reviewed disagreements a run tolerates. A listed entry that no
+# longer occurs fails the run, so the list cannot go stale.
+#
+# A different first failure is classified by kind, not listed here by seed: when Rust and
+# F0029 are both unsafe but report different failures, F0029's certified failure stands and
+# Rust's witness is checked on its own (witness.py). A certified witness makes the cell
+# witness_order; an uncertified one stays a disagreement and fails the run.

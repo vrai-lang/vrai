@@ -1,0 +1,972 @@
+{
+ "added": [
+  "examples/escrow_ghost.spock conserved_escrow",
+  "examples/escrow_ghost.spock leaked_fee",
+  "examples/fee_split_rational.spock exact_split",
+  "examples/fee_split_rational.spock rounding_dust",
+  "examples/fp_drift_vs_rational.spock exact_rational_sum",
+  "examples/fp_drift_vs_rational.spock f16_overflow_nan",
+  "examples/fp_drift_vs_rational.spock f32_accumulation_drift",
+  "examples/generic_pipeline.spock calibrated_batch",
+  "examples/generic_pipeline.spock unclipped_gain",
+  "examples/order_pipeline.spock unchecked_discount",
+  "examples/order_pipeline.spock validated_orders",
+  "examples/protocol_frames.spock bounded_telemetry",
+  "examples/protocol_frames.spock unchecked_drift",
+  "examples/quorum_rational.spock half_quorum_splits",
+  "examples/quorum_rational.spock supermajority_intersects",
+  "examples/token_bucket_rational.spock bounded_bucket",
+  "examples/token_bucket_rational.spock uncapped_burst",
+  "examples/wait_for_deadlock.spock ordered_locks",
+  "examples/wait_for_deadlock.spock unordered_locks",
+  "specs/ddmin.spock ddmin_dual_minimal",
+  "specs/ddmin.spock ddmin_monotone",
+  "specs/ddmin.spock ddmin_protocol",
+  "specs/ddmin.spock ddmin_protocol_singleton",
+  "specs/ddmin.spock ddmin_protocol_tight",
+  "specs/ddmin.spock ddmin_stateful",
+  "specs/ddmin.spock ddmin_tight_budget",
+  "specs/ddmin.spock ddmin_unbounded",
+  "specs/dst/spock_cache_dst.spock spock_cache_dst",
+  "specs/dst/spock_check_dst.spock spock_check_dst",
+  "specs/history_read_index.spock flat"
+ ],
+ "added_entries": [
+  "examples/escrow_ghost.spock",
+  "examples/fee_split_rational.spock",
+  "examples/fp_drift_vs_rational.spock",
+  "examples/generic_pipeline.spock",
+  "examples/order_pipeline.spock",
+  "examples/protocol_frames.spock",
+  "examples/quorum_rational.spock",
+  "examples/token_bucket_rational.spock",
+  "examples/wait_for_deadlock.spock",
+  "specs/ddmin.spock",
+  "specs/dst/spock_cache_dst.spock",
+  "specs/dst/spock_check_dst.spock",
+  "specs/history_read_index.spock"
+ ],
+ "current": {
+  "entries": 166,
+  "identities": 294,
+  "inventory_sha256": "04fd61b5dd634768da043e5659512a6c8b7840f29cdf7f341f92d068dcc50cce",
+  "revision": "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c"
+ },
+ "pinned": {
+  "entries": 153,
+  "identities": 264,
+  "inventory_sha256": "2b19640fc3c090b59e68be3f16b5e9f8289e3cd7807e2e94936eb73ea1902392",
+  "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20"
+ },
+ "removed": [],
+ "removed_entries": [],
+ "source_changed": [
+  {
+   "files": [
+    "examples/effects/init_order.spock"
+   ],
+   "identity": "examples/effects/init_order.spock m",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/keyed_log.spock"
+   ],
+   "identity": "examples/effects/keyed_log.spock mem",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/keyed_log.spock"
+   ],
+   "identity": "examples/effects/keyed_log.spock tail",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/token_ring.spock"
+   ],
+   "identity": "examples/effects/token_ring.spock bag",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/token_ring.spock"
+   ],
+   "identity": "examples/effects/token_ring.spock fifo",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/token_ring.spock"
+   ],
+   "identity": "examples/effects/token_ring.spock live",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/token_ring.spock"
+   ],
+   "identity": "examples/effects/token_ring.spock lossy",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/effects/two_counters.spock"
+   ],
+   "identity": "examples/effects/two_counters.spock m",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/sensor_trace.spock"
+   ],
+   "identity": "examples/sensor_trace.spock hidden_samples",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "examples/sensor_trace.spock"
+   ],
+   "identity": "examples/sensor_trace.spock stale_at_start",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/aba_asyn_byz.spock"
+   ],
+   "identity": "specs/aba_asyn_byz.spock four",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock abort_implies_no_vote",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock all_abort",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock all_commit",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock decision_reached_no_fault",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock stronger_ac3_1",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb.spock"
+   ],
+   "identity": "specs/acp_nb.spock two_participants",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_nb_wrong.spock"
+   ],
+   "identity": "specs/acp_nb_wrong.spock two_participants",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/acp_sb.spock"
+   ],
+   "identity": "specs/acp_sb.spock abort_implies_no_vote",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_sb.spock"
+   ],
+   "identity": "specs/acp_sb.spock ac5",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_sb.spock"
+   ],
+   "identity": "specs/acp_sb.spock decision_reached_no_fault",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_sb.spock"
+   ],
+   "identity": "specs/acp_sb.spock three_participants",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/acp_sb.spock"
+   ],
+   "identity": "specs/acp_sb.spock valid",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/allocator_implementation.spock",
+    "specs/scheduling_allocator.spock",
+    "specs/simple_allocator.spock"
+   ],
+   "identity": "specs/allocator_implementation.spock three_clients",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/alternating_bit.spock"
+   ],
+   "identity": "specs/alternating_bit.spock two_data",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/async_termination_detection.spock four",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/bcast_folklore.spock"
+   ],
+   "identity": "specs/bcast_folklore.spock four",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/binary_search.spock"
+   ],
+   "identity": "specs/binary_search.spock five_values",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/cat.spock"
+   ],
+   "identity": "specs/cat.spock even_boxes",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/cat.spock"
+   ],
+   "identity": "specs/cat.spock odd_boxes",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/cf1s_folklore.spock"
+   ],
+   "identity": "specs/cf1s_folklore.spock four_procs",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/chang_roberts.spock"
+   ],
+   "identity": "specs/chang_roberts.spock three",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/coffee_can.spock"
+   ],
+   "identity": "specs/coffee_can.spock hundred_beans",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/coffee_can.spock"
+   ],
+   "identity": "specs/coffee_can.spock thousand_beans",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/coffee_can.spock"
+   ],
+   "identity": "specs/coffee_can.spock three_thousand_beans",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/consensus.spock inductive",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/consensus.spock live",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/consensus.spock three_values",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/crdt.spock"
+   ],
+   "identity": "specs/crdt.spock mc",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/dijkstra_mutex.spock"
+   ],
+   "identity": "specs/dijkstra_mutex.spock four",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/dijkstra_mutex.spock"
+   ],
+   "identity": "specs/dijkstra_mutex.spock three",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/dining_philosophers.spock"
+   ],
+   "identity": "specs/dining_philosophers.spock anim",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/dining_philosophers.spock"
+   ],
+   "identity": "specs/dining_philosophers.spock five",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/dining_philosophers_pcal.spock"
+   ],
+   "identity": "specs/dining_philosophers_pcal.spock five",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/disruptor_mpmc.spock"
+   ],
+   "identity": "specs/disruptor_mpmc.spock mpmc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/disruptor_mpmc.spock"
+   ],
+   "identity": "specs/disruptor_mpmc.spock mpmc_liveliness",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/disruptor_spmc.spock"
+   ],
+   "identity": "specs/disruptor_spmc.spock spmc",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/elevator.spock"
+   ],
+   "identity": "specs/elevator.spock liveness_large",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/elevator.spock"
+   ],
+   "identity": "specs/elevator.spock liveness_medium",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/elevator.spock"
+   ],
+   "identity": "specs/elevator.spock safety_large",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/elevator.spock"
+   ],
+   "identity": "specs/elevator.spock safety_medium",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/elevator.spock"
+   ],
+   "identity": "specs/elevator.spock safety_small",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/ewd687a.spock"
+   ],
+   "identity": "specs/ewd687a.spock mc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/sync_termination_detection.spock"
+   ],
+   "identity": "specs/ewd840.spock json",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/sync_termination_detection.spock"
+   ],
+   "identity": "specs/ewd840.spock ring_of_3",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998.spock five",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998.spock four",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998.spock six",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998.spock small",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998.spock small_live",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998_chan.spock three",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock"
+   ],
+   "identity": "specs/ewd998_chan.spock trace",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/async_termination_detection.spock",
+    "specs/ewd998_pcal.spock"
+   ],
+   "identity": "specs/ewd998_pcal.spock three",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/flash_with_mutex.spock"
+   ],
+   "identity": "specs/flash_with_mutex.spock live",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/flash_with_mutex.spock"
+   ],
+   "identity": "specs/flash_with_mutex.spock mc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/hour_clock.spock"
+   ],
+   "identity": "specs/hour_clock.spock hc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/hour_clock.spock"
+   ],
+   "identity": "specs/hour_clock.spock hc2",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/hour_clock.spock"
+   ],
+   "identity": "specs/hour_clock.spock live",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/huang.spock"
+   ],
+   "identity": "specs/huang.spock five",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/inner_sequential.spock"
+   ],
+   "identity": "specs/inner_sequential.spock mc",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/inner_serial.spock"
+   ],
+   "identity": "specs/inner_serial.spock mc",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/internal_memory.spock"
+   ],
+   "identity": "specs/internal_memory.spock live",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/internal_memory.spock"
+   ],
+   "identity": "specs/internal_memory.spock two_procs",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/mc_reachability.spock"
+   ],
+   "identity": "specs/mc_reachability.spock graph_7",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/par_reach.spock",
+    "specs/reachable.spock"
+   ],
+   "identity": "specs/par_reach.spock mc",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/paxos.spock one_acceptor",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/paxos.spock three_acceptors",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/paxos.spock three_ballots",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/pcr_product.spock",
+    "specs/pcr_stages.spock"
+   ],
+   "identity": "specs/pcr_product.spock five",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/pcr_stages.spock"
+   ],
+   "identity": "specs/pcr_stages.spock five",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/prisoner.spock"
+   ],
+   "identity": "specs/prisoner.spock solo",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/prisoner.spock"
+   ],
+   "identity": "specs/prisoner.spock solo_light_unknown",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/prisoner.spock"
+   ],
+   "identity": "specs/prisoner.spock three",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/prisoner.spock"
+   ],
+   "identity": "specs/prisoner.spock three_light_unknown",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/prisoners.spock"
+   ],
+   "identity": "specs/prisoners.spock four",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/queens_pluscal.spock"
+   ],
+   "identity": "specs/queens_pluscal.spock four",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/quicksort.spock"
+   ],
+   "identity": "specs/quicksort.spock three_values",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/reachable.spock"
+   ],
+   "identity": "specs/reachable.spock mc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/readers_writers.spock"
+   ],
+   "identity": "specs/readers_writers.spock three",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/real_time_hour_clock.spock"
+   ],
+   "identity": "specs/real_time_hour_clock.spock mc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock effectively_false_a",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock effectively_false_b",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock exec_fair",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock insufficiently_fair_a",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock insufficiently_fair_b",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock insufficiently_fair_c",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock mc",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/replicated_log.spock"
+   ],
+   "identity": "specs/replicated_log.spock stuttering",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/scheduling_allocator.spock",
+    "specs/simple_allocator.spock"
+   ],
+   "identity": "specs/scheduling_allocator.spock refinement",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/scheduling_allocator.spock",
+    "specs/simple_allocator.spock"
+   ],
+   "identity": "specs/scheduling_allocator.spock three_clients",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/simple_allocator.spock"
+   ],
+   "identity": "specs/simple_allocator.spock three_clients",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/single_lane_bridge.spock"
+   ],
+   "identity": "specs/single_lane_bridge.spock two_each_way",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/span_tree.spock"
+   ],
+   "identity": "specs/span_tree.spock five_nodes",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/sync_termination_detection.spock"
+   ],
+   "identity": "specs/sync_termination_detection.spock seven",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/tcp.spock"
+   ],
+   "identity": "specs/tcp.spock two_peers",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/mc_reachability.spock",
+    "specs/tlcmc.spock"
+   ],
+   "identity": "specs/tlcmc.spock graph_7",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/two_phase_btm.spock"
+   ],
+   "identity": "specs/two_phase_btm.spock three_rms",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/vote_proof.spock three_acceptors",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/voting.spock three_acceptors",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/consensus.spock"
+   ],
+   "identity": "specs/voting.spock three_ballots",
+   "requests": false,
+   "settings": false
+  },
+  {
+   "files": [
+    "specs/internal_memory.spock",
+    "specs/write_through_cache.spock"
+   ],
+   "identity": "specs/write_through_cache.spock live",
+   "requests": false,
+   "settings": true
+  },
+  {
+   "files": [
+    "specs/internal_memory.spock",
+    "specs/write_through_cache.spock"
+   ],
+   "identity": "specs/write_through_cache.spock two_procs",
+   "requests": false,
+   "settings": false
+  }
+ ],
+ "unchanged": 152
+}

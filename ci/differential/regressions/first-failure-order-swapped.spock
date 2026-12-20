@@ -1,0 +1,20 @@
+// first-failure-order.spock with the two initial arms swapped: F0029 now reports the same
+// initial violation as Rust, so the reported failure follows initial-state source order.
+// expect rust~f0029 agree
+// expect rust~production agree
+struct S { credit: Nat }
+impl S {
+    action init() -> S { any { S { credit: 0 }, S { credit: 1 } } }
+    action spend(self) -> S {
+        require self.credit >= 1;
+        S { credit: self.credit - 2 }
+    }
+    action next(self) -> S { self.spend() }
+    fn credit_ok(self) -> Bool { self.credit > 0 }
+}
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = [S::credit_ok];
+    deadlock = false;
+}
