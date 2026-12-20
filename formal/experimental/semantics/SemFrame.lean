@@ -1354,7 +1354,11 @@ def admissionTypes (items : List Item) (fr : Frame) : ActionTypes.Types :=
     | .type ⟨_, _, .alias _, _⟩ => none
     | .type ⟨x, [], d, _⟩ => some (x.text, EffectTypes.payloads d)
     | _ => none
-  ActionTypes.typesFor fr.aliases fr.constTys definitions ordinary
+  let resultDeclared := items.any fun
+    | .struct s => s.name.text == "Result"
+    | .type t => t.name.text == "Result"
+    | _ => false
+  ActionTypes.typesFor fr.aliases fr.constTys definitions ordinary resultDeclared
 
 /-- The only impls omitted by the concrete pass are templates. As in
 `fn_items` and `monoImpl`, an inherent impl on an alias or built-in waits
@@ -1379,6 +1383,31 @@ def BodySite.concrete (items : List Item) : BodySite → Bool
 def concreteBodies (items : List Item) :=
   (bodyInventory items).filter fun b => b.site.concrete items
 
+/-- Type roots outside concrete callables. Rust elaborates ordinary storage
+and constants even when unused. Only selected effects supply operation
+signatures. Impl arguments belong to deferred blocks, and model handler
+bindings are bare names. Follow references to generic storage using the
+existing conservative name traversal, without instantiating templates. -/
+def declarationTypes (items : List Item) (fr : Frame) (bodies : List CallableBody) :
+    List TypeExpr :=
+  let (templates, concrete) := items.partition fun
+    | .struct s => !s.typeParams.isEmpty
+    | .type t => !t.typeParams.isEmpty
+    | _ => false
+  let operations := fr.bound.flatMap fun (_, b) => b.iface.items.flatMap fun m =>
+    m.ret :: m.params.map fun | .mk _ t _ => t
+  let roots := EffectTypes.storageTypes concrete ++ fr.constTys.map Prod.snd ++ operations
+  if templates.isEmpty then roots else
+  let uses := roots.flatMap (EffectTypes.typeNames 64) ++
+    bodies.flatMap (EffectTypes.fnNames ·.fn) ++
+    fr.consts.flatMap fun (_, _, e) => EffectTypes.exprNames 256 e
+  let deps := templates.flatMap EffectTypes.edges
+  let seen := EffectTypes.follow deps.length deps uses
+  roots ++ EffectTypes.storageTypes (templates.filter fun
+    | .struct s => s.name.text ∈ seen
+    | .type t => t.name.text ∈ seen
+    | _ => false)
+
 /-- Every concrete body gets the same checks, independently of model
 reachability. Only the owner, receiver and visible methods vary by site. -/
 structure BodyChecks where
@@ -1388,10 +1417,13 @@ structure BodyChecks where
   effects : List TraitItem
   structs : List StructItem
   bodies : List CallableBody
+  declarations : List TypeExpr
 
 def admission (items : List Item) (fr : Frame) : BodyChecks :=
+  let bodies := concreteBodies items
   ⟨admissionTypes items fr, fr.state, fr.constTys, localInterfaces items,
-   items.filterMap (fun | .struct s => some s | _ => none), concreteBodies items⟩
+   items.filterMap (fun | .struct s => some s | _ => none), bodies,
+   declarationTypes items fr bodies⟩
 
 def BodyChecks.context (a : BodyChecks) (owner : Option String) (receiver : Bool) :
     ActionTypes.Context :=
@@ -1563,7 +1595,8 @@ def check (c : Context) : Nat → Visit
       | .block b => blk inner b
       | .arms xs => xs.all (visit inner)
     | .mapOf key value bs =>
-      (binders false bs).any fun inner => visit inner key && visit inner value
+      (binders false bs).any fun inner =>
+        mapKey s.env inner.env bs key && visit inner key && visit inner value
     | .setOf v bs f => (binders false bs).any fun inner => visit inner v && f.all (visit inner)
     | .seqOf v bs f => (binders true bs).any fun inner => visit inner v && f.all (visit inner)
     | .block b | .within _ b => blk s b
@@ -1581,7 +1614,7 @@ def check (c : Context) : Nat → Visit
 def accepts (c : Context) (f : FnItem) : Bool :=
   let params := f.params.map fun | .mk x t _ => (x.text, c.ty t)
   bounds (check c 256) (f.ret :: EffectTypes.params f) &&
-    block c (check c 255) { env := params } f.body
+    check c 256 { env := params } (.mk (.block f.body) f.span)
 
 end BinderAdmission
 
@@ -1593,7 +1626,9 @@ def BodyChecks.binderIssue (a : BodyChecks) (fr : Frame) : Option String :=
       some ("invalid binder in " ++ (b.site.owner.map (· ++ "::")).getD "" ++ b.fn.name.text)
   let root := a.context none false
   (a.bodies.findSome? body).orElse fun _ =>
-    fr.consts.findSome? fun (name, _, e) =>
+    if !BinderAdmission.bounds (BinderAdmission.check root 256) a.declarations then
+      some "invalid binder in a declared type"
+    else fr.consts.findSome? fun (name, _, e) =>
       if BinderAdmission.check root 256 {} e then none else some ("invalid binder in " ++ name)
 
 /-- Keep the effect pass and its diagnostic order independent of the

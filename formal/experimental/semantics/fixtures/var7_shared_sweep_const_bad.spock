@@ -1,0 +1,7 @@
+const C: 0..=(if all _: Bool { true } { 1 } else { 0 });
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { const C = 0; init = S::start; next = S::go; deadlock = false; }

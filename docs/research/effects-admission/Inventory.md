@@ -737,7 +737,7 @@ the same list. A new binding can shadow it. An ordinary `let _` can
 discard a value.
 
 [Pattern binding and type resolution](../../../formal/experimental/semantics/SemActionTypes.lean)
-are shared. The ordinary walk recognizes finite options and wider tuples
+are shared. The ordinary walk recognizes finite options, results and wider tuples
 and does not require range endpoints to fit the effect expression grammar.
 It allows sequence domains for sums and sequence comprehensions. It uses
 available type facts to reject a known scalar or an inappropriate sequence
@@ -787,7 +787,7 @@ controls. The existing callable, Rust, domain and audit recipes exercise
 these selections. On `4a6d71953`, all 24 invalid ordinary cases passed
 frame admission. Of those, 23 loaded and one failed when evaluating a
 constant. All 24 now refuse at the frame. All 17 invalid effect controls
-still refuse and all 50 positive controls load. The gate covers **1,010
+still refuse and all 50 positive controls load. At `4ac3ef48e` the gate covered **1,010
 selections in 930 files**, including 759 effect selections. No exception
 was added.
 
@@ -821,6 +821,74 @@ was added.
 | other | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_other_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_other_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_other_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_other_ok.spock) |
 | owner | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_owner_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_owner_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_owner_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_owner_ok.spock) |
 | state | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_plain_state_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_plain_state_ok.spock) | [bad](../../../formal/experimental/semantics/fixtures/var7_shared_effect_state_bad.spock), [ok](../../../formal/experimental/semantics/fixtures/var7_shared_effect_state_ok.spock) |
+
+</details>
+
+#### CP12 review repairs
+
+The outer callable block now enters the same traversal as a nested block.
+[Declaration bounds](../../../formal/experimental/semantics/SemFrame.lean)
+include constant annotations, stored fields, aliases, variant payloads and
+selected operations. A type walk descends into arguments, tuples, function
+parameters and results, and both range endpoints. Expressions in those
+endpoints reenter binder admission with no value locals.
+`source_declaration_bounds` proves the declaration check from a successful
+frame read in either kind of unit. `source_binder_admission` still covers
+concrete signatures and bodies.
+
+The [Rust map rule](../../../spock/crates/spock_types/src/lower.rs#L6120-L6164)
+requires the binder itself or the tuple of its bound names in order.
+The shared traversal and effect inference now use the same comparison,
+including tuple patterns with discarded components. For ordinary domains,
+[Result](../../../spock/crates/spock_types/src/lower.rs#L2197-L2204) is
+finite when both arms are finite. A local type called `Result` takes
+precedence, including a generic declaration.
+
+The regression set adds 55 pairs and four deferred cases. Rust accepted
+59 programs with exit 0. **All 59 load as ready** in
+[`type_and_key_controls`](../../../formal/experimental/semantics/SemEffectControls.lean).
+Rust rejected 55 programs with exit 150. All 55 now refuse at the frame.
+The Rust record and Lean admission gate cover **1,124 selections in 1,044
+files**, including 762 effect selections. No exception was added.
+
+* At `4ac3ef48e` 15 invalid sources loaded. They cover outer and nested
+  annotation types, storage declarations and four invalid map keys.
+  Two more passed the frame before a gap on a constant destination or a
+  state range. The other 38 already refused. Five valid cases involving
+  `Result` changed from refusal to ready.
+* All 1,010 prior selections kept their frame and load results and
+  diagnostics. The 466 historical probes were unchanged. The B0 swap and
+  twelve variants still loaded. A separate frame-only comparison found
+  no change on the 2,864 tracked corpus selections.
+* The evaluator still requires literal endpoints when it computes bounds.
+  The constant, state and selected operation controls use literal valid
+  neighbors. A named quantifier in a computed constant or state bound
+  can pass the frame and still fail to load. The tests use computed bounds
+  in unused declarations and annotations where execution permits them.
+  They establish admission, without claiming evaluation of every finite
+  domain.
+* The template walk follows source names from concrete declarations,
+  callable bodies and selected constants. It can conservatively include
+  an unrelated declaration of the same spelling. It does not perform
+  generic substitution or change which impls are concrete. An unreferenced
+  storage template and an unbound operation signature stay deferred.
+
+<details>
+<summary>Type and key controls by source position</summary>
+
+| Position | Rust accepts and Lean loads | Rust rejects and Lean refuses |
+| --- | --- | --- |
+| Block annotations | [local](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_local_ok.spock), [lower](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_lower_ok.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_nested_ok.spock), [inner](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_inner_ok.spock), [branch](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_branch_ok.spock), [quant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_quant_ok.spock), [choice](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_choice_ok.spock), [random](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_random_ok.spock), [binding](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_binding_ok.spock) | [local](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_local_bad.spock), [lower](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_lower_bad.spock), [nested](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_nested_bad.spock), [inner](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_inner_bad.spock), [branch](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_branch_bad.spock), [quant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_quant_bad.spock), [choice](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_choice_bad.spock), [random](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_random_bad.spock), [binding](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_binding_bad.spock) |
+| Signatures and expression type arguments | [param](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_param_ok.spock), [ret](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_ret_ok.spock), [derived](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_derived_ok.spock), [closure](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_closure_ok.spock), [lambda](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_lambda_ok.spock), [fnarg](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fnarg_ok.spock), [fnret](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fnret_ok.spock), [generic](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_ok.spock), [path](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_path_ok.spock) | [param](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_param_bad.spock), [ret](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_ret_bad.spock), [derived](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_derived_bad.spock), [closure](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_closure_bad.spock), [lambda](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_lambda_bad.spock), [fnarg](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fnarg_bad.spock), [fnret](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fnret_bad.spock), [generic](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_bad.spock), [path](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_path_bad.spock) |
+| Storage, alias and operation declarations | [field](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_field_ok.spock), [fieldmix](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fieldmix_ok.spock), [alias](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_alias_ok.spock), [payload](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_payload_ok.spock), [named](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_named_ok.spock), [box](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_box_ok.spock), [sum](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_sum_ok.spock), [const](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_const_ok.spock), [state](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_state_ok.spock), [op](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_op_ok.spock) | [field](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_field_bad.spock), [fieldmix](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_fieldmix_bad.spock), [alias](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_alias_bad.spock), [payload](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_payload_bad.spock), [named](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_named_bad.spock), [box](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_box_bad.spock), [sum](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_sum_bad.spock), [const](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_const_bad.spock), [state](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_state_bad.spock), [op](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_op_bad.spock) |
+| Binder annotations | [domain](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_domain_ok.spock), [any](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_any_ok.spock), [mapof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mapof_ok.spock), [setof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_setof_ok.spock), [seqof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_seqof_ok.spock) | [domain](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_domain_bad.spock), [any](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_any_bad.spock), [mapof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mapof_bad.spock), [setof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_setof_bad.spock), [seqof](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_seqof_bad.spock) |
+| Scalar, tuple and aggregate domains | [bool](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_bool_ok.spock), [range](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_range_ok.spock), [atoms](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_atoms_ok.spock), [pair](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_pair_ok.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_tuple_ok.spock), [record](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_record_ok.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_variant_ok.spock) | [bool](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_bool_bad.spock), [range](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_range_bad.spock), [atoms](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_atoms_bad.spock), [pair](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_pair_bad.spock), [tuple](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_tuple_bad.spock), [record](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_record_bad.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_variant_bad.spock) |
+| Collection and variant domains | [option](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_option_ok.spock), [result](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_result_ok.spock), [success](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_success_ok.spock), [mix](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mix_ok.spock), [aliased](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_aliased_ok.spock), [set](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_set_ok.spock), [key](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_key_ok.spock), [value](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_value_ok.spock) | [option](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_option_bad.spock), [result](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_result_bad.spock), [success](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_success_bad.spock), [mix](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mix_bad.spock), [aliased](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_aliased_bad.spock), [set](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_set_bad.spock), [key](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_key_bad.spock), [value](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_value_bad.spock) |
+| Local Result declarations | [shadow](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_shadow_ok.spock), [conflict](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_conflict_ok.spock), [generic result](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_result_ok.spock) | [shadow](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_shadow_bad.spock), [conflict](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_conflict_bad.spock), [generic result](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_result_bad.spock) |
+| Map keys | [map](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_map_ok.spock), [multi](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_multi_ok.spock), [parts](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_parts_ok.spock), [mixed](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mixed_ok.spock) | [map](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_map_bad.spock), [multi](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_multi_bad.spock), [parts](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_parts_bad.spock), [mixed](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_mixed_bad.spock) |
+
+The four additional Rust successes and ready loads cover deferred
+declarations ([impl](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_impl.spock), [operation](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_operation.spock), [record](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_record.spock), [variant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_variant.spock)).
 
 </details>
 

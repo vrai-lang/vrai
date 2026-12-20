@@ -184,7 +184,118 @@ def paired_binders() -> Iterator[tuple[str, str]]:
                                    plain.replace("model m {", "model m { const C = " + pred + ";"))
 
 
+def type_and_key_cases() -> Iterator[tuple[str, str]]:
+    """Probe type roots independently of the expression that uses each type."""
+    plain = UNBOUND.split("\n", 1)[1]
+
+    def unused(body: str) -> str:
+        return "fn unused() -> Bool { " + body + " }\n"
+
+    for suffix, binder, component in (("bad", "_", "Int"), ("ok", "x", "Bool")):
+        bound = "0..=(if all " + binder + ": Bool { true } { 1 } else { 0 })"
+        for site, source in (
+            ("local", unused("let n: @ = 0; true")),
+            ("nested", unused("let ns: Set<Option<@>> = {}; true")),
+            ("inner", unused("{ let n: @ = 0; true }")),
+            ("branch", unused("if true { let x: @ = 0; true } else { false }")),
+            ("quant", unused("all y: Bool { let x: @ = 0; true }")),
+            ("choice", "action unused() -> Bool { any b: Bool { let n: @ = 0; true } }\n"),
+            ("random", "action unused() -> Bool { random b in {true,false} { let n: @ = 0; true } }\n"),
+            ("setof", unused("let s = {i for i: @}; true")),
+            ("seqof", unused("let s = [i for i: @]; true")),
+            ("mapof", unused("let m = {i -> true for i: @}; true")),
+            ("any", "action unused() -> Bool { any i: @ { true } }\n"),
+            ("param", "fn unused(n: @) -> Bool { true }\n"),
+            ("ret", "fn unused() -> @ { 0 }\n"),
+            ("domain", unused("all n: @ { true }")),
+            ("derived", "struct R { x: Bool, n: @ = 0 }\n"),
+            ("field", "struct R { n: @ }\n"),
+            ("payload", "type R = A((Bool, @)) | B;\n"),
+            ("named", "type R = A { n: @ } | B;\n"),
+            ("alias", "type R = (Bool, @);\n"),
+            ("lower", unused("let n: (if all " + binder + ": Bool { true } { 0 } else { 1 })..=2 = 1; true")),
+            ("closure", unused("let x = (fn(n: @) -> Bool { true })(0); x")),
+            ("lambda", unused("let x = (fn(n: Bool) -> @ { 0 })(true); true")),
+            ("fnarg", "fn unused(f: fn(@) -> Bool) -> Bool { true }\n"),
+            ("fnret", "fn unused(f: fn(Bool) -> @) -> Bool { true }\n"),
+            ("generic", "struct Box<A> { n: A }\n" + unused("let x: 0..=(Box::<@> { n: 1 }.n) = 0; true")),
+            ("path", "type R<A> = One(A) | Two;\n" + unused("let x = R::<@>::One(0); true")),
+            ("fieldmix", "struct R { n: Map<Bool, Option<@>> }\n"),
+            ("box", "struct Box<A> { n: @ }\nstruct R { f: Box<Bool> }\n"),
+            ("sum", "type Box<A> = A1(@) | A2;\nstruct R { f: Box<Bool> }\n"),
+        ):
+            yield site + "_" + suffix, source.replace("@", bound) + plain
+        # Use literal positive twins where load evaluates the destination
+        # type or the effect checker requires a literal range.
+        literal = "0..=1" if suffix == "ok" else bound
+        yield "const_" + suffix, ("const C: " + literal + ";\n" +
+                                  plain.replace("model m {", "model m { const C = 0;"))
+        yield "state_" + suffix, plain.replace("n: Int", "n: " + literal)
+        yield "binding_" + suffix, ("const C: Bool;\n" + plain.replace(
+            "model m {", "model m { const C = if false { let n: " + bound + " = 0; true } else { true };"))
+        yield "op_" + suffix, ("effect E { action new() -> Self; fn n(&self) -> @; }\n"
+                               "struct H { x: Int }\nimpl E for H {\n"
+                               "  action new() -> Self { H { x: 0 } }\n"
+                               "  fn n(&self) -> @ { 0 }\n}\n".replace("@", literal) +
+                               plain.replace("model m {", "model m { type E = H;"))
+        yield "atoms_" + suffix, ("type A;\n" + unused("all x: A { true }") +
+                                  (plain.replace("model m {", "model m { type A = {a,b};")
+                                   if suffix == "ok" else plain))
+
+        for name, domain in (
+            ("bool", "D"),
+            ("range", "0..=2" if suffix == "ok" else "Nat"),
+            ("pair", "(D, Bool)"),
+            ("option", "Option<D>"),
+            ("result", "Result<Bool, D>"),
+            ("success", "Result<D, Bool>"),
+            ("tuple", "(Bool, D, Bool)"),
+            ("set", "Set<D>"),
+            ("value", "Map<Bool, D>"),
+            ("key", "Map<D, Bool>"),
+            ("mix", "Option<Result<(Bool, D), Set<Bool>>>"),
+        ):
+            yield name + "_" + suffix, unused("all x: " + domain.replace("D", component) + " { true }") + plain
+        for name, decl in (
+            ("record", "struct R { n: D }"),
+            ("variant", "type R = A(D) | B;"),
+            ("aliased", "type R = Result<D, Bool>;"),
+        ):
+            yield name + "_" + suffix, (decl.replace("D", component) + "\n" +
+                                        unused("all x: R { true }") + plain)
+        for name, bindings, correct, wrong in (
+            ("map", "b: Bool", "b", "1"),
+            ("multi", "a: Bool, b: Bool", "(a,b)", "(b,a)"),
+            ("parts", "(a,b) in {(1,2)}", "(a,b)", "(a,a)"),
+            ("mixed", "(a,_) in {(1,2)}, b: Bool", "(a,b)", "(b,a)"),
+        ):
+            key = correct if suffix == "ok" else wrong
+            yield name + "_" + suffix, unused("let m = {" + key + " -> true for " + bindings + "}; true") + plain
+        yield "shadow_" + suffix, ("type Result = " + component + ";\n" +
+                                   unused("all x: Result { true }") + plain)
+        domain = "Result" if suffix == "ok" else "Result<Bool, Bool>"
+        yield "conflict_" + suffix, ("type Result = Bool;\n" +
+                                     unused("all x: " + domain + " { true }") + plain)
+        # A local generic called Result takes precedence over the built-in.
+        name = "Other" if suffix == "ok" else "Result"
+        yield "generic_result_" + suffix, ("struct " + name + "<A,B> { n: Int }\n" +
+                                           unused("all x: Result<Bool, Bool> { true }") + plain)
+
+    # Rust leaves these templates deferred and the unbound signature unused.
+    for name, decl in (
+        ("record", "struct Box<A> { n: @ }"),
+        ("variant", "type Box<A> = A1(@) | A2;"),
+        ("impl", "struct Box<A> { n: A }\nimpl Box<@> { fn spare(self) -> Bool { true } }"),
+        ("operation", "effect E { action new(n: @) -> Self; }"),
+    ):
+        bound = "0..=(if all _: Bool { true } { 1 } else { 0 })"
+        yield "deferred_" + name, decl.replace("@", bound) + "\n" + plain
+
+
 def shared_cases() -> Iterator[tuple[str, str]]:
+    for name, source in type_and_key_cases():
+        yield "sweep_" + name, source
+
     for name, source in paired_binders():
         yield "plain_" + name, source
         yield "effect_" + name, UNBOUND.split("\n", 1)[0] + "\n" + source

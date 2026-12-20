@@ -1002,6 +1002,29 @@ theorem source_binder_admission {g : Surface.Graph} {m : String} {fr : Frame}
     have pass := List.findSome?_eq_none_iff.mp h b mem
     split at pass <;> first | assumption | contradiction
 
+/-- Declaration bounds outside callables also pass in every accepted
+file. This includes constant types, ordinary storage, and the payloads
+of any referenced storage templates in the source inventory. -/
+theorem source_declaration_bounds {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
+    let a := admission file.ast.items fr
+    BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
+      (declarationTypes file.ast.items fr (concreteBodies file.ast.items)) = true := by
+  let a := admission file.ast.items fr
+  have checked : a.binderIssue fr = none := (admitted_passes ok file unit).2
+  change BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
+    a.declarations = true
+  unfold BodyChecks.binderIssue at checked
+  dsimp only at checked
+  generalize h : a.bodies.findSome? _ = res at checked
+  cases res with
+  | some => contradiction
+  | none =>
+    cases hb : BinderAdmission.bounds (BinderAdmission.check (a.context none false) 256)
+        a.declarations with
+    | true => rfl
+    | false => simp [hb] at checked
+
 /-- No reachability, selected-owner or checker-success premise. Every source
 body of an effect unit passes the common check, apart from deferred impls.
 This covers free functions and actions, methods, and derived fields. -/
@@ -1086,6 +1109,41 @@ theorem shared_binder_controls :
      var7SharedPlainFreeBool, var7SharedPlainFreeShadow,
      var7SharedPlainSum, var7SharedPlainSeq, var7SharedPlainTupletype,
      var7SharedEffectStateOk, var7SharedEffectFreeBool].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
+/-- Compare full loads on every Rust-accepted case in the type and map
+key sweep. A failure while loading does not count as a positive result. -/
+theorem type_and_key_controls :
+    [var7SharedSweepLocalBad, var7SharedSweepNestedBad, var7SharedSweepMapBad,
+     var7SharedSweepMultiBad, var7SharedSweepPartsBad, var7SharedSweepResultBad,
+     var7SharedSweepSuccessBad, var7SharedSweepGenericResultBad].all (fun g =>
+       frameGap (load g "m") == some "invalid binder in unused") = true ∧
+    [var7SharedSweepAliasBad, var7SharedSweepFieldBad, var7SharedSweepPayloadBad,
+     var7SharedSweepNamedBad, var7SharedSweepConstBad, var7SharedSweepStateBad,
+     var7SharedSweepBoxBad, var7SharedSweepSumBad].all (fun g =>
+       frameGap (load g "m") == some "invalid binder in a declared type") = true ∧
+    [var7SharedSweepAliasOk, var7SharedSweepAliasedOk, var7SharedSweepAnyOk,
+     var7SharedSweepAtomsOk, var7SharedSweepBindingOk, var7SharedSweepBoolOk,
+     var7SharedSweepBoxOk, var7SharedSweepBranchOk, var7SharedSweepChoiceOk,
+     var7SharedSweepClosureOk, var7SharedSweepConflictOk, var7SharedSweepConstOk,
+     var7SharedSweepDeferredImpl, var7SharedSweepDeferredOperation,
+     var7SharedSweepDeferredRecord, var7SharedSweepDeferredVariant,
+     var7SharedSweepDerivedOk, var7SharedSweepDomainOk, var7SharedSweepFieldOk,
+     var7SharedSweepFieldmixOk, var7SharedSweepFnargOk, var7SharedSweepFnretOk,
+     var7SharedSweepGenericOk, var7SharedSweepGenericResultOk, var7SharedSweepInnerOk,
+     var7SharedSweepKeyOk, var7SharedSweepLambdaOk, var7SharedSweepLocalOk,
+     var7SharedSweepLowerOk, var7SharedSweepMapOk, var7SharedSweepMapofOk,
+     var7SharedSweepMixOk, var7SharedSweepMixedOk, var7SharedSweepMultiOk,
+     var7SharedSweepNamedOk, var7SharedSweepNestedOk, var7SharedSweepOpOk,
+     var7SharedSweepOptionOk, var7SharedSweepPairOk, var7SharedSweepParamOk,
+     var7SharedSweepPartsOk, var7SharedSweepPathOk, var7SharedSweepPayloadOk,
+     var7SharedSweepQuantOk, var7SharedSweepRandomOk, var7SharedSweepRangeOk,
+     var7SharedSweepRecordOk, var7SharedSweepResultOk, var7SharedSweepRetOk,
+     var7SharedSweepSeqofOk, var7SharedSweepSetOk, var7SharedSweepSetofOk,
+     var7SharedSweepShadowOk, var7SharedSweepStateOk, var7SharedSweepSuccessOk,
+     var7SharedSweepSumOk, var7SharedSweepTupleOk, var7SharedSweepValueOk,
+     var7SharedSweepVariantOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -1352,6 +1410,8 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.plain_binder_only
 #print axioms SourceSem.EffectControls.source_binder_admission
 #print axioms SourceSem.EffectControls.shared_binder_controls
+#print axioms SourceSem.EffectControls.source_declaration_bounds
+#print axioms SourceSem.EffectControls.type_and_key_controls
 #print axioms SourceSem.EffectControls.callable_context
 #print axioms SourceSem.EffectControls.source_body_admission
 #print axioms SourceSem.EffectControls.source_method_admission

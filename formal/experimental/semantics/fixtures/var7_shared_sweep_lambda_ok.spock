@@ -1,0 +1,7 @@
+fn unused() -> Bool { let x = (fn(n: Bool) -> 0..=(if all x: Bool { true } { 1 } else { 0 }) { 0 })(true); true }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

@@ -30,6 +30,7 @@ inductive Ty where
   /-- Domain shapes outside the effect expression fragment. -/
   | product (arity : Nat)
   | option (elem : Ty)
+  | result (ok err : Ty)
   | seq (elem : Ty)
   | set (elem : Ty)
   | map (key value : Ty)
@@ -51,6 +52,9 @@ structure Types where
   integerConsts : List String
   /-- Ordinary domains need no effect expression grammar for bounds or tuples. -/
   ordinary : Bool := false
+  /-- Unlike Option, Result is a built-in only in the absence of a
+  local type declaration, including a deferred generic declaration. -/
+  resultDeclared : Bool := false
 
 /-- Type domains keep the distinction between a range and the unbounded
 integer types that expression comparison erases. Bounds use a constant
@@ -99,6 +103,11 @@ def Types.resolve (ts : Types) (owner : Option Ty) : Nat → TypeExpr → Option
         guard ts.ordinary
         let a ← go t
         return ⟨.option a.ty, a.finite⟩
+      | "Result", [ok, err] =>
+        guard (ts.ordinary && !ts.resultDeclared)
+        let a ← go ok
+        let b ← go err
+        return ⟨.result a.ty b.ty, a.finite && b.finite⟩
       | "Seq", [t] => return ⟨.seq (← go t).ty, false⟩
       | "Set", [t] =>
         let a ← go t
@@ -123,8 +132,8 @@ def Types.ty (ts : Types) (owner : Option Ty) (t : TypeExpr) :=
 cannot justify their own finiteness. Aliases are expanded by the same
 resolver used at every use site and never contribute a nominal identity. -/
 def typesFor (aliases consts : List (String × TypeExpr))
-    (defs : List (String × List TypeExpr)) (ordinary := false) : Types :=
-  let initial : Types := ⟨aliases, defs.map (·.1, false), [], ordinary⟩
+    (defs : List (String × List TypeExpr)) (ordinary resultDeclared : Bool) : Types :=
+  let initial : Types := ⟨aliases, defs.map (·.1, false), [], ordinary, resultDeclared⟩
   let ints := consts.filterMap fun (x, t) =>
     if initial.ty none t == some .integer then some x else none
   let pass := fun (ts : Types) =>
@@ -260,11 +269,11 @@ def binder (c : Context) (go : Infer) (scope : BinderScope) : Binder → Option 
 
 /-- Map comprehension keys are the binder itself or the tuple of bound
 names in order. The environment stores them in reverse order. -/
-def mapKey (outer : Env) (scope : BinderScope) (bs : List Binder) (key : Expr) : Bool :=
+def mapKey (outer inner : Env) (bs : List Binder) (key : Expr) : Bool :=
   match bs, key with
   | [.mk (.mk (.path ⟨[p], _⟩) _) _ _], .mk (.path ⟨[x], _⟩) _ => x.text == p.text
   | _, .mk (.tuple es) _ =>
-    let names := (scope.body.take (scope.body.length - outer.length)).reverse.map Prod.fst
+    let names := (inner.take (inner.length - outer.length)).reverse.map Prod.fst
     let keyNames := es.mapM fun
       | .mk (.path ⟨[x], _⟩) _ => some x.text
       | _ => none
@@ -374,7 +383,7 @@ def infer (c : Context) : Nat → Position → Infer
       | _ => none
     | .mapOf key value bs =>
       let scope ← extend bs
-      guard (mapKey env scope bs key)
+      guard (mapKey env scope.body bs key)
       return .map (← go scope.body key) (← go scope.body value)
     | .seq es => return .seq (← same ev es)
     | .set es => return .set (← same ev es)

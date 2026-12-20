@@ -1,0 +1,8 @@
+struct Box<A> { n: A }
+fn unused() -> Bool { let x: 0..=(Box::<0..=(if all _: Bool { true } { 1 } else { 0 })> { n: 1 }.n) = 0; true }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

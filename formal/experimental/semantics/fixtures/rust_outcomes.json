@@ -4816,6 +4816,804 @@
    "kind": "ok"
   }
  },
+ "var7_shared_sweep_alias_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_alias_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_aliased_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Int, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_aliased_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_any_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_any_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_atoms_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "model m needs atoms for A: `type A = {a, b};`"
+  }
+ },
+ "var7_shared_sweep_atoms_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_binding_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_binding_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_bool_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_bool_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_box_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_box_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_branch_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_branch_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_choice_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_choice_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_closure_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_closure_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_conflict_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "Result takes 0 type arguments"
+  }
+ },
+ "var7_shared_sweep_conflict_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_const_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_const_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_deferred_impl.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_deferred_operation.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_deferred_record.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_deferred_variant.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_derived_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_derived_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_domain_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_domain_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_field_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_field_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_fieldmix_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_fieldmix_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_fnarg_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_fnarg_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_fnret_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_fnret_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_generic_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_generic_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_generic_result_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Bool, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_generic_result_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_inner_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_inner_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_key_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Map<Int, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_key_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_lambda_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_lambda_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_local_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_local_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_lower_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_lower_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_map_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_shared_sweep_map_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_mapof_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_mapof_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_mix_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Result<(Bool, Int), Set<Bool>>>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_mix_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_mixed_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_shared_sweep_mixed_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_multi_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_shared_sweep_multi_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_named_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_named_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_nested_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_nested_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_op_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_op_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_option_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Option<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_option_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_pair_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`(Int, Bool)` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_pair_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_param_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_param_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_parts_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a map comprehension's key is its binder, `{ k -> v for k in s }`, or its binders' names in a tuple, `{ (a, b) -> v for a: A, b: B }`"
+  }
+ },
+ "var7_shared_sweep_parts_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_path_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_path_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_payload_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_payload_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_quant_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_quant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_random_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_random_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_range_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Nat` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_range_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_record_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`R` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_record_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_result_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Bool, Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_result_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_ret_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_ret_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_seqof_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_seqof_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_set_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Set<Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_set_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_setof_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_setof_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_shadow_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_shadow_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_state_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_state_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_success_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Result<Int, Bool>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_success_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_sum_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_sweep_sum_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_tuple_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`(Bool, Int, Bool)` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_tuple_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_value_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Map<Bool, Int>` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_value_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_sweep_variant_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`R` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_sweep_variant_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
  "var7_sibling_handler.spock": {
   "b": {
    "kind": "error",
