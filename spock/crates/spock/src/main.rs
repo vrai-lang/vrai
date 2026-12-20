@@ -574,6 +574,14 @@ fn certified_run() -> ExitCode {
 fn check(args: CheckArgs) -> ExitCode {
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
+        #[cfg(feature = "experimental-rust-evidence")]
+        if args.experimental_require_certification {
+            return certified_strict::search::run(
+                &args.suite.paths,
+                args.suite.model.as_deref(),
+                args.suite.root.as_deref(),
+            );
+        }
         if args.experimental_require_certification {
             return certified_strict::run(
                 &args.suite.paths,

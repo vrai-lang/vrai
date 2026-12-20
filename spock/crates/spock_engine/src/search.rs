@@ -1817,6 +1817,21 @@ fn run(
         }
         _ => None,
     };
+    // #585. Observe the compiler input after all search transformations. Program's
+    // serialization deliberately skips total_actions, which the parent checks separately.
+    #[cfg(feature = "experimental-rust-evidence")]
+    if let Ok(run) = std::env::var("VRAI_CAPTURE")
+        && let Ok(program_json) = serde_json::to_value(program)
+    {
+        let execution = serde_json::json!({
+            "run": run, "program": program_json, "total_actions": program.total_actions,
+            "check": matches!(mode, Mode::Check), "backend": format!("{backend:?}"),
+            "workers": workers, "progress": options.progress,
+            "coi": options.coi, "por": options.por, "max_distinct": options.max_distinct,
+            "expected_distinct": options.expected_distinct, "max_memory_bytes": options.max_memory_bytes,
+        });
+        eprintln!("#273 execution {execution}");
+    }
     // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
     // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile_with_options(

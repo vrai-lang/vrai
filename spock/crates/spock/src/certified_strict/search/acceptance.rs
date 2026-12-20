@@ -1,0 +1,167 @@
+//! Assemble source evidence only after an accepted process and complete custody checks.
+use crate::certified_strict::search::{
+    Captured,
+    checker::{Answer, Claim},
+    failure,
+};
+use crate::certified_strict::{engine_observations, text};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::{Value, json};
+use spock_engine::Outcome;
+use spock_report::evidence::{
+    CandidateClaim, CertificationCandidate, CertificationSetup, CertifiedScope, CheckerVerdict,
+    ClaimResult, EngineObservation, ExecutionProfile, Expected, Mandatory, MandatoryResult,
+    OmissionReason, Origin, RawExecution, RawViolation, RunIdentity, RunScope, StrictVerdict,
+    ToolIdentity, VerificationReport, accept, strict, wire::ReportRecord,
+};
+
+impl Captured {
+    fn identity(&self) -> Result<RunIdentity> {
+        let f = &self.frozen;
+        let pin = |name: &str| {
+            text(f.pins.get(name).context("missing installation pin")?.as_str()).map_err(failure)
+        };
+        Ok(RunIdentity {
+            model: f.selection.model_key().map_err(failure)?,
+            graph: self.observed.identity.graph.clone(),
+            settings: self.observed.identity.settings.clone(),
+            profile: ExecutionProfile::Standard,
+            tools: ToolIdentity {
+                spock: pin("spock")?,
+                exporter: pin("surface_ast_dump")?,
+                checker: Some(pin("checker")?),
+            },
+            certification: Some(CertificationSetup {
+                toolchain: pin("build.txt")?,
+                strategy: text("F0029 Rust search closure or named replay").map_err(failure)?,
+                assumptions: [
+                    text("Rust process observation and input custody").map_err(failure)?,
+                    text("source parsing, export, decoding and quotation").map_err(failure)?,
+                    text("source build, installed objects and Lean kernel")
+                        .map_err(failure)?,
+                    text("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr").map_err(failure)?,
+                    text("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json").map_err(failure)?,
+                    text("plain Surface checker and modeled engine priority").map_err(failure)?,
+                ]
+                .into_iter()
+                .collect(),
+            }),
+            invocation: text(&f.run).map_err(failure)?,
+        })
+    }
+
+    pub fn accepted(&self, reply: Claim, process: CheckerVerdict) -> Result<(u8, Value)> {
+        let inventory = &self.frozen.inputs.inventory;
+        let receipt = reply.input.clone();
+        let exit = self.output.status.code().context("engine did not exit")?;
+        let (claim, claims, mandatory) = match (&reply.result, &self.observed.report.outcome) {
+            (Answer::Closure { entries }, Outcome::Ok) => {
+                ensure!(
+                    exit == 0
+                        && *entries == self.observed.report.distinct
+                        && *entries == u64::try_from(self.observed.cover.len())?,
+                    "wrong closure count"
+                );
+                let covered = inventory.requests().iter().map(|r| r.key.clone()).collect();
+                let (claims, mandatory) =
+                    engine_observations(inventory, &self.public, exit).map_err(failure)?;
+                (
+                    CandidateClaim::Safe { covered, obligations: *entries, receipt },
+                    claims,
+                    mandatory,
+                )
+            }
+            (
+                Answer::Invariant { name, occurrence, slot, trace_states },
+                Outcome::InvariantViolated { name: actual, trace },
+            ) => {
+                // The checked assignment includes the generated prefix (zero or one).
+                // Its exact slot is bound to the process reply, never chosen by name.
+                let request = inventory
+                    .requests()
+                    .get(usize::try_from(*occurrence)?)
+                    .context("unrequested occurrence")?;
+                let key = &request.key;
+                ensure!(
+                    exit == 12
+                        && name == actual
+                        && key.name.as_str() == name
+                        && *trace_states == trace.len()
+                        && key.occurrence == *occurrence
+                        && matches!(&key.origin, Origin::Setting { position, .. } if position == occurrence)
+                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1)),
+                    "replay does not identify this request and trace"
+                );
+                let claim = CandidateClaim::Violation {
+                    key: key.clone(),
+                    origin: key.model.clone(),
+                    trace: self.trace_digest()?,
+                    receipt,
+                };
+                let reported = text(name).map_err(failure)?;
+                let stopped = || EngineObservation::unchecked(OmissionReason::StoppedAtFailure);
+                let claims = inventory
+                    .requests()
+                    .iter()
+                    .map(|r| {
+                        let engine = if r.key == *key {
+                            EngineObservation::reported_violation(RawViolation {
+                                exit,
+                                reported: reported.clone(),
+                            })
+                        } else {
+                            stopped()
+                        };
+                        ClaimResult::new(r.key.clone(), vec![], engine, None)
+                    })
+                    .collect();
+                let mandatory = inventory
+                    .mandatory()
+                    .iter()
+                    .map(|m| MandatoryResult {
+                        obligation: *m,
+                        engine: if *m == Mandatory::Initialization {
+                            EngineObservation::established()
+                        } else {
+                            stopped()
+                        },
+                        lean: None,
+                    })
+                    .collect();
+                (claim, claims, mandatory)
+            }
+            _ => bail!("checked conclusion contradicts the engine"),
+        };
+        let identity = self.identity()?;
+        let scope = CertifiedScope::SourceModel;
+        let candidate = CertificationCandidate { identity: identity.clone(), scope, claim };
+        let expected = Expected { identity: &identity, inventory, scope };
+        let certification = accept(candidate, process, &expected)
+            .map_err(|e| anyhow!("source claim rejected: {e:?}"))?;
+        let report = VerificationReport::assemble(
+            identity,
+            inventory.clone(),
+            RunScope::Model,
+            RawExecution { exit: Some(exit), cached: false },
+            claims,
+            mandatory,
+            certification,
+        )
+        .map_err(|e| anyhow!("source report rejected: {e:?}"))?;
+        let verdict = strict(Ok(&report), scope);
+        let name = match verdict {
+            StrictVerdict::Certified => "certified",
+            StrictVerdict::CertifiedViolation => "certified_violation",
+            other => bail!("source verdict withheld: {other:?}"),
+        };
+        let code = u8::try_from(verdict.exit_code())?;
+        Ok((
+            code,
+            json!({
+                "exit": code, "verdict": name,
+                "evidence": ReportRecord::of(&report), "claim": reply, "error": null,
+                "engine": {"exit": exit, "report": self.public},
+            }),
+        ))
+    }
+}
