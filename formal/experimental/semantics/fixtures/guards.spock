@@ -1,0 +1,100 @@
+// Guards, faults, order and multiplicity in `next`.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action fault_before(self) -> State {
+        require self.x / 0 == 0;
+        require false;
+        self
+    }
+
+    action fault_after(self) -> State {
+        require false;
+        require self.x / 0 == 0;
+        self
+    }
+
+    action fault_let(self) -> State {
+        let y = self.x / 0;
+        Self { ..self, x: y }
+    }
+
+    action beside(self) -> State {
+        any { self.fault_before(), Self { ..self, x: 1 } }
+    }
+
+    action ordered(self) -> State {
+        any { Self { ..self, x: 1 }, Self { ..self, x: 2 } }
+    }
+
+    action set_order(self) -> State {
+        any k in {2, 0} { Self { ..self, x: k } }
+    }
+
+    action twice(self) -> State {
+        any { self, self, Self { ..self, x: self.x + 0 } }
+    }
+
+    action once(self) -> State {
+        require self.x < 1;
+        Self { ..self, x: self.x + 1 }
+    }
+
+    fn always(self) -> Bool {
+        true
+    }
+}
+
+model fault_before {
+    init = State::init;
+    next = State::fault_before;
+}
+
+model fault_after {
+    init = State::init;
+    next = State::fault_after;
+}
+
+model fault_let {
+    init = State::init;
+    next = State::fault_let;
+}
+
+model beside {
+    init = State::init;
+    next = State::beside;
+}
+
+model ordered {
+    init = State::init;
+    next = State::ordered;
+}
+
+model set_order {
+    init = State::init;
+    next = State::set_order;
+}
+
+model twice {
+    init = State::init;
+    next = State::twice;
+}
+
+model deadlock_on {
+    init = State::init;
+    next = State::once;
+}
+
+model deadlock_off {
+    init = State::init;
+    next = State::once;
+    invariants = [State::always];
+    deadlock = false;
+}

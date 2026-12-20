@@ -1,0 +1,39 @@
+// Initialization faults, empty start sets and duplicate starts.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init_fault() -> State {
+        any { State { x: 1 / 0 }, State { x: 0 } }
+    }
+
+    action init_empty() -> State {
+        require false;
+        State { x: 0 }
+    }
+
+    action init_twice() -> State {
+        any { State { x: 0 }, State { x: 0 }, State { x: 1 } }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+model init_fault {
+    init = State::init_fault;
+    next = State::next;
+}
+
+model init_empty {
+    init = State::init_empty;
+    next = State::next;
+}
+
+model init_twice {
+    init = State::init_twice;
+    next = State::next;
+}
