@@ -250,8 +250,7 @@ fn finite_only_mode_has_no_open_goals() {
     open.validate(&limits(), Mode::Experimental).unwrap();
 }
 
-#[test]
-fn an_unresolved_request_prevails_over_load_failure_and_stops() {
+fn unresolved_inventory() -> (RequestInventory, Incomplete) {
     let unresolved = key("one_proc", ClaimKind::Invariant, "lost_update::State::ghost", 1, 400);
     let requests = vec![
         resolved(keys()[0].clone()),
@@ -263,14 +262,45 @@ fn an_unresolved_request_prevails_over_load_failure_and_stops() {
     let open = RequestInventory::new(model("one_proc"), requests, mandatory()).unwrap();
     let expected =
         Incomplete::Unsupported { reason: text("unknown name"), affected: vec![unresolved] };
+    (open, expected)
+}
+
+#[test]
+fn an_unresolved_request_prevails_over_load_failure_and_stops() {
+    let (open, expected) = unresolved_inventory();
+    let summary = |case: Incomplete, inventory: &RequestInventory| {
+        case.summarize(inventory, &limits(), Mode::FiniteOnly).unwrap()
+    };
     for case in incomplete_cases().into_iter().skip(1) {
-        assert_eq!(case.summarize(&open), expected);
+        assert_eq!(summary(case, &open), expected);
     }
     // A refusal keeps its own reason, and a fully resolved inventory changes nothing.
     let refusal = Incomplete::Unsupported { reason: text("fairness"), affected: vec![] };
-    assert_eq!(refusal.clone().summarize(&open), refusal);
+    assert_eq!(summary(refusal.clone(), &open), refusal);
     let all = inventory(&keys()[..1]);
     for case in incomplete_cases() {
-        assert_eq!(case.clone().summarize(&all), case);
+        assert_eq!(summary(case.clone(), &all), case);
+    }
+}
+
+#[test]
+fn an_unresolved_request_cannot_hide_a_malformed_stop() {
+    let (open, _) = unresolved_inventory();
+    let open_goal = Incomplete::Inconclusive {
+        obligation: text("InductionSafety: goal"),
+        stop: Stop::OpenGoal {},
+    };
+    let wrong_cap = Incomplete::Inconclusive {
+        obligation: text("more than 512 states"),
+        stop: Stop::Exhausted(Exhaustion::States {
+            phase: Phase::Search,
+            stage: Stage::Successor,
+            limit: 512,
+            observed: 512,
+        }),
+    };
+    for case in [open_goal, wrong_cap] {
+        let result = case.clone().summarize(&open, &limits(), Mode::FiniteOnly);
+        assert!(matches!(result, Err(EvidenceError::Malformed(_))), "{case:?} became {result:?}");
     }
 }

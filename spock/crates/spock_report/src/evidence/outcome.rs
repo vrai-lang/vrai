@@ -217,13 +217,20 @@ impl Incomplete {
         }
     }
 
-    /// The summary precedence: the first unresolved request prevails over a load failure
-    /// and over a stop. A refusal is kept as it is.
-    pub fn summarize(self, inventory: &RequestInventory) -> Incomplete {
+    /// Validate, then apply the summary precedence: the first unresolved request prevails
+    /// over a load failure and over a stop, and a refusal is kept as it is. Validation comes
+    /// first, so a malformed stop stays malformed evidence and is never hidden by a refusal.
+    pub fn summarize(
+        self,
+        inventory: &RequestInventory,
+        limits: &EffectiveLimits,
+        mode: Mode,
+    ) -> Result<Incomplete, EvidenceError> {
+        self.validate(limits, mode)?;
         if matches!(self, Incomplete::Unsupported { .. }) {
-            return self;
+            return Ok(self);
         }
-        inventory
+        Ok(inventory
             .requests()
             .iter()
             .find_map(|request| match &request.resolution {
@@ -233,6 +240,6 @@ impl Incomplete {
                 }),
                 Resolution::Resolved => None,
             })
-            .unwrap_or(self)
+            .unwrap_or(self))
     }
 }
