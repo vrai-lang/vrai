@@ -1,0 +1,139 @@
+# F0029 keyed read-back preflight and receipt proposal
+
+## CP1–4 result
+
+The existing Rust collector, production checker, typed translation and F0020
+validator represent both selections. **No general lowering work is needed for
+this pair.** Neither packet can currently issue a receipt. The results below
+are executable observations. They do not discharge a kernel premise.
+
+The [fixture](../../formal/experimental/semantics/fixtures/write_read.spock)
+is byte-identical to `claude/effects-pilot` at `330c15b86`, SHA-256
+`5eff86bdec57b9f83a933730fd50151bb5c07107e49695217487685c81644502`.
+Both runs use the same file, including the unselected `Mem` implementation.
+Each step appends the next integer at one of two keys, reads through the
+returned handle and writes it back at that key. The user invariant compares
+the observed and expected values. `Zero.last` always returns zero.
+
+| Selection | Engine exit and retained evidence | Recorded binding | Written request span | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| `tail` | 0, 13 distinct cover rows | `Log = Tail` | [2179,2195) | `a08694fe903d719bd8809a101ab2c4c4649e55d1bd0f9ed5e9e43d0fb6c63649` |
+| `zero` | 12, two chronological states, final `got=0, want=1` | `Log = Zero` | [2347,2363) | `c27e3ed20e9f47f3760758da85e2c4a3dbfa0c9842e811361478f306e19f1174` |
+
+The [custody test](../../spock/crates/spock/src/certified_strict/search/packet/tests.rs)
+calls the production collector with the installed B3 child and exporter.
+Each search runs once. It checks the parent's retained observation, staging
+and revalidation, and saves the child streams and packet privately. The
+[probe](../../formal/experimental/readback/Preflight.lean) imports the installed
+modules and reads those two packets without running the issuer. Reproduce
+with the `cp4` recipe in [the read-back justfile](../../formal/experimental/readback/justfile),
+passing the absolute B3 installation directory from `94bcd76a5`, a new
+absolute output directory and the directory containing both build guards.
+The original checker manifest SHA-256 was
+`03184ecc614607ce750a5dc5bae4c946160d1743d20083caf6c033fb923591e9`.
+Fresh nonces change packet digests.
+
+* Both packets passed `decode`, `Observed`, `checkModel false`, `Front.run`,
+  `Tr.accept`, IR load and `Lowering.checkLowering`. Each translated model
+  has `M.plain = true` and one predicate. `State::read_back` has declaration
+  span [1821,1885), model entry 4, occurrence 0, physical slot 0, no
+  generated range slot and explicit deadlock checking off. Initialization
+  and type checks remain mandatory.
+* `CertifiedRun.cover` passed on the 13 rows. `replayB` and
+  `replayNamedInvC` passed on the two-state counterexample. Both refused
+  slot 1. IR replay refused reversed states.
+* Crossing the IR and translation in either direction failed F0020 on
+  `next` alone. The two nominally different initial states become equal
+  under `Lowering.bk`. Check identity before that projection.
+
+## Why the current verifier stops
+
+1. `prepare` first returns `scope admission` on both packets.
+   `Scope.classifyInput` reports `declaration "Log"` at [266,385). The
+   classifier also excludes the handler implementations and model type
+   binding. A keyed extension must account for every declaration and
+   occurrence on the original graph, including the written and resolved
+   spans, engine-linked options, generated checks and deadlock policy.
+2. `Frame.selectInput` fails at the type binding between the atom domain and
+   `init` (`ModelInputs.parseInput`). `Machine.produce` returns none. The
+   subsequent atom resolver also needs the interface, handler structs and
+   implementations, selected specialization, keyed field shape, linear
+   calls and destructuring. Preserve indices and spans in its typed evidence.
+   Prove readiness and finite checking on the produced core.
+3. The installed source semantics stops at `gap (frame "declaration")`.
+   The old source row decoder rejects every row because map values are
+   records. The plain production translation succeeds, but
+   `Tr.carrierOf` reports `the field logs holds a handler per key`.
+   [`disciplineOf`](../../formal/Pipeline/Pipeline/Surface/Tr/Fx.lean)
+   skips that layout. Production acceptance alone cannot establish keyed
+   handle discipline.
+4. [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) requires
+   an empty effects table and excludes the model type binding. The recorded
+   table contains one binding and the operations `new`, `append`, `last`.
+   The installed proof plans cover Lost Update and fixed tcommit only.
+
+## Proposed receipt boundary for #577
+
+Keep [`Links.restrictions`](../../formal/experimental/f0029/RustSearchReceipt.lean#L35-L48)
+literally, with its existing `Links`, `align`, `Established` and plain
+`ReceiptFor` path. It proves both `a.recorded.effects.isEmpty = true` and
+`a.translation.model.M.plain = true`. The second fact holds for these
+keyed translations too. It does not imply the first.
+
+Proposed statement shape, pending review, with `Run.verified` as the sole
+issuance gate on the exact quoted packet and rendered result:
+
+```lean
+def Verified (p : Packet) (r : Result) : Prop :=
+  match route p.graph p.id.model with
+  | some .plain => Established p r
+  | some .keyed => KeyedEstablished p r
+  | none => False
+
+theorem Run.verified : Verified capture.1 capture.2
+```
+
+Classify deterministically from the selected original graph and checked
+binding. Prove disjointness, fail closed on missing, ambiguous or unsupported
+bindings, and give no caller or failed proof a fallback selector. Require
+the plain projection to recover the existing `Established` for each old
+receipt. The keyed branch must prove the same shared premises and conclusions
+on its packet, plus an independent check of all four facts below.
+
+| Required fact | Evidence on this pair |
+| --- | --- |
+| Handler identity | Resolve the selected interface, implementation, operation declarations and IR calls. Both programs contain all handlers. Check the nominal record tag and field layout before erasure, including `Tail.last` (type 2) versus `Zero.writes` (type 3). |
+| Instance placement | Prove which field owns instances, here `State.logs` at index 3 of state type 4. Check initialization, every row and each update. Other keys and ordinary fields must follow the source action. |
+| Key correspondence | Relate both atom ordinals of `Node = {a,b}` to the source keys and map cells. Require complete, unique, correctly typed keys and preserve the selected key through both calls and the final update. |
+| Operation discipline | Check fresh initialization, consuming the selected handle in `append`, passing its returned handle to `last`, destructuring its pair and reinstalling that returned handle exactly once. Reject aliasing, dropped handles and cross-key substitution. |
+
+## Remaining proof and integration work
+
+* Reconcile one sealed source snapshot. The exported graph, separating
+  the Rust inventory, matched the serialized `writeRead` graphs at si05
+  `ecaa8e391` and CL-531 `330c15b86` by JSON comparison. Prove graph and
+  selection equality in Lean. Recheck si05 admission on that snapshot.
+  `listed_effect_ready_iff` covers listed inputs against recorded admission
+  bits. It is no general checker equivalence. Ask CL-531 for a fixture-free
+  substitution interface for the positive case. Keep exploration and control
+  imports out of the verifier. `tail_source_safe` alone has no Rust custody.
+* Establish both checker runs, translation and exact candidate equality in
+  the kernel. Retain F0020 validation, checked origin, full inventory and
+  request alignment. Extend the producer and source-side scope reader as
+  above. Bind each tagged row positionally to its core and source values.
+  Adapt the transition relation at `4a97792f6` for mixed fields, atom keys,
+  variable fan-out including terminal rows, faults, repetitions and predicate
+  results. Use the captured rows only.
+* For `tail`, check initialization, full successor closure, safety, and
+  the finite and independent source verdicts. For `zero`, follow the actual
+  trace from initialization, check the first false slot, named production
+  failure, finite replay and source `checkReported` including engine order.
+  Reverse once for the production/core trace. Do not demand closure of a
+  witness or infer a violation from failed substitution.
+* Extend sealed dispatch, rendering, import firewall, source pins and axiom
+  audits. Include the revised gate, route, both receipt projections, source
+  and production readings, result uniqueness and refusal theorems in
+  [#577](https://github.com/vrai-lang/vrai/issues/577) before graduation.
+  Require independent statement review, the three previous receipts and
+  corruption controls, including mismatched handlers, placements, keys,
+  transition, occurrence and diagnosis. No second search or new trust root.
