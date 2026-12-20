@@ -82,6 +82,9 @@ def summary(rows: dict[str, dict]) -> dict:
     return {"identities": len(rows), "outcomes": {c: counts[c] for c in CLASSES},
             "gains": sorted(k for k, r in rows.items() if r["change"] == "gain"),
             "regressions": sorted(k for k, r in rows.items() if r["change"] == "regression"),
+            "installation_failures": sorted(k for k, r in rows.items()
+                                            if r["strict"]["outcome"] == Outcome.UNAVAILABLE or
+                                            r["strict"]["detail"].startswith("report contract,")),
             **{flag: sorted(k for k, r in rows.items() if r[flag])
                for flag in ("disagreement", "rust_missing", "strict_missing")},
             "warm": {p: {"wall_s": round(sum(r[p]["wall_s"] for r in rows.values()), 3),
@@ -111,7 +114,8 @@ def index(evidence: Path) -> dict[str, str]:
     return {p.name: sha256(p.read_bytes()) for p in sorted(evidence.iterdir())}
 
 
-def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[str, Cohort]) -> None:
+def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[str, Cohort],
+           shard_status: str = "success") -> None:
     layout = build["plan"]["shards"]
     measured(build["cold"]["wall_s"], build["cold"]["peak_bytes"])
     files = {i: evidence / f"shard-{i}.json" for i in range(len(layout))}
@@ -121,6 +125,7 @@ def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[s
             print(f"Invalid aggregate. Shard {slot} missing. Unaccounted identities: {layout[slot]}")
     require(not missing and set(evidence.iterdir()) == {*files.values(), evidence / "receipt.json"},
             "missing or unexpected shard files")
+    require(shard_status == "success", "at least one verification job failed")
     parts = {i: json.loads(public(path.read_text()), object_pairs_hook=unique) for i, path in files.items()}
     rows = reconcile(build, expected, groups, parts)
     out.mkdir()
@@ -140,7 +145,8 @@ def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[s
         lines.extend(["", f"### {name} ({len(data)})", "", "| Measure | Count |", "|---|---:|"])
         lines.extend(f"| {label} | {n} |" for label, n in totals["outcomes"].items())
         lines.extend(f"| {key} | {len(totals[key])} |" for key in
-                     ("gains", "regressions", "disagreement", "rust_missing", "strict_missing"))
+                     ("gains", "regressions", "disagreement", "rust_missing", "strict_missing",
+                      "installation_failures"))
         lines.append("")
         for path, cost in totals["warm"].items():
             lines.append(f"Warm {path} {cost['wall_s']} s summed, peak {cost['peak_bytes']} bytes.\n")
@@ -149,6 +155,12 @@ def report(build: dict, expected: str, evidence: Path, out: Path, groups: dict[s
 
 
 def main(args: list[str]) -> None:
+    if args == ["accept"]:
+        reports = Path(os.environ["RUNNER_TEMP"]) / "results/reports"
+        for name in cohorts():
+            totals = json.loads((reports / f"{name}.json").read_bytes())["summary"]
+            require(not totals["installation_failures"], f"{name}: unavailable or invalid strict installation")
+        return
     evidence, out, expected = Path(args[0]), Path(args[1]), args[2]
     groups = cohorts()
     path = evidence / "receipt.json"
@@ -162,7 +174,7 @@ def main(args: list[str]) -> None:
         build = json.loads(path.read_bytes())
         require(build["session"]["revision"] == git("rev-parse", "HEAD").decode().strip() and
                 build["plan"] == plan(groups, len(build["plan"]["shards"])), "wrong replay checkout")
-    report(build, expected, evidence, out, groups)
+    report(build, expected, evidence, out, groups, os.environ["SHARD_STATUS"] if hosted_run else "success")
     if hosted_run:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
             stream.write((out / "summary.md").read_text())

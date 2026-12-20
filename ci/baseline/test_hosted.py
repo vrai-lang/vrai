@@ -214,6 +214,16 @@ class Reporting(unittest.TestCase):
             self.assertTrue(result["strict_missing"])
             self.assertTrue(compare(old, safe, stop)["rust_missing"])
 
+    def test_damaged_installation_cannot_pass_as_measured_low_coverage(self):
+        from hosted_report import reconcile, summary
+
+        self.parts[0]["rows"][0]["strict"] = attempt(example()[0], "strict", "damaged")
+        results = reconcile(self.build, "expected", self.groups, self.parts)
+        current = summary(results["current"])
+        self.assertEqual(current["outcomes"]["evidence_failure"], 1)
+        self.assertEqual(current.get("installation_failures", []), [self.key])
+        self.assertEqual(summary(results["pinned"])["installation_failures"], [])
+
 
 class HostedWorkflow(unittest.TestCase):
     def test_production_module_roots_trigger_hosted_acceptance(self):

@@ -217,7 +217,9 @@ hosted-shard: hosted-tools
 
 hosted-aggregate:
     python3 -B hosted_report.py "$RUNNER_TEMP/results/evidence" "$RUNNER_TEMP/results/reports" "$RECEIPT" hosted
-    test "$SHARD_STATUS" = success
+
+hosted-accept:
+    python3 -B hosted_report.py accept
 
 # Score published evidence only. No installed code is executed.
 hosted-replay evidence out receipt index:

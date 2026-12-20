@@ -143,6 +143,8 @@ jobs:
           path: ${{ runner.temp }}/results/
           if-no-files-found: error
           retention-days: 30
+      - name: Require a functioning strict installation
+        run: just -f ci/baseline/justfile hosted-accept
 
   scan-logs:
     if: always()
