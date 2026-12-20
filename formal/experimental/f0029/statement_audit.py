@@ -152,6 +152,8 @@ def reference_files(case: Case) -> list[str]:
     """The hand-written reference statements for a case's endpoints."""
     if case.name.startswith("rust_"):
         return ["rust"]
+    if case.name.startswith("m82_"):
+        return ["m82", case.name]
     if case.name.startswith("finite_"):
         return ["finite"]
     if case.name == "filtered_closure":
@@ -210,6 +212,94 @@ INSTALLED = [
          summaries=["F0029.RustSearch.response"], allowlist="rust")
     for model in ("one_proc", "two_procs")
 ]
+# Production endpoints audited on detached builds of other revisions (#577
+# CP9). Each external case names the leaf modules to import, the lean path
+# inside its build, and the source whose own inventory fixes its endpoints.
+M82_RUN = "F0029.Induction.Run."
+SI05 = "Independence.Selector."
+
+
+@dataclass(frozen=True)
+class External:
+    case: Case
+    tree: str
+    imports: list[str]
+    path: list[str]
+    inventory: str
+
+
+M82_FAMILIES = [
+    ("publish", "ProductionEndpoints", ["checkedPublish"]),
+    ("tcommit", "TcommitEndpoints", ["checkedCommit", "checkedManagers", "commitPolicy"]),
+    ("bounded_publish", "BoundedEndpoints", ["checkedBounded", "checkedStamp", "stampAnchor"]),
+]
+EXTERNAL = [
+    External(Case(f"m82_{family}", "", family, [],
+                  endpoints=[M82_RUN + e for e in ["checkedExport", "slotAgreement", *own]],
+                  allowlist=f"m82_{family}"),
+             "m82", [leaf], [f"endpoints/{family}", f"family/{family}", "family/modules"],
+             f"endpoints/{family}/{leaf}.lean")
+    for family, leaf, own in M82_FAMILIES
+] + [
+    External(Case("si05", "", "", [],
+                  endpoints=[SI05 + e for e in ["source", "inferred", "originalRecorded",
+                                                "ofReduction", "Recorded.stable", "heldRecorded",
+                                                "heldObservations", "collision", "rejectAlias"]]
+                  + ["Independence.Discovery.independence"],
+                  allowlist="si05"),
+             "si05", ["SpecializationAudit", "SpecializationDiscoveryGate"], ["lib"],
+             "formal/experimental/independence/SpecializationAudit.lean"),
+]
+
+
+def external_inventory(ext: External, root: Path) -> list[str]:
+    """The endpoints the external build itself audits: the `audit` commands of
+    an M8.2 checker, or the axiom gate's declaration list of SI-05. A new one
+    without a reviewed case fails."""
+    text = (root / ext.inventory).read_text()
+    if ext.tree == "m82":
+        return [M82_RUN + n for n in re.findall(r"^run_cmd audit ``([\w.]+)$", text, re.M)]
+    block = text.split("for decl in [", 1)[1].split("] do", 1)[0]
+    return [SI05 + n for n in re.findall(r"``([\w.]+)", block)]
+
+
+def external_subjects(ext: External, build: Path) -> list[str]:
+    """The modules the external build made for this one request: every module
+    of its own directories, which must not shadow the shared library."""
+    if ext.tree != "m82":
+        return []
+    library = build / ext.path[-1]
+    own = {o.stem: o.with_suffix(".lean") for p in ext.path[:-1] for o in (build / p).glob("*.olean")}
+    subjects, todo = set(), list(ext.imports)
+    while todo:
+        m = todo.pop()
+        if m in subjects or m not in own:
+            continue
+        subjects.add(m)
+        todo += re.findall(r"^import (\w[\w.]*)", own[m].read_text(), re.M)
+    for s in subjects:
+        require(not (library / f"{s}.olean").exists(), f"{ext.case.name}: subject {s} is a library module")
+    return sorted(subjects)
+
+
+def external_case(runner: Path, root: Path, build: Path, out: Path, ext: External,
+                  strict: bool) -> Path:
+    """Audit one external leaf in a fresh directory, against its own build."""
+    case = ext.case
+    own = external_inventory(ext, root)
+    require(set(own) <= set(case.endpoints) and len(own) == len(set(own)),
+            f"{case.name}: endpoints without a reviewed case: {sorted(set(own) - set(case.endpoints))}")
+    work = out / case.name
+    work.mkdir()
+    lane = Lane(runner, build / ext.path[-1], out / "audit")
+    lane.path = ":".join([str(out / "audit")] + [str(build / p) for p in ext.path])
+    leaf = "\nimport ".join(ext.imports)
+    (work / "Audit.lean").write_text(audit_file(case, leaf, strict, [],
+                                                external_subjects(ext, build)))
+    lane.run(work, "Audit.lean", module=False)
+    return work
+
+
 # The downstream receipt interface must accept the shipped statement as is.
 # The deadlock guards in the Rust conclusion are pinned off by align, which
 # reaches the statement as Links.inventory. The IR guard reads the loaded
@@ -574,8 +664,53 @@ WITNESS = "a fact about the rows or trace the checker built, proved for that wit
 FILTER = "the stated meaning excludes states the model constraints reject"
 
 # (kind, key pattern, discharge). The first match wins. A finding that
-# matches no rule cannot enter the ledger, so the audit fails on it.
+# matches no rule cannot enter the ledger, so the audit fails on it. A
+# pattern that starts with @cases@ applies only to the cases it matches.
+M82 = r"^⊢>Pipeline\.Surface\.ElabSafe>Pipeline\.Safe"
+NOTDEAD = M82 + r">Pipeline\.Model\.Local>Pipeline\.Model\.NotDead Eq$"
+SI05_RECORDED = r"^⊢>Independence\.Selector\.Recorded"
+SI05_DOMAIN = "domain:a condition the SI-05 theorem is stated under"
 RULES: list[tuple[str, str, str]] = [
+    # M8.2 production families (60f366d42).
+    ("hypothesis", r"@m82_.*@^#[02] data Nat$", "domain:every family size and slot index"),
+    ("hypothesis", r"@m82_.*@^#3 data TypedTLA\.Val$", "domain:every state value"),
+    ("conditional", r"@m82_.*@" + M82 + r">Pipeline\.Model\.Global Membership\.mem$",
+     "semantic:" + MEMBER),
+    ("conditional", r"@m82_.*@" + M82 + r" TypedTLA\.Reachable$", "semantic:" + REACH),
+    ("conditional", r"@m82_.*@" + M82 + r">Pipeline\.Model\.Local>Pipeline\.Model\.Holds "
+     r"Membership\.mem$", "semantic:" + MEMBER),
+    ("conditional", r"@m82_publish@" + NOTDEAD,
+     "semantic:the guarantee excludes deadlock only if the elaborated model enables its "
+     "deadlock check; no publish endpoint states that flag"),
+    ("conditional", r"@m82_bounded_publish@" + NOTDEAD,
+     "semantic:checkedStamp states that the family model enables its deadlock check"),
+    ("conditional", r"@m82_tcommit@" + NOTDEAD,
+     "semantic:commitPolicy states that the family model disables its deadlock check, so the "
+     "claim says nothing about deadlock"),
+    ("conditional", r"@m82_.*@^⊢ Eq$",
+     "semantic:the generated-predicate clause applies only when the plan has one"),
+    ("opaque", r"@m82_.*@^opaque Pipeline\.Surface\.Tr\.retype$",
+     "semantic:the partial retype is reached only through Frontend.tr's reading field; "
+     "ElabSafe reads its meaning field, whose closure from Tr.accept excludes retype"),
+    # SI-05 gate (26314a8c1). Every binder is one the theorem quantifies over.
+    ("hypothesis", r"@si05@^#\d+ (data|instance) ", "domain:every argument the SI-05 theorem "
+     "quantifies over"),
+    ("hypothesis", r"@si05@^#\d+ prop ", SI05_DOMAIN),
+    ("conditional", r"@si05@" + SI05_RECORDED + r" (Independence\.Source\.Fits|Membership\.mem)$",
+     "semantic:Recorded quantifies over every fitting schedule and its members"),
+    ("conditional", r"@si05@" + SI05_RECORDED + r"∃\.Independence\.Profile\.inputs Membership\.mem$",
+     "semantic:Recorded quantifies over each input of the selected profile"),
+    ("conditional", r"@si05@" + SI05_RECORDED + r"\.Independence\.Profile\.Present\.writes "
+     r"stuck Independence\.Sites\.recorded$",
+     "semantic:the recorded writes are Sites.recorded, a recursion over the schedule"),
+    ("conditional", r"@si05@^⊢>Independence\.Selector\.mismatch stuck "
+     r"Independence\.Selector\.mismatch\.match_1$",
+     "semantic:the alias witness splits on the checker's result for the aliased declaration"),
+    ("conditional", r"@si05@^⊢>Independence\.Selector\.mismatch\|Independence\.Selector\."
+     r"mismatch\.match_1#0>Not Independence\.Source\.reads$",
+     "semantic:the alias witness states that the profile does not read its recorded result"),
+    ("conditional", r"@si05@^⊢>Not Independence\.Selector\.Recorded$",
+     "semantic:the negative control states that the aliased declaration is not recorded"),
     ("statement", r"^⊢$", "semantic:the reviewed statement with its non-core definitions"),
     # Only these data heads. A Subtype or any other new head stays unclassified.
     ("hypothesis", r"^#\d+ data (F0029\.(Assignment|Finite\.Candidate|Kind|Machine\.Checked|"
@@ -679,6 +814,10 @@ RULES: list[tuple[str, str, str]] = [
 def classify(case: str, endpoint: str, kind: str, key: str,
              used: set[int] | None = None) -> str | None:
     for i, (rule_kind, pattern, discharge) in enumerate(RULES):
+        if pattern.startswith("@"):
+            scope, pattern = pattern[1:].split("@", 1)
+            if not re.fullmatch(scope, case):
+                continue
         if rule_kind == kind and re.search(pattern, key):
             if used is not None:
                 used.add(i)
@@ -695,7 +834,7 @@ def write_ledger(runs: list[Path]) -> None:
     lines = []
     missing = []
     used: set[int] = set()
-    for case in CASES + INSTALLED:
+    for case in CASES + INSTALLED + [e.case for e in EXTERNAL]:
         lines.append(f"def {case.name} : List Entry := [")
         found = [run / case.name / "inventory.txt" for run in runs
                  if (run / case.name / "inventory.txt").is_file()]
@@ -732,9 +871,10 @@ def check_runtime_names() -> None:
     ledger = (HERE / "StatementAuditLedger.lean").read_text()
     driver = (HERE / "driver.py").read_text()
     blocks = dict(re.findall(r"^def (\w+) : List Entry := \[(.*?)^\]", ledger, re.M | re.S))
-    require(set(blocks) == {c.name for c in CASES + INSTALLED}, "ledger cases differ")
+    require(set(blocks) == {c.name for c in CASES + INSTALLED + [e.case for e in EXTERNAL]},
+            "ledger cases differ")
     names = set()
-    for case in CASES + INSTALLED:
+    for case in CASES + INSTALLED + [e.case for e in EXTERNAL]:
         cited = set(RUNTIME.findall(blocks[case.name]))
         require(blocks[case.name].count(".runtime") == len(RUNTIME.findall(blocks[case.name])),
                 f"{case.name}: runtime check outside driver.py")
@@ -749,6 +889,25 @@ def check_runtime_names() -> None:
 def main() -> None:
     if sys.argv[1] == "--ledger":
         write_ledger([Path(a) for a in sys.argv[2:]])
+        return
+    if sys.argv[1] == "--external":
+        strict = sys.argv[2] != "--inventory"
+        args = sys.argv[2 if strict else 3:]
+        runner, m82, si05_root, si05, out = (Path(a) for a in args[:5])
+        only = args[5:]
+        require(runner.name == "lane_lean.py" and (m82 / "family/modules").is_dir()
+                and (si05 / "lib").is_dir(), "arguments")
+        require(not out.exists(), f"{out} exists")
+        out.mkdir(parents=True)
+        build_audit(Lane(runner, m82 / "family/modules", out / "audit"), out / "audit", False)
+        for ext in EXTERNAL:
+            if only and ext.case.name not in only:
+                continue
+            # An M8.2 build keeps its checker sources beside the endpoints.
+            root, build = (m82, m82) if ext.tree == "m82" else (si05_root, si05)
+            work = external_case(runner, root, build, out, ext, strict)
+            print(ext.case.name, "audited", sum(1 for _ in (work / "inventory.txt").open()),
+                  "findings", flush=True)
         return
     if sys.argv[1] == "--installed":
         strict = sys.argv[2] != "--inventory"

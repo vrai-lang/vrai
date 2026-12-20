@@ -2407,8 +2407,20 @@ experimental-statement-audit-installed runner checker runs out:
     [[ "$out" = /private/tmp/* && ! -e "$out" ]]
     python3 -B statement_audit.py --installed {{quote(runner)}} {{quote(checker)}} {{quote(runs)}} "$out"
 
+# Statement audit of endpoints built outside this tree (#577): the M8.2
+# production families from an experimental-production-check output at
+# 60f366d42, and the SI-05 gate's oleans with its worktree at 26314a8c1.
+# Optional trailing case names restrict the run.
+experimental-statement-audit-external runner m82 si05 si05build out *cases:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* && ! -e "$out" ]]
+    python3 -B statement_audit.py --external {{quote(runner)}} {{quote(m82)}} {{quote(si05)}} \
+        {{quote(si05build)}} "$out" {{cases}}
+
 # Regenerate the ledger after a reviewed statement change, then rerun the audit.
-experimental-statement-ledger runner modules dump checker runs out:
+experimental-statement-ledger runner modules dump checker runs m82 si05 si05build out:
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
@@ -2417,5 +2429,7 @@ experimental-statement-ledger runner modules dump checker runs out:
         "$out/fixtures"
     python3 -B statement_audit.py --installed --inventory {{quote(runner)}} {{quote(checker)}} \
         {{quote(runs)}} "$out/installed"
-    python3 -B statement_audit.py --ledger "$out/fixtures" "$out/installed"
+    python3 -B statement_audit.py --external --inventory {{quote(runner)}} {{quote(m82)}} \
+        {{quote(si05)}} {{quote(si05build)}} "$out/external"
+    python3 -B statement_audit.py --ledger "$out/fixtures" "$out/installed" "$out/external"
     git diff --stat -- StatementAuditLedger.lean

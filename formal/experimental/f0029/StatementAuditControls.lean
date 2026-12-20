@@ -119,6 +119,12 @@ def outerBound : Nat := innerBound
 def Bounded (n : Nat) : Prop := n < outerBound
 theorem viaBound (n : Nat) (_ : Bounded n) : True := trivial
 
+/-- A predicate behind an irreducible alias of `Prop`: its type does not
+end in a sort until the alias is unfolded. -/
+def PropAlias : Type := Prop
+def AliasBounded : Nat → PropAlias := fun n => n < outerBound
+attribute [irreducible] PropAlias
+
 /-- Types, whose values a splice would hide just as well. -/
 def BigNat : Type := {n : Nat // n > 5}
 def Below : Nat → Type := Fin
@@ -221,6 +227,9 @@ inductive Hidden : Prop
 end
 
 theorem mutualFamily : Shown' := .shown
+
+/-- A statement over a field of a structure the policy lists. -/
+theorem fieldOnly (M : Pipeline.Model) : M.invs = M.invs := rfl
 
 /-- Requirement 2: safety needs `Reachable` from `TypedTLA.Inductive`. -/
 theorem safeOnly (M : Pipeline.Model) (h : Pipeline.Safe M) : Pipeline.Safe M := h
@@ -378,6 +387,9 @@ run_cmd liftTermElabM do
   -- A mutual family is one declaration, so its other half is walked too.
   expect "mutual family" (← allows ``mutualFamily certifyPolicy [(← getEnv).mainModule])
     "forbidden Pipeline.Exact from Pipeline.Model"
+  -- A structure's meaning includes its fields, so an entry admits them.
+  let fields ← allows ``fieldOnly ⟨[``Pipeline.Model], ← modulesOf [``Pipeline.Model]⟩
+  unless fields.isEmpty do throwError "allowlist rejected a field of a listed structure: {fields}"
   -- Requirement 2. The shipped policies list TypedTLA.Inductive, and Safe
   -- fails without it.
   for p in [Allowlist.finite, Allowlist.filtered, Allowlist.fixedInduction, Allowlist.parametric,
@@ -429,6 +441,8 @@ run_cmd liftTermElabM do
   expect "theorem splice" (← check [``same] [] (entriesFor ``same) [``viaBound])
     "is not a definition"
   expect "predicate splice" (← check [``same] [] (entriesFor ``same) [``Bounded]) "is a Prop"
+  expect "aliased predicate splice" (← check [``same] [] (entriesFor ``same) [``AliasBounded])
+    "is a Prop"
   expect "proof splice" (← check [``same] [] (entriesFor ``same) [`F0029.StatementAudit.Controls.provedBound]) "is a Prop"
   expect "type splice" (← check [``same] [] (entriesFor ``same) [``BigNat]) "is a type"
   expect "type family splice" (← check [``same] [] (entriesFor ``same) [``Below]) "is a type"

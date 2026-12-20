@@ -175,7 +175,10 @@ partial def conclusion (path : String) (e : Expr) (fuel : Nat) (seen : NameSet :
     MetaM (Array Finding) := do
   if fuel = 0 then return #[{ kind := .conditional, key := s!"{path} decomposition limit" }]
   let e ← instantiateMVars e
-  let e := e.consumeMData
+  -- A `let` or an applied lambda, such as `OfElab`'s predicate applied to
+  -- the model, states what its body states once substituted.
+  let e := e.consumeMData.headBeta
+  if let .letE _ _ v b _ := e then return ← conclusion path (b.instantiate1 v) fuel seen
   if let .forallE .. := e then
     return ← forallBoundedTelescope e (some 1) fun xs body => do
       let some x := xs[0]? | return #[]
@@ -532,13 +535,16 @@ def ownerOf (env : Environment) (n : Name) : Name :=
   (moduleOf env n).getD env.mainModule
 
 /-- What a constant's meaning depends on: its type, a definition's value, an
-inductive's mutual family and constructors, a constructor's inductive and a
-recursor's rules. A theorem, axiom or opaque contributes its type only. -/
-def meaning (info : ConstantInfo) : Array Name :=
+inductive's mutual family and constructors, a structure's field projections,
+a constructor's inductive and a recursor's rules. A theorem, axiom or opaque
+contributes its type only. -/
+def meaning (env : Environment) (info : ConstantInfo) : Array Name :=
   let deps := info.type.getUsedConstants
   match info with
   | .defnInfo d => deps ++ d.value.getUsedConstants
-  | .inductInfo i => deps ++ i.all.toArray ++ i.ctors.toArray
+  | .inductInfo i =>
+    let fields := (getStructureInfo? env i.name).map (·.fieldInfo.map (·.projFn)) |>.getD #[]
+    deps ++ i.all.toArray ++ i.ctors.toArray ++ fields
   | .ctorInfo c => deps.push c.induct
   | .recInfo r => deps ++ r.all.toArray ++
       r.rules.toArray.flatMap fun rule => #[rule.ctor] ++ rule.rhs.getUsedConstants
@@ -567,7 +573,7 @@ def walkMeaning (env : Environment) (roots : List Name) (admit : Name → Name �
         unless bad.any (·.1 == owner) do bad := bad.push (owner, why)
         continue
       out := out.push n
-      todo := (meaning info).toList ++ todo
+      todo := (meaning env info).toList ++ todo
   unless bad.isEmpty do throw ("\n".intercalate (bad.map (·.2)).toList)
   return out
 
@@ -628,9 +634,11 @@ def splicedErrors (spliced : List Name) : MetaM (Array String) := do
     match (← getEnv).find? n with
     | none => errors := errors.push s!"spliced {n} does not exist"
     | some (.defnInfo d) =>
-      let body ← forallTelescopeReducing d.type fun _ b => return b
+      -- Reduce at every transparency, so an irreducible alias of a sort
+      -- cannot hide what the definition returns.
+      let body ← withTransparency .all <| forallTelescopeReducing d.type fun _ b => whnf b
       if body.isProp || (← isProp d.type) then errors := errors.push s!"spliced {n} is a Prop"
-      else if body.isSort then errors := errors.push s!"spliced {n} is a type"
+      if body.isSort && !body.isProp then errors := errors.push s!"spliced {n} is a type"
     | some _ => errors := errors.push s!"spliced {n} is not a definition"
   return errors
 

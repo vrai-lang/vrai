@@ -127,4 +127,96 @@ def rust : Allowlist where
     `Cert.Cert, `Cert.Compose, `Cert.Spock, `Cert.NodeCert, `Cert.Sim, `Cert.ObsFair,
     `Cert.LiveComplete, `Cert.ProgressLex]
 
+/-! M8.2 production endpoints, audited on a detached build at 60f366d42. The
+family modules each request builds are subjects: followed, never admitted. -/
+
+/-- The claim's vocabulary: `ElabSafe` of the typed front end over the
+request graph, and the family source plan the slot contract is stated over. -/
+def m82Entries : List Name := [
+  `Pipeline.Surface.ElabSafe, `Pipeline.Surface.Tr.Frontend.tr, `Pipeline.Surface.Tr.accept,
+  `Surface.Graph, `Pipeline.Model.ev, `Pipeline.Model.env,
+  `F0029.Machine.Source, `F0029.Machine.Source.index, `F0029.Machine.Source.bind,
+  `F0029.Machine.Checked, `F0029.Machine.Derivation, `F0029.Machine.Term.eval,
+  `F0029.Machine.Program.lookup, `F0029.Machine.produce, `F0029.Machine.Shape.core,
+  `F0029.Frame.Header, `F0029.Family.Decl.key, `F0029.Family.Decl.selectedBehavior,
+  `F0029.Family.Decl.source, `F0029.Family.Decl.variableAt, `F0029.Family.Decl.actorSet,
+  `F0029.Family.Decl.arm?, `F0029.Family.Decl.guarded?, `F0029.Family.Decl.invocation?,
+  `F0029.Driver.views, `Pipeline.Surface.Tr.Fragment.headers]
+
+def m82Modules : List Name := [
+  -- The source syntax, its checker and the typed translator.
+  `Surface.Syntax, `Surface.Pure, `Surface.Effects, `Surface.Check.Base, `Surface.Check.Expr,
+  `Surface.Check.Model, `Pipeline.Surface.Ast, `Pipeline.Surface.Entries,
+  `Pipeline.Surface.Erase, `Pipeline.Surface.Front, `Pipeline.Surface.Handles,
+  `Pipeline.Surface.Hoist, `Pipeline.Surface.Limits, `Pipeline.Surface.Meaning,
+  `Pipeline.Surface.Verify, `Pipeline.Surface.Tr.Accept, `Pipeline.Surface.Tr.Base,
+  `Pipeline.Surface.Tr.Cx, `Pipeline.Surface.Tr.Expr, `Pipeline.Surface.Tr.FragmentSignatures,
+  `Pipeline.Surface.Tr.Full, `Pipeline.Surface.Tr.Fx, `Pipeline.Surface.Tr.Model,
+  `Pipeline.Surface.Tr.Pattern, `Pipeline.Surface.Tr.Props, `Pipeline.Surface.Tr.Reading,
+  -- Fields of Frontend.tr that ElabSafe does not read: the effect form, the
+  -- diff reading, refinement and the symmetric model. The walk is not
+  -- field-precise, so they are listed (#577 CP12 finding).
+  `Pipeline.Surface.Tr.FxRefine, `Pipeline.Surface.Tr.IRDiff, `Pipeline.Surface.Tr.Refine,
+  `Pipeline.Surface.Tr.Sym, `Pipeline.Surface.Diff, `Pipeline.IR.RefineSymVerify,
+  `Pipeline.SymModel, `Pipeline.Fx, `Pipeline.FxLink, `Pipeline.FxModel, `Pipeline.FxTyping,
+  -- The model and its semantics.
+  `Pipeline.Model, `Pipeline.FreeVars, `Pipeline.Temp, `Pipeline.Typing,
+  `TypedTLA.Syntax, `TypedTLA.Actions, `TypedTLA.Eval, `TypedTLA.Inductive, `TypedTLA.Mode,
+  `TypedTLA.Order, `TypedTLA.TypingM,
+  -- The family source plan and the declarations it is produced from.
+  `Frame, `Source, `Raw, `Producer, `Provider, `Callable, `Specialization, `DriverInput,
+  `ModelBlocks, `ModelCheck, `ModelDeclarations, `ModelEvidence, `ModelInputs, `ModelLink,
+  `ModelMeaning, `ModelPiece, `ModelResolve, `ModelScalar, `ModelSource,
+  `FamilyBehavior, `FamilyChoiceTr, `FamilyDomain, `FamilyGuard, `FamilyInline, `FamilyLinks,
+  `FamilyRefs, `FamilyVariables]
+
+def m82_publish : Allowlist := ⟨m82Entries, m82Modules⟩
+def m82_tcommit : Allowlist := ⟨m82Entries, m82Modules⟩
+def m82_bounded_publish : Allowlist := ⟨m82Entries, m82Modules⟩
+/-! SI-05 gate at 26314a8c1: the original SpecializationAudit inventory and
+Discovery.independence. The entries are the statements' own vocabulary. -/
+
+def si05Entries : List Name := [
+  `Independence.Batch, `Independence.Batch.code, `Independence.Cases.Family,
+  `Independence.Cases.Family.batch, `Independence.Cases.Family.profiles, `Independence.Discovery.Execution,
+  `Independence.Discovery.Execution.recording, `Independence.Discovery.Gap, `Independence.Discovery.Hit,
+  `Independence.Discovery.Hit.key, `Independence.Discovery.Inventory, `Independence.Discovery.Inventory.c,
+  `Independence.Discovery.Inventory.defs, `Independence.Discovery.Inventory.hits, `Independence.Discovery.Outcome,
+  `Independence.Discovery.Outcome.accepted, `Independence.Discovery.assess, `Independence.Discovery.schedule,
+  `Independence.General.Call, `Independence.General.Catalog.batch, `Independence.Profile,
+  `Independence.Selector.Arg, `Independence.Selector.Decl, `Independence.Selector.Decl.batch,
+  `Independence.Selector.Decl.key, `Independence.Selector.Decl.profile, `Independence.Selector.Recorded,
+  `Independence.Selector.aliased, `Independence.Selector.args, `Independence.Selector.held,
+  `Independence.Selector.mismatch, `Independence.Selector.mixed, `Independence.Selector.original,
+  `Independence.Selector.reducePair, `Independence.Source.Fits, `Independence.Source.Log,
+  `Independence.observeCode, `Independence.translate, `Pipeline.Model,
+  `Pipeline.Surface.Tr.E, `Surface.Graph, `Surface.Span,
+  `TypedTLA.EvalRes, `TypedTLA.Expr, `TypedTLA.Val,
+  `TypedTLA.ValEnv]
+
+def si05 : Allowlist where
+  entries := si05Entries
+  modules := [
+  `Frame, `Pipeline.Constrained, `Pipeline.Fx, `Pipeline.Model,
+  `Pipeline.Replay, `Pipeline.Surface.Front, `Pipeline.Surface.Limits, `Pipeline.Surface.Tr.Base,
+  `Pipeline.Surface.Tr.Cx, `Pipeline.Surface.Tr.Expr, `Pipeline.Surface.Tr.Pattern, `Pipeline.Tree,
+  `Provider, `Raw, `Specialization, `SpecializationAlias,
+  `SpecializationBody, `SpecializationCases, `SpecializationChainJoin, `SpecializationChainRules,
+  `SpecializationChainScan, `SpecializationDerivation, `SpecializationDiscoveryDeclarations, `SpecializationDiscoveryExecution,
+  `SpecializationDiscoveryInventory, `SpecializationDiscoveryMeter, `SpecializationDiscoveryOccurrence, `SpecializationDiscoveryOutcome,
+  `SpecializationDiscoveryPhases, `SpecializationDiscoveryProjection, `SpecializationDiscoveryQueues, `SpecializationDiscoveryReadback,
+  `SpecializationDiscoveryReferences, `SpecializationDiscoverySource, `SpecializationDiscoveryTraversal, `SpecializationExecution,
+  `SpecializationGeneralAdmission, `SpecializationGeneralAllocation, `SpecializationGeneralBounds, `SpecializationGeneralCatalog,
+  `SpecializationGeneralDerive, `SpecializationGeneralDrain, `SpecializationGeneralPlan, `SpecializationGeneralRecording,
+  `SpecializationGeneralScope, `SpecializationGeneralSignature, `SpecializationGeneralStamp, `SpecializationGeneralSyntax,
+  `SpecializationGeneralValidate, `SpecializationHoldout, `SpecializationProfile, `SpecializationProjection,
+  `SpecializationReduction, `SpecializationSchedule, `SpecializationSelector, `SpecializationSource,
+  `SpecializationTranslation, `SpecializationTree, `Surface.Check.Base, `Surface.Check.Expr,
+  `Surface.Check.Model, `Surface.Effects, `Surface.Pure, `Surface.Syntax,
+  `TypedTLA.Actions, `TypedTLA.Eval, `TypedTLA.Inductive, `TypedTLA.Mode,
+  `TypedTLA.Order, `TypedTLA.Syntax, `TypedTLA.TypingM,
+    -- Control modules: the holdout and alias declarations the gate's
+    -- fixtures state facts about are built with their helpers.
+  `CallableControls, `LayoutControls, `RowControls, `SpecializationControls]
+
 end F0029.StatementAudit.Allowlist
