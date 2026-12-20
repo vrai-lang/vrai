@@ -16,15 +16,17 @@ test:
 # Reconcile the committed ledgers with their inventories and pinned totals.
 check:
     {{python}} -B ledger.py check ../baseline/snapshots/pinned.json snapshots/pinned.ledger.jsonl
+    {{python}} -B temporal.py snapshots/pinned.ledger.jsonl
     {{python}} -B ledger.py check ../baseline/snapshots/current.json snapshots/current.ledger.jsonl
 
 # Classify every model of one snapshot with the Lean classifier: every failing site, not the first.
 sites snapshot dump runner scope_out out:
     {{python}} -B sites.py {{quote(snapshot)}} {{quote(dump)}} {{quote(runner)}} {{quote(scope_out)}} {{quote(out)}}
 
-# Dispose every occurrence of one inventory from its classifier output.
-build inventory sites out:
-    {{python}} -B ledger.py build {{quote(inventory)}} {{quote(sites)}} {{quote(out)}}
+# Dispose every occurrence of one inventory from its classifier output. ROWS (optional) are
+# #586 result rows of the same snapshot that retain engine verdicts.
+build inventory sites out rows="":
+    {{python}} -B ledger.py build {{quote(inventory)}} {{quote(sites)}} {{quote(out)}} {{ if rows == "" { "" } else { quote(rows) } }}
 
 # Rerun the classifier on both snapshots and require the committed bytes.
 verify dump runner scope_out out:
@@ -39,3 +41,7 @@ verify dump runner scope_out out:
         cmp "snapshots/$n.sites.jsonl" "$out/$n.sites.jsonl"
         cmp "snapshots/$n.ledger.jsonl" "$out/$n.ledger.jsonl"
     done
+
+# Disable each ledger check in a scratch copy; the tests must fail for every one.
+mutants:
+    {{python}} -B mutants.py

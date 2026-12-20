@@ -1,6 +1,7 @@
 """The occurrence-level refusal ledger (#536).
 
-    ledger.py build INVENTORY SITES OUT      dispose every occurrence with the classifier's output
+    ledger.py build INVENTORY SITES OUT [ROWS]   dispose every occurrence with the classifier's output;
+                                             ROWS are #586 result rows that retain engine verdicts
     ledger.py check INVENTORY LEDGER         reconcile a ledger against its inventory and anchors
     ledger.py summary LEDGER
 
@@ -20,11 +21,12 @@ from pathlib import Path
 import sys
 
 from anchors import ANCHORS, Anchor
-from model import (BASIS, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, Occurrence, Refusal,
+from model import (BASIS, CERTIFYING, FINITE, REGISTRY, Class, Disposition, Entry, Kind, LedgerError, Occurrence, Refusal,
                    parse_entry, parse_refusal, parse_request, require)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "baseline"))
 from inventory import Identity, Inventory, load  # noqa: E402
+from rows import Outcome, Row, RowError, Verdict, aggregate, read_rows  # noqa: E402
 
 
 class Failure(str, Enum):
@@ -110,27 +112,68 @@ def own_refusal(identity: Identity, site: SiteRecord, occ: Occurrence, same: int
     return next((r for _, i, r in mine if i == occ.index), None)
 
 
-def dispose(identity: Identity, site: SiteRecord, occ: Occurrence, same: int) -> Disposition:
+REFUTING = (Outcome.UNSUPPORTED, Outcome.LOAD_FAILURE, Outcome.VERIFIER_FAILURE)
+
+
+def retained(identity: Identity, occ: Occurrence, row: Row | None, admitted: bool) -> tuple[str, str] | None:
+    """The retained engine verdict of an occurrence from its #586 row, or None.
+
+    A row that contradicts the classifier is an error: a certification of an occurrence the
+    classifier does not admit, or a refusal, load or verifier failure of one it admits.
+    """
+    if row is None:
+        return None
+    where = f"{identity.key} {occ.kind.value}[{occ.index}]"
+    outcome = row.requests[f"{occ.kind.value}[{occ.index}]:{occ.item}"]
+    if not admitted:
+        require(outcome.value not in CERTIFYING, f"{where}: the row certifies it ({outcome.value}) but the classifier does not admit it")
+        return None
+    require(outcome not in REFUTING, f"{where}: the row says {outcome.value} but the classifier admits it")
+    if outcome.value not in CERTIFYING:
+        return None
+    key = f"{occ.kind.value}[{occ.index}]:{occ.item}"
+    if row.verdict is Verdict.SAFE:
+        return outcome.value, "safe"
+    if row.failing_request == key:
+        return outcome.value, "violation"
+    return None  # a violation elsewhere in the row says nothing about this request
+
+
+def dispose(identity: Identity, site: SiteRecord, occ: Occurrence, same: int, row: Row | None = None) -> Disposition:
     if occ.kind not in FINITE:
         require(not site.in_scope, f"{identity.key}: the classifier admits an input with {occ.kind.value} requests")
+        retained(identity, occ, row, False)
         return Disposition(Class.OUT_OF_SCOPE, family=occ.kind)
     if site.in_scope:
-        return Disposition(Class.CERTIFIED, basis=BASIS)
+        found = retained(identity, occ, row, True)
+        if found is None:
+            return Disposition(Class.ADMITTED, basis=BASIS)
+        return Disposition(Class.CERTIFIED, basis=BASIS, retained_outcome=found[0], retained_verdict=found[1])
     assert site.first is not None
+    retained(identity, occ, row, False)
     own = own_refusal(identity, site, occ, same)
     return Disposition(Class.REFUSED, refusal=own or site.first, scope="element" if own else "model",
                        first=site.first, input_refusals=len(site.refusals))
 
 
-def build(inv: Inventory, sites: dict[str, SiteRecord]) -> list[Entry]:
+def build(inv: Inventory, sites: dict[str, SiteRecord], rows: list[Row] | None = None) -> list[Entry]:
+    """Dispose every occurrence. `rows` are #586 result rows of this snapshot, if any ran."""
     keys = {i.key for i in inv.identities}
     require(keys == set(sites), f"classifier output covers other identities: missing "
                                 f"{sorted(keys - set(sites))[:3]}, extra {sorted(set(sites) - keys)[:3]}")
+    by_identity: dict[str, Row] = {}
+    if rows is not None:
+        try:
+            aggregate(inv, rows)
+        except RowError as error:
+            raise LedgerError(f"rows do not reconcile with the inventory: {error}") from None
+        by_identity = {r.identity: r for r in rows}
     entries = []
     for identity in inv.identities:
         occs = occurrences(inv, identity)
         counts = Counter(o.kind for o in occs)
-        entries += [Entry(o, dispose(identity, sites[identity.key], o, counts[o.kind])) for o in occs]
+        row = by_identity.get(identity.key)
+        entries += [Entry(o, dispose(identity, sites[identity.key], o, counts[o.kind], row)) for o in occs]
     return entries
 
 
@@ -223,6 +266,8 @@ def disposition_findings(e: Entry) -> list[Finding]:
             return [Finding(Failure.SILENTLY_FILTERED, f"{where} is out of scope with no registered family, owner and exit test")]
     elif o.kind not in FINITE:
         return [Finding(Failure.DISPOSITION, f"{where} is {d.cls.value} but {o.kind.value} is outside the classifier")]
+    elif d.cls is Class.CERTIFIED and (d.retained_outcome is None or d.retained_verdict is None):
+        return [Finding(Failure.DISPOSITION, f"{where} is certified with no retained verdict")]
     return []
 
 
@@ -237,9 +282,10 @@ def summary(entries: list[Entry]) -> dict:
 
 
 def main(argv: list[str]) -> None:
-    if argv[:1] == ["build"] and len(argv) == 4:
+    if argv[:1] == ["build"] and len(argv) in (4, 5):
         inv = load(Path(argv[1]))
-        entries = build(inv, read_sites(Path(argv[2])))
+        rows = read_rows(Path(argv[4])) if len(argv) == 5 else None
+        entries = build(inv, read_sites(Path(argv[2])), rows)
         write(Path(argv[3]), inv, entries)
         print(f"{inv.snapshot}: {json.dumps(summary(entries), sort_keys=True)}")
     elif argv[:1] == ["check"] and len(argv) == 3:

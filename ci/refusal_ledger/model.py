@@ -145,7 +145,8 @@ def parse_request(text: str) -> tuple[Kind, int, str]:
 
 
 class Class(str, Enum):
-    CERTIFIED = "certified"
+    ADMITTED = "admitted"  # the classifier accepted it; no retained verdict is joined
+    CERTIFIED = "certified"  # admitted, and joined to a retained engine verdict
     REFUSED = "refused"
     OUT_OF_SCOPE = "out_of_scope"
 
@@ -155,7 +156,9 @@ class Disposition:
     """What became of one occurrence. The fields a class does not use stay empty."""
 
     cls: Class
-    basis: str | None = None  # certified: what admitted it
+    basis: str | None = None  # admitted or certified: what admitted it
+    retained_outcome: str | None = None  # certified: the retained row's request outcome
+    retained_verdict: str | None = None  # certified: safe, or violation at this request
     refusal: Refusal | None = None  # refused: the typed reason
     scope: str | None = None  # refused: "element" (its own) or "model" (blocked by the input)
     first: Refusal | None = None  # refused: the input's first refusal
@@ -164,13 +167,16 @@ class Disposition:
 
     def to_json(self) -> dict[str, Any]:
         return {"class": self.cls.value, "basis": self.basis,
+                "retained_outcome": self.retained_outcome, "retained_verdict": self.retained_verdict,
                 "refusal": self.refusal.to_json() if self.refusal else None, "scope": self.scope,
                 "first": self.first.to_json() if self.first else None,
                 "input_refusals": self.input_refusals, "family": self.family.value if self.family else None}
 
 
-DISPOSITION_FIELDS = {"class", "basis", "refusal", "scope", "first", "input_refusals", "family"}
+DISPOSITION_FIELDS = {"class", "basis", "retained_outcome", "retained_verdict", "refusal", "scope", "first", "input_refusals", "family"}
 BASIS = "classifier_admitted"
+# Row outcomes that carry a retained engine verdict (#586): an engine certificate or a checked proof.
+CERTIFYING = ("engine_certificate", "proof_only")
 
 
 def parse_disposition(data: Any) -> Disposition:
@@ -182,12 +188,18 @@ def parse_disposition(data: Any) -> Disposition:
         raise LedgerError(f"unknown disposition value: {error}") from None
     refusal = parse_refusal(data["refusal"]) if data["refusal"] is not None else None
     first = parse_refusal(data["first"]) if data["first"] is not None else None
-    d = Disposition(cls, data["basis"], refusal, data["scope"], first, data["input_refusals"], family)
+    d = Disposition(cls, data["basis"], data["retained_outcome"], data["retained_verdict"], refusal,
+                    data["scope"], first, data["input_refusals"], family)
+    bare = None is d.refusal is d.family is d.scope is d.first
     shape = {
-        Class.CERTIFIED: d.basis == BASIS and None is d.refusal is d.family is d.scope is d.first,
+        Class.ADMITTED: d.basis == BASIS and bare and d.retained_outcome is None is d.retained_verdict,
+        Class.CERTIFIED: (d.basis == BASIS and bare and d.retained_outcome in CERTIFYING
+                          and d.retained_verdict in ("safe", "violation")),
         Class.REFUSED: (d.refusal is not None and d.scope in ("element", "model") and d.first is not None
-                        and d.input_refusals is not None and d.basis is None and d.family is None),
-        Class.OUT_OF_SCOPE: d.family is not None and d.basis is None and d.refusal is None and d.scope is None,
+                        and d.input_refusals is not None and d.basis is None and d.family is None
+                        and d.retained_outcome is None is d.retained_verdict),
+        Class.OUT_OF_SCOPE: d.family is not None and d.basis is None and d.refusal is None and d.scope is None
+        and d.retained_outcome is None is d.retained_verdict,
     }
     require(shape[cls], f"a {cls.value} disposition carries the wrong fields")
     return d

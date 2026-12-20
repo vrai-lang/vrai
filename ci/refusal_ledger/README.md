@@ -6,11 +6,13 @@ accounting unnoticed. The two snapshots (pinned 751 occurrences, current 817) ar
 separately and never pooled.
 
 An occurrence is `(snapshot, identity, source digest, kind, index)`. Two equal requests are two
-occurrences. Each gets exactly one disposition, with no default:
+occurrences. Each gets exactly one disposition, with no default. A result row that contradicts the classifier stops the build: a certification of an occurrence it does not admit, or an unsupported, load or verifier failure of one it admits.
+
 
 | Disposition | Meaning |
 | --- | --- |
-| `certified` | the accepted classifier ([#581](../../formal/experimental/scope)) admits the whole input and the occurrence is an invariant or assumption. Basis `classifier_admitted`: this is the classifier's verdict, not a retained engine result. |
+| `admitted` | the accepted classifier ([#581](../../formal/experimental/scope)) admits the whole input and the occurrence is an invariant or assumption. No retained verdict is joined: admitted, unverified. |
+| `certified` | admitted, and joined by occurrence identity to a retained engine verdict (an engine certificate or checked proof) in the #586 result rows. It records the row's outcome and verdict. |
 | `refused` | an invariant or assumption of an input the classifier refuses. It carries a typed reason (the occurrence's own element refusal, else the input's first refusal), the input's first refusal, and the number of failing sites. |
 | `out_of_scope` | a kind the finite classifier does not read: step properties, temporal properties, inductive strengthenings, rankings, refinements. Each family is registered in [`model.py`](model.py) with its reason, owner and exit test. |
 
@@ -34,6 +36,16 @@ missing, or an in-scope input that holds an out-of-scope kind, stops the build.
   the inventory.
 
 [`test_ledger.py`](test_ledger.py) holds a control for each, run against both real inventories.
+
+## Temporal reconciliation
+
+[`temporal.py`](temporal.py) meets every pinned `properties` occurrence with one diagnostic of
+[research/translation-gaps](../../research/translation-gaps) and back (151 requests), and holds
+the anchored outcomes: 55 established, 25 unchecked, 6 unknown, 65 unsupported, of which 41
+translator requests across 33 models. Unnamed formula shapes and singleton operators keep the
+historical reason as their typed diagnostic.
+
+`just mutants` disables each check of the ledger in a scratch copy and requires the tests to fail.
 
 ```sh
 just test
