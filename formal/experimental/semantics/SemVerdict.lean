@@ -325,4 +325,183 @@ def namesSlot (g : Graph) (m : String) (f : Failure) (s : Scope.Slot) : Bool :=
   | .ready ctx _ => decide (f.slot? ctx.frame = .ok (some s))
   | _ => false
 
+/-! ## Bounded keys of a passing generated check
+
+The generated check reads a table keyed by a range at every key (`checkValue`, `Map`). These
+lemmas carry that reading out of the check: at a state that passes the mandatory checks, such a
+table holds only keys within its key type. -/
+
+theorem mapM'_ok {α β} {f : α → Res β} :
+    ∀ {xs : List α} {ys : List β}, mapM' f xs = .ok ys →
+      ys.length = xs.length ∧ ∀ p ∈ xs.zip ys, f p.1 = .ok p.2
+  | [], ys, h => by simp [mapM'] at h; subst h; simp
+  | x :: xs, ys, h => by
+    simp only [mapM'] at h
+    cases hx : f x with
+    | ok y =>
+      cases hr : mapM' f xs with
+      | ok zs =>
+        simp [hx, hr, Bind.bind, Res.bind, Pure.pure] at h
+        subst h
+        have ih := mapM'_ok hr
+        refine ⟨by simp [ih.1], ?_⟩
+        intro p hp
+        simp only [List.zip_cons_cons, List.mem_cons] at hp
+        rcases hp with rfl | hp
+        · exact hx
+        · exact ih.2 p hp
+      | fault => simp [hx, hr, Bind.bind, Res.bind] at h
+      | gap g => simp [hx, hr, Bind.bind, Res.bind] at h
+    | fault => simp [hx, Bind.bind, Res.bind] at h
+    | gap g => simp [hx, Bind.bind, Res.bind] at h
+
+theorem allOk_true {α} {f : α → Res Bool} :
+    ∀ {xs : List α}, allOk f xs = .ok true → ∀ x ∈ xs, f x = .ok true
+  | [], _, x, hx => by cases hx
+  | y :: ys, h, x, hx => by
+    simp only [allOk] at h
+    cases hy : f y with
+    | ok b =>
+      cases b with
+      | false => simp [hy, Bind.bind, Res.bind, Pure.pure] at h
+      | true =>
+        simp only [hy, Bind.bind, Res.bind, ite_true] at h
+        cases hx with
+        | head => exact hy
+        | tail _ hm => exact allOk_true h x hm
+    | fault => simp [hy, Bind.bind, Res.bind] at h
+    | gap g => simp [hy, Bind.bind, Res.bind] at h
+
+theorem checkValue_range_true {ctx : Ctx} {n : Nat} {a b : Int} {w : Val}
+    (h : checkValue ctx .range n (.range a b) w = .ok true) : ∃ z, w = .int z ∧ a ≤ z ∧ z ≤ b := by
+  cases n with
+  | zero => simp [checkValue] at h
+  | succ n =>
+    cases w <;> simp [checkValue] at h
+    exact ⟨_, rfl, h⟩
+
+/-- A table whose key type is a range passes the range check only if every key is an integer
+in the range. -/
+theorem checkValue_map_keys {ctx : Ctx} {n : Nat} {a b : Int} {vt : VTy} {ks vs : Vals}
+    (h : checkValue ctx .range (n + 1) (.map (.range a b) vt) (.map ks vs) = .ok true) :
+    ∀ k ∈ ks.toList, ∃ z, k = .int z ∧ a ≤ z ∧ z ≤ b := by
+  intro k hk
+  simp only [checkValue] at h
+  cases e : allOk (checkValue ctx .range n (.range a b)) ks.toList with
+  | ok c =>
+    cases c with
+    | false => simp [e, Bind.bind, Res.bind, Pure.pure] at h
+    | true => exact checkValue_range_true (allOk_true e k hk)
+  | fault => simp [e, Bind.bind, Res.bind] at h
+  | gap g => simp [e, Bind.bind, Res.bind] at h
+
+/-- The `i`th pair of a zip is a member of it, read through the two lists' `i`th elements. -/
+theorem zip_mem_at {α β} {xs : List α} {ys : List β} {i : Nat} (hx : i < xs.length) (hy : i < ys.length) :
+    (xs[i], ys[i]) ∈ xs.zip ys := by
+  have hz : i < (xs.zip ys).length := by simp; omega
+  have e : (xs.zip ys)[i] = (xs[i], ys[i]) := List.getElem_zip
+  rw [← e]
+  exact List.getElem_mem hz
+
+/-- **A passing generated check reads every bounded field.** When the generated check holds at
+a state, every state field whose type states a bound holds a value within its type, as
+`withinType` reads it. -/
+theorem generated_within {fr : Frame} {v : Val} {d : FieldDecl} {w : Val}
+    {nm : String} {ns : List String} {vs : Vals}
+    (h : generated fr v = .ok (some (.verdict .holds)))
+    (hd : d ∈ fr.state.fields) (hb : typeBound fr bodyDepth d.ty = .ok true)
+    (hv : v = .record nm ns vs) (hw : field d.name.text ns vs.toList = some w) :
+    withinType fr d.ty w = .ok true := by
+  subst hv
+  unfold generated at h
+  cases hm : mapM' (fun (d : FieldDecl) => typeBound fr bodyDepth d.ty) fr.state.fields with
+  | fault => simp [hm, Bind.bind, Res.bind] at h
+  | gap g => simp [hm, Bind.bind, Res.bind] at h
+  | ok marks =>
+    have ⟨hlen, hall⟩ := mapM'_ok hm
+    obtain ⟨i, hi, hdi⟩ := List.getElem_of_mem hd
+    have hi' : i < marks.length := by omega
+    have hmark : marks[i] = true := by
+      have e := hall _ (zip_mem_at hi hi')
+      simp only at e
+      rw [hdi, hb] at e
+      injection e with e
+      exact e.symm
+    simp only [hm, Bind.bind, Res.bind] at h
+    split at h
+    · cases h
+    · split at h
+      · next _ rows hr =>
+        simp [Pure.pure] at h
+        have ⟨rlen, rall⟩ := mapM'_ok hr
+        have hz : i < (fr.state.fields.zip marks).length := by simp; omega
+        have hri : i < rows.length := by omega
+        have e := rall _ (zip_mem_at hz hri)
+        rw [List.getElem_zip] at e
+        simp only [hdi, hmark, hw, ite_true] at e
+        rw [e]
+        cases hx : rows[i]
+        · exact absurd (hx ▸ List.getElem_mem hri) h
+        · rfl
+      · cases h
+      · cases h
+
+/-- **Keys of a passing generated check.** When the generated check holds at a state, a state
+field whose declared type is a table keyed by a range holds only integer keys within the
+range. -/
+theorem generated_keys_in_range {fr : Frame} {v : Val} {d : FieldDecl}
+    {nm : String} {ns : List String} {vs ks ws : Vals} {a b : Int} {vt : VTy}
+    (h : generated fr v = .ok (some (.verdict .holds)))
+    (hd : d ∈ fr.state.fields) (hb : typeBound fr bodyDepth d.ty = .ok true)
+    (ht : ofType ⟨fr, []⟩ d.ty = some (.map (.range a b) vt))
+    (hv : v = .record nm ns vs) (hw : field d.name.text ns vs.toList = some (.map ks ws)) :
+    ∀ k ∈ ks.toList, ∃ z, k = .int z ∧ a ≤ z ∧ z ≤ b := by
+  have e := generated_within h hd hb hv hw
+  unfold withinType at e
+  simp only [ht] at e
+  exact checkValue_map_keys (n := 15) e
+
+/-- A state field whose type states a bound makes the generated check present: it is never
+absent at a state record. -/
+theorem generated_present {fr : Frame} {v : Val} {d : FieldDecl}
+    {nm : String} {ns : List String} {vs : Vals}
+    (hd : d ∈ fr.state.fields) (hb : typeBound fr bodyDepth d.ty = .ok true)
+    (hv : v = .record nm ns vs) : generated fr v ≠ .ok none := by
+  subst hv
+  intro h
+  unfold generated at h
+  cases hm : mapM' (fun (d : FieldDecl) => typeBound fr bodyDepth d.ty) fr.state.fields with
+  | fault => simp [hm, Bind.bind, Res.bind] at h
+  | gap g => simp [hm, Bind.bind, Res.bind] at h
+  | ok marks =>
+    have ⟨hlen, hall⟩ := mapM'_ok hm
+    obtain ⟨i, hi, hdi⟩ := List.getElem_of_mem hd
+    have hi' : i < marks.length := by omega
+    have hmark : marks[i] = true := by
+      have e := hall _ (zip_mem_at hi hi')
+      simp only at e
+      rw [hdi, hb] at e
+      injection e with e
+      exact e.symm
+    have hany : marks.any id = true := List.any_eq_true.mpr ⟨marks[i], List.getElem_mem hi', by simp [hmark]⟩
+    simp only [hm, Bind.bind, Res.bind, hany] at h
+    split at h
+    · next hc => simp at hc
+    · generalize mapM' _ (fr.state.fields.zip marks) = r at h
+      cases r <;> simp [Pure.pure] at h
+
+/-- **Safe states keep their keys in range.** At a state that passes the mandatory checks, a
+state field whose declared type is a table keyed by a range holds only integer keys within the
+range. With `closure_mandatory`, this holds at every state of a checked closure. -/
+theorem checks_keys_in_range {ctx : Ctx} {v : Val} {d : FieldDecl}
+    {nm : String} {ns : List String} {vs ks ws : Vals} {a b : Int} {vt : VTy}
+    (c : Checks ctx v)
+    (hd : d ∈ ctx.frame.state.fields) (hb : typeBound ctx.frame bodyDepth d.ty = .ok true)
+    (ht : ofType ⟨ctx.frame, []⟩ d.ty = some (.map (.range a b) vt))
+    (hv : v = .record nm ns vs) (hw : field d.name.text ns vs.toList = some (.map ks ws)) :
+    ∀ k ∈ ks.toList, ∃ z, k = .int z ∧ a ≤ z ∧ z ≤ b := by
+  rcases c.typeChecks with h | h
+  · exact absurd h (generated_present hd hb hv)
+  · exact generated_keys_in_range h hd hb ht hv hw
+
 end SourceSem

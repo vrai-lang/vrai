@@ -357,6 +357,15 @@ whose key expression names the pattern's two names in order. `within` is safe ov
 states Rust reports, and a key outside `(Node, Node)` fails the check on Rust's trace, over a
 name bound to pairs and over a pair pattern.
 
+`checks_keys_in_range` (in `SemVerdict`) carries the key check out of the generated check, for
+every model rather than on fixtures: at a state that passes the mandatory checks (`Checks`), a
+state field whose declared type is a table keyed by a range holds only integer keys within the
+range. Its steps: `generated_present` (a field whose type states a bound makes the check
+present), `generated_within` (a passing check reads each such field with `withinType`), and
+`checkValue_map_keys` (a table passes the range check only if every key is in range). With
+`closure_mandatory`, it holds at every state of a closure that `checkSafe` accepts, so it
+applies to `keyed_log_safe` and each `within` model above.
+
 Still gaps: a pair pattern in a quantifier binder (`any (a, b): ...`), tuples other than
 pairs, pairs of non-scalar types as binder domains, and the other type shapes `typeBound`
 does not read.

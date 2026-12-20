@@ -426,6 +426,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.conformance_refusals
 #print axioms SourceSem.EffectControls.trait_refusals
 #print axioms SourceSem.EffectControls.bounded_keys
+#print axioms SourceSem.checks_keys_in_range
 #print axioms SourceSem.EffectControls.bounded_nested_keys
 #print axioms SourceSem.EffectControls.bounded_pair_keys
 #print axioms SourceSem.EffectControls.keyed_log_safe
