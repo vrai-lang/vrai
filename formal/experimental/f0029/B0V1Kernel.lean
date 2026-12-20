@@ -2,7 +2,7 @@ import B0V1Packet
 import B0V1Plain
 import RustSearchQuotation
 
-/-! Private source provider. The installed driver does not select it. -/
+/-! Private source provider for the isolated installation only. -/
 namespace F0029.RustSearch
 open B0.V1
 

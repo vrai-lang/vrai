@@ -15,7 +15,8 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "04d57fee2bc1be8fc6ed4176d31e26dd18033d4996675106694eddb8c1b5811d"
+PIN = "dbdb28d34dd5e891b011baaf62ddc70468ba05119f86361d0affc34b6bb980b8"
+SOURCE_PIN = "5b65b75a59cf1844346308cf51de01e81077443e5326fbfdbeb30bd258d4cf3f"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -30,13 +31,13 @@ def digest(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
 
 
-def reviewed(out: Path) -> None:
+def reviewed(out: Path, pin: str = PIN) -> None:
     inputs = [out / name for name in CHECKER]
     for folder in ("src", "front"):
         inputs.extend(p for p in (out / folder).rglob("*") if p.is_file())
     files = {str(p.relative_to(out)): digest(p) for p in inputs}
     actual = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    require(actual == PIN, f"reviewed consumer sources differ: {actual}")
+    require(actual == pin, f"reviewed consumer sources differ: {actual}")
 
 
 def front_sources(out: Path, core: dict[str, list[str]], audit: dict,
@@ -196,6 +197,58 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     return {**edges, **shared, **static, **b0}
 
 
+def source_profile(work: Path, base: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Extend the pinned legacy build only in an explicit isolated installation."""
+    reviewed(work)
+    front = work / "front/source"
+    front.mkdir()
+    parser = runpy.run_path(str(HERE.parent / "semantics/firewall.py"))
+    parser["COMMANDS"].add("run_cmd")
+    project = runpy.run_path(str(HERE / "rust_imports.py"))["project"]
+    shared = ("B0V1Translation", "B0V1Statement", "B0V1Source", "B0V1Plain", "B0V1Packet",
+              "B0V1Inventory")
+    local = ("B0V1Select", "B0V1Kernel", "RustSearchVerify", "B0V1Audit")
+    edges = base.copy()
+    for name in (*shared, *local):
+        file = name + ".lean"
+        text = (HERE / file).read_text()
+        if name == "RustSearchVerify":
+            first, body = text.split("\n", 1)
+            require(first == "import InstanceRustInventory", "unexpected verification gate")
+            text = "import B0V1Kernel\n" + body
+        deps = sorted(project(parser["imports"](text)))
+        require(name not in edges and set(deps) <= edges.keys(), f"unexpected inputs to {name}")
+        edges[name] = deps
+        ((front if name in local else work / "src") / file).write_text(text)
+
+    def closure(roots: list[str]) -> dict[str, list[str]]:
+        result = {}
+        pending = roots.copy()
+        while pending:
+            name = pending.pop()
+            if name not in result:
+                require(not name.startswith(("Pipeline.Surface.Tr.", "Pipeline.Surface.Verify."))
+                        and name not in {"Pipeline.Surface.Tr", "Pipeline.Surface.Verify"},
+                        f"legacy module on source path: {name}")
+                result[name] = edges[name]
+                pending.extend(edges[name])
+        return result
+
+    # The selector observes its imports. The downstream audit includes the
+    # compiled gate itself and excludes the separate inspector.
+    selected = closure(edges["B0V1Select"])
+    verified = closure(["RustSearchVerify"])
+    closure(["B0V1Audit"])
+    (front / "plan.json").write_text(json.dumps(dict(selection=selected, verified=verified),
+                                               sort_keys=True))
+    driver = work / "rust_search_check.py"
+    text = driver.read_text()
+    require(text.count("SOURCE_PROFILE = False") == 1, "missing fixed driver profile")
+    driver.write_text(text.replace("SOURCE_PROFILE = False", "SOURCE_PROFILE = True"))
+    reviewed(work, SOURCE_PIN)
+    return {**base, **{name: edges[name] for name in shared}}
+
+
 def toolchain() -> Path:
     version = (FORMAL / "TypedTLA/lean-toolchain").read_text().strip()
     lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
@@ -225,18 +278,21 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path, *, guard: Path | None = None) -> None:
+def install(out: Path, *, guard: Path | None = None, source: bool = False) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
     out.mkdir(mode=0o700)
     lean = toolchain()
     compiler = digest(lean)
+    pin = SOURCE_PIN if source else PIN
     with TemporaryDirectory(dir=out) as folder:
         work = Path(folder)
         edges = sources(work, work)
+        if source:
+            edges = source_profile(work, edges)
         compile_base(work, lean, edges, guard)
-        reviewed(work)
+        reviewed(work, pin)
         require(digest(lean) == compiler, "compiler changed during installation")
         checker = out / "checker"
         checker.mkdir()
@@ -249,7 +305,7 @@ def install(out: Path, *, guard: Path | None = None) -> None:
             (checker / obj).parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(work / obj, checker / obj)
     (checker / "tools").write_text(str(lean) + "\n")
-    (checker / "sources.sha256").write_text(PIN + "\n")
+    (checker / "sources.sha256").write_text(pin + "\n")
     hashes = {str(p.relative_to(checker)): digest(p) for p in checker.rglob("*") if p.is_file()}
     python = Path(sys.executable).resolve()
     hashes.update({str(lean): compiler, str(python): digest(python)})

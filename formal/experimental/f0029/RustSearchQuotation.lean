@@ -60,4 +60,20 @@ def quoteCapture (propose : Packet → Except String Result) : Lean.Elab.Term.Te
   let result ← IO.ofExcept (propose p)
   return toExpr (p,result)
 
+open Lean (toJson)
+
+def response (p : Packet) (r : Result) : Json :=
+  let result := match r with
+    | .closure n => Json.mkObj [("kind", .str "closure"), ("entries", toJson n)]
+    | .invariant name i slot n =>
+      Json.mkObj [("kind", .str "invariant"), ("name", .str name),
+        ("occurrence", toJson i), ("slot", toJson slot), ("traceStates", toJson n)]
+  Json.mkObj [("model", .str p.id.model), ("run", .str p.id.run), ("result", result)]
+
+def importGraph (env : Lean.Environment) : Json := Id.run do
+  let mut rows : Array (String × Array String) := #[]
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    rows := rows.push (name.toString, data.imports.map fun i => i.module.toString)
+  return toJson rows
+
 end F0029.RustSearch

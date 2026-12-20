@@ -13,6 +13,12 @@ from time import monotonic
 from typing import Literal
 
 HERE = Path(__file__).resolve().parent
+# Fixed and pinned by the installer. Neither packet data nor process
+# environment can enable, disable or retry the isolated source path.
+SOURCE_PROFILE = False
+SOURCE = HERE / "front/source"
+SOURCE_CONTRACT = "vrai.b0-source/1"
+RECORDING_CONTRACT = "vrai.recording/1"
 Route = Literal["instance", "family", "b0"]
 SOURCES = {"instance": HERE / "front", "family": HERE / "front/family", "b0": HERE / "front/b0"}
 SUFFIX = {
@@ -127,9 +133,12 @@ def imports(work: Path, filename: str, route: Route = "instance") -> None:
             for leaf in SUFFIX[route]:
                 del expected[leaf]
         expected["RustSearchKernel"] = ["RustSearchChunks", "RustSearchQuote", "RustSearchReadiness"]
+    compiled_imports(work / filename, expected)
+
+
+def compiled_imports(path: Path, expected: dict[str, list[str]]) -> None:
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
-    path = work / filename
     loaded = {}
     for name, deps in json.loads(path.read_bytes()):
         if project(name):
@@ -237,18 +246,51 @@ def verify(work: Path, data: bytes) -> dict:
     return prove(work, data, proposed)
 
 
+def versioned(work: Path, data: bytes) -> dict:
+    """Only an explicit grammar exclusion authorizes the legacy provider."""
+    packet = work / "rust-run.json"
+    packet.write_bytes(data)
+    plan = json.loads((SOURCE / "plan.json").read_bytes())
+
+    def compile_leaf(leaf: str) -> None:
+        file = leaf + ".lean"
+        (work / file).write_bytes((SOURCE / file).read_bytes())
+        check(work, leaf)
+        require(packet.read_bytes() == data, f"input changed during {leaf}")
+
+    compile_leaf("B0V1Select")
+    compiled_imports(work / "selection-imports.json", plan["selection"])
+    route = (work / "route").read_text()
+    if route == "legacy":
+        result = verify(work, data)
+        return dict(contract=RECORDING_CONTRACT, **result)
+
+    require(route == SOURCE_CONTRACT, "unknown source contract")
+    proposed = (work / "proposal.json").read_bytes()
+    for name in ("B0V1Kernel", "RustSearchVerify", "B0V1Audit"):
+        compile_leaf(name)
+    compiled_imports(work / "verified-imports.json", plan["verified"])
+    require((work / "contract").read_text() == route, "issuing theorem contract mismatch")
+    result = (work / "verified.json").read_bytes()
+    require(result == proposed, "source theorem and proposal disagree")
+    return dict(contract=route, **json.loads(result))
+
+
 def main() -> None:
     packet = Path("rust-run.json")
     claim = Path("claim.json")
     require(packet.is_file() and not packet.is_symlink() and not claim.exists(), "invalid stage")
     data = packet.read_bytes()
     with TemporaryDirectory(dir=packet.parent.resolve()) as folder:
-        result = verify(Path(folder), data)
+        result = (versioned if SOURCE_PROFILE else verify)(Path(folder), data)
     require(packet.read_bytes() == data, "parent input changed")
-    reply = dict(schema="vrai.rust-search-claim/1", input=sha256(data).hexdigest(), **result)
+    schema = "vrai.rust-search-claim/2" if SOURCE_PROFILE else "vrai.rust-search-claim/1"
+    reply = dict(schema=schema, input=sha256(data).hexdigest(), **result)
     encoded = json.dumps(reply, separators=(",", ":")).encode()
     with claim.open("xb") as f:
         f.write(encoded)
+    if SOURCE_PROFILE:
+        print("issuing-contract", result["contract"], file=sys.stderr)
     print("claim-sha256", sha256(encoded).hexdigest(), file=sys.stderr)
     print("certified")
 

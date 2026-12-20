@@ -1,7 +1,7 @@
 import Lean.Elab.Command
 import Lean.Util.FoldConsts
 
-/-! Author diagnostic only. Inspect compiled declarations from outside
+/-! Inspect compiled declarations from outside
     the subject, with a separate import graph rooted at its own module. -/
 namespace F0029.B0.V1.Inventory
 open Lean
