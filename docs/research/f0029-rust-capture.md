@@ -133,3 +133,77 @@ on the same invocation. Supply its expected inputs from the pre-search
 snapshot. This is a cross-check without another search. Test missing
 and doubled execution events, a changed total action list, a cache hit,
 a forged exit and a changed public trace even with a fresh stream digest.
+
+## 8. Check the handoff and refuse incomplete evidence
+
+### Consumer dependencies
+
+Since the interface freeze the [#581 classifier](https://github.com/vrai-lang/vrai/blob/50e0c4d45fc07a16a9bcc82a66124b4509e84126/formal/experimental/scope/ScopeClassify.lean#L344-L374)
+has added `engineLinked`. Require exactly the two bare flags, the
+selected model and at most one root. Preserve order when reading the
+call and reject repeated options. Keep repeated invariant requests.
+The [binding](https://github.com/vrai-lang/vrai/blob/50e0c4d45fc07a16a9bcc82a66124b4509e84126/formal/experimental/scope/ScopeReceipt.lean#L72-L101)
+derives its mode from those options. No extra field is needed.
+
+The [source verdicts](https://github.com/vrai-lang/vrai/blob/2af976c87b64acfec4cd4b259baef0e8f2f1635f/formal/experimental/semantics/SemOutcome.lean#L56-L100)
+also require plain `Check.checkModel` with the flag set to `false`.
+The source branch still uses the classifier at `64068248c`. B1/B2
+must demonstrate composition on one pinned revision, including F0020
+and the exact observed rows. Neither branch alone establishes readiness.
+
+### Acceptance boundary
+
+Keep the typed parent record and raw streams private. Reconstruct the
+expected fields from that record. Stage exactly one `rust-run.json`
+in a fresh private directory, retain its bytes and SHA-256, and check
+every field against the independent inputs. Reject pre-existing replies,
+symlinks, duplicate keys, extensions, coercions and trailing data.
+The checker can read only data as its request. The installation selects
+the proof inputs, expected endpoint, dependencies and audit.
+
+The pinned B3 checker wrapper owns the [strict acceptance
+marker](../../spock/crates/spock_report/src/evidence.rs#L1006-L1026)
+on stdout. Emit it only after the consumer succeeds and its audited
+endpoint and `claim.json` pass verification. This leaves the B1/B2
+interface unchanged. Require **both** the actual successful process result
+and an exact valid reply. Never manufacture the marker from the file.
+Re-read staged bytes, recheck custody and compare the reply's input
+digest, model and nonce before considering the result. Remove private
+files on every exit. No candidate leaves the parent on failure.
+
+| Observed search | Required checked reply and report |
+| --- | --- |
+| Complete | Closure with entry count equal to the retained cover length and distinct count. Credit the full ordered inventory and mandatory checks only after the closure proof. |
+| Reported invariant | Failure with the observed qualified name and chronological length. Use the checked occurrence to index the frozen request, verify its name and origin, and require the slot from the checked generated prefix and request mapping. Bind the trace digest to the observed tagged rows. Credit only that replay. |
+| No accepted reply | Keep the actual child exit and public report when available. A reported failure stays unvalidated. Never guess a request by first matching name. |
+
+Use [`accept`](../../spock/crates/spock_report/src/evidence.rs#L1110-L1161),
+`VerificationReport::assemble` and [`strict`](../../spock/crates/spock_report/src/evidence.rs#L1758-L1799)
+with `CertifiedScope::SourceModel` for accepted B3 evidence. An engine
+exit of 0 or 12 can then yield strict 0 or 1 respectively. Keep a known
+unavailable capability or unsupported scope, load failure and genuine
+inconclusive search distinct at 15. Malformed or contradictory evidence,
+missing required tools, failed audit, process failure and timeout yield
+150. Neither exit carries a receipt. Use the engine-linked report path
+throughout. Do not issue a finite-only report.
+
+### Review gates
+
+* **12**. One real execution for each unchanged model, capture alone.
+  In a private test retain both parent records. Cross the complete
+  packets in both directions, then substitute individual model, graph,
+  binding, program, origin, options and result fields. Recompute envelope
+  digests each time. Require rejection against the original record even
+  if the substitute is internally consistent. Test a stale run of the
+  same selection separately. No capture can produce strict 0 or 1.
+* **16**. Through the installed CLI, show explicit refusal for any known
+  missing semantic capability. Separately damage an expected checker,
+  withhold its reply, change only the reply or kill the process. Verify
+  the evidence failure and preserved engine tier when search ran.
+* **24**. Require both actual positive outcomes and the [semantic
+  controls](f0029-rust-evidence.md#outstanding-acceptance-cases) under
+  matching test custody. Compare ordinary uncached Rust execution on
+  the base and new build with identical inputs, toolchain and settings.
+  Record exits, counters, timing and peak memory. Measure capture and
+  full checking separately. Keep verification sequential and clean
+  private output after each run.
