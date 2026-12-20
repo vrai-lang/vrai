@@ -1,5 +1,5 @@
 # Diagnostics only. Supply the directory containing the installed B3 spock.
-capture install out guard:
+capture install out guards:
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
@@ -13,7 +13,7 @@ capture install out guard:
     [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
     echo "5eff86bdec57b9f83a933730fd50151bb5c07107e49695217487685c81644502  ../semantics/fixtures/write_read.spock" | shasum -a 256 --check
     mkdir "$out"
-    python3 -B {{quote(guard)}} ../../../spock -- test --locked -p spock-cli --bin spock \
+    python3 -B {{quote(guards)}}/cargo_guard.py ../../../spock -- test --locked -p spock-cli --bin spock \
         --features experimental-rust-evidence certified_strict::search::packet::tests::capture_read_back \
         -- --ignored --exact --nocapture
     for model in tail zero; do
@@ -22,7 +22,7 @@ capture install out guard:
     done
 
 # Run against the same installation without mutating it or dispatching an issuer.
-probe install out lane:
+probe install out guards:
     #!/usr/bin/env bash
     set -euo pipefail
     install={{quote(install)}}
@@ -31,4 +31,6 @@ probe install out lane:
     checker="$install/checker"
     file="$PWD/Preflight.lean"
     cd "$out"
-    python3 -B {{quote(lane)}} --lean-path "$checker/modules" "$(cat "$checker/tools")" -j1 -s65536 "$file"
+    python3 -B {{quote(guards)}}/lane_lean.py --lean-path "$checker/modules" "$(cat "$checker/tools")" -j1 -s65536 "$file"
+
+cp4 install out guards: (capture install out guards) (probe install out guards)

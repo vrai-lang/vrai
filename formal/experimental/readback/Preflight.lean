@@ -60,9 +60,67 @@ def read (model handler : String) : IO Sample := do
   | .invariant _ xs => IO.println s!"IR and production replay {xs.length}"
   return sample
 
+/-- Inspect the branch taken by Tr.disciplineOf. Its successful return on
+    an unsupported carrier cannot stand in for a handle-discipline proof. -/
+def carrier (st : _root_.Surface.Check.St) : Except String Unit := do
+  let bs ← Tr.boundOf st
+  let fx := Tr.fxSt st bs none
+  let b ← Tr.behaviorOf fx
+  let some c := fx.stateTy | throw "missing state type"
+  let cx : Tr.Cx := { st := fx, unit := b.init.2.1, fn := "type_ok" }
+  let _ ← Tr.carrierOf cx bs c
+  return ()
+
+/-- Snapshot the independent refusals at the installed baseline. Revisit
+    these expectations when admitting the keyed fragment. -/
+def gaps (p : Packet) : Except String String := do
+  let g := p.graph
+  let m := p.id.model
+  let .error "scope admission" := prepare p | throw "first refusal changed"
+  let .refused (.declaration "Log" sp) := _root_.Scope.classifyInput limits g p.call
+    | throw "classifier changed"
+  let st ← Front.run g m
+  let .error "the field logs holds a handler per key" := carrier st
+    | throw "handle-discipline coverage changed"
+  let [q] ← CertifiedRun.claims st (← Tr.accept g m) | throw "expected a single request"
+  if (Frame.selectInput g m).isSome || (Machine.produce g m).isSome then
+    throw "F0029 admission changed"
+  let .gap (.frame "declaration") := SourceSem.load g m | throw "source admission changed"
+  let xs := match p.answer with
+    | .closure rows | .invariant _ rows => rows
+  if xs.any (fun x => (sourceState p.program x).isSome) then
+    throw "source row coverage changed"
+  return s!"{m}: written [{q.lo},{q.hi}), first refusal Log [{sp.lo},{sp.hi}); keyed carrier, frame, source declaration and source rows unsupported"
+
+def cross (a b : Sample) : Except String Unit := do
+  if Lowering.checkLowering a.ir b.translation.model.M then
+    throw "accepted the other handler's translation"
+  let parts ← Lowering.provedParts a.packet.program b.translation.meaning
+  unless (parts.filter (!·.ok)).map (·.name) == ["next"] do
+    throw "expected a transition mismatch alone"
+
+def controls (tail zero : Sample) : Except String Unit := do
+  cross tail zero
+  cross zero tail
+  -- The nested nominal tags are observable before projection. Checking
+  -- projected initial states alone would miss a handler substitution.
+  let .ok [x] := tail.ir.initStates | throw "Tail initialization"
+  let .ok [y] := zero.ir.initStates | throw "Zero initialization"
+  unless decide (x ≠ y) && decide (Lowering.bk tail.packet.program x =
+      Lowering.bk zero.packet.program y) do
+    throw "expected different tagged starts with equal projections"
+  let .invariant _ xs := zero.packet.answer | throw "expected Zero replay"
+  if replayB zero.ir 1 xs || replayB zero.ir 0 xs.reverse ||
+      Witness.replayNamedInvC zero.translation.model.M (traceOf zero.packet xs) 1 then
+    throw "accepted wrong slot or reversed witness"
+
 def run : IO Unit := do
-  let _ ← read "tail" "Tail"
-  let _ ← read "zero" "Zero"
+  let tail ← read "tail" "Tail"
+  let zero ← read "zero" "Zero"
+  for sample in [tail,zero] do
+    IO.println (← IO.ofExcept (gaps sample.packet))
+  IO.ofExcept (controls tail zero)
+  IO.println "Different tagged starts project equally. Both crossed next actions, wrong slots and reversed trace rejected."
 
 #eval run
 end F0029.RustSearch.ReadBack
