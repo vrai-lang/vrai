@@ -1557,6 +1557,81 @@ experimental-instance-assembly installation family numeric_family current pinned
         done
     done
 
+# The pinned family recipe builds production body proofs on these two
+# exports. Consume its outcome agreement independently of its safety proof.
+experimental-instance-transfer installation numeric_family out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    installation={{quote(installation)}}
+    tools="$installation/proof-only"
+    family={{quote(numeric_family)}}
+    out={{quote(out)}}
+    [[ "$tools" = /* && "$family" = /* && "$out" = /* && "$out" != *:* ]]
+    runner=$(cat "$tools/runner")
+    [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+    test "$(git -C "$family" rev-parse HEAD)" = 14b5359816e0e69c4e06a11c91357fd952af8559
+    test -z "$(git -C "$family" status --porcelain)"
+    family="$family/formal/experimental/f0029"
+    cmp "$tools/DriverSelect.lean" "$family/DriverSelect.lean"
+    mkdir -m 700 "$out"
+    "$tools/python" -B -OO instance_transfer.py "$installation" "$out"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    base="$out/base"
+    cp -R "$tools/modules" "$base"
+    (cd ../../Pipeline && python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 \
+        -o "$base/Pipeline/Surface/Tr/Model.olean" Pipeline/Surface/Tr/Model.lean)
+    (
+        cd "$family"
+        for leaf in FamilyResolution FamilyReaders FamilyControls; do
+            python3 -B "$runner" --lean-path "$base" "$lean" -j1 -M16384 -DwarningAsError=true \
+                -o "$base/$leaf.olean" "$leaf.lean"
+        done
+        just experimental-family-passes "$runner" "$base" "$tools/surface_ast_dump" "$out/shared"
+    )
+    modules="$out/shared/modules"
+    test -f "$out/shared/publish/FamilyPublishSafe.olean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+        -o "$modules/InstanceTransfer.olean" InstanceTransfer.lean
+    for name in tcommit publish; do
+        dir="$out/$name"
+        origin="$out/shared/$name"
+        cp Instance{Origin,Closure}.lean "$tools/FiniteVerify.lean" "$dir/"
+        if [[ "$name" == tcommit ]]; then
+            cp InstanceInductive.lean "$tools"/{InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
+        fi
+        (
+            cd "$dir"
+            cmp selection "$origin/selection"
+            "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("surface.json")) != json.load(open(sys.argv[1])))' "$origin/surface.json"
+            build_leaf() {
+                python3 -B "$runner" --lean-path "$dir:$origin:$modules" "$lean" -j1 -M16384 \
+                    -DwarningAsError=true -o "$1.olean" "$1.lean"
+            }
+            for leaf in InstanceOrigin FiniteVerify InstanceClosure; do build_leaf "$leaf"; done
+            mv claim.json finite-claim.json
+            if [[ "$name" == tcommit ]]; then
+                for leaf in InductionInput InductionBase InductionSafety InductionAdvance DriverResult InstanceInductive; do
+                    build_leaf "$leaf"
+                done
+                "$tools/python" -B -OO -c 'import json,sys; sys.exit(json.load(open("claim.json")) != json.load(open("subject.json")))'
+            fi
+        )
+    done
+    # Both packets are valid. A closure for the other graph must still fail.
+    mkdir "$out/swapped"
+    cp InstanceClosure.lean "$out/tcommit/FiniteVerify.olean" "$out/swapped/"
+    (
+        cd "$out/swapped"
+        if python3 -B "$runner" --lean-path "$PWD:$out/publish:$out/shared/publish:$modules" \
+            "$lean" -j1 -M16384 -DwarningAsError=true InstanceClosure.lean > rejected.log 2>&1; then
+            echo "paired a production translation with a different closure" >&2
+            exit 1
+        fi
+        grep -F "(kernel) declaration type mismatch, 'F0029.Finite.Run.sameExport'" rejected.log
+        grep -F 'raw = (graph, selection)' rejected.log
+    )
+
 # Check the production selection prefix for both retained G2 snapshots.
 # The two report directories are read-only. No new driver verdicts.
 experimental-instance-readers installation family current pinned out:

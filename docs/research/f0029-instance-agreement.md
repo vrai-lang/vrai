@@ -651,8 +651,9 @@ the 4/42 full checker and certificate pairs are unchanged.
 
 Run `experimental-instance-collections` with the same five arguments
 as `experimental-instance-schedules` and a fresh output directory.
-It rebuilds the schedule gate first. Independent review and the
-combined isolated host gate are pending.
+It rebuilds the schedule gate first. The isolated host gate passed
+at `3e83dff43` on rerun. The first attempt timed out running `ps`
+under load. Independent review is pending.
 
 ## Constant references in a caller
 
@@ -895,6 +896,85 @@ of `completed` and `agreement`). No model-specific Lean was added.
 The isolated gate with fresh CLI outputs and independent review
 remain pending.
 
+## Fixed certificates on the production translation
+
+Two inputs now reach `Tr.accept` and the plain safety judgment
+`Pipeline.Surface.ElabSafe (Tr.Frontend.tr g) name` on the **original**
+graph and selection. Each proof starts with a fixed certificate. The
+production translator and the experimental lowerer may emit different
+terms.
+
+| Request | Finite proof | Fixed induction | Policy |
+| --- | --- | --- | --- |
+| G2 tcommit, three_rms | 34 states | Proved independently | Deadlock check disabled |
+| [publish](../../formal/experimental/f0029/fixtures/publish.spock), workers | 4 states | Open progress obligation | Deadlock check enabled |
+
+[InstanceTransfer](../../formal/experimental/f0029/InstanceTransfer.lean)
+uses the every-N lane's `OutcomesAgree`. It requires the actual
+assumption and invariant results in order, initialization and next
+results including faults, and the same deadlock policy. For **every**
+state tree, `sameTree` proves equality of both Boolean `checkTree`
+results by rewriting the global and per-state checks. In particular
+the tree need not be a closure. The finite proof uses this equality
+on the original tree followed by production `checkTree_sound`. The
+fixed induction proof instead transports the safety conjunct of
+`Induction.Result` through agreement on all states.
+
+[InstanceOrigin](../../formal/experimental/f0029/InstanceOrigin.lean)
+uses `acceptedFull` and `familyAgreement` from the pinned every-N
+checkout at [14b535981](https://github.com/vrai-lang/vrai/commit/14b5359816e0e69c4e06a11c91357fd952af8559).
+Both are specialized at the original number of labels. Determinism of
+`Machine.produce` identifies the checked input, and the kernel checks
+that substitution recovers the original graph and request. This step
+reuses existing model-specific translation and evaluation proofs for
+each protocol. It imports neither the every-N induction result nor its
+production safety theorem.
+
+[InstanceClosure](../../formal/experimental/f0029/InstanceClosure.lean)
+requires the finite reader's graph and selector to agree with this
+export. Removing the first state of each tree fails both evaluators.
+Pairing the valid tcommit certificate with the valid publish translation
+fails at the kernel equality in `sameExport`.
+[InstanceInductive](../../formal/experimental/f0029/InstanceInductive.lean)
+checks the projected fixed request against the export and imports no
+finite verification result. For publish, fixed initialization passed,
+but the fixed progress tactic in `InductionSafety` could not establish
+a successor under the disjunctive guard. This is an open proof. The
+finite gate retains the default deadlock check.
+
+Run `experimental-instance-transfer` with the installation, a clean
+detached every-N checkout at the revision above, and a fresh output
+directory, all absolute paths. The [installed checks](../../formal/experimental/f0029/instance_transfer.py)
+request finite certificates for both inputs, fixed induction for
+tcommit and every-N induction on the unchanged publish graph. The
+family report must bind that same graph and the two-worker anchor.
+The gate runs the pinned production recipe and checks the three
+fixed transfers separately. The pinned recipe also builds
+`FamilyPublishSafe` for every positive size. Its family safety proofs
+are outside the imports of these transfers. The installed every-N
+receipt and this separate production proof use different templates.
+The results add no new installed receipts or G2 verdicts. The driver
+continues to certify the experimental semantics.
+
+**Direct measurements.** All 149 installed modules from the D1/D2
+build matched the local proof path byte for byte. With the common
+production and family dependencies cached, 77 guarded invocations
+rebuilt the two input-specific derivations, the publish proposal and
+the fixed certificate checks in 158.82 summed wall seconds, peaking
+at 1,480,540,160 bytes RSS. The tcommit packet came from the earlier
+installed run. Its rebuilt induction summary matched the retained
+subject. The six additional transfer invocations took 6.03 seconds
+and peaked at 1,143,799,808 bytes. Nine separate invocations for the
+installed every-N templates and the production publish proof took
+11.10 seconds. The installed proof reported carrier `Worker`, anchor
+2 and default deadlock checking. All new positive axiom reports had
+only `propext`, `Classical.choice` and `Quot.sound`.
+
+The change adds nine theorem declarations including one private
+lemma and the export equality. It edits no earlier proof bodies
+and adds no protocol-specific Lean. Independent review and the
+combined gate with fresh installed CLI reports are pending.
+
 ## Boundary of the full checker proofs
 
 All seven full checker examples use one file, direct selectors and one nonempty atom domain.
@@ -905,7 +985,9 @@ proofs. Lost Update adds integer map values, addition and map length.
 There are no auxiliary invariant projections,
 imports, generic specializations or constraint filters here. This is
 one-way production acceptance for the checked examples. It establishes
-neither checker equivalence on arbitrary input nor semantic equivalence
-of the two lowerings. The installed proof format and strategy selection
-are unchanged. All ten finite outcomes and corruption controls, SI-05,
+neither checker equivalence on arbitrary input nor general semantic
+equivalence of the two lowerings. Of these seven, tcommit has the
+additional production safety proofs above. The other six still require
+body translation and outcome agreement. The installed proof format
+and strategy selection are unchanged. All ten finite outcomes and corruption controls, SI-05,
 full compatibility and human review remain graduation gates.

@@ -338,12 +338,29 @@ predicates. The equations preserve errors and each request position,
 including duplicates. Production translation succeeded in executable
 checks on the seven graphs. The [layout proof](research/f0029-instance-agreement.md#production-layout-and-generated-invariant)
 establishes the selected nominal ID, the core state type and the
-absence of a generated test in both paths. The remaining production
-translation obligations are init, next and the ordered user predicates.
-The link to execution also remains open.
-The next shared work concerns
-range and alias definitions, body checking, translation and execution
-agreement, and user strengthening.
+absence of a generated test in both paths.
+
+[Fixed certificate transfer](research/f0029-instance-agreement.md#fixed-certificates-on-the-production-translation)
+now proves production `Tr.accept` and `ElabSafe` for the original
+tcommit selection by two independent paths, the 34-state tree and
+fixed induction. The same finite proof checks the four-state publish
+fixture. Both paths use the every-N lane's production body and outcome
+proofs at the supplied size. Neither needs its safety proof. Only
+tcommit is in G2. The other six paired examples still need the
+production init, next and predicate translations and execution
+agreement. These extra proofs run outside the installed driver.
+
+**First graduation scope.** Include literal range aliases and finite
+set union. The same unchanged publish input must pass finite and
+every-N certification. The two selections in
+[guarded.spock](../formal/experimental/f0029/fixtures/guarded.spock)
+must connect to production as well. With `LIMIT = 2`, guarded must
+certify. With `LIMIT = 3`, exposed must replay the step fault from
+the initial state. Preserve the generated range checks and the order
+of short-circuit evaluation. Set difference, intersection, computed
+range endpoints and general top-level functions remain deferred.
+Reassess marginal proof cost after 12 checkpoints. These additions
+leave the compatibility and graduation gates in force.
 
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.
