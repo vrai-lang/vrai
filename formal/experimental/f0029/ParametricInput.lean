@@ -14,10 +14,21 @@ set_option Elab.async false
 -- retains assumptions. Keep assignments outside the single-carrier pilot.
 private theorem noBindings : checked.source.frame.header.given = [] := by kernel_rfl
 
-def header : Frame.Header :=
+private def evidenceHeader : Frame.Header :=
   let h := checked.source.frame.header
   let d := h.domains.head (by decide +kernel)
   ⟨d.name,d.labels,d.span,h.domains.tail,h.initial,h.init,h.step,h.next,h.tail⟩
+
+-- Keep the public graph independent of model elaboration. The legacy
+-- selector has no assumptions syntax. Only that separate evidence case
+-- may use the compact projection of the full checked frame.
+def header : Frame.Header := by
+  first
+  | exact (Frame.select request.1 request.2).toOption.get (by decide +kernel)
+  | have _ : checked.source.frame.header.assumptions.entries.isEmpty = false := by decide +kernel
+    exact evidenceHeader
+
+private theorem headerAgreement : header = evidenceHeader := by kernel_rfl
 
 def withLabels (xs : List Ident) : Graph :=
   { request.1 with files := request.1.files.map fun f =>
@@ -149,6 +160,7 @@ theorem admitted (n : Nat) (pos : 0 < n) :
 #eval (request.2, header.labels.map Ident.text, header.init.key, header.next.key,
   header.invs.map Frame.Ref.key)
 run_cmd audit ``noBindings
+run_cmd audit ``headerAgreement
 run_cmd audit ``admitted
 run_cmd audit ``original
 run_cmd audit ``fresh
