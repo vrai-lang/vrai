@@ -48,8 +48,15 @@ def stage(packet: Path, digest: str, out: Path) -> None:
     (out / "shared.list").write_text("\n".join(shared) + "\n")
     checker = runpy.run_path(str(out / "rust_search_check.py"))
     base = "import RustSearchReadiness\n" + (out / "RustSearchKernel.lean").read_text()
+    common, rest = base.split("theorem checked :")
+    _, controls = rest.split("-- Controls on")
+    chunked = "import RustSearchChunks\n" + common
     jobs = {"RustSearchReadiness": (out / "RustSearchReadiness.lean").read_text(),
-            "RustSearchKernel": base + checker["ROWS"], **probes(base)}
+            "RustSearchKernel": base + checker["ROWS"], **probes(base),
+            "RustSearchChunks": (FRONT / "RustSearchChunks.lean").read_text(),
+            "CostChunked": chunked + (HERE / "ChunkRows.lean.in").read_text() +
+                           "\n-- Controls on" + controls + checker["ROWS"],
+            "CostBoundary": chunked + (HERE / "ChunkControls.lean.in").read_text()}
     dest = out / "probes"
     dest.mkdir()
     (dest / "rust-run.json").write_bytes(raw)

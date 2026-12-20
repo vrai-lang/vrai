@@ -47,3 +47,47 @@ separately, retain the whole cover for successor lookup, and require
 the complete residual suffix. Keep the F0029 tree check whole if it
 still fits. Reassemble the same `Components` proposition before testing
 issuance. A smaller peak in an isolated subcheck alone is insufficient.
+
+## Checkpoints 4 to 6, reassembled proof
+
+The 34-state row proof is below the target. The installation still uses
+the baseline at this checkpoint. The diagnostic `CostChunked` stages the
+same quotation, `Components` statement, refusal controls, axiom checks
+and result projection. The original `validateRows` returns the evidence.
+Its success follows from separate kernel proofs of its actual checks,
+including exact tree order and the whole F0029 closure. Load uniqueness
+identifies the IR used in the scans with the IR checked against the
+candidate by F0020.
+
+[`RustSearchChunks`](../../formal/experimental/f0029/RustSearchChunks.lean)
+adapts `SemChunks` and `ChunkPlan` from `7e5c25050`. The source starts
+and per-row predicate reconstruct `SourceSem.checkSafe`. A single
+`List.all` split proves the suffix rule for that predicate, the IR
+graph node predicate and the raw IR row predicate. The plan charges
+8 units per state plus one per source successor, with budget 112.
+This gives widths 9, 10, 11, 4 on this packet. The last proof always
+checks the entire suffix, regardless of the proposed last width.
+Each successor lookup retains its original full cover. No property
+of the planner, including its estimate of work, is assumed.
+
+| Probe, same packet and 323 shared parents | Wall seconds | Peak RSS MiB |
+| --- | ---: | ---: |
+| RustSearchChunks, reusable module | 0.65 | 973 |
+| CostChunked, first | 18.04 | 2,173 |
+| RustSearchKernel, baseline repeat | 19.10 | 7,400 |
+| CostChunked, repeat | 17.75 | 2,172 |
+| CostBoundary, separate controls | 6.96 | 2,545 |
+
+The repeat saved 71% of peak RSS. No time penalty was observed in this
+pair. The timings do not establish a general speedup. All three row
+reports matched byte for byte (SHA-256
+`29d89ec764bf16a64b90213840438791543de8bed0682e42506ebab04f661601`).
+The only reported axioms were `propext`, `Classical.choice` and
+`Quot.sound`. `CostBoundary` proves that checking only against the
+first nine rows rejects a real outgoing edge, and that removing the
+last row leaves that prefix valid but fails in the suffix. It also
+exercises empty and undersized schedules.
+
+Proceed to the installed path. Keep the replay proof and the
+`Run.verified` gate, validate the additional compiled import, and
+measure the whole issuance before claiming the target there.
