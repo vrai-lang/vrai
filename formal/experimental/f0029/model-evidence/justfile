@@ -12,7 +12,7 @@ check runner modules dump source model out mode="ready":
     just input {{quote(dump)}} {{quote(source)}} {{quote(model)}} "$out"
     version=$(cat ../../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    leaves=(InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence FamilyPredicateEvidence)
+    leaves=(InductionSelect ParametricInput FamilyActionEvidence FamilyStartEvidence FamilyPredicateEvidence FamilyModelEvidence)
     case {{quote(mode)}} in
         ready) leaves+=(FamilyStartReady) ;;
         preserve) ;;
