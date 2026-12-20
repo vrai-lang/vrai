@@ -75,4 +75,17 @@ def matrix : IO Unit := do
       | .ok result => h.putStrLn result.compress
       | .error msg => throw (IO.userError s!"{g.entry}: {msg}")
 
+/-- Discovery does not establish caller typing. An error before the first
+call must survive the production continuation even with a valid catalog. -/
+def invalidCaller : IO Unit := do
+  let row ← IO.ofExcept (Json.parse (← IO.FS.readFile "qualified/invalid.json"))
+  let g ← IO.ofExcept (decodeGraph row)
+  let .ok i := discover g "m" | throw (IO.userError "missing syntactic inventory")
+  unless i.hits.length == 3 && i.work.count == 2 do
+    throw (IO.userError "incomplete syntactic inventory")
+  let .error msg := Pipeline.Surface.Front.run g "m"
+    | throw (IO.userError "invalid caller checked")
+  unless msg == "expected `Bool`, found `Int`" do throw (IO.userError msg)
+  IO.println s!"Three syntactic occurrences, rejected caller: {msg}"
+
 end Independence.Discovery

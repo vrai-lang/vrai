@@ -86,11 +86,12 @@ structure Extracted (g : Graph) (name : String) (budget : Nat) (i : Inventory) :
   source : read g name = some i.source
   traversal : ∃ s vs, declare.run i.source.start = .ok ((),s) ∧ scope s = true ∧
     definitions g s = some i.defs ∧ visits s = .ok vs ∧ vs.mapM (locate s i.defs) = some i.hits
+  test : Infer.accepts i.c i.calls = true
   accepted : Accepted i.c i.calls
   room : i.first ≤ budget ∧ 1 ≤ budget
 
 theorem check_inventory {i budget j} (ok : Inventory.check i budget = .ok j) :
-    i = j ∧ Accepted i.c i.calls ∧ i.first ≤ budget ∧ 1 ≤ budget := by
+    i = j ∧ Infer.accepts i.c i.calls = true ∧ Accepted i.c i.calls ∧ i.first ≤ budget ∧ 1 ≤ budget := by
   unfold Inventory.check at ok
   split at ok <;> try contradiction
   rename_i test
@@ -98,7 +99,7 @@ theorem check_inventory {i budget j} (ok : Inventory.check i budget = .ok j) :
   rename_i fits
   cases ok
   simp at test
-  exact ⟨rfl,⟨Infer.sound test,Nat.le_trans fits.1 (Nat.min_le_right ..)⟩,
+  exact ⟨rfl,test,⟨Infer.sound test,Nat.le_trans fits.1 (Nat.min_le_right ..)⟩,
     Nat.le_trans fits.1 (Nat.min_le_left ..),Nat.le_trans fits.2 (Nat.min_le_left ..)⟩
 
 theorem extracted {g name budget i} (ok : discover g name budget = .ok i) :
@@ -118,8 +119,8 @@ theorem extracted {g name budget i} (ok : discover g name budget = .ok i) :
     simp only [v,Bind.bind,Except.bind] at ok
     split at ok <;> try contradiction
     rename_i hs hits
-    obtain ⟨rfl,good,room⟩ := check_inventory ok
-    exact ⟨file,⟨s,vs,dec,h,defs,v,hits⟩,good,room⟩
+    obtain ⟨rfl,test,good,room⟩ := check_inventory ok
+    exact ⟨file,⟨s,vs,dec,h,defs,v,hits⟩,test,good,room⟩
 
 theorem next_twice (p : Plan) (r : Spec) : (p.next r).next r = p.next r := by
   cases hit : p.seen.lookup r.id <;> simp [Plan.next,hit,Plan.add]
