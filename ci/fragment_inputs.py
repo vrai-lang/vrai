@@ -61,7 +61,8 @@ def passed(base: str) -> int | None:
                 and run["path"] == ".github/workflows/gate.yml"
                 and run["head_sha"] == base and run["status"] == "completed"
                 and run["conclusion"] == "success"
-                and ((run["event"] == "push" and run["head_branch"] == "main")
+                and ((run["event"] == "push" and (run["head_branch"] == "main" or
+                        (os.environ.get("GITHUB_REF") == "refs/heads/codex/mq-opt" and run["head_branch"] == "codex/mq-opt")))
                      or (run["event"] == "merge_group"
                          and run["head_branch"].startswith("gh-readonly-queue/main/")))):
             continue

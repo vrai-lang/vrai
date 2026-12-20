@@ -111,7 +111,7 @@ class FragmentBuild(unittest.TestCase):
         workflows = Path(".github/workflows")
         gate = (workflows / "gate.yml").read_text()
         self.assertIn("  merge_group:\n    types: [checks_requested]", gate)
-        self.assertIn("base: ${{ github.event.merge_group.base_sha }}", gate)
+        self.assertIn("base: ${{ github.event.merge_group.base_sha || github.event.before }}", gate)
         self.assertIn("ref: ${{ github.event.merge_group.head_sha }}", gate)
         expected, = re.findall(r"EXPECTED: (.*)", gate)
         self.assertIn("github.event.merge_group.head_sha", expected)
