@@ -1,5 +1,5 @@
 import Lean
-import Veil.Frontend.DSL.Action.Semantics.Definitions
+import Veil.Frontend.DSL.Action.Semantics.Theorems
 import Lentil.Basic
 import Composed.Veil
 import Composed.Finite
@@ -40,14 +40,18 @@ type, and Loom's `wp` is a monad algebra folded through three transformers. What
   transcription are restated on Veil's definitions: `wpD_iff_eval` and
   `toTransition_iff_eval`. The others transfer by `ignoreEx_eq`, `demonTotal_eq`,
   `angelFail_eq` and `toTransition_eq`.
+* **Complete extraction.** `extracted_iff_eval` compares Loom's `NonDetT.extractList`
+  with `Act.eval` through Veil's `important1` and `important2`. `wpD_iff_extracted` checks
+  partial correctness directly on the extracted list. `Control` runs Veil's extraction
+  tactic and tests both enumeration orders and a failure after a successful result.
 * **Lentil at Veil's pin.** Veil and `formal/Interop/Lentil` both use Lentil 08229d58.
   This package proves the same seventeen equations by `rfl` with Veil's imports.
 
-**Scope.** What is related to the transcription is Veil's `wp` in its readings, the notions
-derived from it, and `VeilExecM.operational`. The image `ofVeil` in the step layer is defined
-in `Composed/Veil.lean`; nothing here relates it to an executable semantics of `VeilM`
-(Loom's `NonDetT.extractList` and its soundness theorems, Veil's extraction). The headline theorems
-relate Veil's definitions to that image.
+**Scope.** Complete extraction agrees with the step image on successful states and
+exception identifiers. This suffices for partial correctness with a state postcondition
+and an identifier handler. It leaves order, multiplicity, logs, return values, states at
+failure and divergence open. In particular, a list without exceptions does not establish
+termination.
 
 Universes are fixed at `Type`, as in Veil: `VeilExecM` and `VeilM` take `ρ σ α : Type`.
 -/
@@ -444,6 +448,143 @@ theorem toTransition_iff_eval {s' : σ} :
   exact Composed.Veil.toTransition_iff_eval w r n
 
 end finite
+
+/-! ## Complete execution -/
+
+section extraction
+open MultiExtractor (ConstrainedExtractResult findOfCandidates)
+open Composed.Veil (Listing ofVeilL run_ofVeil_iff_eval)
+
+variable {κ : Type} [LogSwitch] {x : VeilM m ρ σ α}
+
+/-- The complete certificate used by Veil's `#extract!`. Partial candidates do not suffice. -/
+abbrev Complete (κ : Type) (x : VeilM m ρ σ α) :=
+  ConstrainedExtractResult κ (VeilExecM m ρ σ) (VeilMultiExecM κ Int ρ σ)
+    (findOfCandidates κ) x
+
+variable (h : Complete κ x) (r : ρ) (s : σ)
+
+/-- Keep the raw log and all outcomes, including failures after successes. -/
+def extracted : VeilMultiExecM κ Int ρ σ α :=
+  MultiExtractor.NonDetT.extractList κ _ _ x h
+
+theorem extracted_success_iff (t : σ) :
+    (∃ a log, (log, DivM.res (Except.ok a, t)) ∈ extracted h r s) ↔
+      (ofVeil r (toTrans x)).toTransition s t :=
+  (Veil.important1 x h.proof).trans (toTransition_iff x r s t)
+
+theorem extracted_error_iff (e : Int) :
+    (∃ log t, (log, DivM.res (Except.error e, t)) ∈ extracted h r s) ↔
+      ∃ t, (ofVeil r (toTrans x)).Run s (.err e t) := by
+  refine (Veil.important2 e x h.proof).trans ?_
+  rw [angelTotal_eq]
+  refine (Composed.Veil.wpAng_iff _ _ _ r s).trans ?_
+  constructor
+  · rintro ⟨o, ho, hp⟩
+    cases o with
+    | ok => contradiction
+    | err i t =>
+      change i = e at hp
+      subst i
+      exact ⟨t, ho⟩
+  · rintro ⟨t, ht⟩
+    exact ⟨.err e t, ht, rfl⟩
+
+/-- The two observations agree with Vrai's evaluator at every fuel and for any listing. -/
+theorem extracted_iff_eval (w : Listing (toTrans x)) (n : Nat) (t : σ) (e : Int) :
+    let os := Composed.Act.eval n (ofVeilL r w) s
+    ((∃ a log, (log, DivM.res (Except.ok a, t)) ∈ extracted h r s) ↔
+      ∃ a, some (.ok a t) ∈ os) ∧
+    ((∃ log u, (log, DivM.res (Except.error e, u)) ∈ extracted h r s) ↔
+      ∃ u, some (.err e u) ∈ os) :=
+  ⟨(extracted_success_iff h r s t).trans (exists_congr fun _ => run_ofVeil_iff_eval w r n),
+   (extracted_error_iff h r s e).trans (exists_congr fun _ => run_ofVeil_iff_eval w r n)⟩
+
+/-- Check a state invariant and an exception policy on the extracted results alone.
+The step image needs no separate listing for this use of partial correctness. -/
+theorem wpD_iff_extracted (hd : Int → Prop) (P : σ → Prop) :
+    [IgnoreEx hd| wp x (fun _ _ t => P t)] r s ↔
+      (∀ t, (∃ a log, (log, DivM.res (Except.ok a, t)) ∈ extracted h r s) → P t) ∧
+      (∀ e, (∃ log t, (log, DivM.res (Except.error e, t)) ∈ extracted h r s) → hd e) := by
+  rw [wpD_iff]
+  simp only [extracted_success_iff, extracted_error_iff]
+  constructor
+  · intro hw
+    exact ⟨fun t ⟨a, ha⟩ => hw (.ok a t) ha, fun e ⟨t, ht⟩ => hw (.err e t) ht⟩
+  · rintro ⟨ok, err⟩ (_ | _) ho
+    · exact ok _ ⟨_, ho⟩
+    · exact err _ ⟨_, ho⟩
+
+end extraction
+
+/-! ## Complete extraction controls -/
+
+namespace Control
+open MultiExtractor (Candidates)
+open scoped Veil.Extract
+
+local instance : LogSwitch := ⟨false⟩
+
+/-- A dropped branch cannot supply the complete certificate, even with logging off. -/
+theorem omitted (c : Candidates (fun _ : Bool => True)) : c.find () ≠ [true] := by
+  have hf := (c.find_iff false).mpr trivial
+  intro h
+  simp [h] at hf
+
+/-- Store the choice. The false branch fails with identifier 17. -/
+def branch (b : Bool) : VeilExecM .external Unit Bool Unit :=
+  fun _ _ => .res (if b then .ok () else .error 17, b)
+
+def mixed : VeilM .external Unit Bool Unit :=
+  VeilM.pickSuchThat Bool (fun _ => True) >>= fun b => liftM (branch b)
+
+/-- Run Veil's extraction tactic with the supplied complete candidate list. -/
+def certificate (c : Candidates (fun _ : Bool => True)) : Complete Choice mixed := by
+  letI := c
+  unfold Complete mixed
+  veil_extract_list_tactic
+
+def results (c : Candidates (fun _ : Bool => True)) :=
+  Veil.Extract.extractAllResults (extracted (certificate c)) () false
+
+def listed : Composed.Veil.Listing (toTrans mixed) :=
+  .pick fun _ => .vis fun _ => .pure
+
+/-- Both default listings are complete. Veil emits success before failure, whereas
+Vrai emits the failure first. -/
+theorem default_order :
+    (Enumeration.allValues : List Bool) = [true, false] ∧
+    (Composed.Enum.elems : List Bool) = [false, true] ∧
+    results inferInstance = [.success () true, .assertionFailure 17 false] ∧
+    Composed.Act.eval 0 (Composed.Veil.ofVeilL () listed) false =
+      [some (.err 17 false), some (.ok () true)] :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Reversal and duplication both pass the membership law and change the execution list. -/
+theorem other_orders :
+    results ⟨fun _ => [false, true], by intro b; cases b <;> simp⟩ =
+      [.assertionFailure 17 false, .success () true] ∧
+    results ⟨fun _ => [true, true, false], by intro b; cases b <;> simp⟩ =
+      [.success () true, .success () true, .assertionFailure 17 false] :=
+  ⟨rfl, rfl⟩
+
+/-- A successful first result cannot discharge the no-exceptions obligation. -/
+theorem later_exception :
+    ¬ [DemonFail| wp mixed (fun _ _ t => t = true)] () false := by
+  intro hw
+  have checks := (wpD_iff_extracted (certificate inferInstance) () false
+    (fun _ => False) (· = true)).mp hw
+  exact checks.2 17 ⟨[], false, .tail _ (.head _)⟩
+
+/-- Vrai propagates the extracted exception through any continuation. This is a
+possible error of the composite action, with no claim about which error comes first. -/
+theorem later_exception_bind (k : Unit → Composed.Act Bool Int β) :
+    ∃ t, (Composed.Act.bind (ofVeil () (toTrans mixed)) k).Run false (.err 17 t) := by
+  obtain ⟨t, ht⟩ := (extracted_error_iff (certificate inferInstance) () false 17).mp
+    ⟨[], false, .tail _ (.head _)⟩
+  exact ⟨t, Composed.Act.run_bind.mpr (.inr ⟨17, t, ht, rfl⟩)⟩
+
+end Control
 
 /-! ## Lentil at Veil's pin
 
