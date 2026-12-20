@@ -33,32 +33,48 @@ For every endpoint the audit checks, in Lean:
    constructor or structure field. Every implication antecedent (`if`) and every
    term the walk cannot open (`stuck`, such as recursion on a variable) is also an
    obligation, beside its conditional. Its key is its occurrence and head
-   (`⊢>…Established∃|…Evidence.closure#7∀→ Membership.mem`), and its digest is its
-   own, not mixed with the closure digest. Obligations replace the CP13 premises,
-   which covered constructor fields only and were deduplicated by field.
-3. Every obligation row must also be pinned, by case, endpoint, key and digest,
-   in the reviewed table `statement_expected/obligations.tsv`, with its printed
-   leaf. Regenerating the ledger (`--ledger`) refuses any obligation the table
-   does not pin: a new key, a moved digest under the same key, or a pinned row no
-   longer stated. Only `just experimental-statement-obligations` rewrites the
-   table, and it prints each change. **Sign the table's diff.** Every strict audit
-   also requires the ledger's obligation rows to equal the table's. A weakening
-   *of a pinned leaf* is then refused, or shown by name before and after.
-   Weakenings that move no obligation are listed in residual gap 1.
+   (`⊢>…Established∃|…Evidence.closure#7∀→ Membership.mem`). Its digest has two
+   parts: the term's own hash, not mixed with the closure digest, then the hash
+   of the closure of every definition the term mentions. A change to the body of
+   `SourceSem.checkSafe` therefore moves the digest of `closure#13`, though the
+   leaf's term and print stay the same. Each endpoint also has one `⊢ definitions`
+   obligation: the closure digest of its whole statement, which covers the
+   hypotheses, binder fields and conditionals whose digests are classified by key.
+   Obligations replace the CP13 premises, which covered constructor fields only
+   and were deduplicated by field.
+3. Every obligation row must also be pinned in the reviewed table
+   `statement_expected/obligations.tsv`, by case, endpoint, key and digest, with
+   the SHA-256 of its whole printed term (implicit arguments and universes
+   included, nothing elided) and its elided print. Regenerating the ledger
+   (`--ledger`) refuses any obligation the table does not pin: a new key, a moved
+   digest, a changed print under the same key, or a pinned row no longer stated.
+   Only `just experimental-statement-obligations` rewrites the table, and it
+   prints each change. **Sign the table's diff.** Every strict audit compares the
+   run's own obligations, digests and both prints, with the table, and requires
+   the ledger's obligation rows to equal the table's. A change to a pinned leaf,
+   or to a definition it mentions, is then refused, or shown by name before and
+   after. The SHA-256 of the whole print also covers a deliberate collision of
+   the 32-bit term hash, except where two different terms print the same.
+   What a pin cannot do is listed in residual gap 1.
 4. Opaque, axiom, extern and `implemented_by` code is searched in the
    field-precise form of the statement. In that form predicate definitions are
    unfolded, and each projection of a constructed value is reduced to the field it
    reads. The form is used only if the kernel accepts it: `Kernel.check`
    type-checks it, and `Kernel.isDefEq` confirms it equals the statement. The
    kernel ignores Meta's smart-unfolding auxiliaries. Otherwise the statement
-   itself is searched. Every head the reduction consumed (unfolded predicates,
+   itself is searched. Which binders are predicates is still decided by Meta here
+   (`forallTelescopeReducing`); a wrong decision can change only the form, which
+   the kernel then checks. Every head the reduction consumed (unfolded predicates,
    projections, constructed values such as a structure-literal function) is
    searched itself, so its compiled replacement is reported. Opaque code that the
    kernel-checked form no longer reaches, even transitively, cannot change what
    the statement says. It can still change what compiled code computes, but only
    through a constant the search reports. The conclusion walk opens a definition
    only where the kernel agrees with Meta's reduct. Elsewhere it reports an
-   `unchecked reduction` stuck finding.
+   `unchecked reduction` stuck finding. Whether a hypothesis or field is a
+   proposition is confirmed by the kernel, and the audit stops where the kernel
+   and Meta disagree. A premise is vacuous if either Meta or the kernel reduces it
+   to `False`, or its decision to `false`.
 5. The closure digest mixed into every non-obligation row covers each
    constant's compiled replacement as well as its type and value.
 6. The statement stays inside the policy (`StatementAllowlist.lean`):
@@ -76,7 +92,9 @@ You are asked to accept:
 
 - **(a)** the reference statements;
 - **(b)** the obligation table, `statement_expected/obligations.tsv`, and every
-  later diff to it;
+  later diff to it. The audit guarantees that a changed obligation appears in
+  that diff. It does not judge whether the change weakens the claim: a reviewer
+  must read each changed row (residual gap 1);
 - **(c)** each `.semantic` and `.domain` discharge below, which is prose;
 - **(d)** the policies.
 
@@ -276,25 +294,45 @@ Still trusted for SI-05:
    ledger from the same `M.plain = false` inventory: exit 0, 46 rows moved, no key
    changed. Lean controls cover the same shapes in every leaf position, an
    antecedent and a stuck recursion (`StatementAuditControls.lean`).
-   `statement_audit_test.py` covers the pin and the ledger-table binding. What
-   remains:
-   - A definition a leaf only mentions, such as `SourceSem.checkSafe` in
-     `closure#13 … = true`, is pinned by the closure digest alone. A change to its
-     body moves the regenerable non-obligation digests and no obligation. The same
-     holds for the Prop fields of binder types (`field` findings) and for
-     hypotheses that unfold a definition, whose digests are closure-mixed and
-     classified by key. The endpoint's own binders are pinned by the reference
-     statement.
-   - Digests are the 32-bit structural `Expr.hash` (shown as 64 bits), not
-     collision-resistant. A deliberate same-key, same-digest weakening is
-     conceivable.
-   - The printed leaf elides deep subterms, so a moved digest can show identical
-     text. The table still names the row.
-   - The kernel checks the walk's definition unfoldings and the field-precise
-     form. The vacuity check's `whnf` is not kernel-checked, so a misleading
-     smart-unfolding auxiliary could hide a vacuous premise.
-   - Leaf rows are review burden: a reviewed statement change now also needs an
-     obligation-table review.
+   `statement_audit_test.py` covers the pin, the print columns, the ledger-table
+   binding and the strict run's own comparison with the table.
+
+   Closed at CP5 (pending Ops acceptance):
+   - **A definition a leaf only mentions.** Weakening the body of
+     `SourceSem.checkSafe` (the `.ready` branch reduced to the starts check, its
+     soundness proof replaced by `sorry`, downstream modules not rebuilt; a
+     mutation run under `/private/tmp/vrai-577-a3/cs/`) leaves the leaf
+     `closure#13 … = true`, its own hash and its print unchanged. The 16ff16536
+     tool regenerates its ledger from that inventory: exit 0, 218 ledger lines
+     changed, no obligation moved. The CP5 tool refuses it, naming
+     `⊢ definitions b23f62ac… -> 4e0dd76c…` and `…Evidence.closure#13 Eq
+     000000000a1f7f89.6a833a4c… -> 000000000a1f7f89.46c525a1…` in both Rust
+     cases. A Lean control does the same for a definition body in a scratch
+     environment.
+   - **Hypotheses, binder fields and conditionals that unfold a definition**
+     are covered by the `⊢ definitions` row of their endpoint, which moves with
+     any definition the statement reaches. It names no leaf: the reviewer sees
+     that some definition changed, and the closure-mixed ledger rows show where.
+   - **The 32-bit hash and the elided print.** The table also pins the SHA-256 of
+     the whole print and the elided print itself, and the strict run compares
+     both with its own output.
+   - **The vacuity check and Meta's `isProp`** are confirmed by the kernel; Lean
+     controls cover a smart-unfolding auxiliary that hides a `False` premise and
+     one that makes a premise look like data.
+
+   What remains:
+   - The audit shows a changed obligation; it does not judge it. A weakening
+     regenerates once a reviewer accepts the table diff, so **every changed row
+     must be read**. The format change at CP5 moved all 3608 digests (the
+     reach was appended; no term hash changed) and added 54 `⊢ definitions`
+     rows.
+   - Two terms that print identically, with colliding 32-bit hashes and equal
+     reaches, would still pass.
+   - Which binders the field-precise form treats as predicates is decided by
+     Meta; the kernel then checks the form itself (item 4). The spliced-name
+     check (`spliced … is a Prop`) also runs in Meta.
+   - Leaf rows are review burden. A change to a widely used definition moves
+     the reach of every leaf that mentions it.
 2. **The allowlist walk is not field-precise.** The opaque check now is, but the
    M8.2 policy still lists the unread `Frontend` field modules. Repair: walk the
    field-precise statement with projections reduced, without unfolding the entry
