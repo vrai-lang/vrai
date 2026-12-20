@@ -1348,34 +1348,92 @@ def admissionTypes (items : List Item) (fr : Frame) : ActionTypes.Types :=
     | _ => none
   ActionTypes.typesFor fr.aliases fr.constTys definitions
 
-/-- Check all methods and derived fields of the selected effect state and
-each concrete local handler, including unselected implementations and
-private helpers. Generic templates supply no methods here. -/
+/-- The only impls omitted by the concrete pass are templates. As in
+`fn_items` and `monoImpl`, an inherent impl on an alias or built-in waits
+for a receiver type. No such specialization is performed by this fragment. -/
+def concreteMethod (items : List Item) (i : ImplItem) : Bool :=
+  concreteImpl i &&
+  !(items.any fun
+    | .struct s => s.name.text == i.ty.text && !s.typeParams.isEmpty
+    | .type t => i.traitPath.isNone && i.ty.text == t.name.text &&
+        match t.def_ with | .alias _ => true | _ => false
+    | _ => false) &&
+  match i.traitPath with
+  | none => i.ty.text ∉ builtinImplHeads
+  | some ⟨[x], _⟩ => (localInterfaces items).any (·.name.text == x.text)
+  | _ => false
+
+def BodySite.concrete (items : List Item) : BodySite → Bool
+  | .free => true
+  | .derived s => s.typeParams.isEmpty
+  | .method i => concreteMethod items i
+
+def concreteBodies (items : List Item) :=
+  (bodyInventory items).filter fun b => b.site.concrete items
+
+/-- Every concrete body gets the same checks, independently of model
+reachability. Only the owner, receiver and visible methods vary by site. -/
+structure Admission where
+  types : ActionTypes.Types
+  state : StructItem
+  consts : List (String × TypeExpr)
+  effects : List TraitItem
+  structs : List StructItem
+  bodies : List CallableBody
+
+def admission (items : List Item) (fr : Frame) : Admission :=
+  ⟨admissionTypes items fr, fr.state, fr.constTys, localInterfaces items,
+   items.filterMap (fun | .struct s => some s | _ => none), concreteBodies items⟩
+
+def Admission.context (a : Admission) (owner : Option String) (receiver : Bool) :
+    ActionTypes.Context :=
+  let who : ActionTypes.Owner := match owner with
+    | none => .free
+    | some o => match a.structs.find? (·.name.text == o) with
+      | some s => .record s
+      | none => .nominal o
+  let members := fun o => a.bodies.filterMap fun b =>
+    if b.site.owner == o then some b.fn else none
+  ⟨who, receiver, a.state, a.types, a.consts, if owner.isSome then members owner else [],
+   members none, a.effects⟩
+
+def Admission.forBody (a : Admission) (b : CallableBody) :=
+  a.context b.site.owner b.fn.selfParam.isSome
+
+def Admission.bodyIssue (a : Admission) (b : CallableBody) : Option String :=
+  if ActionTypes.accepts (a.forBody b) b.fn then none else
+    let prefixName := (b.site.owner.map (· ++ "::")).getD ""
+    some ("unsupported action types in " ++ prefixName ++ b.fn.name.text)
+
+/-- Constants are expression roots without a callable signature. Model
+predicates must fit the arguments supplied by the evaluator. -/
+def Admission.modelIssue (a : Admission) (fr : Frame) : Option String :=
+  let free := a.context none false
+  -- Atom labels are in scope at model entries, after constant lookup.
+  let labels : ActionTypes.Env := fr.domains.flatMap fun (name, xs) =>
+    xs.filterMap fun x =>
+      if (a.consts.lookup x).isSome then none else some (x, some (.named name))
+  let constant := fun (name, _, value) =>
+    let ok := (a.consts.lookup name >>= free.ty).any fun t =>
+      ActionTypes.fits (ActionTypes.infer free 256 .value labels) t value
+    if ok then none else some ("unsupported constant type in " ++ name)
+  let invalid := fun (receiver : Bool) (f : FnItem) =>
+    f.kind != .fn || f.selfParam.isSome != receiver || !f.params.isEmpty ||
+      a.types.ty (if receiver then some (.named fr.state.name.text) else none) f.ret != some .boolean
+  if let some w := fr.consts.findSome? constant then some w
+  else if fr.assumptions.any (invalid false ·.2) then some "assumption signature"
+  else if fr.requests.any (invalid true ·.2) then some "invariant signature"
+  else none
+
+def hasEffects (items : List Item) : Bool :=
+  items.any fun | .trait t => t.keyword == .effect | _ => false
+
 def actionIssue (items : List Item) (fr : Frame) : Option String :=
-  let effects := localInterfaces items
-  if effects.isEmpty then none else
-  let names := effects.map (·.name.text)
-  let blocks := items.filterMap fun
-    | .impl i => if concreteImpl i && (match i.traitPath with
-        | none => true
-        | some ⟨[x], _⟩ => x.text ∈ names
-        | _ => false) then some i else none
-    | _ => none
-  let handlers := blocks.filterMap fun i => if i.traitPath.isSome then some i.ty.text else none
-  let types := admissionTypes items fr
-  items.findSome? fun
-    | .struct s =>
-      let handler : Bool := s.name.text ∈ handlers
-      if !s.typeParams.isEmpty || (!handler && (fr.bound.isEmpty || s.name.text != fr.state.name.text))
-      then none else
-      let methods := (blocks.filter (·.ty.text == s.name.text)).flatMap (·.items)
-      (methods ++ s.derived).findSome? fun f =>
-        let c : ActionTypes.Context :=
-          ⟨.record s, f.selfParam.isSome, types, fr.constTys, methods ++ s.derived, fr.functions, effects⟩
-        if !ActionTypes.accepts c f then
-          some ("unsupported action types in " ++ s.name.text ++ "::" ++ f.name.text)
-        else none
-    | _ => none
+  if !hasEffects items then none else
+  let a := admission items fr
+  match a.bodies.findSome? a.bodyIssue with
+  | some w => some w
+  | none => a.modelIssue fr
 
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with

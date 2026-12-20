@@ -133,6 +133,7 @@ def Owner.ty : Owner → Option Ty
 structure Context where
   owner : Owner
   receiver : Bool
+  state : StructItem
   types : Types
   consts : List (String × TypeExpr)
   methods : List FnItem
@@ -316,13 +317,18 @@ def infer (c : Context) : Nat → Position → Infer
     | .path ⟨[x], _⟩ => lookup c env x.text
     | .selfValue => guard c.receiver; c.owner.ty
     | .field base f =>
-      let .record st := c.owner | none
-      guard (ev base == c.owner.ty)
+      let .named name ← ev base | none
+      -- A typed parameter can denote the selected state. Resolve the
+      -- field on its type without giving the free function a receiver.
+      let st ← match c.owner with
+        | .record s => if name == s.name.text then some s else none
+        | .free => if name == c.state.name.text then some c.state else none
+        | .nominal _ => none
       match st.fields.find? (·.name.text == f.text) with
-      | some d => c.ty d.ty
+      | some d => c.types.ty none d.ty
       | none =>
         let d ← st.derived.find? (·.name.text == f.text)
-        c.ty d.ret
+        c.types.ty (some (.named name)) d.ret
     | .struct _ [] fs base => record c ev env fs base
     | .tuple [a, b] => return .pair (← ev a) (← ev b)
     | .index b i =>
@@ -377,9 +383,17 @@ def infer (c : Context) : Nat → Position → Infer
 def parameters (c : Context) (f : FnItem) : Option Env :=
   f.params.mapM fun | .mk x t _ => do return (x.text, some (← c.ty t))
 
+/-- Check the terminal expression against its declaration just as at a
+typed let. This supplies the existing contextual type for an empty set
+or sequence without skipping preceding statements. -/
+def resultFits (c : Context) (pos : Position) (env : Env) (t : Ty) : Block → Bool
+  | .mk ss tail _ =>
+    (ss.foldlM (statement c pos (infer c 255)) env).any fun scope =>
+      fits (infer c 255 pos scope) t tail
+
 def accepts (c : Context) (f : FnItem) : Bool :=
   match parameters c f, c.ty f.ret with
-  | some env, some t => infer c 256 (bodyPosition f) env (.mk (.block f.body) f.span) == some t
+  | some env, some t => resultFits c (bodyPosition f) env t f.body
   | _, _ => false
 
 end ActionTypes

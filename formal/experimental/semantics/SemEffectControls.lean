@@ -900,7 +900,7 @@ theorem action_arguments {c : ActionTypes.Context} {ev : Surface.Expr → Option
 theorem action_results {c : ActionTypes.Context} {f : Surface.FnItem}
     (h : ActionTypes.accepts c f = true) :
     ∃ env t, ActionTypes.parameters c f = some env ∧ c.ty f.ret = some t ∧
-      (ActionTypes.infer c 256 (ActionTypes.bodyPosition f) env (.mk (.block f.body) f.span) == some t) = true := by
+      ActionTypes.resultFits c (ActionTypes.bodyPosition f) env t f.body = true := by
   unfold ActionTypes.accepts at h
   split at h <;> try contradiction
   rename_i env t params ret
