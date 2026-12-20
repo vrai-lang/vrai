@@ -97,22 +97,28 @@ so the guard runs outside just. To reuse an accepted base, render
 base containing `family` and `tools`, and a fresh output directory.
 For an M6 base containing `gate` and `tools`, supply `gate` as the fourth
 argument. Earlier module sets lack the generated stamp checks.
-Both paths import each checker in its own gate, install from
-`family/modules` and run `experimental-production-test`.
+Both paths import each checker in its own gate, install from the
+selected base's `modules` directory and run `experimental-production-test`.
 
 Render `certify` with the installation directory, source, model and
 carrier. The defaults select `fixtures/publish.spock`, `workers` and
 `Worker`. For tcommit supply `../../../spock/specs/tcommit.spock`,
 `three_rms` and `RM`. For bounded publish supply
 `fixtures/bounded_publish.spock`, `workers` and `Worker`.
+The recipe checks the original path before resolving it. A regular
+file followed by `/..` fails. A directory symlink followed by `/..`
+selects the parent of the symlink target.
 Save the installed CLI's JSON stdout unchanged.
 No proof file or gate directory is needed at use time. Render
 `experimental-production-recheck` with that installation, the saved
 JSON and a fresh directory. The program in the settings digest includes
 the canonical source path. Replay defaults to the reviewed file in this
 checkout. If certification used a copy elsewhere, supply its original
-path as the fourth argument. Replay re-exports the file, reconstructs
-the CLI packet and verifies it without proposal.
+path as the fourth argument. Replay checks the original spellings of
+the report and source paths before normalizing either one. Appending
+`/` or `/.` to a regular file fails before output creation. Replay
+re-exports the source, reconstructs the CLI packet and verifies it
+without proposal.
 
 The gate saves publish under `acceptance` and each further family under
 its source stem there. Each directory contains the CLI report, packet,
@@ -131,17 +137,66 @@ time. Both runs use `--no-cache` and reject cached verdicts independently.
 `experimental-production-transport` substitutes only the guard
 in a disposable install and supplies no kernel evidence.
 
+## M8.2 measurements
+
+One detached `experimental-production-accept` run at `5b86b97d7` on
+Apple silicon used the accepted M6 base at `0af97cf6b`, Lean 4.37.0,
+one Lean thread and a 16 GiB guard. All three automatic requests selected
+parametric induction on the first attempt. Each replay returned the
+original receipt and conclusion. The six endpoint axiom reports listed
+only `propext`, `Classical.choice` and `Quot.sound`.
+
+| Family | CLI wall (s) | Replay wall (s) | Lean during replay (s) | Replay peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| publish | 100.53 | 89.17 | 59.31 | 1,500.80 |
+| tcommit | 115.27 | 71.26 | 62.15 | 1,333.62 |
+| bounded_publish | 60.15 | 51.81 | 44.56 | 1,498.58 |
+
+CLI wall time includes proposal and the first verification. Replay wall
+time covers a separate verifier invocation after packet reconstruction,
+including process startup and guard waits. Both times depend on host
+load. The settings and path checks added after this run precede the
+replay timer. The proof templates and timed verification code remained
+unchanged through `2173feae1`.
+
+Later runs show how much elapsed time can vary. At `e2340e44b` the
+tcommit replay took 268.75 s, including 75.08 s of guarded Lean time,
+with 1,334.17 MiB peak RSS. At `a27a932d3` the publish CLI took
+356.45 s to certify. The table gives observations from one complete
+run, with no latency guarantee.
+
+The `5b86b97d7` gate rejected 81 corruptions, including 16 cross-family cases.
+The transport run at `2173feae1` rejected 89, adding three resealed
+settings cases, a traversal through a regular file and four malformed
+replay paths. A separate control confirmed that `..` after a directory
+symlink selects the target's parent. These transport checks used the
+real CLI with a Lean process double.
+
+In the detached run at `a27a932d3`, the installed Rust executable was
+byte-identical to the M6 executable. The uncached ordinary checks
+returned the same output with and without the supervisor, apart from
+elapsed time. Each publish model generated nine states and visited four
+distinct states, reaching depth three. Tcommit generated 94 states and
+visited 34 distinct states, reaching depth seven.
+
 ## Marginal code
 
 Counts below use physical lines in the family registration in
 `production.py` and the corresponding endpoint file, including blank
-lines. They exclude shared machinery, test fixtures and the existing
-M4–M6 proofs. Count template reuse by identical SHA-256 in the installed
-maps, adding families in table order. The five induction templates are
-included. All three share 25 identical templates.
+lines. They exclude the shared registry and verifier, the one gate call
+per family, tests and existing M4–M6 proofs. Reuse counts identical
+SHA-256 digests in the installed template maps, adding families in
+table order. The five induction templates are included. The endpoint
+checker has its own pin.
 
-| Family | Registration lines | Endpoint lines | Templates | Reused | Additional |
-|---|---:|---:|---:|---:|---:|
-| publish | 10 | 22 | 43 | 0 | 43 |
-| tcommit | 13 | 27 | 38 | 26 | 12 |
-| bounded_publish | 11 | 36 | 43 | 39 | 4 |
+| Family | Registration lines | Endpoint lines | Total lines | Templates | Reused | Additional |
+|---|---:|---:|---:|---:|---:|---:|
+| publish | 10 | 22 | 32 | 43 | 0 | 43 |
+| tcommit | 13 | 27 | 40 | 38 | 26 | 12 |
+| bounded_publish | 11 | 36 | 47 | 43 | 39 | 4 |
+
+Of 59 distinct templates, 25 are common to all three. Bounded publish
+adds four templates under the logical names `FamilyBoundLookups`,
+`FamilyColumn`, `FamilyChecks` and `FamilyStampSafe`. Adding it required
+no change to `driver.py`. The integration still requires reviewed family
+proofs, pins and an endpoint checker for each new family.
