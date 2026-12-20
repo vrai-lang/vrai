@@ -1637,6 +1637,14 @@ experimental-production-recheck installation report out source="":
 experimental-production-transport installation:
     {{quote(installation)}}/proof-only/python -B -OO production_transport.py {{quote(installation)}}
 
+# Recompute receipt pins without relying on an installed manifest.
+experimental-production-pins:
+    python3 -B -OO production_pins.py
+
+# Render paired, per-family proofs. Execute the guarded scripts outside just.
+experimental-production-pin-probes runner modules out:
+    python3 -B -OO production_pins.py {{quote(runner)}} {{quote(modules)}} {{quote(out)}}
+
 experimental-production-test installation out:
     {{quote(installation)}}/proof-only/python -B -OO production_cases.py {{quote(installation)}} {{quote(out)}}
 

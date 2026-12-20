@@ -200,3 +200,37 @@ adds four templates under the logical names `FamilyBoundLookups`,
 `FamilyColumn`, `FamilyChecks` and `FamilyStampSafe`. Adding it required
 no change to `driver.py`. The integration still requires reviewed family
 proofs, pins and an endpoint checker for each new family.
+
+## #587 template revalidation
+
+`experimental-production-pins` needs the local Git object for
+`f1313cc98`. It follows the portable verifier's imports, checks the M8
+map, then substitutes that revision's `ParametricInput.lean` alone.
+It compares the resulting map with the driver's file reader. The
+candidate fingerprints live in the test only. Each family rejects
+the old pin on the new bytes, the new pin on the old bytes and a
+one-byte edit to `DriverUniversal.lean` under the candidate pin.
+
+| Family | Templates | M8 SHA-256 prefix | Candidate SHA-256 prefix |
+| --- | ---: | --- | --- |
+| publish | 43 | `99f1bb2779a4` | `7ea5974ff7f7` |
+| tcommit | 38 | `26c22a84a50a` | `4f4df8537ceb` |
+| bounded_publish | 43 | `af30bcffc394` | `77f82ab9b949` |
+
+A matching map only establishes input identity. The candidate template
+projects `header` through `checked.source.frame.header`. The installed
+proof's `FamilyDispatcher.nextProof` stops at its first `bodyStep`
+on all three graphs. Independently, the publish `expectedFamily`
+statement reaches 15 additional project modules through `graphAt`.
+The #520 statement audit rejects the dependency on `ModelSource`.
+The M8 driver and portable verifier retain the previous pins.
+
+To reproduce the dispatcher check, give
+`experimental-production-pin-probes` the lane runner, an M8 installation's
+`proof-only/modules` directory and a fresh output path under `/private/tmp`.
+Run each generated `guarded.sh` outside just, sequentially. Each
+`<family>-m8` and `<family>-587` pair uses the same reviewed export and
+selector. Both compile through `FamilyPasses`. Only the M8 side passes
+`FamilyDispatcher`. Revalidate the full production and portable proofs
+before activating any replacement. This comparison excludes the other
+family changes in the complete #587 tree.
