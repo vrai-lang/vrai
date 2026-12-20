@@ -18,7 +18,7 @@ def state(name: str = "p") -> dict:
 
 
 def only(**changes) -> dict:
-    base = {"expect": "ok", "invariants": 1, "deadlock": False, "assumptions_only": False, "view": False,
+    base = {"expect": None, "invariants": 1, "deadlock": False, "assumptions_only": False, "view": False,
             "terminal": False, "properties": []}
     base.update({k: 0 for k in sb.LISTED})
     base.update(changes)
@@ -55,7 +55,8 @@ class Classes(unittest.TestCase):
 
     def test_every_field_the_slice_reads_is_a_blocker(self):
         self.assertEqual(sb.blockers(only()), [])
-        for change, expected in (({"expect": "property(..)"}, "expect other than ok"),
+        for change, expected in (({"expect": "property(..)"}, "expect set (any value, including ok)"),
+                                 ({"expect": "ok"}, "expect set (any value, including ok)"),
                                  ({"invariants": 0}, "no invariants"),
                                  ({"deadlock": True}, "deadlock checking (deadlock = false absent)"),
                                  ({"assumptions": 2}, "assumptions"), ({"fairness": 1}, "fairness"),
@@ -71,17 +72,25 @@ class Classes(unittest.TestCase):
 
 class Committed(unittest.TestCase):
     def test_the_committed_reading_agrees_with_the_cli_and_reproduces(self):
-        facts = json.loads(FACTS.read_text())
-        with tempfile.TemporaryDirectory() as tmp:
-            sb.report(FACTS, ROWS, Path(tmp) / "r.json", Path(tmp) / "r.md")
-            for name in ("report.json", "report.md"):
-                published = (HERE / "results/slice/current" / name).read_text()
-                self.assertEqual((Path(tmp) / name.replace("report", "r")).read_text(), published, name)
-        self.assertEqual((sum(1 for f in facts["identities"] if f["loaded"]), len(facts["identities"])), (287, 294))
+        for snapshot, loaded, total in (("current", 287, 294), ("pinned", 182, 264)):
+            facts_path = HERE / f"results/slice/{snapshot}/facts.json"
+            facts = json.loads(facts_path.read_text())
+            with tempfile.TemporaryDirectory() as tmp:
+                sb.report(facts_path, HERE / f"results/strict/{snapshot}/rows.jsonl", Path(tmp) / "r.json",
+                          Path(tmp) / "r.md")
+                for name in ("report.json", "report.md"):
+                    published = (HERE / f"results/slice/{snapshot}" / name).read_text()
+                    self.assertEqual((Path(tmp) / name.replace("report", "r")).read_text(), published,
+                                     f"{snapshot} {name}")
+            self.assertEqual((sum(1 for f in facts["identities"] if f["loaded"]), len(facts["identities"])),
+                             (loaded, total), snapshot)
 
     def test_no_host_path_is_published(self):
-        for path in (HERE / "results/slice/current").iterdir():
-            self.assertNotRegex(path.read_text(), r"/Users/|/private/|/var/folders")
+        for root in ("results/slice", "fixtures/strict"):
+            for path in (HERE / root).rglob("*"):
+                if path.is_file():
+                    self.assertNotRegex(path.read_text(), r"/Users/|/private/|/var/folders|codex-fleet|delivery-v2",
+                                        str(path))
 
 
 class Guards(unittest.TestCase):

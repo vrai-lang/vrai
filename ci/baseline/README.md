@@ -105,7 +105,7 @@ requires identical bytes.
 
 * Host: macOS on arm64, 2026-12-20.
 * Driver installation: pins `c83d172dc6e70c8c`, mise Python 3.14.7 and the host guard
-  `delivery-v2/lane_lean.py`. Its Lean leaves are byte-identical to `f19054b8c`.
+  `<tooling>/lane_lean.py`. Its Lean leaves are byte-identical to `f19054b8c`.
 * Spock CLI: `bb2128eef4f7596f`, reporting `spock 0.18.0 (bf4993d60)`. That commit is on
   `codex/m8-driver`, which forked from main at `cd6d7eb87`, 52 commits before the current
   revision. Main still refuses the six current Rust load failures (ghost fields, generic
@@ -240,9 +240,67 @@ fails later (`tcommit three_rms`, "unsolved goals") stays a plain verifier failu
 ### What keeps a model out of the strict slice
 
 The strict CLI refuses 275 of the 294 current identities with one message, "outside the explicit
-invariant capture slice". `just slice-facts current INSTALL OUT` reads the lowered model fields that test
-reads, from the CLI's own `--ir-json`, and `just slice-report current JSON MD` turns them into
-capabilities, their overlap and the cheapest additions (`results/slice/current`). The reading is checked
+invariant capture slice". `just slice-facts SNAPSHOT INSTALL OUT` reads the lowered model fields that test
+reads, from the CLI's own `--ir-json`, and `just slice-report SNAPSHOT JSON MD` turns them into
+capabilities, their overlap and the cheapest additions (`results/slice/current` and `results/slice/pinned`; pinned: 173 refused, 9 past the slice, 82 do not load). The reading is checked
 against the strict run: every refused identity must have a blocker and every identity past the slice none
-(`slice-controls` removes each check and requires its test to go red). The 7 identities that do not load
-have no lowered model and are not classified; the 12 past the slice fail later, in the checker.
+(`slice-controls` removes each check and requires its test to go red). The identities that do not load (7 current, 82 pinned)
+have no lowered model and are not classified; the 12 current (9 pinned) past the slice fail later, in the checker.
+
+#### Expansion options
+
+"Admitted" means the model passes the slice test. "Certifiable" means the checker would plausibly
+issue a certificate. The only measured conversion is the 12 current identities already past the slice:
+2 certified, 10 refused later (5 scope admission, 2 `Rational`, 1 `BitVec`, 1 `plain check`, 1 `three_rms`
+unsolved goals). That is about 17%, so certifiable counts below are estimates, not measurements.
+Identities admitted of the 275 current refusals (173 pinned), best sets:
+
+| option | admitted (current / pinned) | est. certifiable | cost | note |
+|---|---|---|---|---|
+| 0. none: fix the 10 identities already past the slice | 0 new | up to +9 (5 scope admission, 3 type, 1 proof) | M | checker-side: sibling-model scope admission (5), `Rational` and `BitVec` support (3), `three_rms` proof (1). No Rust change. |
+| 1. deadlock checking | 16 / 15 | about 3 of 16 | L | see feasibility |
+| 2. 1 + assumptions | 38 / 37 | about 6 | L | needs `Mandatory::Assumptions` handling and relaxing `Minimal` (`Tr.setting "assumptions" = none`). |
+| 3. 2 + models without invariants | 55 / 49 | about 9 | L | no-invariant models only check deadlock, so they need option 1. |
+
+Admitted counts are exhaustive best sets of the capability overlap, so the 4 and 5 capability bests
+(68, 96) are not extensions of this list. Admission does not imply a certificate: the checker can still
+decline, as the 10 refusals above show.
+
+Two caveats on the counts. The temporal classes (leads-to, eventually, always, and so on) are searched
+as independent capabilities, although supporting one probably supports several. The "expect" blocker
+means an `expect` setting is present at all, including `expect = ok`, which is what the CLI refuses.
+
+Deadlock is mostly a default, not a missing feature. 111 of the 173 pinned and 173 of the 275 current
+refusals have it as a blocker because the lowering default is `deadlock: true`
+(`spock_types/src/lower.rs:7721`) and the slice needs `deadlock = false`. A model that adds
+`deadlock = false` passes that conjunct today, with no verifier change, and the certificate then says
+exactly what was checked: the invariants, with deadlock freedom not claimed. That is the cheap lever.
+It changes the model being certified, so it is an authoring decision, not a result for the unchanged
+corpus. Certifying models that leave deadlock checking on is the project described next.
+
+Deadlock feasibility (read-only, `eaf9880e8`):
+
+- The slice excludes it with one conjunct, `!m.deadlock` (`search/input.rs:154`). The default is true
+  (`lower.rs:7721`), so every model that never wrote `deadlock = false` is refused; 15 current identities
+  have it as their only blocker.
+- Widening that test alone is not enough. The engine reports a deadlock as `Outcome::Deadlock` (exit 11,
+  `spock_engine/src/report.rs:255`, produced at `search.rs:4332`). `observe.rs:134` bails on anything but
+  `(Ok, 0)` and `(InvariantViolated, 12)`, `acceptance.rs:130` bails on any other answer, and
+  `checker.rs:141` has only `Answer::Closure` and `Answer::Invariant`. A deadlock trace has no answer kind.
+- A deadlock-free closure with `deadlock = true` needs an obligation that every reachable state has a
+  successor. The Lean search packet records the policy as a Bool and checks that it agrees with the source
+  (`RustSearchKernel.lean:18`, `Minimal` takes `Tr.deadlockOf s = .ok d`, and `rejectPolicy` shows a flipped
+  policy is rejected), but I found no successor-nonempty obligation for it in the RustSearch front. The
+  predecessor kernel does have one: `formal/experimental/invocation/Proof.lean:135`
+  (`!deadlock || !ys.isEmpty`), with a negative control at `:419`. I could not read `RowEvidence`, which is
+  only in the compiled checker, so whether f0029 enforces it is unverified.
+- The Rust inventory already counts it: `certified_strict.rs:634` adds `Mandatory::Deadlock` when
+  `m.deadlock` holds, so the claim side has a place for it.
+- Verdict: a project, not a one-line widening. Closure with deadlock needs a Lean obligation plus a
+  regenerated seal. Deadlock violations need a new `Answer` kind, an exit 11 arm in `observe.rs`, and a
+  trace-checking theorem. Most models that default to `deadlock = true` and have terminal states would
+  exit 11, so the first half alone certifies only the cyclic ones.
+
+Ranking by expected certificates per unit cost: option 0 first (up to 9 certificates, no new proof
+surface, but it is checker work, not a slice change), then the closure half of option 1 (about 3 for
+a bounded Lean obligation), then assumptions.

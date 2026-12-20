@@ -10,7 +10,7 @@
 | assumptions | 96 | 68 | 6 |
 | step properties | 69 | 43 | 6 |
 | temporal property: eventually | 62 | 40 | 0 |
-| expect other than ok | 43 | 27 | 10 |
+| expect set (any value, including ok) | 43 | 27 | 10 |
 | constraints | 35 | 21 | 0 |
 | refinements | 33 | 26 | 0 |
 | temporal property: leads_to | 23 | 19 | 0 |

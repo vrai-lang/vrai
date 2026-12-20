@@ -73,7 +73,7 @@ def property_class(formula: Any) -> str:
 
 
 def expect_label(graph: dict[str, Any], origin: str) -> str:
-    """The `expect` setting of the model that set it: `ok`, or what it expects instead."""
+    """The `expect` setting of the model that set it: what it expects (`ok` included)."""
     for file in graph["files"]:
         for item in file["ast"]["items"]:
             model = item.get("Model")
@@ -129,7 +129,7 @@ def attempts(inventory_path: Path, install: Path, out: Path) -> None:
             if target.exists():
                 row.update(model_facts(json.loads(target.read_text())))
                 setting = next((s for s in identity.settings if s.name == "expect"), None)
-                row["expect"] = expect_label(graphs[identity.entry], setting.origin) if setting else "ok"
+                row["expect"] = expect_label(graphs[identity.entry], setting.origin) if setting else None
             rows.append(row)
     write(out, {"snapshot": inv.snapshot, "revision": inv.revision, "inventory_sha256": inv.digest(),
                 "spock_sha256": sha256(spock.read_bytes()), "built_from": (install / "build.txt").read_text().splitlines()[0],
@@ -139,8 +139,8 @@ def attempts(inventory_path: Path, install: Path, out: Path) -> None:
 def blockers(f: dict[str, Any]) -> list[str]:
     """Every way one loaded identity is out of the slice, in a fixed order."""
     found = []
-    if f["expect"] != "ok":
-        found.append("expect other than ok")
+    if f["expect"] is not None:
+        found.append("expect set (any value, including ok)")
     if f["invariants"] == 0:
         found.append("no invariants")
     if f["deadlock"]:

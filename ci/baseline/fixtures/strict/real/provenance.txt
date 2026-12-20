@@ -8,6 +8,6 @@ host: aarch64-apple-darwin
 release: 1.97.1
 LLVM version: 22.1.6
 1c317c0bb3f7656902ddc3c4b283489d144eec4a2fdc669401ae012345d1db12  spock/Cargo.lock
-7b262f578e181b0d32910b00409892f13f235ba1b70316f222988e38e1ece5a4  $HOME/github/vrai/.codex-fleet/delivery-v2/cargo_guard.py
+7b262f578e181b0d32910b00409892f13f235ba1b70316f222988e38e1ece5a4  <tooling>/cargo_guard.py
 sha256 spock: e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec740b
 seal: e10aa6651f416da8a00b770481ec677be3fcef02e75f34cb13fc0c970dad9e1a
