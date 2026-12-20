@@ -84,7 +84,7 @@ def stage(out: Path) -> tuple[list[str], list[str]]:
     visit("RustSearchVerify")
     core = (FRONT / "rust-search.modules").read_text().split()
     extra = (FRONT / "rust-proof.modules").read_text().split()
-    require(len(core + extra) == len(set(core + extra)) == 319, "unexpected verifier inventory")
+    require(len(core + extra) == len(set(core + extra)) == 320, "unexpected verifier inventory")
     audit["check"]({"RustSearchVerify"}, edges, set(core + extra))
     print(f"source firewall: {len(edges)} verifier modules without probes", flush=True)
     for name in (*CONTROLS, *ENDPOINTS, "InstanceRustSwap", *FIXTURE_END):
@@ -100,7 +100,7 @@ def stage(out: Path) -> tuple[list[str], list[str]]:
             local.append(name)
         else:
             shared.append(name)
-    require(len(shared) == 319 and len(local) == 22, "unexpected build partition")
+    require(len(shared) == 320 and len(local) == 22, "unexpected build partition")
 
     def copy(name: str, dest: Path) -> None:
         target = dest / (name.replace(".", "/") + ".lean")

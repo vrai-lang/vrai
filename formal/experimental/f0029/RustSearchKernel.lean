@@ -1,4 +1,5 @@
 import RustSearchQuote
+import RustSearchChunks
 
 /- Diagnostic only. The executable proposes the packet, model and
    result. The kernel checks the rows and makes the production premises
@@ -10,13 +11,18 @@ open SourceSem.Outcome (agrees)
 def Components (p : Packet) (M : Model) (r : Result) : Prop :=
   ∃ a : Inputs p M, agrees p.graph p.id.model a.binding = true ∧ RowEvidence p a p.answer r
 
-def checkComponents (p : Packet) (M : Model) :
-    Except String {r : Result // Components p M r} := do
+def checkInputs (p : Packet) (M : Model) :
+    Except String {a : Inputs p M // agrees p.graph p.id.model a.binding = true} := do
   let ⟨ho⟩ ← requireFact "wrong observed invocation or result" (Observed p)
   let ⟨b,hb⟩ ← admitEngine p
   let a ← loadInputs p M ho b hb
   let ⟨agree⟩ ← requireFact "source slots or deadlock policy"
     (agrees p.graph p.id.model a.binding = true)
+  return ⟨a,agree⟩
+
+def checkComponents (p : Packet) (M : Model) :
+    Except String {r : Result // Components p M r} := do
+  let ⟨a,agree⟩ ← checkInputs p M
   let ⟨r,h⟩ ← validateRows p a p.answer
   return ⟨r,a,agree,h⟩
 
@@ -76,10 +82,37 @@ set_option maxHeartbeats 64000000
 
 def capture : Packet × Model × Result := rustComponents%
 
-theorem checked : Components capture.1 capture.2.1 capture.2.2 :=
-  confirms_sound (by decide +kernel)
+/-- Reuse the same preflight for both forms of evidence. -/
+theorem fromInputs {p : Packet} {M : Model} {r : Result}
+    (input : {a : Inputs p M // agrees p.graph p.id.model a.binding = true})
+    (rows : RowEvidence p input.val p.answer r) : Components p M r :=
+  ⟨input.val, input.property, rows⟩
 
--- Controls on the two private captures only. Require actual refusal,
+open Lean Elab Tactic in
+elab "certifyRows" : tactic => do
+  match capture.1.answer with
+  | .invariant .. => evalTactic (← `(tactic| exact confirms_sound (by decide +kernel)))
+  | .closure xs =>
+    let p := capture.1
+    let some ss := sourceRows p.program xs | throwError "unsupported state representation"
+    let widths := SourceSem.Chunks.plan p.graph p.id.model ss 112
+    logInfo m!"checking {xs.length} rows in chunks {widths.toList}"
+    evalTactic (← `(tactic|
+      refine fromInputs
+        ((checkInputs capture.1 capture.2.1).toOption.get (by decide +kernel))
+        ?_))
+    evalTactic (← `(tactic|
+      refine validates _
+        ((checkedOk "IR load" (SpockIR.Ctx.load capture.1.program)).toOption.get (by decide +kernel))
+        (rawRows capture.1.answer)
+        ((sourceRows capture.1.program (rawRows capture.1.answer)).getD [])
+        rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
+        (by decide +kernel) (by decide +kernel) ?_ ?_))
+    dischargeScans widths
+
+theorem checked : Components capture.1 capture.2.1 capture.2.2 := by certifyRows
+
+-- Controls on every checked capture. Require actual refusal,
 -- even if the proposed answer and count could both be changed.
 private def dropRow (p : Packet) : Packet :=
   match p.answer with

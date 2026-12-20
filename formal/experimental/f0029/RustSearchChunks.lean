@@ -66,7 +66,7 @@ theorem irCover {c : SpockIR.Ctx} {xs : List SpockIR.Val}
     (rows : xs.all (CertifiedRun.row c) = true) : CertifiedRun.cover c xs = .ok () := by
   have closed : closure c xs = true := by
     unfold closure LeslieSim.LiveOracle.safeOK
-    rw [starts,nodes]
+    rw [starts, nodes]
     rfl
   simp [CertifiedRun.cover, assumes, init, closed, rows]
 
@@ -98,7 +98,8 @@ theorem validates {p : Packet} {M : Model} {r : Result}
   have cover : CertifiedRun.cover a.ir xs = .ok () := hir.symm ▸ irOK
   have h : (validateRows p a (.closure xs)).toOption.map Subtype.val = some (.closure xs.length) := by
     simp only [validateRows, requireFact, dite_eq_left shape, unitOk cover, someOk _ mapped,
-      dite_eq_left exactTree, dite_eq_left core, dite_eq_left source, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      dite_eq_left exactTree, dite_eq_left core, dite_eq_left source,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
     rfl
   cases e : validateRows p a (.closure xs) with
   | error => rw [e] at h; cases h

@@ -91,3 +91,34 @@ exercises empty and undersized schedules.
 Proceed to the installed path. Keep the replay proof and the
 `Run.verified` gate, validate the additional compiled import, and
 measure the whole issuance before claiming the target there.
+
+## Checkpoints 7 to 9, checker integration
+
+The installed checker sources now use the split proof for `.closure`.
+The `.invariant` branch retains `confirms_sound`. Both paths use the
+same `checkInputs` and `validateRows` definitions. The executable
+search, packet decoder, F0020, independent semantics, endpoint
+statements and `Run.verified` are unchanged.
+
+The installer builds 324 shared modules. `RustSearchChunks` depends on
+`RustSearch` and Lean's tactic library. It enters the row proof and
+both production proof plans, outside the executable readiness pass.
+The updated source pins and compiled import comparisons require this
+module. The 132 build-free controls passed both normally and under
+Python `-OO`. They include substitution of the chunk module source
+and omission from the row and downstream import records. The installed
+test also removes the compiled module from a copy of the installation.
+
+Guarded stock Lean checked the row endpoint, both refusal theorems and
+the compiled imports on three retained Rust observations. The row reports
+matched their executable proposals byte for byte for 34 and 3 closure
+entries and the five-state `State::no_lost_update` replay (occurrence 0,
+slot 0). These functional checks used the 323 unchanged parents after
+source comparison and a fresh build of the new module. They do not
+issue a receipt.
+
+In the current `b3-row-stage` recipe, `CostMonolithic` runs the old
+whole decision on the same preflight, `RustSearchKernel` runs the
+installed row code, and `CostBoundary` runs the separate suffix tests.
+The monolithic comparison and boundary probes remain outside the
+installation.

@@ -2,11 +2,7 @@ inductive Part where
   | setup | ir | graph | rows | tree | core | source
 
 def inspectPart (part : Part) (p : Packet) (M : Model) : Except String Unit := do
-  let ⟨ho⟩ ← requireFact "wrong observed invocation or result" (Observed p)
-  let ⟨b,hb⟩ ← admitEngine p
-  let a ← loadInputs p M ho b hb
-  let _ ← requireFact "source slots or deadlock policy"
-    (agrees p.graph p.id.model a.binding = true)
+  let ⟨a,_⟩ ← checkInputs p M
   let .closure xs := p.answer | throw "expected closure"
   let _ ← requireFact "empty, repeated or miscounted cover"
     (xs ≠ [] ∧ xs.Nodup ∧ xs.length = p.distinct)
