@@ -322,7 +322,7 @@ theorem model_sites {lim : Limits} {g : Graph} {call : Invocation} {m : ModelIte
     (hm : modelsNamed (entryItems g) call.model = [m]) {x : Site}
     (hx : x ∈ modelSites lim (entryItems g) m) : x ∈ (catalog lim g call).occs := by
   simp only [entryItems] at hm hx
-  simp only [catalog, ordered, List.mem_mergeSort, sites, hm]
+  simp only [catalog, mem_ordered, sites, hm]
   simp [hx]
 
 /-- **Site coverage.** For an input in scope, every syntax node below any place the entry
@@ -508,17 +508,17 @@ theorem covered_members {lim : Limits} {g : Graph} {call : Invocation} {m : Mode
 
 theorem invocation_site {lim : Limits} {g : Graph} {call : Invocation} {x : Site}
     (hx : x ∈ sites lim g call) : x ∈ (catalog lim g call).occs := by
-  simp only [catalog, ordered, List.mem_mergeSort]; exact hx
+  simp only [catalog, mem_ordered]; exact hx
 
 /-- **The invocation.** An input in scope is one file, the entry, with no `use` items;
-it names exactly one model; it opts in; and every option passed its test. -/
+it names exactly one model; it selects one certification mode; and every option passed its test in that mode. -/
 theorem covered_invocation {lim : Limits} {g : Graph} {call : Invocation}
     (h : InScope lim g call) :
     g.files.length = 1 ∧ (∃ f rest, g.files = f :: rest ∧ f.path = g.entry) ∧
     (∀ it ∈ entryItems g, ∀ u, it ≠ .use u) ∧
     (modelsNamed (entryItems g) call.model).length = 1 ∧
-    call.options.any (·.1 = "experimental-certify") = true ∧
-    ∀ o ∈ call.options, optionTest call.model o.1 o.2 = none := by
+    (modeOf call.options).isSome = true ∧
+    ∀ o ∈ call.options, optionTest call.model (modeOf call.options) o.1 o.2 = none := by
   have t := fun {x} (hx : x ∈ sites lim g call) => h x (invocation_site hx)
   have hf := t (x := .files g.files.length
     (match g.files with | f :: _ => decide (f.path = g.entry) | [] => false)) (by
@@ -528,7 +528,7 @@ theorem covered_invocation {lim : Limits} {g : Graph} {call : Invocation}
     (by
       simp only [sites]
       exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton_self _)))))
-  have ho := t (x := .optIn (call.options.any (·.1 = "experimental-certify"))) (by
+  have ho := t (x := .optIn (modeOf call.options)) (by
     simp only [sites]
     exact List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton_self _)))
   simp only [catalog, siteTest] at hf hs ho
@@ -545,9 +545,9 @@ theorem covered_invocation {lim : Limits} {g : Graph} {call : Invocation}
       exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_filterMap.mpr ⟨_, by simpa [entryItems] using hit, rfl⟩))))))
     simp [catalog, siteTest] at this
   · by_cases c : (modelsNamed (entryItems g) call.model).length = 1 <;> simp_all
-  · revert ho; cases call.options.any (·.1 = "experimental-certify") <;> simp
+  · revert ho; cases modeOf call.options <;> simp
   · intro o ho'
-    have := t (x := .option call.model o.1 o.2) (by
+    have := t (x := .option call.model (modeOf call.options) o.1 o.2) (by
       simp only [sites]
       exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨o, ho', rfl⟩))))
     simpa [catalog, siteTest] using this

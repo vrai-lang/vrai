@@ -88,4 +88,64 @@ def swapped : Option Binding := joint₀.bind fun b => match b.invariants with
   | none => false
 #guard accepts "joint" joint₀ .deadlock .deadlock && accepts "joint" joint₀ .stepFault (.fault none)
 
+
+/-! ## The engine-linked run
+
+`spock check --experimental-certified-run --experimental-require-certification FILE
+--model M [--root R]`. The collector parses exactly these, so any further option is
+refused, and a proof-only invocation never stands in for it. -/
+
+def engine (m : String) (extra : List (String × String) := []) : Invocation :=
+  ⟨m, [("experimental-certified-run", ""), ("experimental-require-certification", ""), ("model", m)] ++ extra⟩
+
+def lu : Option Graph := graph lostUpdate
+
+def engineOut (c : Invocation) : Option Outcome := lu.map fun g => classifyInput lim g c
+
+def engineRefuses (c : Invocation) (name : String) : Bool :=
+  refused (engineOut c) fun | .setting n => n = name | _ => false
+
+#guard inScope (engineOut (engine "two_procs"))
+#guard inScope (engineOut (engine "two_procs" [("root", "spock/specs")]))
+#guard (lu.bind fun g => admitted lim g (engine "two_procs")).map (·.mode) = some .engineLinked
+#guard (lu.bind fun g => admitted lim g (call "two_procs")).map (·.mode) = some .proofOnly
+
+-- A proof-only binding never binds an engine-linked run, with its own settings or with
+-- the engine's, and an engine-linked binding never binds the proof-only run.
+#guard match lu, lu.bind fun g => admitted lim g (call "two_procs"),
+    lu.bind fun g => admitted lim g (engine "two_procs") with
+  | some g, some b, some e =>
+    !decide (Bound lim g (engine "two_procs") b) &&
+    !decide (Bound lim g (engine "two_procs") { b with options := (engine "two_procs").options }) &&
+    !decide (Bound lim g (call "two_procs") e) &&
+    !decide (Bound lim g (call "two_procs") { e with options := (call "two_procs").options })
+  | _, _, _ => false
+
+-- Each refusal of the engine-linked run.
+#guard engineRefuses (engine "two_procs" [("witness", "w.json")]) "witness"
+#guard engineRefuses (engine "two_procs" [("family", "Proc")]) "family"
+#guard engineRefuses (engine "two_procs" [("json", "")]) "json"
+#guard engineRefuses (engine "two_procs" [("no-cache", "")]) "no-cache"
+#guard engineRefuses (engine "two_procs" [("max-distinct", "512")]) "max-distinct"
+#guard engineRefuses ⟨"two_procs", [("experimental-certified-run", "x"),
+  ("experimental-require-certification", ""), ("model", "two_procs")]⟩ "experimental-certified-run"
+#guard engineRefuses ⟨"two_procs", [("experimental-certified-run", ""),
+  ("experimental-require-certification", ""), ("model", "one_proc")]⟩ "model"
+-- The legacy run without the strict flag, the two modes mixed, and a repeated option
+-- select no mode, so the options are read as proof-only ones and the engine flag is the
+-- first refusal.
+#guard modeOf (engine "two_procs" [("model", "two_procs")]).options = none
+#guard modeOf (engine "two_procs" [("experimental-certify", "finite")]).options = none
+#guard engineRefuses ⟨"two_procs", [("experimental-certified-run", ""), ("model", "two_procs")]⟩
+  "experimental-certified-run"
+#guard engineRefuses (engine "two_procs" [("experimental-certify", "finite")]) "experimental-certified-run"
+#guard engineRefuses (engine "two_procs" [("model", "two_procs")]) "experimental-certified-run"
+#guard engineRefuses ⟨"two_procs", [("experimental-require-certification", ""), ("model", "two_procs")]⟩
+  "experimental-require-certification"
+-- Proof-only admission is unchanged, and rejects the engine flags.
+#guard inScope (run lim lu "two_procs" [("json", "")])
+#guard refused (run lim lu "two_procs" [("experimental-require-certification", "")]) fun
+  | .setting "experimental-require-certification" => true
+  | _ => false
+
 end Scope.ReceiptControls

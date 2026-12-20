@@ -32,7 +32,16 @@ Set difference was a classifier defect: the earlier test recognized only set lit
 
 ## Invocation
 
-Every option is a site of the catalog. `covered_invocation` proves that an input in scope opts in, names one model and passes every option test. The table classifies each option the certify command accepts (its `unsupported_option` list), checked against the command's own parsing. Any other option is refused with `setting`.
+Every option is a site of the catalog. `covered_invocation` proves that an input in scope selects one certification mode, names one model and passes every option test in that mode. A receipt's binding records the mode, so a proof-only receipt never binds an engine-linked run, nor the reverse.
+
+- **Proof-only**: `--experimental-certify`. The search is the Lean pilot's own, with no engine.
+- **Engine-linked**: `--experimental-certified-run --experimental-require-certification`, the strict certified run on main (`certified_strict.rs`). The engine's explicit search runs, and its result is then checked.
+
+`modeOf` gives the mode: proof-only when the proof-only flag is present and neither engine flag is, engine-linked when both engine flags are present, the proof-only flag is not, and no option repeats. Anything else selects no mode, and the options are then tested as proof-only ones, so an engine flag is the first refusal.
+
+### Proof-only
+
+The table classifies each option the certify command accepts (its `unsupported_option` list), checked against the command's own parsing. Any other option is refused with `setting`.
 
 | Option | Classification |
 |---|---|
@@ -44,13 +53,28 @@ Every option is a site of the catalog. `covered_invocation` proves that an input
 | `--max-distinct N` | in scope for `1 <= N <= 1024`, else refused |
 | `--model NAME` | in scope when it names the selected model, else refused |
 | `--root`, `--json`, `--no-cache` | in scope |
+| `--experimental-certified-run`, `--experimental-require-certification` | refused, `setting` with the flag's name |
 | no opt-in | refused, `setting "experimental-certify"` |
+
+### Engine-linked
+
+The strict path removes `--experimental-require-certification` and hands the rest to the collector (`certified_run.py`). The collector parses `check`, `--experimental-certified-run`, one file, `--model` (required) and `--root` with an argument parser that has abbreviations off and raises on anything else, and it fixes every search setting itself: the VM backend, one worker, no cache, no GPU, no `max-distinct`, no cone of influence or partial order reduction, expectations ignored. Nothing can request a witness, a family, replay or a parametric run, so an admitted invocation is one explicit finite search.
+
+| Option | Classification |
+|---|---|
+| `--experimental-certified-run`, `--experimental-require-certification`, both bare | in scope together. Either alone selects no mode: the run flag alone is the legacy collector, whose exit is the search's. |
+| either flag with a value | refused, `setting` with the flag's name |
+| `--model NAME` | in scope when it names the selected model, else refused |
+| `--root DIR` | in scope |
+| `--experimental-certify` as well | no mode; refused at the engine flag |
+| any option repeated | no mode; refused at the engine flag |
+| `--witness`, `--family`, `--json`, `--no-cache`, `--max-distinct` or any other | refused, `setting` with the option's name |
 
 A strengthening list (`inductive`) is refused at its model entry as `strengthening`.
 
 ## Source order
 
-The catalog is sorted stably by source position before the first refusal is chosen. Of two refusals of one rank, the one earlier in the source is first. Sites at one position keep their traversal order, a node before its children. The checks that close a model's entry list sit at the end of the model. The `push_order` control has two unsupported calls of one rank, in a closed function and in a later state impl. The one in the closed function is first.
+The catalog is sorted stably by source position before the first refusal is chosen. The sort is an insertion sort, structurally recursive so that the kernel can evaluate the classifier on a concrete graph; `ordered_eq_mergeSort` proves it equal to the library's stable merge sort, which is defined by well-founded recursion and does not reduce in the kernel. Mutant R2 makes the insertion unstable and breaks that proof. Of two refusals of one rank, the one earlier in the source is first. Sites at one position keep their traversal order, a node before its children. The checks that close a model's entry list sit at the end of the model. The `push_order` control has two unsupported calls of one rank, in a closed function and in a later state impl. The one in the closed function is first.
 
 ## Site coverage
 

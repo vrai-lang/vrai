@@ -36,3 +36,7 @@ import ScopeReceipt
 #print axioms Scope.bound_call
 #print axioms Scope.refused_unbound
 #print axioms Scope.accepts_sound
+#print axioms Scope.reads_iff
+#print axioms Scope.bound_deadlock
+#print axioms Scope.ordered_eq_mergeSort
+#print axioms Scope.mem_ordered

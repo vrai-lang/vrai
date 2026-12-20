@@ -195,6 +195,15 @@ structure Ctx where
   body : Body
   env : List (String × Kind) := []
 
+/-- How a certification runs. `proofOnly` is `--experimental-certify`: the Lean-only
+search, no engine. `engineLinked` is `--experimental-certified-run
+--experimental-require-certification`: the engine's own explicit search, its result then
+checked. A receipt records which one ran. -/
+inductive Mode where
+  | proofOnly
+  | engineLinked
+  deriving Repr, DecidableEq
+
 inductive Site where
   | files (count : Nat) (entryFirst : Bool)
   | useItem (span : Span)
@@ -204,8 +213,8 @@ inductive Site where
   | finish (pos : Nat) (phase : Option Nat) (span : Span)
   | element (o : RequestOcc) (d : Decls)
   | requested (pos : Nat) (any : Bool) (span : Span)
-  | option (model name value : String)
-  | optIn (present : Bool)
+  | option (model : String) (mode : Option Mode) (name value : String)
+  | optIn (mode : Option Mode)
   | item (it : Item) (d : Decls) (phase : Nat)
   | member (f : FnItem) (generic : Bool)
   | combination (name : String) (mixed : Bool) (span : Span)
@@ -331,11 +340,38 @@ def elementTest (o : RequestOcc) (d : Decls) : Option Refusal :=
 
 /-! ## Options -/
 
+/-- The two flags that together select the strict engine-linked run. -/
+def engineFlags : List String := ["experimental-certified-run", "experimental-require-certification"]
+
+/-- The mode an invocation selects, if exactly one. The engine-linked run is admitted only
+in its strict form, without the proof-only flag, and with no option repeated. -/
+def modeOf (opts : List (String × String)) : Option Mode :=
+  let names := opts.map (·.1)
+  let proof := names.contains "experimental-certify"
+  let run := names.contains "experimental-certified-run"
+  let strict := names.contains "experimental-require-certification"
+  if proof && !run && !strict then some .proofOnly
+  else if !proof && run && strict && distinct names then some .engineLinked
+  else none
+
 /-- One option of the invocation, as the certify command parses it. The strategy is
 `finite`, or `auto` (also written bare), which resolves to finite exactly when no
 `--witness`, no `--family` and no strengthening list is given; all three are refused here,
-the strengthening list at its entry. A `model` option must name the selected model. -/
-def optionTest (model name value : String) : Option Refusal :=
+the strengthening list at its entry. A `model` option must name the selected model.
+
+In the engine-linked mode the collector parses the command with `check`, the run flag,
+one file, `--model` and `--root` only, abbreviations off, and fixes every search setting
+itself; any other option is an unsupported invocation there. So only the two flags, bare,
+`model` naming the selection, and `root` are admitted, which leaves an explicit search with
+no witness, family, replay or parametric request. -/
+def optionTest (model : String) (mode : Option Mode) (name value : String) : Option Refusal :=
+  match mode with
+  | some .engineLinked =>
+    if name ∈ engineFlags then if value = "" then none else some (.setting name)
+    else if name = "model" then if value = model then none else some (.setting name)
+    else if name = "root" then none
+    else some (.setting name)
+  | _ =>
   if name = "experimental-certify" then
     if value = "" ∨ value = "auto" ∨ value = "finite" then none else some (.setting name)
   else if name = "model" then
@@ -601,8 +637,8 @@ def siteTest : Site → Option Refusal
   | .finish j p s => finishTest j p s
   | .element o d => elementTest o d
   | .requested j a s => if a then none else some (.request j 0 "invariants" s)
-  | .option m n v => optionTest m n v
-  | .optIn p => if p then none else some (.setting "experimental-certify")
+  | .option m k n v => optionTest m k n v
+  | .optIn k => if k.isSome then none else some (.setting "experimental-certify")
   | .item it d p => itemTest it d p
   | .member f g => memberTest f g
   | .combination name mixed s => if mixed then some (.generic name s) else none
@@ -745,8 +781,8 @@ def sites (lim : Limits) (g : Graph) (call : Invocation) : List Site :=
   [.files g.files.length first] ++
     items.filterMap (fun | .use u => some (.useItem u.span) | _ => none) ++
     [.selection call.model models.length] ++
-    call.options.map (fun (n, v) => .option call.model n v) ++
-    [.optIn (call.options.any (·.1 = "experimental-certify"))] ++
+    call.options.map (fun (n, v) => .option call.model (modeOf call.options) n v) ++
+    [.optIn (modeOf call.options)] ++
     (match models with
      | [m] => modelSites lim items m
      | _ => [])
@@ -768,9 +804,49 @@ def Site.pos : Site → Nat
   | .member f _ => f.span.lo
   | .node _ n => n.span.lo
 
+/-- Insert a site before the first site at the same or a later position. -/
+def insertSite (x : Site) : List Site → List Site
+  | [] => [x]
+  | y :: ys => if x.pos ≤ y.pos then x :: y :: ys else y :: insertSite x ys
+
 /-- The catalog in source order. The sort is stable, so sites at one position keep their
-traversal order, a node before its children. -/
-def ordered (xs : List Site) : List Site := xs.mergeSort fun a b => a.pos ≤ b.pos
+traversal order, a node before its children. It is an insertion sort, structurally
+recursive so that the kernel evaluates it; `ordered_eq_mergeSort` proves it equal to the
+library's stable merge sort, which the kernel cannot unfold. -/
+def ordered : List Site → List Site
+  | [] => []
+  | x :: xs => insertSite x (ordered xs)
+
+theorem insertSite_split {x : Site} :
+    ∀ {l₁ l₂ : List Site}, (∀ b ∈ l₁, ¬ x.pos ≤ b.pos) → (∀ c ∈ l₂, x.pos ≤ c.pos) →
+      insertSite x (l₁ ++ l₂) = l₁ ++ x :: l₂
+  | [], [], _, _ => rfl
+  | [], c :: cs, _, h₂ => by simp [insertSite, h₂ c (List.mem_cons_self ..)]
+  | b :: bs, _, h₁, h₂ => by
+    have hb := h₁ b (List.mem_cons_self ..)
+    simp only [List.cons_append, insertSite, hb, ite_false]
+    rw [insertSite_split (fun b' m => h₁ b' (List.mem_cons_of_mem _ m)) h₂]
+
+theorem ordered_eq_mergeSort (xs : List Site) :
+    ordered xs = xs.mergeSort fun a b => a.pos ≤ b.pos := by
+  have trans : ∀ a b c : Site, decide (a.pos ≤ b.pos) = true → decide (b.pos ≤ c.pos) = true →
+      decide (a.pos ≤ c.pos) = true := by
+    intro a b c h h'; simp only [decide_eq_true_eq] at *; omega
+  have total : ∀ a b : Site, (decide (a.pos ≤ b.pos) || decide (b.pos ≤ a.pos)) = true := by
+    intro a b; simp only [Bool.or_eq_true, decide_eq_true_eq]; omega
+  induction xs with
+  | nil => simp [ordered]
+  | cons a l ih =>
+    obtain ⟨l₁, l₂, h₁, h₂, h₃⟩ := List.mergeSort_cons trans total a l
+    have s := List.pairwise_mergeSort trans total (a :: l)
+    rw [h₁, List.pairwise_append] at s
+    have after : ∀ c ∈ l₂, a.pos ≤ c.pos := fun c m => by
+      simpa using List.rel_of_pairwise_cons s.2.1 m
+    have before : ∀ b ∈ l₁, ¬ a.pos ≤ b.pos := fun b m => by simpa using h₃ b m
+    rw [ordered, ih, h₂, h₁, insertSite_split before after]
+
+theorem mem_ordered {x : Site} {xs : List Site} : x ∈ ordered xs ↔ x ∈ xs := by
+  rw [ordered_eq_mergeSort, List.mem_mergeSort]
 
 def catalog (lim : Limits) (g : Graph) (call : Invocation) : Catalog Site Refusal where
   occs := ordered (sites lim g call)
@@ -823,7 +899,7 @@ theorem classify_refused {lim g call r} : classifyInput lim g call = .refused r 
       have adm := first_none _ e
       have sel := adm (.selection call.model
         (modelsNamed ((g.files.head?.map (·.ast.items)).getD []) call.model).length)
-        (by simp [catalog, sites, ordered, List.mem_mergeSort])
+        (by simp [catalog, sites, mem_ordered])
       simp only [catalog, siteTest] at sel
       generalize modelsNamed ((g.files.head?.map (·.ast.items)).getD []) call.model = ms at h sel
       match ms with
