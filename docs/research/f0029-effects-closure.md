@@ -141,3 +141,93 @@ the first closure, the second closure and the controls. The recipe
 stages into an absent output path and waits for all three load averages
 to be below 14 before each leaf. The engineering target is below 4 GiB
 per process. Review of admission and timing under that gate remain open.
+
+## Rust row correspondence, CP1–4 (#553)
+
+**Feasible for state values.** The two original models expose the handler
+as a concrete, nested IR record at each field or map key. The existing
+source representation can express all four locations. The missing case
+is in the value reader. No new operational semantics is needed to compare
+these states. This result covers neither allocation history nor equivalence
+of the step functions. Admission and substitution remain separate.
+
+The experiment starts at `fe747c2db`. The Rust tree and installed reader
+sources match the scaling installation at `ee5f061bf`. The executable's
+SHA-256 was `937992c51b29fa97b026057332b28ac275a3479bbb3c4e8c0b6ff8a0d68ece09`.
+The exporter is the one identified above. Under `formal/experimental/chunks`
+use the following recipes in order, with absolute paths and fresh outputs.
+
+1. `just experimental-effects-rust-capture SPOCK RAW` runs each original
+   file once, model `m`, one VM worker, no cache, POR, COI or packing.
+   `spock_engine/src/search.rs` emits the executed program and, after a
+   successful search, the complete frontier levels as tagged values
+   through the experimental #273 observer. Each directory retains its
+   source, invocation, output and unedited event stream. Both models have
+   no user invariant. The strict receipt collector requires one. This
+   experiment runs the ordinary search with observation enabled and
+   leaves the collector and issuance gates unchanged.
+2. `just experimental-effects-rust-inventory SPOCK EXPORTER RAW OUT`
+   reads those observations. It checks the selection, invocation, settings,
+   counts, unique rows and public outcome. A fresh `--ir-json` lowering
+   exits before search and must reproduce the executed IR byte for byte.
+   The inventory export agrees on constants and types. Its root is `.`
+   and its module has the prefix `examples::effects::`. The pilot export
+   uses the file's parent as root and an unqualified module name. The file
+   path and complete AST including spans must agree, and the latter export
+   must match the pinned graph. The output keeps the executed IR and every
+   original tagged row in discovery order.
+3. `just experimental-effects-rust-probe RUNNER MODULES OUT` uses the
+   original installation's checker modules in a separate guarded stock
+   Lean process. This is an executable diagnostic. It does not import
+   those objects into the bounded-key source proofs.
+
+Each search exited 0 with 625 distinct rows in 17 levels and 3,751
+generated states counting the start. No checks were reported unchecked.
+The 625 newline-terminated `#273 row` lines, including the event prefix,
+have identical SHA-256 in both runs,
+`db1a3c856e1a42e789f55b86093171b74ad96b46486430a23680c5d208693ced`.
+
+| Input | Executed IR SHA-256 | Ordered program and cover SHA-256 |
+| --- | --- | --- |
+| `two_counters.m` | `77ae5de10436f8f6afa8d04b8a90a58dca94c42b24c29990f49b37d342d9287f` | `12984f3f723781d8dd44deb47aef8fa1ad07d7d770a202f5faca8257d852a54d` |
+| `init_order.m` | `54155535d1580b5da15a8bf1e127f034b0918fb3093b80dff0371f2f2c956e34` | `8371c40783033001b62da82fff920efda934c45f1f70642b7ba78454bd98d7bf` |
+
+### Where the existing reader stops
+
+| Rust observation | Independent source value | Existing check |
+| --- | --- | --- |
+| `Struct(1, [left, right, cells])` | `State` with those three names in declaration order | `sourceState` checks the outer id and arity, then traverses the fields. |
+| `Struct(0, [Int(n)])` in each direct field | The selected `Counter = Cell` binding, record `Cell` with field `n` | `scalar` accepts the integer and refuses the enclosing record. |
+| Ordered `Map` of pairs with keys `Int(0)`, `Int(1)` and the same concrete record type | Parallel ordered key and value lists, one handler per key | `fieldValue` requires both keys and values to be scalar. Both values fail. |
+| IR range endpoints are constant indices, key range 0 through 1 and value range 0 through 4 | `Node = 0..2` and `n: 0..=4` | IR typing alone does not establish bounds or exact key coverage. Keep the generated source check. |
+
+`RustRowProbe` passed `CertifiedRun.readRows` (lossless JSON round trip
+and `vtB`) and `CertifiedRun.good` on all 1,250 rows. In each case the
+IR initializer returned exactly the first row. `coreRows` produced 625
+values. `Pipeline.Lowering.bk` recursively translates records to tuples
+and maps to pairs, erasing nominal tags. Keep the original IR values for
+correspondence. `RustSearchRows.sourceState` refused every row, with all
+three field refusals checked independently. No production reader changed.
+Five scratch mutations with refreshed event digests were refused at
+inventory time, covering a dropped row, duplicate row, duplicated JSON
+member, COI enabled and substitution of the other executed program.
+
+### Test that distinguishes crossed instances
+
+Reading left, right, cell 0 and cell 1, the start and first successors
+are `0000, 1000, 0200, 0010, 0001`. Swapping left and right changes 500
+rows. Swapping the values at the two keys also changes 500 rows. Both
+operations preserve the entire set of 625 states. A set comparison or
+another closure proof alone could therefore miss a crossed conversion.
+
+The next check must relate the two lists **position by position** before
+any indexing permutation, in the style of `SameRows`. Check handler and
+field names against the selected source binding, nominal ids against the
+executed program, keys and values together and exact starts separately.
+Then use the checked rows as the only proposed cover. A correspondence
+control must change just one side while preserving the other. There is no
+creation token in a Rust value. Exchanging indistinguishable instances
+at the all-zero start, or just exchanging the identical row streams, is
+unobservable. Bind the program and source separately and retain the
+asymmetric initializer controls above. Observation, parsing and quotation
+remain outside the proof. No effects certification claim follows.
