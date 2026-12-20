@@ -35,6 +35,37 @@ def require(ok: bool, message: str) -> None:
         raise SystemExit(f"strict control failed: {message}")
 
 
+def range_endpoints(directory: Path, root: Path) -> None:
+    """#584. The Rust violation at x = 1 must replay in Lean for every spelling."""
+    choice = "type Choice = 1..=3;"
+    earlier = "type Earlier = 0..2;"
+    body = """
+struct S { x: Int }
+impl S {
+    action start() -> S { S { x: 0 } }
+    action step(self) -> S { any i: Choice { S { x: i } } }
+    fn safe(self) -> Bool { self.x != 1 }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo { spec = behavior; invariants = [S::safe]; }
+"""
+    for name, first, second in [
+        ("reverse", choice, earlier),
+        ("inclusive", "type Earlier = 0..=1;", choice),
+        ("exclusive", earlier, choice),
+    ]:
+        file = root / f"{name}.spock"
+        file.write_text(f"{first}\n{second}\n{body}")
+        old, report = legacy(directory, file, "demo")
+        code, out = strict(directory, file, "demo")
+        require(old == 12 and report["report"]["outcome"] == {"kind": "invariant", "name": "S::safe"}
+                and report["certification"] == "certified"
+                and code == 1 and out["verdict"] == "certified_violation"
+                and out["engine"]["exit"] == 12,
+                f"{name} range: legacy exit {old} {report.get('certification')}, strict exit {code} {out}")
+        print(f"{name} range: Rust exit 12, Lean certified the violation")
+
+
 def main(directory: Path) -> None:
     scalar = (HERE / "../scalar/capture.spock").read_text()
     with TemporaryDirectory() as tmp:
@@ -63,6 +94,8 @@ def main(directory: Path) -> None:
         require(code == 150 and out["verdict"] == "evidence_failure"
                 and "ignored request [expect]" in (out["error"] or ""), f"refusal: exit {code} {out}")
         print("strict refusal: exit 150 where legacy exits 0")
+
+        range_endpoints(directory, root)
 
 
 if __name__ == "__main__":

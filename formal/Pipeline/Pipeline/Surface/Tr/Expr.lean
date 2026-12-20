@@ -249,6 +249,25 @@ private def freshLiteralKey (key : TypedTLA.Expr) : TypedTLA.Expr → Bool
   | .mapUpdate prev k _ => keysApart k key && freshLiteralKey key prev
   | _ => false
 
+/-- The first expression recorded for an effective endpoint can come from
+an exclusive upper bound, even when the key is now used as a lower bound.
+Fold only a representable literal predecessor. Other lower expressions
+retain checked subtraction. Only an upper bound can use the empty-range
+rule for an exclusive end at MIN. -/
+def recordedRange {Φ Γ} (lower upper : Tm Φ Γ .int × Bool) : Tm Φ Γ (.set .int) :=
+  let (l, minusOne) := lower
+  let (h, excl) := upper
+  let lo := if minusOne then
+      let sub := Tm.sub l (Tm.intLit 1)
+      match l.e with
+      | .intLit n => match _root_.Surface.Check.boundPred? n with
+        | some pred => Tm.intLit pred
+        | none => sub
+      | _ => sub
+    else l
+  let (lo, hi) := if excl then exclBounds lo h else (lo, h)
+  Tm.rangeSet lo hi
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -747,10 +766,9 @@ def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ
     match c with
     | .bool => return ⟨.set .bool, setLit .bool [Tm.boolLit false, Tm.boolLit true]⟩
     | .range lo hi =>
-      let (l, _) ← trBound fuel Φ Γ cx lo
-      let (h, excl) ← trBound fuel Φ Γ cx hi
-      let (l, h) := if excl then exclBounds l h else (l, h)
-      return ⟨.set .int, Tm.rangeSet l h⟩
+      let l ← trBound fuel Φ Γ cx lo
+      let h ← trBound fuel Φ Γ cx hi
+      return ⟨.set .int, recordedRange l h⟩
     | .def_ id => match cx.st.types[id]? with
       | some { kind := .atoms as, .. } =>
         let b := (cx.st.atomBases.lookup as).getD 0
