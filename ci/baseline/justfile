@@ -145,3 +145,30 @@ strict-run snapshot install out *keys:
 # Rows (published rust and certify rows kept, certified_run replaced) and the report of a strict run.
 strict-score snapshot out rows report:
     {{python}} -B strict_run.py score {{quote(out)}} results/{{snapshot}} {{quote(rows)}} {{quote(report)}}
+
+# Both snapshots through the strict path, scored and reported on their own, never pooled. OUT must not exist.
+strict-baseline install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    for s in pinned current; do
+        just strict-run "$s" {{quote(install)}} "$out/run-$s"
+        just strict-score "$s" "$out/run-$s" "$out/$s-rows.jsonl" "$out/$s-report.json"
+    done
+
+# Rescore a published strict run (results/strict/SNAPSHOT) from its retained output and require the
+# published rows and report byte for byte. Runs no checker.
+strict-rescore snapshot out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    from="results/strict/{{snapshot}}"
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    cp "$from/manifest.json" "$from/attempts.jsonl" "$out/"
+    tar -xzf "$from/output.tgz" -C "$out"
+    {{python}} -B strict_run.py score "$out" "results/{{snapshot}}" "$out/rows.jsonl" "$out/report.json"
+    cmp "$out/rows.jsonl" "$from/rows.jsonl"
+    cmp "$out/report.json" "$from/report.json"

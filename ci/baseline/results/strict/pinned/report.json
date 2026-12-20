@@ -1,0 +1,42 @@
+{
+ "b3": {
+  "answers": {
+   "engine_certificate:safe": 1,
+   "engine_certificate:violation": 1
+  },
+  "outcomes": {
+   "engine_certificate": 2,
+   "load_failure": 82,
+   "unsupported": 173,
+   "verifier_failure": 7
+  }
+ },
+ "certified_where_rust_has_no_answer": [],
+ "cost": {
+  "identities_run": 264,
+  "leader_peak_bytes_max": 7759511552,
+  "lean_guard_peak_bytes_max": 0,
+  "wall_s_by_outcome": {
+   "engine_certificate": 173.5,
+   "load_failure": 175.7,
+   "unsupported": 325.5,
+   "verifier_failure": 129.8
+  },
+  "wall_s_max": 96.317,
+  "wall_s_median": 1.666,
+  "wall_s_total": 799.8
+ },
+ "disagreements": [],
+ "identities": 264,
+ "legacy": {
+  "identities": 264,
+  "reason": "no installation prints the in-tree strict envelope: it needs `certified-check` built by formal/experimental/certified `build` (lake) beside a CLI built from the same commit, and none exists on this host",
+  "status": "unavailable"
+ },
+ "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
+ "scope_admission": {
+  "files": 3,
+  "identities": 5
+ },
+ "snapshot": "pinned"
+}

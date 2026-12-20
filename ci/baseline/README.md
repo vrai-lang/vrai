@@ -206,3 +206,22 @@ just adopt-strict OUT                     # into fixtures/strict/real
 just strict-controls                      # remove each guard; its test must go red
 just dispatch-red BASE                    # the harness before this change scores the same runs red
 ```
+
+### Strict run over both inventories (B3 installation)
+
+`results/strict/{pinned,current}` hold the retained output, rows and report of
+`just strict-baseline` with the installation at `/private/tmp/m8-rows.lKZXlV8k/checker24`:
+`spock` sha256 `e5a2f5ab…`, built from `eaf9880e8` (`codex/m8-driver`, `experimental-rust-evidence`),
+checker seal `e10aa665…`. Each report's tool identity must equal those pins. `just strict-rescore
+SNAPSHOT OUT` reproduces rows and report byte for byte without running a checker. The published
+`rust` and `certify` rows are kept unchanged beside the new `certified_run` rows.
+
+| certified_run (B3) | pinned | current |
+|---|---|---|
+| engine certificate: safe / violation | 1 / 1 | 1 / 1 |
+| unsupported (outside the invariant-only slice) | 173 | 275 |
+| load failure | 82 | 7 |
+| verifier failure (checker declined after the search) | 7 | 10 |
+
+The legacy flavor (in-tree envelope without a claim) has a parser with controls but no installation
+on this host, so it is recorded as unavailable and never scored from a B3 run.
