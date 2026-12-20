@@ -96,7 +96,7 @@ def collect(work: Path, seeds: range, corpus: bool) -> list[Case]:
         p = directed.generate(seed)
         path = gen / f"g{seed:05}.spock"
         path.write_text(p.source)
-        cases.append(Case(f"gen.{seed:05}", path, p.model, "generated", sorted(p.tags)))
+        cases.append(Case(f"gen.{seed:05}", path, "", "generated", sorted(p.tags)))
     return cases
 
 
@@ -122,10 +122,15 @@ def evaluate(tools: Tools, cases: list[Case], work: Path, jobs: int,
     for c in cases:
         results[c.key]["rust"] = backends.rust(tools, c.source, c.model)
     t0 = time.time()
-    prod = backends.production(tools, [(c.key, c.graph_path, c.model) for c in cases], work / "production")
+
+    def prod(c: Case):
+        return c.key, backends.production_one(tools, c.key, c.graph_path, c.model,
+                                              work / "production" / c.key, 300)
+
+    with ThreadPoolExecutor(jobs) as pool:
+        for key, o in pool.map(prod, cases):
+            results[key]["production"] = o
     print(f"production: {len(cases)} cases in {time.time() - t0:.0f} s", flush=True)
-    for c in cases:
-        results[c.key]["production"] = prod[c.key]
 
     def driver(c: Case):
         return c.key, backends.f0029(tools, c.source, c.model, cache)
@@ -344,7 +349,8 @@ def static_cmd(a) -> int:
             if out.returncode != 0:
                 print(f"seed {seed}: exporter failed", file=sys.stderr)
                 return 1
-            rows.append({"constructs": coverage.constructs(json.loads(out.stdout), p.model),
+            rows.append({"constructs": set().union(*(coverage.constructs(json.loads(out.stdout), m)
+                                                     for m in p.models)),
                          "reached": False, "origin": "generated"})
     table = coverage.table(rows)
     print(f"{hi - lo + 1} generated programs (presence only, no checker run)")

@@ -12,7 +12,7 @@ import compare  # noqa: E402
 import directed  # noqa: E402
 import shrink  # noqa: E402
 
-ATOMS = {"p1": 0, "p2": 1}
+ATOMS = {"p1": ("a", 0), "p2": ("a", 1), "Fresh": ("v", 0), "Used": ("v", 1), "Done": ("v", 2)}
 
 
 def o(backend: str, status: str, **rest) -> dict:
@@ -31,13 +31,15 @@ class Generator(unittest.TestCase):
         tags = set().union(*(directed.generate(s).tags for s in range(1, 201)))
         for wanted in ("actor_choice", "bound_multi_arm", "helper_action", "generic_helper",
                        "nat_arith", "int_overflow", "range_binder", "map_atom_key", "map_range_key",
-                       "set_field", "initial_choice", "constraint", "deadlock_false", "enum_field"):
+                       "set_field", "initial_choice", "constraint", "deadlock_false", "enum_field",
+                       "int_to_nat", "atom_start", "second_model", "inductive"):
             self.assertIn(wanted, tags)
 
     def test_one_model_and_balanced_braces(self):
         for seed in range(1, 101):
             p = directed.generate(seed)
             self.assertEqual(p.source.count("model m {"), 1)
+            self.assertEqual(len(p.models), p.source.count("model "))
             self.assertEqual(p.source.count("{"), p.source.count("}"), seed)
 
 
@@ -63,7 +65,7 @@ class Cells(unittest.TestCase):
     def test_different_shortest_path_is_a_note(self):
         rust = o("rust", "violation", property="S::p", trace=[{"x": 0}, {"x": 2}])
         f = o("f0029", "violation", property="S::p", trace=[{"number": {"i": 0}}, {"number": {"i": 1}}])
-        self.assertEqual(compare.cell(rust, f, ATOMS), {"class": "agree", "notes": ["different shortest path"]})
+        self.assertEqual(compare.cell(rust, f, ATOMS), {"class": "agree", "notes": ["trace values differ at equal length"]})
 
     def test_atoms_maps_and_records_canonicalize(self):
         rust = {"fill": [["p1", 0], ["p2", 1]], "flag": True}
@@ -71,6 +73,18 @@ class Cells(unittest.TestCase):
                                                     [{"atom": {"id": 1}}, {"number": {"i": 1}}]]}},
                       "right": {"flag": {"b": True}}}}
         self.assertEqual(backends.canonical_rust(rust, ATOMS), backends.canonical_f0029(f))
+
+    def test_variants_sets_and_sequences_canonicalize(self):
+        unit = {"flag": {"b": False}}
+        rust = {"mode": "Done", "seen": ["p2"], "log": [], "first": "Fresh", "mid": "Used"}
+        f = {"pair": {"left": {"inr": {"v": {"inr": {"v": unit}}}},
+                      "right": {"pair": {"left": {"set": {"items": [{"atom": {"id": 1}}]}},
+                                         "right": {"pair": {"left": {"set": {"items": []}},
+                                                            "right": {"pair": {"left": {"inl": {"v": unit}},
+                                                                               "right": {"inr": {"v": {"inl": {"v": unit}}}}}}}}}}}}
+        self.assertEqual(backends.canonical_rust(rust, ATOMS), backends.canonical_f0029(f))
+        with self.assertRaises(backends.Opaque):
+            backends.canonical_f0029({"inl": {"v": {"number": {"i": 3}}}})
 
     def test_production_is_coarse(self):
         rust = o("rust", "deadlock", trace=[{"x": 0}])

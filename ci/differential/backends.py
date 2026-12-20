@@ -138,27 +138,31 @@ def read_rust(rep: dict) -> dict:
 
 # --- production ---------------------------------------------------------------------------
 
-def production(tools: Tools, jobs: list[tuple[str, Path, str]], work: Path) -> dict[str, dict]:
-    """One Lean run for every (key, graph JSON, model). Keys are unique, no tabs or spaces."""
+def production(tools: Tools, jobs: list[tuple[str, Path, str]], work: Path,
+               timeout: int = 300) -> dict[str, dict]:
+    """`pipeline verdict` on every (key, graph JSON, model), one guarded Lean process each, so
+    that an input whose search is slow in the interpreter costs only its own cell."""
+    out = {}
+    for key, graph, model in jobs:
+        out[key] = production_one(tools, key, graph, model, work / key, timeout)
+    return out
+
+
+def production_one(tools: Tools, key: str, graph: Path, model: str, work: Path, timeout: int) -> dict:
     work.mkdir(parents=True, exist_ok=True)
     (work / "ProductionVerdict.lean").write_text(TEMPLATE.read_text())
-    (work / "batch.tsv").write_text("".join(f"{k}\t{g}\t{m}\n" for k, g, m in jobs))
+    (work / "batch.tsv").write_text(f"{key}\t{graph}\t{model}\n")
     cmd = ["/opt/homebrew/bin/python3", "-B", str(tools.runner), "--lean-path", str(tools.production),
            str(tools.lean), "-j1", "-M16384", "-DwarningAsError=true", "ProductionVerdict.lean"]
-    proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return outcome("production", "unknown", detail=f"over {timeout} s")
     (work / "production.log").write_text(proc.stdout + proc.stderr)
-    lines = {}
     for line in proc.stdout.splitlines():
-        if line.startswith("DIFFERENTIAL "):
-            _, key, body = line.split(" ", 2)
-            lines[key] = json.loads(body)
-    out = {}
-    for key, _, _ in jobs:
-        if key not in lines:
-            out[key] = outcome("production", "error", detail=f"no line (lean exit {proc.returncode})")
-        else:
-            out[key] = read_production(lines[key])
-    return out
+        if line.startswith(f"DIFFERENTIAL {key} "):
+            return read_production(json.loads(line.split(" ", 2)[2]))
+    return outcome("production", "error", detail=f"no line (lean exit {proc.returncode})")
 
 
 def read_production(line: dict) -> dict:
@@ -253,36 +257,40 @@ class Opaque(Exception):
     """A value whose encoding this differential does not relate across checkers."""
 
 
-def atoms_of(graph: dict, model: str) -> dict[str, int]:
-    """Atom name to the driver's id: declaration order within the model's `type X = {..}`."""
-    ids = {}
+def atoms_of(graph: dict, model: str) -> dict[str, tuple[str, int]]:
+    """Names to the driver's encoding: an atom is its declaration index within the model's
+    `type X = {..}`; a payload-free variant is its index in its type's declaration."""
+    names: dict[str, tuple[str, int]] = {}
     for item in graph["files"][0]["ast"]["items"]:
+        t = item.get("Type")
+        if t and isinstance(t["def"], dict) and "Variant" in t["def"]:
+            for i, v in enumerate(t["def"]["Variant"]):
+                if v.get("payload") == "None":
+                    names[v["name"]["text"]] = ("v", i)
         body = item.get("Model")
         if body and body["name"]["text"] == model:
             for entry in body["entries"]:
                 if "Atoms" in entry:
                     for i, atom in enumerate(entry["Atoms"]["atoms"]):
-                        ids[atom["text"]] = i
-    return ids
+                        names[atom["text"]] = ("a", i)
+    return names
 
 
-def canonical_rust(value, atoms: dict[str, int]) -> list:
-    """Leaves in field order: ints, bools and atom ids; map entries as key then value."""
+def canonical_rust(value, names: dict[str, tuple[str, int]]) -> list:
+    """Leaves in field order: ints, Booleans, atoms and variants by index. A map, set or
+    sequence is its size, then its entries (a map entry as key then value)."""
     if isinstance(value, bool):
         return [("b", value)]
     if isinstance(value, int):
         return [("i", value)]
     if isinstance(value, str):
-        if value in atoms:
-            return [("a", atoms[value])]
+        if value in names:
+            return [names[value]]
         raise Opaque(f"name {value}")
     if isinstance(value, dict):
-        return [leaf for v in value.values() for leaf in canonical_rust(v, atoms)]
+        return [leaf for v in value.values() for leaf in canonical_rust(v, names)]
     if isinstance(value, list):
-        if all(isinstance(e, list) and len(e) == 2 for e in value):
-            return [("map", len(value))] + [leaf for k, v in value for leaf in
-                                             canonical_rust(k, atoms) + canonical_rust(v, atoms)]
-        raise Opaque("sequence or set")
+        return [("coll", len(value))] + [leaf for v in value for leaf in canonical_rust(v, names)]
     raise Opaque(type(value).__name__)
 
 
@@ -296,12 +304,27 @@ def canonical_f0029(value) -> list:
         return [("i", body["i"])]
     if tag == "atom":
         return [("a", body["id"])]
+    if tag in ("inl", "inr"):
+        # Variant k of a payload-free type: k `inr`s then `inl`, or only `inr`s for the last.
+        depth = 0
+        while tag == "inr":
+            depth += 1
+            ((tag, body),) = body["v"].items()
+        if tag == "inl":
+            ((tag, body),) = body["v"].items()
+        if tag != "flag" or body != {"b": False}:
+            raise Opaque("variant payload")
+        return [("v", depth)]
     if tag == "pair":
         return canonical_f0029(body["left"]) + canonical_f0029(body["right"])
     if tag == "map":
         entries = body["entries"]
-        return [("map", len(entries))] + [leaf for k, v in entries for leaf in
-                                          canonical_f0029(k) + canonical_f0029(v)]
+        # Rust prints each entry as a two-element list.
+        return [("coll", len(entries))] + [leaf for k, v in entries for leaf in
+                                           [("coll", 2)] + canonical_f0029(k) + canonical_f0029(v)]
+    if tag == "set":
+        items = body["items"]
+        return [("coll", len(items))] + [leaf for v in items for leaf in canonical_f0029(v)]
     raise Opaque(tag)
 
 

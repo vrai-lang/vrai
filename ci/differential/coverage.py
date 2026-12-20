@@ -13,7 +13,8 @@ CONSTRUCTS = (
     "atom_carrier", "actor_choice", "bound_multi_arm", "any_arms", "nested_any",
     "helper_action", "initial_choice", "set_binder", "range_binder",
     "generic_impl", "generic_call", "plain_function",
-    "int_field", "nat_field", "bool_field", "range_field", "enum_field",
+    "int_field", "nat_field", "bool_field", "range_field", "enum_field", "atom_field", "atom_start",
+    "stutter_arm", "let_binding",
     "map_atom_key", "map_range_key", "set_field", "seq_field",
     "map_comprehension", "map_update", "update_chain", "set_union", "set_difference", "membership",
     "add", "sub", "mul", "extreme_literal", "negation",
@@ -72,6 +73,9 @@ def constructs(graph: dict, model: str) -> set[str]:
                 anys = sum(1 for n, _ in nodes(body) if n == "Any")
                 if name == "init" and anys:
                     found.add("initial_choice")
+                    for n, b in nodes(body):
+                        if n == "Any" and any(_binds_carrier(x, carriers) for x in b["binders"]):
+                            found.add("atom_start")
                 elif member.get("kind") == "Action" and name not in ("init", "next") and anys:
                     found.add("helper_action")
         if "Model" in item and item["Model"]["name"]["text"] == model:
@@ -101,6 +105,8 @@ def constructs(graph: dict, model: str) -> set[str]:
                 found.add("range_field")
             elif head in enums:
                 found.add("enum_field")
+            elif head in carriers:
+                found.add("atom_field")
             elif head == "Map" and len(names) > 1:
                 found.add("map_range_key" if names[1] == "<range>" else
                           "map_atom_key" if names[1] in carriers else "map_other_key")
@@ -127,6 +133,8 @@ def constructs(graph: dict, model: str) -> set[str]:
                 found.add("any_arms")
             if any(n == "Any" for n, _ in nodes(body["body"])):
                 found.add("nested_any")
+            if arms and any(arm.get("kind") == "SelfValue" for arm in arms):
+                found.add("stutter_arm")
         elif name == "Quant":
             found.add("quant_" + body["quant"].lower())
         elif name == "GenericPath":
@@ -157,7 +165,14 @@ def constructs(graph: dict, model: str) -> set[str]:
             found.add("if_else")
     if any("Require" in stmt for stmt in stmts(items)):
         found.add("require")
+    if any("Let" in stmt for stmt in stmts(items)):
+        found.add("let_binding")
     return found & set(CONSTRUCTS) | ({"map_other_key"} & found)
+
+
+def _binds_carrier(binder: dict, carriers: set[str]) -> bool:
+    return any(n == "Path" and isinstance(b, list) and b[0]["segments"][-1]["text"] in carriers
+               for n, b in nodes(binder["domain"]))
 
 
 def stmts(x) -> Iterator[dict]:

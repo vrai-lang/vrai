@@ -42,7 +42,7 @@ class Field:
 class Program:
     seed: int
     source: str
-    model: str
+    models: list[str]
     tags: set[str]
 
 
@@ -85,7 +85,7 @@ class Gen:
 
     def counter(self, fields: list[str]) -> Field:
         k = self.pick((1, 2, 3))
-        overflow = self.chance(0.12)
+        overflow = self.chance(0.25)
         if overflow:
             self.tags.add("int_overflow")
             start = MAX_I64 - self.pick((0, 1))
@@ -94,7 +94,11 @@ class Gen:
             return Field("count", "Int", [str(start)], [("inc", "", guard + "        " + body)],
                          ["self.count > 0", "self.count >= 9223372036854775806"], {"int_field"})
         guard = f"        require self.count < {k};\n"
-        inc = self.write("count", self.generic("Int", "self.count + 1", "self.count"), fields)
+        bumped = "self.count + 1"
+        if self.chance(0.25):
+            self.tags.add("plain_function")
+            bumped = "clamp(self.count + 1)"
+        inc = self.write("count", self.generic("Int", bumped, "self.count"), fields)
         actions = [("inc", "", guard + "        " + inc)]
         if self.chance(0.4):
             actions.append(("reset", "", "        " + self.write("count", "0", fields)))
@@ -102,7 +106,8 @@ class Gen:
             self.tags.add("int_negative")
             actions.append(("dec", "", f"        require self.count > 0 - {k};\n        "
                             + self.write("count", "self.count - 1", fields)))
-        preds = [f"self.count <= {k}", f"self.count < {k}", "self.count >= 0", f"self.count != {k}"]
+        preds = [f"self.count <= {k}", f"self.count < {k}", "self.count >= 0", f"self.count != {k}",
+                 f"self.count * 2 <= {2 * k}"]
         return Field("count", "Int", ["0", "1"], actions, preds, {"int_field"})
 
     def credit(self, fields: list[str]) -> Field:
@@ -118,6 +123,12 @@ class Gen:
         else:
             body = f"        require self.credit >= 1;\n        {self.write('credit', expr, fields)}"
         actions = [("spend", "", body)]
+        if self.chance(0.35):
+            # An Int offset added to a Nat: the sum is Int and is checked when stored as Nat.
+            self.tags.add("int_to_nat")
+            offset = self.pick((0, 1, 2))
+            actions.append(("adjust", "", f"        require self.credit < {n};\n        let d = 1 - {offset};\n        "
+                            + self.write("credit", "self.credit + d", fields)))
         if self.chance(0.4):
             actions.append(("refill", "", f"        require self.credit < {n};\n        "
                             + self.write("credit", "self.credit + 1", fields)))
@@ -193,14 +204,27 @@ class Gen:
         preds = [f"exists q: {CARRIER} {{ !(q in self.seen) }}", f"all q: {CARRIER} {{ q in self.seen || true }}"]
         return Field("seen", f"Set<{CARRIER}>", ["{}"], actions, preds, {"set_field"}, atoms=True)
 
+    def log(self, fields: list[str]) -> Field:
+        cap = self.pick((1, 2))
+        actions = [("record", "", f"        require self.log.len() < {cap};\n        "
+                    + self.write("log", "self.log.push(self.log.len())", fields))]
+        preds = [f"self.log.len() <= {cap}", "self.log.len() < 1"]
+        return Field("log", "Seq<Int>", ["[]", "[0]"], actions, preds, {"seq_field"})
+
+    def owner(self, fields: list[str]) -> Field:
+        actions = [("grab", "p", "        require p != self.owner;\n        "
+                    + self.write("owner", "p", fields))]
+        preds = [f"exists q: {CARRIER} {{ q == self.owner }}", f"all q: {CARRIER} {{ q == self.owner }}"]
+        return Field("owner", CARRIER, ["p"], actions, preds, {"atom_field"}, atoms=True)
+
     # -- program ------------------------------------------------------------------------------
     def program(self) -> Program:
-        kinds = ["counter", "credit", "flag", "fill", "level", "mode", "slot", "seen"]
+        kinds = ["counter", "credit", "flag", "fill", "level", "mode", "slot", "seen", "owner", "log"]
         chosen = self.rng.sample(kinds, self.pick((1, 2, 2, 3)))
         if "fill" in chosen and "level" in chosen and len(chosen) == 3:
             chosen.remove("level")
         names = {"counter": "count", "credit": "credit", "flag": "flag", "fill": "fill",
-                 "level": "level", "mode": "mode", "slot": "slot", "seen": "seen"}
+                 "level": "level", "mode": "mode", "slot": "slot", "seen": "seen", "owner": "owner", "log": "log"}
         fields = [names[k] for k in chosen]
         built = [getattr(self, k)(fields) for k in chosen]
         for f in built:
@@ -227,6 +251,10 @@ class Gen:
                     literal({**defaults, f.name: v}) for v in f.init) + ",\n        }"
         else:
             init = literal(defaults)
+        if any(f.init == ["p"] for f in built):
+            # An atom-valued field starts at every atom: one initial state per atom.
+            self.tags |= {"initial_choice", "atom_start"}
+            init = f"any p: {CARRIER} {{ {init} }}"
 
         # Actions and the choice among them.
         lines = []
@@ -274,7 +302,7 @@ class Gen:
         # Predicates: invariants, maybe a constraint, maybe a mixed Int/Nat predicate.
         preds = []
         for f in built:
-            preds.append((f"{f.name}_ok", self.pick(f.preds)))
+            preds.append((f"{f.name}_ok", f.preds[0] if self.chance(0.55) else self.pick(f.preds)))
         names_ = {f.name for f in built}
         if {"count", "credit"} <= names_ and self.chance(0.5):
             self.tags.add("mixed_int_nat")
@@ -293,6 +321,10 @@ class Gen:
         for name, body in preds + ([constraint] if constraint else []):
             lines.append(f"    fn {name}(self) -> Bool {{ {body} }}")
 
+        inductive = None
+        if self.chance(0.12):
+            inductive = self.pick(preds)[0]
+            self.tags.add("inductive")
         deadlock = self.pick((None, "false", "true"))
         if deadlock:
             self.tags.add(f"deadlock_{deadlock}")
@@ -309,6 +341,8 @@ class Gen:
         if uses_generic:
             out.append("struct Choice<T> { value: T }\nimpl<T> Choice<T> {\n"
                        "    fn pick(test: Bool, a: T, b: T) -> T { if test { a } else { b } }\n}")
+        if "clamp(" in "\n".join(lines):
+            out.append("fn clamp(x: Int) -> Int { if x < 0 { 0 } else { x } }")
         out.append(f"struct {r} {{ " + ", ".join(f"{f.name}: {f.ty}" for f in built) + " }")
         out.append(f"impl {r} {{\n    action init() -> {r} {{\n        {init}\n    }}\n"
                    + "\n".join(lines)
@@ -319,13 +353,24 @@ class Gen:
             model.append(f"    type {CARRIER} = {{{atoms}}};")
         model += [f"    init = {r}::init;", f"    next = {r}::next;",
                   "    invariants = [" + ", ".join(f"{r}::{n}" for n, _ in invariants) + "];"]
-        if constraint:
-            model.append(f"    constraints = [{r}::admits];")
+        if inductive:
+            model.append(f"    inductive = [{r}::{inductive}];")
         if deadlock:
             model.append(f"    deadlock = {deadlock};")
+        # The driver reads state constraints only as the model's final entry.
+        if constraint:
+            model.append(f"    constraints = [{r}::admits];")
         model.append("}")
         out.append("\n".join(model))
-        return Program(self.seed, "\n".join(out) + "\n", "m", set(self.tags))
+        if carrier and size < 3 and self.chance(0.3):
+            # The same declarations at another carrier size: a changed domain.
+            self.tags.add("second_model")
+            other = "\n".join(model).replace("model m {", "model m2 {")
+            atoms = ", ".join(f"p{i}" for i in range(1, size + 1))
+            more = ", ".join(f"p{i}" for i in range(1, size + 2))
+            out.append(other.replace(f"{{{atoms}}}", f"{{{more}}}", 1))
+        models = ["m", "m2"] if "second_model" in self.tags else ["m"]
+        return Program(self.seed, "\n".join(out) + "\n", models, set(self.tags))
 
 
 def generate(seed: int) -> Program:

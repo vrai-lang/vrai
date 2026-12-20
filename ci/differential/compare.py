@@ -16,7 +16,7 @@ A cell is one pair of checkers on one input. Its class is one of
   protocol         a side erred, failed its own evidence check or broke its output contract
 
 `notes` hold differences that are not disagreements: two counterexamples of equal length that
-visit different states (both checkers may pick any shortest path), and traces whose values
+visit different states (either checker may pick any shortest path), and traces whose values
 this differential cannot relate.
 """
 from __future__ import annotations
@@ -58,7 +58,7 @@ def cell(a: dict, b: dict, atoms: dict[str, int]) -> dict:
         if ca is None or cb is None:
             notes.append("trace values not related")
         elif ca != cb:
-            notes.append("different shortest path")
+            notes.append("trace values differ at equal length")
         else:
             notes.append("trace values equal")
     if sa == "safe" == sb:
