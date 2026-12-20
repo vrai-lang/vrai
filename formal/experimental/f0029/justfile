@@ -1350,7 +1350,9 @@ experimental-family-passes runner modules dump out:
             current+=(ParametricBase ParametricStep FamilyElabSafe)
         fi
         if [[ $managers = true ]]; then current+=(FamilyPreparedCases); fi
-        if [[ $name = prepared ]]; then current+=(FamilyPreparedSafe FamilyPreparedControls); fi
+        if [[ $name = prepared ]]; then
+            current+=(FamilyPreparedSafe FamilyPreparedControls FamilyPreparedCorruptions)
+        fi
         if [[ $name = premature ]]; then current+=(FamilyPreparedUnsafe); fi
         if [[ $stamp = true ]]; then current+=(FamilyStampCases); fi
         if [[ $name = bounded_publish ]]; then current+=(FamilyStampSafe FamilyStampControls); fi
@@ -1659,6 +1661,7 @@ experimental-prepared-test out gate: (experimental-bounded-test out gate)
     done
     test -f "$safe/FamilyPreparedSafe.olean"
     test -f "$safe/FamilyPreparedControls.olean"
+    test -f "$safe/FamilyPreparedCorruptions.olean"
     test -f "$bad/FamilyPreparedUnsafe.olean"
     cmp "$tools/RecordBase.lean" "$safe/ParametricBase.lean"
     cmp "$tools/RecordStep.lean" "$safe/ParametricStep.lean"

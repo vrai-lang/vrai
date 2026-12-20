@@ -84,6 +84,14 @@ exclude the same state from reachability. At three managers they check
 seven initial successors, three identical stutters after abort and a
 malformed record that faults in the action and all four observations.
 
+[The mutation controls](../../formal/experimental/f0029/FamilyPreparedCorruptions.lean)
+prove that six changes to the returned model break `OutcomesAgree` at the
+anchor. The readings on `prematureState` distinguish dropping, moving,
+duplicating or redirecting `all_prepared` to `decision`. Posting Commit on
+the abort arm still gives seven successors without a fault. It makes
+`decision` false on the first candidate. Disabling deadlock
+checking contradicts the selected policy.
+
 ## Generation boundary at checkpoint 24
 
 At `17c8a9bfb`, the 24 `FamilyPrepared*.lean` files contain 81 top-level
