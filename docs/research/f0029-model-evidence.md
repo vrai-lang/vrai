@@ -181,3 +181,70 @@ Stop that file at its first failed stage. Report refusals, proof failures
 and infrastructure stops separately. Do not edit or reformat the sources,
 add hints or change the frozen proof after disclosure. Keep any later
 corruption controls separate from the original trial outputs.
+
+## Checkpoints 14 to 16
+
+The [three independent files](https://github.com/vrai-lang/vrai/issues/587#issuecomment-7884339248)
+matched their seals. The complete manifest verified at
+`c1aa9f2e69ae94b18f488353421ca0819dc68594`.
+Each first and only trial proved `evidenceModel` for every positive size
+and `evidenceModelAnchor` for the original graph. Alpha and beta also
+proved fault-free nonemptiness. Gamma had an initializer arm that overflows
+and used the predeclared preservation-only path. There were no refusals,
+retries, handwritten target terms, hints or family-specific proof edits.
+
+| File | Mode | Initial occurrences / distinct | Assumption | Wall s | CPU s | Peak bytes | Axiom reports |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| v1 alpha | ready | 2 / 2 | true | 7.578 | 7.029 | 1,090,060,288 | 13 |
+| v2 beta | ready | 3 / 2 | false | 7.597 | 7.141 | 1,087,029,248 | 13 |
+| v3 gamma | preserve | 1 / 1 plus a fault | fault | 6.662 | 6.221 | 1,088,733,184 | 12 |
+
+The counts and assumption readings are anchor observations. Alpha retained
+the first declared invariant twice, separated by another request. Beta
+retained the first state again after the second state. Gamma kept the
+successful result alongside the arithmetic fault. A false or faulting
+premise precludes safety even when preservation succeeds. These results
+do not establish production translation or an installed safety certificate.
+
+Wall and CPU times sum guarded Lean leaves. Peak is the largest per-leaf
+RSS. The first-result summary SHA-256 is
+`e77e3ab575dcfaf8a2611d52206ff4978f5368a801c56d7c3d2d542bc017ac79`.
+All 128 entries in the preserved artifact inventory still verified after
+the controls. Its SHA-256 is
+`e6deaab229cd85164fb9fcb2fd7c2cb0dc180af83554e9ef8361e7baba56344f`.
+
+### Rejection controls
+
+The [control gate](../../formal/experimental/f0029/model-evidence/controls/justfile)
+requires the pinned local toolchain, cache, graph-free audit and preserved
+first-result directory. It validates the freeze, checks the inventory hash
+and copies six authenticated Lean objects per file into new directories.
+Only the [shared controls](../../formal/experimental/f0029/model-evidence/controls/ModelCorruptions.lean)
+compile there. These checks use the sealed anchors and their common
+boolean, integer and map record layout. They do not rerun the blind trial.
+
+Each of 17 mutations per file contradicts an observation required by
+`ModelAgreement`. The proofs use the semantic fields, without invoking
+the model identity field.
+
+* Three initialization changes. Remove the last arm, exchange results
+  or duplicate the sole successful result, and block initialization.
+  Removing beta's last arm preserves the set. Removing gamma's last arm
+  preserves the entire returned list and loses only the fault.
+* Three changes to the generated bound. Omit, duplicate or exchange it
+  with the first request. A negative integer distinguishes the two slots.
+* Five declared predicate changes. Drop, duplicate, reorder or redirect
+  occurrences, or turn an evaluation fault on malformed input into false.
+  Equal-length changes are checked on distinguishing values.
+* Three assumption changes. Remove, duplicate or replace the one closed
+  occurrence. Replacement distinguishes false from true and a fault from
+  false. The earlier development fixture covers multiple closed occurrences.
+* Two step changes and one policy change. Duplicate the single stutter,
+  block it or invert deadlock checking.
+
+At `6c9f43c01` the three direct guarded control runs rejected all 51
+mutations. Their wall times were 3.381, 3.618 and 3.407 seconds respectively,
+with maximum RSS 1,078,198,272 bytes. The 38 trial and 24 control axiom
+reports contained only `propext`, `Classical.choice` and `Quot.sound`.
+The freeze still verifies. Independent M8 pin revalidation remains required
+before integration, and the separate #579 freeze remains unchanged.

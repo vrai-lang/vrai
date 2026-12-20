@@ -268,7 +268,13 @@ authored [blind worker action](research/f0029-action-evidence.md#blind-result).
 The blind action needed no handwritten target, hint or proof edit.
 At two workers it violates the harness invariant in one step. Only the
 separate publish comparison imports the current recording checker and
-translator. [#576](https://github.com/vrai-lang/vrai/issues/576) still
+translator. The [#587 model experiment](research/f0029-model-evidence.md)
+extends this construction to ordered initialization, generated and
+declared checks, closed assumptions and deadlock policy. One template
+proved model agreement and safety equivalence at every positive size
+for publish, bounded publish, tcommit and three independent variations.
+False premises and evaluation faults remain visible. The proof alone
+does not certify safety. [#576](https://github.com/vrai-lang/vrai/issues/576) still
 requires an independent whole family through production `ElabSafe`.
 The installed receipt remains experimental. The checker remains authoritative.
 SI-05, F0028, the production differential and human review remain open.
