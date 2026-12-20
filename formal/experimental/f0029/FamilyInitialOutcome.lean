@@ -38,27 +38,6 @@ theorem initialOutcomes (n : Nat) :
   simp only [evalActionM,evalM,atoms_eval,rows_eq]
   rfl
 
-theorem initialAgreement (n : Nat) (pos : 0 < n) :
-    evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
-      (instanceAtSize n pos).source.initial := by
-  rw [initialOutcomes]
-  refine (Parametric.Record.initialRecord_eq n (.inl (.bool false)) columnValue).symm.trans ?_
-  unfold Source.initial
-  rw [instanceSize]
-  kernel_rfl
-
-theorem initialReady (n : Nat) (pos : 0 < n) :
-    ∃ last, Routed n last ∧
-      Surface.Tr.stepActOf (resultAt (labels n) last) stateShape route.init (fun _ => none) false =
-        .ok (initialAction n) ∧
-      evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
-        (instanceAtSize n pos).source.initial ∧
-      (instanceAtSize n pos).source.initial = ([starting n],false) := by
-  obtain ⟨last,run,start⟩ := startTranslated n pos
-  exact ⟨last,run,start,initialAgreement n pos,(initialAgreement n pos).symm.trans (initialOutcomes n)⟩
-
 #print axioms initialOutcomes
 run_cmd audit ``initialOutcomes
-#print axioms initialReady
-run_cmd audit ``initialReady
 end F0029.Induction.Run

@@ -6,6 +6,25 @@ open Family.Decl Machine TypedTLA Pipeline
 set_option maxRecDepth 32768
 set_option Elab.async false
 
+theorem initialReady (n : Nat) (pos : 0 < n) :
+    ∃ last, Routed n last ∧
+      Surface.Tr.stepActOf (resultAt (labels n) last) stateShape route.init (fun _ => none) false =
+        .ok (initialAction n) ∧
+      evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
+        (instanceAtSize n pos).source.initial ∧
+      (instanceAtSize n pos).source.initial = ([starting n],false) := by
+  obtain ⟨last,run,start⟩ := startTranslated n pos
+  exact ⟨last,run,start,initialAgreement n pos,(initialAgreement n pos).symm.trans (initialOutcomes n)⟩
+
+#print axioms initialReady
+run_cmd audit ``initialReady
+
+theorem actionShape (n : Nat) :
+    (translatedAction n).a =
+      .oneOf actorVar (Machine.atoms (List.range n)) translatedTail.a := by
+  exact congrArg (fun d => Action.oneOf actorVar d translatedTail.a)
+    (actor_elements (Φ := .empty) (Γ := Model.selfTy stateShape) (List.range n))
+
 theorem workerOrder (n : Nat) (v : Val) :
     evalActionM Surface.elabCfg (Model.env v) (translatedAction n).a =
       collect (workerResult v) (sortVals (Parametric.atoms n)) := by

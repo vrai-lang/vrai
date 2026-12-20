@@ -25,7 +25,7 @@ binary and the installed supervisor are outside the kernel statement.
 
 ## Proof path
 
-- [initialReady](../../formal/experimental/f0029/FamilyInitialOutcome.lean)
+- [initialReady](../../formal/experimental/f0029/FamilySamples.lean)
   derives initialization from the production map comprehension, empty set
   and record return. Both interpreters give one total all-waiting map
   paired with an empty set, with no fault.
@@ -33,7 +33,7 @@ binary and the installed supervisor are outside the kernel statement.
   ordered successors, duplicates and fault agreement for every input.
 - [recordedTranslation](../../formal/experimental/f0029/FamilyRecordedTr.lean)
   resolves the predicate through the actual recorded reference and definition.
-  [observationsAgreement](../../formal/experimental/f0029/FamilyRecordedEval.lean)
+  [observationsAgreement](../../formal/experimental/f0029/FamilyAgreement.lean)
   compares the full list of evaluation results at every value. The universal
   quantifier uses the same worker domain and pointwise equal evaluations
   under the two binders, including false and error results.

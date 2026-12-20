@@ -7,6 +7,8 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 700000
 set_option Elab.async false
 
+def goalTerms (n : Nat) := [goalTm n,preparedTm n,decisionTm,votesTm n]
+
 theorem translateGoals {n : Nat} {s : Check.St}
     (t : TranslationState s (declared (labels n))) (plain : Ordinary s)
     (book : entriesAt s = annotations (labels n)) :

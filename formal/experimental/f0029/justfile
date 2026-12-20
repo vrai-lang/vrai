@@ -1263,7 +1263,7 @@ experimental-family-passes runner modules dump out:
         Pipeline/Surface/Tr/Sym Pipeline/Surface/Tr/Reading Pipeline/IR/Live Pipeline/IR/Refine \
         Pipeline/FindLasso Pipeline/FxCommit Pipeline/FxVerify Composed/EffectFrame Composed/EffectHidden \
         Composed/Leslie/ObsFair Composed/LeslieBridge Composed/EffectSubstHidden \
-        Pipeline/FxLive Pipeline/Surface/Verify; do
+        Pipeline/FxLive Pipeline/Lowering/AEq Pipeline/Surface/Verify; do
         mkdir -p "$(dirname "$modules/$module.olean")"
         (cd "../../${module%%/*}" && python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 \
             -o "$modules/$module.olean" "$module.lean")
@@ -1279,7 +1279,7 @@ experimental-family-passes runner modules dump out:
         FamilyTerms FamilyIntTr FamilyOperators FamilyParts FamilyWrites FamilyPairTr FamilyReturnTr \
         FamilyOutcomes FamilyRedirect FamilyInitialMap FamilyInitialPair FamilyFieldValues FamilyFieldSteps \
         FamilyForallTr FamilyPredicateEntry FamilyRequestList FamilyRanges FamilyPlainRanges FamilySingle FamilyVariantTr FamilyAlternatives FamilyDispatchTr FamilyLogic \
-        FamilyHelper FamilyAllBinders FamilyGuardOutcomes FamilyOrderedOutcomes FamilyFrontRun FamilySafetyTransfer; do
+        FamilyHelper FamilyAllBinders FamilyTemplate FamilyTemplateControls FamilyFrontRun FamilySafetyTransfer; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1297,9 +1297,8 @@ experimental-family-passes runner modules dump out:
                 FamilyInitialTr FamilyInitialOutcome FamilyPreparedRanges FamilyCalls
                 FamilyPreparedSites FamilyPreparedDispatch FamilyPreparedTerms FamilyPreparedGuards
                 FamilyPreparedWait FamilyPreparedDecisions FamilyPreparedManagers FamilyPreparedStep
-                FamilyPairGoal FamilyPreparedPair FamilyPreparedQuant FamilyPreparedDecision
-                FamilyPreparedObservations FamilyPreparedActors)
-            cp FamilyPreparedEval.lean "$dir/FamilyInstance.lean"
+                FamilyPairGoal FamilyPreparedPair FamilyPreparedQuant)
+            cp FamilyPreparedDecision.lean "$dir/FamilyInstance.lean"
             if [[ $name = prepared ]]; then
                 cp RecordBase.lean "$dir/ParametricBase.lean"
                 cp RecordStep.lean "$dir/ParametricStep.lean"
@@ -1312,20 +1311,20 @@ experimental-family-passes runner modules dump out:
         fi
         if [[ $name = tcommit ]]; then
             current+=(FamilyManagerMap FamilyCommitInit FamilyCalls FamilyCommitDispatch FamilyCommitWrites FamilyCommitHelpers
-                FamilyCommitGuards FamilyTail FamilyTranslated FamilyPairGoal FamilyCommitGoal FamilyCommitObservations)
+                FamilyCommitGuards FamilyTail FamilyTranslated FamilyPairGoal)
             cp FamilyCommitStep.lean "$dir/FamilyTail.lean"
-            cp FamilyCommitEval.lean "$dir/FamilyInstance.lean"
+            cp FamilyCommitGoal.lean "$dir/FamilyInstance.lean"
             cp Parametric{Base,Step}.lean "$dir/"
         fi
         cp DriverSelect.lean "$dir/InductionSelect.lean"
         if [[ $name = publish || $stamp = true ]]; then
             current+=(FamilyUpdate FamilyColumn FamilyTestTr FamilyCondition FamilyValueTr FamilyTail
-                FamilyTranslated FamilyAgreement FamilyInitialTr FamilyInitialOutcome
-                FamilyRecordedBody FamilyRecordedTr FamilyRecordedEval)
+                FamilyTranslated FamilyInitialTr FamilyInitialOutcome
+                FamilyRecordedBody FamilyRecordedTr)
             cp FamilyInitialTr.lean "$dir/"
             cp FamilyPublishStep.lean "$dir/FamilyTail.lean"
             if [[ $name = publish ]]; then
-                current+=(FamilyEffect FamilySamples FamilyMutants FamilyBadCall FamilyPairRanges)
+                current+=(FamilyPairRanges)
                 cp FamilySetColumn.lean "$dir/FamilyColumn.lean"
                 cp FamilyNoTypeCheck.lean "$dir/FamilyInstance.lean"
             else
@@ -1345,7 +1344,7 @@ experimental-family-passes runner modules dump out:
             cp FamilyOneGoal.lean "$dir/FamilyGoals.lean"
         fi
         current+=(FamilyInstance FamilyChecks FamilyGoals FamilyComponents FamilySettings FamilyModelTr FamilyFullSettings
-            FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyOutcomeTransfer FamilySlots)
+            FamilyFullTr FamilyAcceptedFull FamilyFrontend FamilyAgreement FamilyOutcomeTransfer FamilySlots)
         if [[ $name != premature && $name != bad_stamp ]]; then
             current+=(ParametricBase ParametricStep FamilyElabSafe)
         fi
@@ -1359,7 +1358,8 @@ experimental-family-passes runner modules dump out:
         if [[ $name = bad_stamp ]]; then current+=(FamilyStampUnsafe); fi
         if [[ $name = tcommit ]]; then current+=(FamilyCommitSafe FamilyCommitControls); fi
         if [[ $name = publish ]]; then
-            current+=(FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
+            current+=(FamilyEffect FamilySamples FamilyMutants FamilyBadCall
+                FamilyPublishSafe FamilyPredicateCases FamilySafetyControls FamilyRequestControls)
         fi
         for leaf in "${current[@]}"; do
             case $leaf in

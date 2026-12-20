@@ -26,6 +26,19 @@ theorem stampCorrespondence (n : Nat) (pos : 0 < n) (v : Val) :
 
 def widened : Expr := .mem (.snd (.var "self")) (.rangeSet (.intLit 0) (.intLit 2))
 
+open Family.Template in
+theorem rejectBoundChanges :
+    let test := fun xs : List Expr => checkPreds machineCfg ["self",domainVar] goalSource
+      (xs.map (abstr domainVar (domainAt 2)))
+    let g := stampTest.e
+    let u := (goalTm 2).e
+    test [u] = false ∧ test [u,g] = false ∧ test [g,g,u] = false ∧
+      test [g,.boolLit true,u] = false ∧ test [widened,u] = false := by
+  decide +kernel
+
+#print axioms rejectBoundChanges
+run_cmd audit ``rejectBoundChanges
+
 /-- All these inventories would still hold on the safe reachable states.
 Exact agreement also tests inputs outside that reachable set. -/
 theorem stampCorruptions :

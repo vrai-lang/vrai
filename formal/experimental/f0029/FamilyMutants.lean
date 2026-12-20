@@ -22,6 +22,16 @@ def redirected := variant testTm
   (Tm.pair (Tm.mapUpdate (Tm.fst recordTm) (Tm.atomLit 1) rightTag)
     (Tm.setUnion (Tm.snd recordTm) (setLit .atom [workerTm])))
 
+open Family.Template in
+theorem rejectVariants :
+    let test := fun a => checkAction machineCfg ["self",domainVar] stepSource
+      (abstrA domainVar (domainAt 2) a)
+    test stalled.a = false ∧ test redirected.a = false := by
+  decide +kernel
+
+#print axioms rejectVariants
+run_cmd audit ``rejectVariants
+
 def successors (a : Ta .empty (Model.selfTy stateShape) stateShape) (v : Val) :=
   evalActionM Surface.elabCfg (Model.env v) a.a
 

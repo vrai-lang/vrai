@@ -9,6 +9,19 @@ set_option Elab.async false
 
 namespace Control
 
+def workingVal := Val.inl (.bool false)
+
+theorem initialOutcomes (n : Nat) (pos : 0 < n) :
+    evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
+      ([.map (Parametric.initialMap n workingVal)],false) := by
+  rw [initialAgreement n pos,← Parametric.tabulate_eq]
+  unfold Source.initial
+  rw [instanceSize]
+  kernel_rfl
+
+#print axioms initialOutcomes
+run_cmd audit ``initialOutcomes
+
 def p := Val.inr (.inl (.bool false))
 def c := Val.inr (.inr (.inl (.bool false)))
 def a := Val.inr (.inr (.inr (.bool false)))
@@ -29,6 +42,14 @@ def mutantStep : Surface.Tr.Ta .empty (Model.selfTy stateShape) stateShape :=
     (Surface.Tr.Ta.any [Surface.Tr.Ta.letAct prepVar (variableAt boundActor) prepAction,
       Surface.Tr.Ta.letAct decideVar (variableAt boundActor)
         (Surface.Tr.Ta.any [commitAction 2,unguarded])])
+
+theorem rejectUnguarded :
+    Family.Template.checkAction machineCfg ["self",domainVar] stepSource
+      (Family.Template.abstrA domainVar (domainAt 2) mutantStep.a) = false := by
+  decide +kernel
+
+#print axioms rejectUnguarded
+run_cmd audit ``rejectUnguarded
 
 def mutant := {familyModel 2 with next := mutantStep.a}
 

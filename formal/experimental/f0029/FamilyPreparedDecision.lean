@@ -1,4 +1,4 @@
-import FamilyPreparedPair
+import FamilyPreparedQuant
 
 namespace F0029.Induction.Run
 open _root_.Surface Family.Decl Pipeline.Surface Pipeline.Surface.Tr

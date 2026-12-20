@@ -40,6 +40,23 @@ def wrongMessage := {familyModel 3 with next :=
   (schedule 3 (yesAction 3) wrongAbort receiveAction prepareRMAction chooseRMAction
     commitRMAction abortRMAction).a}
 
+open Family.Template in
+theorem rejectTemplates :
+    let test := fun xs : List Expr => checkPreds machineCfg ["self",domainVar] goalSource
+      (xs.map (abstr domainVar (domainAt 3)))
+    let c := (goalTm 3).e
+    let p := (preparedTm 3).e
+    let d := decisionTm.e
+    let v := (votesTm 3).e
+    test [c,p,d,v] = true ∧ test [c,d,v] = false ∧ test [p,c,d,v] = false ∧
+      test [c,p,p,d,v] = false ∧ test [c,d,d,v] = false ∧
+      checkAction machineCfg ["self",domainVar] stepSource
+        (abstrA domainVar (domainAt 3) wrongMessage.next) = false := by
+  decide +kernel
+
+#print axioms rejectTemplates
+run_cmd audit ``rejectTemplates
+
 def firstDecision (xs : List Val) :=
   xs.head?.map fun v => (familyModel 3).ev (Model.env v) decisionTm.e
 

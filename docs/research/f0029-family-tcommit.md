@@ -53,7 +53,7 @@ translation and evaluation lemmas.
 
 The [gate](../../formal/experimental/f0029/justfile) supplies two varying
 imports. `FamilyTail` is `FamilyCommitStep` or `FamilyPublishStep`.
-`FamilyInstance` is `FamilyCommitEval` or `FamilyNoTypeCheck` and imports
+`FamilyInstance` is `FamilyCommitGoal` or `FamilyNoTypeCheck` and imports
 the family's remaining component proofs. No extra checker-success,
 translation-success or agreement hypotheses appear in the endpoints.
 
@@ -65,11 +65,12 @@ translation-success or agreement hypotheses appear in the endpoints.
 | [Ordered branches and member calls](../../formal/experimental/f0029/FamilyAlternatives.lean) | Resolve `prepare` and `decide` through the checker tables. Preserve the nested alternatives and the caller's choice of manager. |
 | [Helper inlining](../../formal/experimental/f0029/FamilyHelper.lean) and [logic](../../formal/experimental/f0029/FamilyLogic.lean) | Translate both quantified helpers with their receiver and scopes. Check equality, inequality, membership in the two-tag literal and short-circuit guards. |
 | [Quantifier entry, step and exit](../../formal/experimental/f0029/FamilyAllBinders.lean) | Resolve and translate both ordered binders of `consistent`. Compare the complete singleton observation list at every value. |
-| [Branch and quantified guard evaluation](../../formal/experimental/f0029/FamilyGuardOutcomes.lean) | Relate the different local names and bindings, first per manager and then over the whole domain. |
+| [Shared evaluation](../../formal/experimental/f0029/FamilyTemplate.lean) | Check both action templates under their local bindings and the symbolic manager domain. |
 
-[initialOutcomes and observationsAgreement](../../formal/experimental/f0029/FamilyCommitObservations.lean)
+[initialOutcomes](../../formal/experimental/f0029/FamilyCommitControls.lean)
+and [observationsAgreement](../../formal/experimental/f0029/FamilyAgreement.lean)
 prove one initial map with no fault and exact predicate results.
-[allOutcomes](../../formal/experimental/f0029/FamilyCommitEval.lean)
+[allOutcomes](../../formal/experimental/f0029/FamilyAgreement.lean)
 equates the entire successor list and fault flag for **every** input
 `Val`. Equality preserves order, multiplicity and failures, including
 on invariant-violating states and incomplete maps.

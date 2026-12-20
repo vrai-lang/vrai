@@ -57,10 +57,10 @@ checking enabled. There is no fair termination claim.
   with tcommit. The record initial outcome proof is shared with publish.
 * [Arms.cons, nested_choice and global_call](../../formal/experimental/f0029/FamilyDispatchTr.lean)
   compose two global calls followed by a choice over managers and five
-  calls per manager. [split_outcomes](../../formal/experimental/f0029/FamilyOrderedOutcomes.lean)
+  calls per manager. [ordered_eval](../../formal/experimental/f0029/FamilyTemplate.lean)
   relates a flat production list to a right-associated source choice.
-  It retains candidate order, duplicates and the fault flag. `forall_rows`
-  transports each quantified predicate. Agreement holds for **every**
+  It retains candidate order, duplicates and the fault flag. `readings`
+  transports all four quantified and scalar predicates. Agreement holds for **every**
   input value, even if malformed or already violating a request.
 * The unchanged `RecordBase` and `RecordStep` generated seven symbolic
   returns and seven preservation obligations. [Outcome transfer](../../formal/experimental/f0029/FamilyOutcomeTransfer.lean)
@@ -130,7 +130,7 @@ this family. A new protocol still requires translation work.
 
 The [family gate](../../formal/experimental/f0029/justfile) gives the
 dependency order. Use the record induction phases. After `FamilyMapField`,
-use the prepared block through `FamilyPreparedActors`, then the shared
+use the prepared block through `FamilyPreparedQuant`, then the shared
 suffix through `FamilySlots` and `FamilyElabSafe`. The positive endpoint
 module is `FamilyPreparedSafe`. The separate test modules need no receipt
 pins. Check the full imported types of `rawElabSafe`, `preparedElabSafe`
@@ -140,7 +140,7 @@ and `slotAgreement`.
 | Gate module | Prepared source |
 |---|---|
 | `FamilyInitialTr` | `FamilyPreparedInit` |
-| `FamilyInstance` | `FamilyPreparedEval` |
+| `FamilyInstance` | `FamilyPreparedDecision` |
 | `FamilyChecks` | `FamilyAbsent` |
 | `FamilyGoals` | `FamilyPreparedGoals` |
 | `ParametricBase`, `ParametricStep` | `RecordBase`, `RecordStep` |
@@ -148,7 +148,8 @@ and `slotAgreement`.
 Insert `FamilyGoals` after `FamilyChecks` for all families. The other
 three use `FamilyOneGoal`. Tcommit also needs `FamilyManagerMap` before
 `FamilyCommitInit`, `FamilyCalls` before `FamilyCommitDispatch` and
-`FamilyPairGoal` before `FamilyCommitGoal`. Refresh the shared module
+`FamilyPairGoal` before `FamilyCommitGoal`. Follow the
+[shared evaluation manifest](f0029-family-evaluation.md) for #578. Refresh the shared module
 and template pins against the reviewed tree. This branch changes neither
 the installed receipt format nor the other lane's manifest.
 

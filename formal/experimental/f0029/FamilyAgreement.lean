@@ -1,48 +1,90 @@
-import FamilyTranslated
-import FamilyOutcomes
+import FamilyFrontend
+import FamilyTemplate
+
+/-!
+Use the same evaluation proof for every family. Size two supplies candidate templates.
+Both shapes must reconstruct the actual terms for arbitrary n before the checked
+comparison can be used. The predicate comparison includes generated checks.
+-/
 
 namespace F0029.Induction.Run
-open Family.Decl Machine TypedTLA Pipeline
+open Machine Family.Decl Family.Template TypedTLA Pipeline Pipeline.Lowering
 
 set_option maxRecDepth 32768
 set_option maxHeartbeats 2000000
 set_option Elab.async false
 
--- Isolate the two different binding sequences from their common body.
-def sourceChoice := checked.proof.next.emit 0
-def sourceOuter := match sourceChoice with
-  | .oneOf x _ _ => x
-  | _ => ""
-def sourceTail := match sourceChoice with
-  | .oneOf _ _ a => a
-  | _ => sourceChoice
+/-- The actor domain at size `n`, and the variable that stands for it in a template. -/
+def domainAt (n : Nat) := Machine.atoms (List.range n)
+def domainVar : Var := "#domain"
 
-theorem sourceShape (n : Nat) :
-    checked.proof.next.emit n = .oneOf sourceOuter (Machine.atoms (List.range n)) sourceTail := by
-  kernel_rfl
+def stepSource := abstrA domainVar (domainAt 2) (checked.proof.next.emit 2)
+def stepTarget := abstrA domainVar (domainAt 2) (translatedAction 2).a
 
-theorem actionShape (n : Nat) :
-    (translatedAction n).a =
-      .oneOf actorVar (Machine.atoms (List.range n)) translatedTail.a := by
-  exact congrArg (fun d => Action.oneOf actorVar d translatedTail.a)
-    (actor_elements (Φ := .empty) (Γ := Model.selfTy stateShape) (List.range n))
-
-theorem actorAgreement (v w : Val) :
-    evalActionM Surface.elabCfg ((Model.env v).extend actorVar w) translatedTail.a =
-      evalActionM machineCfg ((Model.env v).extend sourceOuter w) sourceTail := by
-  kernel_rfl
+theorem stepSourceShape (n : Nat) :
+    checked.proof.next.emit n = substA domainVar (domainAt n) stepSource := by kernel_rfl
+theorem stepTargetShape (n : Nat) :
+    (translatedAction n).a = substA domainVar (domainAt n) stepTarget := by domain_shape
+theorem stepCheck : checkAction machineCfg ["self",domainVar] stepSource stepTarget = true := by
+  decide +kernel
 
 theorem allOutcomes (n : Nat) (pos : 0 < n) (v : Val) :
     evalActionM Surface.elabCfg (Model.env v) (translatedAction n).a =
       (instanceAtSize n pos).source.successors v := by
   unfold Source.successors
-  rw [instanceSize,actionShape]
+  rw [instanceSize]
   refine Eq.trans ?_ (checked.proof.next.preserves (ρ := Model.env v) (n := n))
-  rw [sourceShape]
-  exact choice_outcomes rfl (actorAgreement v)
+  rw [stepTargetShape,stepSourceShape]
+  exact outcomes (fun _ _ => atoms_eval _) stepCheck (defined_self v _ _)
 
 #print axioms allOutcomes
 run_cmd audit ``allOutcomes
+
+def initSource := abstrA domainVar (domainAt 2) (checked.proof.init.emit 2)
+def initTarget := abstrA domainVar (domainAt 2) (initialAction 2).a
+
+theorem initSourceShape (n : Nat) :
+    checked.proof.init.emit n = substA domainVar (domainAt n) initSource := by kernel_rfl
+theorem initTargetShape (n : Nat) :
+    (initialAction n).a = substA domainVar (domainAt n) initTarget := by domain_shape
+theorem initCheck : checkAction machineCfg [domainVar] initSource initTarget = true := by
+  decide +kernel
+
+theorem initialAgreement (n : Nat) (pos : 0 < n) :
+    evalActionM Surface.elabCfg (fun _ => none) (initialAction n).a =
+      (instanceAtSize n pos).source.initial := by
+  unfold Source.initial
+  rw [instanceSize]
+  refine Eq.trans ?_ (checked.proof.init.preserves (ρ := fun _ => none) (n := n))
+  rw [initTargetShape,initSourceShape]
+  exact outcomes (fun _ _ => atoms_eval _) initCheck (defined_closed _ _)
+
+#print axioms initialAgreement
+run_cmd audit ``initialAgreement
+
+def goalSource := (emitPreds 2 checked.proof.invs).map (abstr domainVar (domainAt 2))
+def goalTarget := (familyModel 2).invs.map (abstr domainVar (domainAt 2))
+
+theorem goalSourceShape (n : Nat) :
+    emitPreds n checked.proof.invs = goalSource.map (subst domainVar (domainAt n)) := by
+  kernel_rfl
+theorem goalTargetShape (n : Nat) :
+    (familyModel n).invs = goalTarget.map (subst domainVar (domainAt n)) := by domain_shape
+theorem goalCheck : checkPreds machineCfg ["self",domainVar] goalSource goalTarget = true := by
+  decide +kernel
+
+theorem observationsAgreement (n : Nat) (pos : 0 < n) (v : Val) :
+    (familyModel n).invs.map (evalM Surface.elabCfg .empty (Model.env v)) =
+      (instanceAtSize n pos).source.observations v := by
+  unfold Source.observations
+  rw [instanceSize]
+  refine Eq.trans ?_ (emit_preserves (ρ := Model.env v) (n := n) checked.proof.invs)
+  rw [goalSourceShape,goalTargetShape]
+  exact readings (fun _ _ => atoms_eval _) goalCheck (defined_self v _ _)
+
+#print axioms observationsAgreement
+run_cmd audit ``observationsAgreement
+
 /-- No translation or checker premise. Existentials link the outputs of each
 production reader to the input of the next and to the evaluated action. -/
 theorem productionAgreement (n : Nat) (pos : 0 < n) :

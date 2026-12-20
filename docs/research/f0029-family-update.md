@@ -54,10 +54,9 @@ The [M4 production proof](f0029-family-publish.md) extends it through
    set. The guard tests the map entry or set membership. The return
    updates the chosen key and inserts the same worker into the set.
 4. [FamilyOutcomes](../../formal/experimental/f0029/FamilyOutcomes.lean)
-   proves `actor_elements` by induction and `choice_outcomes` by equality
-   of the domain and pointwise equality of the actor computations.
-   `actorAgreement` discharges the two binding sequences by kernel
-   reduction for symbolic input and worker values. The existing
+   proves `actor_elements` by induction. The
+   [shared template proof](f0029-family-evaluation.md) checks the
+   two binding sequences under a symbolic actor domain. The existing
    [Body.preserves](../../formal/experimental/f0029/ModelLower.lean)
    connects the checked emission to source execution. No successor
    sorting, deduplication or permutation argument is needed.
