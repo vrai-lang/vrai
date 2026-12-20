@@ -1,4 +1,5 @@
 //! Exercised by experimental-rust-evidence-accept. No packet injection in the CLI.
+mod substitutions;
 use super::*;
 use crate::certified_strict::search::{collect, input::Call, observe, report};
 use std::{ffi::OsString, path::Path};
@@ -231,5 +232,6 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     reject(&two, "relabelled model and bindings", crossed, "staged packet differs")?;
     corrupt_events(&two)?;
     same_cover_substitutions(directory, &source, &one)?;
+    substitutions::run(directory, &source, &one, &two)?;
     Ok(())
 }
