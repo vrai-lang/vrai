@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Experimental F0029 Rust observation, version 1",
+  "description": "Input only. The checked reply is #/$defs/claim. External domain types and cross-field equality are specified in f0029-rust-evidence.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "requested", "observed", "options", "graph", "program", "settings", "requests", "mandatory",
+    "capture", "cached", "unchecked", "distinct", "exit", "kind", "cover", "rows", "name", "origin"
+  ],
+  "properties": {
+    "schema": { "const": "vrai.rust-search/1" },
+    "requested": { "$ref": "#/$defs/identity" },
+    "observed": { "$ref": "#/$defs/identity" },
+    "options": {
+      "description": "Scope.Invocation.options from the original parent argv, in order including repeats. Each pair is [name without leading dashes, written value or empty string for a flag]. B3 checks against its retained argv before and after checking.",
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "prefixItems": [{ "$ref": "#/$defs/text" }, { "type": "string" }]
+      }
+    },
+    "graph": {
+      "description": "Frozen ast_dump --inventory export. Decode as Surface.Graph and check the inventory independently.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "root", "models", "files", "lowered", "inventory"],
+      "properties": {
+        "entry": { "$ref": "#/$defs/text" }, "root": { "const": "." },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+        "lowered": { "type": "object" },
+        "inventory": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "program": {
+      "description": "Complete spock_ir::Program as executed. Preserve spans before SpockIR.decodeProgram.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "tys", "types", "consts", "state", "actions", "fns", "model"],
+      "properties": {
+        "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "tys": { "type": "array" }, "types": { "type": "array" }, "consts": { "type": "array" },
+        "state": { "$ref": "#/$defs/index" }, "actions": { "type": "array" },
+        "fns": { "type": "array" }, "model": { "type": "object" },
+        "derived": { "type": "object" }, "traits": { "type": "array" }, "opaque_fields": { "type": "array" }
+      }
+    },
+    "settings": {
+      "const": {
+        "backend": "Vm", "workers": 1, "gpu": false, "progress": false, "cache": false,
+        "max_distinct": null, "expected_distinct": null, "max_memory_bytes": null,
+        "coi": false, "por": false
+      }
+    },
+    "requests": {
+      "description": "Ordered effective inventory including repeated requests. Match each to its written Scope.OccId in the graph.",
+      "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/request" }
+    },
+    "mandatory": { "const": ["initialization", "type_checks"] },
+    "capture": { "$ref": "#/$defs/digest" },
+    "cached": { "const": false },
+    "unchecked": { "const": [] },
+    "distinct": { "type": "integer", "minimum": 1 },
+    "exit": { "enum": [0, 12] },
+    "kind": { "enum": ["ok", "invariant"] },
+    "cover": { "$ref": "#/$defs/states" },
+    "rows": {
+      "description": "Chronological IR path including repeats. Only F0029 newest-first replay reverses the mapped path.",
+      "$ref": "#/$defs/states"
+    },
+    "name": { "type": "string" },
+    "origin": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/identity" }] }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": { "const": "ok" }, "exit": { "const": 0 },
+        "cover": { "minItems": 1, "uniqueItems": true }, "rows": { "const": [] },
+        "name": { "const": "" }, "origin": { "type": "null" }
+      }
+    },
+    {
+      "properties": {
+        "kind": { "const": "invariant" }, "exit": { "const": 12 },
+        "cover": { "const": [] }, "rows": { "minItems": 1 },
+        "name": { "minLength": 1 }, "origin": { "$ref": "#/$defs/identity" }
+      }
+    }
+  ],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64 },
+    "text": { "type": "string", "minLength": 1 },
+    "index": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "identity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["entry", "model", "bindings", "sources", "graph", "settings", "tools", "run"],
+      "properties": {
+        "entry": { "$ref": "#/$defs/text" },
+        "model": { "$ref": "#/$defs/text" },
+        "bindings": { "$ref": "#/$defs/digest" },
+        "sources": { "$ref": "#/$defs/digest" },
+        "graph": { "$ref": "#/$defs/digest" },
+        "settings": { "$ref": "#/$defs/digest" },
+        "tools": { "$ref": "#/$defs/digest" },
+        "run": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "request": {
+      "description": "Exact spock_report::evidence::Request, restricted to a resolved invariant with Origin::Setting.",
+      "type": "object", "additionalProperties": false, "required": ["key", "resolution"],
+      "properties": {
+        "resolution": { "const": "resolved" },
+        "key": {
+          "type": "object", "additionalProperties": false,
+          "required": ["model", "kind", "name", "specialization", "occurrence", "origin"],
+          "properties": {
+            "model": {
+              "type": "object", "additionalProperties": false, "required": ["entry", "binding"],
+              "properties": {
+                "entry": { "$ref": "#/$defs/text" },
+                "binding": {
+                  "type": "object", "additionalProperties": false, "required": ["model", "bindings"],
+                  "properties": { "model": { "$ref": "#/$defs/text" }, "bindings": { "const": {} } }
+                }
+              }
+            },
+            "kind": { "const": "invariant" },
+            "name": { "$ref": "#/$defs/text" },
+            "specialization": { "const": [] },
+            "occurrence": { "$ref": "#/$defs/index" },
+            "origin": {
+              "type": "object", "additionalProperties": false, "required": ["setting"],
+              "properties": {
+                "setting": {
+                  "type": "object", "additionalProperties": false, "required": ["site", "position"],
+                  "properties": {
+                    "position": { "$ref": "#/$defs/index" },
+                    "site": {
+                      "description": "Resolved function declaration span in the IR file table. Scope.OccId carries the separate written request span.",
+                      "type": "object", "additionalProperties": false, "required": ["file", "lo", "hi"],
+                      "properties": {
+                        "file": { "$ref": "#/$defs/text" },
+                        "lo": { "$ref": "#/$defs/index" },
+                        "hi": { "$ref": "#/$defs/index" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "states": {
+      "description": "Raw spock_ir::Value state rows. Require lossless SpockIR.decodeVal/encodeVal and the executed program's state type.",
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["Struct"],
+        "properties": {
+          "Struct": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{ "$ref": "#/$defs/index" }, { "type": "array" }]
+          }
+        }
+      }
+    },
+    "claim": {
+      "description": "Success only after all links including Scope.Bound, the source verdict, F0020 and B1 closure or B2 replay. Input is the SHA-256 of the exact staged input bytes.",
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "input", "run", "model", "result"],
+      "properties": {
+        "schema": { "const": "vrai.rust-search-claim/1" },
+        "input": { "$ref": "#/$defs/digest" },
+        "run": { "$ref": "#/$defs/digest" },
+        "model": { "$ref": "#/$defs/text" },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object", "additionalProperties": false, "required": ["kind", "entries"],
+              "properties": { "kind": { "const": "closure" }, "entries": { "type": "integer", "minimum": 1 } }
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "name", "occurrence", "slot", "traceStates"],
+              "properties": {
+                "kind": { "const": "invariant" }, "name": { "$ref": "#/$defs/text" },
+                "occurrence": { "$ref": "#/$defs/index" }, "slot": { "$ref": "#/$defs/index" },
+                "traceStates": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

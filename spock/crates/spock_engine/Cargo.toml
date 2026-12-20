@@ -11,6 +11,7 @@ repository.workspace = true
 keep-bridge = []
 experimental-history-goals = ["spock_types/experimental-ghost-carriers"]
 experimental-certified-run = ["dep:serde_json"]
+experimental-rust-evidence = ["experimental-certified-run"]
 
 [dependencies]
 serde_json = { workspace = true, optional = true }

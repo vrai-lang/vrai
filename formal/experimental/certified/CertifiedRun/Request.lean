@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Accept
 import Pipeline.Lowering.Check
-import Pipeline.Witness
+import Pipeline.WitnessCore
 import SpockIR.ValueJson
 import CertifiedRun.Cover
 
