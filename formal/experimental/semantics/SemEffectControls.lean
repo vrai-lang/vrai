@@ -414,6 +414,20 @@ theorem expression_root_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
+/-- Pure calls on self resolve on the caller's owner. The second carrier's
+derived field reaches a helper chain even when no action calls its methods. -/
+theorem pure_self_calls :
+    ([
+      ([var7PureUnknown, var7PureForeign, var7PureStatic, var7PureArity, var7PureNested,
+        var7PureOpArg, var7PureTail, var7PureCollision], "unsupported use of an instance"),
+      ([var7PureHelper, var7PureFreeCaller, var7PureChainMissing], "instance in a function"),
+      ([var7PureDerived], "instance in a derived field")
+    ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
+      gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
+    [var7PureSplit, var7PureDerivedCall, var7PureChainOk].all
+      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+  decide +kernel
+
 /-- The four pilot selections still enter the evaluator with these checks enabled. -/
 theorem pilot_ready :
     [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
@@ -438,6 +452,7 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.admission_refusals
 #print axioms SourceSem.EffectControls.keyed_caller_refusals
 #print axioms SourceSem.EffectControls.expression_root_admission
+#print axioms SourceSem.EffectControls.pure_self_calls
 #print axioms SourceSem.EffectControls.pilot_ready
 #print axioms SourceSem.EffectControls.bounded_keys
 #print axioms SourceSem.EffectControls.keyed_log_counts

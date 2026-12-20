@@ -1726,6 +1726,111 @@
    "message": "E::new is an action: bind it with `let h = E::new(..);`"
   }
  },
+ "var7_pure_arity.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "S::bogus takes 0 arguments, not 1"
+  }
+ },
+ "var7_pure_chain_missing.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "missing is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_chain_ok.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_pure_collision.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_derived.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_derived_call.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_pure_foreign.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_free_caller.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`self` exists only in a method that takes it"
+  }
+ },
+ "var7_pure_helper.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_nested.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "missing is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_op_arg.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_split.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_pure_static.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`S` has no method bogus"
+  }
+ },
+ "var7_pure_tail.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "missing is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
+ "var7_pure_unknown.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "bogus is an action: bind its state with `let s = ..;` or take it as the step"
+  }
+ },
  "var7_qualified_self.spock": {
   "exit": 150,
   "m": {

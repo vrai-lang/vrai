@@ -333,6 +333,21 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7PairDrop, "m", false, true),
     (var7PairedOpaque, "m", false, true),
     (var7PrivateCtor, "m", false, true),
+    (var7PureArity, "m", false, true),
+    (var7PureChainMissing, "m", false, true),
+    (var7PureChainOk, "m", true, true),
+    (var7PureCollision, "m", false, true),
+    (var7PureDerived, "m", false, true),
+    (var7PureDerivedCall, "m", true, true),
+    (var7PureForeign, "m", false, true),
+    (var7PureFreeCaller, "m", false, true),
+    (var7PureHelper, "m", false, true),
+    (var7PureNested, "m", false, true),
+    (var7PureOpArg, "m", false, true),
+    (var7PureSplit, "m", true, true),
+    (var7PureStatic, "m", false, true),
+    (var7PureTail, "m", false, true),
+    (var7PureUnknown, "m", false, true),
     (var7QualifiedSelf, "m", false, true),
     (var7ReadAsInst, "m", false, true),
     (var7ReadSpecAction, "m", false, true),
@@ -346,7 +361,12 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootDerivedHandle, "m", false, true),
     (var7RootDerivedLabel, "m", false, true),
     (var7RootDerivedLocal, "m", false, true),
-    (var7RootDerivedOk, "m", true, true),
+    (var7RootDerivedOk, "m", true, true)
+  ]
+
+private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
+
+private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (var7RootFnLabel, "m", false, true),
     (var7RootFnPositional, "m", true, true),
     (var7RootPlainFn, "m", false, false),
@@ -361,12 +381,7 @@ private def batch8 : List (Surface.Graph × String × Bool × Bool) := [
     (var7SiblingHandler, "m", false, true),
     (var7SpecInStep, "m", false, true),
     (var7SpecIndirect, "m", false, true),
-    (var7SpecViaHandler, "m", false, true)
-  ]
-
-private theorem batch8_ok : batch8.all agreesRow = true := by decide +kernel
-
-private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
+    (var7SpecViaHandler, "m", false, true),
     (var7Successive, "m", true, true),
     (var7TableNoBinding, "m", false, true),
     (var7TypeAlias, "m", false, true),
@@ -383,7 +398,12 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UnusedGuard, "m", true, true),
     (var7UpdateLabelKey, "m", false, true),
     (var7UpdateLabelPlain, "m", false, true),
-    (var7UpdateLabelValue, "m", false, true),
+    (var7UpdateLabelValue, "m", false, true)
+  ]
+
+private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
+
+private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (var7UpdateLabels, "mem", false, true),
     (var7UpdateLabels, "tail", false, true),
     (var7Variant, "m", false, true),
@@ -399,12 +419,7 @@ private def batch9 : List (Surface.Graph × String × Bool × Bool) := [
     (varHandlerLiteral, "good", false, true),
     (varInitFreshDroppedTuple, "good", false, true),
     (varInitFreshTuple, "good", false, true),
-    (varInitFreshTwice, "good", false, true)
-  ]
-
-private theorem batch9_ok : batch9.all agreesRow = true := by decide +kernel
-
-private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
+    (varInitFreshTwice, "good", false, true),
     (varInstRebindTuplepat, "good", false, true),
     (varKeyAliasTwoTakes, "good", false, true),
     (varKeyNestedLet, "good", true, true),
@@ -422,7 +437,12 @@ private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (varNestedUse, "good", true, true),
     (varQuantBinder, "good", true, true),
     (varSelfBlockalias, "good", false, true),
-    (varSelfFnarg, "good", false, true),
+    (varSelfFnarg, "good", false, true)
+  ]
+
+private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
+
+private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
     (varSelfIfalias, "good", false, true),
     (varSelfRecordLocal, "good", false, true),
     (varSelfTuple, "good", false, true),
@@ -437,12 +457,7 @@ private def batch10 : List (Surface.Graph × String × Bool × Bool) := [
     (writeRead, "mem", true, true),
     (writeRead, "tail", true, true),
     (writeRead, "zero", true, true),
-    (twoCounters, "m", true, true)
-  ]
-
-private theorem batch10_ok : batch10.all agreesRow = true := by decide +kernel
-
-private def batch11 : List (Surface.Graph × String × Bool × Bool) := [
+    (twoCounters, "m", true, true),
     (initOrder, "m", true, true),
     (keyedLog, "mem", true, true),
     (keyedLog, "tail", true, true)

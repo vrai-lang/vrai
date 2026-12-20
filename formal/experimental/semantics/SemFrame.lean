@@ -213,8 +213,8 @@ An action's body is statements and a tail.
   - `self`, `self.m(args)` with pure arguments, or `any` arms and blocks of these, with no
     live instance.
 * A pure expression names no instance, no handle field of `self`, no `self` as a value, no
-  action of `self`, no operation of a bound interface, no record literal, and no construct
-  this check does not look inside.
+  operation of a bound interface, no record literal, and no construct this check does not
+  look inside. Calls on `self` must resolve to functions of its owner, including derived fields.
 * A function touches no instance. Borrowed operations are reads, even if declared
   `action`. The pilot does not evaluate reads through an instance and refuses them.
 * No parameter of a method or function has a type that names the state, a handler struct or
@@ -264,11 +264,11 @@ def irrefutable : Pattern → Bool
 method on `self`, `self` for `self` as a value, `x` for a local, `A::b` for a longer path, and
 `?` for a construct this check does not look inside: record literals, `any`, nested `require`s
 and refutable `let`s included. A call of `one_of` shows as the name `one_of`. `self` as the receiver of a
-field or method is not a value. -/
-def mentions : Nat → Expr → List String
+field or method is not a value. The caller decides which calls on `self` are allowed. -/
+def mentions (allowed : String → Nat → Bool) : Nat → Expr → List String
   | 0, _ => ["?"]
   | n + 1, .mk k _ =>
-    let go := mentions n
+    let go := mentions allowed n
     let blk : Block → List String := fun
       | .mk ss t _ => (ss.flatMap fun
           | .let_ p _ e _ => (if irrefutable p then [] else ["?"]) ++ go e
@@ -284,7 +284,8 @@ def mentions : Nat → Expr → List String
     | .path ⟨s :: segs, _⟩ => [segs.foldl (fun acc t => acc ++ "::" ++ t.text) s.text]
     | .path ⟨[], _⟩ => ["?"]
     | .field (.mk .selfValue _) f => ["self." ++ f.text]
-    | .method (.mk .selfValue _) m as => ("self()." ++ m.text) :: args as
+    | .method (.mk .selfValue _) m as =>
+        (if allowed m.text as.length then "self()." ++ m.text else "?") :: args as
     | .field a _ | .unary _ a | .component a _ _ => go a
     | .tuple xs | .set xs | .seq xs => xs.flatMap go
     | .binary _ a b | .index a b | .range a b _ => go a ++ go b
@@ -306,7 +307,7 @@ structure HCtx where
   /-- The fields holding one instance, and the tables of instances, with their interfaces. -/
   plainI : List (String × String)
   keyedI : List (String × String)
-  acts : List FnItem
+  methods : List FnItem
   /-- Look up the declaration before deciding whether a call consumes a slot. -/
   operations : List (String × TraitMethod)
   restricted : List String
@@ -317,6 +318,16 @@ def HCtx.operation (c : HCtx) (i op : String) : Option TraitMethod :=
 
 def HCtx.plain (c : HCtx) : List String := c.plainI.map (·.1)
 def HCtx.keyed (c : HCtx) : List String := c.keyedI.map (·.1)
+
+/-- A call on self requires a unique declaration on this owner. A derived
+field and an action of the same name must not mask one another. -/
+def HCtx.resolves (c : HCtx) (kind : FnKind) (name : String) (arity : Nat) : Bool :=
+  match c.methods.filter (·.name.text == name) with
+  | [f] => f.kind == kind && f.selfParam.isSome && f.params.length == arity
+  | _ => false
+
+def HCtx.forBody (c : HCtx) (f : FnItem) : HCtx :=
+  if f.selfParam.isSome then c else { c with methods := [] }
 
 structure Handles where
   /-- Every instance bound so far, with its origin. -/
@@ -335,9 +346,9 @@ structure Handles where
 def Handles.live (hs : Handles) : List (String × Origin) := hs.insts.filter (·.1 ∉ hs.used)
 
 def pureE (c : HCtx) (hs : Handles) (e : Expr) : Bool :=
-  (mentions 256 e).all fun x =>
+  (mentions (c.resolves .fn) 256 e).all fun x =>
     x ≠ "?" && x ≠ "self" && !((c.plain ++ c.keyed).any fun f => x = "self." ++ f) &&
-      !(c.acts.any fun m => x = "self()." ++ m.name.text) && !(hs.insts.any (·.1 = x)) &&
+      !(hs.insts.any (·.1 = x)) &&
       !(c.restricted.any fun i => x.startsWith (i ++ "::")) &&
       !(hs.committed && x = "one_of")
 
@@ -463,7 +474,7 @@ def stateTail (c : HCtx) (hs : Handles) : Nat → Expr → Bool
     match k with
     | .selfValue => true
     | .method (.mk .selfValue _) m as =>
-      c.acts.any (fun f => f.name.text == m.text && f.selfParam.isSome && f.params.length == as.length) &&
+      c.resolves .action m.text as.length &&
         as.all fun | .mk label v => label.isNone && pureE c hs v
     | .any bs (.arms as) => bs.all dom && as.all (stateTail c hs n)
     | .any bs (.block (.mk [] t _)) => bs.all dom && stateTail c hs n t
@@ -504,7 +515,7 @@ def blockHandles (c : HCtx) (params : List String) (mayMake : Bool) : Block → 
 
 /-- The methods `self` calls from a body. -/
 def selfCalls (f : FnItem) : List String :=
-  (mentions 256 (.mk (.block f.body) f.span)).filterMap fun x =>
+  (mentions (fun _ _ => true) 256 (.mk (.block f.body) f.span)).filterMap fun x =>
     if x.startsWith "self()." then some (x.drop 7).toString else none
 
 /-- The methods reachable from `next` by calls on `self`. -/
@@ -602,16 +613,22 @@ def definedTwice (items : List Item) : Option String :=
   methods.findSome? fun m =>
     if (methods.filter (· = m)).length > 1 then some ("a method defined twice: " ++ m) else none
 
+/-- All inherent, monomorphic impl blocks of one owner, in declaration order. -/
+def inherentMethods (items : List Item) (owner : String) : List FnItem :=
+  items.flatMap fun
+    | .impl i => if i.ty.text = owner ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items else []
+    | _ => []
+
 /-- The discipline over every method and function: no parameter type names one of `bad` (the
 state, the handler structs, the interfaces); an action is checked by `blockHandles`, with
 `I::new()` allowed only outside the step; a function must be pure. -/
 def methodsHandles (bound : List String) (plainI keyedI : List (String × String))
-    (operations : List (String × TraitMethod)) (bad : List String) (methods functions : List FnItem)
+    (operations : List (String × TraitMethod)) (bad : List String) (methods derived functions : List FnItem)
     (next : String) (blocking : List (String × String)) : Option String :=
-  let c : HCtx := ⟨bound, plainI, keyedI,
-    methods.filter (·.kind == .action), operations, bad, blocking⟩
+  let c : HCtx := ⟨bound, plainI, keyedI, methods ++ derived, operations, bad, blocking⟩
   let step := stepReach methods next
   (methods ++ functions).findSome? fun f =>
+    let c := c.forBody f
     let params := f.params.map fun | .mk n _ _ => n.text
     if !(f.params.all fun | .mk _ t _ => typeOk bad 64 t) then some "instance or state as a parameter"
     else if f.kind == .action then blockHandles c params (f.name.text ∉ step) f.body
@@ -820,18 +837,28 @@ def fnIssue (r : Roles) (owner : Option String) (f : FnItem) : Option String :=
 
 /-- A carrier's derived fields are read like stored fields. Rust checks these
 even if there is no explicit read in an action (effects/mod.rs, check_file). -/
-def derivedIssue (r : Roles) (s : StructItem) : Option String :=
+def derivedIssue (r : Roles) (items : List Item) (s : StructItem) : Option String :=
+  if s.derived.isEmpty then none else
   let plain := plainIfaces r.ifaces s
   let keyed := keyedIfaces r.ifaces s
-  let c : HCtx := ⟨r.ifaces, plain, keyed, [], [], "Self" :: (r.ifaces ++ r.protectedTypes), []⟩
-  s.derived.findSome? fun f =>
-    (fnIssue r (some s.name.text) f).orElse fun _ =>
-      if (!plain.isEmpty || !keyed.isEmpty) && !pureE c {} (.mk (.block f.body) f.span)
-      then some "instance in a derived field" else none
+  if let some w := s.derived.findSome? (fnIssue r (some s.name.text)) then some w
+  else if plain.isEmpty && keyed.isEmpty then none
+  else
+    -- Even a carrier outside the selected state can call a helper from a derived field.
+    let methods := inherentMethods items s.name.text
+    let c : HCtx := ⟨r.ifaces, plain, keyed, methods ++ s.derived, [],
+      "Self" :: (r.ifaces ++ r.protectedTypes), []⟩
+    let impure := fun (f : FnItem) => !pureE (c.forBody f) {} (.mk (.block f.body) f.span)
+    let deps := methods.map fun f => (f.name.text, selfCalls f)
+    let called := follow deps.length deps (s.derived.flatMap selfCalls)
+    if s.derived.any impure then some "instance in a derived field"
+    else if methods.any (fun f => f.name.text ∈ called && impure f)
+      then some "instance in a function"
+    else none
 
 /-- Run positional-argument checks even in a unit with no effects, and even in
 unreached functions. Only the representation checks depend on type reachability. -/
-def itemIssue (r : Roles) (seen : List String) (item : Item) : Option String :=
+def itemIssue (r : Roles) (items : List Item) (seen : List String) (item : Item) : Option String :=
   let active := fun (key : String) => !r.ifaces.isEmpty && key ∈ seen
   let bound := boundsIssue (bodyIssue (r.ifaces ++ r.protectedTypes) r.protectedTypes [] 256) 64
   let fnBounds := fun (f : FnItem) => (f.ret :: params f).findSome? bound
@@ -851,7 +878,7 @@ def itemIssue (r : Roles) (seen : List String) (item : Item) : Option String :=
       else if s.derived.any (bad ·.ret) then some "opaque derived field" else none
     malformed.orElse fun _ =>
       (s.fields.findSome? (bound ·.ty)).orElse fun _ =>
-        (s.derived.findSome? fnBounds).orElse fun _ => derivedIssue r s
+        (s.derived.findSome? fnBounds).orElse fun _ => derivedIssue r items s
   | .type t =>
     let ts := payloads t.def_
     if active t.name.text && ts.any (containsName (r.ifaces ++ r.protectedTypes) 64)
@@ -873,7 +900,7 @@ def check (items : List Item) (names : List String) (bindings : List Expr) : Opt
   let r := roles names items
   let seen := if names.isEmpty then [] else reached items
   if "" ∈ seen then some "type reachability depth" else
-  (items.findSome? (itemIssue r seen)).orElse fun _ =>
+  (items.findSome? (itemIssue r items seen)).orElse fun _ =>
     let opaqueNames := r.ifaces ++ r.protectedTypes
     bindings.findSome? (bodyIssue opaqueNames opaqueNames [] 256)
 
@@ -981,9 +1008,7 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
   let state ← opt "state struct" (items.findSome? fun
     | .struct s => if s.name.text = io.text ∧ s.typeParams = [] then some s else none
     | _ => none)
-  let methods := items.foldr (fun it acc => match it with
-    | .impl i => if i.ty.text = io.text ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items ++ acc else acc
-    | _ => acc) []
+  let methods := inherentMethods items io.text
   let functions := items.filterMap fun | .fn f => some f | _ => none
   let structs := items.filterMap fun | .struct s => some s | _ => none
   -- Implementations and derived fields use their owner, free functions and bindings the state.
@@ -1031,7 +1056,7 @@ private def readFrameBody (g : Graph) (m : String) : Res Frame := do
         some "instance in an unsupported field"
       else methodsHandles names (plainIfaces names state) (keyedIfaces names state)
         (bound.flatMap fun (i, b) => b.iface.items.map (i, ·))
-        ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods functions
+        ("Self" :: state.name.text :: names ++ bound.map (·.2.struct.name.text)) methods state.derived functions
         nm.text (Commitment.blocking items bound) with
   | some w => .gap (.frame ("handle discipline: " ++ w))
   | none => pure ()

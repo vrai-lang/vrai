@@ -74,7 +74,7 @@ the returned instance. The four pilot selections use inferred types here.
 
 ### Expression roots at frame admission
 
-The current table has 355 selections across 278 files, including 252 effect
+At `fa1a36bb7` the table had 355 selections across 278 files, including 252 effect
 selections. The 18 added files give 19 selections. With lowering erased,
 `cde1c187b` loaded all 19. Rust rejected 14. `expression_root_admission`
 checks the 14 precise frame refusals and the five positive loads. This is
@@ -94,13 +94,40 @@ It now refuses. Totals are 27 READY, 71 GAP, 311 REFUSE, 55 PASS and two PARSE.
 The stricter source checks can still refuse a Rust-accepted binding, for
 example an empty local set annotated with the concrete handler type.
 
+### Pure calls on self (row 61)
+
+Rust [walk.rs](../../../spock/crates/spock_types/src/effects/walk.rs#L293-L310)
+requires the carrier method to resolve to a function. The pilot now checks
+the declaration on the receiver's owner before accepting the call. It also
+checks the receiver and arity. The action tail still requires an action.
+`pure_self_calls` checks the outcomes with lowering erased.
+
+| Check | Controls |
+|---|---|
+| Owner and declaration | Refuse [an unknown method](../../../formal/experimental/semantics/fixtures/var7_pure_unknown.spock) and [a method defined only on the handler](../../../formal/experimental/semantics/fixtures/var7_pure_foreign.spock). Allow [a separate impl on the state](../../../formal/experimental/semantics/fixtures/var7_pure_split.spock). |
+| Receiver and arguments | Refuse [a receiverless target](../../../formal/experimental/semantics/fixtures/var7_pure_static.spock), [a call on self inside a free function](../../../formal/experimental/semantics/fixtures/var7_pure_free_caller.spock) and [the wrong arity](../../../formal/experimental/semantics/fixtures/var7_pure_arity.spock). |
+| Recursive positions | Check [a helper body](../../../formal/experimental/semantics/fixtures/var7_pure_helper.spock) and arguments to [a function](../../../formal/experimental/semantics/fixtures/var7_pure_nested.spock), [an operation](../../../formal/experimental/semantics/fixtures/var7_pure_op_arg.spock) and [a tail action](../../../formal/experimental/semantics/fixtures/var7_pure_tail.spock). |
+| Derived fields | Admit [a derived function](../../../formal/experimental/semantics/fixtures/var7_pure_derived_call.spock). Refuse [an unresolved call in its body](../../../formal/experimental/semantics/fixtures/var7_pure_derived.spock) and [an action sharing its name](../../../formal/experimental/semantics/fixtures/var7_pure_collision.spock). Follow calls from a second carrier's derived field through [two helpers](../../../formal/experimental/semantics/fixtures/var7_pure_chain_missing.spock) even when the state never names those helpers. The [resolved twin](../../../formal/experimental/semantics/fixtures/var7_pure_chain_ok.spock) loads. |
+
+Of these 15 additional selections, `fa1a36bb7` loaded all 11 new negative
+cases and all three positives. It already refused the collision, which
+guards against allowing a derived function to hide an action. The current
+table has 370 selections across 293 files, including 267 effect selections.
+Only `unknown_pure` changed in the original 466 runs, leaving 26 READY,
+71 GAP, 312 REFUSE, 55 PASS and two PARSE.
+
+This check covers direct calls on `self` in the pilot's pure expressions.
+It does not establish argument types or evaluation of derived functions.
+Field lookup remains separate. Replacing `self.bogus()` with `self.bogus`
+in the unknown-method control produces a new probe outside the 466 runs.
+Rust reports `` `S` has no field bogus `` and Lean loads it.
+
 ### Remaining READY cases
 
 | Rule IDs | Runs | Outstanding check |
 |---|---:|---|
 | 23 | 3 | Duplicate methods in files with no selected binding. |
 | 24, 31–34 | 8 | Duplicate interface selection, unknown impl trait or type, three invalid trait arities, a derived-method collision and a duplicate free function. |
-| 61 | 1 | An unknown method in a pure expression. |
 | 127, 129, 139 | 6 | Three malformed generic traits, an unsatisfied generic implementation, generic functions and ghost fields. |
 | 140, 142 | 6 | Duplicate structs, fields, constants or parameters, an init receiver and a step using absent self. |
 | 143–144 | 3 | Wrong operation argument type, handler field value type or operation return expression type. |
