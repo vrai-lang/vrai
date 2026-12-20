@@ -74,8 +74,8 @@ experimental-semantics-domain runner out:
         done
     fi
     [[ -n "$py" ]] || { echo "need Python 3.10 or newer, or set PYTHON" >&2; exit 1; }
-    "$py" -B firewall.py --generic SemVerdict SemDomain SemOutcome
-    "$py" -B firewall.py --domain SemOutcomeLostUpdate
+    "$py" -B firewall.py --generic SemVerdict SemEngine SemDomain SemOutcome
+    "$py" -B firewall.py --domain SemOutcomeLostUpdate SemEngineControls
     version=$(cat ../../Surface/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     check_module() {
@@ -85,11 +85,14 @@ experimental-semantics-domain runner out:
         check_module "$m" > /dev/null
     done
     : > "$out/domain.txt"
-    for m in SemDomain SemOutcome SemOutcomeLostUpdate; do
+    for m in SemEngine SemEngineControls SemDomain SemOutcome SemOutcomeLostUpdate; do
         check_module "$m" >> "$out/domain.txt"
     done
     cat "$out/domain.txt"
-    for t in finite_claim source_closure source_replay receipt_sound one_proc_claim two_procs_claim; do
+    for t in orders_agree_iff engine_none_iff reported_agree replay_engine checkReported_iff two_faults \
+        false_then_fault step_fault_and_false step_fault_and_fault range_and_fault finite_claim \
+        source_closure source_replay source_reported receipt_sound receipt_reported one_proc_claim \
+        two_procs_claim two_procs_reported; do
         grep -q "\.$t' depends on axioms" "$out/domain.txt"
     done
     if grep -E "depends on axioms" "$out/domain.txt" | sed 's/.*\[//; s/\].*//' | tr ',' '\n' \
@@ -106,7 +109,7 @@ experimental-semantics-audit runner out:
     runner={{quote(runner)}}
     out={{quote(out)}}
     [[ "$runner" = /*/lane_lean.py && "$out" = /* ]]
-    [[ -f "$out/SemOutcomeLostUpdate.olean" ]] || { echo "experimental-semantics-audit: run the domain recipe on $out first" >&2; exit 1; }
+    [[ -f "$out/SemOutcomeLostUpdate.olean" && -f "$out/SemEngineControls.olean" ]] || { echo "experimental-semantics-audit: run the domain recipe on $out first" >&2; exit 1; }
     py="${PYTHON:-}"
     if [[ -z "$py" ]]; then
         for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do

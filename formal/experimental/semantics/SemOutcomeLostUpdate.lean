@@ -47,6 +47,22 @@ theorem two_procs_claim {p : Check.St}
   source_replay (call := engine "two_procs") plainCheckerAccepts two_procs_bound two_procs_agrees
     two_procs_reads two_procs_replay_checked
 
+/-- The engine's order names the same failure as `diagnose` on the lost update trace, so
+the reported `State::no_lost_update` is certified. -/
+theorem two_procs_reported_checked :
+    checkReported lostUpdate "two_procs" VerdictControls.twoProcs VerdictControls.lost = true := by
+  decide +kernel
+
+open SourceSem.VerdictControls in
+theorem two_procs_reported {p : Check.St}
+    (plainCheckerAccepts : Check.checkModel lostUpdate "two_procs" false = .ok p) :
+    FiniteViolation lim lostUpdate "two_procs" (engine "two_procs").options twoProcs lost ∧
+      EngineNames lostUpdate "two_procs" twoProcs lost ∧
+      Agrees lostUpdate "two_procs" bindingTwo ∧
+      bindingTwo.reads (.predicateFalse 0) = some (.invariant lostOcc) :=
+  source_reported (call := engine "two_procs") plainCheckerAccepts two_procs_bound
+    two_procs_agrees two_procs_reads two_procs_reported_checked
+
 end SourceSem.Outcome.LostUpdate
 
 #print axioms SourceSem.Outcome.LostUpdate.one_proc_agrees
@@ -54,3 +70,5 @@ end SourceSem.Outcome.LostUpdate
 #print axioms SourceSem.Outcome.LostUpdate.two_procs_reads
 #print axioms SourceSem.Outcome.LostUpdate.one_proc_claim
 #print axioms SourceSem.Outcome.LostUpdate.two_procs_claim
+#print axioms SourceSem.Outcome.LostUpdate.two_procs_reported_checked
+#print axioms SourceSem.Outcome.LostUpdate.two_procs_reported
