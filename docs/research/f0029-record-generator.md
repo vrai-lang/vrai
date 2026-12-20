@@ -166,6 +166,23 @@ with 815.3 MiB peak. The three axiom reports used the same standard
 axioms. The installed gate separately requires an incomplete family
 result without a certificate and a certified deadlock at the anchor.
 
+The installed `deadlock` gate passed at `467350569`. Both commands used
+the same source bytes and graph (`159654f8cb89`) with deadlock checking
+enabled. Each made one automatic attempt.
+
+| Domain | Exit and conclusion | Elapsed s | Command peak MiB | Verifier s |
+| --- | --- | ---: | ---: | ---: |
+| All positive peer counts | 15, open `RecordStep` goal `live` | 22.81 | 1286.8 | none |
+| Two peers | 1, `required_violation` for deadlock | 5.57 | 876.8 | 2.99 |
+
+The open family result carried no artifact, verifier result or receipt.
+The anchor receipt (`4bddbb5c24c5`) refutes the mandatory deadlock check.
+The CLI stops at failure. The evidence that both user predicates hold
+even in the other reachable states comes from the separate closure proof.
+Rechecking the actual CLI path and closure took 6.61 s across three
+guarded leaves, with a largest peak of 876.7 MiB. All three printed
+axiom reports used only `propext`, `Classical.choice` and `Quot.sound`.
+
 ## Checking whether the actor must vary
 
 The `variation` recipe takes the host directory, author file, SHA-256,
@@ -186,18 +203,32 @@ independently authored case.
 
 ## Handwritten obligations
 
-The installed path consumes the model, carrier and user requests. On the
-barrier the author supplies the protocol invariant and a strengthening
-relating the booted set, seats and phase. The generator supplies the enum
-restrictions, representation, initialization, checks, preservation and
-progress proofs. There is no handwritten actor index, target expression
-or per-family Lean proof in that path. The exact trace expectations and
-four-state closure above are handwritten test oracles only.
+| Contributor | Work on the barrier and its controls | Reuse on another supported input |
+| --- | --- | --- |
+| Protocol author | Supply the model, carrier, `property` and `strengthening`. The latter relates set membership, the seat map and the phase. | Supply an inductive collection of ordinary predicates. The generator does not discover arbitrary relations between fields. |
+| Record generator | Derive the enum restrictions, reflect both observations, prove initialization and seven guarded returns, and discharge one progress goal. | Generate one preservation obligation per return, covering every possible actor. Only the progress proof can choose a witness. |
+| Shared kernel proofs | Combine representation and observation proofs with induction, model evidence and production request agreement. | No per-input Lean edits, handwritten target terms, witness indices or protocol dispatch. The original policy and ordered requests stay in the result. |
+| Regression authors | Specify the expected six-state failure, the blocked three-state path, the four-state closure and corruptions. | These checks run outside certification. The separate actor test searches for its own paths and verifies them against the selected source. |
 
-The proof still depends on the supported record layout, expressible
-guards and updates, and an inductive collection of supplied predicates.
-It does not infer arbitrary relationships between sets and tables.
-The installed proof establishes structural safety with production request
-agreement. Production translation and outcome agreement for a new family
-remain separate proof obligations. The existing production theorems for
-the development families are outside this gate.
+The [author guide](../../formal/experimental/f0029/generator/VariationAuthorGuide.md)
+gives the supported record layout and syntax. A legal input can still
+leave an open goal. An incomplete attempt is neither a certificate nor
+a counterexample.
+
+### Production boundary
+
+`structuralEverySize` identifies the checked input used by induction with
+the input used by the generated model proof. The latter covers initial
+outcomes, ordered successors, multiplicity, faults and predicate evaluation
+for the emitted model. `agreedEverySize` adds production reader agreement.
+The trust boundary includes CLI binding, the templates and verifier
+installation, Surface export and quotation, and the stock Lean kernel.
+
+For a new family the [production bridge](f0029-receipt-bridge.md) still
+needs its template comparison and a proof of
+[`Generated.Realized n`](../../formal/experimental/f0029/bridge/ReceiptGenerated.lean)
+for every positive size. Production `Tr.accept` must succeed on the
+resized graph and the resulting model must equal the specialized
+candidate. The installed structural certificate alone supplies neither
+fact. No family-specific translation proofs were rebuilt here and no
+new production `ElabSafe` claim follows from these measurements.
