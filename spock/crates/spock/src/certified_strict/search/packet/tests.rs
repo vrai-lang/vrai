@@ -148,17 +148,47 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
         .canonicalize()?;
     let one = capture(directory, &source, "one_proc")?;
     let two = capture(directory, &source, "two_procs")?;
+    let commit = capture(directory, &source.with_file_name("tcommit.spock"), "three_rms")?;
     assert_eq!(one.output.status.code(), Some(0));
     assert_eq!(two.output.status.code(), Some(12));
+    assert_eq!(commit.output.status.code(), Some(0));
+    assert_eq!(commit.observed.cover.len(), 34);
     assert_eq!(one.observed.cover.len(), 3);
     assert_ne!(one.frozen.run, two.frozen.run);
-    for c in [&one, &two] {
+    assert_ne!(commit.frozen.run, one.frozen.run);
+    assert_ne!(commit.frozen.run, two.frozen.run);
+    for c in [&one, &two, &commit] {
         let folder = Path::new(&scratch).join(&c.frozen.selection.model);
         fs::create_dir(&folder)?;
         fs::write(folder.join("stdout"), &c.output.stdout)?;
         fs::write(folder.join("stderr"), &c.output.stderr)?;
         fs::write(folder.join("rust-run.json"), &c.stage()?.bytes)?;
     }
+    let other = serde_json::to_value(one.packet()?)?;
+    reject(&commit, "Lost Update for tcommit", other.clone(), "staged cover differs")?;
+    reject(
+        &one,
+        "tcommit for Lost Update",
+        serde_json::to_value(commit.packet()?)?,
+        "staged cover differs",
+    )?;
+    let mut changed = serde_json::to_value(commit.packet()?)?;
+    changed["requests"] = other["requests"].clone();
+    reject(&commit, "foreign tcommit request", changed, "staged packet differs")?;
+    let mut relabelled = serde_json::to_value(commit.packet()?)?;
+    for key in ["requested", "observed", "options", "requests"] {
+        relabelled[key] = other[key].clone();
+    }
+    reject(&commit, "wrong proof family on intact cover", relabelled, "staged packet differs")?;
+    let mut missing = commit.packet()?;
+    missing.cover = &missing.cover[..33];
+    missing.distinct = 33;
+    reject(
+        &commit,
+        "tcommit state removed",
+        serde_json::to_value(missing)?,
+        "staged cover differs",
+    )?;
     reject(
         &one,
         "two_procs for one_proc",
