@@ -1257,6 +1257,18 @@ experimental-action-trial runner modules dump declaration sha256 out:
     cat "$out/run.log"
     exit "$status"
 
+# Development regression. Keep all expected outcomes out of the blind trial.
+experimental-action-withdraw runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just experimental-action-trial {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} \
+        fixtures/withdraw.action 3c86dc0f9be34771d37afafc07a2c907a5842977f8d381f79f770398932c8c57 {{quote(out)}}
+    proof={{quote(out)}}/input/proof
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    python3 -B {{quote(runner)}} --lean-path "$proof:"{{quote(modules)}} "$lean" -j1 -M16384 \
+        -DwarningAsError=true -o "$proof/FamilyWithdrawControls.olean" FamilyWithdrawControls.lean
+
 # Standalone evidence gate. Needs experimental-driver-modules only.
 experimental-action-evidence runner modules dump source model out:
     just experimental-action-input {{quote(dump)}} {{quote(source)}} {{quote(model)}} {{quote(out)}}
