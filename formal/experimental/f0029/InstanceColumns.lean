@@ -1,8 +1,7 @@
 import FamilyFields
 
-/- Production field reads on a root table without aliases. FamilyFields
-supplies the scalar and collection-loop lemmas. Here collection arguments
-can themselves be collections or tuples. -/
+/- Production reads of direct nominal names, builtin types and nested
+collections. The root table may also contain unrelated aliases. -/
 namespace F0029.Instance.Columns
 open _root_.Surface _root_.Surface.Check Family.Decl
 set_option maxHeartbeats 2000000
@@ -39,10 +38,61 @@ def read (ns : Names) : Nat → TypeExpr → Option Ty
   | 0 => scalar ns
   | n+1 => layer ns (read ns n)
 
-theorem checked {ns s e t} (a : Scope ns s) {n} (d : Nat)
+/-- Successful direct reads only need their own definitions. Requiring an
+exact table of nominal IDs also rules out an unrelated range alias. -/
+structure Visible (ns : Names) (s : St) : Prop extends Pipeline.Surface.Tr.Fragment.PlainScope s where
+  names : ∀ x i, ns.lookup x = some i → s.names.get? x = some (.def_ i)
+
+theorem visible {ns s} (a : Scope ns s) : Visible ns s := by
+  refine ⟨a.toPlainScope,?_⟩
+  intro x i hit
+  rw [a.names,hit]
+  rfl
+
+-- The named branch of FamilyFields.scalar_run only uses a successful
+-- lookup. Retain the explicit fuel for recursive calls under collections.
+theorem Visible.scalar {ns s e t} (a : Visible ns s) (d : Nat)
+    (ok : Family.Decl.scalar ns e = some t) : (tyAt (d+3) e).run s = .ok (t,s) := by
+  unfold Family.Decl.scalar at ok
+  split at ok <;> try contradiction
+  rename_i x p sp
+  rw [tyAt]
+  dsimp only
+  split at ok
+  · rename_i b
+    cases Option.some.inj ok
+    simp [scopedPath,scopedPath.go,List.head!,StateT.run_bind,a.cur,a.root,a.subs,
+      a.structs,a.types,b,bvType?]
+    rfl
+  rename_i b
+  split at ok
+  · rename_i i
+    cases Option.some.inj ok
+    simp [scopedPath,scopedPath.go,List.head!,StateT.run_bind,a.cur,a.root,a.subs,
+      a.structs,a.types,i,bvType?]
+    rfl
+  split at ok <;> try contradiction
+  rename_i legal
+  simp at legal
+  obtain ⟨id,idx,rfl⟩ := Option.map_eq_some_iff.mp ok
+  have hit := a.names _ _ idx
+  have decl : x.text ∈ s.names := by
+    rw [Std.HashMap.get?_eq_getElem?] at hit
+    exact (Std.HashMap.getElem?_eq_some_iff.mp hit).1
+  have run : (namedTypeAt (d+2) x).run s = .ok (.def_ id,s) := by
+    rw [namedTypeAt]
+    simp [q,Check.unit,StateT.run_bind,a.cur,a.root]
+    exact named s x id d hit
+  have fixed := Pipeline.Surface.Tr.Fragment.no_bv _ legal.2
+  simp [scopedPath,scopedPath.go,List.head!,StateT.run_bind,a.cur,a.root,a.subs,
+    a.structs,a.types,legal.1.1,fixed,decl]
+  have other := legal.1.2
+  split <;> simp_all [builtinTypes]
+
+theorem checked {ns s e t} (a : Visible ns s) {n} (d : Nat)
     (ok : read ns n e = some t) : (tyAt (d+n+3) e).run s = .ok (t,s) := by
   induction n generalizing e t with
-  | zero => exact scalar_run a d ok
+  | zero => exact a.scalar d ok
   | succ n ih =>
     change (tyAt (d+n+3+1) e).run s = .ok (t,s)
     rw [read] at ok
@@ -79,7 +129,7 @@ theorem checked {ns s e t} (a : Scope ns s) {n} (d : Nat)
       dsimp only
       rw [StateT.run_bind,traverse (read ns n) _ (fun _ _ h => ih h) ht]
       rfl
-    · exact scalar_run a (d+n+1) ok
+    · exact a.scalar (d+n+1) ok
 
 def field (ns : Names) (d : FieldDecl) : Option Check.Field :=
   (read ns 8 d.ty).map (⟨d.name.text,·⟩)
@@ -100,7 +150,7 @@ theorem fields {s ns ds fs} (a : Scope ns s) (ok : layout ns ds = some fs) :
     have no : (out.any fun x => x.name == d.name.text) ≠ true := by
       simp [List.any_eq_true]
       exact fun x hx eq => fresh (List.mem_map.mpr ⟨_,hx,eq⟩)
-    have tyOK : (Check.ty d.ty).run st = .ok (t,st) := checked hs 99989 ht
+    have tyOK : (Check.ty d.ty).run st = .ok (t,st) := checked (visible hs) 99989 ht
     rw [← stepEq]
     dsimp only
     rw [ite_eq_right no, StateT.run_bind, tyOK]

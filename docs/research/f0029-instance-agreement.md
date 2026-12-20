@@ -1031,11 +1031,11 @@ packet contains only the initial state.
 
 **Remaining proof.** Neither a successful executable comparison nor
 the proof about the literal establishes `Tr.accept` in the kernel.
-Closed reduction stalls at production string-keyed lookups. The proof
-now crosses that boundary through `defineTypes`. The continuation
-still needs callable and constant checking with the alias in scope,
-body checking, translation of the generated predicate and the three
-bodies, and the final model equality. The existing no-range lemma
+Closed reduction stalls at production string-keyed lookups. The first
+range checkpoint reached `defineTypes`. The [next checkpoint](#range-aliases-at-callable-body-entry)
+handles the callable declarations and constant checking with the alias
+in scope. Body checking, translation of the generated predicate and the
+three bodies, and the final model equality remain. The existing no-range lemma
 cannot discharge a positive generated test. This is a separate gap
 from independent source semantics and the scope classification.
 
@@ -1059,6 +1059,69 @@ only standard axioms. This adds 30 named theorems including private
 lemmas, one anonymous boundary control and no edits to earlier proof
 bodies. Both selections use the same finite proof template. The
 isolated installed CLI run and independent review remain pending.
+
+## Range aliases at callable body entry
+
+On both selectors [InstanceRangeCalls](../../formal/experimental/f0029/InstanceRangeCalls.lean)
+proves that the production checker declares the callables, derived
+items and specifications. The method and function-definition tables
+still agree at every key, including misses. The selected init, next
+and invariant resolve to their source declarations.
+
+The old premise required every entry of the type name table to be a
+nominal ID. `cannotErase` proves that no list of IDs can satisfy this
+premise in the actual state. The table also contains `Slot` as an alias.
+[Columns.Visible](../../formal/experimental/f0029/InstanceColumns.lean)
+instead requires every positive ID lookup used by the signature reader
+to agree with the production table. The proof still checks the root
+scope, builtins and type arguments. It does not treat an alias as a
+nominal type or admit an arbitrary alias in a method signature.
+
+[InstanceRangeSites](../../formal/experimental/f0029/InstanceRangeSites.lean)
+characterizes the type recorded at every root span after the alias and
+field annotations. The upper endpoint is occupied. The selected
+`LIMIT` span is fresh. [InstanceRangeLimit](../../formal/experimental/f0029/InstanceRangeLimit.lean)
+uses that distinction to check both production constant loops in order.
+The selected integer translates and evaluates to the same value as the
+experimental source and core, 2 for guarded and 3 for exposed. There
+is no recorded conversion. The proof retains the alias and the original
+exclusive endpoint in the bound cache.
+
+`entry` equates the actual `checkModelInfo` call with `Calls.atBodies`
+on the resulting state. This leaves `defineCallables`, model lowering,
+pending checks and recursion marking in the continuation. Neither
+selection yet has a kernel proof of full production acceptance.
+The same `experimental-instance-ranges` gate checks both.
+
+**Reuse boundary.** The every-N proof of `define_bodies` at
+`14b535981` takes `Tables.scope`, which again requires the exact
+nominal table, and `Start.plain`, which excludes a constant declaration.
+Its individual `single_loop` and `body_cons` lemmas need neither.
+Use those with the proved signature lookups and the actual recordings
+when checking the bodies. The positive generated range test still
+needs its own translation proof.
+
+This checkpoint adds 14 named theorems, removes the private
+`intType` extraction and changes 12 existing declarations. Eight
+proof bodies changed. Four changes affect only premises
+(`withColumn`, `arguments`, `walk` and `build`). The range examples
+use one template. No checker, installed driver or every-N module
+changed.
+
+**Direct checks.** With the retained inputs and dependencies, 27
+guarded Lean invocations against `14b535981` took 154.99 summed wall
+seconds. Both packet proofs and the guarded fixed proof passed again.
+The five invocations for the three new modules took 9.07 seconds
+of that. Against the older G2 pin `989b0adf6`, 13 shared modules
+and 44 case checks took 167.88 seconds. These covered field and
+callable checks on all 13 distinct exports in the 12-model field
+group, eight empty schedules, five nonempty type sweeps, the
+substituted-body control and both literal and post-declaration
+checks for 28 and 29. Peak RSS across the 84 invocations was
+1,918,025,728 bytes. All 67 printed axiom reports listed only
+`propext`, `Classical.choice` and `Quot.sound`. These focused checks
+reused earlier reader proofs and did not rerun downstream G2
+certificates. The isolated installed gate and review are pending.
 
 ## Boundary of the full checker proofs
 

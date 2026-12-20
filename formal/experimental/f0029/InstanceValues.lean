@@ -65,6 +65,24 @@ structure Agrees (w : Witness g name) (s : St) (v : Entry) : Prop where
 variable {w : Witness g name} {f : SourceFile} {m : ModelItem}
   {us : Array SrcUnit} {b : Names.Book} {rs : List Constants.Row}
 
+/-- Evaluate a supplied Int in the actual checking state. Prior declarations
+may already have recorded other spans. Check this occurrence explicitly. -/
+theorem agreeAt {s : St} {v : Entry} (hv : v ∈ slots rs) (fresh : Fresh s v.key v.pos)
+    (hit : s.consts.get? v.key = some v.decl)
+    (source : w.sourceValues.lookup v.key = some (Raw.literal v.n)) : Agrees w s v := by
+  have core := (congrArg (fun t => t.lookup v.key) w.values).trans source
+  obtain ⟨⟨k,d⟩,_,readOk⟩ := List.mem_filterMap.mp hv
+  unfold read at readOk
+  dsimp only at readOk
+  split at readOk <;> try contradiction
+  rename_i both
+  simp at both
+  split at readOk <;> try contradiction
+  rename_i i r t n p ht he
+  cases Option.some.inj readOk
+  exact ⟨hit,both,he,declared fresh hit both.1 ht,
+    by rw [both.2]; exact value fresh _ _,sites fresh,evaluate fresh _,source,core⟩
+
 theorem agree (bound : Constants.Bound w f m us b rs) (root : us[0]!.pre = "")
     (lookups : (slots rs).map (fun v => rs.reverse.lookup v.key) =
       (slots rs).map (fun v => some v.decl))
@@ -80,18 +98,7 @@ theorem agree (bound : Constants.Bound w f m us b rs) (root : us[0]!.pre = "")
     (bound.exact v.key).trans (List.map_inj_left.mp lookups v hv)
   have source : w.sourceValues.lookup v.key = some (Raw.literal v.n) :=
     List.map_inj_left.mp values v hv
-  have core := (congrArg (fun t => t.lookup v.key) w.values).trans source
-  obtain ⟨⟨k,d⟩,_,readOk⟩ := List.mem_filterMap.mp hv
-  unfold read at readOk
-  dsimp only at readOk
-  split at readOk <;> try contradiction
-  rename_i both
-  simp at both
-  split at readOk <;> try contradiction
-  rename_i i r t n p ht he
-  cases Option.some.inj readOk
-  exact ⟨hit,both,he,declared fresh hit both.1 ht,
-    by rw [both.2]; exact value fresh _ _,sites fresh,evaluate fresh _,source,core⟩
+  exact agreeAt hv fresh hit source
 
 run_cmd Induction.audit ``agree
 end Literal

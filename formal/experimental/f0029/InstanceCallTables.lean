@@ -95,7 +95,7 @@ structure Built (s ns id) (xs : List Item) (st last : St) : Prop where
   valid : (xs.flatMap headers).all (fun h => (read s ns id h).isSome) = true
   exact : Exact s ns id (xs.flatMap headers) last
 
-theorem build {st : St} (scope : RecordScope s id st) (a : Family.Decl.Scope ns st)
+theorem build {st : St} (scope : RecordScope s id st) (a : Columns.Visible ns st)
     (size : st.units.size = 1) (empty : st.callables = {}) (defs : st.fnDefs = {})
     (unused : st.specs = {}) (items : st.units[0]!.file.items.all (simple s) = true)
     (unique : ((st.units[0]!.file.items.flatMap headers).map headerKey).Nodup)

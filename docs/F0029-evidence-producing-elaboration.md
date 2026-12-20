@@ -364,12 +364,28 @@ leave the compatibility and graduation gates in force.
 
 The [range checkpoint](research/f0029-instance-agreement.md#literal-range-aliases)
 proves production type definition, alias caching and state layout
-on both selections. For the literal models observed at the output
+on both selections. The [callable and constant proofs](research/f0029-instance-agreement.md#range-aliases-at-callable-body-entry)
+now reach body checking on both. They retain the alias, the original
+upper endpoint and the selected value of `LIMIT` without assuming an
+empty type table. For the literal models observed at the output
 of production translation, the kernel checks all 36 states of the
 guarded closure and the exposed one-state step fault. It compares
 ordered successors, faults and predicate results at every certificate
 state. The graph-to-output link still relies on running `Tr.accept`.
 A proof of that link remains necessary for production correspondence.
+
+**Six-checkpoint reassessment, counting from D1/D2.** D2 already
+worked. D1 required a reader change. The combined case now has
+direct closure and violation evidence, with the installed CLI gate
+pending. Production assembly and state layout cover seven existing
+examples. Reusing the every-N body proofs took nine new declarations
+to transfer fixed certificates on tcommit and publish. The first two
+range checkpoints took 44 new declarations and edits to eight existing
+proof bodies, and still leave successful body checking and translation
+open. Prioritize the common range and map operations for guarded and
+exposed next. At checkpoint 12, compare the remaining per-body cost
+with reuse on a second input before widening the scope. The two
+selectors share a graph and count as one input for that comparison.
 
 **G3 fixed models.** The experimental finite and fixed readers share
 scalar helper specialization even when the model has no atom domain.

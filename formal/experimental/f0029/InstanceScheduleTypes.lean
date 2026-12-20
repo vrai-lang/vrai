@@ -27,7 +27,7 @@ theorem typeStep {ns s k} {d : ConstDef} {t} (a : Family.Decl.Scope ns s)
   let busy := {s with constStack := k :: s.constStack}
   have bound : Family.Decl.Scope ns busy :=
     ⟨⟨a.cur,a.root,a.subs,a.structs,a.types⟩,a.names⟩
-  have read : (tyAt 99999 d.item.ty).run busy = .ok (t,busy) := Columns.checked bound 99988 parsed
+  have read : (tyAt 99999 d.item.ty).run busy = .ok (t,busy) := Columns.checked (Columns.visible bound) 99988 parsed
   have inner := run_root _ _ _ _ bound.cur bound.cur read
   have step : (constTy k d.item.name.span).run s = .ok (t,install s (k,t)) := by
     unfold constTy

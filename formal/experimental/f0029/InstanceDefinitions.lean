@@ -30,7 +30,7 @@ private theorem positional_run {s ns fs} {ts : List (TypeExpr × Nat)} (a : Scop
   refine Columns.traverse (positional ns) _ ?_ ok
   rintro ⟨e,i⟩ f h
   obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp h
-  have tyOK : (Check.ty e).run s = .ok (t,s) := Columns.checked a 99989 ht
+  have tyOK : (Check.ty e).run s = .ok (t,s) := Columns.checked (Columns.visible a) 99989 ht
   dsimp only
   rw [StateT.run_bind,tyOK]
   rfl

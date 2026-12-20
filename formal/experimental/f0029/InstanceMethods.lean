@@ -70,12 +70,12 @@ theorem frame (s ns id) (hs : List Header) (st : St) :
 
 private theorem walk {s id ns} (hs : List Header)
     (step : CheckedHeader → PUnit → Check.M (ForInStep PUnit))
-    (act : ∀ h c st, RecordScope s id st → Family.Decl.Scope ns st → read s ns id h = some c →
+    (act : ∀ h c st, RecordScope s id st → Columns.Visible ns st → read s ns id h = some c →
       st.callables.contains (headerKey h) = false →
       (step (checkedHeader h) .unit).run st = .ok (.yield .unit,put st h c))
     (nd : (hs.map headerKey).Nodup)
     (valid : ∀ h ∈ hs, (read s ns id h).isSome = true)
-    (st : St) (scope : RecordScope s id st) (a : Family.Decl.Scope ns st)
+    (st : St) (scope : RecordScope s id st) (a : Columns.Visible ns st)
     (fresh : ∀ h ∈ hs, st.callables.contains (headerKey h) = false) :
     (forIn (hs.map checkedHeader) PUnit.unit step).run st =
       .ok (.unit, hs.foldl (install s ns id) st) := by
@@ -104,7 +104,7 @@ private theorem enabled {α} {p : Prop} [Decidable p] {v : Option α} {x}
     (ok : (if p then v else none) = some x) : p ∧ v = some x := by
   split at ok <;> first | contradiction | exact ⟨by assumption,ok⟩
 
-theorem declare {s id st ns} (scope : RecordScope s id st) (a : Family.Decl.Scope ns st)
+theorem declare {s id st ns} (scope : RecordScope s id st) (a : Columns.Visible ns st)
     (size : st.units.size = 1) (empty : st.callables = {})
     (items : st.units[0]!.file.items.all (simple s) = true)
     (unique : ((st.units[0]!.file.items.flatMap headers).map headerKey).Nodup)
@@ -138,7 +138,7 @@ theorem declare {s id st ns} (scope : RecordScope s id st) (a : Family.Decl.Scop
         StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind, idle _ _ inputs pre skip,
         ok_bind, StateT.run_bind, fn_items scope (fun i hi => single (inputs i hi)), ok_bind, StateT.run_bind]
   generalize stepEq : (fun (_ : CheckedHeader) (_ : PUnit) => _) = step
-  have act : ∀ h c cur, RecordScope s id cur → Family.Decl.Scope ns cur → read s ns id h = some c →
+  have act : ∀ h c cur, RecordScope s id cur → Columns.Visible ns cur → read s ns id h = some c →
       cur.callables.contains (headerKey h) = false →
       (step (checkedHeader h) .unit).run cur = .ok (.yield .unit,put cur h c) := by
     rintro ⟨o,f⟩ c cur sc names good fresh
@@ -189,7 +189,7 @@ theorem declare {s id st ns} (scope : RecordScope s id st) (a : Family.Decl.Scop
       dsimp only at good
       obtain ⟨ts,params,rest⟩ := Option.bind_eq_some_iff.mp good
       obtain ⟨t,ht,kind⟩ := Option.bind_eq_some_iff.mp rest
-      have types : Family.Decl.Scope ns mid := ⟨sc'.plain,names.names⟩
+      have types : Columns.Visible ns mid := ⟨sc'.plain,names.names⟩
       have ret := withColumn types (receiver id o.isSome) ht
       have args := arguments types (receiver id o.isSome) params
       obtain ⟨fs,record⟩ := is_struct sc'

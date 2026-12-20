@@ -1654,14 +1654,17 @@ experimental-instance-ranges installation transfer out:
     modules="$out/modules:$transfer/shared/modules"
     for leaf in InstanceReaders InstanceSelection InstanceNames InstanceAllocate InstanceDeclared \
         InstanceConstants InstanceColumns InstanceDefinitions InstanceFields \
+        InstanceSignatures InstanceMethods InstanceSpecs InstanceCallTables InstanceTargets \
+        InstanceLiteral InstanceValues InstanceConstantLoop InstanceSweeps \
         InstanceRangeBounds InstanceRangeAlias InstanceRangeFields InstanceRangeLayout \
-        InstanceRangeDefine InstanceRangeCache; do
+        InstanceRangeDefine InstanceRangeCache InstanceRangeSites; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$out/modules/$leaf.olean" "$leaf.lean"
     done
     for name in guarded exposed; do
         dir="$out/$name"
-        cp Instance{ReadCase,TypeCase,ConstantCase,RangeCase,RangeOutput}.lean "$tools/FiniteVerify.lean" "$dir/"
+        cp Instance{ReadCase,TypeCase,ConstantCase,ValueCase,RangeCase,RangeCalls,RangeLimit,RangeOutput}.lean \
+            "$tools/FiniteVerify.lean" "$dir/"
         if [[ "$name" == guarded ]]; then
             cp "$tools/DriverSelect.lean" "$dir/InductionSelect.lean"
             cp InstanceRangeFixed.lean "$tools"/{InductionInput,InductionBase,InductionSafety,InductionAdvance,DriverResult}.lean "$dir/"
@@ -1672,7 +1675,8 @@ experimental-instance-ranges installation transfer out:
                 python3 -B "$runner" --lean-path "$dir:$modules" "$lean" -j1 -M16384 \
                     -DwarningAsError=true -o "$1.olean" "$1.lean"
             }
-            for leaf in InstanceReadCase InstanceTypeCase InstanceConstantCase FiniteVerify InstanceRangeCase InstanceRangeOutput; do
+            for leaf in InstanceReadCase InstanceTypeCase InstanceConstantCase FiniteVerify \
+                InstanceRangeCase InstanceRangeCalls InstanceValueCase InstanceRangeLimit InstanceRangeOutput; do
                 build_leaf "$leaf"
             done
             mv claim.json finite-claim.json

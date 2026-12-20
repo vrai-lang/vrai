@@ -56,7 +56,7 @@ def install (s : Schema) (ns : Names) (id : Nat) (st : St) (h : Header) :=
   | some c => put st h c
   | none => st
 
-theorem withColumn {ns st te t} (a : Family.Decl.Scope ns st) (o : Option Ty)
+theorem withColumn {ns st te t} (a : Columns.Visible ns st) (o : Option Ty)
     (ok : Columns.read ns 8 te = some t) :
     (withSelfTy o (Check.ty te)).run st = .ok (t,st) := by
   let inner := {st with selfTy? := o}
@@ -74,7 +74,7 @@ theorem withColumn {ns st te t} (a : Family.Decl.Scope ns st) (o : Option Ty)
   rw [caught]
   rfl
 
-theorem arguments {ns st ps ts} (a : Family.Decl.Scope ns st) (o : Option Ty)
+theorem arguments {ns st ps ts} (a : Columns.Visible ns st) (o : Option Ty)
     (ok : List.mapM (param ns) ps = some ts) (out : List Ty) :
     (forIn ps out (fun (.mk _ pt _) types => do
       return .yield (types ++ [← withSelfTy o (ty pt)]) :

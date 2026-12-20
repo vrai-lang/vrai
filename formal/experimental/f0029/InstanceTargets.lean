@@ -63,7 +63,7 @@ theorem assign (d : Fields.Defined w f m us b rs st id fs) (one : us.size = 1)
   have units : st.units = us := congrArg St.units d.frame
   have r : RecordScope (schema w) id st :=
     ⟨d.scope.toPlainScope,other,d.owner,fs,d.record⟩
-  have made := build r d.scope (by rw [units,one]) (by rw [d.frame]; rfl)
+  have made := build r (Columns.visible d.scope) (by rw [units,one]) (by rw [d.frame]; rfl)
     (by rw [d.frame]; rfl) (by rw [d.frame]; rfl) (by rw [units,items])
     (by rw [units]; exact unique) (by rw [units,valid]) (by rw [units]; exact specsOK)
   rw [units] at made

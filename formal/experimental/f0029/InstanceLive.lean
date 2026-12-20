@@ -12,17 +12,6 @@ variable {g : Graph} {name : String} {w : Witness g name} {f : SourceFile}
   {m : ModelItem} {us : Array SrcUnit} {b : Names.Book} {rs : List Constants.Row}
   {st last : St} {id : Nat} {fs : List Check.Field}
 
-private theorem intType {v : Literal.Entry} (hv : v ∈ Literal.slots rs) :
-    ∃ i r t, v.decl.item.ty = .mk (.path ⟨[⟨"Int",i⟩],r⟩ []) t := by
-  obtain ⟨⟨k,d⟩,_,ok⟩ := List.mem_filterMap.mp hv
-  unfold Literal.read at ok
-  dsimp only at ok
-  split at ok <;> try contradiction
-  split at ok <;> try contradiction
-  rename_i i r t n p ht he
-  cases Option.some.inj ok
-  exact ⟨i,r,t,ht⟩
-
 theorem Assigned.live (a : Assigned w f m us b rs st id fs last)
     {v : Literal.Entry} (hv : v ∈ Literal.slots rs)
     (before : Literal.Agrees w (Literal.state g f m us b rs) v) :
@@ -37,10 +26,7 @@ theorem Assigned.live (a : Assigned w f m us b rs st id fs last)
   have hit : last.consts.get? v.key = some v.decl := by
     rw [a.built.frame,a.defined.frame]
     exact before.lookup
-  obtain ⟨i,r,t,ht⟩ := intType hv
-  exact ⟨hit,before.units,before.input,Literal.declared fresh hit before.units.1 ht,
-    by rw [before.units.2]; exact Literal.value fresh _ _, Literal.sites fresh,
-    Literal.evaluate fresh _,before.source,before.core⟩
+  exact Literal.agreeAt hv fresh hit before.source
 
 run_cmd Induction.audit ``Assigned.live
 end F0029.Instance.Calls
