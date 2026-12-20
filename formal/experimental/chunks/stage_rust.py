@@ -64,6 +64,9 @@ def stage(observed: Path, out: Path) -> None:
         "TransitionAgreement": ["TransitionRows", "CapturedClosure", "SpockIR.Constraint"],
         "TwoStepChecks": ["TransitionCheck", "EffectFrontiers"],
         "TwoTransitions": ["TransitionAgreement", "TwoStepChecks", "TwoRustClosure"],
+        "OrderStepChecks": ["TransitionCheck", "EffectFrontiers"],
+        "OrderTransitions": ["TransitionAgreement", "OrderStepChecks", "OrderRustClosure"],
+        "ChangedEdge": ["TransitionAgreement", "OrderRustClosure"],
         "StepControls": ["TransitionRows", "EffectFrontiers"],
     }.items():
         if imports((out / f"{leaf}.lean").read_text()) != allowed:

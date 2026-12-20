@@ -43,6 +43,10 @@ experimental-effects-rust-cohort runner exporter observed out:
 experimental-effects-transitions-two runner exporter observed out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-steps-two {{quote(observed)}}
 
+# Replay both source closures and both transition proofs, plus a changed edge.
+experimental-effects-transitions runner exporter observed out:
+    just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} rust-steps {{quote(observed)}}
+
 # All checks run sequentially through the fleet guard.
 experimental-effects-inputs runner exporter out:
     just _effects {{quote(runner)}} {{quote(exporter)}} {{quote(out)}} inputs
@@ -82,15 +86,19 @@ _effects runner exporter out target observed="":
         two) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure) ;;
         cohort) leaves+=(IndexedRows EffectPlan TwoCover TwoClosure OrderCover OrderClosure
             ControlGraphs EffectControls) ;;
-        rust-rows|rust-cohort|rust-steps-two) leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
+        rust-rows|rust-cohort|rust-steps-two|rust-steps)
+            leaves+=(IndexedRows EffectPlan Composed/Act SpockIR/Syntax SpockIR/Value
             SpockIR/Json SpockIR/ValueJson SpockIR/Eval CaptureIREq CaptureIRQuote
             EffectLayout EffectCapture EffectRows EffectFrontiers EffectRowControls)
             if [[ {{quote(target)}} = rust-cohort ]]; then
                 leaves+=(CapturedClosure TwoRustClosure OrderRustClosure RustClosureControls)
             fi
-            if [[ {{quote(target)}} = rust-steps-two ]]; then
+            if [[ {{quote(target)}} = rust-steps* ]]; then
                 leaves+=(CapturedClosure SpockIR/Constraint TransitionCheck TransitionRows
                     TransitionAgreement TwoRustClosure TwoStepChecks TwoTransitions StepControls)
+            fi
+            if [[ {{quote(target)}} = rust-steps ]]; then
+                leaves+=(OrderRustClosure RustClosureControls OrderStepChecks OrderTransitions ChangedEdge)
             fi ;;
         *) exit 2 ;;
     esac

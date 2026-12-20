@@ -417,3 +417,45 @@ checking, 196.48 s wall and 1,639.5 MiB peak RSS. `TwoTransitions`
 took 0.45 s and 557.0 MiB. The endpoints used only `propext`,
 `Classical.choice` and `Quot.sound`. Staging rejected a planted
 `TwoRustClosure` import in the generic agreement module.
+
+### CP12, init_order and a changed transition
+
+`order_transitions` discharges the same obligations at all 625 origins
+of the independently loaded `init_order` program and graph. It uses
+the original discovery order, 79 chunks, 3,750 emitted candidates
+and 3,125 distinct edges. The two new positive modules differ from
+their CP8 counterparts only in inputs and theorem names. No shared
+rule or proof changed. Staging rejected a swapped step-proof import
+and an import of the negative control into the positive endpoint.
+
+The control in `ChangedEdge` changes just the second call in the IR
+for `State::bump_right` from `h.add(by)` to `h.add(0)`. The first call
+still uses `by`. It supplies the very same 625 tagged rows and paired
+source states. `stillClosed` and `sameStart` show that the earlier
+captured closure, layout, initial states, filters and generated checks
+still pass. The control makes no new search or claim about discovery
+order for the mutant.
+
+At origin 0, the source includes row 2 (right becomes 2) and excludes
+row 25 (right becomes 1). The changed IR excludes row 2 and includes
+row 25. Both steps succeed with equal counts before and after duplicate
+removal. `changedDestinations` checks this witness, `differentRelation`
+proves that transition agreement is impossible and `changedRefused`
+checks that the whole comparison returns false. No packet digest
+or inventory mismatch triggers this rejection.
+
+Use `just experimental-effects-transitions RUNNER EXPORTER OBSERVED OUT`
+for a 43-module replay including both source closures and their controls.
+The author run reused the 33 earlier modules after matching their inputs
+byte for byte. The ten added module checks took 425.48 s wall across
+both checkpoints. This excludes staging, queue time and the earlier
+closure build. The following figures are for the transition pass alone.
+
+| Model | Step proof kernel time | Step proof wall | Peak RSS | Endpoint wall |
+| --- | ---: | ---: | ---: | ---: |
+| two_counters | 196 s | 196.48 s | 1,639.5 MiB | 0.45 s |
+| init_order | 222 s | 223.03 s | 1,672.4 MiB | 0.70 s |
+
+`ChangedEdge` took 2.39 s wall and 710.7 MiB. The new endpoints and
+controls used only the three standard axioms. These experimental
+theorems do not authorize issuance.
