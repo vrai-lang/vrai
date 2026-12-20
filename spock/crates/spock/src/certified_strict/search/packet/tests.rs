@@ -152,15 +152,41 @@ fn b0_closure_and_swap_violation() -> Result<()> {
     let directory = std::env::var("VRAI_B3_INSTALL")?;
     let scratch = std::env::var("VRAI_B3_SCRATCH")?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let safe = capture(Path::new(&directory), &fixtures.join("b0_safe.spock"), "b0_safe")?;
+    let root = tempfile::tempdir()?;
+    let source = root.path().canonicalize()?.join("b0_safe.spock");
+    let bytes = fs::read(fixtures.join("b0_safe.spock"))?;
+    fs::write(&source, &bytes)?;
+    let safe = capture(Path::new(&directory), &source, "b0_safe")?;
     let bad = capture(Path::new(&directory), &fixtures.join("b0_bad.spock"), "b0_bad")?;
     assert_eq!(safe.output.status.code(), Some(0));
     assert_eq!(bad.output.status.code(), Some(12));
-    assert_eq!(safe.observed.cover.len(), 2);
-    assert_eq!(bad.packet()?.rows, safe.observed.cover);
-    assert_eq!(bad.packet()?.name, "Lamps::daylight");
+    let state = safe.frozen.inputs.program.state;
+    let before = Row::Struct(state, vec![Row::Bool(false), Row::Bool(true)]);
+    let after = Row::Struct(state, vec![Row::Bool(true), Row::Bool(false)]);
+    assert_eq!(safe.observed.cover, [before, after]);
+    let mut packet = bad.packet()?;
+    assert_eq!(packet.rows, safe.observed.cover);
+    assert_eq!(packet.name, "Lamps::daylight");
+    let mut requests = packet.requests.to_vec();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].key.name, requests[1].key.name);
+    requests.swap(0, 1);
+    packet.requests = &requests;
+    reject(
+        &bad,
+        "identical names exchanged",
+        serde_json::to_value(packet)?,
+        "staged packet differs",
+    )?;
     save_capture(Path::new(&scratch), &safe)?;
-    save_capture(Path::new(&scratch), &bad)
+    save_capture(Path::new(&scratch), &bad)?;
+
+    // The same graph and execution cannot authorize changed source bytes.
+    fs::write(&source, [bytes.as_slice(), b"\n"].concat())?;
+    let err = safe.frozen.recheck().expect_err("accepted byte-only B0 edit");
+    assert!(err.to_string().contains("original inputs changed"));
+    println!("rejected byte-only B0 edit: {err}");
+    Ok(())
 }
 
 #[test]

@@ -112,14 +112,17 @@ ordered trace as a unit.
 
 ### Installed proof selection
 
-The installation builds 324 shared modules, including 26 family parents
-that do not depend on either input quotation. The sealed checker compares
-the requested model with the executable proposal. `three_rms` selects the
-fixed-size family proof. Other selections attempt the existing direct
-proof. The selector confers no authority. In both paths the kernel checks
+The installation builds 381 shared modules, including 26 family parents
+and 57 B0 modules. The sealed checker compares the requested model with
+the executable proposal. A single unit with one struct, implementation and
+model in any order selects the [B0 proof](../../formal/experimental/f0029/RustB0Established.lean)
+before any comparison with legacy fixture names. The kernel requires the
+full B0 judgment and installed bounds. For other shapes, `three_rms` selects
+the fixed-size family proof and remaining selections attempt the direct
+proof. There is no fallback on failure. In all three paths the kernel checks
 the quoted packet and candidate, and the final theorem checks a second
 quotation against that same packet. Only the first import of
-`RustSearchVerify` changes between paths. Both end at
+`RustSearchVerify` changes between paths. All end at
 `Run.verified : Established capture.1 capture.2`.
 
 The scheduled plain pass, the request inventory lemmas and the final
@@ -130,7 +133,7 @@ those proofs. The verifier does not infer a translation from a model
 name, assume that a three-manager cover has 34 rows or issue an
 every-size claim. The retained-packet expectation in `RustFamilyAudit`
 stays outside the checker. The family plan has 40 input-dependent modules
-including the row proof. Lost Update has 21. The checker compares compiled
+including the row proof. Lost Update has 21 and B0 has six. The checker compares compiled
 imports to the selected plan at both the production and final endpoints.
 
 ## Reproduction

@@ -3,7 +3,7 @@
 [#585](https://github.com/vrai-lang/vrai/issues/585) checks the actual
 answer of a single explicit Rust search on each of the two unchanged
 [Lost Update models](../../spock/specs/lost_update.spock), two
-[singleton cases](../../spock/crates/spock/tests/fixtures/singleton_search.spock) and
+[singleton cases](../../spock/crates/spock/tests/fixtures/singleton_search.spock), two Boolean-record swaps and
 [transaction commit at three managers](../../spock/specs/tcommit.spock). B3 retains
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
@@ -20,9 +20,9 @@ and an empty build directory. It restores no Lean or Rust build products.
   exporter and CLI in `out/install`, with Rust build products under `out/target`.
   Keep the host Python and Lean installations in place.
 * `b3-integration out` includes installation. It runs the negative controls,
-  preserves five private test captures in `out/captures`, checks them against
+  preserves seven private test captures in `out/captures`, checks them against
   the independent #273 collector, damages copies of the installation and
-  checks all five selections with the installed CLI. It also runs the
+  checks all seven selections with the installed CLI. It also runs the
   downstream receipt checks described below. The capture directories
   contain the input and engine streams. The CLI reports in `out/reports`
   are from separate fresh searches. Keep both directories private.
@@ -53,6 +53,8 @@ option, proof-only retry or search replay on verification failure.
 | `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
 | `singleton_safe` | 0 | 0 | `certified` with one state and a self-loop |
 | `singleton_bad` | 12 | 1 | `certified_violation` with only the initial state and `State::terminated` at occurrence 0, slot 0 |
+| [`b0_safe`](../../spock/crates/spock/tests/fixtures/b0_safe.spock) | 0 | 0 | `certified` with two states and two requests for `Lamps::exclusive` |
+| [`b0_bad`](../../spock/crates/spock/tests/fixtures/b0_bad.spock) | 12 | 1 | `certified_violation` after one exchange, `Lamps::daylight` at occurrence 2, slot 2 |
 
 The singleton cases share the same transition. Reading zero leaves the
 register at zero and the program counter at `Read`. The write guard is
@@ -82,13 +84,13 @@ source scope, checker digest, invocation nonce and receipt together.
 2. The [installer](../../formal/experimental/f0029/rust_search_stage.py)
    checks the import inventories and the source digest including
    `RustSearchReadiness.lean`, `rust_search_check.py` and its embedded Lean
-   wrappers and the [two production proof plans](f0029-rust-consumer.md#installed-proof-selection).
+   wrappers and the [three production proof plans](f0029-rust-consumer.md#installed-proof-selection).
    The [transaction manifest](../../ci/experimental/f0029/anchor.sha256)
    pins `ParametricInput.lean` from the reviewed header repair at `c8dd16959`.
    Between `5ae57aa9a` and `76dbf07fb`, only `front/family/ParametricInput.lean`
    changed in the 390 staged inputs. The fixed-size proof checks the
    packet's own graph and model at three managers.
-   The installer compiles 324 shared modules, including the
+   The installer compiles 381 shared modules, including the
    [closure proof rules](f0029-tcommit-scaling.md), sequentially into an
    empty directory from the integrated checkout and checks those sources again.
    The manifest binds the source digest, fresh object bytes, local proof
@@ -152,6 +154,35 @@ adjusts the count and requires the installed checker to refuse with
 occurrence and a selector incompatible with the graph and IR. Rust independently
 rejects replacements of complete packets, requests, family and cover rows
 against the original child observation.
+
+### B0 packet controls and costs
+
+The [B0 controls](../../formal/experimental/f0029/RustB0ReceiptControls.lean)
+check distinct written occurrences at slots 0 and 1 for one declaration,
+a two-state exchange returning to the initial state, and rejection after
+removing the successor. A synthetic unused body reaches packet depth 127,
+then 128. The latter remains eligible under the language budget but fails
+engine admission and returns the precise B0 packet-limit reason. Separate
+controls change one source byte, exchange duplicate requests, change a
+declaration site, replace a trace origin and change a well-typed field
+read in the executed IR. A final proof with only the invocation nonce
+changed must fail the kernel's packet equality check.
+
+On two fresh Rust captures, guarded stock Lean with one worker checked the
+staged templates against previously built shared modules. Each total sums
+eight individual compiler runs including startup. Peak memory is the
+largest single process. These measurements exclude the shared build,
+search, installation and downstream receipt tests.
+
+| Capture | Verifier wall seconds | B0 provider seconds | Peak MiB | Downstream controls and statements seconds |
+| --- | ---: | ---: | ---: | ---: |
+| `b0_safe` | 21.52 | 6.97 | 1589 | 4.42 |
+| `b0_bad` | 21.38 | 7.00 | 1594 | 4.38 |
+
+The staged proof uses the same input quotation, compiled rendering and
+custody assumptions described above. These timings measure a proof on
+each captured packet. Fresh sealed installation and CLI results require
+the separate host run.
 
 ## Performance evidence plan
 

@@ -27,6 +27,37 @@ def refuse(checker: Path, packet: dict, label: str, reason: str) -> None:
     print(f"rejected {label}: {reason}", flush=True)
 
 
+def b0_corruptions(checker: Path, captures: Path) -> None:
+    safe = json.loads((captures / "b0_safe/rust-run.json").read_bytes())
+    bad = json.loads((captures / "b0_bad/rust-run.json").read_bytes())
+    require(safe["cover"] == bad["rows"] and len(safe["cover"]) == 2,
+            "expected the same initial state and swap")
+    missing = deepcopy(safe)
+    missing["cover"].pop()
+    missing["distinct"] = 1
+    refuse(checker, missing, "B0 omitted successor", "cover not closed")
+    short = deepcopy(bad)
+    short["rows"].pop()
+    refuse(checker, short, "B0 omitted failing state", "no final invariant failure")
+    changed = deepcopy(bad)
+    changed["requests"][1]["key"]["occurrence"] = 0
+    refuse(checker, changed, "B0 collapsed occurrence", "declaration mismatch at request 1")
+    site = deepcopy(bad)
+    site["requests"][0]["key"]["origin"]["setting"]["site"]["lo"] += 1
+    refuse(checker, site, "B0 changed declaration site", "declaration mismatch at request 0")
+    wrong = deepcopy(bad)
+    wrong["origin"] = safe["requested"]
+    refuse(checker, wrong, "B0 foreign source", "missing or foreign trace")
+    altered = deepcopy(safe)
+    ir = altered["program"]
+    # Replace the first old-state read with the other well-typed Boolean field.
+    body = ir["actions"][ir["model"]["next"]]["body"]["Yield"]["kind"]
+    read = body["Struct"][1][0]["kind"]["Field"]
+    require(read[1] == 1, "expected east as the first simultaneous assignment")
+    read[1] = 0
+    refuse(checker, altered, "B0 changed IR field", "F0020 lowering mismatch")
+
+
 def corruptions(checker: Path, captures: Path) -> None:
     packet = json.loads((captures / "one_proc/rust-run.json").read_bytes())
     require(packet["distinct"] == len(packet["cover"]) == 3, "expected a three-state capture")
@@ -76,6 +107,27 @@ def reading_sources(modules: Path) -> dict[str, Path]:
 
     visit("RustSearchReading")
     return inputs
+
+
+def crossed_b0(captures: Path, work: Path, shared: Path, lean: str, audit: dict) -> None:
+    # Reuse a valid closure and its entire proof. Change only the invocation
+    # nonce on both sides of the wire, preserving all rows and requests.
+    original = work / "b0_safe"
+    trial = work / "crossed"
+    trial.mkdir()
+    packet = json.loads((original / "rust-run.json").read_bytes())
+    nonce = json.loads((captures / "b0_bad/rust-run.json").read_bytes())["requested"]["run"]
+    require(nonce != packet["requested"]["run"], "expected a different invocation")
+    packet["requested"]["run"] = packet["observed"]["run"] = nonce
+    (trial / "rust-run.json").write_text(json.dumps(packet))
+    name = "RustSearchVerify"
+    src = name + ".lean"
+    shutil.copyfile(original / src, trial / src)
+    child = subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true", src],
+                           cwd=trial, env={"LEAN_PATH": f"{original}:{shared}"},
+                           capture_output=True, text=True, timeout=1200)
+    audit["check_result"](name, child.returncode, child.stdout + child.stderr, True)
+    require(not (trial / "claim.json").exists(), "crossed B0 proof issued a claim")
 
 
 def receipts(checker: Path, captures: Path, work: Path) -> None:
@@ -130,11 +182,13 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)
         audit["check_statements"](folder / "statements.json")
         print(f"{model}: derived ReceiptFor from Run.verified", flush=True)
+    crossed_b0(captures, work, shared, lean, audit)
 
 
 if __name__ == "__main__":
     installation, captures = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     checker = installation / "checker"
     corruptions(checker, captures)
+    b0_corruptions(checker, captures)
     with TemporaryDirectory() as tmp:
         receipts(checker, captures, Path(tmp))

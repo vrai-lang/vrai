@@ -96,9 +96,25 @@ follow from the independent specification and bounds alone.
 
 The [safety proof](../formal/experimental/f0029/B0Safety.lean) characterizes
 all three reachable sets by the same deterministic sequence. Core `Safe`
-and translated `SafeC` are each equivalent to `SourceSem.Safe`. Finite packet
-binding and installed issuance through `Components.establish` and
-`Run.verified` remain open.
+and translated `SafeC` are each equivalent to `SourceSem.Safe`.
+
+### Experimental B0 packet proof
+
+The [B0 provider](../formal/experimental/f0029/RustB0Established.lean) uses
+the ordinary sweep and the installed classifier on the row theorem's packet.
+`productionB0` applies `language_guarantee.complete`. A proof-producing
+reduction of the recorded sweep and translation identifies the proposed
+model and checks `align` against the admitted binding and produced core.
+Determinism identifies these results with the theorem's witnesses.
+`Components.establish` consumes the resulting production and row proofs.
+The [installed verifier](research/f0029-rust-consumer.md#installed-proof-selection)
+checks the packet again at `Run.verified`.
+
+The theorem covers language elaboration under ordinary acceptance. Issuance
+also needs a captured search, the installed depth bound, verified lowering,
+valid row evidence and successful compilation of the packet proof within
+the available resources. The [two swap cases](research/f0029-rust-capture.md)
+exercise this connection. They leave independent challenge testing open.
 
 ### Ordinary checker completeness
 
@@ -157,7 +173,7 @@ in the initial state. The installed kernel challenges every capture
 with empty evidence. Deleting a particular row is a separate fixture
 test because that row must exist and be indispensable. The
 [singleton cases](research/f0029-rust-capture.md) reuse the Lost Update
-proof plan. They test the consumer independently of the proposed
+proof plan. They test the consumer independently of the
 structural elaboration theorem.
 
 ## Scope of every-N certification
