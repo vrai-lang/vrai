@@ -1,6 +1,7 @@
 # Experimental #585. Standalone Linux installation from this checkout.
 b3-negative:
     python3 -IB rust_search_negative.py
+    just -f ../deadlock/justfile closure-specs
 
 # Diagnostic staging only. Each kernel probe runs in a separate process.
 b3-row-stage packet sha out:
@@ -40,6 +41,8 @@ b3-check out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     unset VRAI_CAPTURE
     mkdir -m 700 "$VRAI_B3_SCRATCH" "$out/reports"
+    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
+        -p spock_report --lib --features experimental-evidence evidence::)
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --test-threads=1 --nocapture)

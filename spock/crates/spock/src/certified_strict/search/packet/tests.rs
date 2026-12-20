@@ -266,3 +266,103 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     crate::certified_strict::search::checker::tests::replies(&one, &two)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn handshake_binds_deadlock_to_the_original_search_and_all_four_states() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/two_phase_handshake.spock")
+        .canonicalize()?;
+    let run = capture(Path::new(&directory), &source, "mc")?;
+    let packet = run.packet()?;
+    assert!(packet.program.model.deadlock);
+    assert_eq!(packet.exit, 0);
+    assert_eq!(packet.distinct, 4);
+    assert_eq!(packet.cover.len(), 4);
+    let mut mandatory =
+        BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock]);
+    assert_eq!(packet.mandatory, &mandatory);
+    let folder = Path::new(&scratch).join("mc");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("stdout"), &run.output.stdout)?;
+    fs::write(folder.join("stderr"), &run.output.stderr)?;
+    fs::write(folder.join("rust-run.json"), &run.stage()?.bytes)?;
+
+    let mut short = run.packet()?;
+    short.cover = &packet.cover[..3];
+    short.distinct = 3;
+    reject(
+        &run,
+        "missing handshake successor",
+        serde_json::to_value(short)?,
+        "staged cover differs",
+    )?;
+    mandatory.remove(&Mandatory::Deadlock);
+    let mut missing = run.packet()?;
+    missing.mandatory = &mandatory;
+    reject(&run, "dropped deadlock", serde_json::to_value(&missing)?, "staged packet differs")?;
+    let mut disabled = packet.program.clone();
+    disabled.model.deadlock = false;
+    missing.program = &disabled;
+    reject(
+        &run,
+        "disabled deadlock and inventory",
+        serde_json::to_value(missing)?,
+        "staged packet differs",
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "just closure-capture supplies the isolated B3 installation"]
+fn blocked_trace_is_bound_to_the_original_exit_11_and_policy() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../formal/experimental/deadlock/halt.spock")
+        .canonicalize()?;
+    let mut run = capture(Path::new(&directory), &source, "halt")?;
+    let packet = run.packet()?;
+    assert_eq!(packet.schema, "vrai.rust-search/2");
+    assert_eq!(packet.exit, 11);
+    assert!(packet.program.model.deadlock && packet.name.is_empty() && packet.cover.is_empty());
+    assert!(packet.origin == Some(&packet.requested));
+    assert_eq!(
+        packet.mandatory,
+        &BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock])
+    );
+    let expected: Vec<_> =
+        (0..3).map(|x| Row::Struct(packet.program.state, vec![Row::Int(x)])).collect();
+    assert_eq!(packet.rows, expected);
+    let folder = Path::new(&scratch).join("halt");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("stdout"), &run.output.stdout)?;
+    fs::write(folder.join("stderr"), &run.output.stderr)?;
+    fs::write(folder.join("rust-run.json"), &run.stage()?.bytes)?;
+    let mut skipped = run.packet()?;
+    skipped.rows.remove(1);
+    reject(&run, "skipped step", serde_json::to_value(skipped)?, "staged trace differs")?;
+    let mut reordered = run.packet()?;
+    reordered.rows.swap(0, 1);
+    reject(&run, "wrong trace order", serde_json::to_value(reordered)?, "staged trace differs")?;
+    let mut disabled = packet.program.clone();
+    disabled.model.deadlock = false;
+    let missing = BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]);
+    let mut changed = run.packet()?;
+    changed.program = &disabled;
+    changed.mandatory = &missing;
+    reject(&run, "disabled replay", serde_json::to_value(changed)?, "staged packet differs")?;
+    for (field, value) in [
+        ("origin", Value::Null),
+        ("exit", json!(12)),
+        ("name", json!("State::bounded")),
+        ("schema", json!("vrai.rust-search/1")),
+    ] {
+        let mut other = serde_json::to_value(&packet)?;
+        other[field] = value;
+        reject(&run, field, other, "staged packet differs")?;
+    }
+    crate::certified_strict::search::checker::tests::blocked(&mut run)
+}

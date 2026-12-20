@@ -37,7 +37,7 @@ def read_child(directory: Path, source: Path, model: str, run: str, pins: dict[s
     frozen = COLLECTOR["Frozen"](entry, model, graph, files, edges, inventory, identity,
                                  argv, env, pins)
     child = subprocess.CompletedProcess([directory / "spock", *argv], exit_code, stdout, stderr)
-    return COLLECTOR["observe"](frozen, child, parse(stdout)).packet
+    return COLLECTOR["observe"](frozen, child, parse(stdout), allow_deadlock=exit_code == 11).packet
 
 
 def compare(directory: Path, scratch: Path, model: str, code: int,
@@ -61,13 +61,21 @@ def compare(directory: Path, scratch: Path, model: str, code: int,
     require(packet["options"] == [["experimental-certified-run", ""],
                                   ["experimental-require-certification", ""], ["model", model]],
             "ordered parent invocation")
-    require(packet["mandatory"] == ["initialization", "type_checks"], "mandatory checks")
+    enabled = execution["program"]["model"]["deadlock"]
+    required = ["initialization", "type_checks"] + (["deadlock"] if enabled else [])
+    require(packet["mandatory"] == required, "mandatory checks")
     require(packet["settings"] == COLLECTOR["SETTINGS"], "effective settings")
     require([req["key"]["name"] for req in packet["requests"]] == expected["invariants"],
             "request order")
-    require(packet["schema"] == "vrai.rust-search/1", "packet version")
+    version = 2 if code == 11 else 1
+    require(packet["schema"] == f"vrai.rust-search/{version}", "packet version")
     if code == 0:
         require(len(packet["cover"]) == packet["distinct"] == entries and not packet["rows"], "cover")
+    elif code == 11:
+        require(enabled and packet["kind"] == "deadlock" and packet["name"] == ""
+                and not packet["cover"] and packet["origin"] == packet["requested"]
+                and packet["rows"] == [{"Struct": [0, [{"Int": i}]]} for i in range(3)],
+                "mandatory replay trace")
     else:
         require(len(packet["rows"]) == 5 and not packet["cover"]
                 and packet["name"] == "State::no_lost_update", "trace")

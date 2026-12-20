@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "8bfedda0aee8442f1f4f2241936e4ddab5d7927a07a5eaeb05e900aed9190c77"
+PIN = "f6a1ecaab1c14d06795b9f55da488ecd8b913a91abc31d898a9af81e61133b17"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -116,6 +116,44 @@ def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list
     return static
 
 
+def scalar_sources(out: Path, core: dict[str, list[str]], audit: dict, parser: dict) -> None:
+    """Reuse the pinned sweep and inventory, with no atom domain premise."""
+    family = out / "front/family"
+    plan = json.loads((family / "plan.json").read_bytes())
+    dest = out / "front/scalar"
+    dest.mkdir()
+    local = {name: plan["local"][name] for name in (
+        "RustSearchKernel", "RustSearchFront", "RustSearchEdges", "RustSearchSweep",
+        "RustSearchInventory")}
+    for name in local:
+        if name != "RustSearchKernel":
+            shutil.copyfile(family / (name + ".lean"), dest / (name + ".lean"))
+    for name, deps in {
+        "RustScalarFront": ["RustSearchSweep"],
+        "RustScalarAlign": ["RustScalarFront", "RustSearchInventory"],
+        "RustScalarEstablished": ["RustScalarAlign"],
+    }.items():
+        src = HERE / (name + ".lean")
+        require(sorted(audit["project"](parser["imports"](src.read_text()))) == deps,
+                f"unexpected scalar dependencies: {name}")
+        local[name] = deps
+        shutil.copyfile(src, dest / src.name)
+    pending = [dep for deps in local.values() for dep in deps]
+    shared: dict[str, list[str]] = {}
+    while pending:
+        dep = pending.pop()
+        if dep in core or dep in local or dep in shared:
+            continue
+        shared[dep] = plan["shared"][dep]
+        pending.extend(shared[dep])
+    require(len(shared) == 46, "unexpected scalar proof inventory")
+    graph = {**core, **shared, **local}
+    audit["check"]({"RustScalarEstablished"}, graph, set(graph))
+    (dest / "plan.json").write_text(json.dumps(dict(shared=shared, local=local)))
+    _, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
+    (dest / "RustSearchVerify.lean").write_text("import RustScalarEstablished\n" + body)
+
+
 def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     formal = FORMAL
     here = HERE
@@ -149,6 +187,7 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
     shared = front_sources(out, edges, audit, parser, generic)
     static = family_sources(out, edges, shared, audit, parser)
+    scalar_sources(out, edges, audit, parser)
     reviewed(out)
     return {**edges, **shared, **static}
 
@@ -178,6 +217,7 @@ def install(out: Path) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
+    runpy.run_path(str(HERE.parent / "deadlock/installation_specs.py"))["check"]()
     out.mkdir(mode=0o700)
     lean = toolchain()
     compiler = digest(lean)
@@ -203,7 +243,9 @@ def install(out: Path) -> None:
     python = Path(sys.executable).resolve()
     hashes.update({str(lean): compiler, str(python): digest(python)})
     manifest = checker / "manifest.json"
-    manifest.write_text(json.dumps(dict(python=str(python), hashes=hashes), sort_keys=True))
+    replay = "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00"
+    manifest.write_text(json.dumps(dict(python=str(python), hashes=hashes,
+                                        deadlock_replay=replay), sort_keys=True))
     (out / "seal").write_text(digest(manifest) + "\n")
 
 

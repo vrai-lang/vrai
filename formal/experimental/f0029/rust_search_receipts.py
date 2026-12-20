@@ -28,6 +28,42 @@ def refuse(checker: Path, packet: dict, label: str, reason: str) -> None:
 
 
 def corruptions(checker: Path, captures: Path) -> None:
+    dead = json.loads((captures / "halt/rust-run.json").read_bytes())
+    rows = dead["rows"]
+    require(dead["kind"] == "deadlock" and dead["exit"] == 11 and len(rows) == 3,
+            "missing original blocked trace")
+    invalid = "invalid mandatory deadlock trace"
+    refuse(checker, dict(dead, schema="vrai.rust-search/1"), "legacy deadlock", "invalid wire record")
+    refuse(checker, dict(dead, name="State::bounded"), "predicate on deadlock", invalid)
+    refuse(checker, dict(dead, origin=None), "missing blocked origin", invalid)
+    refuse(checker, dict(dead, cover=rows), "cover on deadlock", invalid)
+    refuse(checker, dict(dead, mandatory=dead["mandatory"][:-1]),
+           "missing blocked obligation", "missing requests or mandatory checks")
+    off = deepcopy(dead)
+    off["program"]["model"]["deadlock"] = False
+    off["mandatory"].pop()
+    refuse(checker, off, "disabled blocked replay", invalid)
+    for label, changed in (("skipped edge", rows[::2]), ("reversed trace", rows[::-1]),
+                           ("enabled endpoint", rows[:-1])):
+        refuse(checker, dict(dead, rows=changed), label, "IR deadlock replay")
+    live = json.loads((captures / "mc/rust-run.json").read_bytes())
+    require(live["program"]["model"]["deadlock"] is True and
+            live["mandatory"] == ["initialization", "type_checks", "deadlock"],
+            "expected enabled policy")
+    short = deepcopy(live)
+    successor, = [row for row in short["cover"] if row["Struct"][1] ==
+                  [{"Int": 1}, {"Int": 0}, {"Int": 0}]]
+    short["cover"].remove(successor)
+    short["distinct"] = 3
+    refuse(checker, short, "missing handshake successor", "cover not closed")
+    disabled = deepcopy(live)
+    disabled["mandatory"].pop()
+    refuse(checker, disabled, "dropped deadlock", "missing requests or mandatory checks")
+    disabled["program"]["model"]["deadlock"] = False
+    refuse(checker, disabled, "disabled IR and matching inventory", "F0020 lowering mismatch")
+    refuse(checker, dict(live, requests=[]), "empty inventory", "missing requests or mandatory checks")
+    refuse(checker, dict(live, exit=11, kind="deadlock"), "untyped deadlock",
+           "invalid wire record")
     packet = json.loads((captures / "one_proc/rust-run.json").read_bytes())
     require(packet["distinct"] == len(packet["cover"]) == 3, "expected a three-state capture")
     # Remove a noninitial successor and repair the count in both closures.
@@ -91,8 +127,18 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         flags = ["-DwarningAsError=true"] if stem.startswith("RustSearch") else []
         subprocess.run([lean, "-j1", "-M16384", *flags, "-o", stem + ".olean", stem + ".lean"],
                        cwd=shared, env={"LEAN_PATH": str(shared)}, check=True)
+    controls = work / "controls"
+    controls.mkdir()
+    shutil.copyfile(HERE.parent / "deadlock/ClosureControls.lean", controls / "ClosureControls.lean")
+    for model in ("halt", "mc", "one_proc", "two_procs", "three_rms"):
+        (controls / model).mkdir()
+        shutil.copyfile(captures / model / "rust-run.json", controls / model / "rust-run.json")
+    subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true", "ClosureControls.lean"],
+                   cwd=controls, env={"LEAN_PATH": str(shared)}, check=True)
     results = {
+        "halt": dict(kind="deadlock", traceStates=3),
         "one_proc": dict(kind="closure", entries=3),
+        "mc": dict(kind="closure", entries=4),
         "two_procs": dict(kind="invariant", name="State::no_lost_update", occurrence=0,
                           slot=0, traceStates=5),
         "three_rms": dict(kind="closure", entries=34),
@@ -109,8 +155,11 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         # verified.receipt and checks the expected production reading.
         for leaf in ("RustSearchReceiptControls", "RustSearchStatements"):
             src = leaf + ".lean"
-            control = ("RustFamilyReceiptControls.lean"
-                       if model == "three_rms" and leaf == "RustSearchReceiptControls" else src)
+            control = src
+            if leaf == "RustSearchReceiptControls":
+                control = {"halt": "../deadlock/RustDeadlockReceiptControls.lean",
+                           "mc": "RustScalarReceiptControls.lean",
+                           "three_rms": "RustFamilyReceiptControls.lean"}.get(model, src)
             shutil.copyfile(HERE / control, folder / src)
             subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true",
                             "-o", leaf + ".olean", src], cwd=folder,
@@ -122,6 +171,8 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
 if __name__ == "__main__":
     installation, captures = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     checker = installation / "checker"
+    subprocess.run([sys.executable, "-IB", HERE.parent / "deadlock/refusals.py", installation],
+                   check=True)
     corruptions(checker, captures)
     with TemporaryDirectory() as tmp:
         receipts(checker, captures, Path(tmp))

@@ -7,6 +7,12 @@ answer of a single explicit Rust search on each of the two unchanged
 the engine observation and checks custody. [B1 and B2](f0029-rust-consumer.md)
 establish the verdict on the same rows. See the [private packet contract](f0029-rust-evidence.md).
 
+Two [enabled-policy fixtures](../../formal/experimental/deadlock/README.md)
+exercise the same endpoint. The default-enabled handshake and explicitly
+enabled halt model require initialization, type checks and deadlock in
+that order. The other three selections disable deadlock and require only
+the first two checks.
+
 ## Install and check
 
 Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
@@ -19,12 +25,14 @@ and an empty build directory. It restores no Lean or Rust build products.
   exporter and CLI in `out/install`, with Rust build products under `out/target`.
   Keep the host Python and Lean installations in place.
 * `b3-integration out` includes installation. It runs the negative controls,
-  preserves three private test captures in `out/captures`, checks them against
+  preserves five private test captures in `out/captures`, checks them against
   the independent #273 collector, damages copies of the installation and
-  checks all three selections with the installed CLI. It also runs the
+  checks all five selections with the installed CLI. It also runs the
   downstream receipt checks described below. The capture directories
   contain the input and engine streams. The CLI reports in `out/reports`
   are from separate fresh searches. Keep both directories private.
+  For Draft 2020-12 checks with uv, use the [deadlock recipes](../../formal/experimental/deadlock/justfile)
+  `closure-schema CAPTURES` and `replay-replies REPORTS` on those directories.
 * The hosted job follows `b3-integration out` with `b3-tcommit-repeat out`.
   For separate timings, run `b3-install out` on an empty destination,
   then `b3-check out` and `b3-tcommit-repeat out`. The first installed
@@ -50,6 +58,8 @@ option, proof-only retry or search replay on verification failure.
 | `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
 | `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
 | `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
+| `mc` in `two_phase_handshake.spock` | 0 | 0 | `certified` with a closed four-state cover and enabled deadlock check |
+| `halt` in `halt.spock` | 11 | 1 | `certified_violation` for the mandatory deadlock check on three chronological states |
 
 A capture-only development build has no embedded checker seal. Its
 incomplete verdict exits 15 and carries no evidence. A missing or mismatched
@@ -57,6 +67,15 @@ installed checker, malformed evidence or failed verification exits 150,
 with no claim. When the engine ran, the report retains its separate exit.
 The gate checks the process exit, JSON verdict, request identity, result,
 source scope, checker digest, invocation nonce and receipt together.
+
+The sealed replay route admits the exact `halt.spock` graph only.
+Changing its bytes while preserving the trace retains engine exit 11
+and returns strict exit 15 without certification. A division-by-zero
+guard on the same trace is an engine error and yields strict exit 150.
+Unsupported enabled closures **within the capture slice** also return 15
+before a verifier launch. The existing [explicit-invariant filter](../../spock/crates/spock/src/certified_strict/search/input.rs#L150-L170)
+still returns 150 for inputs outside that slice. Changing this earlier
+refusal is out of scope.
 
 ## Issuance and trust boundary
 
@@ -72,12 +91,14 @@ source scope, checker digest, invocation nonce and receipt together.
 2. The [installer](../../formal/experimental/f0029/rust_search_stage.py)
    checks the import inventories and the source digest including
    `RustSearchReadiness.lean`, `rust_search_check.py` and its embedded Lean
-   wrappers and the [two production proof plans](f0029-rust-consumer.md#installed-proof-selection).
+   wrappers and the [three production proof plans](f0029-rust-consumer.md#installed-proof-selection).
    The [transaction manifest](../../ci/experimental/f0029/anchor.sha256)
    pins `ParametricInput.lean` from the reviewed header repair at `c8dd16959`.
    Between `5ae57aa9a` and `76dbf07fb`, only `front/family/ParametricInput.lean`
    changed in the 390 staged inputs. The fixed-size proof checks the
-   packet's own graph and model at three managers.
+   packet's own graph and model at three managers. The scalar plan
+   reads the same packet and proves both frontend passes without an
+   atom domain. The combined installation pins 400 consumer inputs.
    The installer compiles 324 shared modules, including the
    [closure proof rules](f0029-tcommit-scaling.md), sequentially into an
    empty directory from the integrated checkout and checks those sources again.
@@ -97,7 +118,7 @@ source scope, checker digest, invocation nonce and receipt together.
    starts from a `Lean.Json` value and is not applied to this input.
 4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
-   that deadlock checking is disabled in the scope binding, executed IR,
+   that the deadlock policy agrees across the scope binding, executed IR,
    translated model and checked machine, and that `Tr.deadlockOf` on the
    recorded frontend agrees with the IR. `Links.inventory` requires this
    check to succeed. The Rust path does not call `driver.py` for it.
@@ -105,15 +126,17 @@ source scope, checker digest, invocation nonce and receipt together.
    Lean's compiled `#eval` applies
    [`F0029.RustSearch.response`](../../formal/experimental/f0029/RustSearchReadiness.lean)
    to that same pair and writes `verified.json`. The theorem covers the
-   typed capture and result. Both receipts disclose compiled input
+   typed capture and result. All receipts disclose compiled input
    quotation and output rendering under
    `evidence.identity.certification.assumptions`.
    The earlier executable, row and frontend summaries must agree byte for
    byte. JSON encoding, Python comparison and reply transport are trusted too.
 6. Only after those checks does Python write `claim.json` with the exact
    packet digest. Rust checks the subprocess success marker, reply digest,
-   input, model, nonce, count or named failure, occurrence, physical slot,
-   length and inventory before issuing source evidence. Changes to a reply,
+   input, model, nonce, result kind and inventory. It checks the closure
+   count or retained trace length. A named failure also requires the
+   matching predicate, occurrence and physical slot. A mandatory deadlock
+   instead requires enabled policy, an empty cover and the checked origin. Changes to a reply,
    including a resealed contradictory summary, must withhold certification.
 
 ## CI-only receipt projection
@@ -122,8 +145,11 @@ source scope, checker digest, invocation nonce and receipt together.
 For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
 executes the installed proof path in a new directory, then imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
-For transaction commit the test stages [the family controls](../../formal/experimental/f0029/RustFamilyReceiptControls.lean)
-under that same module name.
+The test stages fixture-specific controls for transaction commit, handshake
+and halt under that same module name. On every capture the installed kernel
+rejects empty evidence, including a closure with adjusted count zero.
+Downstream, each fixture also deletes the second row from its actual cover
+or trace and proves rejection with the same model.
 The proof derives `ReceiptFor` from `verified.receipt`, checks the engine-linked
 binding and production reading, and excludes the wrong count, occurrence or
 slot. `RustSearchStatements.lean` checks the unconditional endpoint and

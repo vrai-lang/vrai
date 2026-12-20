@@ -52,6 +52,14 @@ whole cover for membership. The final proof covers all remaining rows,
 even when the schedule is empty. The issuance theorem, replay checks
 and trusted quotation and rendering boundaries stay the same.
 
+The [experimental deadlock checks](research/f0029-rust-evidence.md)
+extend the same endpoint to a four-state handshake closure and a
+three-state mandatory failure. Enabled policy must agree across the
+source, invocation binding, production translation and executed IR.
+A successful empty successor list witnesses blocking. A failed expansion
+is a fault. A checked mandatory violation refutes only the deadlock check.
+These two graph-pinned fixtures confer no broader coverage.
+
 ## Scope of every-N certification
 
 The [#576 decision](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890934860)

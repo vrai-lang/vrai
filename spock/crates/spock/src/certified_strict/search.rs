@@ -17,6 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Identity::graph commits to the entry, all original file bytes and import
+// edges. This selects the one reviewed enabled closure, never a verdict.
+const HANDSHAKE_GRAPH: &str = "01e3a918d72418073999f6de43118e6bd88e8963c5f038a7f76b8e8bd3e5fe39";
+
 fn failure(error: Failure) -> anyhow::Error {
     anyhow!(error.detail)
 }
@@ -40,6 +44,14 @@ struct Captured {
 }
 
 impl Captured {
+    fn permits_deadlock_replay(&self) -> bool {
+        self.frozen.inputs.program.model.deadlock
+            && self.frozen.checker.as_ref().is_some_and(|c| c.deadlock_replay)
+            && self.frozen.selection.entry == "halt.spock"
+            && self.frozen.selection.model == "halt"
+            && self.observed.identity.graph.as_str() == checker::HALT_GRAPH
+    }
+
     fn search(frozen: Frozen) -> Result<Self> {
         let mut child = Command::new(frozen.directory.join("spock"));
         child.current_dir(frozen.snapshot.path()).env_clear().envs(&frozen.env).args(&frozen.argv);
@@ -67,6 +79,28 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         invocation = Some(capture.frozen.run.clone());
         files.extend(capture.frozen.inputs.files.keys().cloned());
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
+        if capture.frozen.inputs.program.model.deadlock {
+            use spock_engine::Outcome;
+            let refusal = match capture.observed.report.outcome {
+                Outcome::Ok
+                    if capture.frozen.selection.model == "mc"
+                        && capture.observed.identity.graph.as_str() == HANDSHAKE_GRAPH =>
+                {
+                    None
+                }
+                Outcome::Ok => {
+                    Some("no reviewed deadlock-enabled closure proof for this source and model")
+                }
+                Outcome::Deadlock { .. } if capture.permits_deadlock_replay() => None,
+                _ => Some(
+                    "no reviewed deadlock-enabled replay for this installation, source and outcome",
+                ),
+            };
+            if let Some(reason) = refusal {
+                capture.frozen.recheck()?;
+                return Ok(incomplete(&capture.frozen.run, engine.clone(), reason));
+            }
+        }
         let staged = capture.stage()?;
         let input = staged.check(&capture)?;
         let reply = capture
@@ -90,19 +124,23 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
 
 fn report(result: Result<&str, &anyhow::Error>, engine: Option<Value>) -> (u8, Value) {
     match result {
-        Ok(run) => {
-            let out = json!({
-                "verdict": "incomplete", "exit": 15, "evidence": null,
-                "invocation": run,
-                "engine": engine,
-                "error": "experimental Rust capture only: source and lowering verification unavailable"
-            });
-            (15, out)
-        }
+        Ok(run) => incomplete(
+            run,
+            engine,
+            "experimental Rust capture only: source and lowering verification unavailable",
+        ),
         Err(err) => {
             let out = json!({"verdict": "evidence_failure", "exit": 150,
                 "evidence": null, "engine": engine, "error": format!("{err:#}")});
             (150, out)
         }
     }
+}
+
+fn incomplete(run: &str, engine: Option<Value>, reason: &str) -> (u8, Value) {
+    let out = json!({
+        "verdict": "incomplete", "exit": 15, "evidence": null,
+        "invocation": run, "engine": engine, "error": reason,
+    });
+    (15, out)
 }

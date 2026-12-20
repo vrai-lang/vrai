@@ -171,7 +171,8 @@ class Evidence:
     receipt: str
 
 
-def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evidence:
+def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict, *,
+            allow_deadlock: bool = False) -> Evidence:
     events = records(child.stderr)
     result = one(events.get("result", []), "explicit search result")
     require(result["cached"] is False, "stale cache")
@@ -193,6 +194,12 @@ def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evid
     name = ""
     if raw == "Ok":
         kind = "ok"
+    elif allow_deadlock and isinstance(raw, dict) and list(raw) == ["Deadlock"]:
+        kind = "deadlock"
+        require(child.returncode == 11 and public["outcome"]["kind"] == kind
+                and program["model"]["deadlock"] is True and not events.get("row")
+                and raw["Deadlock"]["trace"], "wrong deadlock observation")
+        rows = [{"Struct": [program["state"], step["fields"]]} for step in raw["Deadlock"]["trace"]]
     elif isinstance(raw, dict) and list(raw) == ["InvariantViolated"]:
         kind = "invariant"
         witness = raw["InvariantViolated"]

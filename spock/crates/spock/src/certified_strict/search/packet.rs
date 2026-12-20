@@ -57,6 +57,7 @@ impl Identity {
 enum Kind {
     Ok,
     Invariant,
+    Deadlock,
 }
 
 #[derive(Serialize)]
@@ -93,7 +94,14 @@ impl Captured {
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
             Outcome::Ok => (Kind::Ok, "", vec![], None),
-            Outcome::InvariantViolated { name, trace } => {
+            Outcome::Deadlock { trace } if i.program.model.deadlock => {
+                let rows = trace
+                    .iter()
+                    .map(|step| Row::Struct(i.program.state, step.fields.clone()))
+                    .collect();
+                (Kind::Deadlock, "", rows, Some(&self.observed.identity))
+            }
+            Outcome::InvariantViolated { name, trace } if !i.program.model.deadlock => {
                 let rows = trace
                     .iter()
                     .map(|step| Row::Struct(i.program.state, step.fields.clone()))
@@ -121,7 +129,11 @@ impl Captured {
             exit
         ]))?;
         Ok(Packet {
-            schema: "vrai.rust-search/1",
+            schema: if matches!(kind, Kind::Deadlock) {
+                "vrai.rust-search/2"
+            } else {
+                "vrai.rust-search/1"
+            },
             requested,
             observed: &self.observed.identity,
             options: &f.call.options,
@@ -167,7 +179,7 @@ impl Staged {
         let packet = decode(&bytes)?;
         let rows: Vec<Row> = serde_json::from_value(packet["rows"].clone())?;
         match &captured.observed.report.outcome {
-            Outcome::InvariantViolated { trace, .. } => {
+            Outcome::InvariantViolated { trace, .. } | Outcome::Deadlock { trace } => {
                 let state = captured.frozen.inputs.program.state;
                 ensure!(trace.len() == rows.len() && trace.iter().zip(&rows).all(|(step, row)|
                     matches!(row, Row::Struct(id, fields) if *id == state && fields == &step.fields)),

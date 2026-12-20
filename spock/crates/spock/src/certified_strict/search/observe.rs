@@ -122,6 +122,16 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         (Outcome::Ok, Some(0)) => {
             ensure!(u64::try_from(cover.len())? == report.distinct, "incomplete cover")
         }
+        (Outcome::Deadlock { trace }, Some(11)) => {
+            // Replay requires the exact chronological trace from this observed exit.
+            ensure!(
+                program.model.deadlock
+                    && cover.is_empty()
+                    && !trace.is_empty()
+                    && trace.iter().all(|step| step.fields.len() == program.state_fields().len()),
+                "unexpected deadlock or invalid trace"
+            );
+        }
         (Outcome::InvariantViolated { name, trace }, Some(12)) => {
             ensure!(
                 cover.is_empty()

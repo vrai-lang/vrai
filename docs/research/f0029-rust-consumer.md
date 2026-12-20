@@ -115,11 +115,13 @@ ordered trace as a unit.
 The installation builds 324 shared modules, including 26 family parents
 that do not depend on either input quotation. The sealed checker compares
 the requested model with the executable proposal. `three_rms` selects the
-fixed-size family proof. Other selections attempt the existing direct
-proof. The selector confers no authority. In both paths the kernel checks
+fixed-size family proof with deadlock disabled. Other disabled selections
+attempt the existing direct proof. Only the reviewed handshake closure and
+halt replay qualify for the enabled scalar proof. Both routes bind the
+selection, source graph and export. The selector confers no authority. The kernel checks
 the quoted packet and candidate, and the final theorem checks a second
 quotation against that same packet. Only the first import of
-`RustSearchVerify` changes between paths. Both end at
+`RustSearchVerify` changes between paths. All end at
 `Run.verified : Established capture.1 capture.2`.
 
 The scheduled plain pass, the request inventory lemmas and the final
@@ -187,11 +189,12 @@ input bytes, never a reserialization of the typed packet.
 [Links](../../formal/experimental/f0029/RustSearchLinks.lean) requires
 the plain checker, recording pass, production translation, executed
 program load, F0020 validation, F0029 producer and initialization, and
-an engine-linked `Scope.Bound` on the actual parent options. This slice
-admits atom declarations, init, next, an invariant list and disabled
-deadlock. It refuses additional obligations. In particular, the two
-mandatory entries remain initialization and type checks even with zero
-generated predicates.
+an engine-linked `Scope.Bound` on the actual parent options.
+`Links.deadlockPolicy` connects the ordered inventory to the executed
+IR, Scope, translation and source header. Initialization and type checks
+are mandatory even with zero generated predicates. Enabled closures
+and mandatory replays also require deadlock as the third entry. Named invariant replay
+requires the disabled policy. See the [wire contract](f0029-rust-evidence.md).
 
 Each occurrence is aligned by position, before comparing names. Resolve
 the written path with the path span. Match the whole expression span and
@@ -214,6 +217,13 @@ relates all three lists position by position.
 | --- | --- |
 | B1 | Require a nonempty, duplicate-free cover with the observed count. Use `CertifiedRun.cover_ok` and `safe` for IR coverage and safety. Apply `checkLowering_sound` to obtain production safety. Sort only the F0029 lookup index, check its traversal is a permutation of the mapped cover and apply `Finite.certify` with `checkTree_sound`. Pass the original source order to `checkSafe` and `source_closure`. |
 | B2 | [Direct IR replay](../../formal/experimental/f0029/RustSearchIR.lean) checks initialization, each actual constrained edge, clean prefix expansions and the first false invariant with defined step and predicates. F0020 safety transfer cannot identify a trace. Reverse the core rows once for both production named replay and F0029 replay. Derive the occurrence and physical slot from checked evaluation, require `Binding.reads` and the reported name, then check the chronological source trace with `checkReported` and `source_reported`. Other requests remain open. |
+
+For an enabled mandatory replay, require the engine to report deadlock.
+The chronological IR path must reach a nonterminal state with defined,
+true invariants and a successful empty expansion. The same rows feed the
+translated and F0029 checks in reverse order and the independent source
+check in chronological order. The receipt projects `ElabUnsafe`. No named
+invariant, occurrence or physical slot represents this obligation.
 
 **Failure priority.** Rust can report a false invariant before expanding
 the last state. Source replay prioritizes a step fault and then a

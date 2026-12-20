@@ -10,10 +10,16 @@ use serde_json::{Value, json};
 use spock_engine::Outcome;
 use spock_report::evidence::{
     CandidateClaim, CertificationCandidate, CertificationSetup, CertifiedScope, CheckerVerdict,
-    ClaimResult, EngineObservation, ExecutionProfile, Expected, Mandatory, MandatoryResult,
-    OmissionReason, Origin, RawExecution, RawViolation, RunIdentity, RunScope, StrictVerdict,
-    ToolIdentity, VerificationReport, accept, strict, wire::ReportRecord,
+    ClaimResult, DeadlockCandidate, Digest, EngineObservation, ExecutionProfile, Expected,
+    Mandatory, MandatoryResult, OmissionReason, Origin, RawExecution, RawViolation, RunIdentity,
+    RunScope, StrictVerdict, ToolIdentity, UnknownReason, VerificationReport, accept,
+    accept_deadlock, strict, wire::ReportRecord,
 };
+
+enum ClaimEvidence {
+    Predicate(CandidateClaim),
+    Deadlock { trace: Digest, receipt: Digest },
+}
 
 impl Captured {
     fn identity(&self) -> Result<RunIdentity> {
@@ -33,7 +39,11 @@ impl Captured {
             },
             certification: Some(CertificationSetup {
                 toolchain: pin("build.txt")?,
-                strategy: text("F0029 Rust search closure or named replay").map_err(failure)?,
+                strategy: text(if matches!(self.observed.report.outcome, Outcome::Deadlock { .. }) {
+                    "F0029 Rust search mandatory deadlock replay"
+                } else {
+                    "F0029 Rust search closure or named replay"
+                }).map_err(failure)?,
                 assumptions: [
                     text("Rust process observation and input custody").map_err(failure)?,
                     text("source parsing, export, decoding and quotation").map_err(failure)?,
@@ -66,7 +76,11 @@ impl Captured {
                 let (claims, mandatory) =
                     engine_observations(inventory, &self.public, exit).map_err(failure)?;
                 (
-                    CandidateClaim::Safe { covered, obligations: *entries, receipt },
+                    ClaimEvidence::Predicate(CandidateClaim::Safe {
+                        covered,
+                        obligations: *entries,
+                        receipt,
+                    }),
                     claims,
                     mandatory,
                 )
@@ -128,16 +142,66 @@ impl Captured {
                         lean: None,
                     })
                     .collect();
-                (claim, claims, mandatory)
+                (ClaimEvidence::Predicate(claim), claims, mandatory)
+            }
+            (Answer::Deadlock { trace_states }, Outcome::Deadlock { trace }) => {
+                ensure!(
+                    exit == 11
+                        && !trace.is_empty()
+                        && *trace_states == trace.len()
+                        && self.observed.cover.is_empty(),
+                    "wrong mandatory replay trace"
+                );
+                ensure!(self.permits_deadlock_replay(), "unapproved mandatory replay");
+                let trace = self.trace_digest()?;
+                let stopped = || EngineObservation::unchecked(OmissionReason::StoppedAtFailure);
+                let claims = inventory
+                    .requests()
+                    .iter()
+                    .map(|r| ClaimResult::new(r.key.clone(), vec![], stopped(), None))
+                    .collect();
+                let mandatory = inventory
+                    .mandatory()
+                    .iter()
+                    .map(|m| MandatoryResult {
+                        obligation: *m,
+                        engine: match m {
+                            Mandatory::Initialization => EngineObservation::established(),
+                            Mandatory::Deadlock => {
+                                EngineObservation::unknown(UnknownReason::UnvalidatedDeadlock {
+                                    trace: trace.clone(),
+                                })
+                            }
+                            _ => stopped(),
+                        },
+                        lean: None,
+                    })
+                    .collect();
+                (ClaimEvidence::Deadlock { trace, receipt }, claims, mandatory)
             }
             _ => bail!("checked conclusion contradicts the engine"),
         };
         let identity = self.identity()?;
         let scope = CertifiedScope::SourceModel;
-        let candidate = CertificationCandidate { identity: identity.clone(), scope, claim };
         let expected = Expected { identity: &identity, inventory, scope };
-        let certification = accept(candidate, process, &expected)
-            .map_err(|e| anyhow!("source claim rejected: {e:?}"))?;
+        let certification = match claim {
+            ClaimEvidence::Predicate(claim) => accept(
+                CertificationCandidate { identity: identity.clone(), scope, claim },
+                process,
+                &expected,
+            ),
+            ClaimEvidence::Deadlock { trace, receipt } => accept_deadlock(
+                DeadlockCandidate {
+                    identity: identity.clone(),
+                    origin: identity.model.clone(),
+                    trace,
+                    receipt,
+                },
+                process,
+                &expected,
+            ),
+        }
+        .map_err(|e| anyhow!("source claim rejected: {e:?}"))?;
         let report = VerificationReport::assemble(
             identity,
             inventory.clone(),

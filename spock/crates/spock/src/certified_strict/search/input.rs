@@ -151,7 +151,6 @@ impl Inputs {
             m.name == s.model
                 && !local.expect_is_set
                 && !m.invariants.is_empty()
-                && !m.deadlock
                 && !m.assumptions_only
                 && m.assumptions.is_empty()
                 && m.constraints.is_empty()
@@ -175,12 +174,12 @@ impl Inputs {
             .into_iter()
             .map(|key| Request { key, resolution: Resolution::Resolved })
             .collect();
-        let inventory = RequestInventory::new(
-            key,
-            requests,
-            BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]),
-        )
-        .map_err(|e| anyhow!("request inventory: {e:?}"))?;
+        let mut mandatory = BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]);
+        if m.deadlock {
+            mandatory.insert(Mandatory::Deadlock);
+        }
+        let inventory = RequestInventory::new(key, requests, mandatory)
+            .map_err(|e| anyhow!("request inventory: {e:?}"))?;
         let files = local.files;
         ensure!(program.files.len() == files.len(), "duplicate program files");
         for name in files.keys() {

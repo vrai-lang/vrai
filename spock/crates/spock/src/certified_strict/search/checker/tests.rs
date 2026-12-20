@@ -6,7 +6,7 @@ use serde_json::json;
 
 fn claim(capture: &Captured, result: Answer) -> Result<Claim> {
     Ok(Claim {
-        schema: "vrai.rust-search-claim/1".into(),
+        schema: result.schema().into(),
         input: capture.stage()?.check(capture)?,
         run: capture.frozen.run.clone(),
         model: capture.frozen.selection.model.clone(),
@@ -66,6 +66,7 @@ sys.exit(1 if mode == "failed" else 0)
     let checker = Checker {
         root,
         python: PathBuf::from("/usr/bin/python3"),
+        deadlock_replay: false,
         seal: sha256(b"transport test").map_err(failure)?,
     };
     let err = checker.verify(c, &stage, input).err().expect(label);
@@ -92,6 +93,12 @@ fn contradict(c: &Captured, result: Answer, label: &str, reason: &str) -> Result
 }
 
 pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Captured) -> Result<()> {
+    contradict(
+        two,
+        Answer::Deadlock { trace_states: 5 },
+        "deadlock for named failure",
+        "checked conclusion contradicts the engine",
+    )?;
     let name = "State::no_lost_update";
     let original = claim(two, replay(name, 0, 0, 5))?;
     let bytes = serde_json::to_vec(&original)?;
@@ -146,4 +153,60 @@ pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Capture
     contradict(two, replay("State::valid", 0, 0, 5), "wrong failure", mismatch)?;
     contradict(two, replay(name, 0, 2, 5), "impossible generated prefix", mismatch)?;
     contradict(two, replay(name, 0, 0, 4), "truncated reply trace", mismatch)
+}
+
+pub(in crate::certified_strict::search) fn blocked(c: &mut Captured) -> Result<()> {
+    let answer = || Answer::Deadlock { trace_states: 3 };
+    let crossed = "checked conclusion contradicts the engine";
+    contradict(c, replay("State::bounded", 0, 0, 3), "predicate for deadlock", crossed)?;
+    contradict(c, Answer::Closure { entries: 3 }, "closure for deadlock", crossed)?;
+    contradict(
+        c,
+        Answer::Deadlock { trace_states: 2 },
+        "short deadlock reply",
+        "wrong mandatory replay trace",
+    )?;
+    let mut wrong = claim(c, answer())?;
+    wrong.schema = "vrai.rust-search-claim/1".into();
+    transport(
+        c,
+        &serde_json::to_vec(&wrong)?,
+        "reseal",
+        "legacy mandatory reply",
+        "reply identity differs",
+    )?;
+    for field in ["name", "occurrence", "slot"] {
+        let mut malformed = serde_json::to_value(claim(c, answer())?)?;
+        malformed["result"][field] = json!(0);
+        transport(c, &serde_json::to_vec(&malformed)?, "reseal", field, "unknown field")?;
+    }
+    for field in ["input", "model", "run"] {
+        let mut changed = claim(c, answer())?;
+        match field {
+            "input" => changed.input = sha256(b"foreign packet").map_err(failure)?,
+            "model" => changed.model = "mc".into(),
+            _ => changed.run = "0".repeat(64),
+        }
+        transport(
+            c,
+            &serde_json::to_vec(&changed)?,
+            "reseal",
+            &format!("resealed mandatory {field}"),
+            "reply identity differs",
+        )?;
+    }
+    if let Some(checker) = &mut c.frozen.checker {
+        // Exercise rejection past the selection guard even on the old install.
+        // Neither call has a successful process for this input.
+        checker.deadlock_replay = true;
+        contradict(c, answer(), "mandatory without process", "source claim rejected: Missing")?;
+        let other = sha256(b"foreign receipt").map_err(failure)?;
+        let process = CheckerVerdict::from_process(other, Some(0), b"certified\n");
+        let err = c.accepted(claim(c, answer())?, process).expect_err("foreign receipt");
+        refused(c, "foreign mandatory receipt", err, "Rejected(Receipt");
+    }
+    if let Some(checker) = &mut c.frozen.checker {
+        checker.deadlock_replay = false;
+    }
+    contradict(c, answer(), "closure-only installation", "unapproved mandatory replay")
 }

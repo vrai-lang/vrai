@@ -14,6 +14,8 @@ use std::{
 
 // Only the dedicated installation embeds a verifier. Removing it cannot
 // downgrade that installation to the capture-only profile.
+pub(super) const HALT_GRAPH: &str =
+    "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00";
 const SEAL: Option<&str> = option_env!("VRAI_B3_SEAL");
 
 #[cfg(test)]
@@ -24,12 +26,15 @@ pub(super) mod tests;
 struct Manifest {
     python: PathBuf,
     hashes: BTreeMap<PathBuf, Digest>,
+    // Absent on closure-only installations. The compiled seal binds this opt-in.
+    deadlock_replay: Option<Digest>,
 }
 
 pub(super) struct Checker {
     root: PathBuf,
     python: PathBuf,
     pub seal: Digest,
+    pub deadlock_replay: bool,
 }
 
 fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -78,7 +83,15 @@ impl Checker {
         let mut actual = BTreeSet::new();
         files(&root, &mut actual)?;
         ensure!(expected == actual, "verifier file set changed");
-        Ok(Some(Self { root, python: manifest.python, seal: digest }))
+        if let Some(graph) = &manifest.deadlock_replay {
+            ensure!(graph.as_str() == HALT_GRAPH, "unexpected deadlock replay pin");
+        }
+        Ok(Some(Self {
+            root,
+            python: manifest.python,
+            seal: digest,
+            deadlock_replay: manifest.deadlock_replay.is_some(),
+        }))
     }
 
     pub fn verify(
@@ -114,7 +127,7 @@ impl Checker {
         );
         let claim: Claim = serde_json::from_value(decode(&bytes)?)?;
         ensure!(
-            claim.schema == "vrai.rust-search-claim/1"
+            claim.schema == claim.result.schema()
                 && claim.input == input
                 && claim.model == capture.frozen.selection.model
                 && claim.run == capture.frozen.run,
@@ -138,6 +151,10 @@ pub(super) struct Claim {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Answer {
+    Deadlock {
+        #[serde(rename = "traceStates")]
+        trace_states: usize,
+    },
     Closure {
         entries: u64,
     },
@@ -148,4 +165,13 @@ pub(super) enum Answer {
         #[serde(rename = "traceStates")]
         trace_states: usize,
     },
+}
+
+impl Answer {
+    fn schema(&self) -> &'static str {
+        match self {
+            Self::Deadlock { .. } => "vrai.rust-search-claim/2",
+            Self::Closure { .. } | Self::Invariant { .. } => "vrai.rust-search-claim/1",
+        }
+    }
 }

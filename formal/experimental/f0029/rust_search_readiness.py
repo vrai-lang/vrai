@@ -20,6 +20,8 @@ HEADER = "front/family/ParametricInput.lean"
 HEADER_ATTACKS = ("header", "resealed header")
 MODELS = {
     "three_rms": (SOURCE.with_name("tcommit.spock"), 0, 34, "State::consistent"),
+    "halt": (Path(__file__).resolve().parent.parent / "deadlock/halt.spock", 11, 0, "State::bounded"),
+    "mc": (SOURCE.with_name("two_phase_handshake.spock"), 0, 4, "State::inv"),
     "one_proc": (SOURCE, 0, 3, "State::no_lost_update"),
     "two_procs": (SOURCE, 12, 0, "State::no_lost_update"),
 }
@@ -44,7 +46,9 @@ def failed(directory: Path, model: str) -> dict:
 
 def damaged(directory: Path) -> None:
     # Unlink only the test copy, never write through a shared inode.
-    for leaf in ("modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
+    for leaf in ("front/scalar/plan.json", "front/scalar/RustScalarFront.lean",
+                 "front/scalar/RustScalarAlign.lean", "front/scalar/RustScalarEstablished.lean",
+                 "front/scalar/RustSearchVerify.lean", "modules/Pipeline/Lowering/Check.olean", "modules/SemOutcome.olean",
                  "modules/RustSearchChunks.olean",
                  "front/family/plan.json", "front/family/RustSearchVerify.lean",
                  "front/family/RustFamilyEstablished.lean", "modules/FamilyFrontRun.olean",
@@ -66,6 +70,16 @@ def substitute(copy: Path, original: Path, attack: str) -> None:
     checker = copy / "checker"
     leaf = HEADER if attack in HEADER_ATTACKS else "RustSearchVerify.lean"
     target = checker / leaf
+    if attack == "removed replay pin":
+        manifest = checker / "manifest.json"
+        data = CASES["parse"](manifest.read_bytes())
+        del data["deadlock_replay"]
+        manifest.unlink()
+        manifest.write_text(json.dumps(data, sort_keys=True))
+        seal = copy / "seal"
+        seal.unlink()
+        seal.write_text(sha256(manifest.read_bytes()).hexdigest() + "\n")
+        return
     if attack == "extra module":
         module = checker / "modules/RustSearchReadiness.olean"
         with module.open("xb") as f:
@@ -97,6 +111,7 @@ def substitutions(directory: Path) -> None:
     pinned = {name: (directory / name).read_bytes() for name in
               ("checker/RustSearchVerify.lean", "checker/" + HEADER, "checker/manifest.json", "seal")}
     for attack, diagnostic in [
+        ("removed replay pin", "checker manifest differs from installed CLI"),
         ("header", f"checker input changed: {HEADER}"),
         ("resealed header", "checker manifest differs from installed CLI"),
         ("imports only", "checker input changed: RustSearchVerify.lean"),
@@ -152,8 +167,9 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
                 in assumptions, f"{model}: missing compiled rendering assumption")
         cert = evidence["certification"]
-        require(claim["schema"] == "vrai.rust-search-claim/1" and
-                evidence["schema"] == "vrai.evidence-report/1" and
+        version = 2 if code == 11 else 1
+        require(claim["schema"] == f"vrai.rust-search-claim/{version}" and
+                evidence["schema"] == f"vrai.evidence-report/{version}" and
                 identity["tools"]["checker"] == seal and
                 identity["model"]["entry"] == source.name and
                 identity["model"]["binding"]["model"] == claim["model"] == model and
@@ -161,6 +177,12 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                 evidence["raw"] == dict(exit=code, cached=False) and
                 cert["scope"] == "source_model" and cert["receipt"] == claim["input"],
                 f"{model}: engine, source claim or receipt mismatch")
+        mandatory = evidence["mandatory"]
+        expected = ["initialization", "type_checks"] + (["deadlock"] if model in ("mc", "halt") else [])
+        require([row["obligation"] for row in mandatory] == expected, "wrong mandatory inventory")
+        if code == 0:
+            require(all(row["certified"] == row["engine"] == {"status": "established"}
+                        for row in mandatory), "mandatory checks not established")
         key, = [row["key"] for row in evidence["claims"]]
         require(key["model"] == identity["model"] and key["occurrence"] == 0 and
                 key["name"] == invariant, "wrong source request")
@@ -171,6 +193,23 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
             require(cert["status"] == "safe" and cert["obligations"] == entries and
                     evidence["outcome"] == "complete" and
                     claim["result"] == dict(kind="closure", entries=entries), "uncertified closure")
+        elif code == 11:
+            require(report["outcome"]["kind"] == "deadlock" and
+                    [step["state"] for step in report["trace"]] == [{"x": i} for i in range(3)] and
+                    claim["result"] == dict(kind="deadlock", traceStates=3), "wrong blocked path")
+            rows = [{"Struct": [0, [{"Int": i}]]} for i in range(3)]
+            trace = sha256(CASES["encode"](rows)).hexdigest()
+            stopped = dict(status="unchecked", why=dict(reason="stopped_at_failure"))
+            require(cert == dict(status="mandatory_violation", scope="source_model",
+                                 origin=identity["model"], obligation="deadlock",
+                                 receipt=claim["input"], trace=trace)
+                    and evidence["outcome"] == "failure" and evidence["certified_claims"] == 0
+                    and evidence["claims"][0]["certified"] == stopped
+                    and all(row["certified"] == stopped for row in mandatory[:2])
+                    and mandatory[2]["engine_reported"] == dict(
+                        status="unknown", why=dict(reason="unvalidated_deadlock", trace=trace))
+                    and mandatory[2]["certified"] == mandatory[2]["engine"] == dict(status="refuted"),
+                    "wrong mandatory replay or unrelated checks promoted")
         else:
             require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
                     "wrong replay")

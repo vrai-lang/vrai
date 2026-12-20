@@ -28,7 +28,7 @@ def rejected(label: str, reason: str) -> Iterator[None]:
 
 def family_cases(work: Path) -> None:
     require = STAGE["require"]
-    family = work / "front" / "family"
+    family = work.resolve() / "front" / "family"
     require((family / "plan.json").is_file(), "no installed tcommit production proof")
     plan = json.loads((family / "plan.json").read_bytes())
     require(list(plan["local"])[-1] == "RustFamilyEstablished" and
@@ -39,13 +39,36 @@ def family_cases(work: Path) -> None:
     require(fixed.startswith(b"import RustFamilyEstablished\n") and
             fixed.partition(b"\n")[2] == single.partition(b"\n")[2], "changed verifier body")
     checker = runpy.run_path(str(work / "rust_search_check.py"))
-    route = checker["family_plan"]
+    route = checker["proof_plan"]
     for name in ("one_proc", "two_procs", "three_rms"):
-        proposed = json.dumps(dict(model=name)).encode()
-        require(route(name, proposed) == (name == "three_rms"), "wrong proof selection")
+        packet = dict(requested=dict(model=name), program=dict(model=dict(deadlock=False)))
+        require(route(packet) == (family if name == "three_rms" else None), "wrong proof selection")
         other = "one_proc" if name == "three_rms" else "three_rms"
         with rejected("different proof selection", "model selection mismatch"):
-            route(other, proposed)
+            checker["production"](work, json.dumps(packet).encode(), json.dumps(dict(model=other)).encode(),
+                                  route(packet))
+        packet["program"]["model"]["deadlock"] = True
+        with rejected(f"enabled {name} as scalar", "unsupported deadlock-enabled"):
+            route(packet)
+    scalar = checker["SCALAR"]
+    identity = dict(model="mc", entry="two_phase_handshake.spock", graph="0" * 64)
+    packet = dict(requested=identity, program=dict(model=dict(deadlock=True)), graph={})
+    with rejected("unreviewed enabled source", "unsupported deadlock-enabled"):
+        route(packet)
+    identity["graph"] = "01e3a918d72418073999f6de43118e6bd88e8963c5f038a7f76b8e8bd3e5fe39"
+    with rejected("changed export under reviewed source identity", "unexpected handshake export"):
+        route(packet)
+    packet.update(kind="deadlock", exit=11)
+    identity.update(model="halt", entry="halt.spock")
+    with rejected("handshake for halt", "unsupported mandatory replay"):
+        route(packet)
+    identity["graph"] = "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00"
+    with rejected("predicate for halt", "unsupported mandatory replay"):
+        route(dict(packet, kind="invariant", exit=12))
+    with rejected("wrong halt export", "unexpected halt export"):
+        route(packet)
+    plan2 = checker["plan_for"](scalar)
+    require(list(plan2["local"])[-1] == "RustScalarEstablished", "missing scalar endpoint")
     rows = {**json.loads((work / "edges.json").read_bytes()), **plan["shared"], **plan["local"]}
     rows["RustSearchReadiness"] = ["RustSearchQuote"]
     rows["RustSearchKernel"] = ["RustSearchReadiness", "RustSearchQuote", "RustSearchChunks"]
@@ -55,18 +78,26 @@ def family_cases(work: Path) -> None:
             del rows["RustFamilyEstablished"]
         path = work / (stage + "-imports.json")
         path.write_text(json.dumps(list(rows.items())))
-        audit(work, path.name, True)
+        audit(work, path.name, family)
+        with rejected("family graph for scalar", "compiled consumer import"):
+            audit(work, path.name, scalar)
         with rejected("family graph for Lost Update", "compiled consumer import"):
             audit(work, path.name, False)
         for missing in ("FamilyTail", "RustSearchInventory", "RustSearchSweep", "RustSearchChunks"):
             path.write_text(json.dumps([(k, v) for k, v in rows.items() if k != missing]))
             with rejected("missing " + missing, "compiled consumer import"):
-                audit(work, path.name, True)
+                audit(work, path.name, family)
 
 
 def source_cases(work: Path) -> None:
     reviewed = STAGE["reviewed"]
     reviewed(work)
+    costs = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/row_cost.py"))
+    probes = costs["probes"]((work / "RustSearchKernel.lean").read_text())
+    missing = probes["CostMissing"]
+    if (len(probes) != 10 or "theorem missingEvidence :" not in missing or
+            "theorem checked :" in missing or "theorem missingPredicates :" in missing):
+        raise AssertionError("expected ten isolated probes including the empty-evidence test")
     for leaf in ("RustSearchKernel.lean", "RustSearchVerify.lean", "RustSearchReadiness.lean",
                  "rust_search_check.py", "front.json", "front/InstanceRustReaders.lean",
                  "front/InstanceRustInputs.lean", "front/InstanceRustParts.lean",
@@ -78,6 +109,10 @@ def source_cases(work: Path) -> None:
                  "front/family/RustFamilyInventory.lean", "front/family/RustSearchSweep.lean",
                  "front/RustSearchInventory.lean", "src/RustSearchLinks.lean", "src/SemOutcome.lean",
                  "src/Surface/Check/Expr.lean", "src/Pipeline/Lowering/Check.lean",
+                 "front/scalar/plan.json", "front/scalar/RustSearchVerify.lean",
+                 "front/scalar/RustScalarFront.lean", "front/scalar/RustScalarAlign.lean",
+                 "front/scalar/RustScalarEstablished.lean", "src/RustSearchPacket.lean",
+                 "src/RustSearch.lean", "src/RustSearchIR.lean",
                  "src/RustSearchChunks.lean", "edges.json"):
         file = work / leaf
         original = file.read_bytes()
@@ -119,7 +154,7 @@ def import_cases(work: Path) -> None:
             path.write_text(json.dumps(rows))
         if filename in ("front-imports.json", "verified-imports.json"):
             with rejected("Lost Update graph for family", "compiled consumer import"):
-                audit(work, filename, True)
+                audit(work, filename, work.resolve() / "front/family")
         for label, changed in [
             ("lost module", rows[1:]),
             ("fixture module", [*rows, (fixture, [])]),
@@ -210,6 +245,9 @@ def process_cases(work: Path) -> None:
                               "Anchor.attachFamily"]),
         ("RustFamilyInventory", ["Anchor.alignment"]),
         ("RustFamilyEstablished", ["established"]),
+        ("RustScalarFront", ["Scalar.accepted"]),
+        ("RustScalarAlign", ["Scalar.ok"]),
+        ("RustScalarEstablished", ["established"]),
     ]:
         lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
         read(0, "\n".join(lines), leaf)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Experimental F0029 Rust observation, version 1",
+  "title": "Experimental F0029 Rust observation, closure or invariant v1 and mandatory deadlock v2",
   "description": "Input only. The checked reply is #/$defs/claim. External domain types and cross-field equality are specified in f0029-rust-evidence.md.",
   "type": "object",
   "additionalProperties": false,
@@ -9,7 +9,7 @@
     "capture", "cached", "unchecked", "distinct", "exit", "kind", "cover", "rows", "name", "origin"
   ],
   "properties": {
-    "schema": { "const": "vrai.rust-search/1" },
+    "schema": { "enum": ["vrai.rust-search/1", "vrai.rust-search/2"] },
     "requested": { "$ref": "#/$defs/identity" },
     "observed": { "$ref": "#/$defs/identity" },
     "options": {
@@ -42,7 +42,12 @@
         "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
         "tys": { "type": "array" }, "types": { "type": "array" }, "consts": { "type": "array" },
         "state": { "$ref": "#/$defs/index" }, "actions": { "type": "array" },
-        "fns": { "type": "array" }, "model": { "type": "object" },
+        "fns": { "type": "array" },
+        "model": {
+          "type": "object",
+          "required": ["deadlock"],
+          "properties": { "deadlock": { "type": "boolean" } }
+        },
         "derived": { "type": "object" }, "traits": { "type": "array" }, "opaque_fields": { "type": "array" }
       }
     },
@@ -57,13 +62,16 @@
       "description": "Ordered effective inventory including repeated requests. Match each to its written Scope.OccId in the graph.",
       "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/request" }
     },
-    "mandatory": { "const": ["initialization", "type_checks"] },
+    "mandatory": {
+      "type": "array",
+      "description": "Exact ordered checks determined by the executed program.model.deadlock policy."
+    },
     "capture": { "$ref": "#/$defs/digest" },
     "cached": { "const": false },
     "unchecked": { "const": [] },
     "distinct": { "type": "integer", "minimum": 1 },
-    "exit": { "enum": [0, 12] },
-    "kind": { "enum": ["ok", "invariant"] },
+    "exit": { "enum": [0, 11, 12] },
+    "kind": { "enum": ["ok", "invariant", "deadlock"] },
     "cover": { "$ref": "#/$defs/states" },
     "rows": {
       "description": "Chronological IR path including repeats. Only F0029 newest-first replay reverses the mapped path.",
@@ -72,9 +80,26 @@
     "name": { "type": "string" },
     "origin": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/identity" }] }
   },
+  "if": {
+    "properties": {
+      "program": { "properties": {
+        "model": { "properties": { "deadlock": { "const": true } } }
+      } }
+    }
+  },
+  "then": {
+    "properties": {
+      "mandatory": { "const": ["initialization", "type_checks", "deadlock"] },
+      "kind": { "enum": ["ok", "deadlock"] }
+    }
+  },
+  "else": {
+    "properties": { "mandatory": { "const": ["initialization", "type_checks"] }, "kind": { "enum": ["ok", "invariant"] } }
+  },
   "oneOf": [
     {
       "properties": {
+        "schema": { "const": "vrai.rust-search/1" },
         "kind": { "const": "ok" }, "exit": { "const": 0 },
         "cover": { "minItems": 1, "uniqueItems": true }, "rows": { "const": [] },
         "name": { "const": "" }, "origin": { "type": "null" }
@@ -82,6 +107,15 @@
     },
     {
       "properties": {
+        "schema": { "const": "vrai.rust-search/2" },
+        "kind": { "const": "deadlock" }, "exit": { "const": 11 },
+        "cover": { "const": [] }, "rows": { "minItems": 1 },
+        "name": { "const": "" }, "origin": { "$ref": "#/$defs/identity" }
+      }
+    },
+    {
+      "properties": {
+        "schema": { "const": "vrai.rust-search/1" },
         "kind": { "const": "invariant" }, "exit": { "const": 12 },
         "cover": { "const": [] }, "rows": { "minItems": 1 },
         "name": { "minLength": 1 }, "origin": { "$ref": "#/$defs/identity" }
@@ -170,8 +204,11 @@
       "description": "Success only after all links including Scope.Bound, the source verdict, F0020 and B1 closure or B2 replay. Input is the SHA-256 of the exact staged input bytes.",
       "type": "object", "additionalProperties": false,
       "required": ["schema", "input", "run", "model", "result"],
+      "if": { "properties": { "result": { "properties": { "kind": { "const": "deadlock" } } } } },
+      "then": { "properties": { "schema": { "const": "vrai.rust-search-claim/2" } } },
+      "else": { "properties": { "schema": { "const": "vrai.rust-search-claim/1" } } },
       "properties": {
-        "schema": { "const": "vrai.rust-search-claim/1" },
+        "schema": { "type": "string" },
         "input": { "$ref": "#/$defs/digest" },
         "run": { "$ref": "#/$defs/digest" },
         "model": { "$ref": "#/$defs/text" },
@@ -180,6 +217,13 @@
             {
               "type": "object", "additionalProperties": false, "required": ["kind", "entries"],
               "properties": { "kind": { "const": "closure" }, "entries": { "type": "integer", "minimum": 1 } }
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "traceStates"],
+              "properties": {
+                "kind": { "const": "deadlock" }, "traceStates": { "type": "integer", "minimum": 1 }
+              }
             },
             {
               "type": "object", "additionalProperties": false,
