@@ -45,15 +45,40 @@ when the unit consists of one nonempty Boolean record, its matching plain
 monomorphic implementation and one model. This rule concerns declaration
 shape. Other site tests still apply. [`declaration_pass`](../formal/experimental/f0029/B0Order.lean)
 covers all B0 declaration sites. The experimental `b0-contract` recipe in
-[b3.just](../formal/experimental/f0029/b3.just) now checks 24 modules.
+[b3.just](../formal/experimental/f0029/b3.just) now checks 39 modules.
 Its [controls](../formal/experimental/f0029/B0EvidenceControls.lean) check
 engine-linked binding on the original and reversed orders and rejection of
 a duplicate implementation and an invalid member.
 
-The next consumer is the installed Rust search verifier through
-`Components.establish`. Production translation, semantic correspondence,
-full finite binding and installed B0 issuance remain open. Ordinary checker
-completeness is a separate question under [F0028](F0028-translation-completeness-plan.md).
+Given ordinary acceptance, [the checker proof](../formal/experimental/f0029/B0Tables.lean)
+reduces both recording modes to the body pass with the declaration tables
+installed. The proof derives reserved type and integer spelling restrictions
+from ordinary acceptance. It imposes no additional length limit on owner
+names. [The index proof](../formal/experimental/f0029/B0Bindings.lean) identifies
+the original declaration of each request by name and span in those tables.
+Ordinary checker completeness is separate under
+[F0028](F0028-translation-completeness-plan.md). For example, B0 allows the
+record name `Temporal`, which the checker reserves as a built-in type.
+
+The [experimental elaborator](../formal/experimental/f0029/B0Elaborate.lean)
+returns the first exclusion from the frozen catalog. Its positive guarantee
+is conditional. Four universal obligations remain open.
+
+1. Prove the recording body pass succeeds and preserves the required tables
+   and reference resolutions.
+2. Translate the two action bodies and each requested predicate and prove
+   evaluation of the resulting model agrees with the independent reading.
+3. Prove the corresponding evaluations of the produced core.
+4. Prove independent source loading, frame identity, steps and observations.
+
+Given the recording facts and local translations, [assembly](../formal/experimental/f0029/B0Assembly.lean)
+proves production acceptance. [Retention](../formal/experimental/f0029/B0Retention.lean)
+proves exact request identity, including path spans, physical slots and
+absence of generated predicates. Given evaluation agreement, [the safety
+proof](../formal/experimental/f0029/B0Safety.lean) characterizes all three
+reachable sets by the same deterministic sequence and proves both verdict
+equivalences. Full finite binding and installed issuance through
+`Components.establish` and `Run.verified` remain open.
 
 ## Finite Rust evidence
 

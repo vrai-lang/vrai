@@ -19,7 +19,9 @@ b0-stage install out:
     for leaf in B0Language B0Catalog B0Expressions B0Source B0Origin B0Bounds B0Admission \
         B0Guarantee B0Fixture B0Controls B0Projection B0Resolve B0Facts B0Declarations \
         B0Frame B0Layout B0Assignments B0Actions B0Schedule B0Input B0Requests B0Evidence \
-        B0Order B0EvidenceControls; do
+        B0Order B0EvidenceControls B0Front B0Reserve B0Types B0Signatures B0Callables \
+        B0Tables B0State B0Bindings B0Record B0TypeOk B0Assembly B0Claims B0Retention \
+        B0Safety B0Elaborate; do
         cp "$leaf.lean" "$out/"
         echo "$leaf" >> "$out/modules.list"
     done
