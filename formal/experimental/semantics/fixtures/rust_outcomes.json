@@ -4621,6 +4621,97 @@
    "kind": "ok"
   }
  },
+ "var7_shared_fragment_alias.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_fragment_alias_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_fragment_builtin.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_fragment_builtin_unused.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_fragment_concrete.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_fragment_concrete_bad.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_fragment_dormant.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_fragment_finite.spock": {
+  "exit": 0,
+  "m": {
+   "distinct": 1,
+   "kind": "ok"
+  }
+ },
+ "var7_shared_fragment_pending.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_fragment_separate.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_fragment_sibling.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
+ "var7_shared_fragment_single.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "a binder is a name or a tuple of names"
+  }
+ },
+ "var7_shared_fragment_specialized.spock": {
+  "exit": 150,
+  "m": {
+   "kind": "error",
+   "message": "`Int` has infinitely many values; bind `x in s` instead"
+  }
+ },
  "var7_shared_plain_abstract.spock": {
   "exit": 150,
   "m": {

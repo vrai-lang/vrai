@@ -9,6 +9,10 @@ of execution or a model verdict.
 
 ## Current coverage
 
+The [restricted comparison](Inventory.md#restricted-admission-for-604) is the current
+boundary. Earlier tables record the decisions at their checkpoints.
+Ordinary evaluation covers more syntax than this comparison.
+
 The [frame reader](../../../formal/experimental/semantics/SemFrame.lean) has the following
 additional checks. These cover local, monomorphic effects in a single file. The table
 also inventories other Rust rules to expose the gap to full checker admission.
@@ -26,6 +30,244 @@ also inventories other Rust rules to expose the gap to full checker admission.
 | 98–106 | `placedOk` preserves the interface associated with a fresh local through a move or operation | Both a plain slot and an entire keyed table must receive their declared interface. A previously held instance must return to its original slot and key. |
 | 20–21 | `storedInterfaces` requires bindings for all recognized slots, even unused plain fields and keyed tables | `stored_interfaces_bound` proves that every such interface occurs in the selected frame's binding list on success. A sibling model cannot supply it. |
 | 86, 123–125 | `Commitment.blocking` traces possible stops through private and mutually recursive calls. After a consuming operation, `letHandles` refuses another operation that can stop | Direct guards, refutable lets and possibly empty set choices contribute stops. Nonempty literal choices in a handler are allowed. The state action grammar still excludes binding a state action and post-commit `one_of` in the caller. Ambiguous receivers can overapproximate callees. |
+
+## Restricted admission for #604
+
+[Issue #604](https://github.com/vrai-lang/vrai/issues/604) tracks the
+missing resolved identities, substitutions and evidence that traversal
+is complete. The experimental comparison stops at a source restriction.
+It cannot establish general agreement with the Rust checker.
+
+### Which inputs count
+
+1. [`readFrame`](../../../formal/experimental/semantics/SemFrame.lean)
+   requires one source file and applies `monomorphicItem` to every declaration,
+   including uncalled declarations. Structs, types, effects and functions
+   have no type parameters. An impl must have no parameters, bounds, owner
+   arguments or trait arguments and must pass `concreteMethod`. Inherent
+   methods on aliases and built-ins are deferred and therefore excluded.
+   Existing diagnostics have priority over `outside monomorphic fragment`.
+   The check does not compute substitutions, resolve calls or drain queues.
+2. [`inAdmissionFragment`](../../../formal/experimental/semantics/SemEffectControls.lean)
+   requires a successful frame and either an effect declaration or the
+   small Boolean record grammar used for ordinary controls. In the latter
+   branch there are three items, a Boolean record without derived fields,
+   an inherent impl and a model. Methods have no extra arguments or statements.
+   Predicates use Boolean literals, direct self-field reads, negation and
+   conjunction. Actions return explicit records of those expressions. The
+   depth limit is 256. The only settings are init, next, invariants and
+   deadlock. This is a syntactic test, distinct from the B0 reader.
+3. The comparison separately checks actual `load` results. The ordinary
+   evaluator remains useful beyond this grammar. A successful ordinary
+   load there carries no admission claim. A ready initial state says
+   nothing about whether the model later violates an invariant.
+
+`fragment_scope` derives the source restriction from membership.
+`admitted_fragment` and `monomorphic_declarations` rule out the template
+declarations and deferred blocks above on **every** successful frame.
+`every_body_concrete` starts at a free, derived or method declaration in
+the original source. With `inventory_exact`, `source_binder_admission`
+and `source_body_admission` it removes the deferred-body exception. No
+argument about which calls Rust will make is needed. The checks below
+are observations on the named inputs, including the ordinary exclusions.
+The theorems do not prove completeness of Rust typing or general safety.
+
+### Unresolved specialization and dispatch classes
+
+The decision on each class is to refuse the enclosing declaration.
+The examples also identify valid inputs this loses. CP3 already refused the exposed parameter dependencies. It could miss
+a reference hidden behind a deferred method.
+
+| Class | Discriminating sources and production behavior |
+| --- | --- |
+| Lexical substitution | A global `A = Bool` cannot determine the domain in `Box<A>`. Rust rejects `Box<Int>` in a [record](../../../formal/experimental/semantics/fixtures/var7_shared_containment_record_bad.spock), [type alias](../../../formal/experimental/semantics/fixtures/var7_shared_containment_alias_bad.spock), [named payload](../../../formal/experimental/semantics/fixtures/var7_shared_containment_named_bad.spock) or [positional payload](../../../formal/experimental/semantics/fixtures/var7_shared_containment_positional_bad.spock). |
+| Nested and transitive use | [Two intervening templates](../../../formal/experimental/semantics/fixtures/var7_shared_containment_transitive_bad.spock), [nested storage](../../../formal/experimental/semantics/fixtures/var7_shared_containment_nested_bad.spock), [lower endpoint](../../../formal/experimental/semantics/fixtures/var7_shared_containment_lower_bad.spock) and [nested binder domain](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_bad.spock) require the declaration's own environment. |
+| Mixed instantiations | [Int first](../../../formal/experimental/semantics/fixtures/var7_shared_containment_first_bad.spock) and [Int last](../../../formal/experimental/semantics/fixtures/var7_shared_containment_last_bad.spock) both reject. A finite use cannot justify a sibling. |
+| Name resolution and exhausted traversal | A [generic built-in shadow](../../../formal/experimental/semantics/fixtures/var7_shared_template_option_bad.spock) changes finiteness. Both the [invalid](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_bad.spock) and [valid](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_independent.spock) deep inputs retain the depth gap. |
+| Activated sibling signatures | Calling `Via<Int>.spare` causes Rust to declare `audit` and reject its `Box<Int>` parameter in the [same block](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_sibling.spock), a [second applicable block](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_separate.spock) or a [fixed impl](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_specialized.spock). The [Bool](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_finite.spock) and [uncalled](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_dormant.spock) versions are valid. |
+| Pending bodies | Rust rejects a wildcard binder in a [sibling body](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_pending.spock) or the [only called method](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_single.spock). Limiting sibling counts cannot close this class. |
+| Alias and built-in dispatch | Rust rejects the called [alias](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_alias.spock) and [Int](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_builtin.spock) methods. It accepts the unused [alias](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_alias_unused.spock) and [Int](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_builtin_unused.spock) blocks. Neither uses a generic impl parameter. |
+| Retained effect specializations | [A unique handler](../../../formal/experimental/semantics/fixtures/var7_stored_one.spock) and [an unselected generic impl](../../../formal/experimental/semantics/fixtures/var7_stored_unselected.spock) can succeed in Rust. [Ambiguous storage](../../../formal/experimental/semantics/fixtures/var7_stored_ambiguous.spock) cannot supply a unique handler. No retained generic trait is admitted. |
+| Deferred signatures and owners | [An applied owner with a binder in the argument](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_impl.spock) and [an implicit generic owner](../../../formal/experimental/semantics/fixtures/var7_site_generic_impl.spock) can remain dormant. A monomorphic unbound [operation signature](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_operation.spock) has no body and does not activate a template. |
+| Generic methods and free functions | The default feature check already excludes function-level type parameters. See the [method](../../../formal/experimental/semantics/fixtures/var7_feat_method.spock) and [free function](../../../formal/experimental/semantics/fixtures/var7_feat_single.spock). |
+
+Rust [activates the receiver](../../../spock/crates/spock_types/src/lower.rs#L4859-L4862),
+[declares each matching block and queues its bodies](../../../spock/crates/spock_types/src/lower/generics.rs#L348-L390)
+and [selects alias and built-in methods on use](../../../spock/crates/spock_types/src/lower/pure_impls.rs#L17-L94).
+On `c08de5f24`, seven new Rust rejections reached ready. All seven now
+refuse, as do the four valid deferred cases. The [concrete invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_concrete_bad.spock)
+still fails in `Via::spare` and the [concrete positive](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_concrete.spock) still loads.
+The latter is an ordinary integer program outside the Boolean comparison.
+
+### Other observed admission limits
+
+The corpus yielded 29 ordinary frame successes with a concrete exporter
+diagnostic. The 18 selections below are static Rust rejections (exit 150).
+All 18 fail `inAdmissionFragment`. The unqualified evaluator reaches ready
+on 15 of them. It gaps during loading on the other three. This is why
+the comparison excludes general ordinary programs even after banning
+specialization. There is no additional ordinary typechecker here.
+
+| Missing ordinary check | Reproducers | Selections |
+| --- | --- | ---: |
+| Guarded action or step | [action](../../../ci/match_guards/action.spock), [step](../../../ci/match_guards/step.spock), [guard error](../../../research/upstream-parity/guard_error.spock), [type](../../../research/upstream-parity/guard_type.spock), [three alternatives](../../../research/upstream-parity/guards.spock) | 7 |
+| Pattern captures, coverage and guard type | [capture](../../../ci/match_guards/capture.spock), [coverage](../../../ci/match_guards/coverage.spock), [non-Boolean guard](../../../ci/match_guards/type.spock) | 3 |
+| Missing field or unsupported destructuring | [missing field](../../../ci/result_patterns/missing.spock), [let pattern](../../../spock/bench/lang/modernized/bakery.spock) | 2 |
+| Error propagation type | [wrong error](../../../ci/result_patterns/wrong_error.spock) | 1 |
+| Invariant result type | [check_invariants](../../../formal/Pipeline/scripts/whole_assumptions.spock), [bad_invariant](../../../formal/Pipeline/scripts/whole_joint.spock) | 2 |
+| Hole, atom declaration and fixed-width literal | [hole](../../../tools/surface/cases/case0005.spock), [undeclared atom type](../../../tools/surface/cases/case0024.spock), [out-of-range value](../../../tools/surface/cases/case0235_bv_literal_out_of_range.spock) | 3 |
+
+The remaining eleven selections use proof obligations, as in this
+[abstract atom example](../../../spock/redteam/repros/p0_prove_epr_bound/h2_set_equality.spock).
+The concrete exporter cannot supply atoms there.
+Their suite outcomes are recorded under CP12. They also fall outside
+this comparison. Numeric refinements, arbitrary expression typing and
+full checker diagnostic order remain external to this experiment.
+
+### Measured boundary
+
+[Admitted.tsv](Admitted.tsv) lists every in-scope file and model by
+cohort. Effect fixture paths are relative to the semantics fixtures
+directory or to `spock/` for examples. Corpus paths are repo-relative.
+The B0 inputs are the swap fixture and three declaration orders at
+each of 1, 2, 8 and 30 fields. Cohorts overlap.
+
+| Cohort | Inputs | Frame successes | In scope | Ready in scope |
+| --- | ---: | ---: | ---: | ---: |
+| Effect selections, 750 files | 762 | 225 | 225 | 225 |
+| Other semantics selections | 428 | 205 | 0 | 0 |
+| B0 controls | 13 | 13 | 13 | 13 |
+| Tracked corpus outside semantics fixtures | 2,864 | 1,055 | 8 | 8 |
+
+Of 1,537 tracked source files, 39 did not export graphs and 28 more
+had no model. The 1,470 remaining files yielded the corpus identities.
+The eight eligible selections are the four pilots and four keyed cases.
+Rust found four deadlocks and four successes. Each B0 model reached an
+invariant violation. These are execution outcomes after Rust admission.
+
+The fixture gates cover 1,190 selections in 1,110 files. The 225 ready
+effect selections span 220 files and include all read-back and counter
+models. Of the broader ordinary selections, 174 reached ready and 27
+stopped at load. The historical 466 probes now give 338 REFUSE, 53 PASS,
+73 GAP, two PARSE and zero READY. The only changes are `generic_shadow`
+(an unused `struct Box<E> { item: E }`) and `generic_unbound` (an unused
+`effect G<T> { action put(self, x: T) -> Self; }`). Rust accepts both.
+
+### Cost of refusing complete declarations
+
+Relative to `c08de5f24`, 65 of 1,177 previous selections change from ready
+to a frame refusal, 32 effect and 33 ordinary. Every one is Rust-valid.
+All other decisions and diagnostics stayed unchanged. The last group below
+lists the four additional valid refusals in the 13 new controls. The
+[explicit list](../../../formal/experimental/semantics/rust_controls.py)
+does not exempt future programs by syntax. Each linked model is `m`.
+
+* Built-in inherent methods (10)
+
+  [head_impl_bool](../../../formal/experimental/semantics/fixtures/var7_head_impl_bool.spock),
+  [head_impl_int](../../../formal/experimental/semantics/fixtures/var7_head_impl_int.spock),
+  [head_impl_map](../../../formal/experimental/semantics/fixtures/var7_head_impl_map.spock),
+  [head_impl_nat](../../../formal/experimental/semantics/fixtures/var7_head_impl_nat.spock),
+  [head_impl_option](../../../formal/experimental/semantics/fixtures/var7_head_impl_option.spock),
+  [head_impl_seq](../../../formal/experimental/semantics/fixtures/var7_head_impl_seq.spock),
+  [head_impl_set](../../../formal/experimental/semantics/fixtures/var7_head_impl_set.spock),
+  [head_inherent](../../../formal/experimental/semantics/fixtures/var7_head_inherent.spock),
+  [site_builtin](../../../formal/experimental/semantics/fixtures/var7_site_builtin.spock),
+  [site_builtin_template](../../../formal/experimental/semantics/fixtures/var7_site_builtin_template.spock).
+
+* Alias inherent methods (2)
+
+  [impl_alias_owner](../../../formal/experimental/semantics/fixtures/var7_impl_alias_owner.spock),
+  [site_alias_template](../../../formal/experimental/semantics/fixtures/var7_site_alias_template.spock).
+
+* Parameterized or applied impls (8)
+
+  [feat_generic_impl](../../../formal/experimental/semantics/fixtures/var7_feat_generic_impl.spock),
+  [head_struct_result](../../../formal/experimental/semantics/fixtures/var7_head_struct_result.spock),
+  [impl_dual_first](../../../formal/experimental/semantics/fixtures/var7_impl_dual_first.spock),
+  [impl_dual_last](../../../formal/experimental/semantics/fixtures/var7_impl_dual_last.spock),
+  [impl_owner_before](../../../formal/experimental/semantics/fixtures/var7_impl_owner_before.spock),
+  [impl_state_before](../../../formal/experimental/semantics/fixtures/var7_impl_state_before.spock),
+  [impl_unused_generic](../../../formal/experimental/semantics/fixtures/var7_impl_unused_generic.spock),
+  [site_generic_impl](../../../formal/experimental/semantics/fixtures/var7_site_generic_impl.spock).
+
+* Generic effects or retained impls (11)
+
+  [law_generic_ok](../../../formal/experimental/semantics/fixtures/var7_law_generic_ok.spock),
+  [registry_arity_ok](../../../formal/experimental/semantics/fixtures/var7_registry_arity_ok.spock),
+  [registry_ctor](../../../formal/experimental/semantics/fixtures/var7_registry_ctor.spock),
+  [registry_distinct_generic](../../../formal/experimental/semantics/fixtures/var7_registry_distinct_generic.spock),
+  [registry_label](../../../formal/experimental/semantics/fixtures/var7_registry_label.spock),
+  [registry_split_bound](../../../formal/experimental/semantics/fixtures/var7_registry_split_bound.spock),
+  [registry_split_reverse](../../../formal/experimental/semantics/fixtures/var7_registry_split_reverse.spock),
+  [stored_dual_ok](../../../formal/experimental/semantics/fixtures/var7_stored_dual_ok.spock),
+  [stored_ordinary](../../../formal/experimental/semantics/fixtures/var7_stored_ordinary.spock),
+  [stored_unselected](../../../formal/experimental/semantics/fixtures/var7_stored_unselected.spock),
+  [stored_unused](../../../formal/experimental/semantics/fixtures/var7_stored_unused.spock).
+
+* Generic name controls (14)
+
+  [head_generic](../../../formal/experimental/semantics/fixtures/var7_head_generic.spock),
+  [head_generic_alias](../../../formal/experimental/semantics/fixtures/var7_head_generic_alias.spock),
+  [shared_template_alias_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_alias_ok.spock),
+  [shared_template_arity_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_arity_ok.spock),
+  [shared_template_bare_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_bare_ok.spock),
+  [shared_template_dependent_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_dependent_ok.spock),
+  [shared_template_depth4_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_ok.spock),
+  [shared_template_indirect_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_indirect_ok.spock),
+  [shared_template_map_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_map_ok.spock),
+  [shared_template_option_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_option_ok.spock),
+  [shared_template_result_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_result_ok.spock),
+  [shared_template_seq_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_seq_ok.spock),
+  [shared_template_set_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_set_ok.spock),
+  [shared_template_variant_ok](../../../formal/experimental/semantics/fixtures/var7_shared_template_variant_ok.spock).
+
+* Fields, aliases, payloads or deferred blocks (8)
+
+  [shared_sweep_box_ok](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_box_ok.spock),
+  [shared_sweep_deferred_impl](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_impl.spock),
+  [shared_sweep_deferred_record](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_record.spock),
+  [shared_sweep_deferred_variant](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_deferred_variant.spock),
+  [shared_sweep_generic_ok](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_ok.spock),
+  [shared_sweep_generic_result_ok](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_generic_result_ok.spock),
+  [shared_sweep_path_ok](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_path_ok.spock),
+  [shared_sweep_sum_ok](../../../formal/experimental/semantics/fixtures/var7_shared_sweep_sum_ok.spock).
+
+* Parameter-independent or unused CP3 controls (12)
+
+  [shared_containment_alias_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_alias_independent.spock),
+  [shared_containment_domain_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_independent.spock),
+  [shared_containment_first_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_first_independent.spock),
+  [shared_containment_last_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_last_independent.spock),
+  [shared_containment_lower_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_lower_independent.spock),
+  [shared_containment_named_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_named_independent.spock),
+  [shared_containment_nested_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_nested_independent.spock),
+  [shared_containment_positional_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_positional_independent.spock),
+  [shared_containment_record_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_record_independent.spock),
+  [shared_containment_transitive_independent](../../../formal/experimental/semantics/fixtures/var7_shared_containment_transitive_independent.spock),
+  [shared_containment_unrelated](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unrelated.spock),
+  [shared_containment_unused](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unused.spock).
+
+* New controls with finite arguments or no call (4)
+
+  [shared_fragment_alias_unused](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_alias_unused.spock),
+  [shared_fragment_builtin_unused](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_builtin_unused.spock),
+  [shared_fragment_dormant](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_dormant.spock),
+  [shared_fragment_finite](../../../formal/experimental/semantics/fixtures/var7_shared_fragment_finite.spock).
+
+Three earlier valid refusals remain distinct. [One finite instantiation](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_single.spock),
+[two finite instantiations](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_multiple.spock) and
+[a finite argument through an alias](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_indirect.spock)
+still hit the earlier parameter diagnostic.
+
+Five tracked corpus frames now refuse. Only
+[Integrated.checked](../../../formal/experimental/f0029/Integrated.spock)
+previously loaded. [generic_set.m](../../../formal/experimental/scope/fixtures/generic_set.spock),
+[generic_sub.m](../../../formal/experimental/scope/fixtures/generic_sub.spock) and
+[generic_two.cells](../../../formal/experimental/scope/fixtures/generic_two.spock)
+already stopped at an unsupported expression. [generic_variant.modes](../../../formal/experimental/scope/fixtures/generic_variant.spock)
+already lacked call support. Rust checks the first four successfully and
+finds an invariant violation in the fifth. All 13 B0 loads are unchanged.
 
 ## Checkpoint 8 boundary
 
@@ -626,7 +868,7 @@ the production checker's state or instantiate templates.
 | Init and next, assumptions and invariants | The declarations pass the body check. The selected entries must also match the evaluator's argument convention. Assumptions and invariants must be Boolean functions. |
 | Model constants and type bounds | Check selected constant values as closed expressions with model atom labels in scope. Range endpoints in resolved types use the restricted integer expression grammar. A block with an invalid binder cannot pass by erasing its enclosing range. |
 | Trait signatures, laws and unsupported items | Effect signatures have no bodies. Declaration and conformance checks apply separately. A law, plain trait, test or pre-lowered interface cannot pass `itemsRead`. |
-| Deferred impls | Type parameters, type arguments, generic owners and retained generic traits require specialization. Inherent impls on built-ins or aliases are also stamped only on use. Their bodies stay in the source inventory. This pass does not instantiate them. |
+| Deferred impls | The source inventory retains these bodies. The final frame restriction excludes the entire block, including unused siblings, inherent methods on aliases and built-ins, and generic or applied impls. |
 | Independent checks | Recursive receiver and label checks visit every declaration. Reachability controls opacity checks, and bound private bodies retain the representation exception. Placement and commitment checks still apply to callers handling instances. These checks cannot exempt a concrete body from expression admission. |
 
 [The coverage proofs](../../../formal/experimental/semantics/SemEffectControls.lean)
@@ -634,12 +876,10 @@ start from membership in the original source declarations.
 
 * `inventory_exact` proves both directions between that membership and the
   inventory. `callable_context` identifies the precise owner and receiver.
-* `source_body_admission` proves that successful frame construction for a
-  unit declaring an effect entails `ActionTypes.accepts` for each source body,
-  with only a deferred impl alternative. Free and derived sites cannot take
-  that alternative. `source_method_admission` eliminates it for a ground impl
-  on a nominal owner using the source parameters, arguments and declaration
-  kinds. Neither theorem assumes a body list is complete.
+* `source_body_admission` and `source_method_admission` now establish
+  `ActionTypes.accepts` for every source body and method of an admitted
+  effect unit. The deferred impl alternative at CP6 is gone.
+  Neither theorem assumes a body list is complete.
 * `self_domain_owner` proves that the reserved type is read from the owner.
   `Types.resolve` produces the expression type and its finiteness together.
   The nominal fixed point uses stored fields and variant payloads. Aliases
@@ -749,16 +989,15 @@ evaluating arbitrary ranges remain outside its claim.
 [The coverage argument](../../../formal/experimental/semantics/SemEffectControls.lean)
 uses `inventory_exact` to relate the shared traversal to source declarations.
 `admitted_passes` separates the two checks on a successful read.
-`source_binder_admission` covers every concrete occurrence, including unused
+`source_binder_admission` now covers every occurrence, including unused
 free functions, actions, methods and derived fields, without any effect,
 reachability or checker-success premise. `plain_binder_only` reduces the
 combined check on a plain unit to binder validation alone. The effect pass
 retains priority for diagnostics. Its bans on result and action shapes do
 not become ordinary admission requirements.
 
-**Deferred templates.** The CP6 definition of a concrete impl is unchanged.
-The source inventory retains deferred methods. The frame does not check
-template instantiations, and the coverage theorem makes no claim about them.
+**Deferred templates.** CP12 skipped them. The final restriction rejects
+their declarations whether or not a call would activate them.
 
 **Conservative type refusals.** The resolver can still refuse aliases outside
 its grammar, including aliases of full fixed-width integer types and an
@@ -944,7 +1183,7 @@ All 1,124 prior frame and load results and diagnostics, 13 B0 loads,
 | Shallow reference | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_ok.spock) | [invalid binder](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth4_bad.spock) |
 | Exhausted reference | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_ok.spock) | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_template_depth64_bad.spock) |
 
-#### Containment of parameter-dependent range bounds
+#### Containment of parameter-dependent range bounds at c08de5f24
 
 At `6c30d9b9b`, a global `type A = Bool` could hide a parameter `A` in
 a range endpoint. For `Box<Int>`, [Rust installs the arguments](../../../spock/crates/spock_types/src/lower/generics.rs#L314-L333)
@@ -982,7 +1221,7 @@ every right case. The last pair retains the previous depth refusals.
 | Quantifier over `Option<A>` | [parameter gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_bad.spock) | [ready](../../../formal/experimental/semantics/fixtures/var7_shared_containment_domain_independent.spock) |
 | 64 additions in the upper endpoint | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_bad.spock) | [depth gap](../../../formal/experimental/semantics/fixtures/var7_shared_containment_exhausted_independent.spock) |
 
-Rust accepts and Lean loads both the [unused template](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unused.spock) and the
+At CP3 Rust accepted and Lean loaded both the [unused template](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unused.spock) and the
 [parameter in a sibling tuple component](../../../formal/experimental/semantics/fixtures/var7_shared_containment_unrelated.spock).
 Three Rust successes previously loaded and now refuse with the parameter gap.
 
@@ -992,9 +1231,9 @@ Three Rust successes previously loaded and now refuse with the parameter gap.
 | [Two uses](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_multiple.spock) | Both `Box<Bool>` and `Box<0..=1>` have finite arguments. |
 | [Indirect use](../../../formal/experimental/semantics/fixtures/var7_shared_containment_valid_indirect.spock) | `Via<Bool>` supplies the finite argument through an alias. |
 
-`template_containment_controls` checks all 27 full loads. Of 16 Rust
-successes, 12 reach ready, three hit the new refusal and one retains
-the depth gap. All 11 Rust rejections refuse. The gate covers **1,177
+`template_containment_controls` checked all 27 full loads at that checkpoint.
+Of 16 Rust successes, 12 reached ready, three hit the new refusal and one
+retained the depth gap. All 11 Rust rejections refused. The gate covered **1,177
 selections in 1,097 files**, including 762 effect selections. All 1,150
 previous frame and load outcomes and diagnostics, 13 B0 loads, 466
 historical probes and 2,864 tracked corpus frame outcomes were unchanged.

@@ -1,0 +1,9 @@
+type Index = Int;
+impl Index { fn audit(self) -> Bool { all _: Bool { true } } }
+fn force(n: Int) -> Bool { n.audit() }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

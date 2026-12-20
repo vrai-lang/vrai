@@ -1703,6 +1703,23 @@ def actionIssue (items : List Item) (fr : Frame) : Option String :=
   let a := admission items fr
   (a.effectIssue items fr).orElse fun _ => a.binderIssue fr
 
+/-- #604. The experimental reader has no specialization evidence.
+Require ground declarations and eagerly checked methods throughout the
+source, even in unused blocks. In particular, a built-in or alias can
+dispatch an inherent method on demand without any type parameters. -/
+def monomorphicItem (items : List Item) : Item → Bool
+  | .type t => t.typeParams.isEmpty
+  | .struct s => s.typeParams.isEmpty && s.derived.all (·.typeParams.isEmpty)
+  | .trait t => t.keyword == .effect && t.typeParams.isEmpty && t.laws.isEmpty
+  | .fn f => f.typeParams.isEmpty
+  | .impl i =>
+    concreteMethod items i && i.bounds.isEmpty && i.items.all (·.typeParams.isEmpty)
+  | .const _ | .model _ => true
+  | .test _ | .use _ | .spec _ | .interface _ => false
+
+def monomorphicUnit (items : List Item) : Bool :=
+  items.all (monomorphicItem items)
+
 def readFrame (g : Graph) (m : String) : Res Frame :=
   match readFrameBody g m with
   | .ok fr =>
@@ -1715,7 +1732,11 @@ def readFrame (g : Graph) (m : String) : Res Frame :=
       match g.files.findSome? (fun file => actionIssue file.ast.items fr) with
       | some w =>
         .gap (.frame (if g.files.any (hasEffects ·.ast.items) then "handle discipline: " ++ w else w))
-      | none => .ok fr
+      | none =>
+        -- Keep earlier diagnostics. No candidate can load until the
+        -- entire source passes this independent syntactic restriction.
+        if g.files.all (monomorphicUnit ·.ast.items) then .ok fr
+        else .gap (.frame "handle discipline: outside monomorphic fragment")
   | .gap w => .gap w
   | .fault => .fault
 
@@ -1727,6 +1748,7 @@ theorem stored_interfaces_bound {g : Graph} {m : String} {fr : Frame}
   split at h <;> try contradiction
   split at h <;> try contradiction
   rename_i missing
+  split at h <;> try contradiction
   split at h <;> try contradiction
   cases h
   simpa using List.find?_eq_none.mp missing

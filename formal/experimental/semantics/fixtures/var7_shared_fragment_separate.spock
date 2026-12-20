@@ -1,0 +1,12 @@
+type A = Bool;
+struct Box<A> { n: 0..=(if all x: A { true } { 1 } else { 0 }) }
+struct Via<B> { n: B }
+impl<B> Via<B> { fn spare(self) -> Bool { true } }
+impl<B> Via<B> { fn audit(self, b: Box<B>) -> Bool { true } }
+fn force(b: Via<Int>) -> Bool { b.spare() }
+struct S { n: Int }
+impl S {
+  action start() -> Self { S { n: 0 } }
+  action go(self) -> Self { self }
+}
+model m { init = S::start; next = S::go; deadlock = false; }

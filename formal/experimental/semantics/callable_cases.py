@@ -385,7 +385,40 @@ def containment_cases() -> Iterator[tuple[str, str]]:
     yield "unrelated", fixture(independent, "x: Box<Int>, y: Box<Bool>")
 
 
+def fragment_cases() -> Iterator[tuple[str, str]]:
+    """Exercise whole-block registration and demand-dependent receiver types."""
+    tail = UNBOUND.split("\n", 1)[1]
+    box = "type A = Bool;\nstruct Box<A> { n: 0..=(if all x: A { true } { 1 } else { 0 }) }\n"
+    via = "struct Via<B> { n: B }\n"
+    spare = "fn spare(self) -> Bool { true }"
+    audit = "fn audit(self, b: Box<B>) -> Bool { true }"
+    take = "impl<B> Via<B> { " + spare + " " + audit + " }\n"
+    force = "fn force(b: Via<Int>) -> Bool { b.spare() }\n"
+    both = box + via + take
+    yield "sibling", both + force + tail
+    yield "finite", both + force.replace("Via<Int>", "Via<Bool>") + tail
+    yield "dormant", both + tail
+    separate = take.replace(" fn audit", " }\nimpl<B> Via<B> { fn audit")
+    yield "separate", box + via + separate + force + tail
+    fixed = take.replace("impl<B> Via<B>", "impl Via<Int>").replace("Box<B>", "Box<Int>")
+    yield "specialized", box + via + fixed + force + tail
+    test = "fn audit(self) -> Bool { all _: Bool { true } }"
+    yield "pending", via + take.replace(audit, test) + force + tail
+    yield "single", via + "impl<B> Via<B> { " + test.replace("audit", "spare") + " }\n" + force + tail
+    for name, target in (("alias", "Index"), ("builtin", "Int")):
+        decl = "type Index = Int;\n" if name == "alias" else ""
+        impl = decl + "impl " + target + " { " + test + " }\n"
+        call = "fn force(n: Int) -> Bool { n.audit() }\n"
+        yield name, impl + call + tail
+        yield name + "_unused", impl + tail
+    for name, body in (("concrete", spare), ("concrete_bad", test.replace("audit", "spare"))):
+        decl = "struct Via { n: Int }\nimpl Via { " + body + " }\n"
+        yield name, decl + force.replace("Via<Int>", "Via") + tail
+
+
 def shared_cases() -> Iterator[tuple[str, str]]:
+    for name, source in fragment_cases():
+        yield "fragment_" + name, source
     for name, source in containment_cases():
         yield "containment_" + name, source
     for name, source in template_cases():

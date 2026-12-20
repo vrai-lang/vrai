@@ -440,13 +440,19 @@ theorem admitted_traits_law_free {items : List Surface.Item} {t : Surface.TraitI
     simp at valid
     exact valid.2
 
+/-- A source restriction, distinct from a diagnostic triggered by a
+particular specialization or invalid binder. -/
+private def outsideFragment (g : Surface.Graph) : Bool :=
+  frameGap (load g "m") == some "handle discipline: outside monomorphic fragment"
+
 /-- The bound twin is the existing private-local control. The other pairs
 have no binding, and one declaration is generic with two laws. -/
 theorem effect_law_admission :
     [(var7LawBound, "E"), (var7LawUnused, "Spare"), (var7LawGeneric, "Spare")].all
       (fun (g, name) => frameGap (load g "m") =
         some ("handle discipline: law on effect " ++ name)) = true ∧
-    [var7LocalInterfacePrivate, var7LawUnusedOk, var7LawGenericOk].all
+    [var7LawGenericOk].all outsideFragment = true ∧
+    [var7LocalInterfacePrivate, var7LawUnusedOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -570,8 +576,8 @@ theorem default_feature_boundary {items : List Surface.Item}
     simpa [defaultFeatureIssue.checkFn] using methods _ hf
   · simpa [defaultFeatureIssue] using clean _ hs
 
-/-- Uncalled declarations participate. A generic impl alone passes this
-check, but a method introducing its own parameter does not. -/
+/-- Uncalled declarations participate. A generic impl alone reaches
+the fragment gate. A generic method fails the feature check earlier. -/
 theorem default_feature_admission :
     ([
       ([var7FeatGhost, var7FeatUnused, var7FeatDerived], "unsupported ghost fields"),
@@ -579,7 +585,8 @@ theorem default_feature_admission :
         "unsupported generic functions")
     ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
       gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
-    [var7FeatField, var7FeatVisible, var7FeatPlain, var7FeatMethodOk, var7FeatGenericImpl].all
+    [var7FeatGenericImpl].all outsideFragment = true ∧
+    [var7FeatField, var7FeatVisible, var7FeatPlain, var7FeatMethodOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -695,9 +702,9 @@ theorem interface_admission :
       ([var7RegistryParamOrder], "type parameter U is declared twice")
     ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
       gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
-    [var7RegistryUnique, var7RegistryDistinct, var7RegistryDistinctGeneric,
-     var7RegistryArityOk, var7RegistryLabel, var7RegistrySplitBound,
-     var7RegistrySplitReverse, var7RegistryMonoStruct, var7RegistryCtor].all
+    [var7RegistryDistinctGeneric, var7RegistryArityOk, var7RegistryLabel, var7RegistrySplitBound,
+     var7RegistrySplitReverse, var7RegistryCtor].all outsideFragment = true ∧
+    [var7RegistryUnique, var7RegistryDistinct, var7RegistryMonoStruct].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -807,9 +814,9 @@ theorem implementation_admission :
       ([var7ImplStateNext], "no state method go")
     ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
       gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
-    [var7ImplAliasOwner, var7ImplBase, var7ImplDualFirst, var7ImplDualLast, var7ImplEmpty,
-     var7ImplLater, var7ImplOwnerBefore, var7ImplPlain, var7ImplStateBefore,
-     var7ImplUnboundOk, var7ImplUnusedGeneric].all
+    [var7ImplAliasOwner, var7ImplDualFirst, var7ImplDualLast, var7ImplOwnerBefore,
+     var7ImplStateBefore, var7ImplUnusedGeneric].all outsideFragment = true ∧
+    [var7ImplBase, var7ImplEmpty, var7ImplLater, var7ImplPlain, var7ImplUnboundOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -847,8 +854,7 @@ theorem stored_request_admission :
      var7StoredDual, var7StoredOther, var7StoredAmbiguous, var7StoredPlain,
      var7StoredOne, var7StoredAfter, var7StoredGeneric].all
       (fun g => frameGap (load g "m") = some "handle discipline: unsupported stored interface") = true ∧
-    [var7StoredOrdinary, var7StoredUnused, var7StoredDualOk, var7StoredUnselected].all
-      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+    [var7StoredOrdinary, var7StoredUnused, var7StoredDualOk, var7StoredUnselected].all outsideFragment = true := by
   decide +kernel
 
 /-- Reserved declarations, built-in receivers and fixed-width names
@@ -875,10 +881,10 @@ theorem builtin_owner_admission :
     ] : List (List Surface.Graph × String)).all (fun (gs, w) =>
       gs.all fun g => frameGap (load g "m") = some ("handle discipline: " ++ w)) = true ∧
     [var7HeadImplBool, var7HeadImplInt, var7HeadImplNat, var7HeadImplOption, var7HeadImplSet,
-     var7HeadImplSeq, var7HeadImplMap, var7HeadGeneric, var7HeadGenericAlias, var7HeadEffect,
-     var7HeadInherent, var7HeadLifted, var7HeadStructResult, var7ReservedStateOther,
-     var7ReservedStateI8, var7ReservedCtor, var7FixedhandlerEmptyI8, var7FixedhandlerEmptyU64,
-     var7FixedhandlerI128].all
+     var7HeadImplSeq, var7HeadImplMap, var7HeadGeneric, var7HeadGenericAlias, var7HeadInherent,
+     var7HeadStructResult].all outsideFragment = true ∧
+    [var7HeadEffect, var7HeadLifted, var7ReservedStateOther, var7ReservedStateI8,
+     var7ReservedCtor, var7FixedhandlerEmptyI8, var7FixedhandlerEmptyU64, var7FixedhandlerI128].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
@@ -915,8 +921,107 @@ theorem admitted_actions {g : Surface.Graph} {m : String} {fr : Frame}
   split at ok <;> try contradiction
   split at ok <;> try contradiction
   rename_i clean
+  split at ok <;> try contradiction
   cases ok
   exact List.findSome?_eq_none_iff.mp clean
+
+/-- Source membership suffices. No assumption about reachability, resolution
+or the set of specializations requested by a checker. -/
+theorem admitted_fragment {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
+    ∀ item ∈ file.ast.items, monomorphicItem file.ast.items item = true := by
+  unfold readFrame at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  rename_i checked
+  exact List.all_eq_true.mp (List.all_eq_true.mp checked file unit)
+
+/-- The ordinary control group uses the Boolean record syntax exercised
+by B0. This is a syntactic restriction for the comparison, with no
+ordinary-language type inference. A deeper expression is out of scope. -/
+private def booleanTerm : Nat → Surface.Expr → Bool
+  | 0, _ => false
+  | n + 1, .mk k _ => match k with
+    | .bool _ | .field (.mk .selfValue _) _ => true
+    | .unary .not x => booleanTerm n x
+    | .binary .and x y => booleanTerm n x && booleanTerm n y
+    | _ => false
+
+private def booleanType : Surface.TypeExpr → Bool
+  | .mk (.path ⟨[x], _⟩ []) _ => x.text == "Bool"
+  | _ => false
+
+private def booleanMethod (f : Surface.FnItem) : Bool :=
+  f.params.isEmpty && match f.kind, f.body with
+    | .fn, .mk [] e _ => booleanType f.ret && booleanTerm 256 e
+    | .action, .mk [] (.mk (.struct _ [] fields none) _) _ =>
+      fields.all fun (_, value) => value.any (booleanTerm 256)
+    | _, _ => false
+
+def booleanRecord (items : List Surface.Item) : Bool :=
+  items.length == 3 && items.all fun
+    | .struct s => s.derived.isEmpty && s.fields.all (booleanType ·.ty)
+    | .impl i => i.traitPath.isNone && i.items.all booleanMethod
+    | .model m => m.entries.all fun
+      | .set k _ _ => k.text ∈ ["init", "next", "invariants", "deadlock"]
+      | _ => false
+    | _ => false
+
+/-- The restricted admission comparison covers monomorphic effect units
+and a small ordinary Boolean control group. An ordinary frame by itself
+only supplies input to the evaluator. It does not establish admission. -/
+def inAdmissionFragment (g : Surface.Graph) (m : String) : Bool :=
+  match readFrame g m with
+  | .ok _ => g.files.all fun f => hasEffects f.ast.items || booleanRecord f.ast.items
+  | _ => false
+
+/-- Every in-scope comparison has passed the actual frame checks.
+The ordinary branch cannot opt into the effect argument by assumption. -/
+theorem fragment_scope {g : Surface.Graph} {m : String}
+    (yes : inAdmissionFragment g m = true) :
+    ∃ fr, readFrame g m = .ok fr ∧ ∀ file ∈ g.files,
+      (hasEffects file.ast.items || booleanRecord file.ast.items) = true ∧
+      ∀ item ∈ file.ast.items, monomorphicItem file.ast.items item = true := by
+  unfold inAdmissionFragment at yes
+  split at yes <;> try contradiction
+  rename_i fr ok
+  exact ⟨fr, ok, fun file unit =>
+    ⟨List.all_eq_true.mp yes file unit, admitted_fragment ok file unit⟩⟩
+
+/-- No declaration in an accepted unit can supply a local storage or
+effect template, an argument-bearing impl, or a deferred inherent block. -/
+theorem monomorphic_declarations {g : Surface.Graph} {m : String} {fr : Frame}
+    (ok : readFrame g m = .ok fr) (file) (unit : file ∈ g.files) :
+    let items := file.ast.items
+    (∀ s, Surface.Item.struct s ∈ items → s.typeParams = []) ∧
+    (∀ t, Surface.Item.type t ∈ items → t.typeParams = []) ∧
+    (∀ t, Surface.Item.trait t ∈ items → t.typeParams = [] ∧ t.laws = []) ∧
+    (∀ i, Surface.Item.impl i ∈ items →
+      i.typeParams = [] ∧ i.bounds = [] ∧ i.tyArgs = [] ∧ i.traitArgs = [] ∧
+      concreteMethod items i = true) := by
+  have check := admitted_fragment ok file unit
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro s hs
+    have h := check _ hs
+    simp [monomorphicItem] at h
+    exact h.1
+  · intro t ht
+    simpa [monomorphicItem] using check _ ht
+  · intro t ht
+    have h := check _ ht
+    simp [monomorphicItem] at h
+    exact ⟨h.1.2, h.2⟩
+  · intro i hi
+    have h := check _ hi
+    simp [monomorphicItem] at h
+    have concrete := h.1.1
+    simp only [concreteMethod, Bool.and_eq_true] at concrete
+    have args := concrete.1.1
+    simp [concreteImpl] at args
+    exact ⟨args.1.1, h.1.2, args.2, args.1.2, h.1.1⟩
 
 /-- Direct source membership, independent of the inventory traversal. -/
 inductive Declared (items : List Surface.Item) : CallableBody → Prop where
@@ -925,6 +1030,26 @@ inductive Declared (items : List Surface.Item) : CallableBody → Prop where
       Declared items ⟨.method i, f⟩
   | derived {s f} (atSite : Surface.Item.struct s ∈ items) (member : f ∈ s.derived) :
       Declared items ⟨.derived s, f⟩
+
+/-- Nothing in the source callable inventory can be skipped as a
+template, including unused methods and siblings of a called method. -/
+theorem every_body_concrete {g : Surface.Graph} {m : String} {fr : Frame}
+    {file : Surface.SourceFile} {b : CallableBody}
+    (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
+    (src : Declared file.ast.items b) :
+    b.fn.typeParams = [] ∧ b.site.concrete file.ast.items = true := by
+  have check := admitted_fragment ok file unit
+  cases src with
+  | free hf =>
+    exact ⟨by simpa [monomorphicItem] using check _ hf, rfl⟩
+  | derived hs hf =>
+    have h := check _ hs
+    simp [monomorphicItem] at h
+    exact ⟨h.2 _ hf, rfl⟩
+  | method hi hf =>
+    have h := check _ hi
+    simp [monomorphicItem] at h
+    exact ⟨h.2 _ hf, h.1.1⟩
 
 /-- Both directions, including unselected impls and templates. -/
 theorem inventory_exact {items : List Surface.Item} {b : CallableBody} :
@@ -982,16 +1107,17 @@ theorem plain_binder_only (items : List Surface.Item) (fr : Frame)
     actionIssue items fr = (admission items fr).binderIssue fr := by
   simp [actionIssue, BodyChecks.effectIssue, plain]
 
-/-- Every concrete source occurrence, including unused functions, private
+/-- Every source occurrence, including unused functions, private
 methods and derived fields, satisfies the same structural binder check.
 Both the scope and the occurrence come from the source declarations. -/
 theorem source_binder_admission {g : Surface.Graph} {m : String} {fr : Frame}
     {file : Surface.SourceFile} {b : CallableBody}
     (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
-    (src : Declared file.ast.items b) (concrete : b.site.concrete file.ast.items = true) :
+    (src : Declared file.ast.items b) :
     BinderAdmission.accepts ((admission file.ast.items fr).forBody b) b.fn = true := by
   let a := admission file.ast.items fr
   have checked : a.binderIssue fr = none := (admitted_passes ok file unit).2
+  have concrete := (every_body_concrete ok unit src).2
   have mem : b ∈ a.bodies := List.mem_filter.mpr ⟨inventory_exact.mpr src, concrete⟩
   unfold BodyChecks.binderIssue at checked
   dsimp only at checked
@@ -1035,76 +1161,35 @@ theorem source_declaration_bounds {g : Surface.Graph} {m : String} {fr : Frame}
         | false => simp [hd, ht, hb] at checked
 
 /-- No reachability, selected-owner or checker-success premise. Every source
-body of an effect unit passes the common check, apart from deferred impls.
+body of an effect unit passes the common check.
 This covers free functions and actions, methods, and derived fields. -/
 theorem source_body_admission {g : Surface.Graph} {m : String} {fr : Frame}
     {file : Surface.SourceFile} {t : Surface.TraitItem} {b : CallableBody}
     (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
     (decl : Surface.Item.trait t ∈ file.ast.items) (effect : t.keyword = .effect)
     (src : Declared file.ast.items b) :
-    ActionTypes.accepts ((admission file.ast.items fr).forBody b) b.fn = true ∨
-      ∃ i, b.site = .method i ∧ concreteMethod file.ast.items i = false := by
+    ActionTypes.accepts ((admission file.ast.items fr).forBody b) b.fn = true := by
   have active : hasEffects file.ast.items = true :=
     List.any_eq_true.mpr ⟨_, decl, by simp [effect]; rfl⟩
   have h := (admitted_passes ok file unit).1
   simp only [BodyChecks.effectIssue, active, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
   split at h <;> try contradiction
   rename_i clean
-  by_cases concrete : b.site.concrete file.ast.items = true
-  · left
-    have mem : b ∈ (admission file.ast.items fr).bodies :=
-      List.mem_filter.mpr ⟨inventory_exact.mpr src, concrete⟩
-    have checked := List.findSome?_eq_none_iff.mp clean b mem
-    unfold BodyChecks.bodyIssue at checked
-    split at checked <;> first | assumption | contradiction
-  · right
-    cases site : b.site with
-    | free | derived => simp [site, BodySite.concrete] at concrete
-    | method i => exact ⟨i, rfl, by simpa [site, BodySite.concrete] using concrete⟩
+  have mem : b ∈ (admission file.ast.items fr).bodies :=
+    List.mem_filter.mpr ⟨inventory_exact.mpr src, (every_body_concrete ok unit src).2⟩
+  have checked := List.findSome?_eq_none_iff.mp clean b mem
+  unfold BodyChecks.bodyIssue at checked
+  split at checked <;> first | assumption | contradiction
 
-/-- Expand the method exception into source conditions: a ground block
-on an ordinary nominal owner, inherent or implementing a lifted effect.
-No table lookup or successful body check is required as an input. -/
+/-- Every source method in an admitted effect unit passes, independently
+of which calls reach its block. -/
 theorem source_method_admission {g : Surface.Graph} {m : String} {fr : Frame}
     {file : Surface.SourceFile} {t : Surface.TraitItem} {i : Surface.ImplItem} {f : Surface.FnItem}
     (ok : readFrame g m = .ok fr) (unit : file ∈ g.files)
     (decl : Surface.Item.trait t ∈ file.ast.items) (effect : t.keyword = .effect)
-    (block : Surface.Item.impl i ∈ file.ast.items) (member : f ∈ i.items)
-    (params : i.typeParams = []) (args : i.tyArgs = []) (traits : i.traitArgs = [])
-    (mono : ∀ s, Surface.Item.struct s ∈ file.ast.items → s.name.text = i.ty.text → s.typeParams = [])
-    (nominal : ∀ d, Surface.Item.type d ∈ file.ast.items → d.name.text = i.ty.text →
-      ∀ a, d.def_ ≠ .alias a)
-    (head : (i.traitPath = none ∧ i.ty.text ∉ builtinImplHeads) ∨
-      ∃ x span j, i.traitPath = some ⟨[x], span⟩ ∧ Surface.Item.trait j ∈ file.ast.items ∧
-        j.keyword = .effect ∧ j.typeParams = [] ∧ j.name.text = x.text) :
-    ActionTypes.accepts ((admission file.ast.items fr).forBody ⟨.method i, f⟩) f = true := by
-  rcases source_body_admission ok unit decl effect (.method block member) with passed | ⟨j, eq, no⟩
-  · exact passed
-  change BodySite.method i = BodySite.method j at eq
-  cases eq
-  suffices hit : concreteMethod file.ast.items i = true by simp [hit] at no
-  simp only [concreteMethod, concreteImpl, params, args, traits, List.isEmpty_nil, Bool.true_and,
-    Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false]
-  constructor
-  · intro item hi
-    cases item <;> try exact Bool.false_ne_true
-    · rename_i d
-      by_cases n : d.name.text = i.ty.text
-      · cases hd : d.def_ with
-        | alias a => exact False.elim (nominal d hi n a hd)
-        | _ => simp [hd]
-      · simp [Ne.symm n]
-    · rename_i s
-      by_cases n : s.name.text = i.ty.text
-      · simp [mono s hi n]
-      · simp [n]
-  rcases head with ⟨plain, ordinary⟩ | ⟨x, span, iface, impl, hi, keyword, empty, name⟩
-  · simp [plain, ordinary]
-  · have lifted : iface ∈ localInterfaces file.ast.items :=
-      List.mem_filterMap.mpr ⟨_, hi, by simp [keyword, empty]; rfl⟩
-    have known : (localInterfaces file.ast.items).any (·.name.text == x.text) = true :=
-      List.any_eq_true.mpr ⟨_, lifted, by simp [name]⟩
-    simp [impl, known]
+    (block : Surface.Item.impl i ∈ file.ast.items) (member : f ∈ i.items) :
+    ActionTypes.accepts ((admission file.ast.items fr).forBody ⟨.method i, f⟩) f = true :=
+  source_body_admission ok unit decl effect (.method block member)
 
 /-- The original unused wildcard and infinite domain both refuse in
 a plain unit, with accepted finite and lexical neighbors. Comprehensions
@@ -1132,33 +1217,30 @@ theorem type_and_key_controls :
      var7SharedSweepNamedBad, var7SharedSweepConstBad, var7SharedSweepStateBad,
      var7SharedSweepBoxBad, var7SharedSweepSumBad].all (fun g =>
        frameGap (load g "m") == some "invalid binder in a declared type") = true ∧
+    [var7SharedSweepBoxOk, var7SharedSweepDeferredImpl, var7SharedSweepDeferredRecord,
+     var7SharedSweepDeferredVariant, var7SharedSweepGenericOk, var7SharedSweepGenericResultOk,
+     var7SharedSweepPathOk, var7SharedSweepSumOk].all outsideFragment = true ∧
     [var7SharedSweepAliasOk, var7SharedSweepAliasedOk, var7SharedSweepAnyOk,
      var7SharedSweepAtomsOk, var7SharedSweepBindingOk, var7SharedSweepBoolOk,
-     var7SharedSweepBoxOk, var7SharedSweepBranchOk, var7SharedSweepChoiceOk,
-     var7SharedSweepClosureOk, var7SharedSweepConflictOk, var7SharedSweepConstOk,
-     var7SharedSweepDeferredImpl, var7SharedSweepDeferredOperation,
-     var7SharedSweepDeferredRecord, var7SharedSweepDeferredVariant,
+     var7SharedSweepBranchOk, var7SharedSweepChoiceOk, var7SharedSweepClosureOk,
+     var7SharedSweepConflictOk, var7SharedSweepConstOk, var7SharedSweepDeferredOperation,
      var7SharedSweepDerivedOk, var7SharedSweepDomainOk, var7SharedSweepFieldOk,
      var7SharedSweepFieldmixOk, var7SharedSweepFnargOk, var7SharedSweepFnretOk,
-     var7SharedSweepGenericOk, var7SharedSweepGenericResultOk, var7SharedSweepInnerOk,
-     var7SharedSweepKeyOk, var7SharedSweepLambdaOk, var7SharedSweepLocalOk,
-     var7SharedSweepLowerOk, var7SharedSweepMapOk, var7SharedSweepMapofOk,
-     var7SharedSweepMixOk, var7SharedSweepMixedOk, var7SharedSweepMultiOk,
-     var7SharedSweepNamedOk, var7SharedSweepNestedOk, var7SharedSweepOpOk,
-     var7SharedSweepOptionOk, var7SharedSweepPairOk, var7SharedSweepParamOk,
-     var7SharedSweepPartsOk, var7SharedSweepPathOk, var7SharedSweepPayloadOk,
+     var7SharedSweepInnerOk, var7SharedSweepKeyOk, var7SharedSweepLambdaOk,
+     var7SharedSweepLocalOk, var7SharedSweepLowerOk, var7SharedSweepMapOk, var7SharedSweepMapofOk,
+     var7SharedSweepMixOk, var7SharedSweepMixedOk, var7SharedSweepMultiOk, var7SharedSweepNamedOk,
+     var7SharedSweepNestedOk, var7SharedSweepOpOk, var7SharedSweepOptionOk, var7SharedSweepPairOk,
+     var7SharedSweepParamOk, var7SharedSweepPartsOk, var7SharedSweepPayloadOk,
      var7SharedSweepQuantOk, var7SharedSweepRandomOk, var7SharedSweepRangeOk,
      var7SharedSweepRecordOk, var7SharedSweepResultOk, var7SharedSweepRetOk,
      var7SharedSweepSeqofOk, var7SharedSweepSetOk, var7SharedSweepSetofOk,
      var7SharedSweepShadowOk, var7SharedSweepStateOk, var7SharedSweepSuccessOk,
-     var7SharedSweepSumOk, var7SharedSweepTupleOk, var7SharedSweepValueOk,
-     var7SharedSweepVariantOk].all
+     var7SharedSweepTupleOk, var7SharedSweepValueOk, var7SharedSweepVariantOk].all
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
-/-- A shadowing declaration supplies the storage shape. A truncated
-reference list cannot justify acceptance, even for a finite template
-with valid binders. The shallow pair separates those two refusals. -/
+/-- Earlier domain, binder and depth diagnostics survive. Even valid
+user-defined generic declarations now fall outside the final fragment. -/
 theorem template_domain_controls :
     [var7SharedTemplateOptionBad, var7SharedTemplateSetBad, var7SharedTemplateMapBad,
      var7SharedTemplateResultBad, var7SharedTemplateSeqBad, var7SharedTemplateAliasBad,
@@ -1171,15 +1253,12 @@ theorem template_domain_controls :
        frameGap (load g "m") == some "template reference depth exhausted") = true ∧
     [var7SharedTemplateOptionOk, var7SharedTemplateSetOk, var7SharedTemplateMapOk,
      var7SharedTemplateResultOk, var7SharedTemplateSeqOk, var7SharedTemplateAliasOk,
-     var7SharedTemplateVariantOk, var7SharedTemplateIndirectOk,
-     var7SharedTemplateDependentOk, var7SharedTemplateArityOk,
-     var7SharedTemplateBareOk, var7SharedTemplateDepth4Ok].all
-      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+     var7SharedTemplateVariantOk, var7SharedTemplateIndirectOk, var7SharedTemplateDependentOk,
+     var7SharedTemplateArityOk, var7SharedTemplateBareOk, var7SharedTemplateDepth4Ok].all outsideFragment = true := by
   decide +kernel
 
-/-- Shadows and both orders of mixed use refuse in the same way as
-the three finite instantiations. Depth exhaustion is a separate gap.
-Compare full loads after renaming the template parameter. -/
+/-- Keep the parameter and depth diagnostics distinct. The final
+fragment also excludes independent and unused generic declarations. -/
 theorem template_containment_controls :
     [var7SharedContainmentRecordBad, var7SharedContainmentAliasBad,
      var7SharedContainmentNamedBad, var7SharedContainmentPositionalBad,
@@ -1196,8 +1275,22 @@ theorem template_containment_controls :
      var7SharedContainmentNestedIndependent, var7SharedContainmentTransitiveIndependent,
      var7SharedContainmentFirstIndependent, var7SharedContainmentLastIndependent,
      var7SharedContainmentDomainIndependent, var7SharedContainmentLowerIndependent,
-     var7SharedContainmentUnused, var7SharedContainmentUnrelated].all
-      (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
+     var7SharedContainmentUnused, var7SharedContainmentUnrelated].all outsideFragment = true := by
+  decide +kernel
+
+/-- A call can activate a sibling signature, a separate block, or a
+queued method body. A call through an alias or built-in can do the same
+without generic syntax. No activation test is needed for the refusal. -/
+theorem fragment_controls :
+    [var7SharedFragmentSibling, var7SharedFragmentSeparate, var7SharedFragmentSpecialized,
+     var7SharedFragmentPending, var7SharedFragmentSingle, var7SharedFragmentAlias,
+     var7SharedFragmentBuiltin].all outsideFragment = true ∧
+    [var7SiteAliasTemplate, var7SiteBuiltin, var7SiteBuiltinTemplate, var7SiteGenericImpl,
+     var7SharedFragmentAliasUnused, var7SharedFragmentBuiltinUnused, var7SharedFragmentDormant,
+     var7SharedFragmentFinite].all outsideFragment = true ∧
+    frameGap (load var7SharedFragmentConcreteBad "m") =
+      some "invalid binder in Via::spare" ∧
+    (match load var7SharedFragmentConcrete "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
 /-- The two original bypasses now fail at their own declarations.
@@ -1405,10 +1498,13 @@ theorem binder_admission :
       (fun g => match load g "m" with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
-/-- The four pilot selections still enter the evaluator with these checks enabled. -/
+/-- The pilot, read-back and counter selections are in scope and load. -/
 theorem pilot_ready :
-    [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail")].all
-      (fun (g, m) => match load g m with | .ready .. => true | _ => false) = true := by
+    [(twoCounters, "m"), (initOrder, "m"), (keyedLog, "mem"), (keyedLog, "tail"),
+     (writeRead, "mem"), (writeRead, "tail"), (writeRead, "zero"),
+     (countersPilot, "good"), (countersPilot, "swapped")].all
+      (fun (g, m) => inAdmissionFragment g m &&
+        match load g m with | .ready .. => true | _ => false) = true := by
   decide +kernel
 
 end SourceSem.EffectControls
@@ -1467,6 +1563,11 @@ end SourceSem.EffectControls
 #print axioms SourceSem.EffectControls.type_and_key_controls
 #print axioms SourceSem.EffectControls.template_domain_controls
 #print axioms SourceSem.EffectControls.template_containment_controls
+#print axioms SourceSem.EffectControls.admitted_fragment
+#print axioms SourceSem.EffectControls.monomorphic_declarations
+#print axioms SourceSem.EffectControls.every_body_concrete
+#print axioms SourceSem.EffectControls.fragment_controls
+#print axioms SourceSem.EffectControls.fragment_scope
 #print axioms SourceSem.EffectControls.callable_context
 #print axioms SourceSem.EffectControls.source_body_admission
 #print axioms SourceSem.EffectControls.source_method_admission
