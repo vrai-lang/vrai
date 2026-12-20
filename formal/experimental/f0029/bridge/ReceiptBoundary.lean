@@ -1,4 +1,5 @@
 import ReceiptJoint
+import ReceiptPolicy
 import FamilySafetyTransfer
 
 /- Precisely which correspondence obligations follow from #585? No
@@ -6,18 +7,6 @@ import FamilySafetyTransfer
 namespace F0029.Bridge
 open RustSearch Machine Pipeline Pipeline.Surface
 set_option Elab.async false
-
-theorem policies {p} (a : Links p) :
-    a.translation.model.M.assumes = [] ∧ a.translation.model.M.deadlock = false := by
-  have ok := a.inventory
-  unfold align at ok
-  simp only [bind, Except.bind] at ok
-  split at ok
-  · rename_i guard
-    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at guard
-    repeat cases ‹_ ∧ _›
-    exact ⟨by assumption,by assumption⟩
-  · contradiction
 
 variable {g : _root_.Surface.Graph} {name : String}
 
