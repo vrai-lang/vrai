@@ -21,7 +21,7 @@ ALLOWED = {
     "SemEval",
     "SemSystem",
 }
-NAME = re.compile(r"[A-Za-z_«][^\s]*")
+NAME = re.compile(r"(?:[^\W\d]|«)\S*")
 # Words that may follow `import` before the module names.
 AFTER_IMPORT = {"all"}
 # A module name list ends at the next command.
@@ -80,6 +80,7 @@ SELF_TEST = [
     ("import SemValue Foo\nnamespace X", ["Foo"]),
     ("import all SemValue\nnamespace X", []),
     ("import SemValue\npublic import Foo\nnamespace X", ["Foo"]),
+    ("import αChecker\nnamespace X", ["αChecker"]),
 ]
 
 

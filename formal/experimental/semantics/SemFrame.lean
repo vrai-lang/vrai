@@ -102,6 +102,65 @@ def isNat (t : TypeExpr) : Bool :=
   | .mk (.path ⟨[x], _⟩ []) _ => x.text = "Nat"
   | _ => false
 
+/-- The expressions directly inside an expression, one arm per expression constructor and
+no default, so a new constructor cannot be skipped silently. -/
+def stmtExprs : Stmt → List Expr
+  | .let_ _ _ e _ | .require e _ | .requireLet _ e _ => [e]
+
+def blockExprs : Block → List Expr
+  | .mk ss t _ => ss.flatMap stmtExprs ++ [t]
+
+def binderExprs : Binder → List Expr
+  | .mk _ (.in_ e) _ => [e]
+  | .mk _ (.type _) _ => []
+
+def children : ExprKind → List Expr
+  | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _
+  | .genericPath _ _ _ | .selfValue | .hole => []
+  | .tuple xs | .set xs | .seq xs => xs
+  | .setOf v bs f | .seqOf v bs f => v :: bs.flatMap binderExprs ++ f.toList
+  | .map es => es.flatMap fun (a, b) => [a, b]
+  | .mapOf k v bs => k :: v :: bs.flatMap binderExprs
+  | .struct _ _ fs base => fs.filterMap (·.2) ++ base.toList
+  | .call c args => c :: args.map fun | .mk _ v => v
+  | .method r _ args => r :: args.map fun | .mk _ v => v
+  | .field b _ | .component b _ _ | .unary _ b | .try_ b => [b]
+  | .index a b | .binary _ a b | .range a b _ => [a, b]
+  | .if_ c t o => c :: blockExprs t ++ o.toList
+  | .match_ e arms => e :: arms.map fun | .mk _ b _ => b
+  | .guardedMatch e arms => e :: arms.flatMap fun | (.mk _ b _, g) => b :: g.toList
+  | .block b | .within _ b => blockExprs b
+  | .quant _ bs b => bs.flatMap binderExprs ++ blockExprs b
+  | .any bs (.arms as) => bs.flatMap binderExprs ++ as
+  | .any bs (.block b) => bs.flatMap binderExprs ++ blockExprs b
+  | .random _ e b => e :: blockExprs b
+  | .closure _ b | .lambda _ _ _ b => [b]
+
+/-- What is wrong with a record literal, if anything: it must name the state struct, write
+no field twice, name only declared fields, and write every field unless it spreads a base. -/
+def recordIssue (st : StructItem) (p : Path) (fs : List (Ident × Option Expr)) (base : Option Expr) :
+    Option String :=
+  let names := fs.map (·.1.text)
+  let declared := st.fields.map (·.name.text)
+  let named := match p.segments with
+    | [x] => x.text == "Self" || x.text == st.name.text
+    | _ => false
+  if !named then some "record type"
+  else if names.eraseDups.length ≠ names.length then some "field given twice"
+  else if names.any (· ∉ declared) then some "unknown field"
+  else if base.isNone ∧ declared.any (· ∉ names) then some "missing field"
+  else none
+
+/-- The first ill-formed record literal anywhere in an expression. The Rust checker rejects
+the whole file for one, reached or not. -/
+def recordGap (st : StructItem) : Nat → Expr → Option Gap
+  | 0, _ => some .fuel
+  | n + 1, .mk k s =>
+    let here := match k with
+      | .struct p _ fs base => (recordIssue st p fs base).map (Gap.construct · s)
+      | _ => none
+    here.orElse fun _ => (children k).findSome? (recordGap st n)
+
 def readFrame (g : Graph) (m : String) : Res Frame := do
   let (unit, items) ← entryItems g
   itemsRead items
@@ -138,6 +197,13 @@ def readFrame (g : Graph) (m : String) : Res Frame := do
     | .impl i => if i.ty.text = io.text ∧ i.traitPath.isNone ∧ i.typeParams = [] then i.items ++ acc else acc
     | _ => acc) []
   let functions := items.filterMap fun | .fn f => some f | _ => none
+  let bodies := items.flatMap fun
+    | .impl i => i.items.map fun f => Expr.mk (.block f.body) f.span
+    | .fn f => [Expr.mk (.block f.body) f.span]
+    | _ => []
+  match (bodies ++ bindings.map (·.2.2)).findSome? (recordGap state 256) with
+  | some g => .gap g
+  | none => pure ()
   match (methods ++ functions).find? (fun f => isNat f.ret ∨ f.params.any fun | .mk _ t _ => isNat t) with
   | some f => .gap (.construct "Nat parameter or result" f.span)
   | none => pure ()

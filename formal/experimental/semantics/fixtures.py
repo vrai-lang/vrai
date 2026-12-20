@@ -33,6 +33,12 @@ SOURCES = [
     ("consts", HERE / "fixtures", "consts.spock"),
     ("boundaries", HERE / "fixtures", "boundaries.spock"),
     ("plan", HERE / "fixtures", "plan.spock"),
+    ("rec_twice", HERE / "fixtures", "rec_twice.spock"),
+    ("rec_unknown", HERE / "fixtures", "rec_unknown.spock"),
+    ("rec_missing", HERE / "fixtures", "rec_missing.spock"),
+    ("rec_spread", HERE / "fixtures", "rec_spread.spock"),
+    ("rec_unreached", HERE / "fixtures", "rec_unreached.spock"),
+    ("rec_other", HERE / "fixtures", "rec_other.spock"),
     ("lostUpdate", SPECS, "specs/lost_update.spock"),
 ]
 

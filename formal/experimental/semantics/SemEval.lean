@@ -531,11 +531,7 @@ def support (ctx : Ctx) (env : Env) (n : Nat) : Expr → Option Gap
     | .index b _ => match ty b with
       | some (.map _ _) | some (.seq _) => none
       | _ => no "index"
-    | .struct p _ _ _ =>
-      let ok := match p.segments with
-        | [x] => x.text == "Self" || x.text == ctx.frame.state.name.text
-        | _ => false
-      if ok then none else no "record type"
+    | .struct p _ fs base => (recordIssue ctx.frame.state p fs base).bind no
     | .method r m args =>
       if isSelf r then (if (method? ctx .fn m.text).isSome then none else no "method")
       else match m.text, args.length, ty r with

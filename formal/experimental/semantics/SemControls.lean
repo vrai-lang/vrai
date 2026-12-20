@@ -371,6 +371,28 @@ theorem plan_within :
     Safe plan "fine" := checkSafe_sound (S := [.record "State" ["x", "n"] (.ofList [.int 0, .int 0])])
       (by decide +kernel)
 
+/-! ## Record literals -/
+
+def loadGapRule (l : Loaded) : Option String :=
+  match l.obs with
+  | .gap (.construct r _) => some r
+  | _ => none
+
+def xy (x y : Int) : Val := .record "State" ["x", "y"] (.ofList [.int x, .int y])
+
+/-- A field written twice, an undeclared field and a missing field without a spread are
+gaps, also in an action no model reaches, as the Rust checker rejects the file; so is a
+literal of another record. A spread supplies the fields not written. -/
+theorem record_literals :
+    loadGapRule (load rec_twice "m") = some "field given twice" ∧
+    loadGapRule (load rec_unknown "m") = some "unknown field" ∧
+    loadGapRule (load rec_missing "m") = some "missing field" ∧
+    loadGapRule (load rec_unreached "m") = some "field given twice" ∧
+    loadGapRule (load rec_other "m") = some "record type" := by decide +kernel
+
+theorem record_spread : Safe rec_spread "m" :=
+  checkSafe_sound (S := [xy 0 0, xy 1 0]) (by decide +kernel)
+
 #print axioms fault_before_guard
 #print axioms fault_after_guard
 #print axioms guard_order_observable
@@ -446,5 +468,7 @@ theorem plan_within :
 #print axioms plan_positions
 #print axioms plan_within
 #print axioms checkValue_fits
+#print axioms record_literals
+#print axioms record_spread
 
 end SourceSem.Controls

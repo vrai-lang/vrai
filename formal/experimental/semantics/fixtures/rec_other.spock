@@ -1,0 +1,29 @@
+// A literal of a record other than the state is a gap.
+
+struct State {
+    x: Int,
+}
+
+struct Other {
+    a: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn other(self) -> Bool {
+        Other { a: 1 } == Other { a: 1 }
+    }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::other];
+}
