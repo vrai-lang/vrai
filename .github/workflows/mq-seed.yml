@@ -1,0 +1,49 @@
+name: Experimental Lean object producer
+on:
+  push:
+    branches: [codex/mq-opt-2]
+    paths: [.github/workflows/mq-seed.yml, ci/mq/seed.py]
+
+concurrency:
+  group: >-
+    mq-seed-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    if: github.repository == 'vrai-lang/vrai' && github.ref == 'refs/heads/codex/mq-opt-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - run: just -f ci/mq/justfile seed
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: experimental-objects-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mq-seed
+          if-no-files-found: error
+          retention-days: 2
+
+  scan-logs:
+    if: always()
+    needs: [seed]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

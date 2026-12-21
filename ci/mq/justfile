@@ -1,0 +1,4 @@
+# Isolated branch experiment. No installation or evidence goes to strict acceptance.
+seed:
+    just -f ../baseline/justfile hosted-tools
+    PATH="$HOME/.elan/bin:$PATH" python3 -IB seed.py
