@@ -1,7 +1,10 @@
 # The setup tree is read from the reviewed commit into private output only.
-setup lane lean lib out:
+overlay out:
     mkdir "{{out}}/overlay"
-    git archive ddd98b99b0371a346d52057c674f6b764d724c34:formal/experimental/b1setup | tar -x -C "{{out}}/overlay"
+    git -C ../../.. archive ddd98b99b0371a346d52057c674f6b764d724c34:formal/experimental/b1setup | tar -x -C "{{out}}/overlay"
+
+setup lane lean lib out:
+    just overlay "{{out}}"
     set -eu; for module in B1SetupFields B1SetupOriginal B1SetupBase B1SetupBounds B1Setup B1SetupEval B1SetupSource B1SetupAgreement B1SetupProduction; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/overlay"; \
     done
@@ -18,5 +21,10 @@ freeze root out:
 
 walk lane lean lib out:
     set -eu; for module in ActionRecord ActionChoice ActionWalk ActionRoots; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
+    done
+
+checks lane lean lib out:
+    set -eu; for module in ActionControls ActionExercise ActionAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
     done
