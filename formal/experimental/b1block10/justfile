@@ -7,3 +7,21 @@ declarations lane lean lib out:
     set -eu; for module in PredicateDeclaration PredicateControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
     done
+
+inline lane lean lib out:
+    set -eu; for module in PredicateTable PredicateInput PredicateInline PredicateExports PredicateReplay PredicateAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
+    done
+
+retained lane lean lib rows:
+    set -eu; for module in B1NamedControls B1ReplayKernel B1BlockAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{rows}}" "$module" ../b1block1; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 97dd388bf4fd441efd4265a4c0938e50043a12b9 -- :/ ':(top,exclude)formal/experimental/b1block10'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block10-freeze.json"
+    cmp "{{out}}/block10-freeze.json" "{{root}}/freeze.json"
+    cmp ../../../spock/specs/die_hard.spock "{{out}}/die_hard/die_hard.spock"
+    cmp ../b1block9/reservoir.spock "{{out}}/reservoir/reservoir.spock"
+    cmp alarm.spock "{{out}}/alarm/alarm.spock"
