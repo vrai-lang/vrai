@@ -1,0 +1,65 @@
+name: Ordered action bind validation
+on:
+  push:
+    branches: [codex/p1-eval-foundation]
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 141b63ede72566fbe50be6bc767dc971a2304ec2
+          path: ops101
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: streaming-bind
+          save: "off"
+      - name: Check both observers, reproduce OPS-101 and compare the same inputs
+        run: just -f ci/experimental/streaming-bind/justfile replay "$GITHUB_WORKSPACE/ops101"
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: streaming-bind
+          save: "off"
+      - name: Audit all 36 bind endpoints in the integrated tree
+        run: just -f ci/experimental/streaming-bind/justfile audit
+
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: streaming-bind
+          save: "off"
+      - name: Rebuild with containment and check issuance, refusals and historical proofs
+        run: just -f ci/experimental/streaming-bind/justfile installed
+
+  scan-logs:
+    if: always()
+    needs: [replay, audit, installed]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

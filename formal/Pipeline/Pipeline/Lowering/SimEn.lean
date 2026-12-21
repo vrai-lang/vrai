@@ -11,10 +11,9 @@ yield's value evaluated.
 
 The two read the outcomes in the same order where a choice ranges over a domain in the IR's
 order, which `SimD` gives (an increasing list, which `sortVals` fixes), and where every call of
-another action is a tail call. The IR finds all of a callee's successors before it continues
-the caller, so an error of the callee after a successor still counts; when the caller's rest
-only yields the callee's successor, that rest has an outcome for every successor, and
-`enabled` of the callee is `enabled` of the call. `liftSW` with `en` lifts only these forms:
+another action is a tail call. Re-yielding a bound local preserves the first observation
+of the callee, including a success followed by an unobserved fault.
+`liftSW` with `en` lifts only these forms:
 no choice of a map, no `match`, tail calls only. `EnS` states the agreement for a lifted step
 and `liftSW_en_sound` proves it.
 -/
@@ -292,6 +291,19 @@ theorem outs_yield_local {l : LocalId} {ty' : TyId} {fuel : Nat} {env : Env} {w 
     rw [evalF_ty, evalF]; simp [hw, pure, Except.pure]
   simp only [stepD, semAt, this, outs_lift_ok, outs_set]
 
+/-- A continuation that re-yields each value preserves the first observation.
+In particular the callee need not have a clean exhaustive result. -/
+theorem firstOk_forward_yield (xs : Outs) {k : IVal → Prog}
+    (hk : ∀ v, outs (k v) = [some (.ok () v)]) :
+    firstOk (outs (Prog.forward xs k)) = firstOk xs := by
+  rw [Prog.forward, outs_oneOf]
+  rcases xs with _ | ⟨o, rest⟩
+  · rfl
+  rcases o with _ | (⟨_, v⟩ | ⟨e, t⟩)
+  · rfl
+  · simp only [List.flatMap_cons, Prog.resume, hk]; rfl
+  · rfl
+
 /-- `bind l a args s` with `s` yielding `l`: the callee `act`'s body inlined, on a frame of its
 own with the parameters `xs`, continued by the caller's rest `ar`. -/
 theorem enS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
@@ -309,57 +321,36 @@ theorem enS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
   intro Φ n fuel δ ρ env b hst hK hR hΦ h
   have hp : stepD (semAt n C.c fuel) env (.bind l a args (.yield (.mk (.local_ l) ty'))) =
       Prog.lift (evalsF n C.c fuel env args) fun vals =>
-        Prog.lift (collect (outsF n C.c fuel a vals)) fun succs =>
-          Prog.oneOf succs fun w =>
-            stepD (semAt n C.c fuel) (env.put l w) (.yield (.mk (.local_ l) ty')) := by
+        Prog.forward (outsF n C.c fuel a vals) fun w =>
+          stepD (semAt n C.c fuel) (env.put l w) (.yield (.mk (.local_ l) ty')) := by
     simp only [stepD, semAt]
   rw [hp] at h
   cases hvals : evalsF n C.c fuel env args with
   | error err => rw [hvals, outs_lift_err] at h; exact (firstOk_err.1 h).elim
   | ok vals =>
   rw [hvals, outs_lift_ok] at h
-  cases hsuccs : collect (outsF n C.c fuel a vals) with
-  | error err => rw [hsuccs, outs_lift_err] at h; exact (firstOk_err.1 h).elim
-  | ok succs =>
-  rw [hsuccs, outs_lift_ok, outs_oneOf] at h
   cases n with
-  | zero => simp [outsF, collect, Pipeline.IR.throw_ok] at hsuccs
+  | zero => simp [evalsF, Pipeline.IR.throw_ok] at hvals
   | succ n =>
-  -- The caller's rest yields each successor: `enabled` is whether there is one.
-  have hb : b = !succs.isEmpty := by
-    cases succs with
-    | nil => simp only [List.flatMap_nil] at h; exact firstOk_nil_iff.1 h
-    | cons w ws =>
-      have hw : (env.put l w)[l]? = some w := by
-        simp [Env.put, Array.set!, hR.size, hl]
-      have e1 : outs (stepD (semAt (n + 1) C.c fuel) (env.put l w)
-          (.yield (.mk (.local_ l) ty'))) = [some (.ok () w)] := by
-        have : evalF (n + 1) C.c fuel (env.put l w) (.mk (.local_ l) ty') = .ok w := by
-          rw [evalF_ty, evalF]; simp [hw, pure, Except.pure]
-        simp only [stepD, semAt, this, outs_lift_ok, outs_set]
-      rw [List.flatMap_cons, e1] at h
-      simpa using (firstOk_ok.1 h)
-  subst hb
-  rw [SpockIR.outsF_succ] at hsuccs
-  obtain ⟨-, hcne, -⟩ := SpockIR.collect_outs_ok (SpockIR.img_actionD _ _ _ _) hsuccs
-  -- The callee's program is its body on the frame of the arguments.
-  have hcall : actionD (semAt n C.c fuel) C.c a vals =
-      stepD (semAt n C.c fuel) (Env.ofArgs vals act.locals.length) act.body ∧
-      vals.length = act.params ∧ act.params ≤ act.locals.length := by
-    have hc := hcne
-    unfold actionD at hc ⊢
-    rw [hact] at hc ⊢
-    simp only at hc ⊢
-    split at hc
-    · exact absurd (Act.run_fail.2 rfl) (hc _ default)
-    · next hcond =>
-      simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, decide_eq_true_eq, not_or,
-        Decidable.not_not, Nat.not_lt] at hcond
-      rw [if_neg (by simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, decide_eq_true_eq]; omega)]
-      exact ⟨rfl, hcond.1, hcond.2⟩
-  obtain ⟨hcall, hlen, hle⟩ := hcall
-  rw [hcall] at hsuccs
-  have hfirst := firstOk_of_collect hsuccs
+  have hyield : ∀ w, outs (stepD (semAt (n + 1) C.c fuel) (env.put l w)
+      (.yield (.mk (.local_ l) ty'))) = [some (.ok () w)] := by
+    intro w
+    have hw : (env.put l w)[l]? = some w := by
+      simp [Env.put, Array.set!, hR.size, hl]
+    have : evalF (n + 1) C.c fuel (env.put l w) (.mk (.local_ l) ty') = .ok w := by
+      rw [evalF_ty, evalF]; simp [hw, pure, Except.pure]
+    simp only [stepD, semAt, this, outs_lift_ok, outs_set]
+  rw [firstOk_forward_yield _ hyield, SpockIR.outsF_succ] at h
+  -- Bad arity would be a leading error. No assertion about later outcomes is needed.
+  unfold actionD at h
+  rw [hact] at h
+  simp only at h
+  split at h
+  · exact (firstOk_err.1 h).elim
+  next hcond =>
+  simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, decide_eq_true_eq, not_or,
+    Decidable.not_not, Nat.not_lt] at hcond
+  obtain ⟨hlen, hle⟩ := hcond
   -- The TT side: the arguments bound, then the body.
   obtain ⟨m₀, hv'⟩ := inv_evalsF hvals
   obtain ⟨heq, hvt⟩ := eval_lets (δ := δ) rfl (enabledOf body) hs hxl hu hR hv'
@@ -384,7 +375,7 @@ theorem enS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
     exact har Φ 1 fuel' δ' _ _ true hst hK hR' (hst ρ' y _ hy h1)
       (by rw [outs_yield_local hw']; rfl)
   have hΦ' : Φ' (extendAll ρ xs (bkL C.c.prog vals)) := hst'.extendAll hxU ⟨hΦ, hR⟩
-  exact hbody Φ' n fuel δ _ _ _ hst' hK' hRc hΦ' hfirst
+  exact hbody Φ' n fuel δ _ _ _ hst' hK' hRc hΦ' h
 
 /-! ### The lift for `enabled` is sound -/
 

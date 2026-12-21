@@ -460,6 +460,29 @@ theorem PRel.oneOf {α α' : Type} {φ : α → α'} {xs : List α} {xs' : List 
   obtain ⟨zs, hz, hp'⟩ := this
   exact RC.flatten (dord := false) hz hp' (fun h => by cases h) (fun h => by cases h)
 
+private theorem eval_forward_clean {xs : Outs} {vs : List Val} (h : okOuts xs = some vs)
+    (k : Val → Prog) (s : Val) :
+    Act.eval 0 (Prog.forward xs k) s = Act.eval 0 (Prog.oneOf vs k) s := by
+  rw [collect_eq_ok.mp (okOuts_some h).1, Prog.forward, eval_oneOf, eval_oneOf,
+    List.flatMap_map]
+  rfl
+
+/-- Renaming can permute clean yields. If either stream fails, both do, and
+forwarding keeps that failure visible to exhaustive observation. -/
+theorem PRel.forward {xs ys : Outs} {k k' : Val → Prog} (hx : ORel g xs ys)
+    (hk : ∀ v v', RV g v v' → PRel g (k v) (k' v')) :
+    PRel g (Prog.forward xs k) (Prog.forward ys k') := by
+  intro s s'
+  unfold ORel at hx
+  cases h : okOuts xs <;> cases h' : okOuts ys <;> rw [h, h'] at hx
+  · unfold ORel
+    rw [okOuts_forward_none h, okOuts_forward_none h']
+    exact trivial
+  · exact False.elim hx
+  · exact False.elim hx
+  · rw [eval_forward_clean h, eval_forward_clean h']
+    exact PRel.oneOf hx.1 (fun v hv => hk v _ ⟨rfl, hx.2.2 v hv⟩) s s'
+
 theorem PRel.or {p p' q q' : Prog} (hp : PRel g p p') (hq : PRel g q q') :
     PRel g (Prog.or p q) (Prog.or p' q') :=
   PRel.oneOf (φ := id) (List.Perm.refl _) fun b _ => by cases b <;> assumption
@@ -513,7 +536,7 @@ structure SemRel (S S' : Sem) : Prop where
   eval : ∀ env env' e, RE g env env' → RelM (RV g) (S.eval env e) (S'.eval env' e)
   evals : ∀ env env' es, RE g env env' → RelM (RL g) (S.evals env es) (S'.evals env' es)
   domain : ∀ env env' d, RE g env env' → RelM (RC g false) (S.domain env d) (S'.domain env' d)
-  call : ∀ a vals vals', RL g vals vals' → RelM (RC g false) (S.call a vals) (S'.call a vals')
+  call : ∀ a vals vals', RL g vals vals' → ORel g (S.call a vals) (S'.call a vals')
 
 variable {g}
 
@@ -542,8 +565,8 @@ theorem stepD_rel {S S' : Sem} (h : SemRel g S S') :
       obtain ⟨rfl, hv⟩ := hv
       exact armsD_rel h _ _ v hv arms (by simpa only [Step.patsOk] using hp) he
   | _, _, .bind l a args k, hp, he => PRel.lift (h.evals _ _ args he).toW fun vals vals' hvals =>
-      PRel.lift (h.call a _ _ hvals).toW fun ss ss' hs => PRel.oneOf hs.1 fun s hsm =>
-        stepD_rel h _ _ k (by simpa only [Step.patsOk] using hp) (he.put ⟨rfl, hs.2.2 s hsm⟩ l)
+      PRel.forward (h.call a _ _ hvals) fun _ _ hs =>
+        stepD_rel h _ _ k (by simpa only [Step.patsOk] using hp) (he.put hs l)
   | _, _, .random l d o, _, he => PRel.lift (h.domain _ _ d he).toW fun xs xs' hx =>
       PRel.lift (relW_mapM hx.1 fun x hxm => h.eval _ _ o (he.put ⟨rfl, hx.2.2 x hxm⟩ l))
         fun vs vs' hvs => PRel.oneOf hvs.1 fun v hvm => PRel.set ⟨rfl, hvs.2.2 v hvm⟩
@@ -622,7 +645,7 @@ theorem semS_rel {c : Ctx} {n : Nat} (ih : EqAt g c n) (fuel : Nat) :
   ⟨ih.eval fuel, ih.evals fuel,
     fun env env' d he => RelM.bind (ih.domain fuel env env' d he) fun _ _ hd =>
       ⟨hd.2.1, (fun h => by cases h), hd.2.2.2⟩,
-    fun a _ _ hv => (ih.outs fuel a _ _ hv).collect⟩
+    ih.outs fuel⟩
 
 theorem eqAt_zero (c : Ctx) : EqAt g c 0 := by
   refine ⟨fun _ _ _ _ _ => ?_, fun _ _ _ _ _ => ?_, fun _ _ _ _ _ => ?_, fun _ _ _ _ _ _ _ => ?_,

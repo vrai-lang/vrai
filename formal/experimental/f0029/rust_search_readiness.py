@@ -139,6 +139,15 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
+def require_withheld(model: str, result: dict) -> None:
+    decision = result.get("order", {})
+    require(result["exit"] == 15 and result["verdict"] == "incomplete"
+            and result["evidence"] is None and "claim" not in result
+            and decision["status"] == "unsupported"
+            and decision["reason"] == "nested_action_continuation"
+            and "unsupported" in result["error"], f"{model}: expected #608 refusal")
+
+
 def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
     order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
     models = ("three_rms",) if repeat else tuple(MODELS)
@@ -166,11 +175,7 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
                     "issued claim does not bind the eligible packet")
             check_deadlock(result, source, invariant, seal)
         else:
-            require(result["exit"] == 15 and result["verdict"] == "incomplete"
-                    and result["evidence"] is None and "claim" not in result
-                    and decision["status"] == "unsupported"
-                    and decision["reason"] == "nested_action_continuation"
-                    and "unsupported" in result["error"], f"{model}: expected #608 refusal")
+            require_withheld(model, result)
             if code == 0:
                 require(ordinary["outcome"]["kind"] == "ok" and ordinary["distinct"] == entries,
                         f"{model}: wrong cover")
