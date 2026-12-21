@@ -3,12 +3,13 @@
 The benchmark uses one explicit Rust VM search per size on a new install
 of the experimental B3 checker. It does not issue a receipt. The
 [workflow](../../.github/workflows/scale-553.yml) calls the
-[`rows` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+[`source-only` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
 Ubuntu 24.04 x64. It records the image revision, CPU, CPU quota, available
 memory, toolchains and source revision. Each job starts with an empty build
 directory and restores no compiled objects. The `baseline`, `chunked` and
 `parallel` recipes retain the earlier comparisons. The `specialized` recipe
-retains the six-size IR proof.
+retains the six-size IR proof. The `rows` recipe covers the driver
+components including the source proof.
 
 [Second series CP12](#specialized-decoder-second-series-cp712)
 met the experimental IR target in 43.947 s with four kernel processes
@@ -634,3 +635,73 @@ decoder specialization does not imply a kernel proof of uniqueness.
   production, alignment, receipt projection and source evidence. The
   existing `Run.verified`, #608 checks, seals, import and axiom audits
   must remain in force. Row validation alone cannot select a provider.
+
+## Driver integration CP5
+
+[Positions.nodup](../../formal/experimental/scale/Positions.lean) checks
+a proposed inverse on every row in packet order. A function cannot return
+two different positions for the same value. The theorem quantifies over
+any such function and derives the original list's `Nodup`. No ordering,
+uniqueness or completeness of the proposed index is assumed.
+
+The proposer builds a balanced lookup tree with a bucket per comparison
+class. Structural comparison within a bucket distinguishes nominal type
+IDs that the IR order ignores. The expected work is one tree walk and
+one bucket scan per row. A large comparison class can still take quadratic
+work. The kernel checks the scan against the actual bound rows. Controls
+cover a missing index, exchanged positions, a nonadjacent duplicate and
+two distinct atoms with the same ordinal. The separate count and nonempty
+proofs and the original conjunctive shape conclusion are all mandatory.
+
+[Hosted rows run](https://github.com/vrai-lang/vrai/actions/runs/50728425487)
+at `d2d7f5d04` used stock Lean 4.37.0 on Ubuntu 24.04 x64 with four
+Xeon Platinum 8573C CPUs. Installation took 1,141.14 s, harness compilation
+34.11 s, and the two Rust captures 2.361 and 2.355 s. All 22 accounting
+tests, four successor controls and both packet binding controls passed.
+Only standard axioms appeared in the completed reports.
+
+| Stage | 100 states (s) | RSS (GiB) | 625 states (s) | RSS (GiB) |
+|---|---:|---:|---:|---:|
+| IR proof including proposal and join | 2.254 | 2.857 | 5.332 | 5.912 |
+| Quotation, binding and inputs | 2.385 | 1.407 | 3.067 | 1.408 |
+| Nonempty and count | 0.416 | 1.274 | 0.437 | 1.283 |
+| Inverse, uniqueness and shape | 0.730 | 1.335 | 3.038 | 1.755 |
+| Source mapping and ordered tree | 1.041 | 1.401 | 13.677 | 4.693 |
+| F0029 closure | 1.663 | 1.604 | 16.770 | 5.545 |
+| Independent source | 5.425 | 1.494 | stopped at 47.648 | 1.903 |
+| Final Components assembly | 0.430 | 1.274 | unrun | unrun |
+
+Stage RSS is the maximum worker-group sum within that stage. Totals
+include the monitor and custody overhead. The 100-state proof completed
+in 14.400 s at 2.884 GiB. At 625, row shape now finished in 3.475 s.
+The source proof was still running when the 90 s shared deadline fired
+(90.053 s including teardown, 5.939 GiB peak, exit 124). No 625-state
+`Components` proof or receipt resulted. These are fresh hosts and packets,
+so elapsed differences from CP4 are not paired speedups.
+
+### Source in isolation
+
+[Hosted source-only run](https://github.com/vrai-lang/vrai/actions/runs/50731336294)
+at `3a32f2795` used another cold installation (880.19 s) and new captures.
+[SourceOnly](../../ci/experimental/scale/SourceOnly.lean) checks #608, the
+closure answer and the exact source image before using the same
+`SourceSem.Chunks.finish`, width planner with budget 112, and `scanAll`.
+It imports no prior attempt and emits no proof object. The two measured
+packet digests in each run matched that run's captures and all four differed.
+
+* 100 states passed in 4.553 s, 1.531 GiB aggregate. The marked source
+  proof took 3.971 s.
+* 625 states hit the 90 s diagnostic limit after entering source checking,
+  with 90.046 s including setup and teardown, 2.230 GiB aggregate,
+  exit 124. There is no completion time for the proof.
+
+The source stage alone exhausted the time budget. Cost inside it is still
+unattributed. [closedSafe](../../formal/experimental/semantics/SemCheck.lean#L14)
+checks list membership for every successor. For a permutation of a cycle
+with one edge to each of 625 positions, linear scans visit 195,625 list
+entries before counting initialization. A useful next comparison is to
+check addresses against the actual source values, prove membership in
+the original ordered list, and retain the original successor enumeration
+and diagnosis. An IR edge hint alone cannot prove a source transition.
+No provider, installation target, guard, trust assumption or issuance
+policy changed.
