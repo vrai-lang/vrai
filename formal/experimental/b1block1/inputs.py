@@ -31,6 +31,14 @@ def main(install: Path, out: Path) -> None:
     for bounded in (False, True):
         for explicit in (False, True):
             capture.one(install, out, f"dup{int(bounded)}{int(explicit)}", duplicates(bounded, explicit))
+    capture.one(install, out, "ordered", capture.sample(
+        "let x = cap(self.x); " + capture.update("min(x, cap(self.y))"),
+        helpers=capture.MIN + "\nfn cap(x: Int) -> Int { min(x, 1) }"))
+    capture.one(install, out, "cross_sort", capture.sample(
+        "let a = true; let a = 1; " + capture.update("a")))
+    capture.one(install, out, "branch_local", capture.sample(
+        "let a = 0; let b = if self.x == 0 { let a = 1; a } else { a }; "
+        "S { x: b, y: a }"))
 
 
 if __name__ == "__main__":

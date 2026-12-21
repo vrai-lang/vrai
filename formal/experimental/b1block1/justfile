@@ -7,3 +7,8 @@ inventory lane lean lib out:
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Inventory ../b1block1
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Agreement ../b1block1
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1InventoryControls ../b1block1
+
+scope lane lean lib out:
+    for module in B1Lexical B1Scope B1Cross B1ScopeControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
+    done
