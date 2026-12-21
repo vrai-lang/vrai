@@ -3,10 +3,11 @@
 The benchmark uses one explicit Rust VM search per size on a new install
 of the experimental B3 checker. It does not issue a receipt. The
 [workflow](../../.github/workflows/scale-553.yml) calls the
-[baseline recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+[`chunked` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
 Ubuntu 24.04 x64. It records the image revision, CPU, CPU quota, available
 memory, toolchains and source revision. Each job starts with an empty build
-directory and restores no compiled objects.
+directory and restores no compiled objects. The `baseline` recipe retains
+the CP6 comparison.
 
 ## What counts
 
@@ -268,3 +269,72 @@ audit and scheduling costs. Its local-only wall time was 84.2% of the
 full time at 1,000 states. This leaves even the local control above
 6 ms/state. The remaining experiment keeps the same guards and records
 child CPU time to distinguish nominal worker count from actual parallelism.
+
+## Six-size repeat (CP11–12)
+
+**The stock kernel proved 5,000 states in 56.849 s. The 10,000-state
+cover missed the 60 s target and remained unproved at the 90 s stop.**
+Both the full attempt and its separate local-only control ran out of
+time. Neither approached the 7 GiB aggregate memory guard.
+
+[CP11](https://github.com/vrai-lang/vrai/actions/runs/50707744399)
+at `3cbffee6c` completed 2,500 states, then failed at the 5,000-row
+packet definition with a recursion-depth error. The emitted axiom reports
+could not establish a successful run. CP12 made the packet definition
+`noncomputable` to omit executable code generation. Its literal, original
+decoder, kernel proofs, worker count and all limits stayed the same.
+
+[CP12](https://github.com/vrai-lang/vrai/actions/runs/50710108657)
+at `12933c538` passed the measurement gate and log scan on GitHub-hosted
+Ubuntu 24.04.5 x64, image `20261129.29.1`, AMD EPYC 9V45, two cores,
+four logical CPUs and 16,367,500 KiB RAM. The toolchains matched CP10.
+Cold installation cost **835.67 s** and peaked at 1,757,548 KiB, including
+450.633 s for 297 shared modules. Building the collector cost another
+28.07 s and building the five probe modules cost 1.91 s. Each subsequent
+attempt began with a fresh process and included reading the packet.
+
+| States | Rust capture s | Full wall s | Full prep s | Full peak GiB | Local wall s | Local prep s | Local peak GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1.666 | 1.509 | 0.022 | 1.516 | 1.344 | 0.023 | 1.477 |
+| 625 | 1.688 | 7.252 | 0.091 | 1.547 | 5.807 | 0.091 | 1.513 |
+| 1,000 | 1.683 | 10.610 | 0.185 | 1.551 | 8.899 | 0.183 | 1.526 |
+| 2,500 | 1.769 | 28.765 | 0.894 | 1.593 | 22.799 | 0.936 | 1.570 |
+| 5,000 | 1.902 | 56.849 | 3.410 | 1.698 | 45.396 | 3.339 | 1.622 |
+| 10,000 | 2.193 | stopped 90.108 | 13.067 | 1.823 | stopped 90.101 | 13.743 | 1.761 |
+
+Prep is the included decode, plan and quote interval. Peak is aggregate
+RSS through exit or forced stop. Wall time to stop includes teardown.
+The six distinct Rust invocations supplied the same packet bytes to both
+arms at each size. All five completed full proofs reported both
+`covered` and `verified` with standard axioms only. The retained-row
+control and all four rejection controls passed in 0.614 s separately.
+The hosted run also passed all 13 accounting tests. No timeout receives
+proof credit.
+
+| Added states | Full ms/state | Local ms/state | Full less prep ms/state | Local less prep ms/state |
+| --- | ---: | ---: | ---: | ---: |
+| 100 to 625 | 10.94 | 8.50 | 10.81 | 8.37 |
+| 625 to 1,000 | 8.96 | 8.25 | 8.70 | 8.00 |
+| 1,000 to 2,500 | 12.10 | 9.27 | 11.63 | 8.76 |
+| 2,500 to 5,000 | 11.23 | 9.04 | 10.23 | 8.08 |
+
+The local-only process took **79.9%** of full wall time at 5,000. Its
+last completed interval still cost 8.08 ms per added state after removing
+prep, above the 6 ms total allowance. This paired estimate includes
+per-block proof and audit work. The CP6 isolated row slope was 9.39 ms
+on another runner. No completion slope can be inferred at 10,000.
+There, full prep alone consumed 13.067 s, leaving at most **4.69 ms/state**
+for everything else. Two workers yielded little observed overlap. Lean
+child CPU seconds divided by wall seconds ranged from 1.000 to 1.014 in
+the full runs and 0.988 to 1.009 in the local runs.
+
+The next bounded test would check disjoint groups of blocks in separate
+stock kernel processes against one fresh packet module, measuring module
+creation, imports and the final join in the same wall and aggregate RSS
+budget. The join must still require every block and the equality to the
+original packet rows. Even perfect two-way overlap of the last full
+10.23 ms/state residual would cost about 5.11 ms/state, above 4.69.
+That comparison is a planning estimate. It motivates profiling repeated
+row evaluation and the shared decoder's uniqueness check alongside any
+parallelism test. Changing the decoder requires coordination with its
+owner. The experiment makes no change to issuance or trust.
