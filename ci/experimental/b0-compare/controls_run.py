@@ -32,12 +32,16 @@ def timed(cmd: list[str], cwd: Path | None = None, stdout=None, stderr=None) -> 
     return p.returncode, round(time.monotonic() - start, 3), usage.ru_maxrss * 1024
 
 
-def reference(root: Path, round_: Path, report: dict) -> dict:
+def reference(root: Path, checker: Path, round_: Path, report: dict) -> dict:
     claim = report["claim"]
     h = claim["input"]
     if not re.fullmatch("[a-f0-9]{64}", h) or report["order"]["packet_sha256"] != h:
         return dict(status="no-source-receipt")
-    found = sorted(root.glob(f"**/proofs/{h}/rust-run.json"))
+    found = []
+    for here, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ("target", "modules", ".git")]
+        if Path(here).name == h and "rust-run.json" in names:
+            found.append(Path(here) / "rust-run.json")
     if len(found) != 1:
         return dict(status="packet-not-found", matches=len(found))
     data = found[0].read_bytes()
@@ -46,10 +50,6 @@ def reference(root: Path, round_: Path, report: dict) -> dict:
     work = round_ / h
     work.mkdir()
     (work / "rust-run.json").write_bytes(data)
-    manifests = sorted(root.glob("**/legacy/checker/manifest.json"))
-    if len(manifests) != 1:
-        return dict(status="legacy-checker-not-found", matches=len(manifests))
-    checker = manifests[0].parent
     python = json.loads((checker / "manifest.json").read_bytes())["python"]
     rc, wall, peak = timed([python, "-IB", str(checker / "rust_search_check.py")], cwd=work,
                            stdout=(work / "stdout").open("wb"), stderr=(work / "stderr").open("wb"))
@@ -62,7 +62,7 @@ def reference(root: Path, round_: Path, report: dict) -> dict:
     return out
 
 
-def main(root: Path, fixtures: Path, round_: Path) -> int:
+def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
     (round_ / "reports").mkdir(parents=True)
     (round_ / "logs").mkdir()
     rows, bad = [], 0
@@ -77,7 +77,7 @@ def main(root: Path, fixtures: Path, round_: Path) -> int:
         row = dict(model=model, strict_exit=rc, wall_s=wall, peak_bytes=peak, receipt_bytes=report.stat().st_size,
                    contract=doc.get("claim", {}).get("contract"), expected_contract=contract,
                    expected_strict_exit=strict_exit, report=doc)
-        row["reference"] = reference(root, round_, doc) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
+        row["reference"] = reference(root, checker, round_, doc) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
         ok = rc == strict_exit and row["contract"] == contract
         bad += not ok
         row["as_expected"] = ok
@@ -88,4 +88,4 @@ def main(root: Path, fixtures: Path, round_: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])))
+    sys.exit(main(*map(Path, sys.argv[1:5])))

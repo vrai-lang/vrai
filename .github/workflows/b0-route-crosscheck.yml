@@ -7,6 +7,7 @@ on:
       - ".github/workflows/b0-route-crosscheck.yml"
       - "ci/experimental/b0-compare/route_*.py"
       - "ci/experimental/b0-compare/controls_run.py"
+      - "ci/experimental/b0-compare/build_b0_install.sh"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,6 @@ jobs:
           ref: cd26ecc945029b9f5f5d86f511768581bd6c6051
           persist-credentials: false
           path: cand
-      - uses: extractions/setup-just@v3
       - name: Candidate identity and toolchains
         run: |
           set -euo pipefail
@@ -48,7 +48,7 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat cand/formal/TypedTLA/lean-toolchain)"
       - name: Build the isolated installation from the frozen candidate
-        run: just -f cand/formal/experimental/f0029/b3.just b3-install "$RUNNER_TEMP/b3"
+        run: mine/ci/experimental/b0-compare/build_b0_install.sh cand "$RUNNER_TEMP/b3"
       - name: Route decision for the shard
         run: |
           set -euo pipefail
@@ -64,7 +64,7 @@ jobs:
 
   controls:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -77,7 +77,6 @@ jobs:
           ref: cd26ecc945029b9f5f5d86f511768581bd6c6051
           persist-credentials: false
           path: cand
-      - uses: extractions/setup-just@v3
       - name: Candidate identity and toolchains
         run: |
           set -euo pipefail
@@ -90,14 +89,20 @@ jobs:
           elan toolchain install "$(cat cand/formal/TypedTLA/lean-toolchain)"
       - name: Build the isolated installation from the frozen candidate
         run: |
-          just -f cand/formal/experimental/f0029/b3.just b3-install "$RUNNER_TEMP/root"
+          mine/ci/experimental/b0-compare/build_b0_install.sh cand "$RUNNER_TEMP/root"
+          (cd cand/formal/experimental/f0029 && python3 -IB - "$RUNNER_TEMP/legacy" <<'PY'
+          from pathlib import Path
+          import runpy, sys
+          runpy.run_path("rust_search_stage.py")["install"](Path(sys.argv[1]).resolve())
+          PY
+          )
       - name: Disclosed positive and negative controls
         run: |
           set -euo pipefail
           umask 077
           unset VRAI_CAPTURE LEAN_PATH ELAN_TOOLCHAIN
           python3 -B mine/ci/experimental/b0-compare/controls_run.py "$RUNNER_TEMP/root" \
-            "$GITHUB_WORKSPACE/cand/spock/crates/spock/tests/fixtures" "$RUNNER_TEMP/round"
+            "$GITHUB_WORKSPACE/cand/spock/crates/spock/tests/fixtures" "$RUNNER_TEMP/round" "$RUNNER_TEMP/legacy/checker"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
