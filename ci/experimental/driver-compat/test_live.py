@@ -19,8 +19,15 @@ class Exchange(unittest.TestCase):
         self.packet = b'{"case":"exchange"}'
         (self.path / "packet.json").write_bytes(self.packet)
         self.calls: list[str] = []
-        self.base = live.Library(self.path, live.Installation(self.path, "", False), self.path, self.path)
-        self.frozen = live.Library(self.path, live.Installation(self.path, "", True), self.path, self.path)
+        self.base = live.Library(self.path, live.Installation(self.path, "base", False),
+                                 self.path / "base", self.path)
+        self.frozen = live.Library(self.path, live.Installation(self.path, "source", True),
+                                   self.path / "source", self.path)
+        self.base.scratch.mkdir()
+        self.frozen.scratch.mkdir()
+        self.selector = self.frozen.scratch / "Preflight.olean"
+        self.selector.write_bytes(b"selector object")
+        self.manifest = live.probe_manifest(self.frozen, self.base)
 
     def send(self, provider: str | None, fault: bool = False, *, code: int = 0,
              diagnostic: bytes = b"", reply: bytes | None = b"proposal",
@@ -28,7 +35,7 @@ class Exchange(unittest.TestCase):
         def process(lib: live.Library, cwd: Path, name: str) -> subprocess.CompletedProcess[bytes]:
             self.assertIs(lib, self.base if provider == live.HALT else self.frozen)
             self.assertEqual(name, {live.SOURCE: "Source", live.RECORD: "Recording",
-                                    live.HALT: "Halt", None: "Preflight"}[provider])
+                                    live.HALT: "Halt", None: "SelectInput"}[provider])
             self.assertEqual((cwd / "input").read_text(), live.digest(self.packet))
             if reply is not None:
                 (cwd / "proposal.json").write_bytes(reply)
@@ -39,9 +46,28 @@ class Exchange(unittest.TestCase):
         (self.path / "ready").write_text(json.dumps(dict(provider=provider, fault=fault)))
         with patch.object(live.Library, "invoke", autospec=True, side_effect=process) as invoke:
             try:
-                live.request(self.path, self.frozen, self.base, self.calls)
+                live.request(self.path, self.frozen, self.base, self.calls, self.manifest)
             finally:
                 self.assertEqual(invoke.call_count, 1)
+
+    def test_stale_selector_stops_before_process(self) -> None:
+        self.selector.write_bytes(b"another object")
+        with self.assertRaisesRegex(RuntimeError, "stale probe manifest"):
+            live.request(self.path, self.frozen, self.base, self.calls, self.manifest)
+        self.assertFalse((self.path / "done").exists())
+        self.assertEqual(self.calls, [])
+
+    def test_selector_changed_during_check_withholds(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "probe changed"):
+            self.send(None, tamper="source/Preflight.olean")
+        self.assertFalse((self.path / "done").exists())
+        self.assertEqual(self.calls, [])
+
+    def test_changed_leaf_refuses_without_retry(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "probe changed"):
+            self.send(live.SOURCE, tamper="Source.lean")
+        self.assertEqual(self.calls, [live.SOURCE])
+        self.assertFalse((self.path / "done").exists())
 
     def test_single_process_and_bound_bytes(self) -> None:
         for provider in [None, live.SOURCE, live.RECORD, live.HALT]:

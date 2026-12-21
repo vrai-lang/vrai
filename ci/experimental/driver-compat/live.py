@@ -20,7 +20,7 @@ BASE = "733ba0f74eebcf96a1d21000683a29586644240d"
 SOURCE = "vrai.b0-source/1"
 RECORD = "vrai.recording/1"
 HALT = "vrai.deadlock/1"
-ENDPOINTS = {SOURCE: "Source", RECORD: "Recording", HALT: "Halt", None: "Preflight"}
+ENDPOINTS = {SOURCE: "Source", RECORD: "Recording", HALT: "Halt", None: "SelectInput"}
 FILTER = re.compile(r"token|bearer|secret|password|_KEY", re.I)
 
 
@@ -91,12 +91,15 @@ class Library:
                    f"{self.scratch}:{modules}", str(self.lean), "-j1"]
         if build:
             command += ["-o", name + ".olean"]
-        return subprocess.run([*command, name + ".lean"], cwd=cwd, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, check=False)
+        require(self.installation.check() == self.lean, "tool changed before check")
+        run = subprocess.run([*command, name + ".lean"], cwd=cwd, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, check=False)
+        require(self.installation.check() == self.lean, "tool changed after check")
+        return run
 
     def compile(self) -> None:
         self.scratch.mkdir()
-        for name in (["Boundary", "Selection"] if self.installation.source else ["Boundary"]):
+        for name in (["Boundary", "Selection", "Preflight"] if self.installation.source else ["Boundary"]):
             shutil.copyfile(LEAVES / f"{name}.lean", self.scratch / f"{name}.lean")
             run = self.invoke(self.scratch, name, True)
             if run.returncode:
@@ -104,7 +107,19 @@ class Library:
                 raise RuntimeError(f"{name} failed")
 
 
-def request(directory: Path, frozen: Library, base: Library, calls: list[str]) -> None:
+def probe_manifest(frozen: Library, base: Library) -> bytes:
+    """Private checker inventory. Neither installed manifest is modified."""
+    hashes = {p.name: digest(p.read_bytes()) for p in LEAVES.glob("*.lean")}
+    for label, library in (("base", base), ("frozen", frozen)):
+        hashes[label] = library.installation.seal
+        for path in library.scratch.iterdir():
+            require(path.is_file() and not path.is_symlink(), "unexpected module path")
+            hashes[f"{label}/{path.name}"] = digest(path.read_bytes())
+    return json.dumps(hashes, sort_keys=True).encode()
+
+
+def request(directory: Path, frozen: Library, base: Library, calls: list[str], manifest: bytes) -> None:
+    require(probe_manifest(frozen, base) == manifest, "stale probe manifest")
     job = json.loads((directory / "ready").read_bytes())
     provider, fault = job["provider"], job["fault"]
     leaf = ENDPOINTS[provider]
@@ -112,6 +127,7 @@ def request(directory: Path, frozen: Library, base: Library, calls: list[str]) -
     packet = (directory / "packet.json").read_bytes()
     (directory / "input").write_text(digest(packet))
     body = (LEAVES / f"{leaf}.lean").read_text()
+    require(digest(body.encode()) == json.loads(manifest)[f"{leaf}.lean"], "stale leaf")
     if fault:
         require(provider == SOURCE, "unexpected proof fault")
         # Fail elaboration after the real provider has written a well-formed proposal.
@@ -120,6 +136,8 @@ def request(directory: Path, frozen: Library, base: Library, calls: list[str]) -
     if provider is not None:
         calls.append(provider)
     run = library.invoke(directory, leaf)
+    require(probe_manifest(frozen, base) == manifest
+            and (directory / f"{leaf}.lean").read_bytes() == body.encode(), "probe changed")
     proposal = directory / "proposal.json"
     budget = (provider is None and run.returncode == 1 and b"B0 budget exhausted:" in run.stdout
               and b".packet" in run.stdout and b"128 127" in run.stdout)
@@ -151,9 +169,10 @@ def workspace(root: Path) -> Path:
         subprocess.run(["tar", "-xf", "-", "-C", root], stdin=archive.stdout, check=True)
         require(archive.wait() == 0, "test export failed")
     crate = root / "spock/crates/spock"
-    tests = crate / "src/certified_strict/search/packet/tests.rs"
-    with tests.open("a") as stream:
-        stream.write("\nmod pillar;\n")
+    search = crate / "src/certified_strict/search"
+    tests = search / "packet/tests/pillar"
+    subprocess.run(["git", "apply", str(tests / "frozen.patch")], cwd=root, check=True)
+    shutil.copyfile(tests / "ticket.rs", search / "ticket.rs")
     fixtures = root / "fixtures"
     fixtures.mkdir()
     for model in ("b0_safe", "b0_bad"):
@@ -175,8 +194,11 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
     print(f"head={git('rev-parse', 'HEAD').decode().strip()} base={base.seal} b0={frozen.seal}")
     main.compile()
     b0.compile()
+    manifest = probe_manifest(b0, main)
+    (root / "probe-manifest.json").write_bytes(manifest)
+    print(f"probe manifest={digest(manifest)}", flush=True)
     env = dict(os.environ, VRAI_B3_INSTALL=str(base.root), VRAI_B3_SEAL=base.seal,
-               PILLAR_SCRATCH=str(root), RUST_MIN_STACK="33554432")
+               PILLAR_SCRATCH=str(root), PILLAR_MANIFEST=digest(manifest), RUST_MIN_STACK="33554432")
     env.pop("VRAI_CAPTURE", None)
     command = [sys.executable, "-B", str(guard / "cargo_guard.py"), str(work), "--", "test",
                "-p", "spock-cli", "--bin", "spock", "--features", "experimental-rust-evidence",
@@ -191,7 +213,7 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
             directory = root / str(index)
             if (directory / "ready").exists():
                 try:
-                    request(directory, b0, main, calls)
+                    request(directory, b0, main, calls, manifest)
                 except BaseException:
                     (directory / "abort").touch()
                     raise
@@ -203,7 +225,8 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
     log(output.read_bytes())
     require(cargo.returncode == 0 and b"test result: ok. 1 passed" in output.read_bytes(),
             "Rust control failed")
-    require(index == 10 and calls == [SOURCE, SOURCE, SOURCE, RECORD, HALT], "dispatch ledger differs")
+    require(index == 12 and calls == [SOURCE, SOURCE, SOURCE, RECORD, HALT], "dispatch ledger differs")
+    require(probe_manifest(b0, main) == manifest, "final probe manifest changed")
     require(not list(root.glob("*/claim.json")), "unexpected issuance")
     base.check()
     frozen.check()

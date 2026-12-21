@@ -6,7 +6,8 @@ A post-search tag alone cannot restore exit-0 evidence. The installed design
 needs a sealed Lean decision before launching the child, retained through both
 reads. The classifier answers, installed pins and #608 results below are fixtures.
 """
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum, auto
 import json
 import unittest
@@ -24,25 +25,24 @@ class Decision(Enum):
     B1 = auto()
     GRAMMAR_EXCLUSION = auto()
     LIMIT = auto()
-    HALT_REPLAY = auto()
 
 
 @dataclass(frozen=True)
 class Inputs:
-    graph: str
-    invocation: str
+    graph: bytes
+    invocation: bytes
     installation: str
     limits: str
-    validated_ir: str
     model: str
     nonce: str
-    enabled: bool
     reserve_b1: bool = False
     halt_graph: str | None = None
 
 
 @dataclass(frozen=True)
 class Observation:
+    # The program and its observed digest enter only after the child exits.
+    retained_program: bytes
     executed_ir: str
     model: str
     nonce: str
@@ -51,6 +51,7 @@ class Observation:
     exit: int
     result: Result
     cover_size: int
+    no_cover_env: bool = False
 
 
 @dataclass(frozen=True)
@@ -58,28 +59,39 @@ class Preflight:
     """Parent-retained fixture, never decoded from the proposed packet."""
     inputs: Inputs
     decision: Decision | None
+    enabled: bool
     layout: Layout | None = None
+    needs_cover: bool = field(init=False)
+    sealed_halt: bool = field(init=False)
 
-    def needs_cover(self) -> bool:
+    @classmethod
+    def prepare(cls, inputs: Inputs, classifier: Callable[[bytes, str, bytes],
+                tuple[Decision | None, bool, Layout | None]]) -> "Preflight":
+        # The installation and its limits pin the classifier itself.
+        return cls(inputs, *classifier(inputs.graph, inputs.model, inputs.invocation))
+
+    def __post_init__(self) -> None:
         if self.decision is None or self.decision is Decision.LIMIT:
             raise Mismatch("no positive classifier decision")
+        pinned = (self.decision is Decision.GRAMMAR_EXCLUSION and self.enabled
+                  and self.inputs.model == "halt" and digest(self.inputs.graph) == self.inputs.halt_graph)
+        object.__setattr__(self, "sealed_halt", pinned)
         if self.decision is Decision.B1:
-            # Only the hypothetical reservation changes the unlisted enabled case.
-            return self.inputs.reserve_b1 and self.inputs.enabled and self.layout is not None
-        if self.decision is Decision.HALT_REPLAY:
-            require(self.inputs.enabled and self.inputs.model == "halt"
-                    and self.inputs.graph == self.inputs.halt_graph, "unsealed halt")
-            return True
-        # This example covers unlisted models. The existing reviewed handshake
-        # has its own cover plan and still stops at #608.
-        return not self.inputs.enabled
+            cover = self.inputs.reserve_b1 and self.enabled and self.layout is not None
+        else:
+            # Unlisted models only. The reviewed handshake still stops at #608.
+            cover = not self.enabled or pinned
+        object.__setattr__(self, "needs_cover", cover)
 
     def bind(self, retained: Inputs, observed: Observation) -> Route:
         require(self.inputs == retained, "stale preflight")
-        require(self.needs_cover(), "missing cover plan")
-        require(observed.executed_ir == retained.validated_ir and observed.model == retained.model
-                and observed.nonce == retained.nonce and observed.enabled == retained.enabled,
-                "execution differs")
+        require(observed.no_cover_env == (not self.needs_cover), "capture environment")
+        if not self.needs_cover:
+            require(observed.cover_size == 0, "unexpected cover")
+            raise Mismatch("missing cover plan")
+        require(observed.executed_ir == digest(observed.retained_program)
+                and observed.model == retained.model and observed.nonce == retained.nonce
+                and observed.enabled == self.enabled, "execution differs")
         require(observed.continuation_free, "#608")
         outcome = observed.result
         if isinstance(outcome, Closure):
@@ -87,13 +99,18 @@ class Preflight:
         else:
             require(observed.exit == (11 if isinstance(outcome, Deadlock) else 12)
                     and not observed.cover_size and outcome.traceStates > 0, "wrong replay")
-        if self.decision is None:
-            raise Mismatch("unassigned")
-        issuer = {Decision.B0: Issuer.SOURCE, Decision.B1: Reserved.B1,
-                  Decision.GRAMMAR_EXCLUSION: Issuer.RECORDING,
-                  Decision.HALT_REPLAY: Issuer.DEADLOCK}.get(self.decision)
-        if issuer is None:
-            raise Mismatch("unassigned")
+        issuer: Issuer | Reserved
+        if isinstance(outcome, Deadlock):
+            require(self.sealed_halt, "unsealed halt")
+            issuer = Issuer.DEADLOCK
+        elif self.decision is Decision.B1:
+            issuer = Reserved.B1
+        elif self.decision is Decision.B0:
+            issuer = Issuer.SOURCE
+        else:
+            require(self.decision is Decision.GRAMMAR_EXCLUSION and not self.enabled,
+                    "no recording route")
+            issuer = Issuer.RECORDING
         return Route(Profile.COMBINED, issuer, outcome, self.layout)
 
 
@@ -105,6 +122,10 @@ LAYOUT = Layout((("x", "y"),), (STABLE, LIMIT, STABLE))
 SAFE = Closure(3)
 BAD = Invariant(LIMIT.name, 1, 2, 5)
 CHECKS = ["initialization", "type_checks", "deadlock"]
+
+
+def canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def sample(outcome: Closure | Invariant) -> tuple[Preflight, Observation, Retained, Exchange]:
@@ -121,8 +142,8 @@ def sample(outcome: Closure | Invariant) -> tuple[Preflight, Observation, Retain
                  lowered={"probe": None}, inventory=[inventory])
     body["graph"] = graph
     ident = body["requested"]
-    ident.update(entry=graph["entry"], model="probe", run=digest(encode(asdict(outcome))),
-                 graph=digest(encode(graph)))
+    ident.update(entry=graph["entry"], model="probe", run=digest(b"fixture invocation"),
+                 graph=digest(canonical(graph)))
     body["observed"] = ident.copy()
     if isinstance(outcome, Invariant):
         body.update(origin=ident.copy(), name=outcome.name)
@@ -136,13 +157,12 @@ def sample(outcome: Closure | Invariant) -> tuple[Preflight, Observation, Retain
         key["origin"]["setting"] = dict(position=i, site=dict(file=site.file, lo=site.lo, hi=site.hi))
         requests.append(request)
     body.update(requests=requests, mandatory=CHECKS)
-    inputs = Inputs(ident["graph"], digest(encode([ident, body["options"]])),
-                    "sealed-profile", "installed-limits", digest(encode(program)), "probe",
-                    ident["run"], True, True)
-    ticket = Preflight(inputs, Decision.B1, LAYOUT)
-    cover = ticket.needs_cover()
-    observed = Observation(inputs.validated_ir, inputs.model, inputs.nonce, True, True,
-                           body["exit"], outcome, len(body["cover"]) if cover else 0)
+    inputs = Inputs(canonical(graph), canonical(body["options"]), "sealed-profile",
+                    "installed-limits", "probe", ident["run"], True)
+    ticket = Preflight.prepare(inputs, lambda *_: (Decision.B1, True, LAYOUT))
+    ir = canonical(program)
+    observed = Observation(ir, digest(ir), inputs.model, inputs.nonce, True, True,
+                           body["exit"], outcome, len(body["cover"]), not ticket.needs_cover)
     route = ticket.bind(inputs, observed)
     packet = encode(dict(body, schema=route.packet_schema, contract=route.issuer))
     parent = Retained(route, inputs.model, inputs.nonce, packet)
@@ -152,10 +172,38 @@ def sample(outcome: Closure | Invariant) -> tuple[Preflight, Observation, Retain
 
 
 class Reservation(unittest.TestCase):
+    def test_one_source_only_decision_for_environment_and_observation(self) -> None:
+        original, observed, parent, _ = sample(SAFE)
+        packet = json.loads(parent.packet)
+        calls = []
+
+        def selector(graph: bytes, model: str, invocation: bytes) -> tuple[Decision, bool, Layout]:
+            calls.append((graph, model, invocation))
+            return Decision.B1, True, LAYOUT
+
+        ticket = Preflight.prepare(original.inputs, selector)
+        self.assertEqual(ticket.needs_cover, not observed.no_cover_env)
+        self.assertEqual(ticket.bind(original.inputs, observed), parent.route)
+        reversed_graph = dict(reversed(packet["graph"].items()))
+        self.assertEqual(calls, [(canonical(reversed_graph), parent.model, canonical(packet["options"]))])
+        self.assertEqual(digest(calls[0][0]), packet["requested"]["graph"])
+
+    def test_environment_and_rows_cannot_override_frozen_plan(self) -> None:
+        ticket, observed, _, _ = sample(SAFE)
+        with self.assertRaisesRegex(Mismatch, "capture environment"):
+            ticket.bind(ticket.inputs, replace(observed, no_cover_env=True))
+        unlisted = replace(ticket, inputs=replace(ticket.inputs, reserve_b1=False))
+        with self.assertRaisesRegex(Mismatch, "capture environment"):
+            unlisted.bind(unlisted.inputs, replace(observed, cover_size=0))
+        with self.assertRaisesRegex(Mismatch, "unexpected cover"):
+            unlisted.bind(unlisted.inputs, replace(observed, no_cover_env=True))
+        with self.assertRaisesRegex(Mismatch, "execution differs"):
+            ticket.bind(ticket.inputs, replace(observed, retained_program=b"stale", continuation_free=False))
+
     def test_both_enabled_outcomes_share_one_pair(self) -> None:
         for result in (SAFE, BAD):
             ticket, observed, parent, wire = sample(result)
-            self.assertTrue(ticket.needs_cover())
+            self.assertTrue(ticket.needs_cover)
             self.assertEqual(observed.exit, 0 if result == SAFE else 12)
             compare(parent, wire)
             packet, reply = json.loads(wire.packet), json.loads(wire.reply)
@@ -176,9 +224,9 @@ class Reservation(unittest.TestCase):
         with self.assertRaisesRegex(Mismatch, "missing cover"):
             ticket.bind(ticket.inputs, replace(observed, cover_size=0))
         off = replace(ticket, inputs=replace(ticket.inputs, reserve_b1=False))
-        self.assertFalse(off.needs_cover())
+        self.assertFalse(off.needs_cover)
         with self.assertRaisesRegex(Mismatch, "missing cover plan"):
-            off.bind(off.inputs, observed)
+            off.bind(off.inputs, replace(observed, no_cover_env=True, cover_size=0))
         with self.assertRaisesRegex(Mismatch, "stale preflight"):
             off.bind(ticket.inputs, observed)
         for profile in (Profile.MAIN, Profile.FROZEN):
@@ -187,12 +235,12 @@ class Reservation(unittest.TestCase):
 
     def test_executed_ir_and_preflight_must_still_agree(self) -> None:
         ticket, observed, _, _ = sample(BAD)
-        for field in ("graph", "invocation", "installation", "limits", "validated_ir", "model", "nonce"):
-            with self.subTest(field=field), self.assertRaisesRegex(Mismatch, "stale preflight"):
-                ticket.bind(replace(ticket.inputs, **{field: "stale"}), observed)
-        for field in ("executed_ir", "nonce", "model", "enabled"):
-            with self.subTest(field=field), self.assertRaisesRegex(Mismatch, "execution differs"):
-                ticket.bind(ticket.inputs, replace(observed, **{field: False if field == "enabled" else "stale"}))
+        for key in ("graph", "invocation", "installation", "limits", "model", "nonce"):
+            with self.subTest(field=key), self.assertRaisesRegex(Mismatch, "stale preflight"):
+                ticket.bind(replace(ticket.inputs, **{key: "stale"}), observed)
+        for key in ("executed_ir", "nonce", "model", "enabled"):
+            with self.subTest(field=key), self.assertRaisesRegex(Mismatch, "execution differs"):
+                ticket.bind(ticket.inputs, replace(observed, **{key: False if key == "enabled" else "stale"}))
         with self.assertRaisesRegex(Mismatch, "wrong replay"):
             ticket.bind(ticket.inputs, replace(observed, exit=0))
 
@@ -219,23 +267,29 @@ class Reservation(unittest.TestCase):
                 with self.assertRaisesRegex(Mismatch, "packet shape"):
                     compare(parent, restage(wire, program=program, mandatory=mandatory))
             with self.assertRaisesRegex(Mismatch, "stale preflight"):
-                ticket.bind(replace(ticket.inputs, enabled=False), observation)
+                ticket.bind(replace(ticket.inputs, invocation=b"swapped policy"), observation)
         ticket, observed, parent, wire = sample(BAD)
         blocked = replace(observed, exit=11, result=Deadlock(5))
-        with self.assertRaisesRegex(ValueError, "wrong failure contract"):
-            ticket.bind(ticket.inputs, blocked)
+        attempts: list[Issuer | Reserved] = []
+
+        def dispatch(plan: Preflight, observation: Observation) -> None:
+            attempts.append(plan.bind(plan.inputs, observation).issuer)
+
+        with self.assertRaisesRegex(Mismatch, "unsealed halt"):
+            dispatch(ticket, blocked)
         with self.assertRaisesRegex(Mismatch, "packet shape"):
             compare(parent, restage(wire, kind="deadlock", exit=11, name=""))
         with self.assertRaisesRegex(Mismatch, "result"):
             compare(parent, reseal(wire, result=asdict(blocked.result)))
-        halt = replace(ticket.inputs, model="halt", reserve_b1=False)
+        halt = replace(ticket.inputs, model="halt", graph=b"sealed halt graph", reserve_b1=False)
         blocked = replace(blocked, model="halt")
         for key in (halt, replace(halt, halt_graph="another graph")):
-            with self.assertRaisesRegex(Mismatch, "unsealed halt"):
-                Preflight(key, Decision.HALT_REPLAY).bind(key, blocked)
-        sealed = replace(halt, halt_graph=halt.graph)
-        route = Preflight(sealed, Decision.HALT_REPLAY).bind(sealed, blocked)
-        self.assertIs(route.issuer, Issuer.DEADLOCK)
+            with self.assertRaisesRegex(Mismatch, "missing cover plan"):
+                dispatch(Preflight(key, Decision.GRAMMAR_EXCLUSION, True), replace(blocked, no_cover_env=True))
+        self.assertEqual(attempts, [])
+        sealed = replace(halt, halt_graph=digest(b"sealed halt graph"))
+        dispatch(Preflight(sealed, Decision.GRAMMAR_EXCLUSION, True), blocked)
+        self.assertEqual(attempts, [Issuer.DEADLOCK])
 
     def test_second_read_rechecks_capture_and_module_assignment(self) -> None:
         ticket, observed, parent, wire = sample(BAD)
@@ -244,13 +298,22 @@ class Reservation(unittest.TestCase):
         def reread(module: Issuer | Reserved, second: Exchange) -> None:
             # Required kernel comparison, illustrated with a second independently
             # supplied classifier answer. No authority from either wire tag.
-            recomputed = Preflight(ticket.inputs, Decision.B1, LAYOUT).bind(ticket.inputs, observed)
+            body = json.loads(second.packet)
+            source = (canonical(body["graph"]), body["requested"]["model"], canonical(body["options"]))
+            key = (ticket.inputs.graph, ticket.inputs.model, ticket.inputs.invocation)
+            require(source == key, "kernel source")
+            require(canonical(body["program"]) == observed.retained_program, "kernel program")
+            # Fixture for a separately pinned Lean classification over the reread.
+            answer = {key: (Decision.B1, True, LAYOUT)}[source]
+            recomputed = Preflight(ticket.inputs, *answer).bind(ticket.inputs, observed)
             require(recomputed == parent.route and recomputed.issuer is module, "module pin")
             compare(parent, second)
 
         reread(Reserved.B1, wire)
         with self.assertRaisesRegex(Mismatch, "module pin"):
             reread(Issuer.SOURCE, wire)
+        with self.assertRaisesRegex(Mismatch, "kernel source"):
+            reread(Reserved.B1, restage(wire, graph=dict(json.loads(wire.packet)["graph"], entry="alien")))
         with self.assertRaisesRegex(Mismatch, "retained packet"):
             reread(Reserved.B1, restage(wire, capture=digest(b"another capture")))
         with self.assertRaisesRegex(Mismatch, "result"):
@@ -275,14 +338,14 @@ class Reservation(unittest.TestCase):
 
     def test_no_recording_on_exhaustion_ambiguity_or_bind(self) -> None:
         ticket, observed, _, _ = sample(SAFE)
-        disabled = replace(ticket.inputs, enabled=False, reserve_b1=False)
+        disabled = replace(ticket.inputs, reserve_b1=False)
         plain = replace(observed, enabled=False)
         for decision in (Decision.LIMIT, None):
             with self.assertRaisesRegex(Mismatch, "no positive classifier decision"):
-                Preflight(disabled, decision).needs_cover()
+                Preflight(disabled, decision, False)
         for decision, expected in [(Decision.B0, Issuer.SOURCE),
                                    (Decision.GRAMMAR_EXCLUSION, Issuer.RECORDING)]:
-            plan = Preflight(disabled, decision)
+            plan = Preflight(disabled, decision, False)
             self.assertIs(plan.bind(disabled, plain).issuer, expected)
             with self.assertRaisesRegex(Mismatch, "#608"):
                 plan.bind(disabled, replace(plain, continuation_free=False))

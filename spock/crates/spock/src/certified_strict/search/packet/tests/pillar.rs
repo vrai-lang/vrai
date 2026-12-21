@@ -2,6 +2,7 @@
 mod controls;
 use super::*;
 use crate::certified_strict::search::checker::Answer;
+use crate::certified_strict::search::ticket::{Decision, Eligibility, Source};
 use serde::Deserialize;
 use spock_report::evidence::Origin;
 
@@ -13,13 +14,6 @@ enum Issuer {
     Recording,
     #[serde(rename = "vrai.deadlock/1")]
     Blocked,
-}
-
-#[derive(Serialize)]
-struct Retained<'a> {
-    graph: &'a Value,
-    model: &'a str,
-    program: &'a Program,
 }
 
 #[derive(Serialize)]
@@ -50,39 +44,47 @@ struct Process {
 struct Plan<'a> {
     parent: &'a Captured,
     expected: Issuer,
+    original: Digest,
 }
 
 impl<'a> Plan<'a> {
-    fn select(
-        parent: &'a Captured,
-        classify: impl FnOnce(Retained<'_>) -> Result<Issuer>,
-    ) -> Result<Self> {
+    fn select(parent: &'a Captured) -> Result<Self> {
         let f = &parent.frozen;
         f.recheck()?;
-        let checker = f.checker.as_ref().context("missing sealed installation")?;
-        ensure!(f.pins.get("checker") == Some(&checker.seal), "wrong installation");
-        let original = parent.stage()?;
-        ensure!(parent.check_order(&original.check(parent)?)?, "#608");
-        let expected = match (&parent.observed.report.outcome, f.inputs.program.model.deadlock) {
-            (Outcome::Deadlock { .. }, true) if parent.permits_deadlock_replay() => Issuer::Blocked,
-            (Outcome::Ok | Outcome::InvariantViolated { .. }, false) => {
-                let issuer = classify(Retained {
-                    graph: &f.inputs.graph,
-                    model: &f.selection.model,
-                    program: &f.inputs.program,
-                })?;
-                ensure!(issuer != Issuer::Blocked, "unexpected deadlock issuer");
-                // No inference about a recording's generated prefix from a name.
-                ensure!(
-                    issuer == Issuer::Source
-                        || matches!(parent.observed.report.outcome, Outcome::Ok),
-                    "recording replay outside this probe"
-                );
-                issuer
+        let ticket = f.checked_ticket()?;
+        let program = &f.inputs.program;
+        ensure!(
+            parent.observed.identity.run == f.run
+                && parent.observed.identity.model == f.selection.model
+                && parent.observed.identity.entry == f.selection.entry
+                && program.model.deadlock == ticket.decision.enabled
+                && digest(&serde_json::to_value(program)?)? == parent.observed.executed_ir,
+            "observation differs from retained execution"
+        );
+        ensure!(!has_continuation(program), "#608");
+        ensure!(program.model.refinements.is_empty(), "refinement capture");
+        let expected = match (
+            &parent.observed.report.outcome,
+            program.model.deadlock,
+            parent.output.status.code(),
+        ) {
+            (Outcome::Deadlock { .. }, true, Some(11)) if parent.permits_deadlock_replay() => {
+                Issuer::Blocked
+            }
+            (Outcome::Ok, false, Some(0)) if ticket.cover => match ticket.decision.eligibility {
+                Eligibility::Structural => Issuer::Source,
+                Eligibility::GrammarExclusion => Issuer::Recording,
+            },
+            (Outcome::InvariantViolated { .. }, false, Some(12))
+                if ticket.decision.eligibility == Eligibility::Structural =>
+            {
+                Issuer::Source
             }
             _ => bail!("no eligible provider"),
         };
-        Ok(Self { parent, expected })
+        // Keep the production payload check separate from the /3 envelope digest.
+        let original = parent.stage()?.check(parent)?;
+        Ok(Self { parent, expected, original })
     }
 
     fn shipment(&self) -> Result<Shipment<'_>> {
@@ -168,6 +170,8 @@ impl<'a> Plan<'a> {
     ) -> Result<Answer> {
         let input = self.check_packet(bytes)?;
         self.parent.frozen.recheck()?;
+        self.parent.frozen.checked_ticket()?;
+        ensure!(self.parent.check_order(&self.original)?, "#608");
         let process = attempt(self.expected, bytes)?;
         self.parent.frozen.recheck()?;
         ensure!(self.check_packet(bytes)? == input, "retained packet changed");

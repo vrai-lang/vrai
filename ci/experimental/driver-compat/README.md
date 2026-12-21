@@ -131,7 +131,8 @@ A name alone conveys no signature or authorization.
 
 1. Fix the transport from the installation seal. Before consuming any
    candidate packet, use the retained source graph, selection, installed
-   limits, executed IR, mode and observed engine result to fix the
+   limits and invocation for one source preflight before launch. Bind that
+   decision to the executed IR, mode, nonce and observed result to fix the
    expected issuer and polarity. Enforce existing capability restrictions
    and #608 independently. A positive B0 classification selects source.
    Only a positive grammar exclusion permits recording. Keep the sealed
@@ -205,13 +206,19 @@ profiles and Lean executable, then repeats the checks before PASS.
 Each invocation uses a fresh temporary directory. The guarded single-crate
 test and guarded Lean leaves run as siblings. Neither invokes the other.
 
-1. Check the sealed parent, observed trace and cover, executed IR and #608.
-   For disabled deadlock, classify only retained graph, model and program
-   in [Preflight](../../../formal/experimental/driver-compat/Preflight.lean).
-   [Selection](../../../formal/experimental/driver-compat/Selection.lean)
-   requires eligibility or a first exclusion plus a recording decision.
-   Only the sealed parent can select mandatory halt replay.
-2. Reconstruct and compare all proposed bytes before the single-use
+1. In the temporary test export only, attach a write-once decision to
+   `Frozen` after snapshot and seal verification. The parent serializes
+   the retained graph value with sorted keys, selected model and ordered
+   options. [Preflight](../../../formal/experimental/driver-compat/Preflight.lean)
+   is pure. It uses the installed source classifier and limits. It receives
+   no program and reads no source files. The launch environment and
+   observer share the saved cover decision. Original and snapshot checks
+   remain independent. The private probe manifest binds the selector and
+   compiled modules to the installation seals before and after checks.
+2. Compare execution, nonce, mode and IR digest before #608 and issuer
+   assignment. Only independently sealed halt can take exit 11. Require
+   positive grammar exclusion for recording. Stage /3 and repeat the
+   production packet-bound order check. Compare all bytes before single-use
    dispatch. The [Lean adapter](../../../formal/experimental/driver-compat/Boundary.lean)
    requires an exact /3 envelope and assigned tag. It projects the typed
    payload into one preselected library's internal validator. It never
@@ -222,7 +229,9 @@ test and guarded Lean leaves run as siblings. Neither invokes the other.
 3. Compare the process exit, selected provider, proposal bytes and hash,
    input digest, schema, contract, invocation, model and full typed result.
    No receipt writer is linked. The host counts provider invocations
-   separately from classifier calls and checks the Rust ledger.
+   separately from selector calls. Expect seven selector calls (six
+   independent searches and a budget refusal before launch) and five
+   provider attempts. The proof fault uses its own fresh capture.
 
 | Required host observation | Provider attempts per trial |
 | --- | ---: |
@@ -233,18 +242,22 @@ test and guarded Lean leaves run as siblings. Neither invokes the other.
 | Extra false issuer equality after a real source proposal, rejected by Lean and then the parent | 1 |
 
 **Evidence boundary.** These are required outcomes, pending a guarded
-host run. The budget case mutates the classifier input from a real capture,
+host run. The budget case mutates retained graph data before search,
 as in the frozen trials. The failing equality tests process failure after
 proposal, not a failed installed proof of the model. Resealed substitutions
 on a returned proposal, including mutually consistent wrong process and
 claim issuers, are parent-side checks with no additional launch.
 `host-controls` tests only the filesystem exchange with a process double.
-`matrix` and `matrix -OO` remain fixture checks.
+`matrix` and `matrix -OO` include fixture-only B1 reservations. The same
+unfrozen /3 pair requires `contract` on both messages as an assertion.
+Enabled safety requires a cover planned before search. A B1 exit 11
+withholds with zero attempts. No live B1 provider is registered.
 
 This exercises two separately built libraries. It cannot establish a
 combined installation, the recording invariant slot prefix, compiled
 quotation, kernel second read, receipt issuance or `Run.verified`. Those
-require the installation owner's integration and fresh statement and
+require the installation owner's integration, including the selector
+in the installed checker manifest, and fresh statement and
 dependency review as above. Keep the #553 overlay separate. The
 [early-fault benchmark](../../../docs/research/spockir-bind-order.md#cost-of-unobserved-branches)
 measured Lean median CPU time increasing from 0.379 to 2.170 seconds

@@ -7,6 +7,7 @@ struct Host {
     root: PathBuf,
     next: usize,
     attempts: Vec<Issuer>,
+    selectors: usize,
 }
 
 #[derive(Deserialize)]
@@ -48,7 +49,8 @@ impl Host {
         Ok((status, bytes))
     }
 
-    fn classify(&mut self, retained: Retained<'_>) -> Result<Issuer> {
+    fn classify(&mut self, retained: Source<'_>) -> Result<Decision> {
+        self.selectors += 1;
         let (status, bytes) = self.exchange(None, &serde_json::to_vec(&retained)?, false)?;
         ensure!(!status.budget, "packet limit 128 > 127");
         ensure!(status.exit == 0, "preflight failed");
@@ -111,7 +113,7 @@ fn reply_controls(plan: &Plan<'_>, packet: &[u8], good: &Process) -> Result<()> 
 
 fn exercise(host: &mut Host, parent: &Captured, expected: Issuer, fault: bool) -> Result<()> {
     let before = host.attempts.len();
-    let plan = Plan::select(parent, |r| host.classify(r))?;
+    let plan = Plan::select(parent)?;
     assert_eq!(plan.expected, expected);
     let bytes = serde_json::to_vec(&plan.shipment()?)?;
     let mut candidates = Vec::new();
@@ -134,7 +136,7 @@ fn exercise(host: &mut Host, parent: &Captured, expected: Issuer, fault: bool) -
     extra.push(b' ');
     candidates.push(extra);
     for bad in candidates {
-        let trial = Plan { ..plan };
+        let trial = Plan { original: plan.original.clone(), ..plan };
         let result = trial.dispatch(&bad, |issuer, p| host.attempt(issuer, p, false));
         assert_eq!(
             result.err().context("accepted bad packet")?.to_string(),
@@ -142,10 +144,11 @@ fn exercise(host: &mut Host, parent: &Captured, expected: Issuer, fault: bool) -
         );
         assert_eq!(host.attempts.len(), before);
     }
+    let original = plan.original.clone();
     let result = plan.dispatch(&bytes, |issuer, p| {
         let process = host.attempt(issuer, p, fault)?;
         if !fault {
-            reply_controls(&Plan { parent, expected }, p, &process)?;
+            reply_controls(&Plan { parent, expected, original }, p, &process)?;
         }
         Ok(process)
     });
@@ -168,11 +171,37 @@ fn exercise(host: &mut Host, parent: &Captured, expected: Issuer, fault: bool) -
     Ok(())
 }
 
+fn freeze(directory: &Path, source: &Path, model: &str) -> Result<Frozen> {
+    let args: Vec<OsString> = vec![
+        "check".into(),
+        "--experimental-certified-run".into(),
+        "--experimental-require-certification".into(),
+        source.as_os_str().to_owned(),
+        "--model".into(),
+        model.into(),
+    ];
+    let call = Call::read(&args, &[source.to_owned()], Some(model), None)?;
+    let selection = call.selection()?;
+    let run = crate::certified_strict::nonce().map_err(failure)?;
+    Frozen::new(directory, call, selection, run)
+}
+
+fn once(host: &mut Host, f: Frozen) -> Result<Captured> {
+    let before = host.selectors;
+    f.prepare(|source| host.classify(source))?;
+    f.prepare(|_| panic!("selector invoked twice"))?;
+    f.recheck()?;
+    let parent = Captured::search(f)?;
+    parent.frozen.checked_ticket()?;
+    assert_eq!(host.selectors, before + 1);
+    Ok(parent)
+}
+
 #[test]
 fn isolated_dispatch() -> Result<()> {
     let root = PathBuf::from(std::env::var("PILLAR_SCRATCH")?);
     let install = PathBuf::from(std::env::var("VRAI_B3_INSTALL")?);
-    let mut host = Host { root: root.clone(), next: 0, attempts: vec![] };
+    let mut host = Host { root: root.clone(), next: 0, attempts: vec![], selectors: 0 };
     for (model, issuer) in [
         ("b0_safe", Issuer::Source),
         ("b0_bad", Issuer::Source),
@@ -180,21 +209,24 @@ fn isolated_dispatch() -> Result<()> {
         ("halt", Issuer::Blocked),
     ] {
         let path = root.join("fixtures").join(format!("{model}.spock"));
-        let parent = capture(&install, &path, model)?;
+        let parent = once(&mut host, freeze(&install, &path, model)?)?;
         exercise(&mut host, &parent, issuer, false)?;
         if model == "b0_safe" {
-            exercise(&mut host, &parent, issuer, true)?;
+            // A failing proof gets a fresh capture, never a second attempt.
+            let fault = once(&mut host, freeze(&install, &path, model)?)?;
+            assert_ne!(fault.frozen.run, parent.frozen.run);
+            exercise(&mut host, &fault, issuer, true)?;
         }
     }
     let handshake = root.join("fixtures/two_phase_handshake.spock");
-    let enabled = capture(&install, &handshake, "mc")?;
-    let unsupported = Plan::select(&enabled, |_| panic!("classified before #608"));
+    let enabled = once(&mut host, freeze(&install, &handshake, "mc")?)?;
+    let unsupported = Plan::select(&enabled);
     assert_eq!(unsupported.err().context("accepted bind")?.to_string(), "#608");
     // cd26ecc94 b0_v1_trials.deep, at the classifier boundary only. This is
     // not a claim that the frontend lowered a 128-deep source successfully.
-    let safe = capture(&install, &root.join("fixtures/b0_safe.spock"), "b0_safe")?;
-    let exhausted = Plan::select(&safe, |r| {
-        let mut graph = r.graph.clone();
+    let safe = freeze(&install, &root.join("fixtures/b0_safe.spock"), "b0_safe")?;
+    let exhausted = safe.prepare(|mut r| {
+        let graph = &mut r.graph;
         let items = graph["files"][0]["ast"]["items"].as_array_mut().unwrap();
         let methods = items.iter_mut().find(|i| i.get("Impl").is_some()).unwrap();
         let methods = methods["Impl"]["items"].as_array_mut().unwrap();
@@ -207,13 +239,15 @@ fn isolated_dispatch() -> Result<()> {
                            "span": {"lo": 1000 - depth, "hi": 1024}});
         }
         *tail = field;
-        host.classify(Retained { graph: &graph, model: r.model, program: r.program })
+        host.classify(r)
     });
     assert_eq!(exhausted.err().context("accepted budget")?.to_string(), "packet limit 128 > 127");
     assert_eq!(
         host.attempts,
         [Issuer::Source, Issuer::Source, Issuer::Source, Issuer::Recording, Issuer::Blocked]
     );
-    println!("handshake #608=0 budget=0 providers=5 issuance=0");
+    assert!(safe.prepare(|_| panic!("retried exhausted preflight")).is_err());
+    assert_eq!(host.selectors, 7);
+    println!("handshake #608=0 budget=0 selectors=7 providers=5 issuance=0");
     Ok(())
 }

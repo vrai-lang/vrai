@@ -1,20 +1,25 @@
-import Selection
+import B0V1Route
+import RustSearchInputs
 
 namespace Pillar
-open Lean (Json)
+open Lean (Json toJson)
+open F0029.RustSearch
 
-/-- The parent supplies its retained graph, selection and executed program.
-    Neither candidate bytes nor a proposed issuer participate. -/
-def preflight (raw : Json) : Except String Issuer := do
-  let graph ← Surface.decodeGraph (← raw.getObjVal? "graph")
+/-- Source only. The installed classifiers own their limits. No IR, packet,
+    outcome or proposed contract participates in this decision. -/
+def preflight (raw : Json) : Except String Json := do
+  let input ← raw.getObjVal? "graph"
   let model ← raw.getObjValAs? String "model"
-  let program ← SpockIR.decodeProgram (← raw.getObjVal? "program")
-  unless CertifiedRun.continuationFree program do throw "nested action continuation (#608)"
-  unless model == program.model.name && !program.model.deadlock do throw "policy mismatch"
-  return (← select graph model).val
-
-run_cmd do
-  let decision ← IO.ofExcept (preflight (← readInput))
-  IO.FS.writeFile "proposal.json" (Json.str decision.tag).compress
+  let options ← raw.getObjValAs? (List (String × String)) "options"
+  unless raw == Json.mkObj [("graph",input),("model",.str model),("options",toJson options)]
+      && strict model options do throw "unexpected preflight input"
+  let graph ← Surface.decodeGraph input
+  let eligible ← F0029.B0.V1.route graph model
+  let some b := Scope.admitted limits graph ⟨model,options⟩ | throw "scope admission"
+  unless decide (b.mode = .engineLinked) do throw "proof-only invocation"
+  let answer := match eligible with
+    | .source => "structural"
+    | .recording => "grammar_exclusion"
+  return Json.mkObj [("eligibility",.str answer),("enabled",toJson b.deadlock.enabled)]
 
 end Pillar
