@@ -74,7 +74,7 @@ def score(identity: Identity, path: str, attempt: dict, data: bytes, build: dict
     if path == "rust":
         return Answer(*score_rust(identity, attempt, data))
     result = score_strict(identity.requests, identity.entry, identity.model, attempt["exit"],
-                          attempt["timed_out"], data, STRICT_WALL, build["pins"])
+                          attempt["timed_out"], data, STRICT_WALL, build["pins"], graph=identity.graph)
     if result.verdict is not None:
         envelope = json.loads(data)
         emitted = envelope["evidence"]["identity"]

@@ -26,9 +26,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import PurePosixPath
 import re
 from typing import Any
 
+from inventory import GraphFile
 from rows import Outcome, Status, Verdict
 
 VERDICTS = {0: "certified", 1: "certified_violation", 15: "incomplete", 150: "evidence_failure"}
@@ -181,7 +183,37 @@ def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], en
                   f"{result['traceStates']} state trace replayed" if b3 else "typed model violation replayed", 12)
 
 
-def withheld(envelope: dict[str, Any], entry: str, model: str) -> None:
+def valid_search(report: dict, code: int) -> bool:
+    """Public projection of the unreduced, explicit search in search/observe.rs."""
+    distinct, levels = report["distinct"], report["distinct_by_depth"]
+    return (type(distinct) is int and distinct > 0 and report["seen_set"] == "plain"
+            and report["unchecked"] == [] and "witnesses" not in report
+            and isinstance(levels, list) and all(type(n) is int and 0 < n <= distinct for n in levels)
+            and all(a < b for a, b in zip(levels, levels[1:]))
+            and type(report["depth"]) is int and report["depth"] > 0
+            and (code != 0 or (len(levels) == report["depth"] and levels[-1] == distinct))
+            and report["expected"] == "ok" and report["warnings"] == []
+            and report["passed"] is (code == 0) and report["expectation_matched"] is (code == 0))
+
+
+def valid_trace(trace: list) -> bool:
+    # The public report has named state fields, not the private IR type table.
+    # Require the same fields throughout and the initial step before any action.
+    for index, step in enumerate(trace):
+        if (not isinstance(step, dict) or set(step) != {"action", "args", "state"}
+                or not isinstance(step["state"], dict) or not isinstance(step["args"], list)):
+            return False
+        if index == 0:
+            if step["action"] is not None or step["args"]:
+                return False
+        elif (not isinstance(step["action"], str) or not step["action"]
+              or step["state"].keys() != trace[0]["state"].keys()):
+            return False
+    return True
+
+
+def withheld(envelope: dict[str, Any], entry: str, model: str, requests: tuple[str, ...],
+             graph: tuple[GraphFile, ...] | None) -> None:
     """A completed B3 search refused before verification. No certificate to score."""
     error, engine = envelope["error"], envelope["engine"]
     code, report = engine["exit"], engine["report"]
@@ -189,9 +221,26 @@ def withheld(envelope: dict[str, Any], entry: str, model: str) -> None:
             and report["outcome"]["kind"] == {0: "ok", 11: "deadlock", 12: "invariant"}[code]
             and isinstance(report["trace"], list) and bool(report["trace"]) == (code != 0),
             "refusal contradicts engine result")  # guard: refusal_engine
+    require(valid_search(report, code), "incomplete or reduced search")  # guard: refusal_search
+    outcome = report["outcome"]
+    if code == 12:
+        name = outcome.get("name")
+        require(set(outcome) == {"kind", "name"} and isinstance(name, str) and name
+                and any(re.fullmatch(r"invariants\[[0-9]+\]:" + re.escape(name), key) for key in requests),
+                "missing or unrequested invariant")  # guard: refusal_invariant
+    else:
+        require(set(outcome) == {"kind"}, "unexpected outcome fields")
+    trace = report["trace"]
+    require(valid_trace(trace) and (not trace or len(trace) == report["depth"]),
+            "invalid refusal trace")  # guard: refusal_trace
+    # Selection::of without --root uses the nearest spec directory, else the parent.
+    path = PurePosixPath(entry)
+    root = next((p for p in path.parents if p.name == "spec"), path.parent)
+    files = [PurePosixPath(f.path) for f in graph] if graph is not None else [path]
+    require(path in files and all(f.is_relative_to(root) for f in files), "invalid assigned source graph")
     require(SHA256.fullmatch(envelope["invocation"]) and report["model"] == model
-            and report["spec"] in envelope["files"]
-            and report["spec"].rsplit("/", 1)[-1] == entry.rsplit("/", 1)[-1],
+            and report["spec"] == path.relative_to(root).as_posix()
+            and envelope["files"] == sorted(f.relative_to(root).as_posix() for f in files),
             "refusal is about another search")  # guard: refusal_subject
     if error == NESTED:
         order = envelope["order"]
@@ -202,7 +251,7 @@ def withheld(envelope: dict[str, Any], entry: str, model: str) -> None:
 
 
 def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...],
-            entry: str, model: str, flavor: str) -> Strict:
+            entry: str, model: str, flavor: str, graph: tuple[GraphFile, ...] | None) -> Strict:
     """Exit 15 or 150: never an answer, and `evidence` must be absent."""
     unrun = {r: Status.NOT_CHECKED for r in requests}
     require(envelope["evidence"] is None and "claim" not in envelope,
@@ -213,7 +262,7 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...],
     engine_exit = engine.get("exit") if isinstance(engine, dict) else None
     if code == 15:
         if flavor == "b3" and error in WITHHELD:
-            withheld(envelope, entry, model)
+            withheld(envelope, entry, model, requests, graph)
             return Strict(Outcome.UNSUPPORTED, None, None, unrun, error, engine_exit)
         require(error.startswith(CAPTURE_ONLY), f"unknown incomplete reason: {error[:120]}")  # guard: capture_only
         # An installation without a sealed verifier observed a run and checked nothing.
@@ -268,7 +317,7 @@ def incomplete(envelope: dict[str, Any], requests: tuple[str, ...], entry: str, 
 
 def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | None, timed_out: bool,
                  stdout: bytes, wall_limit: int, pins: dict[str, str] | None = None,
-                 flavor: str = "b3") -> Strict:
+                 flavor: str = "b3", *, graph: tuple[GraphFile, ...] | None = None) -> Strict:
     """The outcome of one retained strict run. Never raises: a misfit is a verifier failure."""
     if timed_out:
         return Strict(Outcome.RESOURCE_EXHAUSTED, None, None, {r: Status.OPEN for r in requests},
@@ -289,6 +338,6 @@ def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | 
             return certified(envelope, code, requests, entry, model, pins or {}, flavor)
         if code == 15 and envelope["evidence"] is not None:
             return incomplete(envelope, requests, entry, model, pins or {}, flavor)
-        return refused(envelope, code, requests, entry, model, flavor)
+        return refused(envelope, code, requests, entry, model, flavor, graph)
     except (Contract, KeyError, TypeError, AttributeError) as error:
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"report contract, exit {code}: {error}"[:300])

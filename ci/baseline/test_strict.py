@@ -43,8 +43,9 @@ PINS = {"spock": "e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec74
 
 
 def score(data: dict, code: int, requests=REQ, entry=ENTRY, model=MODEL, timed_out=False, pins=PINS,
-          flavor="b3") -> strict.Strict:
-    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600, pins, flavor)
+          flavor="b3", graph=None) -> strict.Strict:
+    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600,
+                               pins, flavor, graph=graph)
 
 
 def edited(name: str, change) -> tuple[dict, int]:
@@ -187,6 +188,43 @@ class Withheld(unittest.TestCase):
         self.rejected(data, entry="other.spock")
         self.rejected(dict(data, invocation=None))
         self.rejected(dict(data, files=[]))
+        data["engine"]["report"]["spec"] = "unrelated/lost_update.spock"
+        self.rejected(dict(data, files=["unrelated/lost_update.spock"]))
+
+    def test_refusal_requires_the_assigned_entry_and_imports_relative_to_spec_root(self):
+        data = self.envelope(self.CLOSURE)
+        entry = "example/spec/nested/lost_update.spock"
+        graph = (inventory.GraphFile(entry, "lost_update", "a" * 64, ("base",)),
+                 inventory.GraphFile("example/spec/base.spock", "base", "b" * 64, ()))
+        data["files"] = ["base.spock", "nested/lost_update.spock"]
+        data["engine"]["report"]["spec"] = "nested/lost_update.spock"
+        self.assertEqual(score(data, 15, entry=entry, graph=graph).outcome, Outcome.UNSUPPORTED)
+        for files in (data["files"][1:], ["other/base.spock", *data["files"][1:]], data["files"] * 2):
+            self.rejected(dict(data, files=files), entry=entry, graph=graph)
+
+    def test_guard_refusal_search(self):
+        for change in (dict(distinct=0), dict(distinct=True), dict(unchecked=["State::no_lost_update"]),
+                       dict(seen_set="packed"), dict(witnesses=[{}]), dict(distinct_by_depth=[1, 2])):
+            data = self.envelope(self.NESTED)
+            data["engine"]["report"].update(change)
+            self.rejected(data)
+
+    def test_guard_refusal_invariant(self):
+        for outcome in ({"kind": "invariant"}, {"kind": "invariant", "name": "Other::no_lost_update"}):
+            data = self.envelope(self.REPLAY, "violation")
+            data["engine"]["report"]["outcome"] = outcome
+            self.rejected(data, model="two_procs")
+
+    def test_guard_refusal_trace(self):
+        data = self.envelope(self.REPLAY, "violation")
+        report = data["engine"]["report"]
+        trace = report["trace"]
+        for invalid in ([None], [None, *trace[1:]], trace[:-1],
+                        [dict(trace[0], action="State::read"), *trace[1:]],
+                        [*trace[:-1], dict(trace[-1], args=None)],
+                        [*trace[:-1], dict(trace[-1], state={"other": 0})]):
+            report["trace"] = invalid
+            self.rejected(data, model="two_procs")
 
     def test_guard_refusal_engine(self):
         self.rejected(self.envelope(self.REPLAY))
@@ -492,7 +530,8 @@ for _name, (_base, _change, _kwargs) in LEGACY_GUARDS.items():
 
 
 EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate",
-                "refusal_order", "refusal_subject", "refusal_engine"}
+                "refusal_order", "refusal_subject", "refusal_engine",
+                "refusal_search", "refusal_invariant", "refusal_trace"}
 
 
 if __name__ == "__main__":
