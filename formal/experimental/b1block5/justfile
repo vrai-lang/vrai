@@ -24,3 +24,8 @@ sums lane lean lib out:
         ReceiverOutcome PourGraph PourResults SumControls SumAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
     done
+
+calls lane lean lib out:
+    set -eu; for module in ReceiverArgs ReceiverEvidence ReceiverCall ReceiverLookup CallControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
+    done

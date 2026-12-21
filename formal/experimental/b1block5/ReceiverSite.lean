@@ -71,24 +71,32 @@ def AtSite (g : Graph) (c : _root_.Scope.Invocation) (h : Header) (q : Candidate
       layout.functions.find? (·.key == u.id.text) = some code ∧
       ∃ t, Staged cs ctx layout u p size t
 
+-- Production first pass and final reorder for an all-leaf table.
+theorem ordered (formed : Formed g c h q) (bound : Within q.cost)
+    (clean : Pass.Clean base) (empty : base.functions = [])
+    (leaves : ∀ f ∈ globals h.items, Leaf.Covered f.body) (ctx : SourceSem.Ctx) :
+    ∃ xs last, Pass.Source g c h q xs ∧ Pass.Finished base xs (globals h.items) last := by
+  obtain ⟨entries,src⟩ := Pass.source formed
+  have covered (a : Pass.Entry) (mem : a ∈ entries) : Leaf.Covered a.fn.body :=
+    leaves _ (by rw [← src.original]; exact List.mem_map_of_mem mem)
+  obtain ⟨_,_,built⟩ := src.buildLeaves bound (List.append_nil entries).symm covered ctx clean empty
+  obtain ⟨last,done⟩ := Pass.finish src clean empty built.compile
+  exact ⟨entries,last,src,done⟩
+
 theorem atSite (formed : Formed g c h q) (bound : Within q.cost)
     (ready : SourceSem.load g c.model = .ready ctx starts)
     (a : Schema cs ctx base) (clean : Pass.Clean base) (empty : base.functions = [])
     (leaves : ∀ decl ∈ globals h.items, Leaf.Covered decl.body)
     (w : Written cs h ctx f fn u p) (ih : Derives u.arg) :
     AtSite g c h q cs ctx base f fn u p := by
-  obtain ⟨entries,src⟩ := Pass.source formed
-  have covered (a : Pass.Entry) (mem : a ∈ entries) : Leaf.Covered a.fn.body :=
-    leaves _ (by rw [← src.original]; exact List.mem_map_of_mem mem)
-  obtain ⟨_,_,built⟩ := src.buildLeaves bound (List.append_nil entries).symm covered ctx clean empty
-  obtain ⟨last,done⟩ := Pass.finish src clean empty built.compile
+  obtain ⟨entries,last,src,done⟩ := ordered formed bound clean empty leaves ctx
   have member := w.helper
   rw [← src.original] at member
   obtain ⟨entry,mem,eq⟩ := List.mem_map.mp member
   obtain ⟨_,_,prior,code,_,prev,hit,key,present⟩ := done.built.origin mem
   have listed := src.listed ready done mem hit key present
   have name : u.id.text = entry.key := by rw [Pass.Entry.key,eq,w.name]
-  obtain ⟨legal,ps⟩ := parameter (src.ordered.mem mem) (covered entry mem) prev.clean hit
+  obtain ⟨legal,ps⟩ := parameter (src.ordered.mem mem) (eq.symm ▸ leaves fn w.helper) prev.clean hit
     (src.room bound mem) ctx (p := p) (eq.symm ▸ w.params) w.kind
   obtain ⟨size,room⟩ := w.inside.budget formed bound src.charges
     (fee := entry.size) (by rw [name]; exact listed.cost)
