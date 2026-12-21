@@ -172,3 +172,20 @@ rows out: (prepare out)
     for n in 100 625; do
         python3 -B -u shards.py "$out" "$n" 4 driver
     done
+
+# Fresh capture. Never reuse an object from a full run, or feed the timing
+# control back into validation. A timeout stays a nonzero exit.
+source-only out: (capture out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
+    checker="$out/build/install/checker"
+    lean=$(cat "$checker/tools")
+    (cd ../../../formal/experimental/f0029
+        LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f 'PROBE_SETUP source %e wall %M peak_KiB' \
+            "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/RustSearchChunks.olean" RustSearchChunks.lean)
+    for n in 100 625; do
+        python3 -B -u source_only.py "$out" "$n"
+    done
