@@ -1,21 +1,41 @@
 # F0029 free scalar declarations
 
-Block 8 of #602 starts at 401d7df87. This CP2 result supports the experimental
-certified search driver. The proof was frozen at 3577c2433 before exporting
-the development example. It covers one declaration at its actual position
-in the ordered helper pass.
+Block 8 of #602 supports the experimental certified search driver.
+The ordered free helper pass now works without a leaf-body premise.
+The generic proof at 89bfbf410 predates the Gauge development export.
+The earlier single-declaration proof at 3577c2433 predates Tally.
 
-## What the theorem takes and returns
+## Ordered pass
 
-[Free.compileAt](FreeDeclaration.lean) takes the following evidence.
+[Free.finish](FreePass.lean) takes `Formed`, `Within`, a ready independent
+source load for the original graph and model, and a clean base layout
+with an empty function table. It yields the actual source entries,
+`Pass.Finished`, and semantic evidence for every cut. The production
+[first pass](../f0029/ModelBlocks.lean#L212) completes without pending
+declarations. The rounds and final reorder agree with that same layout.
+The associated-function pass at line 222 is separate.
 
-* `Pass.Source g c h q xs`, `Within q.cost` and a ready source load for
-  the original graph and model. The independent source context remains
-  the full one, including later declarations.
-* A split `xs = pre ++ a :: rest`, a derivation `Pass.Built base pre prior`,
-  and `Leaf.Covered earlier.fn.body` for each entry in `pre`. Built records
-  the successful production entries and clean starting layout. The empty
-  prefix needs only a clean layout with no functions.
+* [Free.Compiled](FreeContract.lean) fixes the output of
+  `Machine.scopedValue prior false`, its evidence and its run theorem.
+  `Free.All` associates that contract with each split of the original
+  list and each production derivation for the preceding prefix.
+  `Pass.Built` by itself establishes no evaluation correspondence.
+* [Free.entries](FreePass.lean) inducts on the number of declarations
+  before the current one. The step [Free.compileAt](FreeDeclaration.lean)
+  receives semantic evidence only for those earlier entries. It retains
+  the full source frame. `Free.All.compile` projects `Pass.Compile` for
+  [Pass.finish](../b1block4/PassProduction.lean).
+* [Prefix.select](../b1block6/ScalarPrefix.lean) derives the same code
+  from a lexical call, the reversed charge table and a successful
+  lookup in the producer's functions. [callAt](../b1block5/ReceiverCall.lean)
+  uses that code's evidence and run theorem directly. The recursive
+  compiler imports the contract and has no dependency on the proof
+  of `Free.compileAt`. [Free.invoke](FreePass.lean) exposes the selected
+  declaration, `applyFn`, `visit`, inference and uniform evaluation.
+  Actuals descend on syntax with the caller's whole prefix.
+  Only the callee body uses a shorter prefix.
+
+## Individual declaration
 
 The source pass recovers the recorded signature, block reading, earlier
 lexical signatures, charge table and height bound for `a`. There is no
@@ -74,24 +94,65 @@ and empty earlier prefix. It also checks the independent frame crossing.
   in a caller scope with a receiver. Its tail returns 4 with receiver
   field 7 and local 3. The free lexical pass, classification and production `scopedValue` all refuse it.
 
-[FreeAudit](FreeAudit.lean) walks proof bodies and imports, checks required
-dependencies and prints axioms. The recursive call case still depends
-on the leaf proof for earlier helpers. Removing that dependency from
-`Prefix`, `Linked` and the call proof, constructing the earlier prefix
-inductively, and using a non-leaf helper in an actual call remain open.
-The older `Named.check` requires order-sensitive `accepts`, which is false
-on Tally. Action proofs, admission, installation and receipt policy are
-unchanged.
+## Frozen application and controls
+
+[Gauge](gauge.spock) places the implementation first. The free source
+order is `early`, `in_band`, `later`, `copy`.
+[Gauge.call](GaugeExport.lean) projects the single predicate from the
+real frame, derives its budget from the method root and applies
+`Free.invoke` once. All matching states, hidden staging, target depths
+and call environments share a term. There is no hand-built derivation
+for the nested actuals or helper bodies.
+
+* [GaugeControls](GaugeControls.lean) pins use and declaration spans.
+  The first initializer sees its formal and the next sees the shadow.
+  For input 7, `early(later(copy(7)))` gives 16. Reversing the arithmetic
+  functions gives 12. The predicate holds at 7 and fails at 8.
+  Reaching overflow in the unused second actual faults. The masked
+  branch succeeds. Insufficient fuel gives a gap and reader exhaustion
+  gives no term.
+* [GaugePrefix](GaugePrefix.lean) identifies the earlier table as
+  exactly `[early]` for the free body. Its emitted code is the one
+  found at the call after reorder. The body runs with absent source
+  `self` even when the ambient target contains a receiver. Keeping
+  `in_band` visible but dropping the two later declarations breaks
+  both lexical resolution and production of the caller.
+* [GaugeCross](GaugeCross.lean) substitutes source and compiled bodies
+  with the same signature and charge, preserving the key. The two
+  compiled bodies give 14 and 5 at 7. The substitution violates
+  `Pass.Listed`. A separate substitution uses the cheaper charge of
+  `copy` while preserving the code. It fails the table equality.
+
+[GaugeAudit](GaugeAudit.lean) and [FreeAudit](FreeAudit.lean) walk types,
+definitions, proofs and imports. The positive paths exclude
+`Leaf.Covered`, `Leaf.Valid.compile` and the legacy leaf worklist.
+The historical first-argument comparison in Block 5 retains its
+separate leaf proof. The original and permuted Die Hard applications,
+Meter, Tally and the nested examples now derive the prefix with no
+per-helper proof.
+
+## Boundary
+
+A method application still supplies the graph and invocation, formation
+and budget, successful source load, agreement, initial clean layout,
+ordered field schema and static site readings. For Gauge the export
+discharges these on the original syntax, including the root charge
+and the predicate projection. The general expression theorem uses
+aligned environments, lexical and measured readings, room, and a safe
+hint. These results do not prove the entire method or any action.
+The older order-sensitive `Named.check` requires `accepts`, which is
+false for Gauge and Tally. Installation, policy and trust are unchanged.
 
 ## Reproduction
 
-Use the Block 7 `graphs` recipe and this directory's `inputs` recipe with
-the pinned installation and a fresh external output directory. Run
-`base`, `proof` and `checks` with the guard, Lean executable, merged
-library and that output directory. The recipes use the guarded
-`b1feas` probe. Run `freeze` with the OPS-96 output root and the build
-directory. For the separate replay controls use the Block 1 `inventory`,
-`scope`, `replay` and `audit` recipes with its capture inputs.
+With a new external output directory, run Block 7's `graphs` and this
+directory's `inputs` and `gauge-input` recipes using the pinned installation.
+Run `base` and `checks` with the guard, Lean executable, read-only merged
+library and that directory. The Block 6 recursive recipe runs the
+`proof` subrecipe between expression compilation and the applications.
+Run `freeze` with the OPS-96 output root and the build directory. For
+the separate replay checks use the Block 1 `inventory`, `scope`, `replay`
+and `audit` recipes with its capture inputs.
 
 ## CP2 measurements
 
@@ -116,3 +177,38 @@ the Block 7 receiver regressions. The separate replay run used retained
 captures and checked 16 modules in 14.51 s, including six clean walks.
 The four same-row checks and the outer #608 requirement remain mandatory.
 The OPS-96 freeze matched byte for byte.
+
+## CP4 measurements
+
+A clean guarded build of 131 modules over 73 exported graphs took
+186.46 s summed across processes. The largest individual peak was
+1,037 MiB. All sources matched the checkout and none of those module
+names was present in the read-only merged library. These times include
+startup on each invocation.
+
+| Incremental rebuild group | Modules | Guard seconds |
+|---|---:|---:|
+| Changed reusable rules and traversal | 8 | 2.68 |
+| Gauge export and application | 1 | 2.50 |
+| Gauge controls and free-body projection | 3 | 6.00 |
+| Gauge dependency and axiom audit | 1 | 5.40 |
+
+The first row covers FreeContract, ReceiverCall, ReceiverLookup,
+ReceiverMethod, ScalarPrefix, FreeDeclaration, FreePass and ExportWalk.
+It measures those changed modules with dependencies built. The complete
+build includes the prior applications and audits.
+
+| Root | Constants | Imports |
+|---|---:|---:|
+| Receiver.callAt | 7,124 | 1,009 |
+| Receiver.recursive | 9,525 | 1,026 |
+| Free.finish | 9,677 | 1,029 |
+| Gauge.call | 10,269 | 1,415 |
+| Gauge.isolation | 10,284 | 1,417 |
+
+All 187 dependency walks (186 distinct roots) found zero forbidden
+constants and imports. The 188 axiom reports used only subsets of
+`propext`, `Classical.choice` and `Quot.sound`. The separate 16-module
+replay build used retained captures and took 14.78 s. The four same-row
+checks, #608 and the OPS-96 freeze were unchanged. No installed timing
+or acceptance claim follows from these measurements.

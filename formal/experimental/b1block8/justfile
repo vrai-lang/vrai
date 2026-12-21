@@ -18,7 +18,7 @@ proof lane lean lib out:
     done
 
 checks lane lean lib out:
-    set -eu; for module in TallyExport TallyControls FreeAudit; do \
+    set -eu; for module in TallyExport TallyControls FreeAudit GaugeExport GaugeControls GaugePrefix GaugeCross GaugeAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block8; \
     done
 
@@ -27,9 +27,13 @@ freeze root out:
         ':(top,exclude)formal/experimental/b1block3/LeafDeclaration.lean' \
         ':(top,exclude)formal/experimental/b1block5' ':(top,exclude)formal/experimental/b1block6' \
         ':(top,exclude)formal/experimental/b1block7'
-    git diff --no-ext-diff --exit-code 3577c2433 -- :/ ':(top,exclude)formal/experimental/b1block8/tally.spock' \
-        ':(top,exclude)formal/experimental/b1block8/Tally*.lean' \
-        ':(top,exclude)formal/experimental/b1block8/FreeAudit.lean' \
+    git diff --no-ext-diff --exit-code 89bfbf410 -- :/ ':(top,exclude)formal/experimental/b1block8/gauge.spock' \
+        ':(top,exclude)formal/experimental/b1block8/Gauge*.lean' \
         ':(top,exclude)formal/experimental/b1block8/justfile' ':(top,exclude)formal/experimental/b1block8/README.md'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block8-freeze.json"
     cmp "{{out}}/block8-freeze.json" "{{root}}/freeze.json"
+
+gauge-input install out:
+    mkdir "{{out}}/gauge"
+    cp gauge.spock "{{out}}/gauge/"
+    cd "{{out}}/gauge" && "{{install}}/surface_ast_dump" gauge.spock > graph.json

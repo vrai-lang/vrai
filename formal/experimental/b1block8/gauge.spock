@@ -1,0 +1,44 @@
+struct Gauge {
+    amount: Int,
+    trip: Bool,
+}
+
+impl Gauge {
+    action init() -> Gauge {
+        Gauge { amount: 7, trip: false }
+    }
+
+    action next(self) -> Gauge {
+        Gauge { amount: self.amount, trip: !self.trip }
+    }
+
+    fn valid(self) -> Bool {
+        in_band(later(copy(self.amount)), if self.trip { 9223372036854775807 + self.amount } else { self.amount })
+    }
+}
+
+fn early(amount: Int) -> Int {
+    let amount = 20 - amount;
+    amount + 1
+}
+
+fn in_band(amount: Int, unused: Int) -> Bool {
+    let amount = early(amount);
+    let saved = amount;
+    saved == 16
+}
+
+fn later(amount: Int) -> Int {
+    let amount = amount - 1;
+    amount - 1
+}
+
+fn copy(amount: Int) -> Int {
+    amount
+}
+
+model gauge {
+    init = Gauge::init;
+    next = Gauge::next;
+    invariants = [Gauge::valid];
+}
