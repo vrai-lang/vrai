@@ -12,3 +12,11 @@ scope lane lean lib out:
     for module in B1Lexical B1Scope B1Cross B1ScopeControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
     done
+
+replay lane lean lib out:
+    for module in B1Compare B1Choice B1Equiv FeasRows; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module"; \
+    done
+    for module in B1Fuel B1Named B1NamedControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
+    done
