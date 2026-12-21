@@ -175,8 +175,12 @@ def check_control(name: str, rust: Result, doc: dict) -> None:
         raise Difference(f"control {name} did not load: {doc['load']}")
     rows = unique((r["n"], r) for r in doc["rows"])
     init, at_max = doc["init"], rows.get(MAX)
-    if normalized(init["events"]) != [MAX] or at_max is None:
-        raise Difference(f"control {name}: init must yield MAX alone, got {init['events']}")
+    for field in ("events", "collected"):
+        got = init[field]
+        if not (isinstance(got, list) and [type(v) for v in got] == [int] and got == [MAX]):
+            raise Difference(f"control {name}: init {field} must be [MAX] alone, got {got!r}")
+    if at_max is None:
+        raise Difference(f"control {name}: no row for MAX")
     events, collected = normalized(at_max["step"]["events"]), at_max["step"]["collected"]
     if events != CONTROL_EVENTS:
         raise Difference(f"control {name}: events at MAX {events}, expected {CONTROL_EVENTS}")

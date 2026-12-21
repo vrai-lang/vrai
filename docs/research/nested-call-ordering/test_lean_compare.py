@@ -149,6 +149,25 @@ class Controls(unittest.TestCase):
             run_check(inventory(bad))
 
 
+    def assert_init_refused(self, name: str, field: str, value) -> None:
+        bad = control_docs()
+        bad[name]["init"][field] = value
+        # Refused for the init it was given, not for a consequence further on.
+        with self.assertRaisesRegex(Difference, f"control {name}: init "):
+            run_check(inventory(bad))
+
+    def test_poszx_init_must_collect_max(self):
+        self.assert_init_refused("poszx", "collected", {"kind": "unsupported", "msg": "invalid init"})
+
+    def test_zx_init_must_collect_max_alone(self):
+        self.assert_init_refused("zx", "collected", [MAX, 0])
+
+    def test_init_values_must_be_integers(self):
+        for field in ("events", "collected"):
+            for value in ([True], [float(MAX)], [str(MAX)]):
+                with self.subTest(field=field, value=value):
+                    self.assert_init_refused("zx", field, value)
+
 class Duplicates(unittest.TestCase):
     def test_a_duplicate_fixture_document_is_refused(self):
         failing = doc([row(MAX, [OVERFLOW])])
