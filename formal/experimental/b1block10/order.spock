@@ -1,0 +1,15 @@
+impl Switch {
+    fn p(self) -> Bool { 9223372036854775807 + self.count == 9223372036854775807 }
+    fn unused(self) -> Bool { true }
+    fn q(self) -> Bool { self.count == 0 }
+    action next(self) -> Switch { Self { ..self, count: self.count } }
+    action init() -> Switch { Switch { count: 1 } }
+}
+
+struct Switch { count: Int }
+
+model order {
+    init = Switch::init;
+    next = Switch::next;
+    invariants = [Switch::q, Switch::p, Switch::q];
+}

@@ -25,3 +25,26 @@ freeze root out:
     cmp ../../../spock/specs/die_hard.spock "{{out}}/die_hard/die_hard.spock"
     cmp ../b1block9/reservoir.spock "{{out}}/reservoir/reservoir.spock"
     cmp alarm.spock "{{out}}/alarm/alarm.spock"
+
+order install out:
+    mkdir "{{out}}/order"
+    cp order.spock "{{out}}/order/"
+    cd "{{out}}/order" && "{{install}}/surface_ast_dump" order.spock > graph.json
+
+load-overlay out:
+    mkdir "{{out}}/load"
+    git -C ../../.. archive 670467489d7e1b5f5a800a40f40a11fe5ba93869:formal/experimental b1load b1preload | tar -x -C "{{out}}/load"
+
+load lane lean lib out:
+    just load-overlay "{{out}}"
+    set -eu; for module in B1PreLayout B1PreInit B1PreRow B1PreLoad B1GapHeight B1GapScalar B1GapWrites B1GapBlock B1GapBodies; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/load/b1preload"; \
+    done
+    set -eu; for module in B1LoadItems B1LoadEntries B1LoadInput B1LoadSignatures B1LoadDecls B1LoadFrame B1LoadChecks B1LoadRequests B1LoadClosure; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/load/b1load"; \
+    done
+
+requests lane lean lib out:
+    set -eu; for module in ProductionInput ProductionRequests ProductionOrder ProductionPlan ProductionControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
+    done
