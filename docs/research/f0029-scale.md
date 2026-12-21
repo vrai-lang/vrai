@@ -2,7 +2,7 @@
 
 The [workflow](../../.github/workflows/scale-553.yml) runs the
 [`issue` recipe](../../ci/experimental/scale/justfile) twice on separate
-GitHub-hosted Ubuntu 24.04 x64 runners for [CP10](#driver-integration-cp10).
+GitHub-hosted Ubuntu 24.04 x64 runners for [CP11](#driver-integration-cp11).
 Each job starts with an empty build directory, restores no compiled
 objects and builds an isolated installation from frozen B0. It attempts
 installed receipt issuance for the two-state control and the 625-state
@@ -1366,3 +1366,179 @@ so speeding up only the source workers leaves a comparable critical
 path. Keep the ordinary proof, final audit and full receipt gate in
 the next measurement. No intermediate or 10,000-state installed run
 was attempted.
+
+## Driver integration CP11
+
+### What the kernel spends time on
+
+**Interpreting the source action dominates.** In the
+[hosted `row-costs` probe](https://github.com/vrai-lang/vrai/actions/runs/50778173731/job/156697483116)
+at `15ad5ebeb`, the complete source check took 125–128 ms per row.
+The IR check took about 40 ms and the sorted core check took 22–26 ms.
+Both `successors` and `diagnose` inspect `step`, yet the combined
+reduction cost was close to either path alone. The measurements give
+no basis for expecting a second step's worth of savings from manually
+sharing the call.
+
+The probe used the original evaluator and a fresh 625-state capture
+`543bd2d830cdf926ff079185f04e8f231818a1be851da0635ee976c230afd1cd`.
+On an Intel Xeon 6975P-C the separate installation took 915 s
+plus 4.924 s for the probe support modules.
+The guarded diagnostic ran for 32.818 s at 4.889 GiB, including packet
+setup. It could not issue. Each number below is elapsed milliseconds
+per row between synchronous Lean commands around a separate
+`decide +kernel` declaration for 16 rows. Each table uses its own
+ordering. Times include slice setup and competing workers. The probes
+overlap in what they reduce, so differences close to the timing noise
+should not be interpreted as negative costs.
+
+| Obligation | Offset 32 | Offset 544 |
+|---|---:|---:|
+| Source load and slice | 33.90 | 20.88 |
+| Source field lookup, all fields | 66.53 | 40.48 |
+| Source step, no fault | 133.22 | 109.68 |
+| Source predicates | 28.01 | 24.47 |
+| Source diagnosis | 128.13 | 116.53 |
+| Source successor targets | 118.16 | 115.21 |
+| Source complete | 128.31 | 125.33 |
+| IR load and slice | 0.56 | 0.49 |
+| IR state checks | 10.43 | 7.33 |
+| IR successors | 47.37 | 32.24 |
+| IR local checks | 61.06 | 44.56 |
+| IR successor targets | 38.72 | 33.89 |
+| IR complete | 40.58 | 40.15 |
+| Core slice | 1.10 | 5.51 |
+| Core successor fault flag | 14.27 | 18.78 |
+| Core successor targets | 21.07 | 25.92 |
+| Core complete | 22.25 | 25.97 |
+
+### Reusing the source proof
+
+The isolated builder projects the source-only parts of the pinned B0
+proofs into `ScaleAgreement`. The original aggregate import would pull
+in legacy translation. The new module recompiles the source derivation,
+including `source_agrees` and `diagnose_iff`, against the permitted
+imports. The original source pins, the aggregate projection pin and the
+compiled import audit all apply. Frozen B0 remains at `cd26ecc94`.
+
+For every admitted B0 reading, the existing theorem specifies source
+loading, the exact singleton successor with no fault, and the ordered
+predicate results for any encoded Boolean state. `ColumnPlan` quotes just
+the columns and expressions and proves equality to the projection of
+the reading selected on the captured packet. The kernel checks that
+each input round trips to the identical nominal record, checks the
+successor at the supplied address and checks every observation.
+`SourceColumns.piece` derives the original `SourceIndex.piece`, so
+initialization, the ordered mapping, full block coverage and
+`SourceSem.checkSafe` still have their original statements. The source
+planner still evaluates the original semantics to suggest addresses.
+Its output has no authority to establish membership.
+
+CP10 trial 2 spent 74.016 s on a single lane from the first IR chunk
+through the last core chunk. That included 42.514 s in the two IR
+workers, 10.037 s in core planning and 20.236 s in the core worker.
+With less source work to schedule, run the two IR stripes concurrently
+with ordinary acceptance and split core blocks between two lanes after
+the join. The same three-lane cap, shared deadline, aggregate RSS
+guard and final gate apply. The compiled dependency walk from
+`Run.verified` now also requires the exact column equality, the generic
+block lemma and both B0 theorems under their expected module owners.
+
+### Two cold installed trials
+
+**Both independent installations issued a fresh 625-state receipt.**
+The [hosted run](https://github.com/vrai-lang/vrai/actions/runs/50778952821)
+used `dbf5c6588` and the `issue` recipe on Ubuntu 24.04 x64. The
+aggregate pin was
+`f3f853e1dd06a57ade0fd37d15e285303a6a991824ca31a88f30559103fad0f4`.
+Each trial rebuilt 406 modules. Installation time includes those
+modules and the Rust binaries. The CLI time includes a fresh search
+and guarded verification. Peak is the conservative sum of concurrent
+lane high-water marks plus the monitor.
+
+| Measure | [Trial 1](https://github.com/vrai-lang/vrai/actions/runs/50778952821/job/156700114576) | [Trial 2](https://github.com/vrai-lang/vrai/actions/runs/50778952821/job/156700115090) |
+|---|---:|---:|
+| Intel Xeon | Platinum 8573C | 6973P-C |
+| Installation (s) | 1,219 | 1,034 |
+| Shared modules (s) | 723.217 | 613.108 |
+| Two-state control verification (s) | 23.009 | 20.122 |
+| Rotation CLI (s) | 87.213 | 77.436 |
+| Rotation verification (s) | 85.005 | 75.430 |
+| Margin under 90 s (s) | 4.995 | 14.570 |
+| Aggregate verification peak (GiB) | 6.096 | 6.107 |
+| Main three-lane batch (wall s) | 64.247 | 57.158 |
+| Main three-lane batch (CPU s) | 181.217 | 148.006 |
+| Source address lookup, 195,626 probes (s) | 0.388 | 0.305 |
+
+Trial 1 bound packet
+`b993a37d0476ca48d5a910dab1a994f01f31c599809b8a60ffcfba682dcd8129`
+to invocation
+`5df2fca9372f06e22f39a5216acf677ccc495430d6d4b621e535f0122386a916`.
+Trial 2 bound packet
+`303e17e51052390670bab7b27d9cd36d45918fec61c6b696708e4047e37562a1`
+to invocation
+`e5cb16f8dd5912ab971412188e39963378c926607c8d1f6d0631c1c240732d70`.
+
+Each cell gives **start (s) / wall (s) / worker peak (GiB)** relative to
+the verifier clock. Workers in different lanes overlap.
+
+| Stage | Trial 1 | Trial 2 |
+|---|---:|---:|
+| B0V1Select | 0.001 / 2.757 / 1.302 | 0.001 / 2.359 / 1.304 |
+| Wire | 2.763 / 3.595 / 1.398 | 2.365 / 3.047 / 1.400 |
+| Seed | 2.764 / 0.651 / 1.310 | 2.366 / 0.573 / 1.315 |
+| PacketInput | 6.375 / 0.406 / 1.266 | 5.427 / 0.377 / 1.266 |
+| Ordinary | 6.790 / 29.400 / 1.936 | 5.812 / 24.296 / 1.937 |
+| Group0 | 6.799 / 19.848 / 1.500 | 5.820 / 20.617 / 1.513 |
+| Group1 | 6.809 / 24.011 / 1.522 | 5.829 / 14.984 / 1.527 |
+| Mapping | 26.657 / 4.001 / 1.843 | 26.448 / 2.990 / 1.844 |
+| SourceSeed | 30.667 / 7.905 / 1.874 | 29.447 / 6.745 / 1.883 |
+| Join | 30.830 / 0.664 / 1.271 | 26.459 / 0.653 / 1.282 |
+| Attach | 31.504 / 0.625 / 1.281 | 27.122 / 0.443 / 1.281 |
+| Loaded | 32.142 / 17.146 / 2.174 | 27.574 / 14.357 / 2.176 |
+| CorePlan | 36.271 / 11.128 / 1.427 | 30.176 / 8.700 / 1.430 |
+| ColumnPlan | 38.618 / 5.400 / 1.652 | 36.233 / 4.557 / 1.654 |
+| SourceGroup0 | 44.064 / 17.210 / 1.636 | 40.829 / 14.426 / 1.637 |
+| CoreGroup0 | 47.448 / 14.682 / 1.596 | 38.918 / 11.608 / 1.600 |
+| SourceGroup1 | 49.335 / 19.892 / 1.614 | 41.972 / 16.299 / 1.625 |
+| CoreGroup1 | 61.321 / 9.706 / 1.594 | 55.294 / 7.668 / 1.601 |
+| CoreBind | 71.072 / 5.960 / 2.443 | 63.001 / 5.482 / 2.443 |
+| RowCount | 71.117 / 0.492 / 1.277 | 63.045 / 0.501 / 1.277 |
+| CoreJoin | 71.170 / 0.740 / 1.297 | 63.088 / 0.543 / 1.296 |
+| Shape | 71.656 / 4.522 / 1.959 | 63.589 / 4.003 / 1.959 |
+| SourceJoin | 71.956 / 0.500 / 1.270 | 63.672 / 0.511 / 1.270 |
+| Independent | 72.500 / 0.576 / 1.271 | 64.227 / 0.393 / 1.271 |
+| Translated | 77.076 / 1.955 / 1.694 | 68.522 / 1.739 / 1.694 |
+| B0V1Kernel | 79.076 / 0.427 / 1.287 | 70.300 / 0.396 / 1.287 |
+| RustSearchVerify | 79.547 / 3.427 / 1.411 | 70.734 / 2.905 / 1.411 |
+| B0V1Audit | 83.034 / 1.904 / 1.616 | 73.692 / 1.680 / 1.616 |
+
+The source workers' combined elapsed time fell from 91.757 s in CP10
+trial 2 to 37.102 s and 30.725 s here. Including the new column proof
+gives 42.502 s and 35.282 s. These are cross-run comparisons on
+different hosts. The two IR stripes now cost 43.859 s and 35.601 s
+combined. The last lane to finish in both trials ran the first IR
+stripe, mapping, source setup, column proof, first source stripe and
+second core stripe. The serial dependencies after that batch still
+cost about 14 and 12.5 s respectively, including the order proof
+(`CoreBind`) and final audits. The smaller margin is about 5 s.
+Two successes do not establish a worst-case time bound.
+
+Each trial passed 33 accounting tests, issued `b0_safe`, and rejected
+six installation substitutions before search with exit 150 and no
+claim or evidence. The controls covered `CoreBind.lean`,
+`SourceIndex.olean`, `issue.py`, `ColumnPlan.lean`,
+`ScaleAgreement.olean` and `SourceColumns.olean`. Each rotation proof
+used 40 IR, 20 core and 20 source chunks. The compiled audit found
+288 project modules, 21,198 constants and 2,432 imports with zero
+banned dependencies. `Run.verified` reported only `propext`,
+`Classical.choice` and `Quot.sound`. The original statement, #608
+order check, ordinary checker proof, independent closure and custody
+checks remain in force.
+
+The [first probe](https://github.com/vrai-lang/vrai/actions/runs/50773756151)
+failed to elaborate its timer. Earlier installation builds stopped on
+[two omitted helper lemmas](https://github.com/vrai-lang/vrai/actions/runs/50775390494)
+and [ambiguous row types](https://github.com/vrai-lang/vrai/actions/runs/50777367304).
+The measurements above exclude those failures. This is isolated
+experimental issuance. No larger installed model was attempted.
