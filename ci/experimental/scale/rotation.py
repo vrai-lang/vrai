@@ -14,19 +14,25 @@ from chunk_plan import CORE, core_groups, extended, phases
 from process_budget import Budget, Deadline, monitor
 
 
-def wire(front: Path) -> str:
+def wire(front: Path) -> dict[str, str]:
     # Keep B0's quotation and ordinary checker proof. Only row validation
     # and the final assembly are split out for the scale experiment.
     raw = (front / "B0V1Kernel.lean").read_bytes()
     if sha256(raw).hexdigest() != "4ef24534d09e7705d4d9a91176b06bec7224d1830e84a472095a8b6558fdc5f5":
         raise ValueError("unexpected B0 kernel source")
     pre, _ = raw.decode().split("\ntheorem established : CheckedPacket contract")
-    return pre + """
-def capture := proposedPacket
-#print axioms checked
-end Kernel
-end F0029.RustSearch
-"""
+    quote, proof = pre.split("def proposedPacket : Packet × Result := rustCapture%")
+    end = "\nend Kernel\nend F0029.RustSearch\n"
+    return {
+        "Wire": quote + """def proposedPacket : Packet × Result := rustCapture%
+def capture := proposedPacket""" + end,
+        "Ordinary": """import Wire
+
+namespace F0029.RustSearch
+open B0.V1
+namespace Kernel
+open Surface Surface.Check""" + proof + "#print axioms checked" + end,
+    }
 
 
 HERE = Path(__file__).resolve().parent
@@ -66,7 +72,7 @@ def build(out: Path) -> None:
 
 
 def static(front: Path) -> dict[str, str]:
-    proof = {"Wire": wire(front)}
+    proof = wire(front)
     for name in dict.fromkeys([*shards.DRIVER, *CORE]):
         if name not in ("Wire", "Complete"):
             folder = "b0" if name in CORE or name == "Loaded" else "driver"
@@ -149,8 +155,8 @@ def run(out: Path, root: Path, n: int, *, ir_only: bool = False) -> None:
                 print("B0_IMPORTS", len(expected))
             elif name == "RustSearchVerify":
                 chunks.audit(log, ["verified"], "F0029.RustSearch.Run")
-            elif name in ("Wire", "B0V1Kernel"):
-                endpoint = "checked" if name == "Wire" else "established"
+            elif name in ("Ordinary", "B0V1Kernel"):
+                endpoint = "checked" if name == "Ordinary" else "established"
                 chunks.audit(log, [endpoint], "F0029.RustSearch.Kernel")
             elif name == "Join":
                 chunks.audit(log, ["covered", "verified"])

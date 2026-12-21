@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import unittest
+import sys
 
 
 class Rotation(unittest.TestCase):
@@ -109,6 +110,8 @@ class Issuance(unittest.TestCase):
             ("sourcePart0", "SourceGroup0"), ("sourcePart1", "SourceGroup1"),
             ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup0")]]
         pairs.append(("F0029.RustSearch.Kernel.established", "B0V1Kernel"))
+        pairs.append(("F0029.RustSearch.Kernel.proposedPacket", "Wire"))
+        pairs.append(("F0029.RustSearch.Kernel.checked", "Ordinary"))
         require_used(33, pairs)
         for i, (name, _) in enumerate(pairs):
             other = pairs[:i] + pairs[i+1:]
@@ -116,15 +119,80 @@ class Issuance(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "absent"):
                     require_used(33, other)
                 with self.assertRaisesRegex(ValueError, "absent"):
-                    require_used(33, other + [(name, "Wire")])
+                    require_used(33, other + [(name, "Unrelated")])
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     require_used(33, pairs + [(name, "Wire")])
 
-    def test_concurrent_stages_charge_no_more_than_three_workers(self):
-        from chunk_plan import phases
-        from issue import dynamic
-        for n in (2, 33, 625):
-            groups = phases(list(dynamic(n)))
-            self.assertLessEqual(max(map(len, groups)), 3)
-            self.assertIn(["CoreBind"], groups)
-            self.assertFalse(any("Mapping" in g and "CorePlan" in g for g in groups))
+    def test_source_branch_has_no_acceptance_or_ir_join_dependency(self):
+        from graphlib import TopologicalSorter
+        from issue import dynamic, schedule
+        scale = Path(__file__).resolve().parents[3] / "formal/experimental/scale"
+        shared = {}
+        for f in ("driver/PacketInput", "driver/RowCount", "driver/SourceSeed", "driver/Shape",
+                  "driver/Attach", "driver/Independent", "b0/Mapping", "b0/CorePlan",
+                  "b0/CoreBind", "b0/Loaded", "b0/Translated", "b0/B0V1Kernel"):
+            shared[Path(f).stem] = (scale / (f + ".lean")).read_text()
+        shared.update(Wire="", Ordinary="import Wire", RustSearchVerify="import B0V1Kernel",
+                      B0V1Audit="import RustSearchVerify")
+        for n in (2, 17, 33, 625):
+            proof = {**shared, **dynamic(n)}
+            batches = schedule(proof)
+            prior = set()
+            for batch in batches:
+                self.assertLessEqual(len(batch), 3)
+                edges = {}
+                for lane in batch:
+                    for i, name in enumerate(lane):
+                        deps = set(re.findall(r"^import (\w+)$", proof[name], re.M)) & proof.keys()
+                        edges[name] = (deps - prior) | set(lane[:i])
+                order = list(TopologicalSorter(edges).static_order())
+                self.assertCountEqual(order, edges.keys())
+                if "SourceGroup0" in order:
+                    ancestors = {"SourceGroup0"}
+                    for key in reversed(order):
+                        if key in ancestors:
+                            ancestors.update(edges[key])
+                    self.assertTrue({"Mapping", "SourceSeed"} <= ancestors)
+                    self.assertFalse({"Ordinary", "Join", "Attach"} & (ancestors | prior))
+                prior.update(order)
+            self.assertEqual(prior, proof.keys())
+            with self.assertRaisesRegex(ValueError, "missing"):
+                schedule({k: v for k, v in proof.items() if k != "Ordinary"})
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux /proc and KiB high-water accounting")
+    def test_lanes_must_wait_for_prerequisites_and_cannot_issue_after_a_failed_worker(self):
+        from contextlib import chdir, redirect_stdout
+        from io import StringIO
+        from tempfile import TemporaryDirectory
+        import time
+        from process_budget import Budget
+
+        # Use a short-lived executable to exercise real spawn, wait and teardown
+        # without running a checker. Deliberate invalid order if the edge is lost.
+        for fail in ("0", "17"):
+            with self.subTest(fail=fail), TemporaryDirectory() as wd, chdir(wd):
+                child = Path(wd).resolve() / "worker"
+                child.write_text(
+                    "#!/bin/sh\nfor name do :; done\ncase $name in\n"
+                    f"Wire.lean) : > quoted; exit {fail};;\n"
+                    "Ordinary.lean) test -e quoted && : > ordinary;;\n"
+                    "Source.lean) test -e quoted && : > source;;\n"
+                    "Gate.lean) test -e source && test -e ordinary && : > verified;;\n"
+                    "esac\n")
+                child.chmod(0o700)
+                b = Budget(time.monotonic(), str(child), wd)
+                done = []
+                edges = {"Source": ["Wire"], "Ordinary": ["Wire"], "Gate": ["Source", "Ordinary"]}
+                def run():
+                    b.tracks("test", [["Source", "Gate"], ["Wire", "Ordinary"]],
+                             edges, after=done.append)
+                with redirect_stdout(StringIO()):
+                    if fail == "0":
+                        run()
+                        self.assertEqual((done[0], done[-1]), ("Wire", "Gate"))
+                        self.assertTrue(Path("verified").exists())
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Wire exit 17"):
+                            run()
+                        self.assertFalse(done)
+                        self.assertFalse(Path("verified").exists())

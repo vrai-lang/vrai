@@ -27,6 +27,8 @@ def require_used(n: int, pairs: list[tuple[str, str]]) -> None:
         for k in range((n + width - 1) // width):
             need[f"{name}{k}"] = f"{owner}{k % workers}"
     required = {"F0029.Indexed.Sample." + k: v for k, v in need.items()}
+    required["F0029.RustSearch.Kernel.proposedPacket"] = "Wire"
+    required["F0029.RustSearch.Kernel.checked"] = "Ordinary"
     required["F0029.RustSearch.Kernel.established"] = "B0V1Kernel"
     for name, module in required.items():
         if owners.get(name) != module:
@@ -41,11 +43,34 @@ def dynamic(n: int) -> dict[str, str]:
 def check_leaf(name: str, text: str, log: str) -> None:
     if name == "RustSearchVerify":
         plan.audit(log, ["verified"], "F0029.RustSearch.Run")
-    elif name in ("Wire", "B0V1Kernel"):
-        plan.audit(log, ["checked" if name == "Wire" else "established"],
+    elif name in ("Ordinary", "B0V1Kernel"):
+        plan.audit(log, ["checked" if name == "Ordinary" else "established"],
                    "F0029.RustSearch.Kernel")
     else:
         plan.audit(log, re.findall(r"^#print axioms (\w+)$", text, re.M))
+
+
+def schedule(proof: dict[str, str]) -> list[list[list[str]]]:
+    """Each batch is a barrier. Each lane runs in order and waits for
+    same-batch imports to complete and pass their individual audits.
+    """
+    source = ["SourceGroup1"] if "SourceGroup1" in proof else []
+    ir = [k for k in ("Group0", "Group1") if k in proof]
+    batches = [
+        [["Wire"], ["Seed"]],
+        [["PacketInput"]],
+        [["Ordinary", *source],
+         ["Mapping", "SourceSeed", "SourceGroup0", "Loaded"],
+         [*ir, "Join", "Attach", "CorePlan", "CoreGroup0"]],
+        [["CoreBind"], ["RowCount", "Shape"], ["CoreJoin", "SourceJoin", "Independent"]],
+        [["Translated"]],
+        [["B0V1Kernel"]],
+        [["RustSearchVerify"]],
+        [["B0V1Audit"]],
+    ]
+    if sorted(key for group in batches for lane in group for key in lane) != sorted(proof):
+        raise ValueError("missing or duplicate proof stage")
+    return batches
 
 
 def prove(checker: Path, work: Path, data: bytes, compiled_imports: Callable) -> dict:
@@ -88,24 +113,23 @@ def checked(front: Path, data: bytes, compiled_imports: Callable, budget: Budget
     expected = plan.extended(spec["verified"], proof, spec["library"])
     for leaf in ("RustSearchVerify", "B0V1Audit"):
         proof[leaf] = read(leaf)
-    groups = plan.phases(list(proof))
-    if groups[0] != ["B0V1Select"] or sorted(sum(groups[1:], [])) != sorted(proof):
-        raise ValueError("missing or duplicate proof stage")
+    batches = schedule(proof)
     for name, text in proof.items():
         stage(name, text)
-    for group in groups[1:]:
-        plan.intact(pins)
-        emit = group != ["B0V1Audit"]
-        budget.phase(group[0], group, emit=emit)
-        for name in group:
-            log = Path(name + ".log").read_text()
-            print(log.strip())
-            if emit:
-                obj = Path(name + ".olean")
-                pins[obj] = plan.fingerprint(obj)
-                check_leaf(name, proof[name], log)
-            elif "sorry" in log:
-                raise ValueError("incomplete audit")
+
+    def audited(name: str) -> None:
+        log = Path(name + ".log").read_text()
+        print(log.strip())
+        if name != "B0V1Audit":
+            obj = Path(name + ".olean")
+            pins[obj] = plan.fingerprint(obj)
+            check_leaf(name, proof[name], log)
+        elif "sorry" in log:
+            raise ValueError("incomplete audit")
+
+    for lanes in batches:
+        budget.tracks(lanes[0][0], lanes, expected, emit=lanes != [["B0V1Audit"]],
+                      before=lambda: plan.intact(pins), after=audited)
     plan.intact(pins)
     compiled_imports(Path("verified-imports.json"), expected)
     require_used(n, json.loads(Path("verified-constants.json").read_bytes()))

@@ -1,6 +1,7 @@
 import Translated
 import Shape
 import Independent
+import Ordinary
 
 namespace F0029.RustSearch.Kernel
 open Indexed.Sample

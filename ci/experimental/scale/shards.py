@@ -14,6 +14,7 @@ from process_budget import Budget, Deadline, monitor
 
 DRIVER = {
     "Wire": [],
+    "PacketInput": [],
     "Attach": ["joined", "crossedProgram", "crossedRows"],
     "Loaded": ["agreement", "loaded"],
     "RowCount": ["nonempty", "counted"],

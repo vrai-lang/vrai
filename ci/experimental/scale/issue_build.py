@@ -14,7 +14,7 @@ import rotation
 
 ROOT = Path(__file__).resolve().parent
 CHECKER = "dbd5971805bb7d0d46245aac232399e9324ef68d5af1064e5fe3c91629859f38"
-PROFILE = "bae2c1c6caba46c0e5c4e213d2a319ecf1fb87cc6f09c2bdb8fb254e5428c0a0"
+PROFILE = "7438182191d8afa78cb15dac8e6c6f82795a7b3987ef3083bc36df5bb9df9c55"
 
 
 def provider(text: str) -> str:
