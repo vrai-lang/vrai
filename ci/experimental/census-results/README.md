@@ -26,6 +26,8 @@ installed-route cross-check is separate.
 
 The [current B1 candidate table](b1-candidates.md) lists all 27 identities
 by number of semantic blocker kinds and shows harmless items separately.
+The [draft certificate estimates](b1-opportunities.md) account for
+continuation containment, capture restrictions and earlier certificates.
 
 The producer includes B0 in each scenario. Since B0 has no matches here,
 the estimated totals also give the additional reach over B0. The

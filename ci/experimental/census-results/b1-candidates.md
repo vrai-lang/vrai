@@ -7,6 +7,9 @@ The [correction](README.md#correction) lists the six exclusions from the first r
 The [historical snapshot](README.md#estimated-coverage) is separate.
 The [dependency closures](b1-dependencies.md) cover the handshake and
 water jug models and the first three identities in this table.
+The [certificate opportunity estimates](b1-opportunities.md) separate
+fixed choices from enumeration and list [#608 eligibility for each
+identity](b1-opportunities.md#per-identity-checks).
 
 Only `specs/packet_sequence.spock` with model `wrapped` has fewer than six
 semantic blocker kinds. Its three include `field-other`, a catch-all for
