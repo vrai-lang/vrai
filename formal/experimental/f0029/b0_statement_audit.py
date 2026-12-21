@@ -10,9 +10,9 @@ sealed source installation (pin SOURCE_PIN), with its own reviewed ledger
     b0_statement_audit.py --obligations RUN
     b0_statement_audit.py --ledger RUN
 
-BUILD holds `install/checker` (the source installation), `merged` (its
-module tree plus the legacy closure, for the dependency audit) and one
-packet directory per case, compiled as rust_search_check.versioned does.
+BUILD holds `install/checker` (the source installation, which strict runs
+check against its manifest) and one packet directory per case, compiled
+against its modules as rust_search_check.versioned does.
 """
 from __future__ import annotations
 
@@ -176,10 +176,13 @@ def mutants(lane: sa.Lane, base: Path, out: Path) -> None:
 
 
 def audit(runner: Path, build: Path, out: Path, strict: bool) -> dict[str, Path]:
-    require(runner.name == "lane_lean.py" and (build / "merged").is_dir(), "arguments")
+    checker = build / "install/checker"
+    require(runner.name == "lane_lean.py" and (checker / "manifest.json").is_file(), "arguments")
     require(not out.exists(), f"{out} exists")
+    if strict:
+        sa.check_manifest(checker)
     out.mkdir(parents=True)
-    lane = sa.Lane(runner, build / "merged", out / "audit")
+    lane = sa.Lane(runner, checker / "modules", out / "audit")
     sa.build_audit(lane, out / "audit", False)
     for module in (LEDGER, POLICY):
         shutil.copyfile(module, out / "audit" / module.name)

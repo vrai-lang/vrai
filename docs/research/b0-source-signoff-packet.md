@@ -3,12 +3,17 @@
 **Prepared for Josh's review. Not accepted yet.** Every result here comes
 from scratch runs on the audit lane. Neither audit tool has had an
 independent review at these heads, and Ops host acceptance has not run
-(section 7). Do not sign before both happen.
+(section 7). The dependency check D1 is not yet complete against the
+full legacy tree (G8). Do not sign before all three are done.
 
 - **Target:** `codex/b0` at `cd26ecc945029b9f5f5d86f511768581bd6c6051`.
 - **Audit heads:**
-  - statement audit: `claude/b0-statement-audit` (this file's branch);
-  - dependency audit: `claude/b0-dep-audit` at `b50f5b087`.
+  - statement audit: `claude/b0-statement-audit`. The audited files are
+    at the commit that adds this text (`c4e90ed6e` added the tool, and
+    later commits adjust it);
+  - dependency audit: `claude/b0-dep-audit` at `fc94282d8`. Its D1 runs
+    below used `b50f5b087`, the parent commit, which `fc94282d8` makes
+    stricter (G8).
 - **Build audited:** the sealed source installation, built from an empty
   directory with `rust_search_stage.install(out, source=True)`.
   - `reviewed()` enforced pin `aa25795730d5de16…`, and 393 modules were
@@ -179,9 +184,9 @@ not just `¬ Safe`, which also holds of an unloadable model.
 | M5 | Opaque, axiom, extern and `implemented_by` code is reported wherever the field-precise form reaches it. | No such finding in either case. |
 | M6-M7 | The statement stays inside the policy, and the policy is minimal. | The policy mutants of every strict run. Both `unneeded.txt` files are empty. |
 | M10 | Weakenings of the shipped reading compile and are refused as statement changes. The weakenings are: drop `Agrees`; drop `continuationFree`; `True ∨ …`; `False → …`; closure branch to `True`. | `ok` five times in each strict run. |
-| C1 | Custody of the audited build. The installation records pin `aa257957…`, each leaf is the installed leaf byte for byte, `B0V1Reading.lean` is the cd26ecc94 file (`34aba5ca…`), the issuing contract is `vrai.b0-source/1`, verified equals proposed, and both packet quotations are present. | `b0_statement_audit.custody`, on every run. |
+| C1 | Custody of the audited build. In strict mode every installation file matches `manifest.json` (`check_manifest`, as in #577's installed mode), and the audit compiles against the installation's own modules. The installation records pin `aa257957…`, each leaf is the installed leaf byte for byte, `B0V1Reading.lean` is the cd26ecc94 file (`34aba5ca…`), the issuing contract is `vrai.b0-source/1`, verified equals proposed, and both packet quotations are present. | `b0_statement_audit.custody`, on every run. |
 | C2 | The generic connection `b0Reading`, with the issuing leaf's two lines. | Compiled in every run, with axioms `propext`, `Classical.choice` and `Quot.sound`. |
-| D1 | Across all nine roots, including the whole `Run.verified` proof and its compiled closure, on both packets: no forbidden constant or import, and no copy of a legacy module. | The dependency audit at `b50f5b087`: 0 forbidden and 0 copies, with 12183 constants in 164 modules. Inventories: `b0_safe` `dcc82daa…`, `b0_bad` `4ff84282…`. The legacy fingerprints cover all 23 legacy modules (22 `Tr` and `Verify`). |
+| D1 | Across all nine roots, including the whole `Run.verified` proof and its compiled closure, on both packets: no forbidden constant or import, and no copy of a legacy module. | Walk at `b50f5b087`: 0 forbidden, with 12183 constants in 164 modules. Inventories: `b0_safe` `dcc82daa…`, `b0_bad` `4ff84282…`. **The copy check is incomplete.** Those runs fingerprinted only the 23 legacy modules that were compiled, out of the 707 that cd26ecc94 has. The checker now refuses that: `b0-legacy.list` names all 707, and on the installation 685 are missing. Each run also exits 1 on "no reviewed inventory", because there is no per-packet inventory yet (G9). The pass criterion read here is 0 forbidden and 0 copies. |
 | D2 | Axioms. | The dependency walk reaches `propext` as the only axiom outside core. `RustSearchVerify` rejects any axiom other than the standard three (`collectAxioms`), and `B0V1Audit` runs `requireClean` on `verified`. |
 | D3 | Dependency-audit controls. Each was red on the pre-fix checker where it is new. | `CONTROLS PASS` (23 checks), plus 19 unit tests. The renamed `Verify` copy and the `pick` twin were each missed by the pre-fix checker and are caught now. |
 
@@ -197,7 +202,7 @@ not just `¬ Safe`, which also holds of an unloadable model.
 | T6 | Build provenance. | The audit reads the pin that the installer recorded in `sources.sha256`; it does not recompute it. Host acceptance must rebuild the installation. |
 | T7 | Source custody. | The quotation decoder (`RustSearchPacket.decode`, `quoteCapture`) is a trusted input boundary. The exporter's graph is trusted to be the user's source (choice 5). |
 | T8 | 32-bit leaf digests and 64-bit dependency identities. | A colliding body moves nothing. The leaves also carry a SHA-256 of their print. |
-| T9 | The two legacy-closure helpers I built. | Twelve modules (`Pipeline.Surface.Verify` and what it needs beyond the installation), compiled from cd26ecc94 against a clone of the installation's module tree, so that D1 sees `Verify`. They are not part of the product. |
+| T9 | The legacy modules I compile for D1. | Every legacy module of cd26ecc94, and what it needs beyond the installation (688 modules), compiled against a clone of the installation's module tree. Only D1's legacy environment loads them. The statement audit uses the installation's own modules. |
 
 ## 6. Gaps and limits
 
@@ -218,25 +223,42 @@ not just `¬ Safe`, which also holds of an unloadable model.
 - **G7.** `id.graph`, `id.sources` and `id.run` are not verified in Lean
   (choice 5). The claim JSON carries `model`, `run` and `result`, but not
   the graph digests.
+- **G8.** D1's copy check needs all 707 legacy modules compiled from
+  cd26ecc94. The first full run is in progress on the audit lane, using
+  `legacy_all.sh`. Until it passes, or Ops runs it, D1 covers forbidden
+  references but not copies.
+- **G9.** The dependency inventories are not a sign item. They are per
+  packet, about 28000 lines each, and they exist only in scratch. Before
+  `Run.verified` is accepted on D1 alone (choice 1), Josh or a reviewer
+  needs a committed, reviewed inventory per issued configuration.
+  Otherwise D1 stays a forbidden-and-copy check with no body pins under
+  review.
+- **G10.** The committed `b0-complete.conf` and `b0-v1.conf` (07ae57dfc
+  and f4cbf11a7) now fail closed on any build that lacks the 707 legacy
+  modules, as every staged build so far does. `b0-v1-source.conf` is the
+  cd26ecc94 configuration.
 
 ## 7. Evidence at these heads
 
 | Evidence | Where | Status |
 | --- | --- | --- |
 | Sealed source install and per-packet leaves | `/private/tmp/vrai-577-a3/b0/src/{install,b0_safe,b0_bad}`, script `build.sh` (`98aed3b6…`) | scratch: BUILD OK, pin enforced |
-| Statement audit, strict, with mutants | `/private/tmp/vrai-577-a3/b0/src/gate2.log`, through `just experimental-statement-audit-b0` | scratch: B0 STATEMENT AUDIT PASS |
+| Statement audit, strict, with manifest check and mutants | `/private/tmp/vrai-577-a3/b0/src/gate3.log`, through `just experimental-statement-audit-b0` | scratch: B0 STATEMENT AUDIT PASS |
 | `statement_audit_test.py` | run with `python3 -B -OO -m unittest statement_audit_test` | scratch: OK |
 | Dependency audit, nine roots × 2 | `/private/tmp/vrai-577-a3/b0/src/audit-b0_{safe,bad}`, `audit.sh` (`1c0753e7…`), `legacy.sh` (`bde43866…`) | scratch: 0 forbidden, 0 copies |
 | Dependency controls and red-before | `/private/tmp/vrai-577-a3/b0/c5.log`, `/private/tmp/vrai-577-a3/b0/fix2/` | scratch: CONTROLS PASS; red on the pre-fix checker |
+| Legacy coverage red | `b50f5b087` accepted the installation with 23 legacy modules (`audit-b0_safe/run/legacy.txt`). The list checker refuses it with 685 missing (`cov-install`). | scratch |
+| Full legacy build for D1 | `/private/tmp/vrai-577-a3/b0/src/legacy_all.log`, `legacy_all.sh` | scratch: in progress (G8) |
 
 Ops commands. The install comes first, from `formal/experimental/f0029`
 at cd26ecc94. Then compile the four leaves per packet as `versioned`
-does, or use `build.sh` and `legacy.sh`, then:
+does, or use `build.sh`. For D1, compile all 707 legacy modules into a
+clone of the installation's module tree (`legacy_all.sh`). Then:
 
 ```
 cd formal/experimental/f0029   # claude/b0-statement-audit
 just experimental-statement-audit-b0 $RUNNER <build> <out>
-cd formal/experimental/b0dep   # claude/b0-dep-audit at b50f5b087
-python3 -B dep_audit.py audit $RUNNER <packet>:<merged> <nine-root conf> <out>
+cd formal/experimental/b0dep   # claude/b0-dep-audit at fc94282d8
+python3 -B dep_audit.py audit $RUNNER <packet>:<merged> b0-v1-source.conf <out>
 just experimental-b0-dep-controls $RUNNER <m82-family-modules> <out>
 ```

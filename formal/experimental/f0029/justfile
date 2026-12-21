@@ -2449,8 +2449,8 @@ experimental-statement-obligations out:
 
 # Statement audit of the vrai.b0-source/1 product claim, Run.sourceReading, on
 # the retained packets of the sealed source installation (cd26ecc94, pin
-# aa257957). BUILD holds install/checker, merged (its module tree) and one
-# compiled packet directory per case. Strict runs end with the mutants.
+# aa257957). BUILD holds install/checker, checked against its manifest, and
+# one compiled packet directory per case. Strict runs end with the mutants.
 experimental-statement-audit-b0 runner build out:
     #!/usr/bin/env bash
     set -euo pipefail
