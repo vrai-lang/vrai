@@ -1,6 +1,6 @@
 # Ordered action calls in the Lean IR evaluator
 
-CP12 progress for [#608](https://github.com/vrai-lang/vrai/issues/608), based on
+Evaluator work for [#608](https://github.com/vrai-lang/vrai/issues/608), based on
 `7631048d0`. Affects [F0018](../F0018-verified-pipeline-plan.md) and the IR
 boundary of [F0019](../F0019-surface-semantics.md). Keep B0 frozen and retain containment
 on the executed IR. The base predates the containment patch, so a differential
@@ -129,8 +129,123 @@ the one-budget increase and `mem_outs_iff` to recover a top-level callee run.
 Equality of complete successful results still requires clean collection.
 
 The downstream checks include `Cert`, `Discipline` and
-`Pipeline.Lowering.Verdict`. The measured fixture comparison by observer and
-mode and fresh integrated containment checks remain separate rollout gates.
-The Lean ordering proof does not establish compiler correctness for Rust
-gates, effect-specific commit points, fairness, guard coverage or refinement
-instrumentation.
+`Pipeline.Lowering.Verdict`. The [hosted Pipeline build and axiom audit](https://github.com/vrai-lang/vrai/actions/runs/50752923163)
+and the [current and pinned lowering fixtures](https://github.com/vrai-lang/vrai/actions/runs/50752924780)
+passed at `428cd1c72`. The paired guard at `7d9272bdf` is a separate test.
+
+## Reproduction
+
+The hosted Linux recipes in [ci/experimental/streaming-bind](../../ci/experimental/streaming-bind/justfile)
+take absolute paths to separate pinned checkouts. Each runs in fresh scratch
+space. The lane workflow supplies both checkouts.
+
+* `replay` takes OPS-101 at `141b63ede`. It checks Rust tree equality,
+  rebuilds the CLI and compares all CLI observations byte for byte with the
+  pinned TSV. Both Lean arms use the original probe and reader. The replay
+  compares category, fault identity, failing state trace and emission count
+  through the first problem. It requires exactly the original six differences
+  on the base. The old predictions in the probe's last column are informational.
+  The two flat controls must also disagree under the old collected reading.
+* `installed` takes the contained checker at `a8dd87b00`. It stages only the
+  seven changed SpockIR sources plus `SimEn` and `SimS` in a disposable archive.
+  It checks the baseline inventory, verifies the candidate foundation digest,
+  requires rejection at the old installer pin and checks the new aggregate
+  against a fixed digest before the clean build. No policy files, statement
+  allowlists or installed artifacts come from a local build.
+
+### Ordered replay
+
+[Hosted replay at `5cc9758d4`](https://github.com/vrai-lang/vrai/actions/runs/50756852568/job/156626429454)
+reproduced the unchanged Rust TSV (SHA-256
+`9c62f1923c37415cb1f47ca916a051e5f002d00e36399c34d01efe66f0d44aea`).
+All 27 comparator tests passed. Agreement rose from 8/14 to 14/14 on
+the nested cases. Both flat controls passed in both arms, giving 16/16
+on the repaired evaluator.
+
+| Former disagreements | Repaired observation |
+| --- | --- |
+| `caller_fault_first`, `enabled_guard_then_bind` | Division by zero precedes overflow. |
+| `no_caller_fault`, `constraint_excluded` | One successor is emitted before overflow. |
+| `invariant_vs_callee_fault`, `constraint_excluded_invariant` | The invariant fails on the trace from MAX to zero after one emission, including when zero is excluded. |
+
+Each timed process ran 64 copies of the 16 exported inputs. After one
+warmup pair, eight alternating pairs gave median wall times of 0.47 s
+and 0.67 s (+42.55% paired median). Observed ranges were 0.46–0.47 s and
+0.66–0.67 s. Paired median absolute deviation rounded to zero at the
+timer's 0.01 s resolution. Maximum RSS was 380,604 and 380,632 KiB.
+Every batch reproduced its own arm's complete output. This measures
+startup, JSON, Lean evaluation and serialization together. The repaired
+arm can reach additional states and print more events.
+
+### Contained installation
+
+The [fresh overlay](https://github.com/vrai-lang/vrai/actions/runs/50756852568/job/156626429159)
+matched the [containment baseline](https://github.com/vrai-lang/vrai/actions/runs/50744537919/job/156587213622).
+The old source pin rejected the candidate. After applying the test-only
+pin, the installer rebuilt 324 shared modules. The three targeted Rust
+test groups passed 50, 7 and 7 tests. The installed checks rejected missing
+successors, disabled policy and incomplete inventory. All five captures
+passed the eight-endpoint statement audit.
+
+* `halt` issued a certified violation (engine 11, strict 1).
+* `one_proc`, `two_procs`, `three_rms` and `mc` returned strict 15 with
+  no claim. The fresh transaction repeat did too. Their `ReceiptFor` checks
+  exercise historical proofs only.
+* `enabled_through_bind` returned legacy 22 without a certificate and
+  strict 15 without evidence or a claim. Its ordinary engine exit was 0.
+
+The two separate hosted runs took 479.6 and 463.3 seconds for shared module
+compilation, 33.76 and 35.55 seconds for the installed `halt` check, and
+about 1.97 GB peak child RSS through that check in both. These are single
+observations on separate runners. Only the paired experiments estimate
+variation.
+
+### Cost of unobserved branches
+
+`just spockir-bind-stress-inputs OUT` writes two standalone checks. Each
+imports only `SpockIR.Eval`. On the same Mac, six alternating pairs of
+guarded single-threaded Lean 4.37 checks used the pre-repair evaluator
+(`36991ee83`) and the repaired evaluator (`7d9272bdf`). Timing includes
+the Lean process startup and elaboration. For each of 8,192 inputs the
+callee yields eight times and each continuation yields eight times.
+`Early` prepends an overflow to the callee. Both versions must collect the
+same first error there, and collect 64 results in `Clean`.
+
+| Case | Median CPU seconds, base → repaired | Median paired CPU change | Paired MAD | Maximum RSS, base → repaired |
+| --- | --- | --- | --- | --- |
+| Clean | 2.225 → 2.210 | −0.70% | 0.75 pp | 277.6 → 277.8 MB |
+| Early | 0.379 → 2.170 | +469.12% | 13.79 pp | 277.7 → 277.9 MB |
+
+The clean difference falls within the observed variation. Early faults
+can cost substantially more. Previously a callee fault discarded all
+yields before continuation expansion. Now the raw list includes later
+blocks, even when collection only needs the first error. An optimization
+would need to prove an observer can stop at the right prefix while
+preserving the full list for clients that require it, including successful
+membership after a budget error. These are Lean costs, independent of Rust
+execution speed.
+
+## Remaining adoption requirements
+
+* Keep executed-IR containment for all providers. The comparison uses a
+  bounded one-field probe, with a single invariant where present. It does
+  not compare exact error spans, arbitrary invariant selection, every
+  unobserved suffix or compiler instrumentation. Rust compilation and
+  traversal still need correspondence for gates, effect-specific commit
+  points, fairness, guard coverage, refinement and symmetry modes.
+* The installed experiment tests an overlay. Integrating the proof inputs
+  requires review of the nine file hashes in `ci/experimental/f0029/sources.sha256`,
+  the target installer's source pin and a cold rebuild on the actual
+  integration head. The separate experimental translator pins the seven
+  SpockIR files in `ci/experimental/translator/modules.tsv` and pins that
+  manifest transitively. Its owner must revalidate that chain before use.
+* B0 stays frozen. At `cd26ecc94`, both B0 profiles include the nine
+  changed modules. Three of the nine unsigned statement inventories list
+  `SpockIR.Eval`, `Pipeline.Lowering.SimEn` and `Pipeline.Lowering.SimS`
+  as owners (`attach`, `checkedPacket`, `Run.verified`). This is a static
+  overlap check. Before adoption, independently review the exact dependency
+  and definition changes for all nine roots on both B0 controls. Recheck
+  the compiled gate's proof and import closures, the legacy exclusions,
+  the 386-module reference and 393-module source library freezes, both
+  source pins and the paired corpus evidence. A matching owner list alone
+  cannot establish unchanged meaning.

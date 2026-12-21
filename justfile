@@ -95,6 +95,34 @@ spockir-bind-order:
     cd formal/SpockIR && lake build SpockIR.BindOrder
     cd formal/SpockIR && printf 'import SpockIR.BindOrder\n' | lake env lean --stdin
 
+# Emit identical standalone checks for the guarded evaluator comparison.
+# Each leaf imports only Eval, so the baseline needs no new theorems.
+spockir-bind-stress-inputs $out:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    path = Path(os.environ["out"])
+    path.mkdir()
+    src = Path("formal/SpockIR/SpockIR/BindOrder.lean").read_text()
+    fixture = src[src.index("namespace SpockIR.BindOrder"):src.index("private def run ")]
+    # Keep the overflow independent of the 8192 distinct input states.
+    fixture = fixture.replace("(field 0) (lit 1)", "(lit i64max) (lit 1)")
+    for case, first, check in [
+        ("Clean", "", ".ok vs => vs.length == 64"),
+        ("Early", "bad :: ", '.error (.undefined s) => s == "integer overflow: 9223372036854775808"'),
+    ]:
+        (path / f"{case}.lean").write_text("import SpockIR.Eval\n" + fixture + f"""private def branches : List Step := {first}List.replicate 8 (.yield (slot 0))
+    private def valid (xs : Outs) : Bool := match collect xs with | {check} | _ => false
+    private def sample (iterations : Nat) : Bool := Id.run do
+      let c := context (.any branches) (.any (List.replicate 8 forward))
+      for n in [:iterations] do
+        let xs := outsF 32 c maxDepth 2 [.struct 0 [.int n]]
+        if !valid xs then return false
+      return true
+    #guard sample 8192
+    end SpockIR.BindOrder
+    """)
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
