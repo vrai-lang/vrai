@@ -12,9 +12,9 @@ RAW = "\n".join([
     "statement\tC.contract\t∀ (M : Model), Good M",
     "import\tC.contract\tC",
     "import\tC.contract\tPipeline.Surface.Verify",
-    "const\tC.contract\tC\ttheorem\t00000000000000aa\tkernel",
-    "const\tC.Good\tC\tdef\t00000000000000bb\tkernel",
-    "const\tC.impl\tC\tdef\t00000000000000cc\tcompiled",
+    "const\tC.contract\tC\ttheorem\t00000000000000aa\t00000000000000ff\tkernel",
+    "const\tC.Good\tC\tdef\t00000000000000bb\t00000000000000ff\tkernel",
+    "const\tC.impl\tC\tdef\t00000000000000cc\t00000000000000ff\tcompiled",
     "trust\tC.impl\tunsafe",
     "axiom\tpropext",
 ])
@@ -44,7 +44,7 @@ class Inventory(unittest.TestCase):
         self.assertEqual(consts, sorted(consts))
 
     def test_module_via_kernel_wins_over_compiled(self):
-        r = da.Report.parse(RAW + "\nconst\tD.x\tD\tdef\t01\tcompiled\nconst\tD.y\tD\tdef\t02\tkernel")
+        r = da.Report.parse(RAW + "\nconst\tD.x\tD\tdef\t01\t00000000000000ff\tcompiled\nconst\tD.y\tD\tdef\t02\t00000000000000ff\tkernel")
         self.assertEqual(r.modules()["D"], "kernel")
         self.assertEqual(r.modules()["C"], "kernel")
 
@@ -55,7 +55,7 @@ class Verdicts(unittest.TestCase):
         self.assertIn("forbidden import Pipeline.Surface.Verify of C.contract (import-only)", f)
 
     def test_forbidden_import_that_is_used_is_reported_once_as_forbidden(self):
-        raw = RAW + "\nconst\tPipeline.Surface.Verify.x\tPipeline.Surface.Verify\tdef\t03\tkernel"
+        raw = RAW + "\nconst\tPipeline.Surface.Verify.x\tPipeline.Surface.Verify\tdef\t03\t00000000000000ff\tkernel"
         raw += "\nforbidden\tPipeline.Surface.Verify.x\tPipeline.Surface.Verify\tkernel\tC.contract -> x"
         f = da.failures(da.Report.parse(raw), config())
         self.assertFalse(any("import-only" in l for l in f))
@@ -73,8 +73,8 @@ class Verdicts(unittest.TestCase):
     def test_unsafe_fails_only_in_the_kernel_closure(self):
         f = da.failures(da.Report.parse(RAW), config())
         self.assertFalse(any("unsafe" in l for l in f))
-        raw = RAW.replace("const\tC.impl\tC\tdef\t00000000000000cc\tcompiled",
-                          "const\tC.impl\tC\tdef\t00000000000000cc\tkernel")
+        raw = RAW.replace("const\tC.impl\tC\tdef\t00000000000000cc\t00000000000000ff\tcompiled",
+                          "const\tC.impl\tC\tdef\t00000000000000cc\t00000000000000ff\tkernel")
         self.assertIn("unsafe C.impl in the kernel closure", da.failures(da.Report.parse(raw), config()))
 
     def test_copy_fails_even_when_reviewed(self):
@@ -91,31 +91,54 @@ class Verdicts(unittest.TestCase):
                                   "legacy\t00000000000000bb\tPipeline.Surface.Tr.A")
         self.assertEqual(legacy, {"00000000000000bb": "Pipeline.Surface.Tr.A"})
 
-    def test_legacy_matching_needs_its_own_imports(self):
+    def test_every_compiled_module_under_each_legacy_prefix_is_found(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "c.conf"
-            path.write_text("root C.contract\nforbid Pipeline.Surface.Tr\nlegacy Pipeline.Surface.Tr\n")
-            with self.assertRaises(da.AuditError):
-                da.Config.parse(path)
+            lib, own = Path(d) / "lib", Path(d) / "own"
+            for f in [lib / "Pipeline/Surface/Verify.olean", lib / "Pipeline/Surface/Tr/Accept.olean",
+                      own / "Pipeline/Surface/Tr/Base/Tm.olean", lib / "Pipeline/Model.olean"]:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b"")
+            found = da.legacy_modules(f"{own}:{lib}", ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"])
+        self.assertEqual(found, {"Pipeline.Surface.Tr": ["Pipeline.Surface.Tr.Accept",
+                                                         "Pipeline.Surface.Tr.Base.Tm"],
+                                 "Pipeline.Surface.Verify": ["Pipeline.Surface.Verify"]})
+
+    def test_a_legacy_prefix_with_no_compiled_module_is_found_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(da.legacy_modules(d, ["Pipeline.Surface.Verify"]),
+                             {"Pipeline.Surface.Verify": []})
+
+    def test_fingerprints_must_cover_every_legacy_module(self):
+        text = "legacymodule\tPipeline.Surface.Tr.Accept\nlegacy\t01\tPipeline.Surface.Tr.x"
+        with self.assertRaises(da.AuditError):
+            da.legacy_prints(text, ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Verify"])
+        self.assertEqual(da.legacy_prints(text, ["Pipeline.Surface.Tr.Accept"]),
+                         {"01": "Pipeline.Surface.Tr.x"})
 
     def test_the_walk_never_imports_legacy_modules(self):
-        c = config(imports=["C"], legacy=["Pipeline.Surface.Tr"],
-                   legacy_imports=["Pipeline.Surface.Tr.Accept"])
+        c = config(imports=["C"], legacy=["Pipeline.Surface.Tr"])
+        legacy = da.legacy_source(c, ["Pipeline.Surface.Tr.Accept"])
         self.assertNotIn("Pipeline.Surface.Tr.Accept", da.audit_source(c))
-        self.assertIn("import Pipeline.Surface.Tr.Accept\n", da.legacy_source(c))
-        self.assertNotIn("import C\n", da.legacy_source(c))
+        self.assertIn("import Pipeline.Surface.Tr.Accept\n", legacy)
+        self.assertNotIn("import C\n", legacy)
 
 
 class Diffs(unittest.TestCase):
     def test_new_gone_and_changed_constants_are_named(self):
         old = da.Report.parse(RAW).inventory()
         new = da.Report.parse(RAW.replace("00000000000000bb", "00000000000000bd")
-                              .replace("const\tC.impl\tC\tdef\t00000000000000cc\tcompiled",
-                                       "const\tC.copy\tC\tdef\t00000000000000ee\tkernel")).inventory()
+                              .replace("const\tC.impl\tC\tdef\t00000000000000cc\t00000000000000ff\tcompiled",
+                                       "const\tC.copy\tC\tdef\t00000000000000ee\t00000000000000ff\tkernel")).inventory()
         d = da.diff(old, new)
         self.assertTrue(any(l.startswith("~ const\tC.Good") for l in d))
         self.assertTrue(any(l.startswith("+ const\tC.copy") for l in d))
         self.assertTrue(any(l.startswith("- const\tC.impl") for l in d))
+
+    def test_a_body_pointed_at_an_identical_twin_is_a_change(self):
+        old = da.Report.parse(RAW).inventory()
+        new = da.Report.parse(RAW.replace("C.Good\tC\tdef\t00000000000000bb\t00000000000000ff",
+                                          "C.Good\tC\tdef\t00000000000000bb\t00000000000000fe")).inventory()
+        self.assertTrue(any(l.startswith("~ const\tC.Good") for l in da.diff(old, new)))
 
     def test_header_comments_are_not_compared(self):
         lines = da.Report.parse(RAW).inventory()

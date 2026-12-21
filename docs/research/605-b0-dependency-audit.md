@@ -76,9 +76,9 @@ audit.
 - **Copies.** A definition copied out of a forbidden module and renamed
   passes every name and module check. Two mechanisms catch it:
   1. **Architectural inventory diff.** The reviewed inventory lists every
-     non-core constant reached, with its module and a structural
-     fingerprint. Any new constant, removed constant, or changed
-     fingerprint is a diff, and the strict mode refuses an unreviewed diff.
+     non-core constant reached, with its module, a structural
+     fingerprint and a qualified identity (change 7). Any new constant,
+     removed constant, or changed fingerprint or identity is a diff, and the strict mode refuses an unreviewed diff.
      A copy appears there as a new constant in a contract module. A
      reviewer must then accept it.
   2. **Legacy fingerprint match.** The structural fingerprint is computed
@@ -121,11 +121,11 @@ The inventory is a UTF-8 text file. Its lines are sorted within each
 section, with tab-separated fields, so that a diff is reviewable:
 
 ```
-# b0-dep-audit inventory v1
+# b0-dep-audit inventory v2
 toolchain <lean version>
 root <name> <statement fingerprint> <sha256 of the statement's pp.all print>
 module <name> <kernel|compiled|import-only>
-const <name> <module> <kind> <fingerprint> <via: kernel|compiled>
+const <name> <module> <kind> <fingerprint> <identity> <via: kernel|compiled>
 trust <name> <axiom|opaque|implemented_by T|extern>
 copy <name> <legacy name>
 forbidden <name> <module> <path root -> ... -> name>
@@ -211,3 +211,20 @@ point.
    legacy module's private copies of them. The B0 v1 `Run.verified` at
    f4cbf11a7 reached 16 such constants in `Tr.FragmentBlocks` and
    `Tr.FragmentFields` that its own build never had.
+6. Legacy fingerprints cover every configured legacy module. The
+   separate process loads every compiled module under each `legacy`
+   prefix on the Lean path, the audit fails if a prefix has none, and it
+   fails unless the process reports loading exactly those modules. The
+   `legacy-import` directive is gone. Before this, both B0 configs listed
+   only `Tr` modules, so a renamed copy of `Pipeline.Surface.OfElab`
+   (`Verify.lean:40-41`) passed unrecognised. The `VerifyCopy` control
+   shows it now, and the pre-fix checker missed it.
+7. Each `const` line pins an identity: a 64-bit hash of the constant's
+   own declaration with every reference by qualified name (for an
+   inductive, also its constructor and family names). The name-free
+   fingerprint is kept for copy matching. Two structurally identical
+   inductives share a fingerprint, so pointing `def pick : Type := B` at
+   `A` changed nothing the inventory recorded and could weaken
+   `P A ∧ P pick`. The `Pick` control shows the identity change, which
+   the pre-fix checker did not report. Changes 6 and 7 followed an
+   independent review of 2ab81d50e.

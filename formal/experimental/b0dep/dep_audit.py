@@ -27,9 +27,10 @@ LEAN_VERSION = "v4.37.0"
 LEAN = Path.home() / f".elan/toolchains/leanprover--lean4---{LEAN_VERSION}/bin/lean"
 DEFAULT_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
 HEADER = [
-    "# b0-dep-audit inventory v1. Rewritten only by dep_audit.py audit --inventory; review every change.",
+    "# b0-dep-audit inventory v2. Rewritten only by dep_audit.py audit --inventory; review every change.",
     "# trust: the Lean kernel and the core library (Init, Std, Lean), its compiled code included.",
     "# fingerprints: 64-bit name-free Merkle hashes; statements are also pinned by SHA-256.",
+    "# const: name, module, kind, fingerprint, 64-bit identity of its own body by qualified references, via.",
 ]
 
 
@@ -48,7 +49,6 @@ class Config:
     roots: list[str] = field(default_factory=list)
     forbid: list[str] = field(default_factory=list)
     legacy: list[str] = field(default_factory=list)
-    legacy_imports: list[str] = field(default_factory=list)
     axioms: list[str] = field(default_factory=list)
     inventory: Path | None = None
 
@@ -70,8 +70,6 @@ class Config:
                 c.forbid.append(value)
             elif key == "legacy":
                 c.legacy.append(value)
-            elif key == "legacy-import":
-                c.legacy_imports.append(value)
             elif key == "axiom":
                 c.axioms.append(value)
             elif key == "inventory":
@@ -80,8 +78,6 @@ class Config:
                 raise AuditError(f"dep audit: {path}:{n}: unknown directive {key}")
         require(bool(c.roots), f"{path}: no root")
         require(bool(c.forbid), f"{path}: no forbid")
-        require(bool(c.legacy) == bool(c.legacy_imports),
-                f"{path}: legacy and legacy-import go together")
         if not c.axioms:
             c.axioms = list(DEFAULT_AXIOMS)
         return c
@@ -134,19 +130,43 @@ def audit_source(c: Config) -> str:
     return lean_source(c, c.imports, "report")
 
 
-def legacy_source(c: Config) -> str:
-    """Legacy fingerprints come from a separate environment."""
-    return lean_source(c, c.legacy_imports, "legacyPrints")
+def legacy_modules(lean_path: str, prefixes: list[str]) -> dict[str, list[str]]:
+    """Every compiled module under each legacy prefix on the Lean path."""
+    out: dict[str, list[str]] = {p: [] for p in prefixes}
+    for root in (Path(d) for d in lean_path.split(":") if d):
+        for p in prefixes:
+            rel = Path(*p.split("."))
+            found = [root / rel.with_suffix(".olean")] if (root / rel.with_suffix(".olean")).is_file() else []
+            if (root / rel).is_dir():
+                found += sorted((root / rel).rglob("*.olean"))
+            for f in found:
+                name = ".".join(f.relative_to(root).with_suffix("").parts)
+                if name not in out[p]:
+                    out[p].append(name)
+    return {p: sorted(ms) for p, ms in out.items()}
 
 
-def legacy_prints(text: str) -> dict[str, str]:
-    """Fingerprint to legacy name, the least name when several share one."""
+def legacy_source(c: Config, modules: list[str]) -> str:
+    """Legacy fingerprints come from a separate environment that loads every
+    compiled module under every legacy prefix."""
+    return lean_source(c, modules, "legacyPrints")
+
+
+def legacy_prints(text: str, modules: list[str] | None = None) -> dict[str, str]:
+    """Fingerprint to legacy name, the least name when several share one.
+    With `modules`, fail unless the run loaded exactly those legacy modules."""
     out: dict[str, str] = {}
+    loaded: set[str] = set()
     for line in text.splitlines():
         tag, _, rest = line.partition("\t")
         if tag == "legacy":
             fp, name = rest.split("\t")
             out[fp] = min(out.get(fp, name), name)
+        elif tag == "legacymodule":
+            loaded.add(rest)
+    if modules is not None:
+        require(loaded == set(modules), f"legacy fingerprints cover {sorted(loaded)}, "
+                                        f"not every configured legacy module {sorted(modules)}")
     return out
 
 
@@ -154,7 +174,7 @@ def legacy_prints(text: str) -> dict[str, str]:
 class Report:
     roots: dict[str, tuple[str, str, str]] = field(default_factory=dict)  # fp, sha, module
     imports: set[tuple[str, str]] = field(default_factory=set)
-    consts: dict[str, tuple[str, str, str, str]] = field(default_factory=dict)  # module kind fp via
+    consts: dict[str, tuple[str, str, str, str, str]] = field(default_factory=dict)  # module kind fp id via
     trust: set[tuple[str, str]] = field(default_factory=set)
     axioms: set[str] = field(default_factory=set)
     candidates: set[str] = field(default_factory=set)
@@ -180,7 +200,7 @@ class Report:
             elif tag == "import":
                 r.imports.add((f[0], f[1]))
             elif tag == "const":
-                r.consts[f[0]] = (f[1], f[2], f[3], f[4])
+                r.consts[f[0]] = (f[1], f[2], f[3], f[4], f[5])
             elif tag == "trust":
                 r.trust.add((f[0], f[1]))
             elif tag == "axiom":
@@ -202,7 +222,7 @@ class Report:
 
     def modules(self) -> dict[str, str]:
         out: dict[str, str] = {}
-        for module, _, _, via in self.consts.values():
+        for module, _, _, _, via in self.consts.values():
             if out.get(module) != "kernel":
                 out[module] = via
         return out
@@ -213,7 +233,8 @@ class Report:
         lines += sorted(f"root\t{n}\t{fp}\t{sha}\t{m}" for n, (fp, sha, m) in self.roots.items())
         lines += sorted(f"import\t{r}\t{m}" for r, m in self.imports)
         lines += sorted(f"module\t{m}\t{v}" for m, v in mods.items())
-        lines += sorted(f"const\t{n}\t{m}\t{k}\t{fp}\t{v}" for n, (m, k, fp, v) in self.consts.items())
+        lines += sorted(f"const\t{n}\t{m}\t{k}\t{fp}\t{i}\t{v}"
+                        for n, (m, k, fp, i, v) in self.consts.items())
         lines += sorted(f"trust\t{n}\t{t}" for n, t in self.trust)
         lines += sorted(f"axiom\t{n}" for n in self.axioms)
         lines += sorted(f"copy\t{n}\t{l}" for n, l in self.copies)
@@ -231,7 +252,7 @@ def failures(r: Report, c: Config) -> list[str]:
     out += [f"copy {n} of legacy {l}" for n, l in sorted(r.copies)]
     out += [f"axiom {a} is not allowed" for a in sorted(r.axioms) if a not in c.axioms]
     for n, t in sorted(r.trust):
-        if t == "unsafe" and r.consts.get(n, ("", "", "", ""))[3] == "kernel":
+        if t == "unsafe" and r.consts.get(n, ("", "", "", "", ""))[4] == "kernel":
             out.append(f"unsafe {n} in the kernel closure")
     return out
 
@@ -277,11 +298,14 @@ def audit(runner: Path, lean_path: str, c: Config, out: Path, write_inventory: b
     (work / "report.txt").write_text(text)
     legacy: dict[str, str] = {}
     if c.legacy:
-        (work / "Legacy.lean").write_text(legacy_source(c))
+        found = legacy_modules(lean_path, c.legacy)
+        for prefix, modules in found.items():
+            require(bool(modules), f"legacy prefix {prefix} has no compiled module on the Lean path")
+        modules = sorted({m for ms in found.values() for m in ms})
+        (work / "Legacy.lean").write_text(legacy_source(c, modules))
         prints = run_lean(runner, f"{tool}:{lean_path}", work, "Legacy.lean")
         (work / "legacy.txt").write_text(prints)
-        legacy = legacy_prints(prints)
-        require(bool(legacy), "no legacy fingerprints: check legacy-import")
+        legacy = legacy_prints(prints, modules)
     report = Report.parse(text, legacy)
     lines = report.inventory()
     (out / "inventory.txt").write_text("\n".join(lines) + "\n")

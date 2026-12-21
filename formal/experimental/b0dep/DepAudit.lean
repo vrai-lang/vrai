@@ -182,6 +182,18 @@ def bodyHash (info : ConstantInfo) (params : List Name) (ref : Name → UInt64) 
       (mixHash base (hash r.numMotives))
   | _ => base
 
+/-- A 64-bit hash of a constant's own declaration in which every reference
+is by qualified name, unlike a fingerprint. Two structurally identical but
+distinct constants differ, so pointing a definition at one instead of the
+other changes its line. Theorems contribute their statement only. -/
+def identityHash (info : ConstantInfo) : UInt64 :=
+  let base := bodyHash info info.levelParams fun m => mixHash 23 (hash m)
+  match info with
+  | .inductInfo i => (i.all ++ i.ctors).foldl (fun a n => mixHash a (hash n)) base
+  | .ctorInfo c => mixHash base (hash c.induct)
+  | .recInfo r => r.all.foldl (fun a n => mixHash a (hash n)) base
+  | _ => base
+
 /-- Tarjan's strongly connected components of `nodes` under `next`, sinks
 first. -/
 def sccs (nodes : Array Name) (next : Name → Array Name) : Array (Array Name) := Id.run do
@@ -349,7 +361,7 @@ def report (c : Config) : MetaM Unit := do
       | .axiomInfo _ => "axiom" | .defnInfo _ => "def" | .thmInfo _ => "theorem"
       | .opaqueInfo _ => "opaque" | .quotInfo _ => "quot" | .inductInfo _ => "inductive"
       | .ctorInfo _ => "ctor" | .recInfo _ => "rec"
-    IO.println s!"const\t{n}\t{m}\t{kind}\t{hex (fp.getD n 0)}\t{info.via.render}"
+    IO.println s!"const\t{n}\t{m}\t{kind}\t{hex (fp.getD n 0)}\t{hex (identityHash ci)}\t{info.via.render}"
     if ci matches .axiomInfo _ then IO.println s!"axiom\t{n}"
     for t in trustOf env n do IO.println s!"trust\t{n}\t{t}"
     if forbidden c m then
@@ -365,6 +377,8 @@ def legacyPrints (c : Config) : MetaM Unit := do
   let env ← getEnv
   let names := (env.header.moduleNames.zip env.header.moduleData).foldl (init := #[])
     fun acc (m, d) => if isLegacy c m then acc ++ d.constNames else acc
+  for m in env.header.moduleNames do
+    if isLegacy c m then IO.println s!"legacymodule\t{m}"
   let fp := fingerprints env names
   for n in names do
     if copyCandidate env n then

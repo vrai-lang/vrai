@@ -11,7 +11,6 @@ import dep_audit as da
 
 FIX = da.HERE / "Fixtures"
 FORBID = ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"]
-LEGACY_IMPORTS = ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Tr.Fragment", "Pipeline.Surface.Verify"]
 
 
 @dataclass
@@ -45,6 +44,8 @@ CONTROLS = [
     Control("copied and renamed legacy definition", "B0Fix.Copy", "B0Fix.Copy.copied",
             ["copy B0Fix.Copy.Tm.and of legacy Pipeline.Surface.Tr.Tm.and",
              "copy B0Fix.Copy.Tm of legacy Pipeline.Surface.Tr.Tm"]),
+    Control("copied and renamed Verify definition", "B0Fix.VerifyCopy", "B0Fix.VerifyCopy.copied",
+            ["copy B0Fix.VerifyCopy.Elaborates of legacy Pipeline.Surface.OfElab"]),
 ]
 
 # Variants of B0Fix.Contract, each audited against the base variant's
@@ -74,7 +75,6 @@ def build(runner: Path, legacy_path: str, src: Path, dest: Path, strict: bool = 
 def config(module: str, root: str, inventory: Path | None, legacy: bool = True) -> da.Config:
     return da.Config(imports=[module], roots=[root], forbid=FORBID,
                      legacy=FORBID if legacy else [],
-                     legacy_imports=LEGACY_IMPORTS if legacy else [],
                      axioms=list(da.DEFAULT_AXIOMS), inventory=inventory)
 
 
@@ -124,6 +124,28 @@ def run(runner: Path, legacy_path: str, out: Path) -> int:
                      config("B0Fix.Contract", "B0Fix.Contract.contract", inv), out / f"variant_{name}",
                      False)
         good &= verdict(f"contract {name}", r, expect)
+    # A definition pointed at a structurally identical twin changes only its identity.
+    pick = out / "pick_base"
+    build(runner, legacy_path, FIX / "pick/base", pick)
+    inv = out / "pick.inventory"
+    first = da.audit(runner, f"{pick}:{legacy_path}",
+                     config("B0Fix.Pick", "B0Fix.Pick.contract", inv), out / "pick0", True)
+    good &= verdict("pick base: inventory written", first, [])
+    d = out / "pick_swapped"
+    build(runner, legacy_path, FIX / "pick/swapped", d)
+    r = da.audit(runner, f"{d}:{legacy_path}", config("B0Fix.Pick", "B0Fix.Pick.contract", inv),
+                 out / "pick1", False)
+    good &= verdict("pick pointed at the identical twin", r, ["~ const\tB0Fix.Pick.pick"])
+    # A legacy prefix with no compiled module fails closed.
+    missing = config("B0Fix.Clean", "B0Fix.Clean.clean", None)
+    missing.legacy = [*missing.legacy, "Pipeline.Surface.NoSuchLegacy"]
+    try:
+        da.audit(runner, lp, missing, out / "missing_legacy", False)
+        refused = False
+    except da.AuditError as e:
+        refused = "Pipeline.Surface.NoSuchLegacy has no compiled module" in str(e)
+    print(f"{'ok  ' if refused else 'BAD '} legacy prefix with no module: refused={refused}", flush=True)
+    good &= refused
     # Without legacy fingerprints the copy is still refused, by the inventory diff alone.
     d = out / "contract_copied"
     r = da.audit(runner, f"{d}:{legacy_path}",
