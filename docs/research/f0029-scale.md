@@ -3,11 +3,15 @@
 The benchmark uses one explicit Rust VM search per size on a new install
 of the experimental B3 checker. It does not issue a receipt. The
 [workflow](../../.github/workflows/scale-553.yml) calls the
-[`chunked` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+[`specialized` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
 Ubuntu 24.04 x64. It records the image revision, CPU, CPU quota, available
 memory, toolchains and source revision. Each job starts with an empty build
-directory and restores no compiled objects. The `baseline` recipe retains
-the CP6 comparison.
+directory and restores no compiled objects. The `baseline`, `chunked` and
+`parallel` recipes retain the earlier comparisons.
+
+[Second series CP12](#specialized-decoder-second-series-cp712)
+met the experimental IR target in 43.947 s with four kernel processes
+and in 50.947 s with three on the same 10,000-state packet.
 
 ## What counts
 
@@ -424,3 +428,98 @@ group under the same aggregate limit and a proved collision-safe
 specialization of just the uniqueness decision, preserving the result
 of the entire shared decoder on arbitrary inputs. Keep the production
 checker, its pins and the reviewed block proofs unchanged.
+
+## Specialized decoder, second series CP7–12
+
+**10,000 states proved in 43.947 s at 5.937 GiB aggregate.** The
+[hosted run](https://github.com/vrai-lang/vrai/actions/runs/50720389944)
+on `ad905e019` used the original Rust packet, the stock Lean 4.37.0
+kernel and the unchanged `CoverOK` and `CertifiedRun.safe` proofs.
+This single run of the ring fixture meets the IR cover target. Its
+times do not predict every hosted CPU, branching model or full receipt.
+
+### What changed
+
+* [Unique.check_eq](../../formal/experimental/scale/Unique.lean)
+  proves the indexed uniqueness test equals `decide xs.Nodup` for
+  every list and every key function. A hash map locates a bucket.
+  Equality in that bucket is structural. Even assigning all values to
+  a single key preserves the result, though it loses the speedup.
+* [ExactDecode](../../formal/experimental/scale/ExactDecode.lean)
+  unfolds the shared Rust packet decoder and rewrites only that decision.
+  `exact_decode` proves identical success or error, including the full
+  result, for every JSON input. It requires no injectivity assumption
+  about the chosen serialized key. The production decoder and its pins
+  are unchanged. The first [preflight](https://github.com/vrai-lang/vrai/actions/runs/50719462381)
+  failed on a deprecated conditional rewrite name. The
+  [corrected run](https://github.com/vrai-lang/vrai/actions/runs/50719585223)
+  rebuilt 183 dependencies. Both theorems used only standard axioms.
+* The [scheduler](../../formal/experimental/scale/Schedule.lean) can
+  quote that specialized result through the same continuation check.
+  Each [timed attempt](../../ci/experimental/scale/shards.py)
+  builds its own fresh packet object. Up to four processes check the
+  same 64-row blocks as before. Neither guard changed. The join requires
+  every block, exact ordered rows and initialization. There was no
+  change to the trusted input quotation or use of execution as proof.
+
+### Timings
+
+The runner exposed an AMD EPYC 9V74, two cores, four logical CPUs,
+16,367,500 KiB of RAM, Ubuntu 24.04.5 x64 image `20261129.29.1`,
+Rust 1.97.1 and Python 3.12.3. Cold installation took **936.36 s**
+(297 shared modules in 531.654 s, installation peak 1,762,284 KiB).
+The Rust test collector took 26.77 s to build and the seven probe
+modules took 3.55 s. All three costs are separate from fresh verification.
+The timer includes preflight, generating the packet and group modules,
+checking their integrity, kernel work and auditing through the final join.
+At 100 states there were only two blocks to check.
+
+| States | Rust capture s | Fresh module s | Groups s | Join s | Total s | Added ms/state | Aggregate GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1.896 | 0.479 | 1.123 | 0.458 | 2.078 | | 2.850 |
+| 625 | 1.866 | 0.519 | 3.299 | 0.500 | 4.339 | 4.31 | 5.965 |
+| 1,000 | 1.887 | 0.540 | 4.614 | 0.530 | 5.705 | 3.64 | 5.894 |
+| 2,500 | 1.982 | 0.631 | 10.853 | 0.643 | 12.152 | 4.30 | 5.950 |
+| 5,000 | 2.151 | 0.825 | 20.388 | 0.836 | 22.079 | 3.97 | 5.948 |
+| 10,000 | 2.437 | 1.242 | 41.404 | 1.264 | 43.947 | 4.37 | 5.937 |
+
+An unweighted linear fit to the six total times gives an estimated
+1.54 s fixed cost plus 4.22 ms per state. The last interval added
+4.20 ms/state for the groups alone. They accounted for 94.2% of the
+10,000-state wall time, using 158.32 CPU seconds over 41.40 wall seconds.
+
+All three 10,000-state measurements below used Rust packet SHA-256
+`ff5e0df1261a519ed2ef27f8d6991d52303afc370e4964e072013a6a7dfb2eca`.
+The serial module preparation and final join are included in every total.
+
+| Decoder | Processes in group stage | Total s | CPU s | Aggregate GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Specialized | 4 | 43.947 | 160.82 | 5.937 |
+| Specialized | 3 | 50.947 | 136.57 | 4.406 |
+| Original | 4 | 61.067 | 177.47 | 5.968 |
+
+Holding the process count at four, specialization saved 17.12 s overall.
+Separate diagnostic calls measured 16.599 s for the original decode and
+0.145 s for the specialized one. The fourth worker saved 7.00 s relative
+to three with the same specialization, costing 1.53 GiB of aggregate
+peak and 24.25 additional CPU seconds. These comparisons use the same
+machine and packet. They are single observations.
+
+### Checks and driver boundary
+
+All eight joins reported both audited endpoints with only
+`propext`, `Classical.choice` and `Quot.sound`. Six fresh nonces and all
+packet digests matched. Both decoders returned the same ordered rows and
+rejected a count-preserving duplicate at every size. The constant-key
+and nominal collision controls passed. The unchanged 100-state retained
+row and four successor rejection controls took 0.616 s separately.
+All 18 accounting tests and the hosted log scan passed.
+
+The intended driver consumer is the closure case in
+[RustSearch.validateRows](../../formal/experimental/f0029/RustSearch.lean).
+Integration must bind the joined theorem to the exact loaded IR context
+and packet rows there. It must also retain shape and distinctness evidence,
+F0020 validation, source and core correspondence and safety, request
+alignment, order eligibility and the sole `Run.verified` issuance gate.
+This experiment replaces none of those checks. In particular the decoder
+speedup does not discharge the separate shape proof.
