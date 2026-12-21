@@ -72,8 +72,9 @@ def build(runner: Path, legacy_path: str, src: Path, dest: Path, strict: bool = 
 
 
 def config(module: str, root: str, inventory: Path | None, legacy: bool = True) -> da.Config:
-    return da.Config(imports=[module, *(LEGACY_IMPORTS if legacy else [])], roots=[root],
-                     forbid=FORBID, legacy=FORBID if legacy else [],
+    return da.Config(imports=[module], roots=[root], forbid=FORBID,
+                     legacy=FORBID if legacy else [],
+                     legacy_imports=LEGACY_IMPORTS if legacy else [],
                      axioms=list(da.DEFAULT_AXIOMS), inventory=inventory)
 
 

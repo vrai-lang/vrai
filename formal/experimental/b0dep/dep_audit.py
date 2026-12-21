@@ -48,6 +48,7 @@ class Config:
     roots: list[str] = field(default_factory=list)
     forbid: list[str] = field(default_factory=list)
     legacy: list[str] = field(default_factory=list)
+    legacy_imports: list[str] = field(default_factory=list)
     axioms: list[str] = field(default_factory=list)
     inventory: Path | None = None
 
@@ -69,6 +70,8 @@ class Config:
                 c.forbid.append(value)
             elif key == "legacy":
                 c.legacy.append(value)
+            elif key == "legacy-import":
+                c.legacy_imports.append(value)
             elif key == "axiom":
                 c.axioms.append(value)
             elif key == "inventory":
@@ -77,6 +80,8 @@ class Config:
                 raise AuditError(f"dep audit: {path}:{n}: unknown directive {key}")
         require(bool(c.roots), f"{path}: no root")
         require(bool(c.forbid), f"{path}: no forbid")
+        require(bool(c.legacy) == bool(c.legacy_imports),
+                f"{path}: legacy and legacy-import go together")
         if not c.axioms:
             c.axioms = list(DEFAULT_AXIOMS)
         return c
@@ -116,12 +121,33 @@ def build_tool(runner: Path, out: Path) -> Path:
     return tool
 
 
-def audit_source(c: Config) -> str:
-    imports = "".join(f"import {m}\n" for m in dict.fromkeys(c.imports))
+def lean_source(c: Config, imports: list[str], entry: str) -> str:
+    lines = "".join(f"import {m}\n" for m in dict.fromkeys(imports))
     names = lambda xs: "#[" + ", ".join(lean_name(x) for x in xs) + "]"
-    return (f"import DepAudit\n{imports}\nopen Lean Elab Command in\n"
-            f"run_cmd liftTermElabM do\n  B0Dep.report {{ roots := {names(c.roots)}, "
+    return (f"import DepAudit\n{lines}\nopen Lean Elab Command in\n"
+            f"run_cmd liftTermElabM do\n  B0Dep.{entry} {{ roots := {names(c.roots)}, "
             f"forbid := {names(c.forbid)}, legacy := {names(c.legacy)} }}\n")
+
+
+def audit_source(c: Config) -> str:
+    """The walk sees the subject's imports only."""
+    return lean_source(c, c.imports, "report")
+
+
+def legacy_source(c: Config) -> str:
+    """Legacy fingerprints come from a separate environment."""
+    return lean_source(c, c.legacy_imports, "legacyPrints")
+
+
+def legacy_prints(text: str) -> dict[str, str]:
+    """Fingerprint to legacy name, the least name when several share one."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        tag, _, rest = line.partition("\t")
+        if tag == "legacy":
+            fp, name = rest.split("\t")
+            out[fp] = min(out.get(fp, name), name)
+    return out
 
 
 @dataclass
@@ -131,12 +157,14 @@ class Report:
     consts: dict[str, tuple[str, str, str, str]] = field(default_factory=dict)  # module kind fp via
     trust: set[tuple[str, str]] = field(default_factory=set)
     axioms: set[str] = field(default_factory=set)
+    candidates: set[str] = field(default_factory=set)
     copies: set[tuple[str, str]] = field(default_factory=set)
     forbidden: set[tuple[str, str, str, str]] = field(default_factory=set)
     toolchain: str = ""
 
     @staticmethod
-    def parse(text: str) -> "Report":
+    def parse(text: str, legacy: dict[str, str] | None = None) -> "Report":
+        """Parse a report; `legacy` maps fingerprints to legacy names."""
         r = Report()
         statements: dict[str, str] = {}
         pending: dict[str, tuple[str, str]] = {}
@@ -157,8 +185,8 @@ class Report:
                 r.trust.add((f[0], f[1]))
             elif tag == "axiom":
                 r.axioms.add(f[0])
-            elif tag == "copy":
-                r.copies.add((f[0], f[1]))
+            elif tag == "candidate":
+                r.candidates.add(f[0])
             elif tag == "forbidden":
                 r.forbidden.add((f[0], f[1], f[2], f[3]))
         for name, (fp, module) in pending.items():
@@ -166,6 +194,10 @@ class Report:
             sha = hashlib.sha256(statements[name].encode()).hexdigest()
             r.roots[name] = (fp, sha, module)
         require(bool(r.toolchain) and bool(r.roots), "DepAudit printed no report")
+        for n in r.candidates:
+            match = (legacy or {}).get(r.consts[n][2])
+            if match is not None:
+                r.copies.add((n, match))
         return r
 
     def modules(self) -> dict[str, str]:
@@ -243,7 +275,14 @@ def audit(runner: Path, lean_path: str, c: Config, out: Path, write_inventory: b
     (work / "Audit.lean").write_text(audit_source(c))
     text = run_lean(runner, f"{tool}:{lean_path}", work, "Audit.lean")
     (work / "report.txt").write_text(text)
-    report = Report.parse(text)
+    legacy: dict[str, str] = {}
+    if c.legacy:
+        (work / "Legacy.lean").write_text(legacy_source(c))
+        prints = run_lean(runner, f"{tool}:{lean_path}", work, "Legacy.lean")
+        (work / "legacy.txt").write_text(prints)
+        legacy = legacy_prints(prints)
+        require(bool(legacy), "no legacy fingerprints: check legacy-import")
+    report = Report.parse(text, legacy)
     lines = report.inventory()
     (out / "inventory.txt").write_text("\n".join(lines) + "\n")
     changes: list[str] = []

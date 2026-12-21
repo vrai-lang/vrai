@@ -326,14 +326,7 @@ def report (c : Config) : MetaM Unit := do
   for r in c.roots do
     unless env.contains r do throwError "unknown root {r}"
   let reached := walk env c.roots
-  let legacyConsts := (env.header.moduleNames.zip env.header.moduleData).foldl (init := #[])
-    fun acc (m, d) => if isLegacy c m then acc ++ d.constNames else acc
-  let fp := fingerprints env (c.roots ++ reached.keys.toArray ++ legacyConsts)
-  let legacyByFp : Std.HashMap UInt64 Name := legacyConsts.foldl (init := {}) fun m n =>
-    if !copyCandidate env n then m else
-    match fp[n]? with
-    | some h => if m.contains h then m else m.insert h n
-    | none => m
+  let fp := fingerprints env (c.roots ++ reached.keys.toArray)
   IO.println s!"toolchain\t{Lean.versionString}"
   for r in c.roots do
     let info ← getConstInfo r
@@ -362,7 +355,19 @@ def report (c : Config) : MetaM Unit := do
     if forbidden c m then
       IO.println s!"forbidden\t{n}\t{m}\t{info.via.render}\t{render (pathTo reached n)}"
     else if !isLegacy c m && copyCandidate env n then
-      if let some h := fp[n]? then
-        if let some l := legacyByFp[h]? then IO.println s!"copy\t{n}\t{l}"
+      IO.println s!"candidate\t{n}"
+
+/-- The fingerprint of every copy candidate in a legacy module. This runs
+in its own process: importing legacy modules beside the subject would
+change which module's copy of a shared auxiliary declaration (a match
+splitter, say) the subject's walk sees. -/
+def legacyPrints (c : Config) : MetaM Unit := do
+  let env ← getEnv
+  let names := (env.header.moduleNames.zip env.header.moduleData).foldl (init := #[])
+    fun acc (m, d) => if isLegacy c m then acc ++ d.constNames else acc
+  let fp := fingerprints env names
+  for n in names do
+    if copyCandidate env n then
+      if let some h := fp[n]? then IO.println s!"legacy\t{hex h}\t{n}"
 
 end B0Dep

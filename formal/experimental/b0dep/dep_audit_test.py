@@ -1,6 +1,8 @@
 """Unit tests for the inventory, verdict and diff logic of dep_audit.py.
 The Lean side is covered by `dep_audit.py controls`."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import dep_audit as da
 
@@ -76,8 +78,32 @@ class Verdicts(unittest.TestCase):
         self.assertIn("unsafe C.impl in the kernel closure", da.failures(da.Report.parse(raw), config()))
 
     def test_copy_fails_even_when_reviewed(self):
-        f = da.failures(da.Report.parse(RAW + "\ncopy\tC.Tm\tPipeline.Surface.Tr.Tm"), config())
-        self.assertIn("copy C.Tm of legacy Pipeline.Surface.Tr.Tm", f)
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Tm")
+        f = da.failures(da.Report.parse(RAW + "\ncandidate\tC.Good", legacy), config())
+        self.assertIn("copy C.Good of legacy Pipeline.Surface.Tr.Tm", f)
+
+    def test_only_candidates_match_legacy_fingerprints(self):
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Tm")
+        self.assertEqual(da.Report.parse(RAW, legacy).copies, set())
+
+    def test_shared_legacy_fingerprint_names_the_least_legacy_name(self):
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Z\n"
+                                  "legacy\t00000000000000bb\tPipeline.Surface.Tr.A")
+        self.assertEqual(legacy, {"00000000000000bb": "Pipeline.Surface.Tr.A"})
+
+    def test_legacy_matching_needs_its_own_imports(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "c.conf"
+            path.write_text("root C.contract\nforbid Pipeline.Surface.Tr\nlegacy Pipeline.Surface.Tr\n")
+            with self.assertRaises(da.AuditError):
+                da.Config.parse(path)
+
+    def test_the_walk_never_imports_legacy_modules(self):
+        c = config(imports=["C"], legacy=["Pipeline.Surface.Tr"],
+                   legacy_imports=["Pipeline.Surface.Tr.Accept"])
+        self.assertNotIn("Pipeline.Surface.Tr.Accept", da.audit_source(c))
+        self.assertIn("import Pipeline.Surface.Tr.Accept\n", da.legacy_source(c))
+        self.assertNotIn("import C\n", da.legacy_source(c))
 
 
 class Diffs(unittest.TestCase):
