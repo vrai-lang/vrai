@@ -1,0 +1,34 @@
+# A fresh scratch directory, separate from both the B0 and B1 worktrees.
+stage out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    d="{{out}}"
+    [[ "$d" == /private/tmp/* ]]
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface/Check
+    cp ../../Surface/Surface/{Syntax,Effects,Pure}.lean "$d/src/Surface/"
+    cp ../../Surface/Surface/Check/{Base,Expr,Model}.lean "$d/src/Surface/Check/"
+    cp ../scope/ScopeIdentity.lean ../semantics/Sem{Observation,Value,Frame,Eval,System,Check,Verdict}.lean F0*.lean "$d/src/"
+    git show b77330cc794a4de8cd5c1830459ac1749e0f3c91:formal/experimental/b1feas/B1Work.lean > "$d/src/B1Work.lean"
+    for m in Surface/Syntax ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Check,Verdict} \
+             F0{Induction,Graph,Input,Scalar,Controls} Surface/{Effects,Pure,Check/Base,Check/Expr,Check/Model} \
+             B1Work F0Ordinary; do
+        case "$m" in
+            F0*) echo "$m -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15" ;;
+            *) echo "$m" ;;
+        esac
+    done > "$d/plan"
+
+# Absolute lane_lean.py path and pinned stock Lean binary. Every process uses the guard.
+probe out lane lean: (stage out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    d="{{out}}"
+    cd "$d/src"
+    while read -r m opts; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 $opts \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done < "$d/plan"
