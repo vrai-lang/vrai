@@ -39,7 +39,7 @@ HARMLESS_SETTINGS = {"expect"}
 SEMANTIC = {
     "multi-file-or-based": "Import graph is not the entry alone, or the model has a base chain",
     "unparsed-file": "A graph file does not tokenize or parse at item level",
-    "model-header-not-plain": "Model header is anonymous, based or not the selected name",
+    "model-header-not-plain": "No parsed file declares an unbased model with the selected name, or the identity has a base chain",
     "item-type": "Extra type item",
     "item-enum": "Extra enum item",
     "item-trait": "Extra trait item",
@@ -58,7 +58,8 @@ SEMANTIC = {
     "setting-deadlock-checking": "deadlock setting absent or not false",
     "fairness-strict-admission": "Blocked by fairness at strict admission per the external 104-identity inventory (explicit fairness setting or fairness derived from the model); current snapshot only",
     "setting-extra-settings": "model sets something besides init, next, invariants, deadlock",
-    "setting-invariants-shape": "invariants is empty or not a list of Record::member",
+    "setting-invariants-shape": "invariants setting is an explicit empty list or has an entry that is not Record::member",
+    "setting-invariants-absent": "model has no invariants setting",
     "setting-constants": "model binds constants or domains (Const, Atoms or Type entries)",
     "setting-no-model-entries": "inventory has no init or next setting",
     "body-quantifier": "A body uses a quantifier (all, any, exists, choose, for)",
@@ -116,6 +117,7 @@ def catalog() -> dict:
     }
 
 
+MEMBER_REF = re.compile(r"[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*")
 ITEM_STARTS = e.ITEM_KEYWORDS | {"effect", "test"}
 
 
@@ -181,6 +183,7 @@ def classify(snapshot: str, identity: dict, files: dict[str, bytes]) -> dict:
     entry, model = identity["entry"], identity["model"]
     graph = identity["graph"]
     blockers: set[str] = set()
+    plain_header, unparsed = False, False
     source = files.get(entry, b"")
     ok, _, _ = e.eligibility(entry, graph, identity["base_chain"], model, source)
     if len(graph) != 1 or identity["base_chain"]:
@@ -198,6 +201,13 @@ def classify(snapshot: str, identity: dict, files: dict[str, bytes]) -> dict:
             blockers.add("setting-deadlock-checking")
     if "deadlock" not in names:
         blockers.add("setting-deadlock-checking")
+    invariants = [s for s in identity["settings"] if s["entry"] == "Set" and s["name"] == "invariants"]
+    if not invariants:
+        blockers.add("setting-invariants-absent")
+    if any(not s["items"] or not all(MEMBER_REF.fullmatch(i) for i in s["items"]) for s in invariants):
+        blockers.add("setting-invariants-shape")
+    if identity["base_chain"]:
+        blockers.add("model-header-not-plain")
     if names - {"init", "next", "invariants", "deadlock"} - set(SETTING_BLOCKERS):
         blockers.add("setting-extra-settings")
     if snapshot == "current" and (entry, model, identity.get("source_sha256")) in STRICT_FAIRNESS_CURRENT:
@@ -208,7 +218,9 @@ def classify(snapshot: str, identity: dict, files: dict[str, bytes]) -> dict:
             its = parse_items(toks)
         except (e.Refuse, UnicodeDecodeError):
             blockers.add("unparsed-file")
+            unparsed = True
             continue
+        plain_header |= any(it.kind == "model" and it.head == [model] for it in its)
         flat = [t for it in its for t in (it.body or [])]
         for it in its:
             body_text = " ".join(it.body or [])
@@ -251,6 +263,8 @@ def classify(snapshot: str, identity: dict, files: dict[str, bytes]) -> dict:
                 blockers.add("item-other")
         else:
             blockers |= _body_blockers(flat)
+    if not plain_header and not unparsed:
+        blockers.add("model-header-not-plain")
     if not ok and not blockers:
         blockers.add("other-body-form")
     present = blockers - set(HARMLESS)
