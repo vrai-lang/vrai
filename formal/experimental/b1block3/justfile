@@ -1,0 +1,17 @@
+# Fresh output, stock library and absolute guard and tool paths.
+base lane lean lib out:
+    just -f ../b1block2/justfile base "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
+    set -eu; for module in ScalarCosts ScalarAdmission ScalarLookup ScalarFormals ScalarHelpers \
+        ScalarSchedule ScalarGlobals ScalarActuals; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
+    done
+
+typed lane lean lib out:
+    set -eu; for module in TypedFrame TypedParams TypedLet TypedAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 6db060666 -- :/ ':(top,exclude)formal/experimental/b1block3'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block3-freeze.json"
+    cmp "{{out}}/block3-freeze.json" "{{root}}/freeze.json"
