@@ -1,0 +1,3 @@
+# Read-only scratch diagnostics. No installed toolchain or shared recipes.
+inventory:
+    python3 -I -B inventory.py
