@@ -121,7 +121,7 @@ of certification. A blocker frequency alone gives no marginal coverage.
 The **Experimental fragment census** workflow runs on relevant pushes
 to `codex/census-ci` and accepts manual dispatch once on the default
 branch. No added secrets are required. Each job checks out the producer
-separately at `93cf495066d3af0b5e9092e8f546f1eb1232b4c0` and checks the
+separately at `c0281b60f2d649c10cdde29a34c16084d08becf1` and checks the
 whole directory, including `census_fairness.py`, against that commit before import.
 `classifier.json` maps its relative file names to SHA-256 digests.
 The classifier digest covers the canonical bytes of that manifest,

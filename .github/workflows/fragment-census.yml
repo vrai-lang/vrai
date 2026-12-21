@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  PRODUCER_REVISION: 93cf495066d3af0b5e9092e8f546f1eb1232b4c0
+  PRODUCER_REVISION: c0281b60f2d649c10cdde29a34c16084d08becf1
   SHARDS: "3"
   PYTHONHASHSEED: "0"
 
