@@ -54,7 +54,7 @@ summarize log:
     python3 -B summary.py {{quote(log)}}
 
 test-accounting:
-    python3 -B -m unittest test_summary test_chunks
+    python3 -B -m unittest test_summary test_chunks test_shards
 
 # The bridge needs only the existing 273 graph and CoverOK, with no Rust installation.
 bridge out:
@@ -65,8 +65,7 @@ bridge out:
     [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
     python3 -IB bridge.py {{quote(out)}}
 
-# Each process includes the decoder, quotation and the whole set of workers.
-chunked out: test-accounting (capture out)
+prepare out: test-accounting (capture out)
     #!/usr/bin/env bash
     set -euo pipefail
     export LC_ALL=C
@@ -80,6 +79,14 @@ chunked out: test-accounting (capture out)
                 "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/$m.olean" "$m.lean"
         done)
     python3 -B -u chunks.py "$out" 100 controls
+
+# Each process includes the decoder, quotation and the whole set of workers.
+chunked out: (prepare out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
     for n in 100 625 1000 2500 5000 10000; do
         for mode in full local; do
             if python3 -B -u chunks.py "$out" "$n" "$mode"; then
@@ -92,3 +99,26 @@ chunked out: test-accounting (capture out)
             [[ $n -gt 1000 && $status -eq 124 ]] || exit "$status"
         done
     done
+
+# Groups import one packet object produced inside each timed attempt.
+parallel out: (prepare out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
+    for n in 100 625 1000 2500 5000 10000; do
+        if python3 -B -u shards.py "$out" "$n" 3; then
+            continue
+        else
+            status=$?
+        fi
+        [[ $n -gt 1000 && $status -eq 124 ]] || exit "$status"
+    done
+    for workers in 1 2; do
+        python3 -B -u shards.py "$out" 2500 "$workers"
+    done
+    for n in 100 625 1000 2500 5000 10000; do
+        python3 -B -u diagnostics.py "$out" "$n" Uniqueness
+    done
+    python3 -B -u diagnostics.py "$out" 625 Costs
