@@ -28,10 +28,15 @@ def compile_probe(name: str, output: Path) -> None:
                    cwd=root / "formal/experimental/scale",
                    env={"LEAN_PATH": f"{out}:{out / 'modules'}"}, check=True)
 
-decoder = sys.argv[2:] == ["decoder"]
-if decoder:
+targets = {
+    "closure": ("CertifiedRun.Cover", ["Indexed", "IndexedControls", "Chunks"]),
+    "decoder": ("RustSearchPacket", ["ExactDecode"]),
+    "rows": ("RustSearch", ["Indexed", "Chunks", "BoundRows"]),
+}
+module, probes = targets[sys.argv[2]]
+if module == "RustSearchPacket":
     compile_probe("Unique", out)
-visit("RustSearchPacket" if decoder else "CertifiedRun.Cover")
+visit(module)
 stage["compile_base"](out, lean, {k: v for k, v in edges.items() if k in needed})
-for name in (("ExactDecode",) if decoder else ("Indexed", "IndexedControls", "Chunks")):
+for name in probes:
     compile_probe(name, out / "modules")
