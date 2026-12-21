@@ -18,3 +18,9 @@ freeze root out:
     git diff --no-ext-diff --exit-code c46776ff1 -- :/ ':(top,exclude)formal/experimental/b1block5'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block5-freeze.json"
     cmp "{{out}}/block5-freeze.json" "{{root}}/freeze.json"
+
+sums lane lean lib out:
+    set -eu; for module in ReceiverAddition ReceiverSum ReceiverBudget ReceiverStage ReceiverSite \
+        ReceiverOutcome PourGraph PourResults SumControls SumAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
+    done
