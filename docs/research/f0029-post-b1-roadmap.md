@@ -35,6 +35,14 @@ results separately from new certifications. Keep
 [eligibility and estimated opportunities](https://github.com/vrai-lang/vrai/issues/606)
 separate from [measured certification coverage and cost](https://github.com/vrai-lang/vrai/issues/586).
 
+After `two_phase_handshake`, compare two extensions from the same baseline.
+Estimate the proof cost of constants, atoms, maps, quantification and
+assumptions for [`die_harder.three_and_five`](../../spock/specs/die_harder.spock).
+Estimate the proof cost for [`tcommit.three_rms`](../../spock/specs/tcommit.spock)
+separately, including its multi-yield actions. Rank the extensions twice,
+once by newly certified corpus identities per unit of proof cost and once
+by newly certified model families per unit of proof cost.
+
 Share resolved identities and environments, typed operations and ordered
 request maps while keeping the source semantics independent. Freeze the
 implementation, then test unseen variants with zero per-model proofs,

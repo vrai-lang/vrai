@@ -97,3 +97,9 @@ distinguishes rejection, unsupported syntax, budget exhaustion and
 disagreement. The observation theorem still requires a common environment
 and enclosing model constructor. Agreement across source edits that change
 that context and universal completeness remain open.
+
+## Post-B1 roadmap
+
+The [post-B1 roadmap](research/f0029-post-b1-roadmap.md) covers the shared
+mainline baseline, structural corpus safety targets and the proof-only
+source safety pilot.
