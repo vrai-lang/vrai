@@ -18,6 +18,7 @@ import sys
 import tarfile
 import io
 import time
+from hashlib import sha256
 from pathlib import Path
 
 import frozen
@@ -45,16 +46,29 @@ def lean_string(s: str) -> str:
 
 
 def corpus(repo: Path, snapshot: str, revision: str, cache: Path) -> Path:
+    """Extract the snapshot's spock tree from git into a directory this run creates. Never reuse one."""
     dest = cache / snapshot
-    if not (dest / "spock").is_dir():
-        dest.mkdir(parents=True)
-        data = subprocess.check_output(["git", "archive", revision, "spock"], cwd=repo)
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            t.extractall(dest, filter="data")
+    if dest.exists():
+        raise SystemExit(f"{dest} already exists: refusing to reuse an extraction this run did not make")
+    dest.mkdir(parents=True)
+    data = subprocess.check_output(["git", "archive", revision, "spock"], cwd=repo)
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        t.extractall(dest, filter="data")
     return dest
 
 
-def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, timeout: int) -> dict:
+def graph_digest(spock_dir: Path, doc: dict) -> str:
+    """The inventory's source digest over the bytes on disk, for the files the exporter listed (inventory.py)."""
+    files = [[f["path"], sha256((spock_dir / f["path"]).read_bytes()).hexdigest()] for f in doc["files"]]
+    return sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, timeout: int,
+          pinned: str | None = None) -> dict:
+    """Export and classify one identity. With `pinned`, the graph bytes must match it before Lean runs.
+
+    The row's source_sha256 is the digest observed on disk, or None when the exporter gave no graph.
+    """
     work.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     try:
@@ -68,8 +82,10 @@ def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, ti
     doc = json.loads(line[0])
     if "error" in doc:
         return dict(route="load-failure", detail="parse: " + str(doc["error"])[:200])
-    if model not in doc.get("models", []) and not any(model == m for m in doc.get("models", [])):
-        pass  # leave the decision to the route; record that the model list did not name it
+    observed = graph_digest(spock_dir, doc)
+    if pinned is not None and observed != pinned:
+        return dict(route="custody-failure", detail=f"graph bytes {observed} differ from the frozen {pinned}",
+                    source_sha256=observed)
     (work / "g.json").write_bytes(line[0].encode())
     (work / "Leaf.lean").write_text(LEAF.replace("{model}", lean_string(model)))
     lean = (install / "checker/tools").read_text().strip()
@@ -77,15 +93,17 @@ def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, ti
     try:
         run = subprocess.run([lean, "-j1", "-M16384", "Leaf.lean"], cwd=work, env=env, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return dict(route="load-failure", detail="lean timeout", seconds=round(time.monotonic() - started, 2))
+        return dict(route="load-failure", detail="lean timeout", seconds=round(time.monotonic() - started, 2),
+                    source_sha256=observed)
     out = work / "route.out"
     secs = round(time.monotonic() - started, 2)
     if run.returncode or not out.is_file():
         text = (run.stdout + run.stderr).decode("utf-8", "replace").strip()
-        return dict(route="load-failure", detail="lean: " + re.sub(r"\s+", " ", text.replace(str(work), "WORK"))[:500], seconds=secs)
+        return dict(route="load-failure", detail="lean: " + re.sub(r"\s+", " ", text.replace(str(work), "WORK"))[:500],
+                    seconds=secs, source_sha256=observed)
     text = out.read_text()
     kind = "budget-exhausted" if text.startswith("exhausted") else text
-    return dict(route=kind, detail=text[:300] if kind == "budget-exhausted" else "", seconds=secs)
+    return dict(route=kind, detail=text[:300] if kind == "budget-exhausted" else "", seconds=secs, source_sha256=observed)
 
 
 def refusal(error: str) -> tuple[str, str]:
@@ -165,10 +183,11 @@ def main(argv: list[str]) -> int:
     with (out / f"route-{shard}.jsonl").open("w") as sink:
         for name, rev, root, ident in mine:
             entry, model = ident["entry"], ident["model"]
-            row = dict(snapshot=name, revision=rev, entry=entry, model=model, source_sha256=ident["source_sha256"],
+            row = dict(snapshot=name, revision=rev, entry=entry, model=model, source_sha256=None,
                        static_eligible=ident["eligible"], static_clause=ident["first_failed_clause"])
-            row.update(route(install, root / "spock", entry, model, out / "_work" / f"{shard}", 300))
-            if with_cli:
+            row.update(route(install, root / "spock", entry, model, out / "_work" / f"{shard}", 300,
+                             pinned=ident["source_sha256"]))
+            if with_cli and row["route"] != "custody-failure":
                 row.update(cli(install, root / "spock", entry, model, 90))
             sink.write(json.dumps(row, sort_keys=True) + "\n")
             sink.flush()

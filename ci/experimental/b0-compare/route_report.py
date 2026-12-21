@@ -22,6 +22,8 @@ def mismatches(rows: list[dict], inventory: list[dict]) -> list[str]:
         i, r = want[k], got[k][0]
         for mine, theirs in (("revision", "revision"), ("source_sha256", "source_sha256"),
                              ("static_eligible", "eligible"), ("static_clause", "first_failed_clause")):
+            if mine == "source_sha256" and r.get(mine) is None and r.get("route") == "load-failure":
+                continue  # the exporter gave no graph to hash; counted as unverified in the report
             if r.get(mine) != i[theirs]:
                 out.append(f"{mine} differs for {k}")
     return out
@@ -38,7 +40,10 @@ def main(folder: Path, expected: int) -> int:
               f"{len(bad)} mismatches", file=sys.stderr)
         print("\n".join(bad[:20]), file=sys.stderr)
         return 1
-    lines = ["# Static rule against the installed route", "", f"Frozen inventory sha256 {digest}, {len(rows)} identities.", "",
+    unverified = sum(r.get("source_sha256") is None for r in rows)
+    lines = ["# Static rule against the installed route", "", f"Frozen inventory sha256 {digest}, {len(rows)} identities.",
+             f"Graph bytes matched the frozen source digest for {len(rows) - unverified}; "
+             f"{unverified} load failures gave no graph to hash.", "",
              "| Snapshot | Static first clause | Route | Identities |", "|---|---|---|---:|"]
     tab = collections.Counter((r["snapshot"], r["static_clause"] or "eligible", r["route"]) for r in rows)
     for (s, c, rt), n in sorted(tab.items()):
