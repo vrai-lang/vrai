@@ -1,0 +1,40 @@
+struct Meter {
+    level: 0..=9,
+    reserve: 0..=9,
+}
+
+impl Meter {
+    action init() -> Meter {
+        Meter { level: 8, reserve: 3 }
+    }
+
+    action next(self) -> Meter {
+        any {
+            {
+                let level = cap(self.level, {
+                    let level = self.reserve;
+                    let saved = { let copy = level; copy };
+                    let level = 2;
+                    let unused = if self.level == 0 { 9223372036854775807 + level } else { 0 };
+                    saved + level
+                });
+                Meter { level, reserve: self.level - level }
+            },
+            Meter { ..self, level: 0 },
+        }
+    }
+
+    fn below_limit(self) -> Bool {
+        self.level != { let target = 9; target }
+    }
+}
+
+fn cap(level: Int, limit: Int) -> Int {
+    if level < limit { level } else { limit }
+}
+
+model meter {
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::below_limit];
+}

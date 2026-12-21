@@ -1,8 +1,11 @@
 # F0029 scalar blocks and ordered local bindings
 
-Block 7 of #602 starts at a94bcf2f3. The CP2 result is an induction
-step for the experimental scalar compiler used in work towards the
-certified search driver. All changes are confined to this directory.
+Block 7 of #602 starts at a94bcf2f3. [Receiver.compile](../b1block6/ScalarRecursive.lean)
+now covers every receiver-mode scalar expression read successfully by
+the frozen lexical and charge passes under the existing prefix, state
+and budget assumptions. This is a supporting theorem for the experimental
+certified search driver. CP3 updated the Block 6 compiler and its callers
+on this branch. Its earlier coverage experiment is retained as a control.
 
 ## The statement at CP2
 
@@ -69,28 +72,24 @@ kernel checks.
 
 [LocalExamples](LocalExamples.lean) checks the inline producer and ordinary
 route. [ListExamples](ListExamples.lean) uses one proof across the list
-examples. It discharges the smaller-depth hypothesis with Block 6's
-compiler and a coverage test on the direct children only.
+examples. At CP2 it supplied the smaller-depth hypothesis on
+the direct children. At CP3 it switched to compiling the whole expression.
 [ListControls](ListControls.lean) checks the ordered uses, malformed
 suffix and short budgets.
 
-## Evidence and boundary
+## CP2 evidence at c709f8dca
 
 [LocalAudit](LocalAudit.lean) walks ten roots. The generic block step
 reaches both routes, 8,696 constants and 1,025 modules. The generic
 roots exclude the old coverage predicates, shared slice conversion,
 recursive theorem and fixture proofs as constant dependencies.
-The example audit requires both the new step and the old recursive
-proof for the children. All walks had zero forbidden constants and
+At CP2 the example audit required both the new step and the old
+recursive proof for the children. All walks had zero forbidden constants and
 imports. The only reported axioms were propext, Classical.choice and
 Quot.sound.
 
-For a fresh build, use this directory's `graphs`, `base`, `step` and
-`lists` recipes in order. Use the pinned installation for the graphs,
-then the lane guard, Lean executable, read-only library and private
-output directory for the builds. Run `freeze` with the accepted OPS-96
-root and the output. The measured build reused the unchanged 104 Block 6
-modules after source comparison. The fresh nested export matched the
+The CP2 build reused 104 unchanged Block 6 modules after source
+comparison. The fresh nested export matched the
 previous graph. Guarded single-thread wall times include startup.
 
 | Group | Lean lines | Seconds |
@@ -106,8 +105,119 @@ same-row checks and the outer #608 condition are unchanged. The conflict
 control still passes stock translated replay and fails guarded replay.
 The OPS-96 freeze matched byte for byte.
 
-The block step has yet to be wired into the recursive compiler.
-`Receiver.compile` still takes coverage and `Prefix` still requires
-`Leaf.Covered` for helper bodies. General helper bodies, actions,
-records, the order-sensitive `Named.check` gap and installation remain
-outside this result. No eligibility or policy changed.
+## CP3 compiler freeze at e70e4905e
+
+[Receiver.recursive](../b1block6/ScalarRecursive.lean) inducts on the
+measurement depth. Lexical depth, expression, flat permission, layout
+and local environment may change. A positional actual keeps its caller's
+prefix. Each initializer sees its predecessors, and the final tail sees
+all binders. `Locals.blockStep` instantiates the induction hypothesis at
+the smaller depth, using the same helper table and the exact charges
+of the initializer list and tail. This also handles empty blocks.
+
+[ReadAt.conditional](../b1block6/ScalarBranch.lean) uses `ReadAt.shared`
+for the inline path. For a select it derives `needsContext = false` for
+the then expression from successful measurement after flat permission
+is consumed. Nested empty blocks use this same argument. The extra
+lexical node on the else side remains accounted for.
+
+[ScalarEmission](ScalarEmission.lean) records the actual receiver visit,
+inference with its evidence and a result uniform in related states.
+The compiler takes `Prefix`, ordered field agreement, scalar lexical
+and charge readings, one related seed, reader room and a destination
+other than Nat. Its evaluation conclusion uses at least twice the
+expanded charge and includes arbitrary hidden argument stages. There is
+no child proof, coverage test, root membership or successful value in
+the caller interface. A previous helper still needs `Leaf.Covered`.
+
+## CP4 application after the freeze
+
+The new [Meter export](blocks.spock) is a development example with the
+implementation before the helper. [BlockExport](BlockExport.lean) supplies
+the two range declarations and the covered helper, then applies the
+unchanged `Batch.walk`. `Meter.call` projects the sole paired initializer.
+For every method table it produces one term, successful `inferIn` for
+Int, and correspondence for all matching receiver states, hidden stages,
+target depths and call environments. The same `Receiver.compile` handles
+the two pours, both subtraction expressions and predicate on each of
+`die_hard` and `changed`, and the initializer and six writes on `nested`.
+The three earlier exported graphs reproduced byte for byte.
+
+[BlockChecks](BlockChecks.lean) fixes the following observations.
+
+* The call covers bytes [233,540). The second actual covers [249,539).
+  The nine uses match the scheduled reading with exact binder and token
+  spans. The two local `level` declarations start at 275 and 381, the
+  original field at 19. The predicate has a block as its right operand.
+  Both whole expressions fail the historical `supported` test.
+* The emitted second argument binds `level`, `saved`, `level` and `unused`
+  in order under the hidden first argument. The initializer of `saved`
+  is an inline piece. The conditional for `unused` is a select.
+* With reserve 3, level 8 gives 5 and level 0 reaches checked overflow
+  in the unused initializer. Source fault and target error are projected
+  from the same term that gives 5. Reader depth 4 fails and 5 succeeds.
+  Source fuel 5 gives a gap. The sufficient bound of 14 gives the two
+  predicted observations. Call height and expanded height are 7 within
+  an action root of height 11. The call itself is absent from the roots.
+* The retained list controls reject a malformed suffix even after a
+  reached fault and test hint loss under shadowing. The flat route checks
+  still distinguish the hinted and unhinted inline and select paths.
+
+[BlockAudit](BlockAudit.lean) requires the application to reach
+`Receiver.compile`, `Receiver.recursive`, `Locals.blockStep`, ordered and
+inline production, the argument proof and value inference. The compiler
+and Meter application exclude the historical coverage module. Across
+the three audits, 36 roots had zero forbidden constants and imports.
+The compiler reached 9,595 constants and 1,025 modules. `Meter.call`
+reached 10,274 constants and 1,411 modules. Only propext,
+Classical.choice and Quot.sound appeared in the axiom reports.
+
+## Reproduction and incremental cost
+
+Use this directory's `graphs` with the pinned installation and a fresh
+private output directory. Then use `base`, `lists` and `meter` in order
+with the lane guard, Lean executable, read-only merged library and that
+output. `base` now builds `bindings` before the recursive compiler. Use
+`freeze` with the accepted OPS-96 root and the output to check both the
+compiler freeze and the B0 evidence. The exporter digest was
+`bd77e94a508a2be27cdb5da20a3243b6ba911bb716887b0af9ec70f54e0ac4e9`.
+The Meter graph digest was
+`6ac5ebc4ce3cd76a8fff8cb2ce8515741f19bde81a2148fa5529c0f0e05aec68`.
+
+The measured run reused 91 prior modules, rebuilt the following 28
+modules with the stock compiler through the lane guard and treated
+warnings as errors. Times include process startup and exclude export.
+
+| Group | Modules | Wall seconds |
+|---|---:|---:|
+| Emission interface, conditional and recursion | 3 | 1.37 |
+| CP1 and CP2 binding proofs rebuilt | 7 | 2.94 |
+| Prior export applications and traversal | 5 | 9.42 |
+| Prior controls and historical coverage | 8 | 20.57 |
+| Prior audits | 2 | 13.05 |
+| Meter application, 66 Lean lines | 1 | 1.89 |
+| Meter controls, 96 Lean lines | 1 | 2.92 |
+| Meter audit, 39 Lean lines | 1 | 2.32 |
+
+Total 54.46 seconds, peak 1,033 MiB. Separately, the 15 Block 1
+`inventory`, `scope` and `replay` modules took 11.83 seconds on retained
+captures. The separate Block 1 audit took 2.20 seconds for six clean
+roots. All four checks on the same rows and the outer #608 condition
+remain mandatory. The conflict still passes stock translated replay and
+fails guarded replay. The OPS-96 freeze matched byte for byte.
+
+## Remaining boundaries
+
+* `Prefix` requires a ready full source load, a built helper prefix with
+  aligned tables, and covered leaves. General helper bodies require a
+  separate declaration induction. `Machine.scopedValue` calls
+  `localBindings` directly with `recv=false`, then reads the return-hinted
+  tail. That needs receiver-free typed locals and evidence in place of
+  `Rel` and `Scope` with packed self.
+* Schema, site extraction and charge placement are still supplied for
+  these applications. The proof concerns pure scalar expressions.
+  Action statements, disabled continuations and simultaneous record
+  updates have separate production and semantic obligations.
+* The scheduled reading crosses the original frame. The older
+  `Named.check` still requires order-sensitive `accepts`, which is false
+  on Meter. No installed invocation, receipt or admission change follows.
