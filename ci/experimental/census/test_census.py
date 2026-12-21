@@ -27,6 +27,34 @@ class Partition(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True), self.assertRaises(InventoryError):
                 hosted()
 
+    def test_classifier_must_match_the_whole_committed_directory(self):
+        from runner import verify_tree
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            committed = {"census.py": b"# fixture", "inputs/rules": b"fixture"}
+            with self.assertRaisesRegex(InventoryError, "missing #606"):
+                verify_tree(root, {})
+            (root / "inputs").mkdir()
+            for name, data in committed.items():
+                (root / name).write_bytes(data)
+            self.assertEqual(verify_tree(root, committed), {k: sha256(v) for k, v in committed.items()})
+            extra = root / "untracked.py"
+            extra.touch()
+            with self.assertRaisesRegex(InventoryError, "untracked"):
+                verify_tree(root, committed)
+            extra.unlink()
+            rules = root / "inputs/rules"
+            rules.write_bytes(b"altered")
+            with self.assertRaisesRegex(InventoryError, "modified"):
+                verify_tree(root, committed)
+            rules.unlink()
+            with self.assertRaisesRegex(InventoryError, "incomplete"):
+                verify_tree(root, committed)
+            rules.symlink_to(root / "census.py")
+            with self.assertRaisesRegex(InventoryError, "link"):
+                verify_tree(root, committed)
+
     def test_each_snapshot_model_pair_assigned_once_independent_of_input_order(self):
         inv, pins = example()
         group = population(inv, pins)

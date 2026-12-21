@@ -99,3 +99,28 @@ the matching identities and counts for true, false and unknown. Each
 triple must sum to that population. Present exact eligibility and estimated
 opportunities in separate tables. Retain the catalog, limitations, input
 pins, plan, inventory and output digests for reproducible reporting.
+
+## Hosted operation
+
+The **Experimental fragment census** workflow accepts a
+manual dispatch only. Select a revision containing the agreed producer
+and the CI consumer together. No added secrets are required. The job
+checks the whole producer directory against that commit before import.
+`classifier.json` maps its relative file names to SHA-256 digests.
+The classifier digest covers the canonical bytes of that manifest,
+including the trailing newline.
+
+Three GitHub-hosted Linux jobs each run `just census-controls` and
+`just census-shard`. Sorting by the full key and taking every third row
+gives each job 98 current and 88 historical identities. The artifact
+name binds the run, attempt, SHA-256 of `plan.json`, zero-based slot
+and SHA-256 of the shard inventory. `just census-aggregate` rebuilds
+the expected plan from the checkout. If any shard fails or goes missing,
+rerun all jobs together. A partial rerun cannot reuse an earlier attempt.
+
+The final artifact retains `inventory.json`, `classifier.json`,
+`plan.json`, `summary.json`, `report.md`, `receipts.json` and
+`SHA256SUMS` for 30 days. At a fixed commit and partition, compare
+the first five files across runs. Receipts record attempt-specific
+artifact names, so their digest changes too. The per-shard artifacts
+expire after seven days. Only the fixture controls run locally.

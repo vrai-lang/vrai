@@ -8,6 +8,13 @@ ci-concurrency:
 census-controls:
     python3 -B -m unittest discover -s ci/experimental/census -p 'test_*.py'
 
+# GitHub-hosted Linux only. The workflow supplies the revision and attempt.
+census-shard:
+    python3 -BS ci/experimental/census/runner.py shard
+
+census-aggregate:
+    python3 -BS ci/experimental/census/runner.py aggregate
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
