@@ -16,13 +16,14 @@ slot 0. Require a separate safe program.
   checks in section 5 on the exact bytes in section 3 after authorization.
 * Agree with the scope and transport owners on a separate admission
   profile, a disjoint transport version and one shared validator. Both
-  existing installations use the same reply name for different claims.
+  historical revisions use the same reply name for different claims.
   Section 4 gives the alignment obligations and proof reuse matrix.
-* Budget the 20 increments in section 5 at an estimated 5,570–10,430
-  additional handwritten Lean lines. The 44 proposed direct references
-  are reuse targets. Measure actual proof dependencies and costs as the
-  work lands. Agree on the independent holdout in section 6 before
-  implementation. No challenge cases are supplied here.
+* Start with two feasibility checkpoints. Section 5 proposes 32 in all,
+  with a structural result by checkpoint 20. Budget 4,050–7,250
+  handwritten Lean lines for the language and 1,520–3,180 for installed
+  integration. Measure actual use of the 44 proposed direct references.
+  Agree on the independent holdout in section 6 before implementation.
+  No challenge cases are supplied here.
 
 This is a proposal at `cd26ecc945029b9f5f5d86f511768581bd6c6051` for
 the Dec 21 option B decision on #602 (comment 7900481572).
@@ -160,12 +161,13 @@ predicate will be false there.
 5. Diagnose step fault first, then the lowest faulting slot, then the
    lowest false slot, then enabled deadlock if the candidate list is
    empty. A self-loop is a candidate. Safe means no diagnosis at every
-   reachable state. Separately compute the engine order, first failing
-   or faulting slot in physical order, then step fault, then deadlock.
-   The orders agree on absence of failure. They can disagree on its name.
-   For example, an early false predicate can mask a later arithmetic fault.
-   Require both orders to name a reported failure on the actual final row.
-   Keep the raw observations when they disagree and withhold the receipt.
+   reachable state. Separately compute the per-state `engineDiagnose`
+   from the first failing or faulting slot in physical order, followed
+   by step fault, then deadlock. On a gap-free state the two rules agree
+   on absence of failure. They can disagree on its name. An early false
+   predicate can mask a later arithmetic fault. Require both local rules
+   to name the reported failure on the actual final row. Keep the raw
+   observations when they disagree and withhold the receipt.
 
 This is the fault granularity of [SemSystem](../../formal/experimental/semantics/SemSystem.lean),
 [SemEngine](../../formal/experimental/semantics/SemEngine.lean) and
@@ -176,6 +178,56 @@ subexpression to fault. Prove that strict operand reversal and record
 permutation preserve this observation for pure expressions. If a richer
 diagnostic is required, stop before reusing those rewrites. Exhausted
 evaluation fuel is a gap, never a program fault or a disabled branch.
+
+### Which observations justify which conclusions
+
+Write the step summary as (successful candidates in arm order, any
+step fault). It is a projection of all independent arm outcomes before
+an observer stops. It discards the number, kind, site and position of
+faults. Both `[yield v, fault]` and `[fault, yield v]` project to
+`([v], true)`. A streaming observer can check v and report a false invariant
+in the first case and report a fault without checking v in the second.
+A stopped VM log cannot in general reconstruct the full summary.
+
+| Evidence | Permitted conclusion |
+|---|---|
+| Equal starts plus the step summary, full physical verdict vector and effective policy at every related state | Preserve candidate order and multiplicity, abstract reachability, failure absence and safety. Recover the two local diagnoses from those data. The separate action laws distinguish disabled, faulting and successful branches before combination. |
+| Also a checked cover satisfying section 2, or a captured path with clean prefix expansions, exact slots and both final-row checks | Establish safety by closure. For a violation, exhibit a reachable row with every predicate defined and the reported occurrence at the first false slot **on that row**. Tie the witness to the observed result. This proves neither earliest discovery nor absence of another failing path. |
+| Ordered evaluator events with fault sites, kinds and consumer actions | Needed for the first fault, its position, which successes were emitted before it, or whether a successor check beats a later sibling fault. To identify the first result of a whole search also prove scheduling, visited-state filtering, stopping and tie-breaking for the executed configuration. |
+
+If a parent yields a failing successor and later faults, the parent's
+expansion contains an error. A trace through that edge fails source
+replay even if the engine stopped at the child. [IR replay](../../formal/experimental/f0029/RustSearchIR.lean#L64-L76)
+also requires a complete successful expansion of every prefix state.
+Record the observed outcome and withhold issuance.
+In particular `engine_none_iff` compares two functions of **one** state.
+It supplies no simulation of Rust. The independent classifier's first
+exclusion is a separate, fully ordered syntax judgment.
+
+**Regression boundary from #608.** The ordered comparison at
+`141b63ede`, recorded on #608, matched both flat controls (`poszx` and
+`zx`) where the collected-successor reading had disagreed. Eight of
+fourteen nested cases matched. Of the other six, two changed which
+fault was named, two changed the emitted count and two changed an
+invariant violation into overflow. In those cases Lean collected
+callee outcomes before running a continuation that Rust could run
+immediately. Retain all sixteen observations on their original pin.
+Keep the executed-IR bind refusal for both verdicts even if a later
+comparison passes. Removing a bind cannot prove event order for flat
+choice either.
+
+A stronger claim needs a separate refinement. Specify success, fault
+and predicate-check events with arm paths, yielded states, sites,
+physical indices and outcomes. Show by induction that the full
+independent event sequence projects to the summary. Separately relate
+the consumed prefix to execution, visiting a yielded state's checks
+before resuming its parent, stopping at the first decisive event.
+For binds a continuation would have to run on each yield before the
+next callee outcome. Revalidate operand order, actual staging, field
+order and doubled guard evaluation. A fault bit cannot justify those
+rewrites at event granularity. Require an explicit proof or continued
+refusal for any claim depending on this order. No ordered-event
+refinement is assumed or budgeted in section 5.
 
 ### Inclusive resource profile and first refusal
 
@@ -299,11 +351,11 @@ elaborator E and every input require all of the following.
   Induct forward on source paths and backwards on target reachability
   using the exact initial list and step equality to recover preimages.
   Use first-occurrence deduplication only for the source successor
-  relation. Prove preservation and reflection of diagnoses and
+  relation. Prove preservation and reflection of per-state diagnoses and
   **Safe(q) iff SourceSem.Safe(g,m) iff Pipeline.Safe(c.model)**, with
-  the plain-model bridge to SafeC. Prove failure identity under the
-  two-order check separately. No theorem here equates VM enumeration
-  order or Rust's first diagnostic to the whole source observation.
+  the plain-model bridge to SafeC. Prove agreement on the reported
+  final row separately, conditional on both local checks. VM event
+  order and search-wide first failure are outside this theorem.
 
 For B0 dispatch reuse its own construction and safety results through
 a conservative embedding. Keep legacy comparisons downstream. In
@@ -330,8 +382,9 @@ promises search termination or that every eligible source yields a receipt.
 * For a named violation require the particular ordered nonempty replay
   from init, clean prefixes, real edges, a typed final state, defined
   expansion and predicates, and the first failing requested occurrence
-  at its exact physical slot. Validate both the forward IR/source rows
-  and the reversed core witness. Do not assert that later requests pass.
+  at its exact physical slot on the final row. Validate both the forward
+  IR/source rows and the reversed core witness. Do not assert that
+  later requests pass or that the trace was discovered first.
 * Preserve generated failures, deadlocks and arithmetic faults in the
   universal semantics. The [packet answer](../../formal/experimental/f0029/RustSearchPacket.lean)
   currently carries only closure and named invariant. Withhold a receipt
@@ -390,7 +443,7 @@ The edges use arms **2, 6, 3, 6, 2, 6** in order.
 > (0,0) → (5,0) → (2,3) → (2,0) → (0,2) → (5,2) → (4,3)
 
 All six prefixes satisfy both slots. The last state satisfies slot 0
-and fails slot 1. Its expansion is defined, both diagnostic orders name
+and fails slot 1. Its expansion is defined, both local diagnostic orders name
 the same invariant, and the observed path can be replayed without adding
 stutters. The desired strict result is `certified_violation`, exit 1,
 with seven trace states under the new contract. Bind the actual captured
@@ -706,6 +759,52 @@ evidence that the scalar provider was selected.
   issuer. The old `claimsOf` or `noOffset` shortcut cannot prove the
   prefix case.
 
+### Mandatory rejection in both historical directions
+
+Treat one exchange as the sealed installation identity, run, exact
+input packet, checker process evidence and exact reply. Distinguish
+the packet versions from the **reply** suffix. Use these two fixtures
+of the protocol on their own pins.
+
+| Interpretation of `vrai.rust-search-claim/2` | Accepted input and matching reply | Required rejection at the other receiver |
+|---|---|---|
+| Provider at `cd26ecc94` with versioned issuance enabled | `vrai.rust-search/1` for closure or named invariant. Reply carries `vrai.b0-source/1` or `vrai.recording/1` matching the process issuer. | At `a8dd87b00` reject the foreign seal and exchange. In isolation the reply has a forbidden `contract` field. Even with that field stripped, a closure or invariant requires claim version 1 there. |
+| Deadlock at `a8dd87b00` | `vrai.rust-search/2` for a real deadlock with enabled policy, exit 11 and a trace. The reply names deadlock and has no `contract`. | At `cd26ecc94` reject the foreign seal and exchange. In isolation reject the input schema, the absent issuing contract and the unsupported deadlock answer at their respective checks. Adding an otherwise valid provider tag cannot admit deadlock. |
+
+Require **both diagonal acceptances and both off-diagonal rejections**
+for each applicable provider and answer. Preserve the original B0 packet,
+reply, receipt bytes and statement on their own installation. Check their
+digests before and after the suite. Do not retroactively attach a new
+envelope, reinterpret a receipt or make the old installation issue B1.
+Keep a valid recording exchange and the deadlock installation's ordinary
+version-1 closure or invariant reply as additional positive controls.
+
+Run the following tests separately so a stale nonce cannot hide a decoder
+that accepts the wrong meaning.
+
+1. Exchange entire authentic, otherwise well-formed bundles in **both**
+   directions at the trusted installation boundary. Resolve the receiver
+   from its own fixed seal, independently of any sender-supplied version.
+   Require rejection before issuance, no receipt and no fallback. A raw
+   `vrai.rust-search/1` input can also be legal for the deadlock
+   installation's other answers. Identical bytes alone cannot distinguish
+   their senders. Reject a foreign or missing provenance binding even if
+   that decoder would accept the bytes. Stop if custody cannot supply it.
+2. Exercise each receiver's reply check directly with the other pin's
+   well-formed claim. Hold input digest, model and run equal to the
+   expected values in the test and supply a matching reply hash. Isolate
+   contract presence, answer kind and result-specific schema separately.
+   Require rejection on the incompatible meaning in **each** direction.
+   Distinguish the authentic exchanges from these controlled variations.
+3. Repeat both directions between the proposed installation and each
+   historical one, including swapped input alone, reply alone and both
+   together with recomputed outer hashes. Keep the trusted pin fixed.
+   Test changed quotation with unchanged normalized rows. Recheck
+   retained positive evidence without rerunning a sealed case.
+
+These are acceptance requirements. The pinned decoder inspections in
+section 3 do not establish that any exchange test has run.
+
 ### How to build the missing bridges
 
 1. Prove a lexical environment relation carrying value, sort and binding
@@ -739,7 +838,7 @@ evidence that the scalar provider was selected.
    for `pack Step.either`. For `chooseBranch` prove the two complementary
    requirements execute only the selected body. If the pure guard faults
    twice, both arms give empty results and the combined bit is true.
-   Retain all multiplicities. Close the frame, reachability and packet
+   Retain all candidate multiplicities. Close the frame, reachability and packet
    obligations only after these local laws hold.
 
 ## 5. Implementation sequence after authorization
@@ -773,6 +872,45 @@ to fit the producer.
    `two_phase_handshake` next under its real lowering, with the exclusions
    in section 3 intact.
 
+### Smallest end-to-end evidence of structural reuse
+
+Separate the source result from the installed result. The first
+**structural** test spans the unresolved graph, independent
+reading, actual `Machine.produce`, both loaded evaluators and the public
+safety and replay consequences. Apply the same generic theorem twice,
+first to unchanged `die_hard`, then to the public field permutation from
+section 3. Require the exact initialization, positions, both helper
+resolutions, all 144 ordered arm outcomes and fault bits, both slots,
+and the six replayed edges modulo the field permutation. As a width
+control, duplicating a total arm adds one occurrence **per state**
+and must require no new proof. Compare compiled proof dependencies,
+including calls into the unchanged B0 library. A computed table alone
+or one application theorem with a fixed layout cannot establish reuse.
+
+This is the smallest useful paired test for the first family. Run it at
+J, before the scope, checker-worklist and transport proofs. It gives no
+receipt. The first **installed** demonstration is the same pair through
+automatic selection and `Run.verified` with separately captured bytes,
+including the enabled named violation on the unchanged file. Before
+closing K5 also obtain a separate safe result. Only the original file
+counts towards unchanged corpus coverage. Neither public control
+substitutes for the blind test.
+
+**Earliest falsifier, at feasibility checkpoints 1–2.** On the exact
+export, require the independent reading to identify the two calls,
+then inspect whether the unchanged producer resolves both to the one
+declaration and builds the ordered next body. If production fails,
+isolate the first failed lookup or pending pass. If it succeeds,
+check the raw six candidates at (0,0) before deduplication and the
+one generated conjunction. Use the frozen source rules by hand as
+the independent expectation until the classifier is proved. A missing
+duplicate or a second generated slot already refutes the proposed
+correspondence for this producer.
+Stop before funding the full proof. A failed ordinary check blocks
+issuance separately. An expected historical policy refusal tells us
+nothing about production. Even if these probes succeed, a need for
+a program-specific global schedule at G2 falsifies structural reuse.
+
 ### Proof increments
 
 At the base, following only direct `import B0…` edges between B0 files
@@ -804,7 +942,7 @@ resolving a program or of running a supplied proof.
 | H1 | F2 | Guards, action blocks and action conditionals | 180–330 | Empty disabled branch, faulting guard, untaken failure and action-local lets agree under both evaluator orders. |
 | H2 | H1 | Ordered nonempty choice, including six arms | 170–320 | One fold proof handles singleton, duplicates and mixed fault/success. Six arms require five joins and no extra theorem. |
 | I1 | H2 | Assembly, source load, initialization and readiness | 200–400 | Derive all ten fields, the actual producer equality, exact start, empty assumptions, both loads and `Finite.ready`. |
-| I2 | I1 | Request lookup, generated prefix, policy and diagnosis | 200–400 | Close the first three alignment rows and both failure orders. A prefix failure cannot be a named request. A self-loop prevents deadlock. |
+| I2 | I1 | Request lookup, generated prefix, policy and diagnosis | 200–400 | Close the first three alignment rows and both per-state diagnoses. A prefix failure cannot be a named request. A self-loop prevents deadlock. |
 | J | I2 | Fuel adequacy, path reflection, safety equivalence and executable theorem | 600–1,000 | Close the universal language claim in section 2 under the stated bounds. Separate ordinary acceptance. No scope, fixture, packet, lowering success or search premise. |
 | K1 | B, I2 | Profile-indexed domain and receipt soundness | 200–400 | Close the scope row for every admitted binding. Recover independent agreement from both verdicts. Show compatibility for old callers. |
 | K2 | G2 | Ordinary call edges and recursion worklist | 250–500 | Discharge the actual checker premise on the packet. Handle repeated references without assuming an empty map. |
@@ -832,6 +970,83 @@ costs H2 after H1. Adding a seventh arm must also cost zero. K4 is the
 increment specific to enabled replay after the reusable profile,
 diagnosis and transport work. Record actual counts per row and revise
 remaining estimates after the first generic proof.
+
+### Cost attribution and the next feature
+
+Use two ledgers. The first counts handwritten Lean, including definitions
+and proofs. The second counts installation engineering, diagnostics and
+validation in checkpoints. The same checkpoint can produce Lean and
+Rust changes. Track actual Rust, wiring, fixture and operational costs
+separately from the Lean subtotals.
+
+| Lean cost centre | Rows charged once | Lines | Recurrence |
+|---|---|---:|---|
+| Language infrastructure | A, C1, I1, I2, J | 1,770–3,000 | Initial specification, typed state, assembly, indexing, reachability and theorem. New forms pay only their new cases in these interfaces. |
+| Language features | C2, D, E, F1, G1, G2, F2, H1, H2 | 2,280–4,250 | One rule family per construct. The proof-increment table prices each family separately. |
+| Installed infrastructure | K1, K3, K5 | 600–1,330 | Profile, transport, quotation and issuance. Reopen if the public contract or transport changes. |
+| Installed feature bridges | B, K2, K4 | 920–1,850 | First scalar admission, call-map proof and enabled replay. Charge a later construct only for any new admission, checker or observation cases. |
+
+The **language subtotal is 4,050–7,250**. The original CP4 envelope
+of 5,000–9,250 already included B, K2 and K5 at 950–2,000. Adding
+K1, K3 and K4 revises **installed Lean to 1,520–3,180**. The estimate
+for the language is unchanged. Freeze the initial interfaces and
+record any subsequent changes to shared proofs separately. A second
+scalar program inside the profile must incur zero handwritten language
+or issuance proof lines. Search, captures and kernel verification
+still have a cost per program.
+
+Use the following split within D, E and H1 to measure the cost of
+features beyond the first witness. The right column is **already
+included** in the totals. It is a planning allocation within each
+rule family. Complete the full rules before claiming section 2.
+
+| Row | Work needed by the first family | Additional in-profile cases |
+|---|---|---|
+| D | 270–500 for checked addition, subtraction, equality, inequality and strict less-than including fault propagation | 180–350 for the remaining comparisons, multiplication, division and remainder with exceptional operands |
+| E | 170–330 for pure conditional evaluation and branch typing | 130–270 for Boolean negation, short-circuit laws and skipped faults |
+| H1 | 60–110 for action blocks and let sequencing using F1 | 120–220 for requirements and action conditionals including failing guards |
+
+This gives 3,620–6,410 lines for the common language machinery and
+first family, then **430–840** for these additional cases. Keep the
+choice fold, general call schedule, both prefix layouts and arbitrary
+positions general from the start. A new spelling, field, helper call,
+choice width or combination of proved forms costs zero new proof lines.
+An extension such as a new guard form must be measured by the extra
+syntax, cost, resolver, evaluation and admission cases it actually
+touches. Charge no second implementation of J or K5. If either must be
+rebuilt, report the failed reuse assumption and revise the estimate.
+
+For `two_phase_handshake`, guards and remainder fall within this
+allocation. Its literal-set membership and action calls are outside it.
+Budget an inspection only. Quote a new estimate after the membership
+semantics and #608 disposition are known. No current estimate covers
+streaming bind or search-wide first failure.
+
+### Recommended implementation checkpoints
+
+These are proposed budgets after authorization, independent of the
+eight design checkpoints. Release the next block only after its entry
+conditions hold. The ranges give a maximum allocation for each block,
+excluding external review queues and host waiting time.
+
+| Checkpoints | Budget | Work and evidence required at the boundary |
+|---|---:|---|
+| 1–2 | 2 | Pin, inspect and run the earliest falsifier. Establish both historical positive controls and capture the exact public input. |
+| 3–6 | 4 | A, C1, C2. Freeze the independent reading, both profiles, boundary tests and the mixed-state and range laws. |
+| 7–10 | 4 | D, E, F1. Close scalar fault, conditional and lexical cases. Check the summary against the flat event controls without claiming first-failure agreement. |
+| 11–13 | 3 | G1, G2. Require the reusable actual-staging and pending-pass proofs. Reassess here before paying for action integration. |
+| 14–16 | 3 | F2, H1, H2. Prove simultaneous updates and choice with guards. Check width and a successful arm beside a fault. |
+| 17–20 | 4 | I1, I2, J. Close the universal statement, the paired structural test and the source refusal for a faulting prefix. Audit dependency closure and compare costs with the two language rows. |
+| 21–24 | 4 | B, K1, K2. Integrate scope and the ordinary checker on the real map. Show old profile equality. |
+| 25–26 | 2 | K3. Pin the parent, packet, reply and quotation, then run both historical rejection directions and isolated new decoder checks. |
+| 27–29 | 3 | K4, K5. Require installed replay on the pair, independent safety evidence, unchanged B0 receipts and all public negative controls including whole exchanges with the new installation. |
+| 30–32 | 3 | Measure the frozen corpus and proof costs, inspect the next unchanged model, prepare independent statement review and seal the installation candidate. |
+
+Allow 2 checkpoints for initial diagnostics, 18 for the language,
+9 for installed integration including Rust and custody work, and 3
+for measurement and freeze. Reassess at 2, 13, 20 and 29, or earlier
+on any stop condition. Keep the one-shot independent run with the
+custodian after freeze. A successful earlier block grants no activation.
 
 ### Two progress arguments that must remain separate
 
@@ -869,23 +1084,24 @@ cost. Keep sealed failures under the custodian until adjudication.
   lowering. Isolate a single failed equality before proposing a repair.
   Expected old refusals are regression targets. Neither a source edit nor
   a model-specific route may make the witness pass.
-* **A through J**, stop on a permitted form that needs a handwritten
+* **Language proofs**, stop on a permitted form needing a handwritten
   schedule, helper resolution, translation or invariant proof, loses a
   fault or duplicate, or violates an evaluator fuel inequality. Never
   shrink the language or budgets to make a proof close. If `O` fails
   on an otherwise eligible input, record an ordinary-checker limitation.
   Continue the independent construction. If that input is the unchanged
   integration target, stop its issuance work and report the blocker.
-* **K1 through K5**, stop if old results change, #608 weakens, a third
+* **B and K1 through K5**, stop if old results change, #608 weakens, a third
   answer shape is needed, policy or physical identity becomes ambiguous,
   an approved claim changes meaning, or verification requires a second
   validator or a recording dependency. Any accepted substitution or
   retry after selection blocks freezing.
-* **At every gate**, stop if its upper estimate is spent without its
-  generic result or a frozen host limit is exceeded. Report the open
-  obligation or resource separately from a semantic violation. Hold
-  activation for independent review, clean installed acceptance, the
-  sealed challenge and Josh's approval of the new statement.
+* **At every gate**, stop if its line or checkpoint budget is spent
+  without its generic result or a frozen host limit is exceeded.
+  Report the open obligation or resource separately from a semantic
+  violation. Hold activation for independent review, clean installed
+  acceptance, the sealed challenge and Josh's approval of the new
+  statement.
 
 ### Verification and measurement plan
 
@@ -996,7 +1212,7 @@ For each case retain the typed source identity, all sites, request indices,
 physical slots, generated members, written and effective policy, costs,
 starts and the independently computed finite reachable set. For each
 reachable state retain the **ordered** candidates before deduplication,
-step fault, slot verdicts and both diagnoses. Compare the source and core
+step fault, slot verdicts and both local diagnoses. Compare source and core
 observations on the same states separately from checking the receipt.
 A set comparison alone cannot expose lost duplicates or masked faults.
 Bind every result to the original invocation, executed IR and packet.
@@ -1004,7 +1220,7 @@ Bind every result to the original invocation, executed IR and packet.
 | Required CLI result | Independent acceptance check |
 |---|---|
 | `certified`, strict exit 0 | Recheck the nonempty cover, count, unique typed rows, starts, every outgoing edge and every mandatory and requested check, including policy and full slot agreement. All independently reachable states must be covered. Check any extra rows too. |
-| `certified_violation`, strict exit 1 | Recheck the exact retained chronological trace, initial state, length, clean prefixes, real edges, defined final observations, matching first named failure under both orders, occurrence i, slot δ + i, spans and stopped results. Reverse only for the core witness. An alternative valid path cannot replace the captured one. |
+| `certified_violation`, strict exit 1 | Recheck the exact retained chronological trace, initial state, length, clean prefixes, real edges, defined final observations, matching first false slot on the last row under both local checks, occurrence i, slot δ + i, spans and stopped results. Reverse only for the core witness. An alternative valid path cannot replace the captured one. |
 
 ### Controls and decision rule
 
@@ -1020,10 +1236,10 @@ receipt.
 | Family | What must discriminate |
 |---|---|
 | Exclusions and limits | Exact first reason, site and structural path on overlapping defects. Check both sides of all eight limits at the appropriate layer, including isolated arithmetic at the wire maximum. A grammar exclusion may select recording. Use cases unsupported by both for terminal unsupported tests. Budget exhaustion must identify the resource and never retry. |
-| Semantic refusals | Unmasked arithmetic faults, simultaneous success and fault, generated failure, enabled deadlock and differing first failures under the two orders. Check the raw observations even if the engine stops early. No named or safe receipt on those failures. Pair disabled actions with a self-loop control. |
+| Semantic refusals | Unmasked arithmetic faults, simultaneous success and fault, generated failure, enabled deadlock and differing first failures under the two orders. Check the full independent summary and the actually observed execution prefix separately. Include a failing child beside a later parent fault. Reject the faulting prefix even if the engine reports the child. No named or safe receipt on those failures. Pair disabled actions with a self-loop control. |
 | Executed eligibility and custody | #608 under both answers, before and after executed-program or packet substitution. Include all seven integration CP3 groups at `a887ec7da`, corrupted covers and traces, altered origins, shifted slots, reordered true predicates, missing mandatory checks and policy substitutions. Reject at the designated check. |
 | Selection and proof | Retain positive B0 and recording controls on eligible inputs. Force an eligible B1 verification failure where recording could otherwise succeed. Require one selection, no alternate proof, no retry and no receipt. Distinguish exhausted search, unsupported input and invalid evidence. |
-| Cross-version substitution | Cross each historical installation and the proposed installation in both directions. Exchange packets, wrappers and replies separately. Include both provider-tagged replies and the deadlock reply under `vrai.rust-search-claim/2`, a changed issuer with the same answer, and a changed capture with identical normalized rows. Also change packet and reply together with recomputed outer digests, holding the trusted installation and invocation fixed. Require rejection even when the suffix, normalized rows or answer agree. |
+| Cross-version substitution | Run the complete section 4 matrix, including the two historical receivers against **each other**. Seal separate expected stages for whole exchanges and isolated reply checks. Include changed issuer with the same answer and changed capture with identical normalized rows. Retain both directions and unchanged B0 receipts. |
 
 A positive needs the exact result and independently checked receipt.
 A negative needs its exact sealed outcome, including the refusal stage
