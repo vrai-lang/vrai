@@ -132,10 +132,12 @@ def replay(doc: dict, reading: str = "events") -> Result:
             if event not in rows:
                 raise Difference(f"state {event} is past the probe's bound")
             row = rows[event]
-            for err in (v for v in row["invariants"] + row["constraints"] if isinstance(v, dict)):
-                return Result("error", identity(err), path(origin), emitted)
-            if False in row["invariants"]:
-                return Result("invariant", "-", path(origin) + [event], emitted)
+            # The invariants first, then the constraints, as agreement.py orders them.
+            for checks in (row["invariants"], row["constraints"]):
+                for err in (v for v in checks if isinstance(v, dict)):
+                    return Result("error", identity(err), path(origin), emitted)
+                if checks is row["invariants"] and False in checks:
+                    return Result("invariant", "-", path(origin) + [event], emitted)
             if False not in row["constraints"] and event not in parent:
                 parent[event] = origin
                 pending.append(event)

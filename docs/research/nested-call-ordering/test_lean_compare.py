@@ -68,6 +68,11 @@ class Replay(unittest.TestCase):
         clean = doc([row(MAX, [0, OVERFLOW], (), (True,)), row(0, [], (), (False,))])
         self.assertEqual(replay(clean), Result("error", OVER, [MAX], 1))
 
+    def test_a_violated_invariant_comes_before_a_constraint_fault(self):
+        zero = {"kind": "undefined", "msg": "division by zero"}
+        got = replay(doc([row(MAX, [0], (True,), (True,)), row(0, [], (False,), (zero,))]))
+        self.assertEqual(got, Result("invariant", "-", [MAX, 0], 1))
+
     def test_successors_are_explored_breadth_first_with_their_trace(self):
         got = replay(doc([row(1, [2, 3], (True,)), row(2, [4], (True,)), row(3, [], (True,)),
                           row(4, [], (False,))], init=(1,)))

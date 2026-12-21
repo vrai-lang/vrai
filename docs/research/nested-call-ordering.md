@@ -136,8 +136,9 @@ collected callee, so a callee fault stops the caller's program before its contin
 on any earlier callee yield. The caller's ordered outcomes then hold the fault alone, for
 example `[overflow]` for `no_caller_fault`. The event reading should therefore keep all six
 predicted disagreements, including `no_caller_fault`, `constraint_excluded` and the two
-OUTCOME cases. That is the bind gap, not the harness. This is predicted from `Eval.lean`
-and has not been measured: `just compare` needs `lake env lean --run`, which runs host-side.
+OUTCOME cases. That is the bind gap, not the harness. The exported IR of all four keeps
+`next` as a `Bind`, and zx and poszx have none. This is predicted from that IR and
+`Eval.lean`, and has not been measured: `just compare` needs `lake env lean --run`, which runs host-side.
 
 ## Reproduce
 
