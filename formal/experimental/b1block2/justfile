@@ -27,3 +27,9 @@ agreement lane lean lib out:
         ScalarGlobals ScalarPolicy ScalarRecord ScalarCommon ScalarStep ScalarCases ScalarAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
     done
+
+strict-calls lane lean lib out:
+    set -eu; for module in ScalarActuals ScalarStaging ScalarCall ScalarRoom ScalarSelection \
+        ScalarSamples ScalarStrictControls ScalarCallAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
+    done

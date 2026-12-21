@@ -1,6 +1,6 @@
 # F0029 experimental scalar admission and lookup
 
-This is the Block 2 checkpoint 2 review boundary for #602, based on
+This is the Block 2 checkpoint 3 review boundary for #602, based on
 dcd633cc0. The intended consumer is the experimental certified search
 driver. This directory adds no installed route. [The source contract](CONTRACT.md)
 was frozen at b45c76829 before the lookup proofs. The CP2 review
@@ -58,7 +58,7 @@ retains the original B0 checks.
 
 Use this directory's justfile with absolute paths. In a new private
 output directory run freeze with the OPS-96 root, then graphs and
-schedule-inputs with its install. Run base, admit-source and agreement
+schedule-inputs with its install. Run base, admit-source, agreement and strict-calls
 with lane_lean.py, stock Lean 4.37.0, the merged cd26ecc94 library and
 the same output directory. Finish with freeze again. The probe uses
 one thread, a 16 GiB memory limit and warnings as errors.
@@ -107,13 +107,52 @@ proof uses clean B0Actions and SemOutcome with no change to the gate.
 The audit checks the existing translator and verifier exclusions. It
 does not replace independent review or the separate copy audit.
 
-## Reassessment
+## Strict call step
 
-Strict actual evaluation, call fuel and fault propagation remain open.
-The next probes include a flat pure conditional with no expected type,
-comparing a formal and a let-local in ModelResolve.visit. The CP4
-estimate should report observed proof costs separately from hardware
-and installation work.
+[Strict.call](ScalarCall.lean) compares SourceSem.eval at a positional
+free call to Term.evalIn of the term returned by Machine.visit. It also
+derives the exact applyFn output through Selected.read. Its premises are
+
+* a Selected witness for ordinary free lookup, matching signatures and
+  actuals, distinct formal names and each argument's recursive translation
+  with its formal's shape, plus a non-Nat expected type or no expected type,
+* an aligned caller and a recursive result relation for each argument
+  under hidden extensions that preserve alignment, and
+* the recursive result relation for the body under related parameters,
+  successfully bound from an empty source environment without a receiver,
+  aligned with the machine environment after staging and formal binding.
+
+The two cases are equal scalar results and source fault with machine
+error. A gap has no witness. [runs](ScalarStaging.lean) derives the
+ordered Parameters relation on success. It proves error for every
+continuation on a reached fault. [prefix_fault](ScalarRoom.lean) extends
+a successful prefix by a faulting child without consulting the suffix.
+Strict.compose uses only reached children and the body when reached.
+[Strict.checked](ScalarSelection.lean) applies the same proof with
+executable child and body checks. It needs Formed and equality of the
+loaded free list to the original source list to derive formal uniqueness.
+Neither check inspects the two whole-call results.
+
+For source budget n+1, each argument and the callee block get n. With
+reader fuel d+1 each argument gets d. The resolved function already
+contains its body. Term.bind and ascription preserve machine depth.
+root_room bounds each measured root by 256 visits and 512 source fuel.
+call_room shows the written and expanded charges suffice for the
+one-unit recursive decreases here. Connecting all subterms to the
+charge table, deriving reader success, type support and the remaining
+recursive hypotheses over the entire language are still open.
+
+[The controls](ScalarStrictControls.lean) apply the same exercise theorem
+to five reached sites. The sixth export tests a disabled requirement.
+Both interpreters preserve caller x = 7 and nested reuse of x and y,
+including restoration of the first temporary. An unused second actual
+overflows with live = 1 and succeeds with live = 0. Flipping just the
+require guard input while keeping live = 1 changes disabled to fault.
+The pure conditional masks and exposes overflow on opposite branches.
+One unit of source fuel gives a gap. One reader visit fails translation.
+[The audit](ScalarCallAudit.lean) adds eight theorem roots.
+
+## Reassessment
 
 The existing Block 1 named check calls the original order-sensitive
 scope pass. Future integration must consume the scheduled reading and

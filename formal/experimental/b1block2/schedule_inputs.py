@@ -24,6 +24,28 @@ def header_cases() -> dict[str, str]:
     return cases
 
 
+def call_cases() -> dict[str, str]:
+    helpers = """fn first(x: Int, y: Int) -> Int { x }
+fn second(x: Int, y: Int) -> Int { y }"""
+
+    def run(before: str, expr: str) -> str:
+        body = before + " let got = " + expr + "; " + update("got")
+        return sample(body, helpers=helpers).replace("x: 0, y: 0", "x: 7, y: 1")
+
+    overflow = "9223372036854775807 + live"
+    strict = f"first(0, {overflow})"
+    live = "let live = self.y;"
+    local = "let x = self.x;"
+    return {
+        "laterActual": run(local, "second(0, x)"),
+        "nestedActual": run(local, "second(3, second(0, x))"),
+        "restoreSlot": run(local, "first(x, second(0, x))"),
+        "unusedFault": run(live, strict),
+        "maskedGuard": run("require self.x == 0; " + live, strict),
+        "maskedBranch": run(live, f"first(0, if live == 1 {{ 2 }} else {{ {overflow} }})"),
+    }
+
+
 def programs() -> dict[str, str]:
     lower = "fn lower(x: Int, limit: Int) -> Int { if x < limit { x } else { limit } }"
     cap = "fn cap(x: Int) -> Int { lower(x, 2) }"
@@ -46,6 +68,7 @@ model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = 
     explicit = ranged.replace("[S::inv];", "[S::inv]; deadlock = true;")
     return {
         **header_cases(),
+        **call_cases(),
         "implFirst": before("", chain),
         "implMiddle": before(lower, cap),
         "implLast": before(chain),
