@@ -61,15 +61,17 @@ theorem endSuffix {d : Proposal} {k : Nat} (h : d.table.length = k) : suffix d k
   rw [h] at hi
   exact False.elim (Nat.not_lt_of_ge le hi)
 
-theorem assemble {d : Proposal} (exactRows : d.table.flatten = d.rows)
+/-- Recover the check consumed by validateRows, including the executable
+    assumptions, initial and row tests, before taking its safety corollary. -/
+theorem accepts {d : Proposal} (exactRows : d.table.flatten = d.rows)
     (init : first d = true) (all : suffix d 0) :
-    ∃ c, Ctx.load d.program = .ok c ∧ CertifiedRun.CoverOK c d.rows := by
+    ∃ c, Ctx.load d.program = .ok c ∧ CertifiedRun.cover c d.rows = .ok () := by
   unfold first at init
   cases e : Ctx.load d.program with
   | error => rw [e] at init; cases init
   | ok c =>
     rw [e] at init
-    simp only [Bool.and_eq_true, List.all_eq_true, holds_iff] at init
+    simp only [Bool.and_eq_true] at init
     have each : ∀ x ∈ d.table.flatten, CertifiedRun.row c x = true ∧
         ∀ y ∈ (oracle c).succ x, y ∈ d.table.flatten := by
       intro x hx
@@ -84,9 +86,18 @@ theorem assemble {d : Proposal} (exactRows : d.table.flatten = d.rows)
         rw [e, hi, hints] at ok
         exact checked_sound (c := c) (t := d.table) (xs := block) (hs := js) ok x hm
     rw [← exactRows]
-    exact ⟨c, rfl, closure_of_mem (targets_mem init.2) (fun x hx => (each x hx).2),
-      init.1.1, CertifiedRun.initial_sound init.1.2,
-      fun x hx => CertifiedRun.row_sound (each x hx).1⟩
+    have closed := closure_of_mem (c := c) (targets_mem init.2) (fun x hx => (each x hx).2)
+    have rows : d.table.flatten.all (CertifiedRun.row c) = true :=
+      List.all_eq_true.mpr fun x hx => (each x hx).1
+    refine ⟨c, rfl, ?_⟩
+    simp only [CertifiedRun.cover, init.1.1, init.1.2, closed, rows]
+    rfl
+
+theorem assemble {d : Proposal} (exactRows : d.table.flatten = d.rows)
+    (init : first d = true) (all : suffix d 0) :
+    ∃ c, Ctx.load d.program = .ok c ∧ CertifiedRun.CoverOK c d.rows := by
+  obtain ⟨c, load, ok⟩ := accepts exactRows init all
+  exact ⟨c, load, CertifiedRun.cover_ok ok⟩
 
 theorem safety {d : Proposal}
     (h : ∃ c, Ctx.load d.program = .ok c ∧ CertifiedRun.CoverOK c d.rows) :
@@ -95,6 +106,7 @@ theorem safety {d : Proposal}
   obtain ⟨c, load, ok⟩ := h
   exact ⟨c, load, CertifiedRun.safe ok⟩
 
+#print axioms accepts
 #print axioms assemble
 #print axioms safety
 end F0029.Indexed
