@@ -15,3 +15,13 @@ normalized lane lean lib out:
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Choice
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Equiv
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Controls
+
+ordinary lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Work
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Ordinary
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1WorkControls
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Exact
+
+range lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Range
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Sort
