@@ -48,7 +48,7 @@ private theorem scan_iff (xs : List α) (t : Table α) :
         · exact fresh
         · exact fun old => clear y hm ((added key t x y).mpr (.inr old))
     · rintro ⟨⟨newHead, ok⟩, clear⟩
-      rw [if_neg (clear x (by simp))]
+      rw [ite_eq_right (clear x (by simp))]
       refine (ih _).mpr ⟨ok, ?_⟩
       intro y hy old
       rcases (added key t x y).mp old with rfl | hm
