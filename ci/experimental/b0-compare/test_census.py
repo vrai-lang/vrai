@@ -8,12 +8,16 @@ HERE = Path(__file__).resolve().parent
 BASE = (HERE / "controls/b0_swap.spock").read_text()
 
 
+# ci/baseline/inventory.py keeps spec and refines as their own entry kinds, never as Set.
+ENTRY = {"spec": "Spec", "refines": "Refines"}
+
+
 def identity(settings=None, graph=None, bases=()):
     names = ["init", "next", "invariants", "deadlock"] if settings is None else settings
     items = dict(deadlock=["false"], invariants=["Lamps::exclusive", "Lamps::daylight"])
     return dict(entry="x.spock", model="three_rms", base_chain=list(bases),
                 graph=graph or [dict(path="x.spock", imports=[])],
-                settings=[dict(entry="Set", name=n, items=items.get(n, []), origin="three_rms", value="")
+                settings=[dict(entry=ENTRY.get(n, "Set"), name=n, items=items.get(n, []), origin="three_rms", value="")
                           for n in names])
 
 
@@ -22,6 +26,11 @@ def run(text, **kw):
 
 
 class Census(unittest.TestCase):
+    def test_spec_and_refines_entries_are_blockers(self) -> None:
+        base = ["init", "next", "invariants", "deadlock"]
+        self.assertIn("setting-spec", run(BASE, settings=base + ["spec"])["blockers"])
+        self.assertIn("setting-refinement", run(BASE, settings=base + ["refines"])["blockers"])
+
     def test_decision_keys_match_catalog(self) -> None:
         cat, d = census.catalog(), run(BASE)
         self.assertEqual(set(d["exact"]), set(cat["exact"]))

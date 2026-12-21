@@ -188,7 +188,8 @@ def classify(snapshot: str, identity: dict, files: dict[str, bytes]) -> dict:
     ok, _, _ = e.eligibility(entry, graph, identity["base_chain"], model, source)
     if len(graph) != 1 or identity["base_chain"]:
         blockers.add("multi-file-or-based")
-    names = {s["name"] for s in identity["settings"] if s["entry"] == "Set"}
+    # inventory.py names a Spec entry "spec" and a Refines entry "refines"; both are model settings here.
+    names = {s["name"] for s in identity["settings"] if s["entry"] in ("Set", "Spec", "Refines")}
     for k, v in SETTING_BLOCKERS.items():
         if k in names:
             blockers.add(v if k not in HARMLESS_SETTINGS else "setting-expect")
