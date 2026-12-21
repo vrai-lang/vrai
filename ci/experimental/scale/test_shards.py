@@ -105,3 +105,23 @@ class RowBridge(unittest.TestCase):
             shards.driver_audit("RowCount", report("nonempty"))
         shards.driver_audit("RowCount", report("nonempty") + report("counted"))
         shards.driver_audit("Shape", report("distinct") + report("shape"))
+
+    def test_independent_scan_audits_exact_rows_and_each_source_block(self):
+        reports = ["sourceExact", "sourceStarts", "wrongTarget", "missingTarget",
+                   "invalidTarget", "extraTarget"]
+        def audit(name: str) -> str:
+            return f"'F0029.Indexed.Sample.{name}' does not depend on any axioms\n"
+        self.assertEqual(shards.DRIVER.get("SourceSeed"), reports)
+        for missing in reports:
+            with self.assertRaises(ValueError):
+                shards.driver_audit("SourceSeed", "".join(audit(k) for k in reports if k != missing))
+        for n in (1, 100, 625, 10000):
+            modules = shards.source_groups(n)
+            groups = [k for k in modules if k.startswith("SourceGroup")]
+            self.assertTrue(1 <= len(groups) <= 2)
+            proofs = [name for k in groups
+                      for name in re.findall(r"^#print axioms (sourcePart\d+)$", modules[k], re.M)]
+            self.assertCountEqual(proofs, [f"sourcePart{i}" for i in range((n + 31) // 32)])
+            joined = modules["SourceJoin"]
+            self.assertCountEqual(re.findall(r"\bsourcePart\d+\b", joined), proofs)
+            self.assertCountEqual(re.findall(r"^import (\w+)$", joined, re.M), groups)

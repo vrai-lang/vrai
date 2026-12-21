@@ -19,6 +19,8 @@ DRIVER = {
     "Shape": ["distinct", "shape"],
     "Mapping": ["mapped", "exactTree"],
     "Translated": ["translated"],
+    "SourceSeed": ["sourceExact", "sourceStarts", "wrongTarget", "missingTarget",
+                   "invalidTarget", "extraTarget"],
     "Independent": ["independent"],
     "Complete": ["checked"],
 }
@@ -44,6 +46,35 @@ def driver_sources(checker: Path) -> dict[str, str]:
     for name in DRIVER:
         if name != "Wire":
             result[name] = (directory / f"{name}.lean").read_text()
+    return result
+
+
+def source_groups(n: int) -> dict[str, str]:
+    """Split the independent proof. The kernel checks the final block count."""
+    if n < 1:
+        raise ValueError("empty source cover")
+    size = (n + 31) // 32
+    count = min(2, size)
+    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
+              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
+    parts = [f"sourcePart{i}" for i in range(size)]
+    result = {}
+    for i in range(count):
+        ids = range(i, size, count)
+        statements = [
+            f"theorem {parts[k]} : SourceIndex.piece packet.graph packet.id.model "
+            f"proposed {k} = true := by decide +kernel" for k in ids
+        ]
+        result[f"SourceGroup{i}"] = chunks.module(
+            ["import SourceSeed"] + header + statements, [parts[k] for k in ids])
+    rest = f"(SourceIndex.endSuffix (p := proposed) (k := {size}) rfl)"
+    for part in reversed(parts):
+        rest = f"(SourceIndex.cons {part} {rest})"
+    imports = [f"import {k}" for k in result]
+    result["SourceJoin"] = chunks.module(imports + header + [
+        "theorem sourceAll : SourceIndex.suffix packet.graph packet.id.model proposed 0 :=",
+        f"  {rest}",
+    ], ["sourceAll"])
     return result
 
 
@@ -96,6 +127,7 @@ def execute(root: Path, n: int, count: int, fast: bool, driver: bool = False) ->
     proof = generate(n, count, fast)
     if driver:
         proof.update(driver_sources(checker))
+        proof.update(source_groups(n))
     pins = {packet: digest}
     for name, text in proof.items():
         source = Path(name + ".lean")
@@ -107,7 +139,11 @@ def execute(root: Path, n: int, count: int, fast: bool, driver: bool = False) ->
     print("START", n, count, len(groups), digest, mode)
     phases = [("seed", ["Seed"]), ("groups", groups), ("join", ["Join"])]
     if driver:
-        phases.extend((name, [name]) for name in DRIVER)
+        for name in DRIVER:
+            phases.append((name, [name]))
+            if name == "SourceSeed":
+                phases.append(("source-groups", [k for k in proof if k.startswith("SourceGroup")]))
+                phases.append(("source-join", ["SourceJoin"]))
     outcome = "PROVED"
     try:
         for stage, modules in phases:
@@ -120,6 +156,9 @@ def execute(root: Path, n: int, count: int, fast: bool, driver: bool = False) ->
                 chunks.audit(log, expected)
                 if stage == "join":
                     chunks.audit(log, ["covered", "verified"])
+                    print(log.strip())
+                elif stage == "source-join":
+                    chunks.audit(log, ["sourceAll"])
                     print(log.strip())
                 elif stage in DRIVER:
                     driver_audit(name, log)
