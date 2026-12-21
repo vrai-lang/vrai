@@ -33,10 +33,8 @@ def stop(peak: int, monitor: int, elapsed: float) -> str | None:
     return "timeout" if elapsed > WALL else None
 
 
-def declaration(n: int, full: bool) -> tuple[str, list[str]]:
-    parts = [f"part{i}" for i in range((n + WIDTH - 1) // WIDTH)]
-    work = "piece" if full else "localOnly"
-    lines = [
+def packet() -> list[str]:
+    return [
         "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
         "set_option maxHeartbeats 64000000", "set_option Elab.async false",
         # Only the stock kernel consumes this literal. Code generation for
@@ -44,25 +42,41 @@ def declaration(n: int, full: bool) -> tuple[str, list[str]]:
         'run_cmd do mark "begin"', f"noncomputable def d : Proposal := indexedIR% {WIDTH}",
         'run_cmd do mark "ready"', "set_option Elab.async true",
     ]
-    lines.extend(f"theorem {name} : {work} d {i} = true := by decide +kernel"
-                 for i, name in enumerate(parts))
-    reports = parts
-    if full:
-        rest = f"(endSuffix (d := d) (k := {len(parts)}) rfl)"
-        for part in reversed(parts):
-            rest = f"(F0029.Indexed.cons {part} {rest})"
-        lines += [
-            "theorem covered : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
-            "    CertifiedRun.CoverOK c d.rows :=",
-            f"  assemble (d := d) rfl (by decide +kernel) {rest}",
-            "theorem verified : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
-            "    (∀ x, Pipeline.Lowering.IRReach c x → x ∈ d.rows) ∧",
-            "    Pipeline.Lowering.IRSafe c := safety (d := d) covered",
-        ]
-        reports = ["covered", "verified"]
+
+
+def block(i: int, full: bool = True) -> str:
+    work = "piece" if full else "localOnly"
+    return f"theorem part{i} : {work} d {i} = true := by decide +kernel"
+
+
+def assembly(parts: list[str]) -> list[str]:
+    rest = f"(endSuffix (d := d) (k := {len(parts)}) rfl)"
+    for part in reversed(parts):
+        rest = f"(F0029.Indexed.cons {part} {rest})"
+    return [
+        "theorem covered : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
+        "    CertifiedRun.CoverOK c d.rows :=",
+        f"  assemble (d := d) rfl (by decide +kernel) {rest}",
+        "theorem verified : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
+        "    (∀ x, Pipeline.Lowering.IRReach c x → x ∈ d.rows) ∧",
+        "    Pipeline.Lowering.IRSafe c := safety (d := d) covered",
+    ]
+
+
+def module(lines: list[str], reports: list[str]) -> str:
     lines.extend(f"#print axioms {name}" for name in reports)
     lines.append("end F0029.Indexed.Sample")
-    return "\n".join(lines) + "\n", reports
+    return "\n".join(lines) + "\n"
+
+
+def declaration(n: int, full: bool) -> tuple[str, list[str]]:
+    parts = [f"part{i}" for i in range((n + WIDTH - 1) // WIDTH)]
+    lines = packet() + [block(i, full) for i in range(len(parts))]
+    reports = parts
+    if full:
+        lines.extend(assembly(parts))
+        reports = ["covered", "verified"]
+    return module(lines, reports), reports
 
 
 def run(root: Path, n: int, mode: str) -> None:

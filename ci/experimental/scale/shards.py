@@ -1,0 +1,102 @@
+"""One fresh packet object, independent Lean processes, mandatory kernel join."""
+import os
+import re
+import sys
+import time
+from hashlib import sha256
+from pathlib import Path
+
+import chunks
+from bench import captures
+from process_budget import Budget, Deadline, monitor
+
+
+def generate(n: int, count: int) -> dict[str, str]:
+    if n < 1 or not 1 <= count <= 3:
+        raise ValueError("out of range")
+    size = (n + chunks.WIDTH - 1) // chunks.WIDTH
+    count = min(count, size)
+    parts = [f"part{i}" for i in range(size)]
+    result = {"Seed": chunks.module(chunks.packet(), [])}
+    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
+              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
+    imports = []
+    for i in range(count):
+        name = f"Group{i}"
+        ids = range(i, size, count)
+        result[name] = chunks.module(["import Seed"] + header + [chunks.block(k) for k in ids],
+                                     [parts[k] for k in ids])
+        imports.append(f"import {name}")
+    result["Join"] = chunks.module(imports + header + chunks.assembly(parts),
+                                    ["covered", "verified"])
+    return result
+
+
+def fingerprint(path: Path) -> str:
+    with path.open("rb") as f:
+        h = sha256()
+        for buf in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(buf)
+        return h.hexdigest()
+
+
+def intact(files: dict[Path, str]) -> None:
+    for path, old in files.items():
+        if fingerprint(path) != old:
+            raise ValueError(f"changed during measurement: {path}")
+
+def execute(root: Path, n: int, count: int) -> None:
+    start = time.monotonic()
+    checker = root / "build/install/checker"
+    data = captures(root)[n]
+    digest = sha256(data).hexdigest()
+    wd = root / "captures" / str(n) / f"split-{count}"
+    wd.mkdir(mode=0o700)
+    os.chdir(wd)
+    packet = Path("rust-run.json")
+    packet.write_bytes(data)
+    proof = generate(n, count)
+    pins = {packet: digest}
+    for name, text in proof.items():
+        source = Path(name + ".lean")
+        source.write_text(text)
+        pins[source] = sha256(text.encode()).hexdigest()
+    budget = Budget(start, (checker / "tools").read_text().strip(),
+                    f"{wd}:{root / 'imports'}:{checker / 'modules'}")
+    groups = [name for name in proof if name.startswith("Group")]
+    print("START", n, count, len(groups), digest)
+    outcome = "PROVED"
+    try:
+        for stage, modules in (("seed", ["Seed"]), ("groups", groups), ("join", ["Join"])):
+            intact(pins)
+            budget.phase(stage, modules, emit=stage != "join")
+            for name in modules:
+                log = Path(name + ".log").read_text()
+                expected = re.findall(r"^#print axioms (\w+)$", proof[name], re.M)
+                chunks.audit(log, expected)
+                if stage == "join":
+                    chunks.audit(log, ["covered", "verified"])
+                    print(log.strip())
+                else:
+                    obj = Path(name + ".olean")
+                    pins[obj] = fingerprint(obj)
+        budget.check()
+    except Deadline:
+        outcome = "TIMEOUT"
+    intact(pins)
+    if packet.read_bytes() != data or (wd.parent / "rust-run.json").read_bytes() != data:
+        raise ValueError("Rust packet changed")
+    elapsed = budget.elapsed()
+    if elapsed > chunks.WALL:
+        outcome = "TIMEOUT"
+    total = budget.peak + monitor()
+    if total > chunks.LIMIT_KIB:
+        raise MemoryError("aggregate RSS over budget")
+    print("SHARDS", n, count, len(groups), outcome, digest, f"{elapsed:.6f}",
+          f"{budget.cpu:.6f}", budget.peak, monitor(), total)
+    if outcome == "TIMEOUT":
+        raise SystemExit(124)
+
+
+if __name__ == "__main__":
+    execute(Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3]))
