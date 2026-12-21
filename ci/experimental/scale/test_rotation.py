@@ -196,3 +196,19 @@ class Issuance(unittest.TestCase):
                             run()
                         self.assertFalse(done)
                         self.assertFalse(Path("verified").exists())
+
+
+class Costs(unittest.TestCase):
+    def test_missing_duplicate_and_reordered_measurements_do_not_count(self):
+        from tempfile import TemporaryDirectory
+        import row_costs
+        expected = ["step", "full"]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "clock"
+            for trace in ("step 1\nfull 3", "step 1\nstep 2\nfull 3\nend 5",
+                          "full 1\nstep 2\nend 5", "step 3\nfull 2\nend 5"):
+                path.write_text(trace)
+                with self.assertRaises(ValueError):
+                    row_costs.samples(path, expected)
+            path.write_text("step 1\nfull 3\nend 5\n")
+            self.assertEqual(row_costs.samples(path, expected), [("step", 2), ("full", 2)])

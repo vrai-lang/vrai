@@ -250,3 +250,7 @@ rotation out: (rotation-install out)
 
 issue out: (rotation-install out 'issue')
     python3 -B -u issue_gate.py {{quote(out)}}
+
+# Independent stock-kernel diagnostics. No output is consumed by issue.
+row-costs out: (rotation-install out)
+    python3 -B -u row_costs.py {{quote(out)}}
