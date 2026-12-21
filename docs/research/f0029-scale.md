@@ -1,15 +1,19 @@
 # Hosted finite cover experiment (#553)
 
-The benchmark uses one explicit Rust VM search per input on a new install
-of the experimental B3 checker. It does not issue a receipt. The
-[workflow](../../.github/workflows/scale-553.yml) calls the
-[`rotation` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
-Ubuntu 24.04 x64 for the frozen B0 integration. Each job starts with an
-empty build directory and restores no compiled objects. The integer ring
-remains the performance benchmark. The `baseline`, `chunked` and `parallel`
-recipes retain the earlier comparisons. The `specialized` recipe retains
-the six-size IR proof. The `rows` and `source-only` recipes exercise the
-driver components and isolated source proof respectively.
+The [workflow](../../.github/workflows/scale-553.yml) calls the
+[`issue` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+Ubuntu 24.04 x64. It builds an isolated installation from frozen B0 and
+attempts [installed receipt issuance](#driver-integration-cp8) for the
+two-state control and the 625-state Boolean rotation. Each job starts
+with an empty build directory and restores no compiled objects. Each
+input uses one Rust VM search.
+
+The integer ring remains the performance benchmark. At
+[CP6](#driver-integration-cp6) the workflow ran `rows` to prove the
+driver components. The `source-only` recipe isolates source verification
+and `rotation` runs the CP7 B0 probe. None of these three recipes issues
+a receipt. The `baseline`, `chunked` and `parallel` recipes retain the
+earlier comparisons. The `specialized` recipe retains the six-size IR proof.
 
 [Second series CP12](#specialized-decoder-second-series-cp712)
 met the experimental IR target in 43.947 s with four kernel processes
