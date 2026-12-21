@@ -29,6 +29,12 @@ fn digest(value: &Value) -> Result<Digest> {
     python_digest(value).map_err(failure)
 }
 
+impl Frozen {
+    pub(super) fn graph_digest(&self, entry: &str) -> Result<Digest> {
+        digest(&json!([entry, self.inputs.files, self.inputs.edges]))
+    }
+}
+
 impl Identity {
     // The source reads, import resolutions and pins have been compared in full.
     pub fn new(
@@ -45,7 +51,7 @@ impl Identity {
             run: run.into(),
             bindings: digest(bindings)?,
             sources: digest(&json!(f.inputs.files))?,
-            graph: digest(&json!([entry, f.inputs.files, f.inputs.edges]))?,
+            graph: f.graph_digest(entry)?,
             settings: digest(options)?,
             tools: digest(&json!(f.pins))?,
         })
@@ -108,7 +114,13 @@ impl Captured {
         let s = &f.selection;
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
-            Outcome::Ok => (Kind::Ok, "", vec![], None),
+            Outcome::Ok => {
+                ensure!(
+                    u64::try_from(self.observed.cover.len())? == self.observed.report.distinct,
+                    "cannot stage an incomplete cover"
+                );
+                (Kind::Ok, "", vec![], None)
+            }
             Outcome::Deadlock { trace } if i.program.model.deadlock => {
                 let rows = trace
                     .iter()

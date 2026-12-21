@@ -21,6 +21,23 @@ use std::{
 // edges. This selects the one reviewed enabled closure, never a verdict.
 const HANDSHAKE_GRAPH: &str = "01e3a918d72418073999f6de43118e6bd88e8963c5f038a7f76b8e8bd3e5fe39";
 
+fn reviewed_closure(model: &str, graph: &str) -> bool {
+    model == "mc" && graph == HANDSHAKE_GRAPH
+}
+
+impl Frozen {
+    // Keep the full transcript for every possible submission, including replay.
+    // Other deadlock-enabled sources still run, but cannot submit a cover.
+    fn needs_cover(&self) -> Result<bool> {
+        if !self.inputs.program.model.deadlock {
+            return Ok(true);
+        }
+        let graph = self.graph_digest(&self.selection.entry)?;
+        Ok(reviewed_closure(&self.selection.model, graph.as_str())
+            || (self.selection.model == "halt" && graph.as_str() == checker::HALT_GRAPH))
+    }
+}
+
 fn failure(error: Failure) -> anyhow::Error {
     anyhow!(error.detail)
 }
@@ -52,7 +69,10 @@ impl Captured {
             && self.observed.identity.graph.as_str() == checker::HALT_GRAPH
     }
 
-    fn search(frozen: Frozen) -> Result<Self> {
+    fn search(mut frozen: Frozen) -> Result<Self> {
+        if !frozen.needs_cover()? {
+            frozen.env.insert("VRAI_CAPTURE_NO_COVER".into(), "1".into());
+        }
         let mut child = Command::new(frozen.directory.join("spock"));
         child.current_dir(frozen.snapshot.path()).env_clear().envs(&frozen.env).args(&frozen.argv);
         let output = invoke(&mut child).context("explicit search")?;
@@ -83,8 +103,10 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
             use spock_engine::Outcome;
             let refusal = match capture.observed.report.outcome {
                 Outcome::Ok
-                    if capture.frozen.selection.model == "mc"
-                        && capture.observed.identity.graph.as_str() == HANDSHAKE_GRAPH =>
+                    if reviewed_closure(
+                        &capture.frozen.selection.model,
+                        capture.observed.identity.graph.as_str(),
+                    ) =>
                 {
                     None
                 }

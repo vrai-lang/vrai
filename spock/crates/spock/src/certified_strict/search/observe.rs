@@ -121,9 +121,10 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         cover.push(row);
     }
     match (&report.outcome, output.status.code()) {
-        (Outcome::Ok, Some(0)) => {
+        (Outcome::Ok, Some(0)) if f.needs_cover()? => {
             ensure!(u64::try_from(cover.len())? == report.distinct, "incomplete cover")
         }
+        (Outcome::Ok, Some(0)) => ensure!(cover.is_empty(), "unexpected cover on refused source"),
         (Outcome::Deadlock { trace }, Some(11)) => {
             // Replay requires the exact chronological trace from this observed exit.
             ensure!(

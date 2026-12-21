@@ -2130,7 +2130,10 @@ fn run(
                 // The observer reads completed frontiers while the seen set is still alive.
                 // No probes or extra state storage in the search loop.
                 #[cfg(feature = "experimental-certified-run")]
-                if report.outcome == Outcome::Ok && std::env::var_os("VRAI_CAPTURE").is_some() {
+                if report.outcome == Outcome::Ok
+                    && std::env::var_os("VRAI_CAPTURE").is_some()
+                    && std::env::var_os("VRAI_CAPTURE_NO_COVER").is_none()
+                {
                     for level in &search.frontiers {
                         for &id in level.iter() {
                             let state = Value::Struct(program.state, search.values(id).fields);

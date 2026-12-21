@@ -4,7 +4,7 @@ use super::*;
 use crate::certified_strict::search::{collect, input::Call, observe, report};
 use std::{ffi::OsString, path::Path};
 
-fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
+fn search(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
     let args: Vec<OsString> = vec![
         "check".into(),
         "--experimental-certified-run".into(),
@@ -14,13 +14,43 @@ fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
         model.into(),
     ];
     let call = Call::read(&args, &[source.to_owned()], Some(model), None)?;
-    let capture = collect(directory, call)?;
+    collect(directory, call)
+}
+
+fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
+    let capture = search(directory, source, model)?;
     let staged = capture.stage()?;
     let digest = staged.check(&capture)?;
     capture.frozen.recheck()?;
     assert_eq!(staged.check(&capture)?, digest);
     assert!(!staged.directory.path().join("claim.json").exists());
     Ok(capture)
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn unreviewed_deadlock_closure_keeps_the_result_without_materializing_the_cover() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().canonicalize()?.join("two_phase_handshake.spock");
+    // Same model, transitions and filename as the reviewed closure, different source digest.
+    let mut body = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../specs/two_phase_handshake.spock"),
+    )?;
+    body.push(b'\n');
+    fs::write(&source, body)?;
+    let run = search(Path::new(&directory), &source, "mc")?;
+    assert_eq!(run.output.status.code(), Some(0));
+    assert_eq!(run.observed.report.distinct, 4);
+    assert_eq!(run.observed.report.outcome, Outcome::Ok);
+    let rows = std::str::from_utf8(&run.output.stderr)?
+        .lines()
+        .filter(|line| line.starts_with("#273 row "))
+        .count();
+    assert_eq!(rows, 0, "the engine serialized a cover that cannot be submitted");
+    assert!(run.observed.cover.is_empty());
+    assert!(run.stage().is_err(), "a summary cannot be staged as a closure");
+    Ok(())
 }
 
 fn reject(capture: &Captured, label: &str, packet: Value, reason: &str) -> Result<()> {
@@ -281,6 +311,17 @@ fn handshake_binds_deadlock_to_the_original_search_and_all_four_states() -> Resu
     assert_eq!(packet.exit, 0);
     assert_eq!(packet.distinct, 4);
     assert_eq!(packet.cover.len(), 4);
+    let mut summary = run.output.clone();
+    summary.stderr = std::str::from_utf8(&run.output.stderr)?
+        .lines()
+        .filter(|line| !line.starts_with("#273 row "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes();
+    assert!(
+        observe::observe(&run.frozen, &summary, &run.public)
+            .is_err_and(|err| err.to_string() == "incomplete cover")
+    );
     let mut mandatory =
         BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock]);
     assert_eq!(packet.mandatory, &mandatory);
