@@ -1,6 +1,5 @@
 import SpockIR.BigStep
-import SpockIR.Mono
-import SpockIR.SymEval
+import SpockIR.Equivariant
 
 /-! #608. Ordered observations of a nested action, including the OPS-29 guard.
 Exercise the evaluator on typed IR without involving a frontend or a certificate. -/
@@ -62,15 +61,19 @@ private def overflow := "undefined: integer overflow: 9223372036854775808"
 
 -- The exhaustive observer must still see the later fault. Check the actual guard
 -- evaluation, before runActionS can turn any other failure into the same refusal.
-private def symmetricGuard (body : Step) : String :=
+private def symmetricGuard (body : Step) (k : Step := forward) : String :=
   let env := Env.ofArgs [.struct 0 [.int i64max]] 1
-  match evalS 32 (context body forward) maxDepth env enabledWrap with
+  match evalS 32 (context body k) maxDepth env enabledWrap with
   | .ok (.bool true) => "enabled"
+  | .ok (.bool false) => "disabled"
   | .error e => s!"{e.kind}: {e.msg}"
   | _ => "unexpected"
 
 #guard symmetricGuard good == "enabled"
 #guard symmetricGuard callee == "unsupported: " ++ symErr.msg
+#guard symmetricGuard good .stop == "disabled"
+#guard symmetricGuard callee .stop == "unsupported: " ++ symErr.msg
+#guard symmetricGuard (.any [bad, good]) == "unsupported: " ++ symErr.msg
 
 -- A later callee fault remains observable *after* the continued prefix.
 #guard events (run callee forward) == ["yield 0", overflow]
@@ -141,3 +144,8 @@ end SpockIR.BindOrder
 #print axioms SpockIR.call_sem_yield
 #print axioms SpockIR.run_stepD_bind_actionProg
 #print axioms SpockIR.enabled_actionProg
+#print axioms SpockIR.okOuts_forward_none
+#print axioms SpockIR.PAg.forward
+#print axioms SpockIR.PRel.forward
+#print axioms SpockIR.runActionS_ok
+#print axioms SpockIR.runActionS_rename

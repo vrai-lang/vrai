@@ -337,6 +337,18 @@ theorem noErr_lift_iff {α : Type} {m : M α} {k : α → Prog} :
     NoErr (Prog.lift m k) default → ∃ a, m = .ok a := fun h =>
   let ⟨a, h1, _⟩ := noErr_lift h; ⟨a, h1⟩
 
+/-- A fault in the callee survives forwarding, so only the exhaustive simulation
+with its no-failing-run premise can recover clean collection this way. -/
+private theorem noErr_forward {xs : SpockIR.Outs} {k : IVal → Prog}
+    (h : NoErr (Prog.forward xs k) default) : ∃ vs, collect xs = .ok vs := by
+  cases hc : collect xs with
+  | ok vs => exact ⟨vs, rfl⟩
+  | error e =>
+    unfold Prog.forward at h
+    rcases SpockIR.collect_error hc with hn | ⟨t, ht⟩
+    · exact (noErr_fail (e := SpockIR.unlistedErr) (noErr_oneOf h hn)).elim
+    · exact (noErr_fail (e := e) (noErr_oneOf h ht)).elim
+
 /-- `bind l a args s`: the callee `act`'s body, lifted on a frame of its own with the
 parameters `xs` and continued by the caller's rest `ar`, inlined. -/
 theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
@@ -351,17 +363,17 @@ theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
       (.bind y ar) ly fty act.body body) :
     SimS C N sc U κ ty fty (.bind l a args s) (letsA (xs.zip targs) body) := by
   intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
-  -- The IR side: arguments, then the callee's successors in full, then the rest for each.
+  -- Invert the no-error premise on the continued stream before using clean membership.
   have hp : stepD (semAt n C.c fuel) env (.bind l a args s) =
       Prog.lift (evalsF n C.c fuel env args) fun vals =>
-        Prog.lift (collect (outsF n C.c fuel a vals)) fun succs =>
-          Prog.oneOf succs fun w => stepD (semAt n C.c fuel) (env.put l w) s := by
+        Prog.forward (outsF n C.c fuel a vals) fun w =>
+          stepD (semAt n C.c fuel) (env.put l w) s := by
     simp only [stepD, semAt]
   rw [hp] at hne hke ⊢
   obtain ⟨vals, hvals, hne⟩ := noErr_lift hne
   rw [hvals, lift_ok] at hke ⊢
-  obtain ⟨succs, hsuccs, hne⟩ := noErr_lift hne
-  rw [hsuccs, lift_ok] at hke ⊢
+  obtain ⟨succs, hsuccs⟩ := noErr_forward hne
+  have hclean := hsuccs
   cases n with
   | zero =>
     simp [outsF, collect] at hsuccs
@@ -418,13 +430,14 @@ theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
   have hin : ∀ w, Yields (stepD (semAt n C.c fuel) (Env.ofArgs vals act.locals.length) act.body) w →
       w ∈ succs := fun w hw => (hmem w).2 hw
   have hb := hbody Φ' KE' K' n fuel _ _ hG hst' hRc hΦ' hK' hcne fun w hw =>
-    ⟨noErr_oneOf hne (hin w hw), fun u hu => hke u (SpockIR.run_oneOf.2 ⟨w, hin w hw, hu⟩)⟩
+    ⟨fun e t herr => hne e t ((SpockIR.run_forward_ok hclean).2 ⟨w, hin w hw, herr⟩),
+      fun u hu => hke u ((SpockIR.run_forward_ok hclean).2 ⟨w, hin w hw, hu⟩)⟩
   refine hb.congr fun u => ?_
   constructor
   · rintro ⟨w, h1, u', h2, h3⟩
-    exact ⟨u', SpockIR.run_oneOf.2 ⟨w, hin w h1, h2⟩, h3⟩
+    exact ⟨u', (SpockIR.run_forward_ok hclean).2 ⟨w, hin w h1, h2⟩, h3⟩
   · rintro ⟨u', h1, h2⟩
-    obtain ⟨w, hw, h1⟩ := SpockIR.run_oneOf.1 h1
+    obtain ⟨w, hw, h1⟩ := (SpockIR.run_forward_ok hclean).1 h1
     exact ⟨w, (hmem w).1 hw, u', h1, h2⟩
 
 theorem simS_req {cnd : SpockIR.Expr} {t : Step} {tc : TypedTLA.Expr} {aT : Action}
