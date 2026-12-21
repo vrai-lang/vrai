@@ -1,15 +1,15 @@
 # Hosted finite cover experiment (#553)
 
-The [workflow](../../.github/workflows/scale-553.yml) runs two
-[recipes](../../ci/experimental/scale/justfile) on separate GitHub-hosted
-Ubuntu 24.04 x64 runners. Each job starts with an empty build directory
-and restores no compiled objects. Each input uses one Rust VM search.
-The [CP9](#driver-integration-cp9) measurements keep both workloads
-separate. The `issue` job builds an isolated installation from frozen B0
-and attempts installed receipt issuance for the two-state control and
-the 625-state Boolean rotation. The `rows` job proves the generic driver
-components on the integer ring at 100 and 625 states.
+The [workflow](../../.github/workflows/scale-553.yml) runs the
+[`issue` recipe](../../ci/experimental/scale/justfile) twice on separate
+GitHub-hosted Ubuntu 24.04 x64 runners for [CP10](#driver-integration-cp10).
+Each job starts with an empty build directory, restores no compiled
+objects and builds an isolated installation from frozen B0. It attempts
+installed receipt issuance for the two-state control and the 625-state
+Boolean rotation. Each input uses one Rust VM search.
 
+At [CP9](#driver-integration-cp9) a separate `rows` job proved the generic
+driver components on the integer ring at 100 and 625 states.
 The `source-only` recipe isolates source verification
 and `rotation` runs the CP7 B0 probe. Only the `issue` job produces
 receipts. The `baseline`, `chunked` and `parallel` recipes retain the
@@ -1050,7 +1050,11 @@ difference does not isolate a cost per field.
 
 ### Concurrent core and source checks
 
-At `3fbce70fd`, the core worker proves all 20 blocks separately in one
+Both attempts of the final hosted CP8 run used code revision
+`3fbce70fd`. The subsequent commits `d7ea6d8cb` and `ea1816d43`
+changed documentation only.
+
+At that revision the core worker proves all 20 blocks separately in one
 process alongside the two source workers. The two core equalities remain
 in separate modules. Core planning now overlaps the source proposal and
 uniqueness, while the order check runs alone. The scheduler permits at
@@ -1270,3 +1274,95 @@ This is one successful hosted run. The narrow deadline margin and host
 variation at CP8 leave repeatability open. The 10,000-state installed
 attempt awaits reassessment. The earlier 10,000-state IR proof measures
 only one part of the installed obligation.
+
+## Driver integration CP10
+
+The [two trials](https://github.com/vrai-lang/vrai/actions/runs/50768478480)
+at `40b9bac2f` use the CP9 verifier at `4c151b961` unchanged. Each
+runner builds its own installation, exercises the two-state control
+and three damaged copies, then runs the original Boolean rotation once.
+The jobs run independently so a timeout on one cannot cancel the other.
+The CP9 receipt is excluded from this pair. Each verification has a
+single 90 s deadline and 7 GiB aggregate guard shared by every stage.
+An issued receipt must carry the current invocation and packet digest,
+match the exact tool identities and pass the compiled dependency audit
+through `Run.verified`.
+
+**Neither 625-state attempt issued.** Both hit the shared deadline.
+The CLI returned 150 without a claim or evidence on each fresh packet.
+The workflow stayed red. Both two-state controls issued, both jobs
+passed 32 accounting tests and each rejected all three damaged copies
+before search. The runner log scan passed. No trial was retried.
+
+| Measurement | [Trial 1](https://github.com/vrai-lang/vrai/actions/runs/50768478480/job/156665004852) | [Trial 2](https://github.com/vrai-lang/vrai/actions/runs/50768478480/job/156665004453) |
+|---|---:|---:|
+| Four-vCPU runner | AMD EPYC 7763 | Intel Xeon 6973P-C |
+| Rotation packet SHA-256 prefix | `1cffe905d9f8` | `00e5fffd2e9b` |
+| Cold installation, s | 1,365 | 953 |
+| Of which 404 shared modules, s | 826.928 | 560.953 |
+| Two-state verification, s | 26.346 | 19.585 |
+| Rotation CLI, s | 92.288 | 92.117 |
+| Rotation verification including teardown, s | 90.088 | 90.054 |
+| Three-lane batch wall, s | 81.498 interrupted | 74.766 |
+| Three-lane batch CPU, s | 243.332 | 219.642 |
+| Sum of lane high-water marks, GiB | 6.190 | 6.205 |
+| Aggregate peak including monitor, GiB | 6.301 | 6.316 |
+
+The two packet hashes differ from one another and from the CP9 success.
+The aggregate peak is the conservative charge used by the guard. Lane
+maxima can occur at different times. Neither trial reached 7 GiB.
+
+### Critical path
+
+Times below are seconds from the start of guarded verification.
+The three lanes overlap. An interrupted interval gives only a lower
+bound on the work needed. A blank stage never ran.
+
+| Stage | Trial 1 | Trial 2 |
+|---|---:|---:|
+| Selection, seed, quotation and packet input | 0–8.598 | 0–5.372 |
+| Ordinary acceptance | 8.598–38.230 | 5.372–33.257 |
+| Second source worker | 38.304–90.087 interrupted | 33.325–77.020 |
+| Mapping and source proposal | 8.606–22.003 | 5.380–15.148 |
+| First source worker | 22.013–74.280 | 15.158–63.220 |
+| Loaded inputs | 74.320–89.754 | 63.266–80.130 |
+| IR chunks, join and binding | 8.617–62.348 | 5.388–49.057 |
+| Core plan | 62.390–77.745 | 49.091–59.128 |
+| Core chunks | 77.789–90.087 interrupted | 59.168–79.404 |
+| Order, shape and joins in parallel | | 80.169–85.774 |
+| Translated closure and packet assembly | | 85.774–88.062 |
+| Issuing theorem | | 88.099–90.053 interrupted |
+| Final compiled dependency audit | | |
+
+**Trial 1** still had two active lanes at the stop. The second source
+worker had run for 51.783 s and the core worker for 12.298 s. Neither
+completed. The order, shape, joins and issuing checks remained. No
+end-to-end time can be inferred by borrowing those stages from CP9.
+
+**Trial 2** waited for the first source worker followed by loaded
+inputs, 0.726 s behind the IR and core lane. Then `CoreBind` took
+5.569 s, longer than the concurrent shape and join lanes.
+`Kernel.established` passed. The verifier stopped `RustSearchVerify`
+after 1.955 s. It never established `Run.verified` or ran the final
+audit on that packet.
+
+### CP10 reassessment
+
+The three workers used 99.5% and 97.9% of their available CPU time
+during the long concurrent batch. At fixed CPU work, perfect scheduling
+within that batch could recover at most 0.388 s and 1.552 s respectively
+(wall time minus CPU seconds divided by three). The source workers
+alone consumed at least 104.050 s and 91.757 s of combined worker wall
+time. The planner made 195,626 probes per trial, taking 560 ms and
+191 ms for address lookup.
+
+Prioritize reducing kernel work per row on the existing 625-state
+input. The first experiment should separate successor evaluation,
+target equality and diagnosis in `SourceIndex.checked`. Both
+`successors` and `diagnose` inspect `step`. Measure how much reduction
+they share before attempting a generic lemma that derives both from
+one checked step. The IR and core lane also took 74.016 s in trial 2,
+so speeding up only the source workers leaves a comparable critical
+path. Keep the ordinary proof, final audit and full receipt gate in
+the next measurement. No intermediate or 10,000-state installed run
+was attempted.
