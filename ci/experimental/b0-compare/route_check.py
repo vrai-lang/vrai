@@ -28,7 +28,7 @@ open Surface F0029.B0.V1
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
 set_option Elab.async false
-elab "gq%" : term => do quoteGraph (← IO.FS.readFile "g.json")
+elab "gq%" : term => do F0029.quoteGraph (← IO.FS.readFile "g.json")
 def g : Graph := gq%
 run_cmd do
   let r := match route g {model} with
