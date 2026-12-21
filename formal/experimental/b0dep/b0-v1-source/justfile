@@ -1,5 +1,5 @@
 # Compare the two retained packets with the unsigned G9 baselines.
-# Use absolute paths. D1 owns the roots, copy policy and legacy list.
+# Use absolute paths. The draft extends the D1 policy by two proposed pins.
 audit d1 runner packets merged out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -14,7 +14,7 @@ audit d1 runner packets merged out:
     cp "$dep/b0-legacy.list" "$out/"
     for model in b0_safe b0_bad; do
         config="$out/$model.conf"
-        cat "$dep/b0-v1-source.conf" > "$config"
+        cat b0-v1-source.unsigned.conf > "$config"
         printf '\ninventory %s/%s.inventory\n' "$PWD" "$model" >> "$config"
         just -f "$d1/justfile" experimental-b0-dep-audit {{quote(runner)}} \
             "$packets/$model:$merged" "$config" "$out/$model"
