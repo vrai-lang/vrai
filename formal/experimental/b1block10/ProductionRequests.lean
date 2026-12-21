@@ -21,6 +21,12 @@ theorem member (s : Formed g c h q) (hit : h.inv.invariants[i]? = some o)
   unfold Lex.resolveAll at pass
   simp only [bind,Option.bind_eq_some_iff,Option.pure_def,guard_ok] at pass
   obtain ⟨_,_,_,_,_,refs,_⟩ := pass
+  -- Scheduling moves globals only. The occurrences are still those of
+  -- the original model, independently of the generated range inventory.
+  have same : (schedule h).inv.invariants = h.inv.invariants := by
+    simp only [Header.inv,_root_.Scope.Inventory.invariants,_root_.Scope.Inventory.requests,
+      _root_.Scope.inventory,schedule]
+  rw [same] at refs
   have guard := List.all_eq_true.mp refs o (List.mem_of_getElem? hit)
   rw [_root_.Scope.RequestOcc.key,res.written] at guard
   unfold Methods.written
