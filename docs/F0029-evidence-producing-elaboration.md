@@ -73,6 +73,29 @@ sign-off on the [statement audit](https://github.com/vrai-lang/vrai/issues/577)
 and integration. The priorities now are broader coverage and lower
 certification cost.
 
+## Temporal certification
+
+Vrai's temporal semantics remains the specification.
+The [consolidation plan](https://github.com/vrai-lang/vrai/issues/599)
+makes Lasso the canonical Lean temporal certification backend and keeps
+Rust `spock check` as the fast checker. Automatic routing awaits acceptance
+of the finite-model adapter and agreement checks.
+
+Before retiring the seven-shape restriction or removing redundant algorithms
+from `Props.lean`, require all four checks.
+
+1. **Semantic correspondence.** Prove both Lean checkers establish the same
+   property over the same model and reachable states, with identical fairness
+   and stuttering semantics. Certified acceptance must rule out certified
+   refutation.
+2. **Corpus parity.** Compare Rust, `Props.lean` and Lasso on shared cases.
+   Account for coverage differences and distinguish violations, evaluation
+   errors and unsupported formulas. Testing alone cannot prove Rust correctness.
+3. **Performance.** Measure compilation and kernel checking on the corpus.
+   Keep specialized optimizations only where measurements justify them.
+4. **Downstream migration.** Migrate `Surface/Verify.lean`, `Ledger.lean`
+   and `FxLive.lean` before deleting the code they use.
+
 ## Conditions for graduation
 
 Users supply models, properties and any necessary strengthening in the

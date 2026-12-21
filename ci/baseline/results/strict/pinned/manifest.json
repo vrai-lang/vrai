@@ -1,0 +1,37 @@
+{
+ "budgets": {
+  "limits": "the CLI's own: 600 s search, 1,200 s checker",
+  "load_limit": 14.0,
+  "serial": true,
+  "wall_s": 2400
+ },
+ "build_txt_sha256": "93688205df9b250408b86ecde4225c11f0f27942bf9ff7716a2bf3be2ff8342d",
+ "built_from": "eaf9880e8db90a9609b1385e4f6eab9b69958908",
+ "command": [
+  "check",
+  "--experimental-certified-run",
+  "--experimental-require-certification"
+ ],
+ "harness_sha256": {
+  "inventory.py": "aeaa20e5f8f125efe13b8ab485d951d561d6d12be1b1d393336dc681eb56c94f",
+  "rows.py": "a151920932cb5c1dcf0b948ecb767e97a47ba578c5e8dd75dd121e79f75f8e97",
+  "run.py": "b3af18c98fe8492b1c0a567f4b42cc000df4388fd7fae80215fb5a913bd750c4",
+  "strict.py": "a93bfc54a19f4180b32de991b46875e39de4eb86184a14a23469f500717288c8",
+  "strict_run.py": "3808630a1756e18258d69589a0acac1848f780143a4c7f7b258ca8e379528c77"
+ },
+ "identities": 264,
+ "install": "$INSTALL",
+ "inventory_sha256": "2b19640fc3c090b59e68be3f16b5e9f8289e3cd7807e2e94936eb73ea1902392",
+ "legacy": {
+  "reason": "no installation prints the in-tree strict envelope: it needs `certified-check` built by formal/experimental/certified `build` (lake) beside a CLI built from the same commit, and none exists on this host",
+  "status": "unavailable"
+ },
+ "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
+ "snapshot": "pinned",
+ "strict_flavor": "b3",
+ "strict_pins": {
+  "checker": "e10aa6651f416da8a00b770481ec677be3fcef02e75f34cb13fc0c970dad9e1a",
+  "exporter": "1e735eaf4bc487f4d820fe39cef5e7e5517388cf5f840cb32889e371dbafde1e",
+  "spock": "e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec740b"
+ }
+}
