@@ -23,6 +23,9 @@ installed-route cross-check is separate.
 | Integer fields, named fields, deadlock, fairness or quantification, each tested separately with harmless additions | 0 each | 0 each |
 | Combined B1 language surface | 33 (11.2%) | 18 (6.8%) |
 
+The [current B1 candidate table](b1-candidates.md) lists all 33 identities
+by number of semantic blocker kinds and shows harmless items separately.
+
 The producer includes B0 in each scenario. Since B0 has no matches here,
 the estimated totals also give the additional reach over B0. The
 [summary](summary.json) lists matching identities. The combined estimate
@@ -55,7 +58,7 @@ atomic domains or assumptions.
 
 ## Evidence
 
-The seven files beside this note are the unchanged aggregate artifact.
+The seven files from the aggregate artifact are unchanged.
 [SHA256SUMS](SHA256SUMS) covers all six outputs. The
 [classifier manifest](classifier.json) covers all 17 producer files,
 including the fairness data. See the [shared schema](../census/schema.md)
