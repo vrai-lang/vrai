@@ -1,0 +1,20 @@
+# Only the new experimental modules are writable. Keep outputs external.
+base lane lean lib out:
+    set -eu; for group in base ordered sites chain controls; do \
+        just -f ../b1block4/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
+    done
+
+graphs install out:
+    just -f ../b1block4/justfile graphs "{{install}}" "{{out}}"
+    just -f ../b1block4/justfile chain-inputs "{{install}}" "{{out}}"
+    python3 -B field_inputs.py "{{install}}" "{{out}}"
+
+fields lane lean lib out:
+    set -eu; for module in ReceiverState ReceiverProjection ReceiverField FieldGraphs FieldControls FieldAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code c46776ff1 -- :/ ':(top,exclude)formal/experimental/b1block5'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block5-freeze.json"
+    cmp "{{out}}/block5-freeze.json" "{{root}}/freeze.json"
