@@ -16,3 +16,12 @@ freeze root out:
     git diff --no-ext-diff --exit-code cd26ecc94 -- :/ ':(top,exclude)formal/experimental/b1feas' ':(top,exclude)formal/experimental/b1block1' ':(top,exclude)formal/experimental/b1block2'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block2-freeze.json"
     cmp "{{out}}/block2-freeze.json" "{{root}}/freeze.json"
+
+schedule-inputs install out:
+    python3 -B schedule_inputs.py "{{install}}" "{{out}}"
+
+agreement lane lean lib out:
+    set -eu; for module in ScalarLookup ScalarFormals ScalarHelpers ScalarPaths ScalarSchedule \
+        ScalarGlobals ScalarPolicy ScalarRecord ScalarCommon ScalarStep ScalarCases ScalarAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
+    done

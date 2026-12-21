@@ -1,0 +1,57 @@
+"""Known development controls for free declarations and the policy boundary."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from graphs import sample, update
+
+
+def programs() -> dict[str, str]:
+    lower = "fn lower(x: Int, limit: Int) -> Int { if x < limit { x } else { limit } }"
+    cap = "fn cap(x: Int) -> Int { lower(x, 2) }"
+    chain = lower + "\n" + cap
+    action = "let x = self.x; " + update("cap(x)")
+
+    def before(early: str, late: str = "") -> str:
+        return sample(action, helpers=early).replace("model probe", late + "\nmodel probe")
+
+    flags = """struct S { p: Bool, q: Bool, }
+impl S {
+    action init() -> S { S { p: true, q: false } }
+    action next(self) -> S { S { q: self.p, p: !self.q } }
+    fn inv(self) -> Bool { !self.p }
+}
+model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = false; }
+"""
+    return {
+        "implFirst": before("", chain),
+        "implMiddle": before(lower, cap),
+        "implLast": before(chain),
+        "forward": before(cap, lower),
+        "selfCycle": before("fn cap(x: Int) -> Int { cap(x) }"),
+        "mutual": before("fn a(x: Int) -> Int { cap(x) }\nfn cap(x: Int) -> Int { a(x) }"),
+        "capture": before("fn cap(other: Int) -> Int { x }"),
+        "receiver": before("fn cap(x: Int) -> Int { self.x }"),
+        "duplicate": before("fn cap(x: Int, x: Int) -> Int { x }").replace("cap(x)", "cap(x, x)"),
+        "disabled": flags,
+        "enabled": flags.replace("deadlock = false", "deadlock = true"),
+    }
+
+
+def export(install: Path, out: Path) -> None:
+    cases = programs()
+    for key, source in cases.items():
+        root = out / key
+        root.mkdir()
+        (root / "probe.spock").write_text(source)
+        graph = subprocess.run([install / "surface_ast_dump", "probe.spock"], cwd=root,
+                               capture_output=True, check=True).stdout
+        if not json.loads(graph).get("files"):
+            raise ValueError(key)
+        (root / "graph.json").write_bytes(graph)
+    print(f"Exported {len(cases)} schedule and profile controls")
+
+
+if __name__ == "__main__":
+    export(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
