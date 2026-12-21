@@ -59,7 +59,7 @@ summarize log:
     python3 -B summary.py {{quote(log)}}
 
 test-accounting:
-    python3 -B -m unittest test_summary test_chunks test_shards
+    python3 -B -m unittest test_summary test_chunks test_shards test_rotation
 
 # The bridge needs only the existing 273 graph and CoverOK, with no Rust installation.
 bridge out mode="closure":
@@ -189,3 +189,53 @@ source-only out: (capture out)
     for n in 100 625; do
         python3 -B -u source_only.py "$out" "$n"
     done
+
+# The frozen source profile is built from a second checkout at an exact
+# commit. Instrument a disposable copy of the Rust test target only.
+rotation-install out: test-accounting
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
+    root=$(git rev-parse --show-toplevel)
+    frozen="$root/frozen-b0"
+    sha=cd26ecc945029b9f5f5d86f511768581bd6c6051
+    [[ "$(git -C "$frozen" rev-parse HEAD)" == "$sha" ]]
+    out={{quote(out)}}
+    mkdir "$out" "$out/repo"
+    git -C "$frozen" archive "$sha" | tar -x -C "$out/repo"
+    echo "B0_BASE $sha host $RUNNER_OS $RUNNER_ARCH $ImageOS $ImageVersion"
+    lscpu
+    export CARGO_TARGET_DIR="$out/target" VRAI_B3_INSTALL="$out/install"
+    unset VRAI_CAPTURE
+    start=$SECONDS
+    (cd "$out/repo/formal/experimental/f0029"; /usr/bin/time -f 'B0_LIBRARY %e wall %M peak_KiB' python3 -IB - "$VRAI_B3_INSTALL" <<'PY'
+    from pathlib import Path
+    import runpy
+    import sys
+    runpy.run_path("rust_search_stage.py")["install"](Path(sys.argv[1]), source=True)
+    PY
+    )
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$out/install/seal")
+    [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
+    (cd "$out/repo/spock"
+        cargo +1.97 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run
+        cp "$CARGO_TARGET_DIR/gate/examples/surface_ast_dump" "$out/install/"
+        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence
+        cp "$CARGO_TARGET_DIR/gate/spock" "$out/install/"
+        { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$out/install/checker/sources.sha256" "$out/install/seal"; } > "$out/install/build.txt")
+    echo B0_INSTALL $((SECONDS - start))
+    cat "$out/install/build.txt"
+    tests=spock/crates/spock/src/certified_strict/search/packet/tests
+    cp "$root/$tests/rotation.rs" "$out/repo/$tests/"
+    echo 'mod rotation;' >> "$out/repo/$tests.rs"
+    cp rotation.spock "$out/"
+    export VRAI_SCALE_WORK="$out"
+    args=(--locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence)
+    (cd "$out/repo/spock"; /usr/bin/time -f 'B0_HARNESS %e wall %M peak_KiB' cargo +1.97 test "${args[@]}" --no-run)
+    (cd "$out/repo/spock"; cargo +1.97 test "${args[@]}" rotation_capture -- --ignored --test-threads=1 --nocapture) | tee "$out/capture.log"
+
+rotation out: (rotation-install out)
+    python3 -B -u rotation.py {{quote(out)}}

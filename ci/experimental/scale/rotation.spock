@@ -1,0 +1,125 @@
+// Period lcm(3,13,16) with one initial state outside the cycle.
+struct Rotor {
+    a0: Bool,
+    a1: Bool,
+    a2: Bool,
+    b0: Bool,
+    b1: Bool,
+    b2: Bool,
+    b3: Bool,
+    b4: Bool,
+    b5: Bool,
+    b6: Bool,
+    b7: Bool,
+    b8: Bool,
+    b9: Bool,
+    b10: Bool,
+    b11: Bool,
+    b12: Bool,
+    c0: Bool,
+    c1: Bool,
+    c2: Bool,
+    c3: Bool,
+    c4: Bool,
+    c5: Bool,
+    c6: Bool,
+    c7: Bool,
+    c8: Bool,
+    c9: Bool,
+    c10: Bool,
+    c11: Bool,
+    c12: Bool,
+    c13: Bool,
+    c14: Bool,
+    c15: Bool,
+    started: Bool,
+}
+
+impl Rotor {
+    action start() -> Rotor {
+        Rotor {
+            a0: true,
+            a1: false,
+            a2: false,
+            b0: true,
+            b1: false,
+            b2: false,
+            b3: false,
+            b4: false,
+            b5: false,
+            b6: false,
+            b7: false,
+            b8: false,
+            b9: false,
+            b10: false,
+            b11: false,
+            b12: false,
+            c0: true,
+            c1: false,
+            c2: false,
+            c3: false,
+            c4: false,
+            c5: false,
+            c6: false,
+            c7: false,
+            c8: false,
+            c9: false,
+            c10: false,
+            c11: false,
+            c12: false,
+            c13: false,
+            c14: false,
+            c15: false,
+            started: false,
+        }
+    }
+
+    action advance(self) -> Rotor {
+        Rotor {
+            a0: self.a2,
+            a1: self.a0,
+            a2: self.a1,
+            b0: self.b12,
+            b1: self.b0,
+            b2: self.b1,
+            b3: self.b2,
+            b4: self.b3,
+            b5: self.b4,
+            b6: self.b5,
+            b7: self.b6,
+            b8: self.b7,
+            b9: self.b8,
+            b10: self.b9,
+            b11: self.b10,
+            b12: self.b11,
+            c0: self.c15,
+            c1: self.c0,
+            c2: self.c1,
+            c3: self.c2,
+            c4: self.c3,
+            c5: self.c4,
+            c6: self.c5,
+            c7: self.c6,
+            c8: self.c7,
+            c9: self.c8,
+            c10: self.c9,
+            c11: self.c10,
+            c12: self.c11,
+            c13: self.c12,
+            c14: self.c13,
+            c15: self.c14,
+            started: true,
+        }
+    }
+
+    fn separated(self) -> Bool {
+        !(self.a0 && self.a1)
+    }
+}
+
+model rotation {
+    init = Rotor::start;
+    next = Rotor::advance;
+    invariants = [Rotor::separated];
+    deadlock = false;
+}

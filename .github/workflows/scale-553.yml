@@ -7,6 +7,7 @@ on:
       - "ci/experimental/scale/**"
       - "formal/experimental/scale/**"
       - "spock/crates/spock/src/certified_strict/search/packet/tests/scale.rs"
+      - "spock/crates/spock/src/certified_strict/search/packet/tests/rotation.rs"
 permissions:
   contents: read
 jobs:
@@ -18,6 +19,11 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: cd26ecc945029b9f5f5d86f511768581bd6c6051
+          path: frozen-b0
+          persist-credentials: false
       - uses: extractions/setup-just@v3
       - uses: ./.github/actions/lean
         with:
@@ -27,10 +33,10 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Measure indexed source and complete row components
+      - name: Exercise Boolean rotation against isolated B0
         env:
           SCALE_RUNNER: ${{ runner.environment }}
-        run: just -f ci/experimental/scale/justfile rows "$RUNNER_TEMP/scale"
+        run: just -f ci/experimental/scale/justfile rotation "$RUNNER_TEMP/scale"
   scan-logs:
     if: always()
     needs: [measure]
