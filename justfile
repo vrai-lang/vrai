@@ -90,6 +90,11 @@ experimental-fairness-views graph model:
 experimental-fairness-views-test:
     python3 -B ci/fairness_views_test.py
 
+# Hosted #608 regression gate, independent of the installed checker import graph.
+spockir-bind-order:
+    cd formal/SpockIR && lake build SpockIR.BindOrder
+    cd formal/SpockIR && printf 'import SpockIR.BindOrder\n' | lake env lean --stdin
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine

@@ -1,0 +1,115 @@
+# Ordered action calls in the Lean IR evaluator
+
+CP4 design for [#608](https://github.com/vrai-lang/vrai/issues/608), based on
+`7631048d0`. Affects [F0018](../F0018-verified-pipeline-plan.md) and the IR
+boundary of [F0019](../F0019-surface-semantics.md). This checkpoint changes
+only regression tests and their gate. Keep B0 frozen and retain containment
+on the executed IR. The base predates the containment patch, so a differential
+pass here cannot authorize any change in admission on the integration branch.
+
+## Red baseline
+
+`just spockir-bind-order` builds and imports the isolated test module on a
+hosted runner. Its three target guards failed on the original evaluator.
+Temporary `#guard_msgs` wrappers require those exact failures. A separate
+guard checks the actual old results. Remove both when turning the tests green.
+
+In [BindOrder.lean](../../formal/SpockIR/SpockIR/BindOrder.lean), the input
+is a struct with field `n = i64max`. The callee yields zero, then overflows
+adding one to the input field. All three observations currently report only
+that overflow (`undefined: integer overflow: 9223372036854775808`).
+
+| Observation | Required result |
+| --- | --- |
+| Exhaustive call with continuation `1 / t.n` | Division by zero wins before the later overflow |
+| OPS-29 guard `enabled(wrap(self))`, where wrap adds zero | The guarded action yields the original state |
+| Raw outcomes of wrap | Yield zero, then overflow |
+
+Controls check the raw unbound callee, exhaustive loss of the prefix at the
+**outer** error boundary, a stopped continuation, fault before success,
+empty choice and ordered duplicate yields. These are Lean IR observations.
+They do not test frontend lowering or certify the Rust binary.
+
+## Interface and theorem to implement
+
+In `formal/SpockIR/SpockIR/Eval.lean:445–474,682–714`, change
+`Sem.call : ActionId → List Val → Outs`. Supply `outsF n c fuel` directly
+at both recursive construction sites (`outsF (n+1)` and `semAt n`).
+Use `collect (S.call a vs)` only when asking for the entire callee result.
+Retain `outsF_succ`, zero-budget failure, arity checks, argument order and the
+separate recursion fuel. Replace the incorrect comment at lines 471–472.
+The Rust compiler sends non-tail yields into the continuation
+(`spock_engine/src/compile.rs`, `bind_action_ungated`, `Yield::Cont`).
+
+Use `Prog.forward xs K`, a `Prog.oneOf` over events. A success chooses
+`K v`, a fault chooses `Act.fail e` and an unlistable event chooses the same
+limit error as `collect`. In `stepD .bind`, lift argument evaluation once,
+then forward the callee events to `K v := stepD S (env.put l v) k`.
+The key theorem, for **every** caller state `s`, has the following shape.
+
+```lean
+Act.eval 0 (Prog.forward xs K) s =
+  xs.flatMap fun
+    | some (.ok () v) => Act.eval 0 (K v) s
+    | some (.err e _) => [some (.err e s)]
+    | none => [some (.err (.limit "an action whose outcomes cannot be listed") s)]
+```
+
+The callee passes its yield through the local. Each continuation starts at
+the caller state. Prove this by unfolding list choice and `Act.evalK`, then
+specialize to `stepD` with successful arguments. Failed arguments give the
+single corresponding fault. Prove `none` impossible for evaluator images.
+This is ordered list equality, including empty expansions, repeated values,
+all continuation events and the unobserved suffix. Lean may compute a strict
+list. The theorem makes no claim of lazy execution, memory bounds or absence
+of Rust work after a short circuit.
+
+* Ordinary `evalF .enabled` reads `firstOk` on the **continued** events. It
+  skips empty expansions, stops at a yield or an earlier error and returns
+  false on exhaustion. A successful prefix says nothing about suffix safety.
+* `runAction` and full exploration use `collect`. The earliest continued
+  error discards all partial successors. Prove that clean collection inverts
+  to clean callee collection and clean continuations for every occurrence,
+  with concatenated results, and prove the converse.
+* `SymEval.evalS .enabled` remains exhaustive via `collectS`. Preserve its
+  refusal on any error. Rust also forces exhaustion via `exhaustive_from` or
+  `Refinement.exhaustive` (`compile.rs:2334–2343,4897–4899`, synthesized
+  `init_to` and `next_any` in `spock_types/src/lower/refine.rs:91`).
+  Lean `Syntax.Refinement` stores map, init, next and fairness, without these
+  mode selectors. Do not infer them from names or apply ordinary first-success
+  agreement to those calls. Require independently bound mode information or
+  a proof of clean exhaustion for any such comparison. Retain refusals.
+
+## Proof inventory and sequencing
+
+Paths below are relative to `formal/`. The first four rows concern
+`SpockIR/SpockIR/`. These are obligations, not completed proofs.
+
+| Files | Required bridge |
+| --- | --- |
+| `Den.lean`, `BigStep.lean` | Add image and run lemmas for forwarding. Change `img_stepD`, `Steps.bind`, `bindCallErr` and `res_stepD` to use individual event membership, handling `none` for abstract semantics. Keep `run_stepD_iff`. Recover `call_semAt_ok` and `run_stepD_bind` under explicit clean collection. Keep `runAction_ok/error` and `firstOk_outs`. Membership alone cannot prove order. |
+| `Mono.lean` | Lift `SemLe.call`, `PLe`, `stepD_le` and `MonoAt.outs` to the stronger event relation below. Recover budget stability of both observers, `call_sem_ok/error`, `run_stepD_bind_actionProg` and `enabled_actionProg`. Preserve the non-budget premise. |
+| `SymEval.lean`, `SymAgree.lean` | Feed raw `outsS` through `Sem.ofS`. Lift `SemAg.call` to `OAg`. For equal inputs use `OAg.flatMap` with related continuations. Otherwise transport the symmetric error witness through forwarding. Update `stepD_ag`, `semS_ag` and the mutual induction. Recheck `ag_enabled` and full collection. |
+| `Equivariant.lean`, `Group.lean` | Use `ORel` for `SemRel.call`. For clean lists use renamed permutation and `PRel.oneOf`. When both lists fail, forwarding preserves a failing event on each side even if every successful continuation stops. Rebuild `stepD_rel`, action and evaluator equivariance and downstream symmetry reduction. Permutation does not justify ordinary first-success semantics. |
+| `Discipline/Discipline/{Sound,Init}.lean` | Five operation cases and two constructor paths invert successful binds. Replace the clean-callee inference with the successful-event lemma below. In the reverse direction split on explicit collection, inject an error event or use clean membership. Keep `call_sem_noerr` restricted to clean calls. |
+| `Pipeline/Pipeline/Lowering/{SimS,SimEn}.lean` | In `simS_bind` derive callee cleanliness from `NoErr` by forwarding any failing run, then use the clean case. In `enS_bind` the old inference of clean collection is invalid. Prove that the tail local yield preserves `firstOk` at positive budget with an in-range slot. Exclude budget zero and bad arity via the leading error. Apply the body hypothesis directly. |
+
+**Budget obligation.** `OLe` fixes only the prefix before a budget error.
+For example `[budget, ok v]` is related to `[]`. Discipline needs the
+successful event even when some other branch ran out of budget. Strengthen
+the induction with inclusion of all successful events from lower to higher
+budget. For the prefix component use `OLe.flatMap` on identical inputs and
+split changed inputs at the budget event, which forwards unchanged as a fault.
+For inclusion, invert successful flat-map membership into a callee success
+and a continuation success, then transport each by induction. Apply the
+one-budget increase and `mem_outs_iff` to obtain a top-level callee run.
+Keep the stronger equality of complete runs conditional on clean collection.
+
+Rebuild `Cert/Cert.lean` (especially the axiom reports at lines 38 and
+70–75), Discipline and Pipeline on hosted runners. Check downstream
+`Lowering/{LiftS,SimMatch,SimMaps,Verdict}`, `IR/{SimA,Sym}` and
+`Surface/Tr/Preservation` ordered and scalar controls for unfolding changes.
+Compare the measured fixture suite by observer and mode. Require fresh
+integrated containment checks before any rollout. The Lean ordering proof
+does not establish compiler correctness for Rust gates, effect-specific
+commit points, fairness, guard coverage or refinement instrumentation.
