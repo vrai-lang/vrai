@@ -4,6 +4,10 @@ review-render:
 ci-concurrency:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
 
+# Experimental #606. Synthetic inventories only, no classifier or corpus run.
+census-controls:
+    python3 -B -m unittest discover -s ci/experimental/census -p 'test_*.py'
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
