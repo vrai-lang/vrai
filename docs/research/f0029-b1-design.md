@@ -726,69 +726,147 @@ evidence that the scalar provider was selected.
 
 ## 5. Implementation sequence after authorization
 
-First confirm the scope and transport owners agree on the new profile
-and unchanged behavior for existing installations. Freeze a source-only
-oracle and boundary catalog. Then run a feasibility check of the
-unchanged witness through the capture and scope boundaries, recording
-the first divergence at each boundary independently. Test producer
-readiness and lowering equality as diagnostics only. A positive probe
-cannot discharge any universal premise.
+### Entry and first feasibility checks
 
-**Estimate basis.** At the base, following only direct `import B0…`
-edges between B0 files gives 7 files and 786 physical lines through
-B0Admission. B0Evidence adds 12 files and 1,266 lines. B0V1Kernel adds
-6 files and 518 lines. The separate B0Core, B0Inspect, five B0Sem files,
-B0Safety and B0Complete total 1,100 lines, some tied to recording.
-These counts include definitions, comments and whitespace. Measure
-compiled dependencies and actual proof reuse separately.
+Start only after the #606 dependency analysis, B0 acceptance including
+Josh's signature, and an explicit implementation decision. Agree on
+the profile with the scope and transport owners. Freeze the independent
+judgment, source costs, verdicts and refusal order from sections 1–2
+and the protocol in section 6 before trying to fit the producer.
 
-The following are estimated **additional handwritten Lean lines** by
-first owner of each rule, including definitions and correctness proofs.
-The low end assumes today's producer, typed lowering and row validator
-suffice. The high end allows new inductive invariants for environments,
-fuel, scheduling and scope. Re-estimate at each gate from the first
-generic proof. Rust, instrumentation, fixtures, review and host time
-are extra. These are future work estimates, separate from the design
-checkpoints.
+1. Pin the clean library, toolchain, exporter, corpus, engine and
+   installation. Reproduce each historical result on its own pin.
+   Keep ordinary executions separate from strict attempts. Capture
+   source, AST, IR, policy, invocation, trace and refusal stage for
+   unchanged `die_hard`. The discrepancy between exits 150 and 15 is
+   expected only at the two old boundaries in section 3.
+2. Use independent diagnostics on the same bytes to isolate ordinary
+   acceptance, both `min` resolutions, global order, `Machine.produce`,
+   `Finite.ready`, scope inventory, #608 and checked lowering equality.
+   A first refusal in one route does not test downstream gates. A
+   diagnostic may expose a blocker, but cannot issue a receipt or
+   supply a hypothesis to the structural proof.
+3. Check the source-only boundary cases and all 144 public arm results.
+   Before full integration obtain a generic progress proof for pending
+   globals and a design review for the enabled violation transport.
+   The first installed positive target is the original named violation.
+   Obtain safety on a different eligible input. Investigate unchanged
+   `two_phase_handshake` next under its real lowering, with the exclusions
+   in section 3 intact.
 
-| Order | Proof increment | Estimate | Gate before proceeding |
-|---:|---|---:|---|
-| 1 | Grammar, costs, unique executable exclusions and Boolean embedding | 600–900 | Independent of lowering, all limits discriminate and B0 routing is unchanged. |
-| 2 | Independent scalar scope profile, exact inventory and compatibility | 450–900 | Free functions, lexical subtraction and permutations pass. Old positive and negative classifications stay fixed. |
-| 3 | Heterogeneous layout, integer literals and generated interval checks | 350–650 | Singleton and arbitrary positions work. One generated prefix even for several bounds. Out-of-range states remain observable. |
-| 4 | Checked arithmetic, comparison and error reflection | 450–850 | Signed extrema, negative quotients, zero divisors, remainder exception and strict faults agree at both evaluators. |
-| 5 | Boolean short-circuit and scalar conditionals | 300–600 | Both raw and decomposed resolver cases work under arbitrary compatible hints. Untaken faults remain unobserved. |
-| 6 | Lexical lets, shorthand and partial simultaneous writes | 350–600 | Shadowing, RHS failure and reordered writes preserve the pre-state and exact fault observation. |
-| 7 | General pure calls, staging, reference traversal and forward schedule | 650–1,200 | Nested calls, unused formals and arbitrary acyclic dependency order use one proof. Both missing resolutions are rejected independently. |
-| 8 | Guards, action conditionals and n-way choice | 350–650 | Empty, duplicate and mixed success/fault outcomes agree before deduplication, including all six witness arms. |
-| 9 | Plan assembly, source load, request identity and deadlock policy | 400–800 | Construct the actual checked result and prove readiness, layout and agreement for every eligible reading. |
-| 10 | Fuel adequacy, path reflection, safety equivalence and executable theorem | 600–1,000 | Only the specified source and ordinary premises remain. No fixture, producer success or verification premise. |
-| 11 | Versioned packet, ordinary proof, projection, dependency and statement gates | 500–1,100 | Fresh installed safety and named violation through the same gate. All controls below discriminate. |
+### Proof increments
 
-Total planning range **5,000–9,250 lines**. The largest uncertainty is
-the interaction between the pending global pass, call-frame freshness
-and the ordinary recursion pass. The two independent fuel consumers
-and the new scope profile are separate risks. The projection and
-preservation proofs can be staged per construct before the final
-assembly. Do not save all evaluation work for the end.
+At the base, following only direct `import B0…` edges between B0 files
+gives 7 files and 786 physical lines through B0Admission. B0Evidence
+adds 12 files and 1,266 lines. B0V1Kernel adds 6 files and 518 lines.
+The separate B0Core, B0Inspect, five B0Sem files, B0Safety and B0Complete
+total 1,100 lines. Counts include definitions, comments and whitespace.
 
-**Stop and report** the smallest source witness, the exact failed
-judgment or comparison, the hypothesis that would be needed and which
-earlier gates remain valid if any of the following occur.
+Each row budgets **additional handwritten Lean lines** for one rule or
+interface including its correctness proofs. Dependencies name earlier
+rows. The order is topological. The scalar rules are induction cases
+abstracted over the subexpression and call hypotheses. Close them
+jointly by structural size and decreasing call rank in G2. The action
+rules then use the closed scalar result. Do not assume the result of
+resolving a program or of running a supplied proof.
 
-* A single program needs a declaration schedule, helper resolution,
-  handwritten translation, invariant lemma or issuer branch of its own.
-* A permitted form forces a source gap, loses an enabled fault, changes
-  multiplicity, violates a fuel inequality or requires accepting a
-  different physical slot or deadlock policy. Do not remove the form,
-  change the witness or shrink the envelope to regain a theorem.
-* A general repair requires changing an approved contract, widening
-  an old route, relaxing #608 or bypassing checked lowering. Separate
-  ordinary-checker rejection from translation failure and from an
-  inconclusive search. Keep the blocked input in the census.
-* A proof increment exceeds its high estimate without its generic
-  rule, or the first installed run exceeds a frozen host budget.
-  Return measured costs and the missing rule for a new budget decision.
+| ID | Needs | Increment | Lines | Exit condition |
+|---|---|---|---:|---|
+| A | none | Independent grammar, observations, costs, unique exclusions and Boolean embedding | 600–900 | All eight boundaries discriminate. Classification is independent of lowering. Dispatch keeps the B0 budget refusal. |
+| B | A | Scalar scope classification and inventory compatibility | 450–900 | Lexical subtraction, pure signatures and item permutations pass. Old decisions remain equal, including refusals. |
+| C1 | A | Mixed Bool and Int products, literals, lookup and injection | 170–300 | Singleton, first, interior and final projections commute with both encodings. |
+| C2 | C1 | Bounded integers and generated range membership | 180–350 | Prove the literal and signed-expression endpoint paths. Preserve out-of-range values. Zero, one or many bounds yield exactly δ terms. |
+| D | C1 | Checked arithmetic, comparison and fault reflection | 450–850 | Both evaluator relations handle signed extrema, negative quotients, zero divisors, the remainder exception and strict operand reversal. |
+| E | D | Boolean short-circuit and pure conditionals | 300–600 | Both raw and decomposed resolver paths preserve the selected branch under compatible hints. Skipped faults stay unobserved. |
+| F1 | E | Local bindings, lexical weakening and shadowing | 170–300 | Both block forms evaluate an RHS in the old context. An evaluated failing let faults even if the name is unused. |
+| G1 | F1 | Positional pure calls, including `min` | 370–650 | Prove arity, typed actual staging, strict unused arguments and caller isolation with nested calls. Compare both branches and the equal-argument case of the public helper. |
+| G2 | G1 | Acyclic global schedule and call-site agreement | 280–550 | Every pending pass progresses. Restore declaration order, account for unused definitions and reject either missing helper link independently. |
+| F2 | C2, G2 | Partial simultaneous updates and shorthand | 180–300 | Prove the three-way field partition. Reordered RHSs read the pre-state. A failed write produces no partial candidate. |
+| H1 | F2 | Guards, action blocks and action conditionals | 180–330 | Empty disabled branch, faulting guard, untaken failure and action-local lets agree under both evaluator orders. |
+| H2 | H1 | Ordered nonempty choice, including six arms | 170–320 | One fold proof handles singleton, duplicates and mixed fault/success. Six arms require five joins and no extra theorem. |
+| I1 | H2 | Assembly, source load, initialization and readiness | 200–400 | Derive all ten fields, the actual producer equality, exact start, empty assumptions, both loads and `Finite.ready`. |
+| I2 | I1 | Request lookup, generated prefix, policy and diagnosis | 200–400 | Close the first three alignment rows and both failure orders. A prefix failure cannot be a named request. A self-loop prevents deadlock. |
+| J | I2 | Fuel adequacy, path reflection, safety equivalence and executable theorem | 600–1,000 | Close the universal language claim in section 2 under the stated bounds. Separate ordinary acceptance. No scope, fixture, packet, lowering success or search premise. |
+| K1 | B, I2 | Profile-indexed domain and receipt soundness | 200–400 | Close the scope row for every admitted binding. Recover independent agreement from both verdicts. Show compatibility for old callers. |
+| K2 | G2 | Ordinary call edges and recursion worklist | 250–500 | Discharge the actual checker premise on the packet. Handle repeated references without assuming an empty map. |
+| K3 | B, K1 | Sealed transport, selection and quotation | 150–330 | Retain the version and capture through the second read. Cross-version, issuer and fallback controls discriminate. |
+| K4 | J, K1, K2, K3 | Deadlock-enabled named violation and shared validation | 220–450 | Close IR and parent alignment. Preserve mandatory policy and exact failure. Accept an enabled named replay and withhold mismatched or unsupported answers. |
+| K5 | K4 | Issuance, downstream projections and dependency gates | 250–600 | Both strict polarities reach `Run.verified`, statement and proof walks discriminate, and every required control fails at its intended check. |
+
+**Revised estimate of 5,570–10,430 lines.** CP4 allowed 5,000–9,250.
+This adds 570–1,180 across K1, K3 and K4. The admission premise is
+embedded in the joint claim, version identity disappears in the old
+quotation, and the enabled replay spans both the observation proof and
+the shared validator. Those costs were implicit in the old integration
+allowance. Keep the original allowance for K2 and K5. For scale,
+ScopeReceipt, SemDomain and SemOutcome contain 578 lines together,
+and RustSearchInputs, RustSearchPacket, RustSearchQuotation and
+RustSearchValidation contain 475. A shared parameterization that
+preserves the row proof drives the low estimate. A new proof for each
+affected interface drives the high estimate. Rust changes, instrumentation,
+fixtures, independent reviews and host time are extra.
+
+Charge each shared lemma once, in its first row. In particular `min`
+costs G1 and G2 after comparison, conditional and local rules. A second
+call costs zero additional handwritten proof lines. The six-way case
+costs H2 after H1. Adding a seventh arm must also cost zero. K4 is the
+increment specific to enabled replay after the reusable profile,
+diagnosis and transport work. Record actual counts per row and revise
+remaining estimates after the first generic proof.
+
+### Two progress arguments that must remain separate
+
+**G2** works on syntax. Give a pure definition rank zero when it calls
+nothing and one plus the maximum callee rank otherwise. In a pending
+pass the unresolved list shrinks because all minimum-rank entries can
+resolve. Show that `scopedValue` takes the ordinary route for those
+entries. Show that a missing callee stays missing even when
+`resolveValue` tries a self stub, since self calls are excluded. An
+earlier success must denote the same function under the extended
+environment. Reorder the resolved list by the input keys at the end.
+This argument needs neither the checker nor its reference map.
+
+**K2** works on [the checker's actual worklist](../../formal/Surface/Surface/Check/Model.lean#L1302-L1321).
+For each action a, no enqueued key may equal a. Count the initial
+reference list length, plus the lengths of the outgoing lists of
+each distinct reachable function, plus **one** final empty-list
+iteration. Duplicate edges consume pops even though an already seen
+callee does not expand again. For two edges to one leaf this gives
+three iterations. Verify the real lists including both `min` calls,
+and compare the sum with [`Surface.checkDepth`](../../formal/Surface/Surface/Syntax.lean#L367-L370).
+Either prove that bound for the actual map or reduce the pass on the
+particular packet through a uniform tactic. Do not infer reference
+counts from the number of declarations or assume that checker
+completeness follows from G2.
+
+### Stop conditions
+
+On any stop, preserve the smallest public reproducer, exact failed
+judgment, required extra hypothesis, last successful gate and measured
+cost. Keep sealed failures under the custodian until adjudication.
+
+* **Before construction**, stop on an unaccounted discrepancy in the
+  unchanged input, exporter, arm observations, scope policy or actual
+  lowering. Isolate a single failed equality before proposing a repair.
+  Expected old refusals are regression targets. Neither a source edit nor
+  a model-specific route may make the witness pass.
+* **A through J**, stop on a permitted form that needs a handwritten
+  schedule, helper resolution, translation or invariant proof, loses a
+  fault or duplicate, or violates an evaluator fuel inequality. Never
+  shrink the language or budgets to make a proof close. If `O` fails
+  on an otherwise eligible input, record an ordinary-checker limitation.
+  Continue the independent construction. If that input is the unchanged
+  integration target, stop its issuance work and report the blocker.
+* **K1 through K5**, stop if old results change, #608 weakens, a third
+  answer shape is needed, policy or physical identity becomes ambiguous,
+  an approved claim changes meaning, or verification requires a second
+  validator or a recording dependency. Any accepted substitution or
+  retry after selection blocks freezing.
+* **At every gate**, stop if its upper estimate is spent without its
+  generic result or a frozen host limit is exceeded. Report the open
+  obligation or resource separately from a semantic violation. Hold
+  activation for independent review, clean installed acceptance, the
+  sealed challenge and Josh's approval of the new statement.
 
 ### Verification and measurement plan
 
@@ -800,8 +878,8 @@ earlier gates remain valid if any of the following occur.
    alias-hidden-copy and import-only controls plus a clean control.
    Compare the independent dependency inventory and review every new
    match. Separately audit axiom use and the statement-only closures
-   under #577. Include
-   both public projections, the gate, completeness, exclusion, agreement
+   under #577. Include both
+   public projections, the gate, completeness, exclusion, agreement
    and uniqueness. Reject proof-side premises, empty inventories and
    premature activation. New approvals and Josh's signature are required.
 2. Route once by syntax and budget, with #608 in force for every route.
