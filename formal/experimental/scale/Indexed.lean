@@ -70,7 +70,7 @@ theorem closure_of_mem {c : Ctx} {xs : List Val}
     (edges : ∀ x ∈ xs, ∀ y ∈ (oracle c).succ x, y ∈ xs) :
     closure c xs = true := by
   unfold closure LeslieSim.LiveOracle.safeOK
-  apply Bool.and_eq_true.mpr
+  rw [Bool.and_eq_true]
   constructor
   · apply LeslieSim.allIdx_of_get
     intro j hj
@@ -85,9 +85,10 @@ theorem closure_of_mem {c : Ctx} {xs : List Val}
   · apply List.all_eq_true.mpr
     intro n hn
     have hm : (graph c xs).st n ∈ xs :=
-      node_mem (List.mem_range.mp hn) rfl
+      node_mem (c := c) (states := xs) (List.mem_range.mp hn) rfl
     unfold LeslieSim.LiveOracle.checkNode
-    refine Bool.and_eq_true.mpr ⟨rfl, ?_⟩
+    rw [Bool.and_eq_true]
+    refine ⟨rfl, ?_⟩
     apply LeslieSim.allIdx_of_get
     intro j hj
     rw [Nat.zero_add]
