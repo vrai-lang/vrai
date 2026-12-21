@@ -176,8 +176,9 @@ states the verdict it expects:
 | `implemented_by` a legacy-using function | forbidden (compiled) |
 | unused legacy import | forbidden (import-only) |
 | copied-and-renamed legacy definition | not forbidden by name; inventory diff and `copy of` |
-| derived instances of an enumeration the size of a legacy one (change 9) | pass |
+| derived instances of an enumeration the size of a legacy one, and its `_sizeOf` (changes 9, 10) | pass, each with an `exempt` line |
 | the same comparison by hand, and a copied legacy function on an enumeration (change 9) | `copy of` |
+| that function copied privately, through `addAndCompile`, tagged as a sparse `casesOn`, or by a macro inside an enumeration's range, and a copy of a private legacy function (change 10) | `copy of` |
 | the weakening controls in (e) | fail |
 
 ## Changes after the freeze
@@ -200,8 +201,8 @@ point.
    and opaques whose value has depth at least 6 and mentions a non-core
    constant, and inductives whose constructors mention a non-core
    constant. Generated declarations (matchers, auxiliary recursors,
-   `noConfusion`, `noConfusionType`, `ctorIdx`, internal names) never
-   count. Without this, any two enums of the same size matched, and so
+   `noConfusion`, `noConfusionType`, `ctorIdx`, and until change 10
+   internal names) never count. Without this, any two enums of the same size matched, and so
    did every structure of two `Nat` fields through its generated
    `noConfusionType`. A copy too small to pass the filter still changes
    the inventory, which is the gate.
@@ -254,16 +255,10 @@ point.
    instance, the `ctorIdx` comparison): their fingerprint is fixed by
    the constructor count, so every two-constructor enumeration matched
    `Fragment.DualTail.Kind` and every four-constructor one matched
-   `Temporal.Role`. A subject definition is now exempt when Lean's
-   declaration ranges say a deriving handler made it: its range is
-   absent or inside the range of a fieldless enumeration of its module
-   (the `deriving` clause belongs to that command), and every non-core
-   constant it mentions is that enumeration, a constructor, or a
-   declaration of the module ranged the same way. The enumeration must
-   have a range, so a build without ranges exempts nothing. Legacy
+   `Temporal.Role`. These were exempted by declaration range; change 10
+   replaces that rule, which let a rangeless copy through. Legacy
    derived instances keep their fingerprints, so a hand-written copy of
-   one still fails. The `Derived` controls show both; the pre-fix
-   checker failed the derived instances. The other five lines were
+   one still fails. The other five lines were
    hand-written and were reviewed one by one against git history: the
    legacy side restates `Surface` definitions that predate it
    (`literalForm` was proved equal to `untypedLiteral` on every
@@ -272,9 +267,66 @@ point.
    expression. They are `shared NAME LEGACY IDENTITY` lines in
    `b0-v1-source.conf`. A pin holds only at the subject's identity and
    only against that legacy name; otherwise the copy fails again and the
-   pin fails as stale. Open: fingerprints do not unfold aliases. Legacy
+   pin fails as stale. The `Assumption` pin rests on shape alone: no
+   history shows `Assumption` predates `LocalRef`. `Assumption` came in
+   25c40e5c5 (2026-12-19, #548), six days after legacy `LocalRef`
+   (b98f41e74, 2026-12-13, which added it to `Tr/FragmentLetInput.lean`). `ModelInputs`
+   imports only `Frame`, but sibling f0029 modules of that commit
+   (`LostUpdateDifferential`, `RowControls`) import translator modules,
+   so its author had the translator in view. Open: fingerprints do not unfold aliases. Legacy
    `LocalRef.name` returns `SExpr`, an alias of `Surface.Expr`, so the
    same constructor application in `F0029.Frame.Assumption.expr` does
    not match it. A faithful copy of any legacy definition whose type
    mentions a legacy alias (`SExpr`, `SFn`, `LocalWrites`) is therefore
    not recognised by fingerprint, only by the inventory diff.
+10. Exemptions are rebuilt, not read off ranges, and private and internal
+   definitions are candidates. An independent review of 3a05649a3 found
+   that change 9 treated a missing range as inside the enumeration's: an
+   `elab` that adds a verbatim copy of legacy `Role.rank` with
+   `addAndCompile` has no range and passed. Ranges also do not show that
+   a deriving handler wrote a definition: a macro that writes an
+   enumeration and a definition gives both the macro call's range. And
+   `copyCandidate` dropped every name with an internal component, which
+   includes every `private def` on both sides (legacy `Tr` has about
+   1600 private declarations), so a verbatim private copy was never a
+   candidate. Now:
+   - Private and internal names are candidates. The auxiliary
+     definitions of a recursive or `partial` definition (`_f`,
+     `_unary`, `_unsafe_rec`) hold its body, so they are candidates too.
+   - A subject definition is exempt only when Lean's own generator,
+     run again in a scratch copy of the environment, builds a definition
+     of the same fingerprint, and every exemption is an `exempt KIND
+     NAME ANCHOR LEGACY` line of the inventory, with the legacy names of
+     its fingerprint. `derived`: what `deriving DecidableEq, BEq`
+     builds for a fresh enumeration of the same constructor count (the `ofNat` table too, which has no range and
+     which the derived `DecidableEq` instance does not mention: only
+     its proofs reach it, through `ofNat_ctorIdx`). A derived definition
+     must also be of its enumeration's module and have no range or one
+     inside the enumeration's, so a hand-written copy of stock code still
+     fails. `sparseCasesOn`: the
+     sparse `casesOn` `mkSparseCasesOn` builds from its recorded
+     inductive and constructors. `sizeOf`: the `_sizeOf` function
+     `mkSizeOfFn` builds from its recursor. `splitter`: the match
+     splitter `Match.getEquationsFor` builds for its matcher. Rebuilds
+     are compared by fingerprint because a rebuilt splitter's own
+     auxiliary declarations are named after the auditing module.
+   - `ctorIdx` and `noConfusionType` are dropped by name only when the
+     prefix is an inductive, whose elaboration takes that name first.
+   - The legacy side keeps every legacy name of a fingerprint, so a pin
+     covers only the legacy definition it names. A later legacy
+     definition of the same shape is a copy line of its own.
+   The `Derived` controls now also fail a private copy, a copy of a
+   private legacy definition, an `addAndCompile` copy, a copy tagged as
+   a sparse `casesOn`, macro-written copies inside an enumeration's
+   range, and a hand copy of stock code in another module on the lines
+   the enumeration spans in its own. On the 707-module build, private
+   and internal inclusion surfaced 8123 raw (subject, legacy) matches
+   before the rebuilds, on 527 subject definitions: 500 sparse
+   `casesOn`, 19 splitters and 8 `_sizeOf` functions. Each is rebuilt by
+   Lean's generator to its own fingerprint, so all are forced. In all,
+   1008 generated definitions are exempt (867, 111 and 30), most with no
+   legacy match. The 597 new candidates (579 `_f`, 10 private, the rest
+   `_unary`, `_impl`, `_aux`, `_mutual`) match no legacy definition.
+   Open: matchers, auxiliary recursors and `noConfusion` are still
+   dropped on Lean's registry tags, which any `elab` can set; nothing
+   rebuilds them. Fingerprints still do not unfold aliases (change 9).

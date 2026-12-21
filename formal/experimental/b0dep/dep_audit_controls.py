@@ -103,12 +103,13 @@ def refusal(name: str, runner: Path, lp: str, c: da.Config, out: Path, reason: s
 
 
 def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
-    """What a deriving handler generates for a fieldless enumeration matches
-    the legacy stand-in's derived instances by construction and passes; the
-    same comparison written by hand, and a copied legacy function, still fail."""
+    """What Lean's stock deriving handlers generate for a fieldless
+    enumeration, and the `_sizeOf` function of every inductive, match the
+    legacy stand-in's by construction and pass, each with an `exempt` line;
+    copies of legacy functions still fail however they are written."""
     derived = out / "derived"
     shutil.copytree(FIX / "derived", derived)
-    for rel in ("LegacyFix/Derived.lean", "B0Fix/Derived.lean"):
+    for rel in ("LegacyFix/Derived.lean", "B0Fix/Derived.lean", "B0Fix/DerivedOther.lean"):
         da.run_lean(runner, f"{derived}:{legacy_path}", derived, rel, str(Path(rel).with_suffix(".olean")))
     listed = out / "derived.list"
     listed.write_text(LEGACY_LIST.read_text() + "LegacyFix.Derived\n")
@@ -119,13 +120,41 @@ def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
         c.forbid = c.legacy = [*FORBID, "LegacyFix"]
         c.legacy_list = listed
         return c
-    good = verdict("derived enumeration instances",
-                   da.audit(runner, lp, cfg("B0Fix.Derived.derived", out / "derived.inventory"),
-                            out / "derived0", True), [])
-    good &= verdict("hand-written copies on an enumeration",
+    first = da.audit(runner, lp, cfg("B0Fix.Derived.derived", out / "derived.inventory"),
+                     out / "derived0", True)
+    good = verdict("derived enumeration instances", first, [])
+    # Each exemption is visible, with how it was rebuilt and the legacy match it hides.
+    want = {
+        "B0Fix.Derived.Pair.ofNat": ("derived", "B0Fix.Derived.Pair", "LegacyFix.Derived.Kind.ofNat"),
+        "B0Fix.Derived.instDecidableEqPair":
+            ("derived", "B0Fix.Derived.Pair", "LegacyFix.Derived.instDecidableEqKind"),
+        "B0Fix.Derived.instBEqQuad.beq":
+            ("derived", "B0Fix.Derived.Quad", "LegacyFix.Derived.instBEqRole.beq"),
+        "B0Fix.Derived.Quad._sizeOf_1": ("sizeOf", "B0Fix.Derived.Quad.rec", "LegacyFix.Derived.Role._sizeOf_1"),
+    }
+    missing = {n: e for n, e in want.items() if first.report.exempt.get(n) != e}
+    print(f"{'ok  ' if not missing else 'BAD '} derived exemptions are listed: "
+          f"{len(first.report.exempt)} exempt" + (f"; missing {missing} in {first.report.exempt}" if missing else ""),
+          flush=True)
+    good &= not missing
+    good &= verdict("copies on an enumeration, however written",
                     da.audit(runner, lp, cfg("B0Fix.Derived.handCopy", None), out / "derived1", False),
                     ["copy B0Fix.Derived.Quad.same of legacy LegacyFix.Derived.instBEqRole.beq",
-                     "copy B0Fix.Derived.Quad.rank of legacy LegacyFix.Derived.Role.rank"])
+                     "copy B0Fix.Derived.Quad.rank of legacy LegacyFix.Derived.Role.rank",
+                     "copy _private.B0Fix.Derived.0.B0Fix.Derived.Quad.hidden of legacy "
+                     "LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quad.weight of legacy "
+                     "_private.LegacyFix.Derived.0.LegacyFix.Derived.Role.weight",
+                     "copy B0Fix.Derived.Quad.viaElab of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quad.tagged of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quint.rank of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quint.bump of legacy LegacyFix.Derived.Role.bump"])
+    # A hand copy of stock code in another module, on lines inside the enumeration's range there.
+    other = cfg("B0Fix.DerivedOther.otherCopy", None)
+    other.imports = ["B0Fix.DerivedOther"]
+    good &= verdict("stock code by hand in another module, on the enumeration's lines",
+                    da.audit(runner, lp, other, out / "derived2", False),
+                    ["copy B0Fix.DerivedOther.same of legacy LegacyFix.Derived.instBEqRole.beq"])
     return good
 
 

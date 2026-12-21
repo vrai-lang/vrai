@@ -109,10 +109,37 @@ class Verdicts(unittest.TestCase):
         legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Tm")
         self.assertEqual(da.Report.parse(RAW, legacy).copies, set())
 
-    def test_shared_legacy_fingerprint_names_the_least_legacy_name(self):
+    def test_a_shared_legacy_fingerprint_keeps_every_legacy_name(self):
         legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Z\n"
                                   "legacy\t00000000000000bb\tPipeline.Surface.Tr.A")
-        self.assertEqual(legacy, {"00000000000000bb": "Pipeline.Surface.Tr.A"})
+        self.assertEqual(legacy, {"00000000000000bb": ["Pipeline.Surface.Tr.A", "Pipeline.Surface.Tr.Z"]})
+
+    def test_a_pin_does_not_cover_a_further_legacy_definition_of_its_fingerprint(self):
+        # The pin names Tr.A; a later legacy Tr.Z of the same shape is a copy of its own.
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.A\n"
+                                  "legacy\t00000000000000bb\tPipeline.Surface.Tr.Z")
+        r = da.Report.parse(RAW + "\ncandidate\tC.Good", legacy)
+        self.assertEqual(r.copies, {("C.Good", "Pipeline.Surface.Tr.A"), ("C.Good", "Pipeline.Surface.Tr.Z")})
+        pinned = config(shared={("C.Good", "Pipeline.Surface.Tr.A"): "00000000000000ff"})
+        self.assertEqual([l for l in da.failures(r, pinned) if "copy" in l or "shared" in l],
+                         ["copy C.Good of legacy Pipeline.Surface.Tr.Z"])
+        # Pinned under the greater name, the lesser one fails: no pin rides on sort order.
+        pinned = config(shared={("C.Good", "Pipeline.Surface.Tr.Z"): "00000000000000ff"})
+        self.assertEqual([l for l in da.failures(r, pinned) if "copy" in l or "shared" in l],
+                         ["copy C.Good of legacy Pipeline.Surface.Tr.A"])
+
+    def test_derived_exemptions_are_kept_in_the_inventory_with_their_legacy_matches(self):
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Kind.ofNat")
+        r = da.Report.parse(RAW + "\nexempt\tderived\tC.Good\tC.Mode\nexempt\tderived\tC.impl\tC.Mode",
+                            legacy)
+        self.assertEqual(r.copies, set())
+        self.assertFalse(any("copy" in l for l in da.failures(r, config())))
+        inv = r.inventory()
+        self.assertIn("exempt\tderived\tC.Good\tC.Mode\tPipeline.Surface.Tr.Kind.ofNat", inv)
+        self.assertIn("exempt\tderived\tC.impl\tC.Mode\t-", inv)
+        # A new exemption is a change against the reviewed inventory.
+        more = da.Report.parse(RAW + "\nexempt\tderived\tC.Good\tC.Mode", legacy).inventory()
+        self.assertEqual(da.diff(more, inv), ["+ exempt\tderived\tC.impl\tC.Mode\t-"])
 
     def test_every_compiled_module_under_each_legacy_prefix_is_found(self):
         with tempfile.TemporaryDirectory() as d:
@@ -136,7 +163,7 @@ class Verdicts(unittest.TestCase):
         with self.assertRaises(da.AuditError):
             da.legacy_prints(text, ["Pipeline.Surface.Tr.Accept", "Pipeline.Surface.Verify"])
         self.assertEqual(da.legacy_prints(text, ["Pipeline.Surface.Tr.Accept"]),
-                         {"01": "Pipeline.Surface.Tr.x"})
+                         {"01": ["Pipeline.Surface.Tr.x"]})
 
     def test_the_walk_never_imports_legacy_modules(self):
         c = config(imports=["C"], legacy=["Pipeline.Surface.Tr"])

@@ -26,6 +26,8 @@ HERE = Path(__file__).resolve().parent
 LEAN_VERSION = "v4.37.0"
 LEAN = Path.home() / f".elan/toolchains/leanprover--lean4---{LEAN_VERSION}/bin/lean"
 DEFAULT_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+# How DepAudit.lean says Lean's own machinery made a subject definition.
+EXEMPT_KINDS = ("derived", "sparseCasesOn", "sizeOf", "splitter")
 HEADER = [
     "# b0-dep-audit inventory v2. Rewritten only by dep_audit.py audit --inventory; review every change.",
     "# trust: the Lean kernel and the core library (Init, Std, Lean), its compiled code included.",
@@ -55,8 +57,15 @@ class Config:
     # its source tree and not from the Lean path.
     legacy_list: Path | None = None
     # Reviewed fingerprint matches whose common shape is not legacy's own: a
-    # subject definition, the legacy definition it matches, and the subject's
-    # 64-bit identity, so any edit to it is a new copy line again.
+    # subject definition, the one legacy definition it matches, and the
+    # subject's 64-bit identity. The identity hashes the subject's own body
+    # with every constant it references by qualified name, so an edit to that
+    # body, or pointing it at another constant, is a new copy line again. It
+    # does not see inside the referenced constants, and for an inductive it
+    # covers the type, constructor names and counts but not field names or
+    # field types; those reach it only through the fingerprint, which a
+    # changed field type changes. A pin covers that one legacy name: every
+    # other legacy definition of the same fingerprint is a copy line of its own.
     shared: dict[tuple[str, str], str] = field(default_factory=dict)
 
     @staticmethod
@@ -182,22 +191,22 @@ def legacy_source(c: Config, modules: list[str]) -> str:
     return lean_source(c, modules, "legacyPrints")
 
 
-def legacy_prints(text: str, modules: list[str] | None = None) -> dict[str, str]:
-    """Fingerprint to legacy name, the least name when several share one.
-    With `modules`, fail unless the run loaded exactly those legacy modules."""
-    out: dict[str, str] = {}
+def legacy_prints(text: str, modules: list[str] | None = None) -> dict[str, list[str]]:
+    """Fingerprint to every legacy name that has it, sorted. With `modules`,
+    fail unless the run loaded exactly those legacy modules."""
+    out: dict[str, list[str]] = {}
     loaded: set[str] = set()
     for line in text.splitlines():
         tag, _, rest = line.partition("\t")
         if tag == "legacy":
             fp, name = rest.split("\t")
-            out[fp] = min(out.get(fp, name), name)
+            out.setdefault(fp, []).append(name)
         elif tag == "legacymodule":
             loaded.add(rest)
     if modules is not None:
         require(loaded == set(modules), f"legacy fingerprints cover {sorted(loaded)}, "
                                         f"not every configured legacy module {sorted(modules)}")
-    return out
+    return {fp: sorted(set(ns)) for fp, ns in out.items()}
 
 
 @dataclass
@@ -209,12 +218,18 @@ class Report:
     axioms: set[str] = field(default_factory=set)
     candidates: set[str] = field(default_factory=set)
     copies: set[tuple[str, str]] = field(default_factory=set)
+    # Subject definitions Lean's own machinery made, which are not copy
+    # candidates: name to how (derived, sparseCasesOn, sizeOf, splitter), what
+    # anchors it (an enumeration, a recursor, a matcher, or -), and the
+    # legacy names of the same fingerprint (- for none).
+    exempt: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     forbidden: set[tuple[str, str, str, str]] = field(default_factory=set)
     toolchain: str = ""
 
     @staticmethod
-    def parse(text: str, legacy: dict[str, str] | None = None) -> "Report":
-        """Parse a report; `legacy` maps fingerprints to legacy names."""
+    def parse(text: str, legacy: dict[str, list[str]] | None = None) -> "Report":
+        """Parse a report; `legacy` maps fingerprints to legacy names. A
+        candidate is a copy of every legacy name of its fingerprint."""
         r = Report()
         statements: dict[str, str] = {}
         pending: dict[str, tuple[str, str]] = {}
@@ -237,6 +252,9 @@ class Report:
                 r.axioms.add(f[0])
             elif tag == "candidate":
                 r.candidates.add(f[0])
+            elif tag == "exempt":
+                require(f[0] in EXEMPT_KINDS and len(f) == 3, f"bad exempt line {line!r}")
+                r.exempt[f[1]] = (f[0], f[2], "")
             elif tag == "forbidden":
                 r.forbidden.add((f[0], f[1], f[2], f[3]))
         for name, (fp, module) in pending.items():
@@ -245,9 +263,10 @@ class Report:
             r.roots[name] = (fp, sha, module)
         require(bool(r.toolchain) and bool(r.roots), "DepAudit printed no report")
         for n in r.candidates:
-            match = (legacy or {}).get(r.consts[n][2])
-            if match is not None:
+            for match in (legacy or {}).get(r.consts[n][2], []):
                 r.copies.add((n, match))
+        for n, (kind, anchor, _) in r.exempt.items():
+            r.exempt[n] = (kind, anchor, ",".join((legacy or {}).get(r.consts[n][2], [])) or "-")
         return r
 
     def modules(self) -> dict[str, str]:
@@ -268,6 +287,7 @@ class Report:
         lines += sorted(f"trust\t{n}\t{t}" for n, t in self.trust)
         lines += sorted(f"axiom\t{n}" for n in self.axioms)
         lines += sorted(f"copy\t{n}\t{l}" for n, l in self.copies)
+        lines += sorted(f"exempt\t{k}\t{n}\t{a}\t{l}" for n, (k, a, l) in self.exempt.items())
         lines += sorted(f"forbidden\t{n}\t{m}\t{v}\t{p}" for n, m, v, p in self.forbidden)
         return lines
 
@@ -282,8 +302,9 @@ def failures(r: Report, c: Config) -> list[str]:
     for n, l in sorted(r.copies):
         if c.shared.get((n, l)) != r.consts[n][3]:
             out.append(f"copy {n} of legacy {l}")
-    # A reviewed match that is gone, matches another legacy definition, or
-    # whose subject changed fails closed: the review no longer covers it.
+    # A reviewed match that is gone or whose subject changed fails closed:
+    # the review no longer covers it. A further legacy definition of the
+    # pinned fingerprint is a copy line the pin does not cover.
     for (n, l), ident in sorted(c.shared.items()):
         if (n, l) not in r.copies or r.consts[n][3] != ident:
             out.append(f"stale shared {n} of legacy {l} {ident}")
@@ -303,7 +324,7 @@ def diff(reviewed: list[str], current: list[str]) -> list[str]:
             if line.startswith("#"):
                 continue
             f = line.split("\t")
-            key = tuple(f[:3]) if f[0] in ("import", "trust", "copy") else tuple(f[:2])
+            key = tuple(f[:3]) if f[0] in ("import", "trust", "copy", "exempt") else tuple(f[:2])
             out[key] = line
         return out
     a, b = keyed(reviewed), keyed(current)

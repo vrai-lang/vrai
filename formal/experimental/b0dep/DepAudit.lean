@@ -239,8 +239,10 @@ def sccs (nodes : Array Name) (next : Name → Array Name) : Array (Array Name) 
 constant contributes its name; any other constant its own fingerprint;
 a constant of the same strongly connected component a placeholder. A
 component's members are ordered by their placeholder hashes, never by
-name. -/
-def fingerprints (env : Environment) (seeds : Array Name) : Std.HashMap Name UInt64 := Id.run do
+name. Constants in `known` keep the fingerprint given there and are not
+opened. -/
+def fingerprints (env : Environment) (seeds : Array Name) (known : Std.HashMap Name UInt64 := {}) :
+    Std.HashMap Name UInt64 := Id.run do
   let succ := fun (n : Name) =>
     if inCore env n then #[] else
       match env.find? n with
@@ -254,13 +256,14 @@ def fingerprints (env : Environment) (seeds : Array Name) : Std.HashMap Name UIn
     | [] => break
     | n :: rest =>
       todo := rest
-      if edges.contains n || inCore env n || !env.contains n then continue
-      let s := succ n
+      if edges.contains n || known.contains n || inCore env n || !env.contains n then continue
+      -- A known constant is already hashed: it is no node, so no edge leads to it.
+      let s := (succ n).filter fun x => !known.contains x
       edges := edges.insert n s
       nodes := nodes.push n
       todo := s.toList ++ todo
   let next := fun (n : Name) => edges.getD n #[]
-  let mut fp : Std.HashMap Name UInt64 := {}
+  let mut fp : Std.HashMap Name UInt64 := known
   for comp in sccs nodes next do
     let members : Std.HashSet Name := comp.foldl (·.insert ·) {}
     let ref := fun (m : Name) =>
@@ -276,10 +279,10 @@ def fingerprints (env : Environment) (seeds : Array Name) : Std.HashMap Name UIn
       fp := fp.insert n (mixHash shape l)
   return fp
 
-/-- The source range Lean's elaborator recorded for a declaration. The
-deriving handlers record a derived instance at its class name in the
-`deriving` clause, and record nothing for the declarations they add straight
-to the kernel (an enumeration's `ofNat`). -/
+/-- The source range Lean's elaborator recorded for a declaration: a
+command's own, a `deriving` clause's instances at the class name in that
+clause, and a macro's expansion at the macro call. Declarations added
+straight to the kernel (`ofNat`, or any `addDecl`) record none. -/
 def rangeOf (env : Environment) (n : Name) : Option DeclarationRange :=
   (declRangeExt.find? (level := .exported) env n <|> declRangeExt.find? (level := .server) env n).map
     (·.range)
@@ -298,46 +301,154 @@ def enumeration (env : Environment) (i : InductiveVal) : Bool :=
       | some (.ctorInfo ci) => ci.numFields == 0
       | _ => false
 
-/-- Whether a subject definition is what a deriving handler generated for a
-fieldless enumeration `I` of its own module: `DecidableEq`'s `I.ofNat` and instance,
-`BEq`'s comparison of constructor indices, and the like. Such a definition's
-fingerprint is fixed by the number of `I`'s constructors, so it matches the
-derived instances of every other enumeration of that size. Two pieces of
-Lean's own metadata decide it, never the name: its declaration range is
-absent or lies inside `I`'s (the `deriving` clause is part of `I`'s command,
-and a hand-written declaration is a command of its own), and every non-core
-constant its type and value mention is `I`, a constructor of `I`, or a
-declaration of `I`'s module whose range is likewise absent or inside `I`'s.
-`I` must have a range of its own, so a build without declaration ranges
-exempts nothing. Only the subject side is exempt: legacy derived instances
-keep their fingerprints, so a hand-written copy of one still matches. Every
-fingerprint is computed either way and enters those of its users. -/
-def derivedForEnum (env : Environment) (n : Name) : Bool := Id.run do
-  let some (.defnInfo d) := env.find? n | return false
-  let m := moduleOf env n
-  let used := (d.type.getUsedConstants ++ d.value.getUsedConstants).filter fun c => !inCore env c
-  for i in used do
+/-- The classes whose stock deriving handlers write code fixed by an
+enumeration's constructor count, and which the B0 build derives. Others
+(`Hashable`, `Ord`) would qualify but are left out until a build needs
+them; `Repr` and the like embed constructor names. -/
+def stockClasses : List String := ["DecidableEq", "BEq"]
+
+/-- What Lean's stock deriving handlers build for a fresh fieldless
+enumeration of `k` constructors, `B0Dep.Stock.E<k>`, elaborated in a
+scratch copy of the environment: the fingerprint of every definition that
+`deriving instance` adds once the enumeration exists (`ofNat`, the
+instances and their auxiliary functions, not `_sizeOf` or `casesOn`), to
+its name. Constants of the real environment keep their fingerprints from
+`fp`. -/
+def stockDerived (fp : Std.HashMap Name UInt64) (k : Nat) : MetaM (Std.HashMap UInt64 Name) :=
+  withCurrHeartbeats <| withoutModifyingEnv do
+    let enum := Name.mkStr `B0Dep.Stock s!"E{k}"
+    let elab_ := fun (src : String) => do
+      match Parser.runParserCategory (← getEnv) `command src with
+      | .ok stx => liftCommandElabM (Elab.Command.elabCommand stx)
+      | .error e => throwError "stock enumeration: {e}"
+    elab_ s!"inductive {enum} {" ".intercalate ((List.range k).map (s!"| c{·}"))}"
+    let before ← getEnv
+    elab_ s!"deriving instance {", ".intercalate stockClasses} for {enum}"
+    let env ← getEnv
+    let added := env.constants.map₂.foldl (init := #[]) fun acc n ci =>
+      if before.contains n then acc else if ci matches .defnInfo _ then acc.push n else acc
+    let prints := fingerprints env added fp
+    return added.foldl (init := {}) fun acc n => match prints[n]? with
+      | some h => acc.insert h n
+      | none => acc
+
+/-- The enumeration `I` a subject definition was derived for, if it is,
+name-free, what Lean's stock handlers derive for an enumeration of `I`'s
+constructor count (`stockDerived`): `DecidableEq`'s `I.ofNat` and instance,
+`BEq`'s comparison of constructor indices, and the like. Such a
+definition's fingerprint is fixed by that count, so it matches the derived
+instances of every legacy enumeration of the same size.
+
+The rebuild decides it, not the name or the source range: whatever wrote
+the definition (a deriving handler, a macro, an `elab` with `addDecl`), it
+is exempt only if it is the stock code, and anything else stays a
+candidate. A source range is a further condition only, which keeps a
+hand-written copy of stock code a candidate: `I` is of the definition's own
+module, and the definition has no range or one inside `I`'s, where a `deriving` clause of `I` or a macro that also
+writes `I` puts it. `I` itself must have a range. `stock` caches the
+rebuilds by count. Only the subject side is exempt: legacy derived
+instances keep their fingerprints, so a hand-written copy of one still
+matches. -/
+def derivedForEnum (fp : Std.HashMap Name UInt64) (stock : IO.Ref (Std.HashMap Nat (Std.HashMap UInt64 Name)))
+    (n : Name) : MetaM (Option Name) := do
+  let env ← getEnv
+  let some (.defnInfo d) := env.find? n | return none
+  let some own := fp[n]? | return none
+  for i in d.type.getUsedConstants ++ d.value.getUsedConstants do
     let some (.inductInfo iv) := env.find? i | continue
-    unless moduleOf env i == m && enumeration env iv do continue
+    -- Ranges are positions in one file, so they compare only within a module.
+    unless enumeration env iv && moduleOf env i == moduleOf env n do continue
     let some outer := rangeOf env i | continue
-    let inside := fun (c : Name) => (rangeOf env c).all (within · outer)
-    let family := fun (c : Name) => c == i || iv.ctors.contains c || (moduleOf env c == m && inside c)
-    if inside n && used.all family then return true
-  return false
+    unless (rangeOf env n).all (within · outer) do continue
+    let k := iv.ctors.length
+    let prints ← match (← stock.get)[k]? with
+      | some prints => pure prints
+      | none => do
+        let prints ← stockDerived fp k
+        stock.modify (·.insert k prints)
+        pure prints
+    if prints.contains own then return some i
+  return none
+
+/-- The fingerprint of a definition Lean's own generator builds in a scratch
+copy of the environment, under a fresh name, by `make`; none if `make`
+throws an error or returns a name the environment already had (a cache hit
+would compare a definition with itself). Constants of the real environment keep their fingerprints
+from `fp`. Each rebuild has the heartbeat budget of a command of its own;
+running out of it stops the audit. -/
+def rebuiltPrint (fp : Std.HashMap Name UInt64) (make : MetaM Name) : MetaM (Option UInt64) :=
+  withCurrHeartbeats <| withoutModifyingEnv do
+    try
+      let before ← getEnv
+      let n ← make
+      if before.contains n then return none
+      return (fingerprints (← getEnv) #[n] fp)[n]?
+    catch _ => return none
+
+/-- Whether Lean's own machinery made a subject definition that is
+otherwise a candidate, and from what. Such a definition's shape is fixed by
+an inductive type or a matcher. The inductive is a candidate in its own
+right; a matcher is not (`copyCandidate` drops it by Lean's tag), but the
+definition whose `match` it compiles is. So it matches the same generated definition of every legacy
+type or matcher of that shape. Each is decided by building the definition
+again with Lean's own generator in a scratch environment and comparing
+fingerprints, never by its name or a registry tag alone: `addDecl` and
+`markSparseCasesOn` are open to any `elab`.
+
+* `sparseCasesOn I`: tagged by `isSparseCasesOn`, and the fingerprint of
+  the one `Lean.Meta.mkSparseCasesOn` builds from the inductive `I` and the
+  constructors its recorded `SparseCasesOnInfo` names.
+* `sizeOf R`: the fingerprint of the `_sizeOf` function
+  `Lean.Meta.mkSizeOfFn` builds from the one recursor `R` its value applies.
+* `splitter M`: a private name `M.splitter` for a
+  registered matcher `M`, and the fingerprint of the splitter
+  `Lean.Meta.Match.getEquationsFor M` builds again.
+
+Rebuilt definitions are compared by fingerprint, not by term, because Lean
+names a rebuilt definition's own auxiliary declarations after the module
+that builds it. -/
+def generatedKind (fp : Std.HashMap Name UInt64) (n : Name) : MetaM (Option (String × Name)) := do
+  let env ← getEnv
+  let some (.defnInfo d) := env.find? n | return none
+  let some own := fp[n]? | return none
+  if isSparseCasesOn env n then
+    if let some info ← getSparseCasesOnInfo n then
+      if (← rebuiltPrint fp (mkSparseCasesOn info.indName info.insterestingCtors)) == some own then
+        return some ("sparseCasesOn", info.indName)
+    return none
+  let recs := d.value.getUsedConstants.filter fun c => (env.find? c).any (· matches .recInfo _)
+  if let #[r] := recs then
+    let fresh := `_b0dep_sizeOf
+    if (← rebuiltPrint fp (do mkSizeOfFn r fresh; pure fresh)) == some own then
+      return some ("sizeOf", r)
+  if let .str p "splitter" := n then
+    if let some m := privateToUserName? p then
+      if Meta.isMatcherCore env m then
+        if (← rebuiltPrint fp (return (← Match.getEquationsFor m).splitterName)) == some own then
+          return some ("splitter", m)
+  return none
 
 /-- Whether a constant is distinctive enough for a fingerprint match to mean
 a copy. Name-free fingerprints make structurally identical declarations
 equal, so small ones (an enumeration, a matcher, a two-node definition)
-match unrelated code. Candidates are hand-written definitions and opaques
-whose value mentions a non-core constant and is at least six levels deep,
-and inductives one of whose constructor types mentions a non-core constant.
-Generated declarations (matchers, auxiliary recursors, `noConfusion`,
-`noConfusionType`, `ctorIdx`, internal names) are never candidates. -/
+match unrelated code. Candidates are definitions and opaques whose value
+mentions a non-core constant and is at least six levels deep, and
+inductives one of whose constructor types mentions a non-core constant.
+Private and other internal names are candidates like any other: a
+`private def` is a hand-written definition, and the auxiliary definitions
+Lean adds for a recursive or `partial` definition (`_unsafe_rec`, `_f`,
+`_sunfold`, `_unary`) hold its body. Generated declarations that are
+fixed by an inductive's shape (matchers, auxiliary recursors,
+`noConfusion`, `noConfusionType`, `ctorIdx`) are never candidates; they
+are recognised by Lean's own registries, or by the name `I.ctorIdx` or
+`I.noConfusionType` of an inductive `I`, which `I`'s elaboration takes
+first. Those registries are tags that any `elab` may also set; unlike the
+exemptions of `derivedForEnum` and `generatedKind`, nothing rebuilds them. -/
 def copyCandidate (env : Environment) (n : Name) : Bool :=
   let nonCore := fun (e : Expr) => e.getUsedConstants.any fun c => !inCore env c && c != n
-  let generated := n.isInternal || Meta.isMatcherCore env n || isAuxRecursor env n ||
-    isNoConfusion env n ||
-    (match n with | .str _ "ctorIdx" | .str _ "noConfusionType" => true | _ => false)
+  let ofInductive := fun (p : Name) => (env.find? p).any (· matches .inductInfo _)
+  let generated := Meta.isMatcherCore env n || isAuxRecursor env n || isNoConfusion env n ||
+    (match n with | .str p "ctorIdx" | .str p "noConfusionType" => ofInductive p | _ => false)
   !generated && match env.find? n with
     | some (.defnInfo d) => d.value.approxDepth ≥ 6 && nonCore d.value
     | some (.opaqueInfo o) => o.value.approxDepth ≥ 6 && nonCore o.value
@@ -388,6 +499,7 @@ def report (c : Config) : MetaM Unit := do
     unless env.contains r do throwError "unknown root {r}"
   let reached := walk env c.roots
   let fp := fingerprints env (c.roots ++ reached.keys.toArray)
+  let stock ← IO.mkRef {}
   IO.println s!"toolchain\t{Lean.versionString}"
   for r in c.roots do
     let info ← getConstInfo r
@@ -415,8 +527,13 @@ def report (c : Config) : MetaM Unit := do
     for t in trustOf env n do IO.println s!"trust\t{n}\t{t}"
     if forbidden c m then
       IO.println s!"forbidden\t{n}\t{m}\t{info.via.render}\t{render (pathTo reached n)}"
-    else if !isLegacy c m && copyCandidate env n && !derivedForEnum env n then
-      IO.println s!"candidate\t{n}"
+    else if !isLegacy c m && copyCandidate env n then
+      if let some i ← derivedForEnum fp stock n then
+        IO.println s!"exempt\tderived\t{n}\t{i}"
+      else if let some (kind, anchor) ← generatedKind fp n then
+        IO.println s!"exempt\t{kind}\t{n}\t{anchor}"
+      else
+        IO.println s!"candidate\t{n}"
 
 /-- The fingerprint of every copy candidate in a legacy module. This runs
 in its own process: importing legacy modules beside the subject would
