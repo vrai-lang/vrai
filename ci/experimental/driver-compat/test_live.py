@@ -11,6 +11,16 @@ from unittest.mock import patch
 import live
 
 
+class Export(unittest.TestCase):
+    def test_guard_workspace_is_private_even_with_a_different_system_temp(self) -> None:
+        with TemporaryDirectory() as other, patch("tempfile.tempdir", other):
+            with live.private_export() as scratch:
+                root = Path(scratch).resolve()
+                self.assertEqual(root.parent, Path("/tmp").resolve())
+                self.assertEqual(root.stat().st_mode & 0o077, 0)
+            self.assertFalse(root.exists())
+
+
 class Exchange(unittest.TestCase):
     def setUp(self) -> None:
         tmp = TemporaryDirectory()

@@ -232,6 +232,11 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
     frozen.check()
 
 
+def private_export() -> TemporaryDirectory[str]:
+    # The fleet guard accepts private checkouts under /private/tmp on macOS.
+    return TemporaryDirectory(prefix="pillar-", dir="/tmp")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("guard", type=Path)
@@ -241,7 +246,7 @@ if __name__ == "__main__":
     parser.add_argument("frozen_seal")
     args = parser.parse_args()
     try:
-        with TemporaryDirectory(prefix="pillar-") as scratch:
+        with private_export() as scratch:
             run_host(Path(scratch).resolve(), args.guard.resolve(),
                      Installation(args.base.resolve(), args.base_seal, False),
                      Installation(args.frozen.resolve(), args.frozen_seal, True))
