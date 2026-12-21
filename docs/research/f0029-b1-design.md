@@ -1,11 +1,28 @@
 # B1 design for executable scalar programs
 
-**Decision requested at CP4.** Keep the F0029 evidence producer and prove a
-new source reading for scalar programs. The first integration test is
+**CP8 design handoff for #602.** Keep the F0029 evidence producer and
+prove a new source reading for scalar programs. The first integration test is
 [unchanged `die_hard`](../../spock/specs/die_hard.spock). The strict
-parent currently refuses its enabled deadlock policy. Independent scope
+parent at the B0 pin refuses its enabled deadlock policy. Independent scope
 admission also rejects its two-argument helper. Resolve both before
-investing in packet proofs.
+investing in packet proofs. The first positive target is a named
+violation at occurrence 0, physical slot 1, with both range checks in
+slot 0. Require a separate safe program.
+
+**Decisions before construction**
+
+* Review the grammar, inclusive costs and refusal priority in section 1
+  against the universal claim in section 2. Start with the diagnostic
+  checks in section 5 on the exact bytes in section 3 after authorization.
+* Agree with the scope and transport owners on a separate admission
+  profile, a disjoint transport version and one shared validator. Both
+  existing installations use the same reply name for different claims.
+  Section 4 gives the alignment obligations and proof reuse matrix.
+* Budget the 20 increments in section 5 at an estimated 5,570–10,430
+  additional handwritten Lean lines. The 44 proposed direct references
+  are reuse targets. Measure actual proof dependencies and costs as the
+  work lands. Agree on the independent holdout in section 6 before
+  implementation. No challenge cases are supplied here.
 
 This is a proposal at `cd26ecc945029b9f5f5d86f511768581bd6c6051` for
 the Dec 21 option B decision on #602 (comment 7900481572).
@@ -424,8 +441,9 @@ answer reserved for exit 11. Gate enabled named replay on a reviewed
 structural profile without a model allowlist. Bind the installation,
 transport version, answer kind and issuing contract separately. The
 two pins use `vrai.rust-search-claim/2` differently. The [B0 checker](../../spock/crates/spock/src/certified_strict/search/checker.rs#L119-L138)
-authenticates the provider, while the deadlock revision selects that
-schema by failure kind. Reject cross-pin substitution even when the
+authenticates the provider. At `a8dd87b00` the checker selects that
+schema for a deadlock result and uses `vrai.rust-search-claim/1` for
+closure and named failure. Reject cross-pin substitution even when the
 version strings match.
 
 ### Installed obstacles in execution order at the B0 base
@@ -728,11 +746,12 @@ evidence that the scalar provider was selected.
 
 ### Entry and first feasibility checks
 
-Start only after the #606 dependency analysis, B0 acceptance including
-Josh's signature, and an explicit implementation decision. Agree on
-the profile with the scope and transport owners. Freeze the independent
-judgment, source costs, verdicts and refusal order from sections 1–2
-and the protocol in section 6 before trying to fit the producer.
+Start only after the 27-candidate analysis required by #602, B0
+acceptance including Josh's signature, and an explicit implementation
+decision. Agree on the profile with the scope and transport owners.
+Freeze the independent judgment, source costs, verdicts and refusal
+order from sections 1–2 and the protocol in section 6 before trying
+to fit the producer.
 
 1. Pin the clean library, toolchain, exporter, corpus, engine and
    installation. Reproduce each historical result on its own pin.
@@ -908,9 +927,10 @@ cost. Keep sealed failures under the custodian until adjudication.
    build, ordinary engine search, capture, verification and replay.
    For public benchmarks use one cold and three warm runs and report
    each sample and the warm median. No retries of sealed inputs.
-4. Publish exact counts on the frozen census by identity and selection
-   reason. Separate eligible, admitted, verified safe, verified named
-   violation, other failure, unsupported, exhausted and evidence error.
+4. Publish exact counts on the frozen #606 census by identity and
+   selection reason. Separate eligible, admitted, verified safe, verified
+   named violation, other failure, unsupported, exhausted and evidence
+   error.
    Record agreement with independent expectations and any available
    legacy differential on the same inputs. Require at least one newly
    certified unchanged corpus identity and both polarities across the
