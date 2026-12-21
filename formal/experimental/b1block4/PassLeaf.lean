@@ -7,7 +7,7 @@ open Surface F0029 Strict
 def Entry.decl (a : Entry) (l : Machine.Layout) : Leaf.Declaration :=
   ⟨a.fn,a.env,l,a.table,a.size,a.kind,(shapeOf a.kind).getD .bool⟩
 
-private theorem column {t k} {l : Machine.Layout} (ty : Lex.scalar t = some k)
+theorem scalarColumn {t k} {l : Machine.Layout} (ty : Lex.scalar t = some k)
     (ranges : l.ranges = []) :
     shapeOf k = some ((shapeOf k).getD .bool) ∧ Machine.column l t = shapeOf k := by
   unfold Lex.scalar at ty
@@ -27,11 +27,11 @@ private theorem column {t k} {l : Machine.Layout} (ty : Lex.scalar t = some k)
 
 theorem Recorded.valid {a : Entry} {l} (r : Recorded a) (leaf : Leaf.Covered a.fn.body)
     (clean : Clean l) : Leaf.Valid (a.decl l) := by
-  obtain ⟨shape,col⟩ := column r.ret clean.ranges
+  obtain ⟨shape,col⟩ := scalarColumn r.ret clean.ranges
   exact ⟨leaf,⟨_,r.lexical⟩,r.size,r.ret,shape,col.trans shape,clean.tags,clean.constants,clean.ranges⟩
 
 -- A signature witness suffices to read the declaration before any use.
-private theorem witness {ps bs} (ok : ps.mapM formal = some bs) :
+theorem parameterWitness {ps bs} (ok : ps.mapM formal = some bs) :
     ∃ us vs, Parameters ps us vs := by
   induction ps generalizing bs with
   | nil => exact ⟨_,_,.nil⟩
@@ -66,7 +66,7 @@ theorem Source.buildLeaves (s : Source g c h q xs) (bound : Within q.cost)
   have mem : a ∈ pre := by rw [eq]; simp
   obtain ⟨hd,hn⟩ := s.room bound (by rw [split]; exact List.mem_append_left _ mem)
   have valid := r.valid (leaves a mem) built.clean
-  obtain ⟨_,_,args⟩ := witness r.params
+  obtain ⟨_,_,args⟩ := parameterWitness r.params
   obtain ⟨_,_,_,hit,_⟩ := valid.compile args ctx (fun _ => none) hd
     (n := SourceSem.budget) (by change 2 * a.size.expanded ≤ _; omega) 0 (fun _ => none)
   exact ⟨_,Leaf.resolved hit,rfl⟩

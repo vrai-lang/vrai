@@ -21,3 +21,8 @@ sites lane lean lib out:
     set -eu; for module in PassLeaf PassSite PassBudget PassTail PassGraph PassSiteAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
     done
+
+chain lane lean lib out:
+    set -eu; for module in PassCall PassFinish PassChain PassChainAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
+    done
