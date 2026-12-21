@@ -1,0 +1,138 @@
+name: Experimental installation arm
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+    outputs:
+      comparison:
+        value: ${{ jobs.aggregate.outputs.comparison }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  MODE: ${{ inputs.mode }}
+  PYTHON: python3
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'vrai-lang/vrai' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/mq-opt-2' && (inputs.mode == 'cold' || inputs.mode == 'warm')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    outputs:
+      matrix: ${{ steps.cold.outputs.matrix || steps.warm.outputs.matrix }}
+      receipt: ${{ steps.cold.outputs.receipt || steps.warm.outputs.receipt }}
+      objects: ${{ steps.inventory.outputs.objects }}
+    env:
+      SHARDS: "12"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - run: just -f ci/baseline/justfile hosted-test
+      - id: cold
+        if: inputs.mode == 'cold'
+        run: just -f ci/baseline/justfile hosted-build
+      - if: inputs.mode == 'warm'
+        run: just -f ci/mq/justfile fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: warm
+        if: inputs.mode == 'warm'
+        run: just -f ci/mq/justfile warm
+      - id: inventory
+        run: just -f ci/mq/justfile inventory
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mq-${{ inputs.mode }}-install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict/install.tar
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mq-${{ inputs.mode }}-receipt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/strict/receipt.json
+            ${{ runner.temp }}/strict/objects.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mq-${{ inputs.mode }}-install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mq-${{ inputs.mode }}-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - id: measure
+        env:
+          SLOT: ${{ matrix.slot }}
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+        run: just -f ci/baseline/justfile hosted-shard
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mq-${{ inputs.mode }}-strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}-${{ steps.measure.outputs.digest }}
+          path: ${{ runner.temp }}/strict/shard-${{ matrix.slot }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    needs: [build, verify]
+    outputs:
+      comparison: ${{ steps.aggregate.outputs.comparison }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mq-${{ inputs.mode }}-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: mq-${{ inputs.mode }}-strict-${{ github.run_attempt }}-shard-*
+          path: ${{ runner.temp }}/incoming
+      - id: aggregate
+        env:
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+          OBJECTS: ${{ needs.build.outputs.objects }}
+          SHARD_STATUS: ${{ needs.verify.result }}
+        run: just -f ci/mq/justfile aggregate
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mq-${{ inputs.mode }}-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 7

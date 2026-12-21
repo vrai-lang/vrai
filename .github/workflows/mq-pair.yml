@@ -1,0 +1,82 @@
+name: Experimental installation comparison
+on:
+  push:
+    branches: [codex/mq-opt-2]
+    paths: [ci/mq/trial.json, .github/workflows/mq-pair.yml]
+
+concurrency:
+  group: >-
+    mq-pair-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cold:
+    uses: ./.github/workflows/mq-arm.yml
+    with:
+      mode: cold
+  warm:
+    uses: ./.github/workflows/mq-arm.yml
+    with:
+      mode: warm
+
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MODE: controls
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - run: just -f ci/mq/justfile fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: just -f ci/mq/justfile controls
+
+  compare:
+    needs: [cold, warm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mq-cold-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cold
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mq-warm-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/warm
+      - run: just -f ci/mq/justfile compare
+        env:
+          COLD: ${{ needs.cold.outputs.comparison }}
+          WARM: ${{ needs.warm.outputs.comparison }}
+
+  scan-logs:
+    if: always()
+    needs: [cold, warm, controls, compare]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

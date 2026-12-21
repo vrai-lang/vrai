@@ -2,3 +2,51 @@
 seed:
     just -f ../baseline/justfile hosted-tools
     PATH="$HOME/.elan/bin:$PATH" python3 -IB seed.py
+
+fetch:
+    python3 -B restore.py
+
+controls:
+    just -f ../baseline/justfile hosted-tools
+    PATH="$HOME/.elan/bin:$PATH" python3 -B trial.py checker "$RUNNER_TEMP/negative"
+
+warm:
+    just -f ../baseline/justfile hosted-tools
+    rustup toolchain install 1.97 --profile minimal
+    PATH="$HOME/.elan/bin:$PATH" python3 -B trial.py warm
+
+inventory:
+    PATH="$HOME/.elan/bin:$PATH" python3 -B trial.py inventory
+
+# Same Rust builds as b3-install, from a fresh target after reconstructing the checker.
+warm-install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && "$out" != *:* ]]
+    umask 077
+    mkdir "$out"
+    out=$(cd "$out" && pwd -P)
+    install="$out/install"
+    python3 -B trial.py checker "$install"
+    cd ../../spock
+    unset VRAI_CAPTURE
+    export CARGO_TARGET_DIR="$out/target"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$install/seal")
+    [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
+    cargo +1.97 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$CARGO_TARGET_DIR/gate/examples/surface_ast_dump" "$install/"
+    cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$CARGO_TARGET_DIR/gate/spock" "$install/"
+    { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
+
+aggregate:
+    python3 -B compare.py aggregate
+
+compare:
+    python3 -B compare.py compare
+
+test:
+    just -f ../baseline/justfile checker-probe-test
+    python3 -B -m unittest test_trial
