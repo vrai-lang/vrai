@@ -1,0 +1,18 @@
+graphs install out:
+    python3 -B graphs.py "{{install}}" "{{out}}"
+
+base lane lean lib out:
+    set -eu; for module in B1Inventory B1Lexical B1Scope B1Agreement B1Cross; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
+    done
+
+admit-source lane lean lib out:
+    set -eu; for module in ScalarCosts ScalarAdmission ScalarData ScalarControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code dcd633cc0 -- :/ ':(top,exclude)formal/experimental/b1block2'
+    git diff --no-ext-diff --exit-code cd26ecc94 -- :/ ':(top,exclude)formal/experimental/b1feas' ':(top,exclude)formal/experimental/b1block1' ':(top,exclude)formal/experimental/b1block2'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block2-freeze.json"
+    cmp "{{out}}/block2-freeze.json" "{{root}}/freeze.json"
