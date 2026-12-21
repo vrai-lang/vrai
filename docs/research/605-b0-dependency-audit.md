@@ -266,9 +266,15 @@ point.
    checker failed the derived instances. The other five lines were
    hand-written and were reviewed one by one against git history: the
    legacy side restates `Surface` definitions that predate it
-   (`literalForm` is proved equal to `untypedLiteral`), and
+   (`literalForm` was proved equal to `untypedLiteral` on every
+   `IntOperand`), and
    `F0029.Frame.Assumption` has the field types of a one-segment path
    expression. They are `shared NAME LEGACY IDENTITY` lines in
    `b0-v1-source.conf`. A pin holds only at the subject's identity and
    only against that legacy name; otherwise the copy fails again and the
-   pin fails as stale.
+   pin fails as stale. Open: fingerprints do not unfold aliases. Legacy
+   `LocalRef.name` returns `SExpr`, an alias of `Surface.Expr`, so the
+   same constructor application in `F0029.Frame.Assumption.expr` does
+   not match it. A faithful copy of any legacy definition whose type
+   mentions a legacy alias (`SExpr`, `SFn`, `LocalWrites`) is therefore
+   not recognised by fingerprint, only by the inventory diff.
