@@ -924,3 +924,213 @@ under the aggregate guard. The two must still join on the same packet.
 A sealed, installed implementation would need to cover all proof modules,
 the extended import plan, the scheduler and the issue-time audits. The
 private probe demonstrates none of that custody for its extra modules.
+
+## Driver integration CP8
+
+The hosted `issue` recipe builds from an archive of
+`cd26ecc945029b9f5f5d86f511768581bd6c6051`. Only the archive gets the
+proved executable column lookup, the scale proof provider and one Rust
+telemetry line forwarding the checker's stderr. The frozen B0 branch,
+reviewed statement and activation policy stay unchanged. The installer
+checks the original source profile with the column substitution, then
+checks a separate pin covering the extra shared Lean modules, the static
+proof inputs, generator, scheduler, checker and import plan before and
+after compilation. The usual file manifest and embedded CLI seal bind
+the installation. Only the fresh Rust packet supplies model and row data.
+
+[The provider](../../ci/experimental/scale/issue.py) admits B0 source
+closures with at least two rows. The reverse-order corruption check in
+`Attach` needs two distinct endpoints. Recording, singleton covers and
+replay have no provider here. Selection, quotation, the executable
+proposal, the loaded IR check and the #608 restrictions still apply.
+The ordinary B0 proof prefix is taken from the pinned kernel module.
+The old whole-packet proof body and the recording dispatch are absent
+from this provider. A failed stage cannot invoke them.
+
+* IR blocks have up to 16 rows and prove the original executable cover
+  result. The proof binds the program and row order to the packet.
+* [CorePlan](../../formal/experimental/scale/b0/CorePlan.lean) quotes
+  candidate core values and a model. The kernel requires equality to
+  the ordered projection and to the produced model. It checks the tree
+  round trip and global obligations, and checks up to 32 rows per
+  `Certificate.block` against the entire tree. `checkParts` assembles
+  the blocks. The remaining suffix must be empty.
+* Independent source blocks have up to 32 rows. The planner times
+  successor computation and address lookup separately. The probe count
+  is implied by first-match indices, including a full traversal for a
+  miss. Kernel checks still require matching values for every successor.
+
+The original `RustSearchVerify` and `B0V1Audit` are unchanged. The latter
+walks the compiled constants used by `Run.verified`, including theorem
+bodies. Before writing a claim the checker requires every expected
+`part`, `corePart` and `sourcePart` in that walk, each owned by its exact
+worker module, plus each join and the issuing proof. Loading an unused
+module cannot satisfy this test. The gate also checks the compiled
+imports, axioms, exact contract, proposal bytes, final packet digest,
+invocation, installed tools and strict outcome.
+
+### First installed attempt
+
+[The probe at af8e8e0e3](https://github.com/vrai-lang/vrai/actions/runs/50750452288)
+verified the two-row control. The 625-row rotation stopped at 29.686 s
+when mapping, row count and core planning jointly reached 7,342,116 KiB
+including the monitor. [The first installation at afe7ab67a](https://github.com/vrai-lang/vrai/actions/runs/50751189362)
+reproduced the stop at 33.954 s and 7,340,968 KiB on a fresh packet
+`52c3403fc7c5`. The CLI returned 150 with no evidence or claim.
+Installation took 963 s, including 575.098 s compiling 404 shared modules.
+
+On that installation the two-row `b0_safe` control **issued** under
+`vrai.b0-source/1`, packet `0c502d8ece1e`. The CLI took 21.897 s,
+including 20.181 s and 4,360,976 KiB for verification. The audit observed
+280 project modules and the required three chunk proofs. Separate
+substitutions in copies of the installation changed `CoreBind.lean`,
+`SourceIndex.olean` and `issue.py`. Each produced the corresponding
+file-specific refusal before search, no claim and exit 150. Neither a
+damaged installation nor the guard stop produced a violation.
+
+The integer ring ran separately. The original `rows` benchmark proved
+`Components` in 12.441 s at 100 rows and 52.985 s at 625. Address lookup
+grew from 2.587 ms (5,050 probes) to 96.665 ms (195,625 probes). Proposal
+successor evaluation grew from 1.876 ms to 11.239 ms. Lookup is quadratic
+on these covers but occupied less than 0.2% of the 625-state verification.
+These are measurements of the planner, excluding the independent kernel
+proof of the proposed addresses.
+
+### Isolating core reconstruction and timing the integer baseline
+
+[Run 50753934198](https://github.com/vrai-lang/vrai/actions/runs/50753934198)
+at `227fb815e` moved the core proposal out of the mapping batch. The
+proposal now contains a tree. The kernel checks
+`Tree.ofList table.toList = table` and `table.toList = data` separately.
+Thus the workers see a literal tree and the validator still sees exactly
+`Tree.ofList data`. Tree construction and the order proof took 4.629 s
+and 4.120 s. All rotation chunk proofs and `Kernel.established` passed.
+The deadline stopped `RustSearchVerify` after 2.419 s of its own work.
+Total verification including teardown took 90.065 s with a 5.946 GiB
+aggregate peak. The 91.612 s CLI invocation returned exit 150 on packet
+`df3329ccfd75` with no evidence or claim. Installation took 877 s.
+This was the first stop on time after removing the memory bottleneck.
+
+**Integer ring, separate runner.** In that run `rows` again proved the
+original generic `Components` on 100 and 625 rows. The benchmark keeps
+the integer expression, single field, original core closure check and
+four IR workers. It does not exercise B0 or issue. Installation took
+1,209.46 s plus 36.45 s for the capture harness. The original capture
+suite also collects larger packets. Only 100 and 625 went to the
+verifier. The 625-row packet `bb60cc08aee2` took 2.443 s to capture and
+55.727 s to verify, with a 5.998 GiB aggregate verification peak.
+The following stage peaks sum the high-water marks of sibling workers.
+The aggregate peak additionally includes the Python monitor. Stage
+times exclude some custody and process overhead.
+
+| Integer ring, 625 rows | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|
+| IR seed, groups and join | 5.563 | 5.971 |
+| Wire quotation | 1.607 | 1.391 |
+| Packet binding | 0.479 | 1.286 |
+| Loaded inputs | 1.184 | 1.406 |
+| Count and uniqueness | 3.735 | 1.755 |
+| Mapping and ordered tree | 14.597 | 4.693 |
+| Translated closure | 17.926 | 5.545 |
+| Source proposal and initial checks | 1.848 | 1.460 |
+| Source workers | 7.289 | 2.949 |
+| Source join and independent closure | 0.911 | 1.278 |
+| Components | 0.469 | 1.281 |
+
+Source successor evaluation and lookup took 11.622 ms and 99.621 ms
+on the ring. On rotation they took 195.141 ms and 156.629 ms with
+195,626 probes. Rotation's last successor is the second row. The
+two source workers took 31.511 s together on rotation. The field
+count, expressions and separate machines all differ, so the timing
+difference does not isolate a cost per field.
+
+### Concurrent core and source checks
+
+At `3fbce70fd`, the core worker proves all 20 blocks separately in one
+process alongside the two source workers. The two core equalities remain
+in separate modules. Core planning now overlaps the source proposal and
+uniqueness, while the order check runs alone. The scheduler permits at
+most three concurrent workers and keeps a single 90 s deadline and a
+7 GiB aggregate limit. Each worker has its own output and an outstanding
+worker is killed and reaped on failure. The seal covers source profile
+`bae2c1c6caba46c0e5c4e213d2a319ecf1fb87cc6f09c2bdb8fb254e5428c0a0`.
+
+[Attempt 1](https://github.com/vrai-lang/vrai/actions/runs/50756852306/attempts/1)
+on a four-vCPU Intel Xeon Platinum 8573C took 1,302 s to install,
+including 776.603 s compiling 404 shared Lean modules. The control
+issued in 29.204 s, with 27.076 s in verification. All three damaged
+copies were rejected. Rotation reached the shared deadline during the
+concurrent core and source checks. Packet `579a969b852f` took 90.103 s
+including teardown and 6.330 GiB. The CLI took 92.533 s and returned
+150 without a claim. The ordinary proof took 33.620 s compared to
+21.633 s on the earlier AMD EPYC 9V45 runner. This prompted one repeat
+at the identical revision with fresh installation, search and packet.
+
+| Boolean rotation, attempt 1 | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|
+| Selection | 2.895 | 1.302 |
+| IR seed | 0.608 | 1.288 |
+| Ordinary proof and IR workers | 33.620 | 5.022 |
+| IR join and packet binding | 0.989 | 1.285 |
+| Loaded inputs, mapping and count | 14.740 | 5.348 |
+| Source proposal, shape and core plan | 10.285 | 5.263 |
+| Core order | 5.906 | 2.445 |
+| Core and source workers, interrupted | 20.748 | 6.219 |
+
+The IR workers finished in 23.299 s and 25.661 s inside the ordinary
+proof batch. Mapping took 3.397 s, count 0.638 s, shape 4.878 s and the
+source proposal module 7.414 s. Planner successor evaluation took
+436.685 ms and address lookup 421.285 ms for 195,626 probes. No join
+of the core or source checks or later stage completed on this packet.
+
+[Attempt 2](https://github.com/vrai-lang/vrai/actions/runs/50756852306/attempts/2)
+on a four-vCPU AMD EPYC 9V74 took 1,043 s to install, including 639.217 s
+compiling the shared modules. It also reached the deadline. The fresh
+rotation packet `900b03c0785a` took 90.098 s with a 6.295 GiB aggregate
+verification peak. The CLI took 91.923 s and returned 150 without a
+claim. The core worker finished. Neither source worker completed by the
+deadline. Neither final attempt reached the downstream joins, assembly,
+verification or audit for rotation. The gate stayed red on both runs.
+
+| Boolean rotation, attempt 2 | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|
+| Selection | 2.808 | 1.302 |
+| IR seed | 0.608 | 1.288 |
+| Ordinary proof and IR workers | 28.365 | 5.015 |
+| IR join and packet binding | 0.976 | 1.286 |
+| Loaded inputs, mapping and count | 11.810 | 5.271 |
+| Source proposal, shape and core plan | 8.250 | 5.292 |
+| Core order | 4.908 | 2.445 |
+| Core and source workers, interrupted | 32.136 | 6.185 |
+
+The IR workers took 17.395 s and 19.125 s. Mapping took 2.921 s, count
+0.556 s, shape 4.993 s and the source proposal module 5.872 s. Of that
+module, computing successors took 273.850 ms and finding the 625
+addresses took 239.393 ms. The core worker took 20.788 s. Time in the
+last batch is a lower bound on the concurrent work needed.
+
+### CP8 reassessment
+
+**Only the control issued.** The repeat control packet `2d60c0168b2d`
+issued in 24.590 s including 22.920 s of verification. Each final
+attempt passed 31 accounting tests, the pre-search substitutions and
+the compiled dependency, import and axiom checks for this receipt.
+The compiled control proof used all three required blocks. Its audit
+reported 20,825 constants and 2,424 imports, none banned, with 280
+project modules. Only the standard axioms were reported. There is no
+625-state receipt, even though the earlier packet at `227fb815e` reached
+`Kernel.established`. Proof results from different packets cannot be
+pooled. No aggregate limit was raised, model-specific proof introduced
+or B0 capability activated.
+
+For the next decision, prioritize source worker time and how late the
+workers start. On the repeat, verification spent about 58 s before
+starting those checks, including 28.365 s on the critical path through
+the ordinary proof. Even eliminating all address lookup would save
+less than 0.3 s there. One bounded test would separate packet quotation
+from ordinary acceptance. The source table needs the exact packet and
+mapped rows. It can be prepared before ordinary acceptance and the IR
+join finish. Schedule the independent checks as soon as those inputs
+are available, charging all concurrent work to the same guard. Require
+the same joins, ordinary proof and final audit before issuing. Measure
+the gain on rotation before attempting a larger installed packet.
