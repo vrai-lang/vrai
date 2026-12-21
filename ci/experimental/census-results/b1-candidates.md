@@ -5,6 +5,8 @@ estimates that the combined B1 language surface could cover **27 of 294**
 current identities (9.2%). Exact static B0 eligibility remains **0 of 294**.
 The [correction](README.md#correction) lists the six exclusions from the first run.
 The [historical snapshot](README.md#estimated-coverage) is separate.
+The [dependency closures](b1-dependencies.md) cover the handshake and
+water jug models and the first three identities in this table.
 
 Only `specs/packet_sequence.spock` with model `wrapped` has fewer than six
 semantic blocker kinds. Its three include `field-other`, a catch-all for
