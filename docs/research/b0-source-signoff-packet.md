@@ -249,24 +249,29 @@ not just `¬ Safe`, which also holds of an unloadable model.
 | Dependency audit, nine roots × 2 | `/private/tmp/vrai-577-a3/b0/src/audit-b0_{safe,bad}`, `audit.sh` (`1c0753e7…`), `legacy.sh` (`bde43866…`) | scratch: 0 forbidden, 0 copies |
 | Dependency controls and red-before | `/private/tmp/vrai-577-a3/b0/c5.log`, `/private/tmp/vrai-577-a3/b0/fix2/` | scratch: CONTROLS PASS; red on the pre-fix checker |
 | Legacy coverage red | `b50f5b087` accepted the installation with 23 legacy modules (`audit-b0_safe/run/legacy.txt`). The list checker refuses it with 685 missing (`cov-install`). | scratch |
-| Full legacy build for D1 | `/private/tmp/vrai-577-a3/b0/src/legacy_all.log`, `legacy_all.sh` | scratch: stopped at 88 of 688 (G8); Ops to run |
+| Full legacy build and D1 | the lane's run stopped at 88 of 688 (`/private/tmp/vrai-577-a3/b0/src/legacy_all.log`); Ops runs `ops/ops_g8.sh` | OPS-94, not run yet (G8) |
 
-Ops commands. The scripts are in `/private/tmp/vrai-577-a3/b0/src/`.
+Ops commands. The scripts are under `/private/tmp/vrai-577-a3/b0/`: `build.sh` is in `src/`, and `ops_g8.sh` is in `ops/`.
 Their SHA-256 prefixes are:
 
 - `build.sh` `98aed3b668bdd1a6`: the sealed install and both packet
   directories;
-- `legacy_all.sh` `5b65a2f8e06e7e64`, with `legacy_all_order.py`
-  `296ad5b296ed8313` and `legacy_targets.txt`: all 707 legacy modules
-  and their closure, compiled into the `merged` clone. It skips modules
-  already built, so it resumes the stopped run;
-- `ops_d1.sh` `5ff67756e4da53a9`: D1 on both packets, with
-  `b0-v1-source.conf`.
+- `ops_g8.sh` `6737fbefe3c0a894` (with `ops_g8_order.py`
+  `8cb34111805153ca`), queued as OPS-94. It does four things:
+  - verifies the cd26ecc94 checkout, `claude/b0-dep-audit` at
+    `fc94282d8`, the installation pin and manifest, and both packet
+    directories;
+  - compiles all 707 legacy modules and their closure (700 modules) into
+    a fresh clone of the installation's module tree, stopping on the
+    first error;
+  - prints `G8 BUILD OK`;
+  - runs D1 on both packets with `b0-v1-source.conf`. Pass means that
+    each run's only failure is "no reviewed inventory" (G9).
 
 ```
 cd formal/experimental/f0029   # claude/b0-statement-audit
 just experimental-statement-audit-b0 $RUNNER <build> <out>   # expect B0 STATEMENT AUDIT PASS
 cd formal/experimental/b0dep   # claude/b0-dep-audit at fc94282d8
-python3 -B dep_audit.py audit $RUNNER <packet>:<merged> b0-v1-source.conf <out>   # or ops_d1.sh
+python3 -B dep_audit.py audit $RUNNER <packet>:<merged> b0-v1-source.conf <out>   # ops_g8.sh runs this
 just experimental-b0-dep-controls $RUNNER <m82-family-modules> <out>   # expect CONTROLS PASS
 ```
