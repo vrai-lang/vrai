@@ -25,3 +25,29 @@ freeze root out:
     cmp "{{out}}/block11-freeze.json" "{{root}}/freeze.json"
     cmp ../../../spock/specs/die_hard.spock "{{out}}/captures/die_hard/root/die_hard.spock"
     cmp front.spock "{{out}}/captures/front/root/probe.spock"
+
+# Test input only. The example exports the Rust lowering without running search.
+inventory-example guard target:
+    python3 -B "{{guard}}" "{{justfile_directory()}}/../../../spock" -- build -p spock_types --locked --features experimental-certified-run --example contract_inventory --target-dir "{{target}}"
+
+reservation-inputs install example out:
+    mkdir -p "{{out}}/captures/orbit"
+    mkdir "{{out}}/captures/orbit/root"
+    cp orbit.spock "{{out}}/captures/orbit/root/"
+    cd "{{out}}/captures/orbit/root" && "{{install}}/surface_ast_dump" --inventory orbit.spock > ../graph.json
+    cd "{{out}}/captures/orbit/root" && "{{example}}" orbit.spock > ../validated.json
+    cd "{{out}}/captures/die_hard/root" && "{{example}}" die_hard.spock > ../validated.json
+    cd "{{out}}/captures/front/root" && "{{example}}" probe.spock > ../validated.json
+
+reservation-plan lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Reservation ../b1block11
+
+# Only import the pinned fixture types and comparator, never a live provider.
+reservation-base out:
+    mkdir "{{out}}/compat"
+    git -C ../../.. archive 06c4181fd2fc727e73acd1e51d2930fe6b0be185:ci/experimental/driver-compat inventory.py matrix.py test_matrix.py test_reservation.py | tar -x -C "{{out}}/compat"
+
+reservation install out mode="check":
+    test "{{mode}}" = check || test "{{mode}}" = observe
+    cmp orbit.spock "{{out}}/captures/orbit/root/orbit.spock"
+    uv run --no-cache --no-project --with jsonschema==4.26.0 env GIT_DIR="$(git rev-parse --absolute-git-dir)" PYTHONPATH="{{out}}/compat" python -B reservation.py "{{mode}}" "{{out}}/captures" "{{install}}"

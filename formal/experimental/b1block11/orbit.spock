@@ -1,0 +1,20 @@
+impl Rotor {
+    fn aligned(self) -> Bool { self.phase == self.echo }
+    fn inside(self) -> Bool { self.phase < 3 }
+    action init() -> Rotor { Rotor { phase: 0, echo: 0 } }
+    action next(self) -> Rotor {
+        let n = advance(self.phase);
+        Rotor { phase: n, echo: n }
+    }
+}
+
+struct Rotor { phase: 0..=2, echo: 0..=2, }
+
+fn advance(x: Int) -> Int { if x < 2 { x + 1 } else { 0 } }
+
+model orbit {
+    init = Rotor::init;
+    next = Rotor::next;
+    invariants = [Rotor::aligned, Rotor::inside, Rotor::aligned];
+    deadlock = true;
+}
