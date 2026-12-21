@@ -998,3 +998,9 @@ experimental-refines-keying mode spock:
 # The four inline temporal requests on installed strict and proof-only builds.
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
+
+# Merge queue path decisions, required check, reusable workflows and CI controls.
+gate-check:
+    actionlint .github/workflows/gate.yml .github/workflows/fragment.yml .github/workflows/invocation-cover.yml
+    python3 -B ci/filters_check.py
+    python3 -B -m unittest discover -s ci -p 'test_*.py'

@@ -21,13 +21,14 @@ OTHER = "b" * 40
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
-                 queue: str | None = None, event: str = "merge_group") -> bool:
+                 queue: str | None = None, event: str = "merge_group",
+                 reuse: str = "") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
         if decision is not None:
-            needs["changes"]["outputs"] = {"spec-freeze": decision}
+            needs["changes"]["outputs"] = {"spec-freeze": decision, "fragment-reuse": reuse}
         if cover is not None:
             needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
@@ -43,7 +44,7 @@ class FragmentGate(unittest.TestCase):
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
-            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD, "EVENT": event},
+            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD, "EVENT": event, "BASE": OTHER},
             capture_output=True, text=True)
         self.assertIn(completed.returncode, (0, 1), completed.stderr)
         return completed.returncode == 0
@@ -87,6 +88,17 @@ class FragmentGate(unittest.TestCase):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result))
+
+    def test_unverified_queue_proof_cannot_replace_a_skipped_build(self):
+        proof = f"{OTHER}:{HEAD}:123"
+        self.assertFalse(self.required("skipped", reuse=proof))
+        for event in ("pull_request", "push", "workflow_dispatch"):
+            self.assertFalse(self.required("skipped", event=event, reuse=proof))
+        for result in (None, "failure", "cancelled"):
+            self.assertFalse(self.required(result, reuse=proof))
+        for stale in (f"{HEAD}:{HEAD}:123", f"{OTHER}:{OTHER}:123", f"{OTHER}:{HEAD}:", "true"):
+            self.assertFalse(self.required("skipped", reuse=stale))
+        self.assertFalse(self.required("skipped", reuse=proof, other="failure"))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):

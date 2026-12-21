@@ -1,5 +1,4 @@
-# No paths or tree memo. Rust alone can change the source graph
-# consumed by the experimental Lean harness.
+# The complete build uses the same file set as the queue input comparison.
 name: experimental-fragment
 on:
   # By hand for debugging. Gate calls it for pull requests and the merge queue.
@@ -88,15 +87,18 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.SOURCE }}
           persist-credentials: false
 
+      - name: Prepare fragment inputs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -I ci/fragment_inputs.py prepare
       - name: Check complete experimental fragment
         id: complete
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$SOURCE"
           cmp formal/Pipeline/lean-toolchain /opt/fragment/lean-toolchain
           just fragment-ci
