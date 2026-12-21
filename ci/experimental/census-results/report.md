@@ -1,4 +1,12 @@
-# Experimental fragment census
+# Draft experimental fragment census
+
+**Correction to [run 50715670738](frozen/50715670738/report.md).**
+The producer declared `model-header-not-plain` and `setting-invariants-shape`
+without implementing them. Its four zero counts for these categories
+are invalid. Both snapshots contain nine explicit empty invariant lists.
+The [correction note](README.md) explains why the full counts are unknown.
+Blocker combinations and estimated coverage await a corrected hosted run.
+Exact B0 counts are unchanged.
 
 Static eligibility does not establish certification.
 
@@ -76,16 +84,16 @@ The producer treats the following blockers as harmless.
 | item-const-unused | 0 |
 | item-enum | 0 |
 | item-trait | 0 |
-| model-header-not-plain | 0 |
+| model-header-not-plain | Unknown (not implemented) |
 | other-body-form | 0 |
 | record-derive | 0 |
 | setting-extra-settings | 0 |
-| setting-invariants-shape | 0 |
+| setting-invariants-shape | Unknown (not implemented) |
 | setting-refinement | 0 |
 | setting-spec | 0 |
 | unparsed-file | 0 |
 
-| Exact blocker set | Count |
+| Blocker set emitted in the original run | Count |
 | --- | ---: |
 | body-arithmetic-or-compare, body-collection-op, body-control, body-disjunction-or-implication, body-parameterized, body-quantifier, fairness-strict-admission, field-map, field-seq, item-spec, item-type, setting-constants, setting-constraints, setting-deadlock-checking, setting-no-model-entries, setting-temporal-properties | 7 |
 | body-arithmetic-or-compare, body-collection-op, body-control, body-disjunction-or-implication, body-parameterized, body-quantifier, fairness-strict-admission, field-enum-or-named, field-map, field-option, item-spec, item-type, setting-constants, setting-no-model-entries, setting-temporal-properties | 6 |
@@ -368,19 +376,19 @@ The producer treats the following blockers as harmless.
 | setting-hidden | 2 |
 | setting-log | 1 |
 | setting-step-constraints | 1 |
-| fairness-strict-admission | 0 |
+| fairness-strict-admission | Unavailable for this snapshot |
 | item-const-unused | 0 |
 | item-enum | 0 |
-| model-header-not-plain | 0 |
+| model-header-not-plain | Unknown (not implemented) |
 | other-body-form | 0 |
 | record-derive | 0 |
 | setting-extra-settings | 0 |
-| setting-invariants-shape | 0 |
+| setting-invariants-shape | Unknown (not implemented) |
 | setting-refinement | 0 |
 | setting-spec | 0 |
 | unparsed-file | 0 |
 
-| Exact blocker set | Count |
+| Blocker set emitted in the original run | Count |
 | --- | ---: |
 | body-arithmetic-or-compare, body-collection-op, body-control, body-disjunction-or-implication, body-parameterized, body-quantifier, field-map, field-seq, item-spec, item-type, setting-constants, setting-constraints, setting-deadlock-checking, setting-no-model-entries, setting-temporal-properties | 8 |
 | body-arithmetic-or-compare, body-collection-op, body-control, body-disjunction-or-implication, body-parameterized, body-quantifier, field-enum-or-named, field-map, field-option, item-spec, item-type, setting-constants, setting-no-model-entries, setting-temporal-properties | 6 |

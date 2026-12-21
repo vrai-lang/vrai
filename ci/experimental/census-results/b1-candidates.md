@@ -1,4 +1,9 @@
-# B1 candidate cohort for the current snapshot
+# Draft B1 candidate cohort for the current snapshot
+
+**Pending a corrected hosted run.** The producer did not implement
+`model-header-not-plain` or `setting-invariants-shape`. Their status is
+unknown for every row. [The correction](README.md) explains why membership,
+blocker counts and ordering may change.
 
 The [hosted census](https://github.com/vrai-lang/vrai/actions/runs/50715670738)
 estimates that the combined B1 language surface could cover **33 of 294**
@@ -13,8 +18,9 @@ field types. All 33 candidates share `body-arithmetic-or-compare` and
 ## How to read the table
 
 Each row is one `current` identity with `b1-language-surface` set to true
-in the [inventory](inventory.json). The two blocker columns together give
-its full set under the [producer catalog](report.md#measure-and-blocker-definitions).
+in the [frozen inventory](frozen/50715670738/inventory.json). The two blocker
+columns together give every blocker emitted by that
+[producer](report.md#measure-and-blocker-definitions).
 The count is the number of distinct blocker kinds outside the producer's
 [`HARMLESS` set](https://github.com/vrai-lang/vrai/blob/cb5005d64a8c1247458fbf22fdc8121d0365fe95/ci/experimental/b0-compare/census.py#L72-L77).
 Ties are ordered by entry path and model.
