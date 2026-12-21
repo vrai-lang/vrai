@@ -95,6 +95,24 @@ spockir-bind-order:
     cd formal/SpockIR && lake build SpockIR.BindOrder
     cd formal/SpockIR && printf 'import SpockIR.BindOrder\n' | lake env lean --stdin
 
+# Combine the focused and downstream axiom checks without adding downstream
+# imports to SpockIR. Check this leaf against the compiled packages.
+spockir-bind-audit-input $out:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    src = Path("formal/SpockIR/SpockIR/BindOrder.lean").read_text()
+    checks = [line for line in src.splitlines() if line.startswith("#print axioms ")]
+    discipline = "bind_collect_error bind_collected call_sem_noerr tr_fwd tr_bwd ctorBlock_fwd ctorBlock_bwd pre_fwd pre_bwd"
+    lowering = "firstOk_forward_yield enS_bind simS_bind liftSW_sound liftSW_en_sound lifted_safe"
+    checks.extend(f"#print axioms Discipline.{name}" for name in discipline.split())
+    checks.extend(f"#print axioms Pipeline.Lowering.{name}" for name in lowering.split())
+    if len(checks) != 36 or len(set(checks)) != 36:
+        raise ValueError("expected 36 distinct bind audit endpoints")
+    with Path(os.environ["out"]).open("x") as leaf:
+        print("import SpockIR.BindOrder\nimport Cert\nimport Discipline\nimport Pipeline.Lowering.Verdict\n", file=leaf)
+        print(*checks, sep="\n", file=leaf)
+
 # Emit identical standalone checks for the guarded evaluator comparison.
 # Each leaf imports only Eval, so the baseline needs no new theorems.
 spockir-bind-stress-inputs $out:

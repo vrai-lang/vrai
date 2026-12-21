@@ -99,8 +99,17 @@ observer, or a proof that the observers agree on the inputs in question.
 
 ## Proof inventory at CP12
 
-The focused gate has 24 guards and 21 axiom reports. It imports
-`SpockIR.Equivariant`. One paired guard evaluates the same expression with
+The CP12 total was **36 distinct axiom reports**. The focused
+`spockir-bind-order` gate accounts for 21 in `SpockIR.BindOrder` alongside
+24 guards. A separate downstream check added nine reports from `Discipline`
+and six from `Pipeline.Lowering`. The hosted Pipeline audit and the installed
+statement audits are separate from this count.
+
+`just spockir-bind-audit-input OUT.lean` writes the combined check for use
+with the compiled packages. A guarded rerun printed all 36 reports, using
+only `propext`, `Classical.choice` and `Quot.sound`.
+
+The focused gate imports `SpockIR.Equivariant`. One paired guard evaluates the same expression with
 the same environment and budget. After a yield followed by overflow,
 `evalF` returns true, `evalS` refuses with `symErr` and full collection
 reports the exact overflow. On `36991ee83` only the first result differs,
@@ -191,8 +200,15 @@ passed the eight-endpoint statement audit.
 * `one_proc`, `two_procs`, `three_rms` and `mc` returned strict 15 with
   no claim. The fresh transaction repeat did too. Their `ReceiptFor` checks
   exercise historical proofs only.
-* `enabled_through_bind` returned legacy 22 without a certificate and
-  strict 15 without evidence or a claim. Its ordinary engine exit was 0.
+* On the same installed CLI, `enabled_through_bind` returned legacy
+  `--certificate` exit 22 without a file and strict exit 15 without
+  evidence or a claim. The ordinary engine exited 0. Both fresh strict
+  packets bound the executed IR digest
+  `78d5a6632d3d5153c4c47f571c824127e52a8cab9cc4eae76f7ca91df8f970b2`.
+  The test followed the enabled target to its bind and two-way callee.
+* The strict acceptance tests also supplied matching positive process
+  verdicts from an alternate provider for a closure and an invariant
+  violation. Both were rejected for nested action continuations.
 
 The two separate hosted runs took 479.6 and 463.3 seconds for shared module
 compilation, 33.76 and 35.55 seconds for the installed `halt` check, and
