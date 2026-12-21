@@ -1,5 +1,6 @@
 """Profile stock row terms and decoder uniqueness outside every timed verdict."""
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -28,12 +29,20 @@ def rows(n: int) -> str:
     return "\n".join(lines + ["end F0029.Indexed.Sample", ""])
 
 
-def execute(root: Path, n: int, name: str) -> None:
+def decoder_record(n: int, log: str) -> str:
+    record = log.strip()
+    if not re.fullmatch(rf"SPECIALIZED {n} [0-9]+ duplicate-rejected\n"
+                        rf"UNIQUE {n} [0-9]+ [0-9]+ [0-9]+ rejected", record):
+        raise ValueError(log[:500])
+    return record
+
+
+def execute(root: Path, n: int, name: str, seed_name: str) -> None:
     start = time.monotonic()
     data = captures(root)[n]
     checker = root / "build/install/checker"
     base = root / "captures" / str(n)
-    seed = base / "split-3"
+    seed = base / seed_name
     work = base / name
     work.mkdir(mode=0o700)
     os.chdir(work)
@@ -54,13 +63,14 @@ def execute(root: Path, n: int, name: str) -> None:
             raise ValueError("wrong phase list")
         for (_, before), (label, after) in zip(marks, marks[1:]):
             print("ROW_NS", n, label, int(after) - int(before))
-    elif log.startswith(f"UNIQUE {n} ") and log.strip().endswith(" rejected"):
-        print(log.strip())
     else:
-        raise ValueError(log[:500])
+        print(decoder_record(n, log))
     print("DIAG", n, name, f"{budget.elapsed():.6f}", budget.peak + monitor())
     budget.check()
 
 
 if __name__ == "__main__":
-    execute(Path(sys.argv[1]).resolve(), int(sys.argv[2]), sys.argv[3])
+    if sys.argv[4:] not in ([], ["unique-4"]):
+        raise ValueError("unexpected source")
+    execute(Path(sys.argv[1]).resolve(), int(sys.argv[2]), sys.argv[3],
+            "unique-4" if sys.argv[4:] else "split-3")

@@ -11,13 +11,13 @@ from bench import captures
 from process_budget import Budget, Deadline, monitor
 
 
-def generate(n: int, count: int) -> dict[str, str]:
-    if n < 1 or not 1 <= count <= 3:
+def generate(n: int, count: int, fast: bool = False) -> dict[str, str]:
+    if n < 1 or not 1 <= count <= 4:
         raise ValueError("out of range")
     size = (n + chunks.WIDTH - 1) // chunks.WIDTH
     count = min(count, size)
     parts = [f"part{i}" for i in range(size)]
-    result = {"Seed": chunks.module(chunks.packet(), [])}
+    result = {"Seed": chunks.module(chunks.packet(fast), [])}
     header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
               "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
     imports = []
@@ -45,17 +45,19 @@ def intact(files: dict[Path, str]) -> None:
         if fingerprint(path) != old:
             raise ValueError(f"changed during measurement: {path}")
 
-def execute(root: Path, n: int, count: int) -> None:
+
+def execute(root: Path, n: int, count: int, fast: bool) -> None:
     start = time.monotonic()
     checker = root / "build/install/checker"
     data = captures(root)[n]
     digest = sha256(data).hexdigest()
-    wd = root / "captures" / str(n) / f"split-{count}"
+    mode = "unique" if fast else "split"
+    wd = root / "captures" / str(n) / f"{mode}-{count}"
     wd.mkdir(mode=0o700)
     os.chdir(wd)
     packet = Path("rust-run.json")
     packet.write_bytes(data)
-    proof = generate(n, count)
+    proof = generate(n, count, fast)
     pins = {packet: digest}
     for name, text in proof.items():
         source = Path(name + ".lean")
@@ -64,7 +66,7 @@ def execute(root: Path, n: int, count: int) -> None:
     budget = Budget(start, (checker / "tools").read_text().strip(),
                     f"{wd}:{root / 'imports'}:{checker / 'modules'}")
     groups = [name for name in proof if name.startswith("Group")]
-    print("START", n, count, len(groups), digest)
+    print("START", n, count, len(groups), digest, mode)
     outcome = "PROVED"
     try:
         for stage, modules in (("seed", ["Seed"]), ("groups", groups), ("join", ["Join"])):
@@ -93,10 +95,12 @@ def execute(root: Path, n: int, count: int) -> None:
     if total > chunks.LIMIT_KIB:
         raise MemoryError("aggregate RSS over budget")
     print("SHARDS", n, count, len(groups), outcome, digest, f"{elapsed:.6f}",
-          f"{budget.cpu:.6f}", budget.peak, monitor(), total)
+          f"{budget.cpu:.6f}", budget.peak, monitor(), total, mode)
     if outcome == "TIMEOUT":
         raise SystemExit(124)
 
 
 if __name__ == "__main__":
-    execute(Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3]))
+    if sys.argv[4:] not in ([], ["unique"]):
+        raise ValueError("unexpected mode")
+    execute(Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3]), bool(sys.argv[4:]))

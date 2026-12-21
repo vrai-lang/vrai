@@ -28,7 +28,12 @@ capture out:
     lean=$(cat "$checker/tools")
     "$lean" --version
     mkdir "$out/imports"
-    LEAN_PATH="$checker/modules" /usr/bin/time -f 'PROBE_SETUP %e wall %M peak_KiB' \
+    (cd ../../../formal/experimental/scale
+        for m in Unique ExactDecode; do
+            LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f "PROBE_SETUP $m %e wall %M peak_KiB" \
+                "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/$m.olean" "$m.lean"
+        done)
+    LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f 'PROBE_SETUP %e wall %M peak_KiB' \
         "$lean" -j1 -M8192 -DwarningAsError=true -o "$out/imports/ScaleInput.olean" ScaleInput.lean
     testargs=(--locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence)
     (cd "$root/spock"; /usr/bin/time -f 'HARNESS %e wall %M peak_KiB' cargo +1.97 test "${testargs[@]}" --no-run)
@@ -122,3 +127,29 @@ parallel out: (prepare out)
         python3 -B -u diagnostics.py "$out" "$n" Uniqueness
     done
     python3 -B -u diagnostics.py "$out" 625 Costs
+
+# One fresh object and complete kernel join per sample. Pair the two
+# interventions at the largest size on the exact same Rust invocation.
+specialized out: (prepare out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
+    measure() {
+        local n=$1
+        if python3 -B -u shards.py "$out" "$@"; then
+            return 0
+        else
+            status=$?
+        fi
+        [[ $n -gt 1000 && $status -eq 124 ]] || exit "$status"
+    }
+    for n in 100 625 1000 2500 5000 10000; do
+        measure "$n" 4 unique
+    done
+    measure 10000 3 unique
+    measure 10000 4
+    for n in 100 625 1000 2500 5000 10000; do
+        python3 -B -u diagnostics.py "$out" "$n" Uniqueness unique-4
+    done

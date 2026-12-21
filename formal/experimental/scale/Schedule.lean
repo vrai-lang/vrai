@@ -21,13 +21,16 @@ private def plan (c : Ctx) (xs : List Val) (width : Nat) :
 
 /-- Quote the original decoder output separately from the three untrusted
     planner fields. No compiled evaluator answer is used as a proof. -/
-elab "indexedIR%" width:num : term => do
-  let (p, xs) ← RustSearch.Scale.readIR
+private def literal (width : Nat) (fast : Bool) : Lean.Elab.Term.TermElabM Lean.Expr := do
+  let (p, xs) ← RustSearch.Scale.readIR fast
   let .ok c := Ctx.load p | throwError "could not load IR"
-  unless width.getNat > 0 do throwError "empty block"
-  let (t, starts, hints) := plan c xs width.getNat
+  unless width > 0 do throwError "empty block"
+  let (t, starts, hints) := plan c xs width
   return Lean.mkApp5 (Lean.mkConst ``Proposal.mk) (Lean.toExpr p) (Lean.toExpr xs)
     (Lean.toExpr t) (Lean.toExpr starts) (Lean.toExpr hints)
+
+elab "indexedIR%" width:num : term => literal width.getNat false
+elab "uniqueIR%" width:num : term => literal width.getNat true
 
 -- Timing control only. No assembly theorem consumes this result.
 def localOnly (d : Proposal) (i : Nat) : Bool :=

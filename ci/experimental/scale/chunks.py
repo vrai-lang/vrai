@@ -33,13 +33,14 @@ def stop(peak: int, monitor: int, elapsed: float) -> str | None:
     return "timeout" if elapsed > WALL else None
 
 
-def packet() -> list[str]:
+def packet(fast: bool = False) -> list[str]:
+    literal = "uniqueIR%" if fast else "indexedIR%"
     return [
         "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
         "set_option maxHeartbeats 64000000", "set_option Elab.async false",
         # Only the stock kernel consumes this literal. Code generation for
         # the 5000-row definition exceeded the pinned recursion limit.
-        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := indexedIR% {WIDTH}",
+        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := {literal} {WIDTH}",
         'run_cmd do mark "ready"', "set_option Elab.async true",
     ]
 

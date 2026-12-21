@@ -25,6 +25,11 @@ private def profile : IO Unit := do
   let (decoded, t) ← measure fun _ => decode raw
   let p ← IO.ofExcept decoded
   let .closure xs := p.answer | throw <| IO.userError "expected closure"
+  let (faster, aTime) ← measure fun _ => specialized.val raw
+  let .ok fast := faster | throw <| IO.userError "specialized decoder refused"
+  let .closure ys := fast.answer | throw <| IO.userError "wrong answer"
+  unless xs.length == ys.length && (xs.zip ys).all (fun pair => Val.eqB pair.1 pair.2) do
+    throw <| IO.userError "row mismatch"
   let (ok, u) ← measure fun _ => decide xs.Nodup
   let (same, v) ← measure fun _ => buckets xs
   let a := Val.atom 3 0
@@ -36,6 +41,9 @@ private def profile : IO Unit := do
   let bad := Lean.toJson { w with cover := z :: z :: zs }
   let .error "invalid cover count or duplicates" := decode bad
     | throw <| IO.userError "missing count-preserving duplicate refusal"
+  let .error "invalid cover count or duplicates" := specialized.val bad
+    | throw <| IO.userError "missing specialized duplicate refusal"
+  IO.println s!"SPECIALIZED {xs.length} {aTime} duplicate-rejected"
   let x :: _ :: rest := xs | throw <| IO.userError "missing decoded rows"
   if buckets (x :: x :: rest) then throw <| IO.userError "accepted duplicate"
   IO.println s!"UNIQUE {xs.length} {t} {u} {v} rejected"

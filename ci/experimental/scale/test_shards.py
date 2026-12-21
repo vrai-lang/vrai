@@ -7,13 +7,17 @@ from pathlib import Path
 import chunks
 import shards
 from process_budget import limit
+from diagnostics import decoder_record
 
 
 class Sharding(unittest.TestCase):
     def test_shared_packet_complete_join(self):
         for n in [100, 625, 1000, 2500, 5000, 10000]:
-            for workers in [1, 2, 3]:
+            for workers in [1, 2, 3, 4]:
                 plan = shards.generate(n, workers)
+                fast = shards.generate(n, workers, True)
+                self.assertEqual(fast.pop('Seed'), plan['Seed'].replace('indexedIR%', 'uniqueIR%'))
+                self.assertEqual(fast, {k: v for k, v in plan.items() if k != 'Seed'})
                 single, reports = chunks.declaration(n, True)
                 self.assertEqual(sum(s.count('indexedIR%') for s in plan.values()), 1)
                 self.assertIn('indexedIR%', plan['Seed'])
@@ -26,7 +30,7 @@ class Sharding(unittest.TestCase):
                 self.assertEqual(reports, ['covered', 'verified'])
 
     def test_no_empty_groups_or_unbounded_workers(self):
-        for n, k in ((0, 3), (625, 0), (1000, 4)):
+        for n, k in ((0, 3), (625, 0), (1000, 5)):
             with self.assertRaises(ValueError):
                 shards.generate(n, k)
 
@@ -36,6 +40,16 @@ class Sharding(unittest.TestCase):
         self.assertEqual(limit([3500*mib, 3650*mib], 20*mib, 40), 'memory')
         self.assertIsNone(limit([3000*mib, 3500*mib], 20*mib, 89))
         self.assertEqual(limit([1], 1, 91), 'timeout')
+
+    def test_decoder_timing_requires_both_rejections_on_one_size(self):
+        first = 'SPECIALIZED 625 10 duplicate-rejected'
+        second = 'UNIQUE 625 300 298 12 rejected'
+        good = first + '\n' + second
+        self.assertEqual(decoder_record(625, good), good)
+        for bad in (first, second, good.replace('625', '100', 1),
+                    good.replace('duplicate-rejected', 'accepted')):
+            with self.assertRaises(ValueError):
+                decoder_record(625, bad)
 
     def test_missing_or_substituted_proof_module(self):
         with tempfile.TemporaryDirectory() as tmp:
