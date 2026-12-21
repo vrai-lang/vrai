@@ -15,7 +15,7 @@ scheduled lane lean lib out:
     done
 
 packet lane lean lib out:
-    set -eu; for module in B1V1Statement B1V1Inventory B1V1Answer B1V1Packet B1V1Fixtures B1V1KernelTests B1V1Controls; do \
+    set -eu; for module in B1V1Statement B1V1Inventory B1V1Answer B1V1Packet B1V1Wrapper B1V1Fixtures B1V1KernelTests B1V1Controls B1V1WrapperControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
     done
 

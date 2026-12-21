@@ -1,4 +1,4 @@
-import B1V1Packet
+import B1V1Wrapper
 import B1V1Samples
 
 namespace B1.V1.Scheduled.Sample
@@ -43,7 +43,8 @@ def result (r : Run) (edit : Fixture → Fixture := id) : Except String Report :
 
 def trial (r : Run) (t : Report) (edit : Fixture → Fixture := id) : Except String Unit := do
   let x := edit (← fixture r)
-  let _ ← validate x.expected x.retained x.packet x.layout t
+  let w : Wrapper := ⟨x.retained,x.packet,t⟩
+  let _ ← w.validate x.expected x.layout
   return ()
 
 def jug : Report := ⟨"State::not_solved",0,1,7⟩

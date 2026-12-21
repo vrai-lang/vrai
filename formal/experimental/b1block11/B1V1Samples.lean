@@ -18,7 +18,7 @@ structure Run where
   distinct : Nat
   deriving Lean.ToExpr
 
-private def read (dir : String) : IO Run := do
+def readObservation (dir : String) : IO Run := do
   let json := fun (file : String) => do
     IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"captures/{dir}/{file}.json"))
   let graph ← json "graph"
@@ -47,7 +47,7 @@ private def read (dir : String) : IO Run := do
   return ⟨g,ir,⟨actions,fns⟩,ms,files,listed,rows,name,← IO.ofExcept (result.getObjValAs? _ "distinct")⟩
 
 elab "vmRun% " id:str : term => do
-  return Lean.toExpr (← read id.getString)
+  return Lean.toExpr (← readObservation id.getString)
 
 def die := vmRun% "die_hard"
 def front := vmRun% "front"

@@ -83,20 +83,45 @@ kernel. Runtime controls exercise 29 observation, site, inventory, row
 and name mutations plus two crossed reports. The copied graph is used
 only to test binding.
 
-## Shared boundary handoff
+## Full typed wrapper and shared boundary
+
+`B1V1Wrapper` quotes one `Wrapper` on each read. This includes every
+`Retained` field (schema, capture digest, issuer, VM settings, file list,
+model span and exported inventory), the entire typed packet and the
+computed report. `Paired` requires equality of the **whole** second
+wrapper with the first and component validation of the first.
+`Paired.source` uses that equality and ordinary acceptance on the second
+input to recover the public statement. The installation still has to
+supply the expected identity and issuer independently.
+
+`B1V1WrapperControls` reads the Die Hard observation files afresh for
+each quotation. Two clean reads agree by kernel equality. Three further
+reads change only the schema, issuer or capture before quotation.
+`edits` identifies the exact single update and `outerOnly` proves the
+old packet/result pair stays equal on all three. Schema and issuer
+substitutions already fail individual validation. A different valid
+64-digit capture passes individual validation, including the ordinary
+checker at runtime. `refusedOuter` proves all three fail the paired gate.
 
 The interface target is the single `vrai.rust-search/3` and
-`vrai.rust-search-claim/3` reservation on `codex/p1-combined`
-(`Boundary.lean` at b36733e5b). This directory has no wire decoder,
-serializer or alternative version. `Retained` is an in-memory projection
-of existing data erased by the older typed packet. The common reader
-would need to preserve the model span, files, inventory, settings,
-capture digest, schema and issuer alongside `RustSearch.Packet`.
-The parent must fix the expected identity and issuer independently.
-The current combined probe has no B1 issuer. Its enabled named outcome
-is unavailable even with the expected mandatory checks. Keep that route
-closed pending joint review of the enabled named arm. Deadlock-only
-remains a different outcome.
+`vrai.rust-search-claim/3` reservation on `codex/p1-combined`.
+At 00b3cefaa the contract enum omitted B1 on both sides. The packet
+also inherited the enabled-policy restriction to ok or deadlock from
+2db55beb7. The B0 route requires disabled deadlock and slot equal to
+occurrence. Its issuer cannot serve as a substitute.
+
+Integration's experimental matrix at 06c4181fd reserves
+`vrai.b1-source/1` separately and permits an enabled named result.
+The independent predicate count in that matrix corresponds to
+`Layout.delta`, the number of generated predicates, even when multiple
+range checks share slot zero. Request occurrence and setting position
+both stay at the written ordinal. The issuer is fixed here by the
+module. The B0 checks and live dispatch are unchanged. The matrix
+recipe passed all 20 tests, including its eight reservation cases.
+This is compatibility evidence on fixtures. The shared Lean adapter
+still lacks a B1 issuer and enabled named payload path. It would need
+to retain the fields above before generic decoding drops them.
+This directory adds no wire decoder, serializer or new schema.
 
 The VM supplied the actual program, sites, files, original graph,
 inventory, rows, result and settings. There was no sealed strict packet.
@@ -104,9 +129,10 @@ inventory, rows, result and settings. There was no sealed strict packet.
 nonce, identity copies, origin and mandatory list, and builds typed
 request keys from observed declaration locations. These fixtures prove
 no custody. Exact JSON shape, lossless decoding, byte identity, digest
-recomputation, executed-program binding and the second read still belong
-to the shared boundary and parent. There is no claim of closure, combined
-deployment, issuance, signature or independent review here.
+recomputation, executed-program binding and rereading an installed
+packet still belong to the shared boundary and parent. There is no
+claim of closure, combined deployment, issuance, signature or independent
+review here.
 
 ## Reproduction
 
@@ -122,10 +148,12 @@ The author ran captures and freeze via just and the individual guarded
 Lean commands of the probe recipe with warnings as errors. The OPS-96
 manifest matched byte for byte. No changes outside Block 11. Selected
 axiom checks reported only propext, Classical.choice and Quot.sound.
-Full dependency and installed evidence audits remain separate.
+Full dependency and installed evidence audits remain separate. The
+shared compatibility check used the integration justfile’s `matrix`
+recipe at 06c4181fd.
 
 | Final incremental checks | Modules | Wall seconds | Largest process MiB |
 |---|---:|---:|---:|
-| Generic proof and validation | 7 | 3.08 | 976 |
-| Applications and controls | 5 | 9.78 | 1552 |
+| Generic proof and validation | 8 | 3.60 | 976 |
+| Applications and controls | 6 | 12.25 | 1579 |
 | Earlier replay and audit rerun | 3 | 7.42 | 1451 |
