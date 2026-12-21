@@ -14,7 +14,7 @@ import rotation
 
 ROOT = Path(__file__).resolve().parent
 CHECKER = "dbd5971805bb7d0d46245aac232399e9324ef68d5af1064e5fe3c91629859f38"
-PROFILE = "758347e290d5497d7711a0c169af0272e11e5e782e1a7809368291ce9cf72e45"
+PROFILE = "f3f853e1dd06a57ade0fd37d15e285303a6a991824ca31a88f30559103fad0f4"
 
 
 def agreement(src: Path) -> str:

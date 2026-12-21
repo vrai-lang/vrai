@@ -23,11 +23,11 @@ def layout (q : Reading) : Columns :=
 
 -- No well-formedness premise on x. Only an exact re-encoding can pass.
 def unpack (n : Nat) (x : Val) : B0.State n :=
-  let vs := match x with
+  let vs : List Val := match x with
     | .record _ _ values => values.toList
     | _ => []
-  fun i => match vs[i.val]? with
-    | some (.bool b) => b
+  fun (i : Fin n) => match vs[i.val]? with
+    | some (Val.bool b) => b
     | _ => false
 
 def encode (p : Columns) (bs : List Bool) : Val :=
@@ -116,7 +116,7 @@ example : row test t1 x [(0,1)] = true := by decide +kernel
 example : row test t1 (.record "S" ["b"] (.cons (.int 0) .nil)) [(0,1)] = false := by decide +kernel
 example : row test t1 (.record "Other" ["b"] (.cons (.bool false) .nil)) [(0,1)] = false := by decide +kernel
 example : row test t1 x [(0,0)] = false := by decide +kernel
-example : row {test with writes := [.read 0]} t1 x [(0,1)] = false := by decide +kernel
+example : row ⟨1, "S", ["b"], [.read 0], [.lit true]⟩ t1 x [(0,1)] = false := by decide +kernel
 example : row {test with tests := [.lit false]} t1 x [(0,1)] = false := by decide +kernel
 example : rows test t1 [x] [] = false := by decide +kernel
 example : rows test t1 [] [[(0,1)]] = false := by decide +kernel
