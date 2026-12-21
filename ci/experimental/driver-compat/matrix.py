@@ -136,6 +136,13 @@ def distinct(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return obj
 
 
+def claim_integer(value: str) -> int:
+    # serde_json treats -0 as floating point. int("-0") would lose that distinction.
+    if value == "-0":
+        raise Mismatch("negative zero claim number")
+    return int(value)
+
+
 def not_integer(value: str) -> Never:
     # JSON Schema treats 3.0 as integral, but a Rust unsigned field rejects it.
     raise Mismatch("non-integer claim number")
@@ -181,8 +188,13 @@ def compare(parent: Retained, wire: Exchange,
         require(packet["program"]["model"]["deadlock"] is False, "B0 policy")
     require(parent.packet == wire.packet, "retained packet")
     require(wire.process_hash == digest(wire.reply), "process digest")
-    claim = json.loads(wire.reply, object_pairs_hook=distinct,
-                       parse_float=not_integer, parse_constant=not_integer)
+    try:
+        # Passing bytes to json.loads would auto-detect UTF-16/32 and strip a BOM.
+        text = wire.reply.decode("utf-8")
+        claim = json.loads(text, object_pairs_hook=distinct, parse_int=claim_integer,
+                           parse_float=not_integer, parse_constant=not_integer)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise Mismatch("invalid UTF-8 JSON reply") from error
     require(claim_schema.is_valid(claim), "claim shape")
     require(claim["schema"] == route.claim_schema, "claim version")
     expected = None if route.profile is Profile.MAIN else route.issuer

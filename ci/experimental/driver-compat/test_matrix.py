@@ -207,6 +207,31 @@ class Compatibility(unittest.TestCase):
             for exit_code in {0, 11, 12} - {json.loads(wire.packet)["exit"]}:
                 self.check_wire(parent, restage(wire, exit=exit_code), "packet shape")
 
+    def test_resealed_replies_require_utf8_without_bom(self) -> None:
+        encodings = ("utf-8-sig", "utf-16", "utf-32", "utf-16-le", "utf-16-be",
+                     "utf-32-le", "utf-32-be")
+        for route, encoding in product(ROUTES, encodings):
+            parent, wire = fixture(route)
+            with self.subTest(encoding=encoding):
+                raw = wire.reply.decode("utf-8").encode(encoding)
+                self.assertNotEqual(raw, wire.reply)
+                changed = replace(wire, reply=raw, process_hash=digest(raw))
+                self.check_wire(parent, changed, "invalid UTF-8 JSON reply")
+
+    def test_resealed_unsigned_indices_reject_negative_zero(self) -> None:
+        for route in ROUTES:
+            if not isinstance(route.result, Invariant):
+                continue
+            parent, wire = fixture(route)
+            for field in ("slot", "occurrence"):
+                with self.subTest(field=field):
+                    # Python integers cannot preserve the sign of this JSON token.
+                    key = encode(field) + b":"
+                    self.assertEqual(wire.reply.count(key + b"0"), 1)
+                    raw = wire.reply.replace(key + b"0", key + b"-0")
+                    changed = replace(wire, reply=raw, process_hash=digest(raw))
+                    self.check_wire(parent, changed, "negative zero claim number")
+
     def test_no_missing_duplicate_or_ambiguous_fields(self) -> None:
         for route in ROUTES:
             parent, wire = fixture(route)

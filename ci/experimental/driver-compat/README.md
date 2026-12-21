@@ -150,7 +150,7 @@ A name alone conveys no signature or authorization.
 
 ### Executed controls and pending integration
 
-The 12 transport matches and 652 expected refusals each use exactly one
+The 12 transport matches and 746 expected refusals each use exactly one
 assigned reader. The suite crosses all 132 ordered pairs of distinct
 fixtures. It also changes each schema independently, isolates the /2
 reply collision, swaps contracts and process issuers separately and
@@ -160,6 +160,12 @@ checks reachable. A wrong but mutually consistent issuer and reply can
 pass schema, process agreement and digest checks. The independent
 assignment rejects it. This last requirement strengthens the fixture
 relative to the frozen parent's process comparison.
+
+Both `matrix` and `matrix -OO` exercise 94 resealed reply regressions.
+All 12 fixtures reject UTF-8 with a BOM and UTF-16 or UTF-32 with a BOM
+or in either byte order without one. All five invariant fixtures reject
+`-0` independently in `slot` and `occurrence`. The reader at `e4e77ae08`
+accepted all 94 after the process digest was recomputed.
 
 **Scope of the positives.** The /1 bytes come from the archived
 `one_proc` and `two_procs` captures. Both contain binds and remain

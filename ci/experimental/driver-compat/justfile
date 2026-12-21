@@ -3,5 +3,6 @@ inventory:
     python3 -I -B inventory.py
 
 # Same Draft 2020-12 validator as the deadlock schema checks.
-matrix:
-    uv run --no-cache --no-project --with jsonschema==4.26.0 python -B -m unittest -v test_matrix
+[positional-arguments]
+matrix *flags:
+    uv run --no-cache --no-project --with jsonschema==4.26.0 python -B "$@" -m unittest -v test_matrix
