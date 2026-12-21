@@ -1,178 +1,242 @@
-# vrai.b0-source/1 statement audit: sign-off packet (working draft)
+# vrai.b0-source/1 statement audit: exact-revision sign-off packet
 
-**WORKING DRAFT, CP4 of 8. Do not sign.** This file collects the independent
-audit of the B0 replacement contract so far. It becomes the signature
-packet, in the shape of [577-signoff-packet.md](577-signoff-packet.md),
-only after the reference statements, the obligation table and the policy
-below exist and have been checked mechanically.
+**Prepared for Josh's review. Not accepted yet.** Every result here comes
+from scratch runs on the audit lane. Neither audit tool has had an
+independent review at these heads, and Ops host acceptance has not run
+(section 7). Do not sign before both happen.
 
-- **Target:** `codex/b0` at `cd26ecc94` (tree `d2a69005`).
-- **Statements:** the nine in `ci/experimental/f0029/b0-review.json`,
-  status `unsigned`.
-- **Builds, all from scratch on the audit lane:** a fresh Lean checker
-  installation from `cd26ecc94` (`rust_search_stage.py`, 386 shared
-  modules), and the `b0-v1-stage` subject for each of the two retained
-  packets, `b0_safe` (`d67bf5f4…`) and `b0_bad` (`d95aba9e…`), together with
-  `B0V1Reading` and `B0V1Review`.
-- **Independence:** no coordination with the b0 lane, and no sealed
-  challenge material read. The packets are the b0 lane's retained files,
-  selected by the digests in its CP16 reports.
-- **Build caveat:** the installation I built has the *reference* source
-  pin, `0838ca55…`, with 386 modules. The subject is the author-diagnostic
-  `b0-v1-stage` set of the same source files, plus `B0V1Reading` and
-  `B0V1Review`. The sealed source installation, with pin `aa257957…` and
-  393 modules, is built by `install(source=True)` instead. It compiles
-  `B0V1Route` into the library and builds `B0V1Select`, `B0V1Kernel`,
-  `RustSearchVerify` and `B0V1Audit` per request. CP5 must rebuild on
-  that profile before anything here counts as evidence about the
-  installed contract.
+- **Target:** `codex/b0` at `cd26ecc945029b9f5f5d86f511768581bd6c6051`.
+- **Audit heads:**
+  - statement audit: `claude/b0-statement-audit` (this file's branch);
+  - dependency audit: `claude/b0-dep-audit` at `b50f5b087`.
+- **Build audited:** the sealed source installation, built from an empty
+  directory with `rust_search_stage.install(out, source=True)`.
+  - `reviewed()` enforced pin `aa25795730d5de16…`, and 393 modules were
+    built.
+  - For each retained packet, the four per-request leaves were then
+    compiled exactly as `rust_search_check.versioned` compiles them:
+    `B0V1Select`, `B0V1Kernel`, `RustSearchVerify` and `B0V1Audit`.
+  - The packets are `b0_safe` (`d67bf5f4…`, a closure of 2 entries) and
+    `b0_bad` (`d95aba9e…`, invariant `Lamps::daylight`, occurrence 2,
+    slot 2, 2 trace states).
+  - Both route to `vrai.b0-source/1`, and for each, `verified.json` is
+    byte-identical to `proposal.json`.
+- **Framing (direction 6455, awaiting Josh):** `Run.sourceReading` is the
+  signed product claim, and `Run.verified` stays the mandatory issuing
+  gate. Choice 1 asks Josh to confirm this.
+- **Independence:**
+  - No coordination with the b0 lane, and no sealed challenge material
+    was read.
+  - The reference statement was transcribed from `B0V1Reading.lean`
+    after I read it. It is not an independent derivation. Its review value
+    comes from the obligation table and the ledger, which spell out every
+    leaf.
 
-## 1. What has been checked so far
+## 1. What you sign
 
-| # | Check | Result |
+| Sign | Where | What a signature means |
 | --- | --- | --- |
-| A1 | The nine statement inventories rebuild from my installation. | Both packets give `b0-review.json` sha256 `097803d75dd2776a5b24b352ac1166c0263b861f837da902608f841e5340db13`, which matches the b0 lane, and `b0_v1_review.check` accepts both against the pending policy. This reproduces the b0 lane's tool. It does not replace an independent review. |
-| A2 | An independent dependency walk over all nine roots, covering types, values, proofs and the compiled closure (`claude/b0-dep-audit` 2ab81d50e). | 0 forbidden constants, 0 forbidden or import-only imports and 0 legacy copies, for both packets. 12183 constants in 164 modules. Inventories: `b0_safe` `6f7286881ad965fb…`, `b0_bad` `493da5fe22ca1415…`. |
-| A3 | The generic statements do not depend on the packet. | Across the two packets, the name-free fingerprints of the seven generic roots are identical. Only `Kernel.checked`, `Kernel.established` and the captured data differ. `attach`, `certify` and `complete` keep their f4cbf11a7 fingerprints. |
-| A4 | Trust reached, recounted from the cd26 inventories. | The only axiom referenced directly outside core is `propext`, and `Run.verified` enforces the standard three. There is one opaque, `SpockIR.encodeVal`, and 93 compiled `ctorIdx` `implemented_by`/`unsafe` pairs. Nothing is `extern`. |
+| **(a) Reference statement** | `formal/experimental/f0029/statement_expected/b0.lean` (sha256 `8d1cb8f1…`): the endpoint `Run.sourceReading`, plus the generic theorem `b0Reading` | The audit proves that the endpoint's type is `Expr.eqv` to the reference. `b0Reading` proves the same reading for any packet `p` and result `r` with `CheckedPacket "vrai.b0-source/1" p r`. |
+| **(b) Obligation table** | `statement_expected/b0_obligations.tsv` (`7af37f96…`): 148 rows, 74 per packet, 2 of them `⊢ definitions` (3854 non-core constants) | Each row pins one leaf of the claim by digest and by the SHA-256 of its print. The two packets' rows are identical, because the capture is spliced and only its type enters the statement. |
+| **(c) Prose discharges** | `StatementAuditLedgerB0.lean` (`dc6c9a5f…`): 48 rows outside the obligations, under 13 reasons, all `.semantic` | Why each conditional (a split, quantifier or negation) is part of the claim, and not an unproved assumption. There are no hypotheses and no `.domain` rows, because the endpoint is closed. |
+| **(d) Policy** | `StatementAllowlistB0.lean` (`dd069175…`): 7 entries, 38 modules in 6 groups | The definitions the claim may mean. They were derived from the implementation and are checked minimal (M7). No `Pipeline.*` or translator module is admitted. |
 
-## 2. The main gap against the #577 method
+## 2. The claim being signed
 
-The b0 candidate pins, for each statement, the sorted list of declaration
-names and owners. As the review doc says, these hashes "do not freeze
-definition bodies". Measured against the #577 checks:
+For the captured packet `p` and checked result `r`, `Run.sourceReading`
+states the following.
 
-| #577 check | B0 candidate today |
-| --- | --- |
-| M1 reference statement, `Expr.eqv` to the endpoint | none |
-| M3 every guarantee leaf an obligation with a body digest | none |
-| M4 `⊢ definitions` row hashing the whole statement closure | membership only, no bodies |
-| M5 opaque and compiled report on the field-precise form | none on the statement; A4 covers the whole closure |
-| M6 and M7 policy admission and minimality | owner lists only, not minimal, with no reason per module |
-| prose discharge ledger | none |
+1. `p`'s program has no nested action continuation (#608).
+2. The projection of `r`'s rows is a source receipt `s`.
+3. `Certifies "vrai.b0-source/1" p.graph p.call (sites p) (summary r) s`
+   holds. Its fields are:
+   - `version`;
+   - ordinary acceptance, `checkModel g model false = .ok _`;
+   - a B0 reading of the source within the installed bounds, whose
+     `Layout` fixes the request sites, the invariant slots, no generated
+     slots, no assumptions, and deadlock off;
+   - `Scope.Bound` at limits ⟨127⟩;
+   - engine-linked mode;
+   - the scope gate accepted;
+   - the verdict.
+4. `Outcome.Agrees`: the model loads, and the binding has its slots and
+   its deadlock policy.
+5. The source verdict: `Safe g model` for a closure, and `¬ Safe g model`
+   for an invariant failure.
 
-Josh cannot sign a body-free membership list as a claim. Section 6 shows
-how to close this gap.
+**Closure.** The rows are non-empty and number `n`. The model loads to a
+context and starts, and the rows are a `Closure` of the context, which
+means:
 
-## 3. The 140 modules behind `Run.verified`
+- every start is a row;
+- every row is clean;
+- every successor of a row is a row.
 
-*Provenance: the owner lists below come from the b0 lane's own statement
-walk (`B0V1Review.lean`), rebuilt here. My own statement-level walk does
-not exist yet (CP5).*
+`FiniteClaim` adds:
 
-`Run.verified : CheckedPacket contract capture.1 capture.2`. Through
-`Attached`, its statement existentially packs:
+- the model is in the checker domain;
+- the request is admitted by the scope catalog;
+- no scope refusal is witnessed;
+- `Safe`, the source semantics' reachability invariant.
 
-- `Machine.Checked`;
-- `Derived` (structural production);
-- `aligned`;
-- `Inputs`;
-- `RowEvidence`, the lowering and row validators;
-- `project`;
-- `Certifies`.
+**Invariant failure (verified independently, not taken from direction's
+notes).**
 
-Of its 140 owners, 101 are not reached by `Run.sourceReading`:
+- `B0V1Statement.lean:51-56` ties together:
+  - the reported name, which is `requests[i].name`;
+  - the occurrence and the slot, `i = slot = j` and `occ.index = i`;
+  - the binding's invariant and its failure reading.
+- `FiniteViolation` (`SemOutcome.lean:97-102`) requires:
+  - the checker domain;
+  - admission;
+  - no witnessed refusal;
+  - `Replay`.
+- `Replay` (`SemVerdict.lean:237-240`) requires:
+  - `load = .ready`;
+  - the trace's first state is a start;
+  - every earlier state is diagnosed clean and steps legally;
+  - `diagnose` names the failure at the last state.
+- `EngineNames` (`SemEngine.lean:280-283`) requires the engine's own
+  order to name the same failure there.
 
-| Group | Modules | Examples (declarations) |
+So a failure verdict carries a real load and a reachable failure. It is
+not just `¬ Safe`, which also holds of an unloadable model.
+
+**Failure priority.**
+
+- At a state, `diagnose` (`SemSystem.lean:278-292`) gives this priority:
+  1. a gap;
+  2. a step fault;
+  3. the first predicate fault in slot order;
+  4. the first false predicate;
+  5. deadlock.
+- A `predicateFalse slot` verdict therefore means that the last state has:
+  - no gap;
+  - no step fault;
+  - no predicate fault in any slot;
+  - no false predicate before `slot`.
+- `EngineNames` makes the engine's index-order pick (`firstFailing`)
+  agree.
+
+**Every issued packet, not only these two.**
+
+- `b0Reading` is generic in `p` and `r`. Its only premise,
+  `CheckedPacket "vrai.b0-source/1" p r`, is the type that the issuing
+  leaf `B0V1Audit` checks on every request:
+  - it states `example : CheckedPacket contract capture.1 capture.2 :=
+    verified`;
+  - it exports `contract`;
+  - the driver refuses a claim whose exported contract or result differs
+    (`rust_search_check.versioned`).
+- The audit refuses an installed `B0V1Audit.lean` without those two lines,
+  and then proves `b0CapturedReading : sourceReading-reference :=
+  b0Reading Run.verified` in every run.
+- So for any claim with `contract = vrai.b0-source/1`, the reading holds
+  of the packet whose SHA-256 is the claim's `input`.
+
+## 3. Choices for Josh (answer each yes or no)
+
+1. **Sign `Run.sourceReading` as the claim**, with `Run.verified` as the
+   mandatory gate whose proof is held only to the dependency and axiom
+   checks (D1, D2), not to a statement policy.
+   - If no, the claim is `Run.verified` itself. Its `Attached` witnesses
+     add about 100 modules (Pipeline lowering, model pipeline, Typed TLA,
+     certificates) to the meaning, and a new policy and ledger are needed.
+2. **Deadlock is excluded.** `Layout` pins `deadlock.enabled = false`, so
+   a closure says nothing about deadlock. The sealed challenge cannot
+   exercise this either (section 6, G4).
+3. **Bounded scope.** The claim is limited to:
+   - limits ⟨127⟩;
+   - the B0 grammar (`SpecB0`, `Within installed`);
+   - continuation-free programs (#608).
+4. **Invariants only.** There are no generated slots and no assumptions,
+   so the claim covers request invariants alone.
+5. **Graph custody rests on the exporter.**
+   - The claim is about `p.graph`, the source graph inside the packet. The
+     claim's `input` hash pins the packet bytes.
+   - `RustSearchPacket.decode` checks only that `id.graph` and
+     `id.sources` have the shape of digests. Nothing in Lean recomputes
+     them from the graph or from the source files.
+   - That the graph is the user's source is the exporter's trust (T7).
+6. **Only `vrai.b0-source/1` claims carry this reading.** A claim through
+   the recording contract (`versioned`, `RECORDING_CONTRACT`) is not
+   covered. A consumer must check `contract`.
+7. **`Certifies.unique`, `Certifies.agrees` and `Certifies.source` are
+   sanity theorems, not part of the claim.** They are covered by D1 and
+   D2 only.
+8. **`SpockIR.encodeVal`, the one project opaque, is trusted as proof-side
+   code.** The statement audit finds no opaque in the claim's meaning. The
+   dependency walk reaches the opaque only through the `Run.verified`
+   proof.
+
+## 4. What is checked mechanically
+
+| # | Check | Evidence |
 | --- | --- | --- |
-| Pipeline | 44 | `Pipeline.Lowering.*` (29 modules), `Pipeline.Model` (37), `Pipeline.Layout` (12), `Pipeline.Surface.SeqOps` (4) |
-| Model pipeline | 14 | `ModelResolve` (366), `ModelSource` (220), `ModelEvidence` (110) |
-| Typed TLA and IR evaluation | 9 | `TypedTLA.Syntax` (325), `SpockIR.Eval` (194) |
-| Certificates | 9 | `Cert.NodeCert` (30), `Cert.Spock` (23), `Certificate273.IRClosure` |
-| B0 proof side | 11 | `B0Evidence`, `B0Schedule`, `B0Resolve`, `B0Projection`, `B0V1Translation` |
-| other | 14 | `Frame`, `Producer`, `Provider`, `FiniteVerdict`, `CertifiedRun.Cover` |
+| M1 | `Run.sourceReading`'s type is `Expr.eqv` to the reference. | `referenceOK` in both cases. The five mutants in M10 are refused on it. |
+| M2-M3 | Every finding has a ledger row with the same kind, key and digest. Every leaf is an obligation pinned by digest, print SHA-256 and elided print. | Strict runs of both cases, and `check_obligation_table`. |
+| M4 | `⊢ definitions` hashes the statement's whole closure. | One row per case (3854 constants). |
+| M5 | Opaque, axiom, extern and `implemented_by` code is reported wherever the field-precise form reaches it. | No such finding in either case. |
+| M6-M7 | The statement stays inside the policy, and the policy is minimal. | The policy mutants of every strict run. Both `unneeded.txt` files are empty. |
+| M10 | Weakenings of the shipped reading compile and are refused as statement changes. The weakenings are: drop `Agrees`; drop `continuationFree`; `True ∨ …`; `False → …`; closure branch to `True`. | `ok` five times in each strict run. |
+| C1 | Custody of the audited build. The installation records pin `aa257957…`, each leaf is the installed leaf byte for byte, `B0V1Reading.lean` is the cd26ecc94 file (`34aba5ca…`), the issuing contract is `vrai.b0-source/1`, verified equals proposed, and both packet quotations are present. | `b0_statement_audit.custody`, on every run. |
+| C2 | The generic connection `b0Reading`, with the issuing leaf's two lines. | Compiled in every run, with axioms `propext`, `Classical.choice` and `Quot.sound`. |
+| D1 | Across all nine roots, including the whole `Run.verified` proof and its compiled closure, on both packets: no forbidden constant or import, and no copy of a legacy module. | The dependency audit at `b50f5b087`: 0 forbidden and 0 copies, with 12183 constants in 164 modules. Inventories: `b0_safe` `dcc82daa…`, `b0_bad` `4ff84282…`. The legacy fingerprints cover all 23 legacy modules (22 `Tr` and `Verify`). |
+| D2 | Axioms. | The dependency walk reaches `propext` as the only axiom outside core. `RustSearchVerify` rejects any axiom other than the standard three (`collectAxioms`), and `B0V1Audit` runs `requireClean` on `verified`. |
+| D3 | Dependency-audit controls. Each was red on the pre-fix checker where it is new. | `CONTROLS PASS` (23 checks), plus 19 unit tests. The renamed `Verify` copy and the `pick` twin were each missed by the pre-fix checker and are caught now. |
 
-These modules are the structural derivation and lowering evidence. They
-are not the source meaning. If Josh signs `Run.verified` as a claim, the
-meaning of the old pipeline's lowering becomes part of what he signs.
-`Run.sourceReading` reaches 40 modules. None of them is a Pipeline module.
-They are the source semantics (`Sem*`), the scope gate (`Scope*`), the
-surface checker and syntax, the packet and transport, and the B0 grammar
-modules.
+## 5. Trust assumptions
 
-## 4. The downstream source statement and ordinary acceptance
+| # | Assumption | Notes |
+| --- | --- | --- |
+| T1 | The Lean 4 kernel, v4.37.0. | As in #577. |
+| T2 | The stock library (`Init`, `Std`, `Lean`), its compiled code and its three axioms. | The dependency walk does not enter core, so it does not list `Classical.choice` or `Quot.sound`. Lean's own axiom checks do (D2). |
+| T3 | Proofs are covered by D1 and D2, not by the statement audit. | As in #577. |
+| T4 | The audit code. | `b0_statement_audit.py`, the shared `statement_audit.py` and `StatementAudit.lean`, and `formal/experimental/b0dep`. No independent review yet (G1). |
+| T5 | Ordinary acceptance. | It is a field of `Certifies` and part of the claim. For the captured packet, `Kernel.checked` proves it by `cbv`. It is not a premise. |
+| T6 | Build provenance. | The audit reads the pin that the installer recorded in `sources.sha256`; it does not recompute it. Host acceptance must rebuild the installation. |
+| T7 | Source custody. | The quotation decoder (`RustSearchPacket.decode`, `quoteCapture`) is a trusted input boundary. The exporter's graph is trusted to be the user's source (choice 5). |
+| T8 | 32-bit leaf digests and 64-bit dependency identities. | A colliding body moves nothing. The leaves also carry a SHA-256 of their print. |
+| T9 | The two legacy-closure helpers I built. | Twelve modules (`Pipeline.Surface.Verify` and what it needs beyond the installation), compiled from cd26ecc94 against a clone of the installation's module tree, so that D1 sees `Verify`. They are not part of the product. |
 
-`Run.sourceReading` states the following for the captured packet:
+## 6. Gaps and limits
 
-- `continuationFree` holds of the program;
-- some receipt `s` is the projection of the packet's rows;
-- `Certifies "vrai.b0-source/1"` holds of the packet's graph, call,
-  sites and summary;
-- `Outcome.Agrees` holds;
-- `Safe g model` holds for a closure, and `¬ Safe g model` for a named
-  invariant failure.
+- **G1.** No independent review yet of the statement-audit commit or of
+  the dependency-audit fix `b50f5b087`.
+- **G2.** No host acceptance (section 7).
+- **G3.** The reference statement was transcribed after reading the
+  endpoint (header). The table and ledger make every leaf reviewable, but
+  only a reader can say that the reference is the right claim.
+- **G4.** The sealed challenge cannot exercise deadlock policy inside B0 (direction 6455).
+  The grammar forces deadlock off, and every state has a successor.
+- **G5.** Only two retained packets were run. The claim's statement is the
+  same for every packet, and `b0Reading` is generic, but each packet's
+  verdict is only as good as its own issuance run.
+- **G6.** `Run.verified`'s meaning is not reviewed, by design (choice 1).
+  If Josh answers no to choice 1, this becomes a full statement audit over
+  about 140 modules.
+- **G7.** `id.graph`, `id.sources` and `id.run` are not verified in Lean
+  (choice 5). The claim JSON carries `model`, `run` and `result`, but not
+  the graph digests.
 
-`Certifies` carries these fields:
+## 7. Evidence at these heads
 
-- `version`;
-- `checker`, which is ordinary acceptance;
-- `selected`, meaning B0 grammar and budget, plus `Layout`;
-- `bound`;
-- `engine` (engine-linked mode);
-- `accepted`, the Boolean scope gate;
-- `verdict`.
+| Evidence | Where | Status |
+| --- | --- | --- |
+| Sealed source install and per-packet leaves | `/private/tmp/vrai-577-a3/b0/src/{install,b0_safe,b0_bad}`, script `build.sh` (`98aed3b6…`) | scratch: BUILD OK, pin enforced |
+| Statement audit, strict, with mutants | `/private/tmp/vrai-577-a3/b0/src/gate2.log`, through `just experimental-statement-audit-b0` | scratch: B0 STATEMENT AUDIT PASS |
+| `statement_audit_test.py` | run with `python3 -B -OO -m unittest statement_audit_test` | scratch: OK |
+| Dependency audit, nine roots × 2 | `/private/tmp/vrai-577-a3/b0/src/audit-b0_{safe,bad}`, `audit.sh` (`1c0753e7…`), `legacy.sh` (`bde43866…`) | scratch: 0 forbidden, 0 copies |
+| Dependency controls and red-before | `/private/tmp/vrai-577-a3/b0/c5.log`, `/private/tmp/vrai-577-a3/b0/fix2/` | scratch: CONTROLS PASS; red on the pre-fix checker |
 
-A closure verdict includes `Closure` and `FiniteClaim`, which in turn
-carries:
+Ops commands. The install comes first, from `formal/experimental/f0029`
+at cd26ecc94. Then compile the four leaves per packet as `versioned`
+does, or use `build.sh` and `legacy.sh`, then:
 
-- `inCheckerDomain`;
-- `InScope`;
-- no source witness;
-- `Safe`.
-
-`Safe` is the reachability invariant of the source semantics
-(`SemSystem.lean:302`).
-
-**The violation side has not been read yet.** `Safe` is `False` whenever
-`load` is not `.ready`, so `¬ Safe` alone says little. Whether
-`FiniteViolation`, `Replay` and `EngineNames` pin a successful load and a
-real reachable failure is the first thing to check in CP5. If that content
-lives only in `verdict`, Josh has to decide on it.
-
-**Ordinary acceptance** is in better shape than #577's T5. For the
-captured packet it is proved, not assumed: `Kernel.checked` evaluates
-`checkModel` with `cbv`, and `Run.verified` discharges `ordinary` through
-it. The generic theorems (`attach`, `checkedPacket`, `complete`) keep
-`ordinary` as a premise. What remains assumed is custody: that
-`capture.1.graph` is the user's source. That rests on the exporter, on
-hashing, and on the `kernel_rfl` equality between the spliced capture and
-`proposedPacket`.
-
-## 5. Choices Josh must make explicitly (draft)
-
-1. **Which statement is the claim.** Either `Run.sourceReading` (40
-   modules, source semantics only) with `Run.verified`'s `Attached`
-   witnesses classified as proof side, or `Run.verified` including the
-   101 lowering and pipeline modules.
-2. **Deadlock excluded.** `Layout` pins `deadlock.enabled = false`, so a
-   B0 closure says nothing about deadlock.
-3. **Bounded scope.** The claim is limited to `limits = ⟨127⟩`, the B0
-   grammar (`SpecB0`, `Within installed`) and `continuationFree`
-   programs (#608).
-4. **Invariants only.** `Layout` requires generated slots and
-   assumptions to be empty, so a claim covers request invariants alone.
-5. **`Certifies.unique`.** Decide whether uniqueness of the receipt's
-   reading is part of the claim or a sanity theorem.
-6. **Owner pins of realized declarations.** Lean attributes a realized
-   match equation or splitter to whichever imported module realized it
-   first. Between the 07ae57dfc and f4cbf11a7 builds, four
-   `Pipeline.ands.match_1` splitters moved from `Pipeline.Lowering.Sim` to
-   `Pipeline.Surface.Tr.Base`, with no change in meaning. Name and owner
-   pins can therefore drift, or report a legacy owner, without any change
-   in meaning. Body pins are needed.
-7. **The opaque `SpockIR.encodeVal`.** It is reached from the closure.
-   Decide whether its meaning is needed and trusted.
-
-## 6. Remaining plan (CP5 to CP8)
-
-- **CP5.** Reference statements for the nine endpoints, written apart from
-  the source, plus a `b0` external case for the #577 tool on this branch:
-  `Expr.eqv`, leaf obligations, `⊢ definitions`, and a field-precise
-  opaque search.
-- **CP6.** A B0 policy listing the admitted modules with a reason each,
-  covering the 40 reading modules and whatever the decision in 5.1
-  admits, run through the minimality mutants.
-- **CP7.** A ledger of prose discharges for the premises. The strict run
-  happens on both packets and its controls must be red before the fix.
-- **CP8.** The signature packet in the #577 shape. The Ops host command
-  goes in the handoff.
+```
+cd formal/experimental/f0029   # claude/b0-statement-audit
+just experimental-statement-audit-b0 $RUNNER <build> <out>
+cd formal/experimental/b0dep   # claude/b0-dep-audit at b50f5b087
+python3 -B dep_audit.py audit $RUNNER <packet>:<merged> <nine-root conf> <out>
+just experimental-b0-dep-controls $RUNNER <m82-family-modules> <out>
+```
