@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -161,7 +162,7 @@ def request(directory: Path, frozen: Library, base: Library, calls: list[str], m
     (directory / "status").rename(directory / "done")
 
 
-def workspace(root: Path) -> Path:
+def workspace(root: Path, *, scalar: bool = False) -> Path:
     # Link the test only in a clean throwaway export. Existing --include-ignored
     # suites and the compiled production module graph must remain unchanged.
     with subprocess.Popen(["git", "archive", "HEAD", "spock", "tools/spock"],
@@ -175,6 +176,9 @@ def workspace(root: Path) -> Path:
     shutil.copyfile(tests / "ticket.rs", search / "ticket.rs")
     fixtures = root / "fixtures"
     fixtures.mkdir()
+    if scalar:
+        shutil.copy(root / "spock/specs/two_phase_handshake.spock", fixtures)
+        return root / "spock"
     for model in ("b0_safe", "b0_bad"):
         file = model + ".spock"
         (fixtures / file).write_bytes(git("show", f"{FROZEN}:spock/crates/spock/tests/fixtures/{file}"))
@@ -195,15 +199,31 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
     main.compile()
     b0.compile()
     manifest = probe_manifest(b0, main)
+    calls: list[str] = []
+    index = run_parent(root, work, guard, base, manifest,
+                       lambda directory: request(directory, b0, main, calls, manifest))
+    require(index == 12 and calls == [SOURCE, SOURCE, SOURCE, RECORD, HALT], "dispatch ledger differs")
+    require(probe_manifest(b0, main) == manifest, "final probe manifest changed")
+    require(not list(root.glob("*/claim.json")), "unexpected issuance")
+    base.check()
+    frozen.check()
+
+
+def run_parent(root: Path, work: Path, guard: Path, base: Installation, manifest: bytes,
+               serve: Callable[[Path], None], *, scalar: bool = False) -> int:
     (root / "probe-manifest.json").write_bytes(manifest)
     print(f"probe manifest={digest(manifest)}", flush=True)
     env = dict(os.environ, VRAI_B3_INSTALL=str(base.root), VRAI_B3_SEAL=base.seal,
                PILLAR_SCRATCH=str(root), PILLAR_MANIFEST=digest(manifest), RUST_MIN_STACK="33554432")
     env.pop("VRAI_CAPTURE", None)
+    env.pop("PILLAR_B1_SEAL", None)
+    if scalar:
+        env["PILLAR_B1_SEAL"] = digest(manifest)
     command = [sys.executable, "-B", str(guard / "cargo_guard.py"), str(work), "--", "test",
                "-p", "spock-cli", "--bin", "spock", "--features", "experimental-rust-evidence",
-               "pillar::controls::isolated_dispatch", "--", "--test-threads=1", "--nocapture"]
-    calls: list[str] = []
+               "pillar::controls::scalar::" if scalar else "pillar::controls::isolated_dispatch",
+               "--", "--test-threads=1", "--nocapture"]
+
     index = 0
     output = root / "rust.log"
     with output.open("wb") as stream, subprocess.Popen(
@@ -213,7 +233,7 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
             directory = root / str(index)
             if (directory / "ready").exists():
                 try:
-                    request(directory, b0, main, calls, manifest)
+                    serve(directory)
                 except BaseException:
                     (directory / "abort").touch()
                     raise
@@ -223,13 +243,10 @@ def run_host(root: Path, guard: Path, base: Installation, frozen: Installation) 
             except subprocess.TimeoutExpired:
                 pass
     log(output.read_bytes())
-    require(cargo.returncode == 0 and b"test result: ok. 1 passed" in output.read_bytes(),
+    passed = 2 if scalar else 1
+    require(cargo.returncode == 0 and f"test result: ok. {passed} passed".encode() in output.read_bytes(),
             "Rust control failed")
-    require(index == 12 and calls == [SOURCE, SOURCE, SOURCE, RECORD, HALT], "dispatch ledger differs")
-    require(probe_manifest(b0, main) == manifest, "final probe manifest changed")
-    require(not list(root.glob("*/claim.json")), "unexpected issuance")
-    base.check()
-    frozen.check()
+    return index
 
 
 def private_export() -> TemporaryDirectory[str]:

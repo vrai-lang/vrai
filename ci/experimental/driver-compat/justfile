@@ -15,3 +15,11 @@ host-controls:
 [positional-arguments]
 live guards base base_seal frozen frozen_seal:
     python3 -IB live.py "$@"
+
+# Private Block 12, sibling guards and the isolated B1 library only.
+[positional-arguments]
+scalar guards base base_seal lib:
+    python3 -IB scalar.py "$@"
+
+scalar-controls:
+    python3 -B -m unittest -v test_scalar

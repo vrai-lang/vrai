@@ -262,3 +262,39 @@ dependency review as above. Keep the #553 overlay separate. The
 [early-fault benchmark](../../../docs/research/spockir-bind-order.md#cost-of-unobserved-branches)
 measured Lean median CPU time increasing from 0.379 to 2.170 seconds
 (+469.12% paired) for the repaired evaluator. No combined timing is inferred.
+
+## Block 12 CP2. Private B1 parent
+
+The Rust candidate owns the parent exchange. It uses the two checker leaves
+from [the provider candidate](https://github.com/vrai-lang/vrai/tree/02cabdba38586cd56664026cc72b27af21a72d19/formal/experimental/b1block12)
+and its isolated 419-object library. Run
+`just scalar GUARDS BASE BASE_SEAL LIB` in this directory on a clean checkout
+with both Git histories, after the installation owner's staging work finishes.
+Use the independently verified capture installation and seal described above.
+Only the B1 library is on the selector and proof paths. Emission also sees
+the fresh proof object from the same attempt. The private manifest covers
+the two leaves, selector, library, capture tools, Lean executable and profile.
+The shared installation and public command remain unchanged.
+
+The source-only [selector](../../../formal/experimental/driver-compat/B1Select.lean)
+runs once on retained values. A positive decision reserves cover capture.
+An unclassified input can only be observed and withheld. The matched execution
+must pass #608, enabled policy and all three mandatory checks. The parent
+cross-checks the generated prefix with the IR and checks addition at the
+written occurrence. No packet or reply can select the contract. Both carry
+`vrai.b1-source/1`. A fresh nonce, independent identity and retained bytes
+bind the two checker reads. The Rust parent compares the process status,
+quoted bytes, both digests and the complete result. The test export alone
+allows the private enabled trace. There is no publication step.
+
+The required host ledger is seven preflights and five one-shot attempts.
+Die Hard must report seven states and `State::not_solved` at occurrence 0,
+slot 1. Rotor must report a three-entry closure. Three additional fresh
+Rotor runs challenge a coherent foreign nonce, whitespace at the second
+read and a failing equality after proposal generation. Each must fail.
+The handshake with a bind and an enabled scalar deadlock must stop before
+dispatch. Re-entering dispatch on a consumed capture must fail even after a
+checker error. The recipe logs phase timings, digests and the actual ledger.
+`just scalar-controls` checks file custody with a process double only.
+A host PASS is required for execution evidence. This experiment confers
+no installed claim, statement signature or release approval.
