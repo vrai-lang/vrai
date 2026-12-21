@@ -210,10 +210,16 @@ fails guarded replay. The OPS-96 freeze matched byte for byte.
 
 * `Prefix` requires a ready full source load, a built helper prefix with
   aligned tables, and covered leaves. General helper bodies require a
-  separate declaration induction. `Machine.scopedValue` calls
-  `localBindings` directly with `recv=false`, then reads the return-hinted
-  tail. That needs receiver-free typed locals and evidence in place of
-  `Rel` and `Scope` with packed self.
+  separate declaration induction.
+* The receiver-free bridge is still open. [deriveShared](SharedRead.lean#L13)
+  already supports both modes through [Flat.Derived.read](../b1block3/FlatLeaf.lean#L27).
+  [Steps.cons](LocalOrder.lean#L15), [Body.code](LocalBody.lean#L19) and
+  [Emitted.read](ScalarEmission.lean#L10) fix `recv=true`. For
+  [free helpers](../f0029/ModelBlocks.lean#L222),
+  [Machine.scopedValue](../f0029/ModelDeclarations.lean#L162-L171) runs
+  `localBindings` and reads the return-hinted tail with `recv=false`.
+  Generalizing those reads requires `Typed` and `InScope` evidence for
+  parameters and locals without the packed `self` required by `Rel` and `Scope`.
 * Schema, site extraction and charge placement are still supplied for
   these applications. The proof concerns pure scalar expressions.
   Action statements, disabled continuations and simultaneous record
