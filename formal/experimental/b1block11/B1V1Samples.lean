@@ -12,6 +12,7 @@ structure Run where
   sites : CertifiedRun.Sites
   modelSite : CertifiedRun.Site
   files : List String
+  listed : List String
   rows : List SpockIR.Val
   name : Option String
   distinct : Nat
@@ -20,9 +21,17 @@ structure Run where
 private def read (dir : String) : IO Run := do
   let json := fun (file : String) => do
     IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"captures/{dir}/{file}.json"))
-  let g ← IO.ofExcept (Surface.decodeGraph (← json "graph"))
+  let graph ← json "graph"
+  let g ← IO.ofExcept (Surface.decodeGraph graph)
+  let [listing] ← IO.ofExcept (graph.getObjValAs? (List Lean.Json) "inventory")
+    | throw (IO.userError "expected one inventory")
+  let listed ← IO.ofExcept (listing.getObjValAs? (List String) "invariant")
   let raw ← json "ir"
   let ir ← IO.ofExcept (SpockIR.decodeProgram raw)
+  unless listing == Lean.Json.mkObj [("model",.str ir.model.name),
+      ("invariant",Lean.toJson listed),("step_property",.arr #[]),("temporal",.arr #[]),
+      ("refinement",.arr #[]),("fairness",Lean.toJson (0 : Nat))] do
+    throw (IO.userError "unexpected model inventory")
   let actions ← IO.ofExcept (CertifiedRun.declarations raw "actions")
   let fns ← IO.ofExcept (CertifiedRun.declarations raw "fns")
   let ms ← IO.ofExcept ((← IO.ofExcept (raw.getObjVal? "model")).getObjValAs? _ "span")
@@ -35,7 +44,7 @@ private def read (dir : String) : IO Run := do
     | "deadlock" => pure none
     | _ => throw (IO.userError "unexpected outcome")
   unless (← json "settings") == RustSearch.settings do throw (IO.userError "VM settings")
-  return ⟨g,ir,⟨actions,fns⟩,ms,files,rows,name,← IO.ofExcept (result.getObjValAs? _ "distinct")⟩
+  return ⟨g,ir,⟨actions,fns⟩,ms,files,listed,rows,name,← IO.ofExcept (result.getObjValAs? _ "distinct")⟩
 
 elab "vmRun% " id:str : term => do
   return Lean.toExpr (← read id.getString)

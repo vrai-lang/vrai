@@ -13,3 +13,15 @@ scheduled lane lean lib out:
     set -eu; for module in B1V1Binding B1V1Admission B1V1Named B1V1Samples B1V1ScheduledControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
     done
+
+packet lane lean lib out:
+    set -eu; for module in B1V1Statement B1V1Inventory B1V1Answer B1V1Packet B1V1Fixtures B1V1KernelTests B1V1Controls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 437e7ee066d9d99a691473ab289d684341415540 -- :/ ':(top,exclude)formal/experimental/b1block11'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block11-freeze.json"
+    cmp "{{out}}/block11-freeze.json" "{{root}}/freeze.json"
+    cmp ../../../spock/specs/die_hard.spock "{{out}}/captures/die_hard/root/die_hard.spock"
+    cmp front.spock "{{out}}/captures/front/root/probe.spock"

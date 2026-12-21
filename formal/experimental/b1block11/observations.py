@@ -18,7 +18,12 @@ def observe(install: Path, out: Path, key: str, source: str, name: str | None) -
     (root / entry).write_text(source)
     export = subprocess.run([install / "surface_ast_dump", entry], cwd=root, check=True,
                             timeout=15, capture_output=True)
-    (dest / "graph.json").write_bytes(export.stdout)
+    listed = subprocess.run([install / "surface_ast_dump", "--inventory", entry], cwd=root,
+                            check=True, timeout=15, capture_output=True)
+    graph = json.loads(listed.stdout)
+    (inventory,) = graph.pop("inventory")
+    assert graph == json.loads(export.stdout)
+    (dest / "graph.json").write_bytes(listed.stdout)
     run = subprocess.run([install / "spock", "check", entry, "--root", ".", "--model", model,
                           "--workers", "1", "--local", "--no-config", "--no-cache", "--no-gpu",
                           "--ignore-expect", "--json"], env=dict(capture.ENV, VRAI_CAPTURE=key),
@@ -36,6 +41,13 @@ def observe(install: Path, out: Path, key: str, source: str, name: str | None) -
     assert events["input"]["source"] == source
     ir, result = events["ir"], events["result"]
     assert events["execution"]["program"] == ir
+    assert inventory == {
+        "model": model, "invariant": [ir["fns"][j]["name"] for j in ir["model"]["invariants"]],
+        "step_property": [], "temporal": [], "refinement": [], "fairness": 0,
+    }
+    assert result["files"] == ir["files"] == [entry]
+    assert result["model"] == ir["model"]["name"] == model
+    assert result["report"]["unchecked"] == []
     assert events["execution"]["run"] == result["run"] == key
     assert not result["cached"] and not result["continuation"]
     public = json.loads(run.stdout)
