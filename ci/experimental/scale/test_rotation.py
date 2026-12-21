@@ -29,3 +29,37 @@ class Rotation(unittest.TestCase):
                 self.assertEqual([i for i in range(size) if row[name + str(i)]], [t % size])
             row = {k: expr == "true" or row[expr[5:]] for k, expr in step.items()}
         self.assertEqual(len(seen), 625)
+
+
+class Provider(unittest.TestCase):
+    def test_gate_audit_cannot_substitute_a_component(self):
+        import chunks
+        verified = "'F0029.RustSearch.Run.verified' depends on axioms: [propext, Quot.sound]"
+        with self.assertRaisesRegex(ValueError, "missing"):
+            chunks.audit(verified.replace("Run.verified", "Kernel.established"), ["verified"],
+                         "F0029.RustSearch.Run")
+        chunks.audit(verified, ["verified"], "F0029.RustSearch.Run")
+
+    def test_import_check_rejects_unplanned_edges_and_module_shadowing(self):
+        import rotation
+        base = {"B0V1Kernel": ["B0V1Packet"], "B0V1Packet": [],
+                "RustSearchVerify": ["B0V1Kernel"]}
+        fresh = {"Wire": "import B0V1Packet\n", "B0V1Kernel": "import Wire\n"}
+        self.assertEqual(rotation.extended(base, fresh), {
+            **base, "Wire": ["B0V1Packet"], "B0V1Kernel": ["Wire"]})
+        for substitute in ("RustSearch", "Pipeline.Surface.Tr", "Pipeline.Surface.Verify.Test"):
+            with self.assertRaises(ValueError):
+                rotation.extended(base, {**fresh, "Wire": f"import {substitute}\n"})
+        with self.assertRaises(ValueError):
+            rotation.extended(base, {**fresh, "B0V1Packet": ""})
+        with self.assertRaises(ValueError):
+            rotation.extended(base, {**fresh, "Wire": ""})
+
+    def test_wide_state_schedule_keeps_the_partial_final_block(self):
+        import shards
+        proof = shards.generate(625, 2, True, width=16)
+        self.assertIn("uniqueIR% 16", proof["Seed"])
+        self.assertEqual(len(re.findall(r"\bpart\d+\b", proof["Join"])), 40)
+        self.assertIn("part39 : piece d 39", proof["Group1"])
+        with self.assertRaises(ValueError):
+            shards.generate(625, 2, True, width=0)

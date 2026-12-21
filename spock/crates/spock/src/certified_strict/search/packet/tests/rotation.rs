@@ -31,3 +31,23 @@ fn rotation_capture() -> Result<()> {
     println!("ROTATION 625 {} {} {}", now.elapsed().as_millis(), hash.as_str(), c.frozen.run);
     Ok(())
 }
+
+#[test]
+#[ignore = "only in the hosted B0 probe"]
+fn rotation_capture_control() -> Result<()> {
+    let install = PathBuf::from(std::env::var("VRAI_B3_INSTALL")?);
+    let root = PathBuf::from(std::env::var("VRAI_SCALE_WORK")?).join("control");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/b0_safe.spock");
+    let now = Instant::now();
+    let c = capture(&install, &source, "b0_safe")?;
+    ensure!(c.output.status.success() && c.observed.cover.len() == 2, "wrong control cover");
+    let stage = c.stage()?;
+    let hash = stage.check(&c)?;
+    ensure!(c.check_order(&hash)?, "ineligible control");
+    c.frozen.recheck()?;
+    ensure!(stage.check(&c)? == hash, "stale control");
+    fs::create_dir(&root)?;
+    fs::write(root.join("rust-run.json"), &stage.bytes)?;
+    println!("ROTATION 2 {} {} {}", now.elapsed().as_millis(), hash.as_str(), c.frozen.run);
+    Ok(())
+}

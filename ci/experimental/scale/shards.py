@@ -78,13 +78,13 @@ def source_groups(n: int) -> dict[str, str]:
     return result
 
 
-def generate(n: int, count: int, fast: bool = False) -> dict[str, str]:
-    if n < 1 or not 1 <= count <= 4:
+def generate(n: int, count: int, fast: bool = False, *, width: int = chunks.WIDTH) -> dict[str, str]:
+    if n < 1 or width < 1 or not 1 <= count <= 4:
         raise ValueError("out of range")
-    size = (n + chunks.WIDTH - 1) // chunks.WIDTH
+    size = (n + width - 1) // width
     count = min(count, size)
     parts = [f"part{i}" for i in range(size)]
-    result = {"Seed": chunks.module(chunks.packet(fast), [])}
+    result = {"Seed": chunks.module(chunks.packet(fast, width), [])}
     header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
               "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
     imports = []

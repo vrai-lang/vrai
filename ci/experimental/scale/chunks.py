@@ -16,9 +16,9 @@ LIMIT_KIB = 7 * 1024**2
 WALL = 90
 
 
-def audit(text: str, expected: list[str]) -> None:
+def audit(text: str, expected: list[str], namespace: str = "F0029.Indexed.Sample") -> None:
     reports = re.findall(
-        r"'F0029.Indexed.Sample\.(\w+)' (?:depends on axioms:\s*\[([^\]]+)\]"
+        rf"'{re.escape(namespace)}\.(\w+)' (?:depends on axioms:\s*\[([^\]]+)\]"
         r"|does not depend on any axioms)$", text, re.M)
     if sorted(name for name, _ in reports) != sorted(expected) or "sorry" in text:
         raise ValueError("missing, repeated or incomplete proof")
@@ -33,14 +33,14 @@ def stop(peak: int, monitor: int, elapsed: float) -> str | None:
     return "timeout" if elapsed > WALL else None
 
 
-def packet(fast: bool = False) -> list[str]:
+def packet(fast: bool = False, width: int = WIDTH) -> list[str]:
     literal = "uniqueIR%" if fast else "indexedIR%"
     return [
         "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
         "set_option maxHeartbeats 64000000", "set_option Elab.async false",
         # Only the stock kernel consumes this literal. Code generation for
         # the 5000-row definition exceeded the pinned recursion limit.
-        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := {literal} {WIDTH}",
+        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := {literal} {width}",
         'run_cmd do mark "ready"', "set_option Elab.async true",
     ]
 
