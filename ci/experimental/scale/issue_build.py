@@ -14,7 +14,7 @@ import rotation
 
 ROOT = Path(__file__).resolve().parent
 CHECKER = "dbd5971805bb7d0d46245aac232399e9324ef68d5af1064e5fe3c91629859f38"
-PROFILE = "6abaea5fb01b9e4dc7055f6c2c1593aec27418103df29bb6c500b0218e1d23f1"
+PROFILE = "758347e290d5497d7711a0c169af0272e11e5e782e1a7809368291ce9cf72e45"
 
 
 def agreement(src: Path) -> str:
@@ -36,6 +36,8 @@ def agreement(src: Path) -> str:
              "variable {f : FnItem} {fs : List Ident} {e : Expr} {assign : Fields}",
              section("BodyForms", "theorem predicate_read ", "structure Supplied "),
              section("BodyForms", "theorem initial_read ", "theorem Declared.methods_ok "),
+             section("BodyModel", "theorem Across.back ", "theorem Declared.installed "),
+             section("Front", "variable {g : Graph}", "theorem Declared.model "),
              "end F0029.B0"]
     parent = "Core"
     for name in ("Inspect", "SemRequests", "SemFrame", "SemExpr", "SemWrites", "SemLoad"):
