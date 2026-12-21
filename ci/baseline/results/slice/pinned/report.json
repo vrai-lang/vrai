@@ -1,0 +1,708 @@
+{
+ "blockers_per_identity": {
+  "1": 31,
+  "2": 44,
+  "3": 50,
+  "4": 31,
+  "5": 12,
+  "6": 1,
+  "9": 4
+ },
+ "by_directory": {
+  "examples": {
+   "blockers": {
+    "assumptions": 2,
+    "deadlock checking (deadlock = false absent)": 29,
+    "expect set (any value, including ok)": 18,
+    "fairness": 2,
+    "inductive invariants": 4,
+    "no invariants": 23,
+    "step properties": 10,
+    "symmetry": 2,
+    "temporal property: branching": 7,
+    "temporal property: eventually": 2,
+    "temporal property: past": 2,
+    "temporal property: probability": 2,
+    "terminal states": 18
+   },
+   "identities": 35
+  },
+  "examples/effects": {
+   "blockers": {
+    "deadlock checking (deadlock = false absent)": 4,
+    "fairness": 1,
+    "refinements": 1,
+    "step properties": 1
+   },
+   "identities": 4
+  },
+  "specs": {
+   "blockers": {
+    "assumptions": 60,
+    "assumptions-only model": 7,
+    "constraints": 15,
+    "deadlock checking (deadlock = false absent)": 78,
+    "expect set (any value, including ok)": 17,
+    "fairness": 21,
+    "inductive invariants": 6,
+    "machine closure": 4,
+    "no invariants": 49,
+    "rankings": 4,
+    "refinements": 23,
+    "step properties": 36,
+    "symmetry": 14,
+    "temporal property: always": 2,
+    "temporal property: branching": 6,
+    "temporal property: eventually": 10,
+    "temporal property: leads_to": 5,
+    "temporal property: past": 7,
+    "temporal property: probability": 3
+   },
+   "identities": 134
+  }
+ },
+ "capabilities": [
+  {
+   "capability": "deadlock checking (deadlock = false absent)",
+   "files": 75,
+   "identities": 111,
+   "sole_blocker": 15
+  },
+  {
+   "capability": "no invariants",
+   "files": 41,
+   "identities": 72,
+   "sole_blocker": 3
+  },
+  {
+   "capability": "assumptions",
+   "files": 45,
+   "identities": 62,
+   "sole_blocker": 6
+  },
+  {
+   "capability": "step properties",
+   "files": 30,
+   "identities": 47,
+   "sole_blocker": 1
+  },
+  {
+   "capability": "expect set (any value, including ok)",
+   "files": 20,
+   "identities": 35,
+   "sole_blocker": 5
+  },
+  {
+   "capability": "fairness",
+   "files": 17,
+   "identities": 24,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "refinements",
+   "files": 18,
+   "identities": 24,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "terminal states",
+   "files": 6,
+   "identities": 18,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "symmetry",
+   "files": 13,
+   "identities": 16,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "constraints",
+   "files": 9,
+   "identities": 15,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "temporal property: branching",
+   "files": 6,
+   "identities": 13,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "temporal property: eventually",
+   "files": 8,
+   "identities": 12,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "inductive invariants",
+   "files": 4,
+   "identities": 10,
+   "sole_blocker": 1
+  },
+  {
+   "capability": "temporal property: past",
+   "files": 3,
+   "identities": 9,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "assumptions-only model",
+   "files": 6,
+   "identities": 7,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "temporal property: leads_to",
+   "files": 2,
+   "identities": 5,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "temporal property: probability",
+   "files": 2,
+   "identities": 5,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "machine closure",
+   "files": 1,
+   "identities": 4,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "rankings",
+   "files": 1,
+   "identities": 4,
+   "sole_blocker": 0
+  },
+  {
+   "capability": "temporal property: always",
+   "files": 2,
+   "identities": 2,
+   "sole_blocker": 0
+  }
+ ],
+ "cheapest_additions": [
+  {
+   "add": [
+    "deadlock checking (deadlock = false absent)"
+   ],
+   "admitted": 15,
+   "capabilities": 1,
+   "of": 173
+  },
+  {
+   "add": [
+    "assumptions",
+    "deadlock checking (deadlock = false absent)"
+   ],
+   "admitted": 37,
+   "capabilities": 2,
+   "of": 173
+  },
+  {
+   "add": [
+    "assumptions",
+    "deadlock checking (deadlock = false absent)",
+    "no invariants"
+   ],
+   "admitted": 49,
+   "capabilities": 3,
+   "of": 173
+  },
+  {
+   "add": [
+    "assumptions",
+    "deadlock checking (deadlock = false absent)",
+    "no invariants",
+    "step properties"
+   ],
+   "admitted": 57,
+   "capabilities": 4,
+   "of": 173
+  },
+  {
+   "add": [
+    "assumptions",
+    "deadlock checking (deadlock = false absent)",
+    "no invariants",
+    "refinements",
+    "step properties"
+   ],
+   "admitted": 68,
+   "capabilities": 5,
+   "of": 173
+  },
+  {
+   "add": [
+    "assumptions",
+    "deadlock checking (deadlock = false absent)",
+    "expect set (any value, including ok)",
+    "no invariants",
+    "step properties",
+    "terminal states"
+   ],
+   "admitted": 80,
+   "capabilities": 6,
+   "of": 173
+  }
+ ],
+ "files_refused": 103,
+ "identities": 264,
+ "installation": {
+  "built_from": "eaf9880e8db90a9609b1385e4f6eab9b69958908",
+  "spock_sha256": "e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec740b"
+ },
+ "inventory_sha256": "2b19640fc3c090b59e68be3f16b5e9f8289e3cd7807e2e94936eb73ea1902392",
+ "load_failures": 82,
+ "overlap": {
+  "assumptions": {
+   "assumptions-only model": 7,
+   "constraints": 9,
+   "deadlock checking (deadlock = false absent)": 41,
+   "expect set (any value, including ok)": 1,
+   "fairness": 13,
+   "inductive invariants": 7,
+   "machine closure": 4,
+   "no invariants": 11,
+   "rankings": 4,
+   "refinements": 15,
+   "step properties": 17,
+   "symmetry": 7,
+   "temporal property: always": 1,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 4,
+   "temporal property: leads_to": 5,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "assumptions-only model": {
+   "assumptions": 7,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 7,
+   "expect set (any value, including ok)": 0,
+   "fairness": 0,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 7,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 0,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "constraints": {
+   "assumptions": 9,
+   "assumptions-only model": 0,
+   "deadlock checking (deadlock = false absent)": 9,
+   "expect set (any value, including ok)": 0,
+   "fairness": 7,
+   "inductive invariants": 5,
+   "machine closure": 4,
+   "no invariants": 1,
+   "rankings": 4,
+   "refinements": 5,
+   "step properties": 5,
+   "symmetry": 2,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 2,
+   "temporal property: leads_to": 4,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "deadlock checking (deadlock = false absent)": {
+   "assumptions": 41,
+   "assumptions-only model": 7,
+   "constraints": 9,
+   "expect set (any value, including ok)": 15,
+   "fairness": 10,
+   "inductive invariants": 1,
+   "machine closure": 0,
+   "no invariants": 41,
+   "rankings": 0,
+   "refinements": 11,
+   "step properties": 25,
+   "symmetry": 15,
+   "temporal property: always": 2,
+   "temporal property: branching": 7,
+   "temporal property: eventually": 8,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 2,
+   "temporal property: probability": 2,
+   "terminal states": 18
+  },
+  "expect set (any value, including ok)": {
+   "assumptions": 1,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 15,
+   "fairness": 2,
+   "inductive invariants": 2,
+   "machine closure": 0,
+   "no invariants": 21,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 9,
+   "symmetry": 1,
+   "temporal property: always": 0,
+   "temporal property: branching": 5,
+   "temporal property: eventually": 1,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 5,
+   "temporal property: probability": 3,
+   "terminal states": 10
+  },
+  "fairness": {
+   "assumptions": 13,
+   "assumptions-only model": 0,
+   "constraints": 7,
+   "deadlock checking (deadlock = false absent)": 10,
+   "expect set (any value, including ok)": 2,
+   "inductive invariants": 5,
+   "machine closure": 4,
+   "no invariants": 6,
+   "rankings": 4,
+   "refinements": 7,
+   "step properties": 10,
+   "symmetry": 2,
+   "temporal property: always": 2,
+   "temporal property: branching": 2,
+   "temporal property: eventually": 10,
+   "temporal property: leads_to": 5,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 2
+  },
+  "inductive invariants": {
+   "assumptions": 7,
+   "assumptions-only model": 0,
+   "constraints": 5,
+   "deadlock checking (deadlock = false absent)": 1,
+   "expect set (any value, including ok)": 2,
+   "fairness": 5,
+   "machine closure": 4,
+   "no invariants": 0,
+   "rankings": 4,
+   "refinements": 5,
+   "step properties": 5,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 4,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "machine closure": {
+   "assumptions": 4,
+   "assumptions-only model": 0,
+   "constraints": 4,
+   "deadlock checking (deadlock = false absent)": 0,
+   "expect set (any value, including ok)": 0,
+   "fairness": 4,
+   "inductive invariants": 4,
+   "no invariants": 0,
+   "rankings": 4,
+   "refinements": 4,
+   "step properties": 4,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 4,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "no invariants": {
+   "assumptions": 11,
+   "assumptions-only model": 7,
+   "constraints": 1,
+   "deadlock checking (deadlock = false absent)": 41,
+   "expect set (any value, including ok)": 21,
+   "fairness": 6,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "rankings": 0,
+   "refinements": 3,
+   "step properties": 19,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 13,
+   "temporal property: eventually": 3,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 9,
+   "temporal property: probability": 5,
+   "terminal states": 12
+  },
+  "rankings": {
+   "assumptions": 4,
+   "assumptions-only model": 0,
+   "constraints": 4,
+   "deadlock checking (deadlock = false absent)": 0,
+   "expect set (any value, including ok)": 0,
+   "fairness": 4,
+   "inductive invariants": 4,
+   "machine closure": 4,
+   "no invariants": 0,
+   "refinements": 4,
+   "step properties": 4,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 4,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "refinements": {
+   "assumptions": 15,
+   "assumptions-only model": 0,
+   "constraints": 5,
+   "deadlock checking (deadlock = false absent)": 11,
+   "expect set (any value, including ok)": 0,
+   "fairness": 7,
+   "inductive invariants": 5,
+   "machine closure": 4,
+   "no invariants": 3,
+   "rankings": 4,
+   "step properties": 24,
+   "symmetry": 5,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 5,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "step properties": {
+   "assumptions": 17,
+   "assumptions-only model": 0,
+   "constraints": 5,
+   "deadlock checking (deadlock = false absent)": 25,
+   "expect set (any value, including ok)": 9,
+   "fairness": 10,
+   "inductive invariants": 5,
+   "machine closure": 4,
+   "no invariants": 19,
+   "rankings": 4,
+   "refinements": 24,
+   "symmetry": 7,
+   "temporal property: always": 0,
+   "temporal property: branching": 1,
+   "temporal property: eventually": 1,
+   "temporal property: leads_to": 5,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 8
+  },
+  "symmetry": {
+   "assumptions": 7,
+   "assumptions-only model": 0,
+   "constraints": 2,
+   "deadlock checking (deadlock = false absent)": 15,
+   "expect set (any value, including ok)": 1,
+   "fairness": 2,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 0,
+   "rankings": 0,
+   "refinements": 5,
+   "step properties": 7,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "temporal property: always": {
+   "assumptions": 1,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 2,
+   "expect set (any value, including ok)": 0,
+   "fairness": 2,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 0,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 0,
+   "symmetry": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 2,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "temporal property: branching": {
+   "assumptions": 0,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 7,
+   "expect set (any value, including ok)": 5,
+   "fairness": 2,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 13,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 1,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 2
+  },
+  "temporal property: eventually": {
+   "assumptions": 4,
+   "assumptions-only model": 0,
+   "constraints": 2,
+   "deadlock checking (deadlock = false absent)": 8,
+   "expect set (any value, including ok)": 1,
+   "fairness": 10,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 3,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 1,
+   "symmetry": 0,
+   "temporal property: always": 2,
+   "temporal property: branching": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 2
+  },
+  "temporal property: leads_to": {
+   "assumptions": 5,
+   "assumptions-only model": 0,
+   "constraints": 4,
+   "deadlock checking (deadlock = false absent)": 0,
+   "expect set (any value, including ok)": 0,
+   "fairness": 5,
+   "inductive invariants": 4,
+   "machine closure": 4,
+   "no invariants": 0,
+   "rankings": 4,
+   "refinements": 5,
+   "step properties": 5,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "temporal property: past": {
+   "assumptions": 0,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 2,
+   "expect set (any value, including ok)": 5,
+   "fairness": 0,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 9,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 0,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: probability": 0,
+   "terminal states": 0
+  },
+  "temporal property: probability": {
+   "assumptions": 0,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 2,
+   "expect set (any value, including ok)": 3,
+   "fairness": 0,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 5,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 0,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 0,
+   "temporal property: eventually": 0,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "terminal states": 0
+  },
+  "terminal states": {
+   "assumptions": 0,
+   "assumptions-only model": 0,
+   "constraints": 0,
+   "deadlock checking (deadlock = false absent)": 18,
+   "expect set (any value, including ok)": 10,
+   "fairness": 2,
+   "inductive invariants": 0,
+   "machine closure": 0,
+   "no invariants": 12,
+   "rankings": 0,
+   "refinements": 0,
+   "step properties": 8,
+   "symmetry": 0,
+   "temporal property: always": 0,
+   "temporal property: branching": 2,
+   "temporal property: eventually": 2,
+   "temporal property: leads_to": 0,
+   "temporal property: past": 0,
+   "temporal property: probability": 0
+  }
+ },
+ "past_the_slice": {
+  "by_strict_outcome": {
+   "engine_certificate": 2,
+   "verifier_failure": 7
+  },
+  "identities": 9,
+  "why_not_certified": {
+   "B1/B2 verifier Some(1): RustSearchReadiness: 0.688s, 1041858560 bytes": 1,
+   "readiness_rejected: scope admission": 5,
+   "readiness_rejected: unsupported value BitVec": 1
+  }
+ },
+ "refused_by_slice": 173,
+ "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
+ "single_blocker": {
+  "assumptions": 6,
+  "deadlock checking (deadlock = false absent)": 15,
+  "expect set (any value, including ok)": 5,
+  "inductive invariants": 1,
+  "no invariants": 3,
+  "step properties": 1
+ },
+ "snapshot": "pinned",
+ "validation": {
+  "agreement": "every refusal has a blocker, every identity past the slice has none",
+  "mismatches": 0
+ }
+}

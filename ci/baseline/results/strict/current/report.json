@@ -1,0 +1,53 @@
+{
+ "b3": {
+  "answers": {
+   "engine_certificate:safe": 1,
+   "engine_certificate:violation": 1
+  },
+  "outcomes": {
+   "engine_certificate": 2,
+   "load_failure": 7,
+   "unsupported": 275,
+   "verifier_failure": 10
+  }
+ },
+ "certified_where_rust_has_no_answer": [],
+ "cost": {
+  "identities_run": 294,
+  "leader_peak_bytes_max": 7759609856,
+  "lean_guard_peak_bytes_max": 0,
+  "wall_s_by_outcome": {
+   "engine_certificate": 176.9,
+   "load_failure": 11.6,
+   "unsupported": 465.9,
+   "verifier_failure": 166.9
+  },
+  "wall_s_max": 88.77,
+  "wall_s_median": 1.663,
+  "wall_s_total": 813.5
+ },
+ "disagreements": [],
+ "identities": 294,
+ "legacy": {
+  "identities": 294,
+  "reason": "no installation prints the in-tree strict envelope: it needs `certified-check` built by formal/experimental/certified `build` (lake) beside a CLI built from the same commit, and none exists on this host",
+  "status": "unavailable"
+ },
+ "pin_binding": "A certified answer, and a legacy incomplete report, must name tools equal to the installation's pins. A refusal or failure prints no tool identity, so those rows are bound only by the runner's check of the installation before and after each identity's run.",
+ "readiness_rejected": {
+  "by_reason": {
+   "plain check": 1,
+   "scope admission": 5,
+   "unknown Type Rational": 2,
+   "unsupported value BitVec": 1
+  },
+  "files": 7,
+  "identities": 9
+ },
+ "revision": "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c",
+ "scope_admission": {
+  "files": 3,
+  "identities": 5
+ },
+ "snapshot": "current"
+}
