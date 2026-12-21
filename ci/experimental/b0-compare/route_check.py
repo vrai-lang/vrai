@@ -20,7 +20,7 @@ import io
 import time
 from pathlib import Path
 
-import eligibility
+import frozen
 
 LEAF = """import B0V1Route
 import SurfaceQuote
@@ -142,21 +142,21 @@ def main(argv: list[str]) -> int:
     with_cli = len(argv) > 5 and argv[5] == "--cli"
     out.mkdir(parents=True, exist_ok=True)
     cache = out / "_corpus"
-    rows = []
-    for name in eligibility.SNAPSHOTS:
-        snap = json.loads(subprocess.check_output(["git", "show", f"origin/main:ci/baseline/snapshots/{name}.json"], cwd=repo))
-        root = corpus(repo, name, snap["revision"], cache)
-        for ident in snap["identities"]:
-            rows.append((name, snap["revision"], root, ident))
+    inventory, _ = frozen.load()
+    roots = {}
+    for ident in inventory:
+        snap = (ident["snapshot"], ident["revision"])
+        if snap not in roots:
+            roots[snap] = corpus(repo, ident["snapshot"], ident["revision"], cache)
+    rows = [(i["snapshot"], i["revision"], roots[(i["snapshot"], i["revision"])], i) for i in inventory]
     rows.sort(key=lambda r: (r[0], r[3]["entry"], r[3]["model"]))
     mine = rows[shard::shards]
     done = []
     with (out / f"route-{shard}.jsonl").open("w") as sink:
         for name, rev, root, ident in mine:
             entry, model = ident["entry"], ident["model"]
-            src = (root / "spock" / entry).read_bytes()
-            ok, clause, _ = eligibility.eligibility(entry, ident["graph"], ident["base_chain"], model, src)
-            row = dict(snapshot=name, entry=entry, model=model, static_eligible=ok, static_clause=clause)
+            row = dict(snapshot=name, revision=rev, entry=entry, model=model, source_sha256=ident["source_sha256"],
+                       static_eligible=ident["eligible"], static_clause=ident["first_failed_clause"])
             row.update(route(install, root / "spock", entry, model, out / "_work" / f"{shard}", 300))
             if with_cli:
                 row.update(cli(install, root / "spock", entry, model, 90))

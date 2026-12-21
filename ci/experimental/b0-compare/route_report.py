@@ -6,16 +6,39 @@ import json
 from pathlib import Path
 import sys
 
+import frozen
+
+
+def mismatches(rows: list[dict], inventory: list[dict]) -> list[str]:
+    """Every way the shard rows depart from the frozen inventory, as one line each."""
+    want = {frozen.key(i): i for i in inventory}
+    got: dict[tuple, list[dict]] = {}
+    for r in rows:
+        got.setdefault(frozen.key(r), []).append(r)
+    out = [f"unexpected identity {k}" for k in sorted(set(got) - set(want))]
+    out += [f"missing identity {k}" for k in sorted(set(want) - set(got))]
+    out += [f"duplicate identity {k}" for k, v in sorted(got.items()) if len(v) > 1]
+    for k in sorted(set(want) & set(got)):
+        i, r = want[k], got[k][0]
+        for mine, theirs in (("revision", "revision"), ("source_sha256", "source_sha256"),
+                             ("static_eligible", "eligible"), ("static_clause", "first_failed_clause")):
+            if r.get(mine) != i[theirs]:
+                out.append(f"{mine} differs for {k}")
+    return out
+
 
 def main(folder: Path, expected: int) -> int:
     rows = []
     for f in sorted(folder.glob("**/route-*.jsonl")):
         rows += [json.loads(l) for l in f.read_text().splitlines() if l]
-    keys = {(r["snapshot"], r["entry"], r["model"]) for r in rows}
-    if len(rows) != expected or len(keys) != expected:
-        print(f"incomplete: {len(rows)} rows, {len(keys)} distinct, expected {expected}", file=sys.stderr)
+    inventory, digest = frozen.load()
+    bad = mismatches(rows, inventory)
+    if len(inventory) != expected or bad:
+        print(f"shards differ from the frozen inventory {digest} ({len(inventory)} identities, expected {expected}): "
+              f"{len(bad)} mismatches", file=sys.stderr)
+        print("\n".join(bad[:20]), file=sys.stderr)
         return 1
-    lines = ["# Static rule against the installed route", "",
+    lines = ["# Static rule against the installed route", "", f"Frozen inventory sha256 {digest}, {len(rows)} identities.", "",
              "| Snapshot | Static first clause | Route | Identities |", "|---|---|---|---:|"]
     tab = collections.Counter((r["snapshot"], r["static_clause"] or "eligible", r["route"]) for r in rows)
     for (s, c, rt), n in sorted(tab.items()):

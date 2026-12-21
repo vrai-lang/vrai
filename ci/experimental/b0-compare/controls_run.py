@@ -18,13 +18,6 @@ import time
 
 import pairing
 
-MODELS = ("b0_safe", "b0_bad", "continuation_free")
-EXPECT = {
-    "b0_safe": ("vrai.b0-source/1", 0, 0),
-    "b0_bad": ("vrai.b0-source/1", 12, 1),
-    "continuation_free": ("vrai.recording/1", 0, 0),
-}
-
 
 def timed(cmd: list[str], cwd: Path | None = None, stdout=None, stderr=None, env=None,
           watch: Path | None = None) -> tuple[int, float, int, dict[str, bytes]]:
@@ -76,7 +69,7 @@ def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
     (round_ / "reports").mkdir(parents=True)
     (round_ / "logs").mkdir()
     rows, bad = [], 0
-    for model in MODELS:
+    for model in pairing.MODELS:
         report, stderr = round_ / "reports" / f"{model}.json", round_ / "logs" / f"{model}.stderr"
         stage = round_ / "tmp" / model
         stage.mkdir(parents=True)
@@ -86,14 +79,16 @@ def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
             stdout=report.open("xb"), stderr=stderr.open("xb"), env=dict(os.environ, TMPDIR=str(stage)), watch=stage)
         (round_ / "logs" / f"{model}.exit").write_text(f"{rc}\n")
         doc = json.loads(report.read_bytes())
-        contract, engine_exit, strict_exit = EXPECT[model]
+        contract, engine_exit, strict_exit, verdict = pairing.EXPECT[model]
         row = dict(model=model, strict_exit=rc, wall_s=wall, peak_bytes=peak, receipt_bytes=report.stat().st_size,
                    contract=doc.get("claim", {}).get("contract"), expected_contract=contract,
-                   expected_strict_exit=strict_exit, report=doc)
+                   expected_strict_exit=strict_exit, expected_engine_exit=engine_exit, expected_verdict=verdict,
+                   report=doc)
         row["reference"] = reference(checker, round_, doc, packets) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
         if row["reference"] is not None:
             row["pair"] = pairing.pair(doc, rc, row["reference"], wall, peak, report.stat().st_size)
-        ok = rc == strict_exit and row["contract"] == contract
+        row["problems"] = pairing.judge(model, rc, doc)
+        ok = not row["problems"]
         bad += not ok
         row["as_expected"] = ok
         rows.append(row)

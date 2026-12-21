@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import eligibility
+import pairing
 
 HERE = Path(__file__).resolve().parent
 COLUMNS = ("legacy_verdict", "source_verdict", "receipt_contract", "wall_s", "peak_bytes", "receipt_bytes")
@@ -71,21 +72,21 @@ def main(out: Path) -> int:
 def controls(path: Path, out: Path) -> int:
     """Report the disclosed positive and negative controls. These are not corpus identities."""
     rows = json.loads(path.read_text())
+    problems = pairing.verify(rows)
     lines = ["# B0 paired comparison, disclosed controls", "",
              "| Model | Contract | Strict exit | Source verdict | Legacy verdict | Wall s | Peak bytes | Receipt bytes | Disagreement |",
              "|---|---|---:|---|---|---:|---:|---:|---|"]
-    bad = 0
     for r in rows:
         p = r.get("pair")
         lines.append(f"| {r['model']} | {r['contract']} | {r['strict_exit']} | {r['report'].get('verdict')} | "
                      f"{p['legacy_verdict'] if p else 'no pair (recording contract)'} | {r['wall_s']} | {r['peak_bytes']} | "
                      f"{r['receipt_bytes']} | {(p['disagreement'] or 'none') if p else 'n/a'} |")
-        bad += (not r["as_expected"]) or bool(p and p["disagreement"])
+    lines += ["", f"Control problems: {len(problems)}"] + [f"* {x}" for x in problems]
     lines += ["", "Controls outside the corpus; no corpus result follows from them."]
     out.mkdir(parents=True, exist_ok=True)
     (out / "controls.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-    return 1 if bad else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
