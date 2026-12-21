@@ -17,7 +17,7 @@ def inventory() -> dict[str, str]:
 
 
 def main() -> None:
-    lane, lean, library, phase, expected = sys.argv[1:]
+    bootstrap, lane, lane_pin, guard_pin, lean, library, phase, expected = sys.argv[1:]
     outputs = {
         "B1Select": {"proposal.json"},
         "B1Provider": {"B1Provider.olean"},
@@ -28,7 +28,10 @@ def main() -> None:
         sys.exit("unexpected checker inputs")
     if phase == "B1Emit":
         library += ":" + str(Path.cwd())
-    cmd = [sys.executable, "-IB", lane, "--lean-path", library, lean,
+    # -B alone still permits cached imports. Execute the embedded loader,
+    # which checks both source buffers before the lane can request a slot.
+    cmd = [sys.executable, "-IBS", "-c", bootstrap, lane, lane_pin, guard_pin,
+           "--lean-path", library, lean,
            "-j1", "-M16384", "-s65536", "-DwarningAsError=true"]
     if phase == "B1Provider":
         cmd.extend(["-o", "B1Provider.olean"])

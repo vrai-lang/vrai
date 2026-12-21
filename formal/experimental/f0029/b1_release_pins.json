@@ -1,5 +1,6 @@
 {
-  "parent": "c4917fbb3ca54df1b2404633d73e2e06dd6ddfb5",
+  "parent": "06067b8166660752b497f4829a60dc328d657db2",
+  "bootstrap": "99d6c0db8530cf9f522b103820719bccc6632e370e8271635c69e59301b68255",
   "provider": "02cabdba38586cd56664026cc72b27af21a72d19",
   "contract": "vrai.b1-source/1",
   "foundation_sources": "17fd38574f090c9bf956ffe5a0361ccca58cee261219fef5619cf711321041b3",
@@ -35,7 +36,7 @@
   },
   "components": {
     "provider": "bb084d953f2a5f8aafd7c77eb10346a6f4550f75",
-    "rust": "67369791386aca1d88086b117d4771f897ac99fd"
+    "rust": "5887646b7995aedb9724c01937ec5ae21c5a3f4b"
   },
   "provisioned": {
     "guards": "/Users/vera/github/vrai/.codex-fleet/delivery-v2",

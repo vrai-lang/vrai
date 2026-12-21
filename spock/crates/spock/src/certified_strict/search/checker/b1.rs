@@ -21,12 +21,52 @@ use std::{
 };
 
 const ADAPTER: &str = include_str!("phase.py");
+const GUARD_SOURCE: &str = include_str!("guard_source.py");
 const PROOF: &str = "B1Provider.olean";
 const PROPOSAL: &str = "proposal.json";
 
-pub(super) struct Runtime {
+// All /3 phases use the same source loader as the private /1 and /2
+// launcher. The compiler and shared admission files remain Ops-owned.
+// Retain digests from the sealed manifest, never from an execution-time read.
+struct GuardedLean {
     lane: PathBuf,
+    lane_pin: Digest,
+    guard_pin: Digest,
     lean: PathBuf,
+}
+
+impl GuardedLean {
+    fn from_manifest(manifest: &Manifest) -> Result<Self> {
+        let tool = |name: &str| -> Result<(PathBuf, Digest)> {
+            let mut matches = manifest
+                .hashes
+                .iter()
+                .filter(|(path, _)| path.is_absolute() && path.ends_with(name));
+            let (path, digest) = matches.next().context("missing B1 tool")?;
+            ensure!(matches.next().is_none(), "ambiguous B1 tool");
+            Ok((path.clone(), digest.clone()))
+        };
+        let (lane, lane_pin) = tool("lane_lean.py")?;
+        let (guard, guard_pin) = tool("lean_guard.py")?;
+        ensure!(lane.with_file_name("lean_guard.py") == guard, "wrong guard");
+        let (lean, _) = tool("lean")?;
+        Ok(Self { lane, lane_pin, guard_pin, lean })
+    }
+
+    fn adapter(&self, python: &Path) -> Command {
+        let mut cmd = Command::new(python);
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .args(["-IBS", "-c", ADAPTER, GUARD_SOURCE])
+            .arg(&self.lane)
+            .args([self.lane_pin.as_str(), self.guard_pin.as_str()])
+            .arg(&self.lean);
+        cmd
+    }
+}
+
+pub(super) struct Runtime {
+    tools: GuardedLean,
     leaves: BTreeMap<PathBuf, Digest>,
 }
 
@@ -64,14 +104,6 @@ impl Runtime {
                     == "50f7d26860232f6ae48180fff3e791d59ea6192710a3418dd92e7b762cbce234",
             "unexpected B1 library"
         );
-        let tool = |name: &str| -> Result<PathBuf> {
-            let mut matches = files.keys().filter(|p| p.is_absolute() && p.ends_with(name));
-            let path = matches.next().context("missing B1 tool")?;
-            ensure!(matches.next().is_none(), "ambiguous B1 tool");
-            Ok(path.clone())
-        };
-        let lane = tool("lane_lean.py")?;
-        ensure!(lane.with_file_name("lean_guard.py") == tool("lean_guard.py")?, "wrong guard");
         let leaves = files
             .iter()
             .filter(|(name, _)| {
@@ -79,7 +111,7 @@ impl Runtime {
             })
             .map(|(name, hash)| (name.clone(), hash.clone()))
             .collect();
-        Ok(Some(Self { lane, lean: tool("lean")?, leaves }))
+        Ok(Some(Self { tools: GuardedLean::from_manifest(manifest)?, leaves }))
     }
 }
 
@@ -165,16 +197,8 @@ impl<'a> Job<'a> {
                 && !self.root.as_os_str().as_encoded_bytes().contains(&b':'),
             "ambiguous Lean path"
         );
-        let mut cmd = Command::new(&checker.python);
-        cmd.current_dir(self.root)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .args(["-IB", "-c", ADAPTER])
-            .arg(&runtime.lane)
-            .arg(&runtime.lean)
-            .arg(library)
-            .arg(name)
-            .arg(serde_json::to_string(&self.files)?);
+        let mut cmd = runtime.tools.adapter(&checker.python);
+        cmd.current_dir(self.root).arg(library).arg(name).arg(serde_json::to_string(&self.files)?);
         let output = deadline::output(&mut cmd, self.end).map_err(failure)?;
         checker.reseal()?;
         ensure!(read(&base.join(&leaf))? == source, "B1 leaf changed");
@@ -284,6 +308,44 @@ fn checked_reply(bytes: &[u8], input: &Digest, run: &str, model: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phase_receives_the_sealed_source_pair_and_isolated_interpreter() -> Result<()> {
+        let lane = PathBuf::from("/shared/lane_lean.py");
+        let guard = lane.with_file_name("lean_guard.py");
+        let lean = PathBuf::from("/toolchain/bin/lean");
+        let lane_pin = sha256(b"entry").map_err(failure)?;
+        let guard_pin = sha256(b"admission").map_err(failure)?;
+        let mut manifest = Manifest {
+            python: PathBuf::from("/toolchain/python"),
+            hashes: BTreeMap::from([
+                (lane.clone(), lane_pin.clone()),
+                (guard.clone(), guard_pin.clone()),
+                (lean.clone(), sha256(b"compiler").map_err(failure)?),
+            ]),
+            deadlock_replay: None,
+        };
+        let cmd = GuardedLean::from_manifest(&manifest)?.adapter(&manifest.python);
+        assert_eq!(cmd.get_program(), manifest.python.as_os_str());
+        let expected = [
+            "-IBS",
+            "-c",
+            ADAPTER,
+            GUARD_SOURCE,
+            lane.to_str().unwrap(),
+            lane_pin.as_str(),
+            guard_pin.as_str(),
+            lean.to_str().unwrap(),
+        ];
+        assert!(cmd.get_args().eq(expected.map(std::ffi::OsStr::new)));
+        manifest.hashes.insert(PathBuf::from("/other/lean_guard.py"), guard_pin);
+        assert!(GuardedLean::from_manifest(&manifest).is_err());
+        manifest.hashes.remove(&guard);
+        assert!(GuardedLean::from_manifest(&manifest).is_err());
+        manifest.hashes.remove(Path::new("/other/lean_guard.py"));
+        assert!(GuardedLean::from_manifest(&manifest).is_err());
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[test]

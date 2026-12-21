@@ -10,9 +10,16 @@ Ops provisions and protects the exact canonical external paths in the pin file.
 Python, stock Lean and the shared lane_lean/lean_guard pair remain prerequisites
 for the life of this private installation. Never relocate or copy the guards.
 Their directory owns the shared admission locks. The /1 and /2 launcher and
-the embedded /3 adapter both use that same pair. The compiled checker digest
-binds paths and bytes to report tool identity. This assumes host custody during
-execution and makes no portability or installed acceptance claim.
+the embedded /3 selector, provider and emitter use one source bootstrap. It
+checks both buffers before executing either, binds the guard in memory and
+preserves both canonical filenames. Python's bytecode cache and import search
+do not select either guard. The compiled checker digest binds paths and bytes
+to report tool identity. Python and its standard library, stock Lean and host
+custody during execution remain prerequisites. This is a private build only.
+
+This source-selection guarantee covers installed execution. The two cold
+builders still invoke the provisioned lane directly under Ops host custody.
+No changes apply to the retained diagnostics or the frozen OPS-96 installation.
 
 Preserve the cold build directory with rustc dependency evidence and record
 the build.json digest independently for verify. No search or activation here.
@@ -36,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PROVIDER = HERE.parent / "b1provider"
 SELECTOR = HERE.parent / "driver-compat/B1Select.lean"
+BOOTSTRAP = ROOT / "spock/crates/spock/src/certified_strict/search/checker/guard_source.py"
 PINS = json.loads((HERE / "b1_release_pins.json").read_bytes())
 BASE = runpy.run_path(str(HERE / "rust_search_stage.py"))
 B1 = runpy.run_path(str(PROVIDER / "build.py"))
@@ -60,16 +68,16 @@ def candidate(head: str) -> None:
                        parent, revision).removesuffix("\0").split("\0"))
 
     expected = {str((HERE / file).relative_to(ROOT)) for file in (
-        "b1_release.py", "b1_release.just", "b1_release_pins.json", "test_b1_release.py")}
-    for name, rev in PINS["components"].items():
-        paths = delta(rev)
-        prefix = "formal/experimental/b1provider/" if name == "provider" else "spock/"
-        require(git("show", "-s", "--format=%P", rev) == parent and
-                all(p.startswith(prefix) for p in paths) and not paths & expected,
-                f"component scope or base differs: {name}")
-        git("diff", "--exit-code", "--no-ext-diff", rev, head, "--", *sorted(paths))
-        expected.update(paths)
-    require(delta(head) == expected, "unexpected assembly delta")
+        "b1_release.py", "b1_release.just", "b1_release_pins.json", "test_guard_source.py")}
+    # This correction stacks on the exact OPS-107 candidate.
+    git("diff", "--exit-code", "--no-ext-diff", PINS["components"]["provider"], parent,
+        "--", "formal/experimental/b1provider")
+    rust = PINS["components"]["rust"]
+    paths = delta(rust)
+    require(git("show", "-s", "--format=%P", rust) == parent and
+            all(p.startswith("spock/") for p in paths), "wrong Rust scope or parent")
+    git("diff", "--exit-code", "--no-ext-diff", rust, head, "--", "spock")
+    require(delta(head) == expected | paths, "unexpected assembly delta")
 
 
 def provisioned(path: Path, expected: Path, pin: str) -> None:
@@ -106,6 +114,7 @@ def provider(tools: Tools, out: Path | None = None) -> None:
 
 
 def preflight(tools: Tools) -> None:
+    pinned(BOOTSTRAP, PINS["bootstrap"])
     require(B1["PROVIDER"] == PINS["provider"] and B1["LIBRARY"] == PINS["library"]
             and BASE["PIN"] == PINS["foundation_sources"], "incompatible source pins")
     pinned(PROVIDER / "sources.json", PINS["sources"])
@@ -156,16 +165,22 @@ def library(root: Path) -> dict[str, str]:
     return {"b1/lib/" + f: pin for f, pin in files.items()}
 
 
+def guard_command(tools: Tools) -> list[str]:
+    source = pinned(BOOTSTRAP, PINS["bootstrap"]).decode("utf-8")
+    return [str(tools.python), "-IBS", "-c", source, str(tools.lane),
+            PINS["tools"]["lane_lean.py"], PINS["tools"]["lean_guard.py"]]
+
+
 def launcher(tools: Tools) -> bytes:
     # The old reader supplies only LEAN_PATH and rejects any compiler stderr.
     # Require exactly one successful lane record, never suppress diagnostics.
-    return f"""#!{tools.python} -IB
+    return f"""#!{tools.python} -IBS
 import json, os, subprocess, sys
 from pathlib import Path
 expected = str(Path.cwd()) + ":" + str(Path(__file__).parent / "modules")
 if os.environ.get("LEAN_PATH") != expected:
     sys.exit("unsealed module path")
-run = subprocess.run([sys.executable, "-IB", {str(tools.lane)!r}, "--lean-path",
+run = subprocess.run([*{guard_command(tools)!r}, "--lean-path",
                       expected, {str(tools.lean)!r}, *sys.argv[1:]], stderr=subprocess.PIPE,
                      env={{"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}})
 if run.returncode:
@@ -266,7 +281,7 @@ def component_tests(tools: Tools, target: Path) -> None:
                           env=cargo_env(), stdout=subprocess.PIPE, text=True)
     print(unit.stdout, flush=True)
     unit.check_returncode()
-    require("test result: ok. 6 passed; 0 failed;" in unit.stdout, "missing B1 unit tests")
+    require("test result: ok. 7 passed; 0 failed;" in unit.stdout, "missing B1 unit tests")
 
 
 def build_tools(tools: Tools, root: Path, seal: str, target: Path) -> None:
