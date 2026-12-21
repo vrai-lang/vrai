@@ -135,6 +135,82 @@ class RealRuns(unittest.TestCase):
         self.assertEqual(result.requests, {REQ[0]: Status.OPEN})
 
 
+class Withheld(unittest.TestCase):
+    # Preserve the real engine results. Replace the old verdict with the three
+    # observed exit-15 forms from strict acceptance run 50804992522.
+    NESTED = "unsupported: nested action continuation (Rust and IR evaluator order, #608)"
+    CLOSURE = "no reviewed deadlock-enabled closure proof for this source and model"
+    REPLAY = "no reviewed deadlock-enabled replay for this installation, source and outcome"
+
+    def envelope(self, reason, source="safe"):
+        data, _ = fixture(source)
+        del data["claim"]
+        data.update(verdict="incomplete", exit=15, evidence=None, error=reason)
+        if reason == self.NESTED:
+            data["order"] = dict(status="unsupported", reason="nested_action_continuation",
+                                 ir_sha256="a" * 64, packet_sha256="b" * 64)
+        return data
+
+    def test_observed_refusals_keep_the_engine_result_but_answer_no_request(self):
+        for reason, source in ((self.NESTED, "safe"), (self.NESTED, "violation"),
+                               (self.CLOSURE, "safe"), (self.REPLAY, "violation")):
+            with self.subTest(reason=reason, source=source):
+                data = self.envelope(reason, source)
+                result = score(data, 15, model=data["engine"]["report"]["model"])
+                self.assertEqual((result.outcome, result.verdict, result.requests, result.engine_exit),
+                                 (Outcome.UNSUPPORTED, None, UNRUN, data["engine"]["exit"]))
+
+    def rejected(self, data, **kwargs):
+        result = score(data, 15, **kwargs)
+        self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE)
+        self.assertTrue(result.detail.startswith("report contract,"), result.detail)
+
+    def test_unreviewed_deadlock_is_unsupported_only_with_a_trace(self):
+        data = self.envelope(self.REPLAY, "violation")
+        data["engine"]["exit"] = 11
+        report = data["engine"]["report"]
+        report["outcome"] = {"kind": "deadlock"}
+        self.assertEqual(score(data, 15, model="two_procs").outcome, Outcome.UNSUPPORTED)
+        report["trace"] = []
+        self.rejected(data, model="two_procs")
+
+    def test_guard_refusal_order(self):
+        for change in (dict(reason="other"), dict(status="eligible"), dict(ir_sha256="a" * 63),
+                       dict(packet_sha256="z" * 64), dict(extra=None)):
+            data = self.envelope(self.NESTED)
+            data["order"].update(change)
+            self.rejected(data)
+
+    def test_guard_refusal_subject(self):
+        data = self.envelope(self.CLOSURE)
+        self.rejected(data, model="other")
+        self.rejected(data, entry="other.spock")
+        self.rejected(dict(data, invocation=None))
+        self.rejected(dict(data, files=[]))
+
+    def test_guard_refusal_engine(self):
+        self.rejected(self.envelope(self.REPLAY))
+        data = self.envelope(self.CLOSURE)
+        self.rejected(dict(data, engine=None))
+        self.rejected(dict(data, engine=dict(data["engine"], exit=False)))
+        data["engine"]["report"]["outcome"] = {"kind": "deadlock"}
+        self.rejected(data)
+
+    def test_refusal_does_not_admit_a_claim_or_widen_other_envelopes(self):
+        data = self.envelope(self.NESTED)
+        self.rejected(data, flavor="legacy")
+        self.rejected(dict(data, claim=None))
+        self.rejected(dict(data, evidence={}))
+        self.rejected(dict(data, error=self.CLOSURE))
+        self.rejected(dict(data, error=self.NESTED + " suffix"))
+        self.rejected(dict(data, error=strict.CAPTURE_ONLY))
+        self.rejected(dict(data, extra=None))
+        certified, _ = fixture("safe")
+        certified["order"] = data.pop("order")
+        self.rejected(data)
+        self.assertEqual(score(certified, 0).outcome, Outcome.VERIFIER_FAILURE)
+
+
 class Shapes(unittest.TestCase):
     def test_an_installation_without_a_verifier_never_answers(self):
         capture_only = {"verdict": "incomplete", "exit": 15, "evidence": None, "invocation": "r", "files": [],
@@ -415,7 +491,8 @@ for _name, (_base, _change, _kwargs) in LEGACY_GUARDS.items():
     setattr(Guards, f"test_guard_legacy_{_name}", guard_test(_name, _base, _change, _kwargs))
 
 
-EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate"}
+EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate",
+                "refusal_order", "refusal_subject", "refusal_engine"}
 
 
 if __name__ == "__main__":
