@@ -19,16 +19,21 @@ model probe {{ init = S::init; next = S::next; invariants = [S::inv]; }}
 
 
 def export(install: Path, out: Path) -> None:
+    original = DIE.read_text()
+    fields = "    big: 0..=5,\n    small: 0..=3,"
+    if original.count(fields) != 1:
+        raise ValueError("expected one ordered state declaration")
     sources = {
         "single": sample("x: Int", "x: 7"),
         "mixed": sample("x: Int, ready: Bool, y: 0..=9", "x: 7, ready: true, y: 2"),
         "permuted": sample("y: 0..=9, x: Int, ready: Bool", "y: 2, x: 7, ready: true"),
-        "die_hard": DIE.read_text(),
+        "die_hard": original,
+        "mirrored": original.replace(fields, "    small: 0..=3,\n    big: 0..=5,"),
     }
     for name, source in sources.items():
         root = out / name
         root.mkdir()
-        filename = "die_hard.spock" if name == "die_hard" else "probe.spock"
+        filename = "die_hard.spock" if name in ("die_hard", "mirrored") else "probe.spock"
         (root / filename).write_text(source)
         graph = subprocess.run([install / "surface_ast_dump", filename], cwd=root,
                                capture_output=True, check=True).stdout

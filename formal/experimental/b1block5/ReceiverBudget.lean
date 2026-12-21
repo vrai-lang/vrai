@@ -129,4 +129,34 @@ theorem Inside.budget (i : Inside h f u) (s : Formed g c h q) (bound : Within q.
   exact ⟨child,cost,⟨root,_,more,hit,atCall,rfl,by omega,by omega,hd,hn⟩,
     (room.2 child List.mem_cons_self).1,(room.2 child List.mem_cons_self).2⟩
 
+-- Follow an explicit assignment through the original branch and record.
+-- The assignment wrapper itself is also charged by the scalar meter.
+def WrittenField (e : Expr) (x : Ident) (rhs : Expr) : Prop :=
+  ∃ path fs base sp, e = .mk (.struct path [] fs base) sp ∧
+    fs.find? (·.1.text == x.text) = some (x,some rhs)
+
+theorem Inside.fieldSize (i : Inside h f u) (size : bodySize t f = some root)
+    {x rhs} (field : WrittenField u.tail x rhs) :
+    ∃ child, measure t 238 false true rhs = some child ∧
+      child.height + 5 ≤ root.height ∧ child.expanded + 5 ≤ root.expanded := by
+  obtain ⟨arm,ok,d,n⟩ := i.armSize size
+  rw [Use.arm,measure,block] at ok
+  simp only [List.mapM_cons,List.mapM_nil,bind,Option.bind_eq_some_iff,Option.pure_def,
+    Option.some.injEq] at ok
+  obtain ⟨_,_,_,⟨_,_,_,rfl,rfl⟩,tail,hit,rfl⟩ := ok
+  obtain ⟨path,fs,base,sp,eq,found⟩ := field
+  rw [eq,measure] at hit
+  simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
+  obtain ⟨fields,read,rfl⟩ := hit
+  obtain ⟨slot,here,val⟩ := mapped read (List.mem_of_find?_eq_some found)
+  simp only [Option.bind_eq_some_iff,Option.some.injEq] at val
+  obtain ⟨child,atChild,rfl⟩ := val
+  have mem := List.mem_append_left (base.toList.map fun _ => leaf) here
+  have := underMax mem Size.height
+  have := underMax mem Size.expanded
+  refine ⟨child,atChild,?_⟩
+  simp only [node,List.cons_append,List.nil_append,maxOf,List.map_cons,List.map_nil,
+    List.foldr_cons,List.foldr_nil] at *
+  omega
+
 end B1.V1.Receiver

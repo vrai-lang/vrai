@@ -61,7 +61,7 @@ theorem setup :
     cases List.mem_singleton.mp mem
     exact .tail (.cond (.lt (.path _ _ _) (.path _ _ _)) (.path _ _ _) (.path _ _ _))
 
-private theorem inside {u : Use} {i : Nat} (pos : arms.1[i]? = some u.arm) :
+theorem inside {u : Use} {i : Nat} (pos : arms.1[i]? = some u.arm) :
     Inside d.h next u := by
   refine ⟨List.mem_of_getElem? (i := 1) (by rfl'),rfl,rfl,rfl,
     arms.1,arms.2.1,arms.2.2,rfl,List.mem_of_getElem? pos⟩
