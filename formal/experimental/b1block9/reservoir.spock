@@ -1,0 +1,48 @@
+impl Reservoir {
+    fn unused(self) -> Bool { self.live }
+
+    action next(self) -> Reservoir {
+        any {
+            Self { ..self, tank: self.tank },
+            {
+                require self.live;
+                let unused = 9223372036854775807 + self.tank;
+                Self { ..self, reserve: 0 }
+            },
+            {
+                let tank = fill(self.tank, self.reserve);
+                let reserve = self.reserve - (tank - self.tank);
+                Reservoir { live: !self.live, tank, reserve }
+            },
+            Self { ..self, reserve: self.reserve },
+        }
+    }
+
+    fn level(self) -> Bool { self.tank < 6 }
+
+    action init() -> Reservoir {
+        Reservoir { live: false, tank: 2, reserve: 1 }
+    }
+}
+
+struct Reservoir {
+    reserve: 0..=3,
+    live: Bool,
+    tank: 0..=5,
+}
+
+fn clamp(x: Int, limit: Int) -> Int {
+    if x < limit { x } else { limit }
+}
+
+fn fill(tank: Int, reserve: Int) -> Int {
+    let tank = tank + reserve;
+    clamp(tank, 5)
+}
+
+model reservoir {
+    init = Reservoir::init;
+    next = Reservoir::next;
+    invariants = [Reservoir::level, Reservoir::level];
+    deadlock = true;
+}

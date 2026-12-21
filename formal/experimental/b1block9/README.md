@@ -1,10 +1,110 @@
-# F0029 scalar action bodies, Block 9 CP2
+# F0029 scalar actions, Block 9 CP4
 
-The intended consumer is the B1 action reader inside the experimental
-certification driver. The generic proof is frozen at 14315ba24. It stops
-at the body read inside `Machine.runBlock`. No driver behavior changes.
+The intended consumer is the B1 action reader in the experimental
+certification driver. The generic proof at 0d79ff57d predates the
+Reservoir export. Both exports now reach `Machine.runBlock` for
+both actions. No driver behavior changes.
 
-## What the compiler establishes
+## CP3 result
+
+`Actions.roots` in `ActionPair.lean` starts from formation, independent
+bounds, ready source load, state equality and `SetupProof.Aligned`.
+It derives the selected original declarations and `BuiltPair`. For
+any common method and helper tables, the two reads return helpers
+with the original keys and empty parameters. Each step has
+`Machine.Body` evidence. The same step agrees with the source at
+every machine depth, for every matching pre-state for next. The
+observation preserves candidate order, duplicates and the fault bit.
+It cannot recover a first fault's position.
+
+* `ActionAssembly.lean` consumes the nine generic record modules
+  through `B1RecordRun` at 6917014ae1b8e5874e9e923e634257dbef937ac4.
+  This commit and the setup pin have the same setup tree.
+  Formation supplies field spelling through `Assembly.legal`.
+  `Assembly.shape` recovers the literal. The world and runtime give
+  `Input` and `Visible` in the two modes. The current method-mode
+  `Receiver.compile` provides scalar children, and the receiver-free
+  initializer has only literal fields. The adapter projects
+  `Plan.read`, `Plan.check` and both cases of `Outcome` from
+  `Assembly.agreement`. It discharges the whole `Records` interface.
+* `ActionMethods.lean` inverts the scheduled lexical traversal.
+  The impl sees the complete reverse signature table from free
+  declarations in relative order. All original methods are read,
+  including unused Boolean methods.
+* `ActionSelect.lean` derives each lookup, declaration guards, lexical
+  body reading and cost membership. The charge comes from the method
+  list in the original bounded total. There are no extra site roots.
+  Every other method is a parameterless Boolean function with a
+  receiver. Request occurrences stay separate from declarations.
+* `ActionRunBlock.lean` connects the body proof to the actual producer,
+  passing the unscoped layout. Empty parameters yield empty arguments,
+  so the producer applies `scope [] []` exactly once.
+
+## Remaining interfaces
+
+| Interface | Evidence and boundary |
+|---|---|
+| Load | `SourceSem.load = .ready` remains a hypothesis. Both examples compute it on the unchanged graph. A pre-load proof needs independent literal-init success from the raw frame and scalar fields. Using this action theorem to prove load would be circular. The separate `readFrame` scan checks `recordGap state 256` across all impl bodies, free functions and bindings, even when unused. |
+| Frame and input | `roots` takes state equality and aligned names, domains and given values. `Aligned` has no input selection witness. `fromFrame` additionally takes `Crossed`, which records the actual `Frame.selectInput` result, method list equality and both header lookups equaling the loaded actions. The examples check these facts and the original request, physical slot and written policy crossing. |
+| Selectors and costs | No extra lexical selection or charge premise. The loaded-frame identities above remain separate from finding declarations in the header. |
+| Methods | `Pass.Finished` covers free helpers. The unscoped layout allows any method table and any action helpers. Direct execution instantiates both with empty lists. Neither successful construction of the method table nor its agreement with request selection follows. |
+| Driver | `resolveInline = Pass.remaining` is still an equation to a computation that may fail. No `Machine.produce`, `Finite.ready`, safety, violation, or issuance theorem. The order-sensitive `Named.check` integration gap remains. |
+
+## CP4 evidence
+
+`ActionExports.lean` applies one theorem indexed by the export.
+`Exports.emitted` identifies both steps using the actual first pass
+and `runBlock`, without any arm-specific translation witness. The
+Die Hard graph reproduced byte for byte. `reservoir.spock` puts the
+impl first, calls an earlier helper from a later helper, interleaves
+a Boolean field between the two bounded fields and changes write order.
+Its unused predicate has no occurrence. Its repeated predicate has two
+distinct written paths and physical slots 1 and 2.
+
+`ActionReplay.lean` checks literal starts and, separately, all 144
+ordered positions for the 24 distinct Die Hard inputs using both
+evaluators. This includes self-loops, both pours, shorthand and spreads.
+The guarded Reservoir arm skips a live overflow when disabled. When
+enabled it faults on a positive tank with three successful candidates
+including duplicate self-loops. At zero the same addition reaches
+the signed maximum and all four candidates survive.
+`ActionReject.lean` checks wrong receiver, function kind, specification
+flag and insufficient fuel. A gap cannot witness agreement.
+
+`ActionPairAudit` inspects exported types and result definitions for
+leaked record premises and checks the actual proof dependencies.
+The recursive compiler still uses the generic base lemmas
+`Derives.flat` and `Derives.project`. The old record adapter, manual
+arithmetic trees and earlier site traversal are excluded.
+`ActionExportAudit` requires the shared derivation and excludes the
+finite replay from it. All eight new dependency walks were clean.
+The emitted theorem reached 11,043 constants and 1,443 modules.
+All sixteen new axiom reports contained only propext,
+Classical.choice and Quot.sound.
+
+## CP4 reproduction
+
+Use the Block 8 base and CP2 setup, statements and walk recipes
+described below. Follow with `records`, `pair`, `exports`, `examples`
+and `frozen-pair` in this directory. `exports` takes the pinned
+installation and output directory. `frozen-pair` takes the OPS-96
+root and output directory. The author used the separate overlay and
+export recipes and direct guarded compiler invocations as at CP2.
+The retained seven-case named replay suite, kernel replay and Block 1
+audit passed again. They keep the executed-IR continuation exclusion
+and all four replay checks on the same rows.
+
+| Increment beyond CP2 | Modules | Seconds | Peak MiB |
+|---|---:|---:|---:|
+| Record overlay | 9 | 3.88 | 386 |
+| Reusable proofs | 5 | 1.82 | 364 |
+| Generic proof audit | 1 | 3.51 | 700 |
+| Shared export application | 1 | 2.96 | 723 |
+| Replay and rejection controls | 2 | 11.34 | 1137 |
+| Application audit | 1 | 1.85 | 704 |
+| Retained replay and audit rerun | 3 | 8.88 | 1452 |
+
+## CP1 and CP2 body lemmas at 14315ba24
 
 * `Actions.production` in `ActionScope.lean` uses the reviewed
   setup tree at ddd98b99b0371a346d52057c674f6b764d724c34. It passes
@@ -51,7 +151,7 @@ and tail separately. A record reserves a tick for the call from
 `run` to `eval`. Empty statements reduce at symbolic depth to avoid
 normalizing the concrete 128 and 512 recursions during kernel checking.
 
-## Single open record interface
+## Record interface at CP2
 
 `ActionRecord.lean` defines `Actions.Records` for fixed columns, source
 context, prices and helper entries. For **every** consistent world,
@@ -59,8 +159,7 @@ mode and related input with a lexical write, action measurement and
 height at most 256, it asks for a successful `Machine.record` read
 of a give step, body evidence, and correspondence of the record
 evaluation at every sufficient fuel and target depth. Init additionally
-has empty locals and absent self. This is a theorem parameter.
-No record assembly module or proof has been imported.
+has empty locals and absent self. At CP2 this was a theorem parameter. The CP3 adapter now supplies it.
 
 `fallback` proves that on the flat schema each such read yields the
 same term via the actual `walk` fallback through `stateValue`.
@@ -69,27 +168,7 @@ Complete literals and receiver spreads both use the same assignments.
 all inputs. The interface imposes no obligation on assembly to
 implement choices, statements, or this fallback.
 
-The inspected assembly interface at ffd5dfaaf suggests the following
-adapter after independent review.
-
-1. Use `Assembly.legal` on formation for field spelling, then
-   `Assembly.shape` on the lexical write. Build `Input` and `Visible`
-   from the world, runtime and context in the two receiver modes.
-2. Instantiate `Children` from `Receiver.compile` with the method
-   prefix and field alignment. Init has no such obligations. The
-   earlier `B1RecordScalar` adapter takes the older column-indexed
-   `ReadAt` interface and needs the mode-indexed connection.
-3. Project `Plan.read` and `Plan.check` from `Assembly.agreement`.
-   Convert its `Outcome` cases to a singleton row or empty fault list.
-
-Other outstanding work includes extracting the exact readings and
-root membership from formation, the declaration checks around
-`runBlock`, the remaining methods, and the original graph crossings.
-There is no whole-model conclusion for Die Hard or the order-sensitive
-`Named.check` path. The four replay checks and continuation exclusion
-remain independent requirements. Installation and policy are unchanged.
-
-## Controls and verification
+## CP2 controls and verification
 
 `ActionControls` uses synthetic action syntax on the exported Gauge
 frame. Both direct evaluators and the actual step checker run without

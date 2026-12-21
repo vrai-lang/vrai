@@ -46,3 +46,29 @@ pair lane lean lib out:
     set -eu; for module in ActionAssembly ActionMethods ActionSelect ActionRunBlock ActionPair ActionPairAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
     done
+
+exports install out:
+    mkdir "{{out}}/die_hard" "{{out}}/reservoir"
+    cp ../../../spock/specs/die_hard.spock "{{out}}/die_hard/"
+    cp reservoir.spock "{{out}}/reservoir/"
+    set -eu; for name in die_hard reservoir; do \
+        (cd "{{out}}/$name" && "{{install}}/surface_ast_dump" "$name.spock" > graph.json); \
+    done
+
+examples lane lean lib out:
+    set -eu; for module in ActionExports ActionReplay ActionReject ActionExportAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
+    done
+
+frozen-pair root out:
+    just freeze "{{root}}" "{{out}}"
+    git diff --no-ext-diff --exit-code 0d79ff57d8c7990033ecd16a42f1a2fc7c99e6e9 -- :/ \
+        ':(top,exclude)formal/experimental/b1block9/ActionExports.lean' \
+        ':(top,exclude)formal/experimental/b1block9/ActionReplay.lean' \
+        ':(top,exclude)formal/experimental/b1block9/ActionReject.lean' \
+        ':(top,exclude)formal/experimental/b1block9/ActionExportAudit.lean' \
+        ':(top,exclude)formal/experimental/b1block9/reservoir.spock' \
+        ':(top,exclude)formal/experimental/b1block9/README.md' \
+        ':(top,exclude)formal/experimental/b1block9/justfile'
+    cmp ../../../spock/specs/die_hard.spock "{{out}}/die_hard/die_hard.spock"
+    cmp reservoir.spock "{{out}}/reservoir/reservoir.spock"
