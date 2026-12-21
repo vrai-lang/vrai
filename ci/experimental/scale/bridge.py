@@ -31,7 +31,7 @@ def compile_probe(name: str, output: Path) -> None:
 targets = {
     "closure": ("CertifiedRun.Cover", ["Indexed", "IndexedControls", "Chunks"]),
     "decoder": ("RustSearchPacket", ["ExactDecode"]),
-    "rows": ("RustSearch", ["RustSearchChunks", "Indexed", "Chunks", "BoundRows"]),
+    "rows": ("RustSearch", ["RustSearchChunks", "Indexed", "Chunks", "BoundRows", "SourceIndex"]),
 }
 module, probes = targets[sys.argv[2]]
 if module == "RustSearchPacket":
