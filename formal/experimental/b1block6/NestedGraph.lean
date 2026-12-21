@@ -87,7 +87,6 @@ def slot (a : Write) := (d.cs.map fun c => (c.key,c.slot)).lookup a.1.text
 -- Check the frozen readings at their actual traversal depths. Only the
 -- enclosing action is charged as a method root.
 def Checked (a : Write) : Prop :=
-  supported 126 a.2 = true ∧
   Lex.resolve 126 env false a.2 = some ⟨kind a,refs [x] 126 a.2⟩ ∧
   measure table 240 false true a.2 = some (charge a.2) ∧
   (charge a.2).height + 3 ≤ root.height ∧
@@ -101,7 +100,6 @@ theorem readings : ∀ a ∈ writes, Checked a := by
   exact fun a mem => of_decide_eq_true (List.all_eq_true.mp h a mem)
 
 theorem initializer :
-    supported 127 init = true ∧
     Lex.resolve 127 (globalsEnv d.h d.cs []) false init = some ⟨.int,refs [] 127 init⟩ ∧
     measure table 241 false true init = some start ∧
     start.height + 2 ≤ root.height ∧ start.expanded + 2 ≤ root.expanded ∧

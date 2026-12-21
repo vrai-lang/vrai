@@ -1,10 +1,10 @@
-import ScalarRecursive
+import ScalarCoverage
 
 namespace B1.V1.Receiver
 open Surface F0029
 
 -- Independent of the operator, literal, name and budget checks. On scalar
--- inputs accepted by both passes, this is the exact remaining restriction.
+-- inputs accepted by both passes, this was the exact Block 6 restriction.
 def statementFree : Nat → Expr → Bool
   | 0, _ => true
   | n+1, .mk k _ =>

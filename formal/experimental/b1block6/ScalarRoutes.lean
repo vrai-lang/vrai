@@ -46,7 +46,6 @@ def Seen (e : Expr) (w : Option Machine.Shape) (raw b : Bool) (ans : TypedTLA.Ev
       term.evalIn depth δ (stage (target b) xs) = ans
 
 private theorem see {e w raw b ans}
-    (cover : supported 126 e = true)
     (lex : Lex.resolve 126 env false e = some ⟨.int,refs [x] 126 e⟩)
     (fee : measure table 240 false true e = some (charge e))
     (room : (charge e).height ≤ 256 ∧ 2 * (charge e).expanded ≤ 509)
@@ -59,11 +58,11 @@ private theorem see {e w raw b ans}
   obtain ⟨_,g⟩ := all []
   have h := g.fields.start g.clean.tags g.clean.constants (valid b)
   have introTerm := g.introTerm.uniform h
-  have rel := (extend h (Scope.initial _) initializer.2.2.2.2.2 (.int 7)
+  have rel := (extend h (Scope.initial _) initializer.2.2.2.2 (.int 7)
     (introTerm.known 511 (by decide +kernel)) introTerm.hint rfl).1
   have lib := Prefix.full src bound ready done.built (l := inner (actionLayout last []))
     rfl leaves d.cs [x]
-  obtain ⟨t,r⟩ := Receiver.compile lib cover rfl lex fee rel room.1 safe
+  obtain ⟨t,r⟩ := Receiver.compile lib rfl lex fee rel room.1 safe
   refine ⟨last,t,done.firstPass,r,?_,fun ys depth δ =>
     value _ ((r.uniform rel).run ys 509 room.2 depth δ)⟩
   unfold route at path
@@ -81,7 +80,7 @@ theorem routes :
     Seen changed (some .int) false false (.ok (.int 0)) := by
   refine ⟨?_,?_,?_,?_,?_,?_⟩
   all_goals
-    apply see (by rfl') (by rfl') (by rfl') (by decide +kernel) (by decide) (by rfl')
+    apply see (by rfl') (by rfl') (by decide +kernel) (by decide) (by rfl')
     intro z h
     cases h <;> first | rfl | rename_i same; cases same; rfl
 

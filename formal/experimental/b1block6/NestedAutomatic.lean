@@ -33,11 +33,11 @@ theorem automatic :
     ⟨done.built.clean.tags,done.built.clean.constants,done.built.clean.ranges⟩
   obtain ⟨σ,ok⟩ := fields.inhabited
   have seed := fields.start clean.tags clean.constants ok
-  obtain ⟨cover,lex,cost,hd,hn,step⟩ := initializer
+  obtain ⟨lex,cost,hd,hn,step⟩ := initializer
   obtain ⟨depth,fuel⟩ := room
   unfold SourceSem.budget at fuel
   have lib := Prefix.full src bound ready done.built (l := l) rfl leaves d.cs []
-  obtain ⟨t,r⟩ := Receiver.compile lib cover rfl lex cost seed (d := 256)
+  obtain ⟨t,r⟩ := Receiver.compile lib rfl lex cost seed (d := 256)
     (by omega) (w := none) (by decide)
   refine ⟨t,fields,clean,r,?_⟩
   have val := r.uniform seed
@@ -45,13 +45,13 @@ theorem automatic :
     (val.known 511 (by omega)) val.hint rfl).1
   have ext := Prefix.full src bound ready done.built (l := inner l) rfl leaves d.cs [x]
   intro a mem
-  obtain ⟨part,lexical,fee,height,_,_,_,safe⟩ := readings a mem
+  obtain ⟨lexical,fee,height,_,_,_,safe⟩ := readings a mem
   have hit : (inner l).columns.lookup a.1.text = slot a := by
     change l.columns.lookup a.1.text = _
     rw [fields.columns]
     rfl
   rw [hit]
-  exact Receiver.compile ext part rfl lexical fee rel (by omega) safe
+  exact Receiver.compile ext rfl lexical fee rel (by omega) safe
 
 -- A projection through the real local binding, before assembling the
 -- complete simultaneous update. runBody uses 512 for the outer block,
@@ -70,8 +70,8 @@ theorem Generated.project {l t} (g : Generated l t) {a} (mem : a ∈ writes) :
   obtain ⟨u,ev⟩ := g.rhs a mem
   refine ⟨u,ev.read,?_⟩
   intro σ ok xs depth δ
-  obtain ⟨_,_,_,_,hi,step⟩ := initializer
-  obtain ⟨_,_,_,_,hr,_⟩ := readings a mem
+  obtain ⟨_,_,_,hi,step⟩ := initializer
+  obtain ⟨_,_,_,hr,_⟩ := readings a mem
   have fuel := room.2
   unfold SourceSem.budget at fuel
   have initRoom : 2 * start.expanded ≤ 511 := by omega

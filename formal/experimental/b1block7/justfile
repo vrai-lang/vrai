@@ -1,4 +1,4 @@
-# Run in private output directories. Reuse the unmodified Block 6 build.
+# Run in private output directories. Build the ordered block step before recursive expression compilation.
 graphs install out:
     set -eu; for group in graphs nested-input changed-input; do \
         just -f ../b1block6/justfile "$group" "{{install}}" "{{out}}"; \
@@ -9,17 +9,27 @@ base lane lean lib out:
         just -f ../b1block6/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
     done
 
-step lane lean lib out:
-    set -eu; for module in LocalStep SharedLet LocalRead SharedRead LocalOrder LocalBody LocalExamples; do \
+bindings lane lean lib out:
+    set -eu; for module in ScalarEmission LocalStep SharedLet LocalRead SharedRead LocalOrder LocalBody LocalList; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block7; \
     done
 
 freeze root out:
-    git diff --no-ext-diff --exit-code a94bcf2f3 -- :/ ':(top,exclude)formal/experimental/b1block7'
+    git diff --no-ext-diff --exit-code a94bcf2f3 -- :/ ':(top,exclude)formal/experimental/b1block7' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarBranch.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarRecursive.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarCoverage.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarResidual.lean' \
+        ':(top,exclude)formal/experimental/b1block6/NestedGraph.lean' \
+        ':(top,exclude)formal/experimental/b1block6/NestedAutomatic.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarRoutes.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ExportBatch.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarAutoAudit.lean' \
+        ':(top,exclude)formal/experimental/b1block6/justfile'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block7-freeze.json"
     cmp "{{out}}/block7-freeze.json" "{{root}}/freeze.json"
 
 lists lane lean lib out:
-    set -eu; for module in LocalList ListExamples ListControls LocalAudit; do \
+    set -eu; for module in LocalExamples ListExamples ListControls LocalAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block7; \
     done

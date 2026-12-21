@@ -1,4 +1,4 @@
-import ScalarResidual
+import ScalarRecursive
 import FieldGraphs
 
 namespace B1.V1.Receiver.Batch
@@ -21,7 +21,7 @@ def Site.refs (a : Site) (d : Data) (bs : Lex.Names) :=
 def Site.Paid (a : Site) (d : Data) (bs : Lex.Names) (root : Size) : Prop :=
   Lex.resolve a.lexical (globalsEnv d.h d.cs bs) false a.e = some ⟨a.kind,a.refs d bs⟩ ∧
   measure (prices d.h) a.scan false true a.e = some (a.cost d) ∧
-  statementFree a.lexical a.e = true ∧ 0 < a.offset ∧
+  0 < a.offset ∧
   (a.cost d).height + a.offset ≤ root.height ∧
   (a.cost d).expanded + a.offset ≤ root.expanded
 
@@ -47,11 +47,10 @@ theorem Site.Paid.emit {p : Machine.Layout} {s ρ σ w}
     (same : p.functions = l.functions) (seed : Rel d.cs bs d.ctx p s ρ σ)
     (safe : w ≠ some Machine.Shape.nat) :
     2 * (a.cost d).expanded ≤ 507 ∧ ∃ t, a.Code d p bs w t := by
-  obtain ⟨lex,fee,free,_,depth,run⟩ := paid
+  obtain ⟨lex,fee,_,depth,run⟩ := paid
   obtain ⟨rd,ev⟩ := room
   unfold SourceSem.budget at ev
-  have cover := (residual lex fee).trans free
-  exact ⟨by omega,Receiver.compile (lib same bs) cover rfl lex fee seed (by omega) safe⟩
+  exact ⟨by omega,Receiver.compile (lib same bs) rfl lex fee seed (by omega) safe⟩
 
 structure Binding where
   name : Ident

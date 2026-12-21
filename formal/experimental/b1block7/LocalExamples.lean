@@ -43,7 +43,7 @@ theorem aligned :
     obtain ⟨_,g⟩ := all []
     have base := g.fields.start g.clean.tags g.clean.constants (valid live)
     have v := g.introTerm.uniform base
-    exact (extend base (Scope.initial _) initializer.2.2.2.2.2 (.int 7)
+    exact (extend base (Scope.initial _) initializer.2.2.2.2 (.int 7)
       (v.known 511 (by decide +kernel)) v.hint rfl).1
 
 def outcome (e : Expr) (live : Bool) :=
@@ -68,9 +68,10 @@ theorem embedded :
   have fee : measure table 240 false true rawLets = some (charge rawLets) := by rfl'
   have raw : Machine.shared caller (Flat.names env.vars) rawLets = true := by rfl'
   have hit : Machine.visit 256 caller true ["x"] none rawLets = some (Flat.raw rawLets) := by rfl'
-  have h := aligned.2 false
+  obtain ⟨⟨_,_,_,_,_,lib⟩,all⟩ := aligned
+  have h := all false
   have derived := deriveShared (ctx := d.ctx) lex fee h.locals raw
-  obtain ⟨t,res⟩ := ReadAt.emit (ReadAt.shared raw) rfl lex fee h (d := 256)
+  obtain ⟨t,res⟩ := Receiver.compile lib rfl lex fee h (d := 256)
     (by decide +kernel) (w := none) (by decide)
   cases Option.some.inj (hit.symm.trans res.read)
   refine ⟨by rfl',hit,?_,res,?_⟩

@@ -15,7 +15,13 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
       ``Receiver.locate,``Receiver.invoke,``Receiver.Derives.add,``Receiver.Derives.sub,
       ``Leaf.root,`F0029.Machine.readSource,`F0029.Machine.produce] do
     if nodes.contains name then throwError "unexpected {name} in {root}"
+  if root != ``Receiver.residual && root != ``Receiver.Nested.Routes.exclusions then
+    for name in [``Receiver.supported,``Receiver.statementFree,``Receiver.residual] do
+      if nodes.contains name then throwError "historical coverage {name} in {root}"
   for (m,_) in ← imports env root do
+    if [``Receiver.recursive,``Receiver.compile].contains root &&
+        [`ScalarCoverage,`ScalarResidual].contains m then
+      throwError "coverage import {m} in {root}"
     if [`LeafGraphs,`PassGraph,`ChainGraphs,`ScalarSelection,`ScalarSamples,`PourGraph,
         `PourCalls,`PourResults,`PourAssignments,`PourIdentity,`PourControls,
         `ReceiverMethod,`ReceiverLet,`CallControls,`FieldControls].contains m then
@@ -29,8 +35,10 @@ private def rules : List Name :=
     ``Receiver.ReadAt.call,``Receiver.invokeAt,``Receiver.arguments,``Receiver.callEvidence,
     ``Receiver.Rel.staged,``Receiver.Scope.hidden,``Leaf.Valid.compile,``Strict.call,
     ``Strict.reached_fault,``Receiver.Derives.project,``Receiver.Derives.flat,
-    ``Receiver.ReadAt.negate,``Receiver.ReadAt.compare,``Receiver.ReadAt.block,
-    ``Receiver.ReadAt.conditional,``Receiver.sharedSlice,``Flat.select_runs,
+    ``Receiver.ReadAt.negate,``Receiver.ReadAt.compare,``Receiver.Locals.blockStep,
+    ``Receiver.Locals.ordered,``Receiver.Locals.Body.cons,``Receiver.Locals.Steps.actual,
+    ``Receiver.ReadAt.conditional,``Receiver.ReadAt.shared,``Receiver.deriveShared,``Flat.single,
+    ``F0029.Raw.Checked.bind,``Flat.select_runs,
     ``Receiver.ReadAt.arithmetic,``Receiver.ReadAt.less,``Receiver.Result.add,``Receiver.Result.sub]
 
 private def application : List Name :=
@@ -61,7 +69,7 @@ run_cmd checkProof ``Receiver.Nested.Routes.exclusions [``Strict.no_gap]
 private def batch : List Name :=
   [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.ordered,
     ``Pass.finish,``Pass.Source.buildLeaves,``Strict.root_room,``Receiver.extend,
-    ``Receiver.residual,``Receiver.Batch.walk,``Receiver.Batch.Binding.prove,
+    ``Receiver.Batch.walk,``Receiver.Batch.Binding.prove,
     ``Receiver.Batch.Site.Paid.emit,``Receiver.Batch.Exports.input,``B1.V1.crossing,
     ``F0029.Machine.ValueIn.complete] ++ rules
 

@@ -11,7 +11,7 @@ private def audit (root : Name) (required : List Name := []) (generic := false) 
   for name in required do
     unless nodes.contains name do throwError "missing {name} in {root}"
   if generic then
-    for name in [``Receiver.supported,``Receiver.statementFree,``Receiver.sharedSlice,
+    for name in [``Receiver.supported,``Receiver.statementFree,
         ``Receiver.recursive,``Receiver.compile,``Receiver.atSite,``Receiver.invoke] do
       if nodes.contains name then throwError "unexpected {name} in {root}"
     for (m,_) in ← imports env root do
@@ -32,7 +32,7 @@ run_cmd audit ``Locals.reading [] true
 run_cmd audit ``Locals.Body.cons [``Rel.enter,``Rel.seed] true
 run_cmd audit ``Locals.ordered [``Locals.reading,``Locals.Body.cons,``Prefix.under] true
 run_cmd audit ``Locals.blockStep (inlineRules ++ orderedRules) true
-run_cmd audit ``Lets.embedded inlineRules
+run_cmd audit ``Lets.embedded ([``Receiver.compile,``Locals.blockStep] ++ inlineRules)
 run_cmd audit ``Lets.controls
 run_cmd audit ``Lets.examples ([``Locals.blockStep,``Receiver.recursive,``Strict.call] ++
   inlineRules ++ orderedRules)

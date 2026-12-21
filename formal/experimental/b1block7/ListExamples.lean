@@ -29,8 +29,7 @@ def unused (e : Expr) := letAt 5 "unused" e :: sequence localX
 def controlled :=
   letAt 3 "open" Routes.live :: unused (choose (ref "open") burn (num 0))
 
--- Use the frozen compiler only on the direct children, where its old
--- coverage test holds. No expression tree or target term is supplied.
+-- Compile the entire expression, including every ordered binding.
 def Project (e : Expr) (enabled : Bool) (src : SourceSem.Res SourceSem.Val)
     (tgt : TypedTLA.EvalRes) :=
   SourceSem.eval (2*(charge e).expanded) d.ctx (boundState enabled) e = src ∧
@@ -40,16 +39,12 @@ def Project (e : Expr) (enabled : Bool) (src : SourceSem.Res SourceSem.Val)
 private theorem test {ss enabled src tgt}
     (lex : Lex.resolve 126 env false (expr ss) = some ⟨.int,refs [x] 126 (expr ss)⟩)
     (fee : measure table 240 false true (expr ss) = some (charge (expr ss)))
-    (inputs : (Locals.children ss resultExpr).all (supported 125) = true)
     (value : SourceSem.eval (2*(charge (expr ss)).expanded) d.ctx (boundState enabled) (expr ss) = src)
     (expect : ∀ z, Related .int src z → z = tgt) :
     Project (expr ss) enabled src tgt := by
-  obtain ⟨⟨pre,_,_,_,_,lib⟩,all⟩ := aligned
-  have parts : Locals.Children d.cs d.ctx table pre 125 239 true ss resultExpr := by
-    intro e mem l innerEnv prefixOK
-    exact recursive prefixOK (List.all_eq_true.mp inputs e mem)
-  obtain ⟨t,out⟩ := ReadAt.emit (Locals.blockStep (p := default) (sp := default) lib parts)
-    rfl lex fee (all enabled) (Nat.le_refl _) (w := none) (by decide)
+  obtain ⟨⟨_,_,_,_,_,lib⟩,all⟩ := aligned
+  obtain ⟨t,out⟩ := Receiver.compile lib rfl lex fee (all enabled) (Nat.le_refl _)
+    (w := none) (by decide)
   refine ⟨value,t,out,?_⟩
   intro xs depth δ
   apply expect
@@ -64,7 +59,7 @@ theorem examples :
     Project (expr controlled) true .fault .err := by
   refine ⟨?_,?_,?_,?_,?_⟩
   all_goals
-    apply test (by rfl') (by rfl') (by rfl') (by rfl')
+    apply test (by rfl') (by rfl') (by rfl')
     intro z same
     cases same <;> first | rfl | rename_i v; cases v; rfl
 

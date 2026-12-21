@@ -31,7 +31,9 @@ nested-input install out:
     cd "{{out}}/nested" && "{{install}}/surface_ast_dump" nested.spock > graph.json
 
 recursive lane lean lib out:
-    set -eu; for module in ScalarBoolean ScalarCoverage ScalarBranch ScalarRecursive ScalarResidual; do \
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" ScalarBoolean ../b1block6
+    just -f ../b1block7/justfile bindings "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
+    set -eu; for module in ScalarBranch ScalarRecursive ScalarCoverage ScalarResidual; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
     done
 
