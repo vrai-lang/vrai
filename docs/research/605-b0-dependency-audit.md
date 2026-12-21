@@ -201,3 +201,10 @@ them after reading the b0 checker:
 4. `unsafe` fails only in the kernel closure. The compiled closure of a
    `partial` definition has `_unsafe_rec` helpers; they are reported as
    trust lines and do not fail.
+5. Legacy fingerprints come from a separate Lean process that imports
+   only the `legacy-import` modules. Lean shares realized auxiliary
+   declarations (match equations, splitters) by name across modules, so
+   loading the legacy modules beside the subject let the walk reach the
+   legacy module's private copies of them. The B0 v1 `Run.verified` at
+   f4cbf11a7 reached 16 such constants in `Tr.FragmentBlocks` and
+   `Tr.FragmentFields` that its own build never had.
