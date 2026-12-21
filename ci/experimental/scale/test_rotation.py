@@ -32,6 +32,24 @@ class Rotation(unittest.TestCase):
 
 
 class Provider(unittest.TestCase):
+    def test_build_rejects_a_checkout_and_stale_archive_before_editing(self):
+        import column_build
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as name:
+            root = Path(name)
+            folder = root / "repo/formal/experimental/f0029"
+            folder.mkdir(parents=True)
+            marker = root / "repo/.git"
+            marker.touch()
+            reader = folder / "B0Source.lean"
+            reader.write_text("unrelated")
+            with self.assertRaisesRegex(ValueError, "disposable archive"):
+                column_build.specialize(root)
+            marker.unlink()
+            with self.assertRaisesRegex(ValueError, "unexpected frozen"):
+                column_build.specialize(root)
+            self.assertEqual(reader.read_text(), "unrelated")
+
     def test_gate_audit_cannot_substitute_a_component(self):
         import chunks
         verified = "'F0029.RustSearch.Run.verified' depends on axioms: [propext, Quot.sound]"

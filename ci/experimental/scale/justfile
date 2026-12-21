@@ -206,6 +206,7 @@ rotation-install out: test-accounting
     mkdir "$out" "$out/repo"
     git -C "$frozen" archive "$sha" | tar -x -C "$out/repo"
     echo "B0_BASE $sha host $RUNNER_OS $RUNNER_ARCH $ImageOS $ImageVersion"
+    python3 -IB column_build.py "$out"
     lscpu
     export CARGO_TARGET_DIR="$out/target" VRAI_B3_INSTALL="$out/install"
     unset VRAI_CAPTURE
