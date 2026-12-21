@@ -292,6 +292,7 @@ pub(super) struct Frozen {
     pub argv: Vec<String>,
     pub pins: Pins,
     pub checker: Option<Checker>,
+    pub reservation: Option<crate::certified_strict::search::b1::Reservation>,
 }
 
 impl Frozen {
@@ -346,6 +347,7 @@ impl Frozen {
             argv,
             pins,
             checker,
+            reservation: None,
         };
         frozen.check_snapshot()?;
         Ok(frozen)

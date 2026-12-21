@@ -1,6 +1,7 @@
 //! #585. A strict run owns one search. Only a sealed installation can
 //! submit it to the source checker. An observation alone earns nothing.
 mod acceptance;
+mod b1;
 mod checker;
 mod deadline;
 mod input;
@@ -58,6 +59,7 @@ struct Captured {
     output: Output,
     public: Value,
     observed: observe::Observation,
+    scalar: Option<b1::Assignment>,
 }
 
 impl Captured {
@@ -70,7 +72,8 @@ impl Captured {
     }
 
     fn search(mut frozen: Frozen) -> Result<Self> {
-        if !frozen.needs_cover()? {
+        frozen.reservation = b1::reserve(&frozen)?;
+        if !frozen.capture_cover()? {
             frozen.env.insert("VRAI_CAPTURE_NO_COVER".into(), "1".into());
         }
         let mut child = Command::new(frozen.directory.join("spock"));
@@ -78,7 +81,8 @@ impl Captured {
         let output = invoke(&mut child).context("explicit search")?;
         let public = decode(&output.stdout).context("public report")?;
         let observed = observe::observe(&frozen, &output, &public)?;
-        Ok(Self { frozen, output, public, observed })
+        let scalar = b1::assign(&frozen, &observed, &output)?;
+        Ok(Self { frozen, output, public, observed, scalar })
     }
 }
 
@@ -99,7 +103,22 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         invocation = Some(capture.frozen.run.clone());
         files.extend(capture.frozen.inputs.files.keys().cloned());
         engine = Some(json!({"exit": capture.output.status.code(), "report": capture.public}));
-        if capture.frozen.inputs.program.model.deadlock {
+        if capture.frozen.reserved_b1() && capture.scalar.is_none() {
+            capture.frozen.recheck()?;
+            let bind = crate::certified_strict::order::has_continuation(&capture.frozen.inputs.program);
+            let reason = if bind {
+                crate::certified_strict::order::UNSUPPORTED
+            } else {
+                "experimental B1 has no provider for this source or outcome"
+            };
+            let (exit, mut out) = incomplete(&capture.frozen.run, engine.clone(), reason);
+            if bind {
+                out["order"] = json!({"status": "unsupported", "reason": "nested_action_continuation",
+                    "ir_sha256": capture.observed.executed_ir});
+            }
+            return Ok((exit, out));
+        }
+        if capture.scalar.is_none() && capture.frozen.inputs.program.model.deadlock {
             use spock_engine::Outcome;
             let refusal = match capture.observed.report.outcome {
                 Outcome::Ok
@@ -146,6 +165,12 @@ pub(crate) fn run(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -
         if !eligible {
             out["order"]["reason"] = json!("nested_action_continuation");
             out["error"] = json!(crate::certified_strict::order::UNSUPPORTED);
+        }
+        if capture.scalar.is_some() {
+            // The single JSON report is the publication boundary. No partial
+            // evidence leaves the private directory on a late failure.
+            capture.frozen.recheck()?;
+            anyhow::ensure!(staged.check(&capture)? == input, "final packet changed");
         }
         Ok((exit, out))
     });

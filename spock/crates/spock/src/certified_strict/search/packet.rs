@@ -30,6 +30,21 @@ fn digest(value: &Value) -> Result<Digest> {
 }
 
 impl Frozen {
+    // Reconstruct from the parent's validated inputs, independently of the
+    // observed event stream and every copy inside the staged packet.
+    pub(super) fn expected_identity(&self) -> Result<Identity> {
+        let s = &self.selection;
+        let program = &self.inputs.program;
+        Identity::new(
+            self,
+            &s.entry,
+            &s.model,
+            &json!([s.model, program.consts, program.types]),
+            &settings(),
+            &self.run,
+        )
+    }
+
     pub(super) fn graph_digest(&self, entry: &str) -> Result<Digest> {
         digest(&json!([entry, self.inputs.files, self.inputs.edges]))
     }
@@ -69,6 +84,8 @@ enum Kind {
 #[derive(Serialize)]
 struct Packet<'a> {
     schema: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contract: Option<crate::certified_strict::search::b1::Issuer>,
     requested: Identity,
     observed: &'a Identity,
     options: &'a [(String, String)],
@@ -116,7 +133,6 @@ impl Captured {
 
     fn packet(&self) -> Result<Packet<'_>> {
         let f = &self.frozen;
-        let s = &f.selection;
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
             Outcome::Ok => {
@@ -126,7 +142,14 @@ impl Captured {
                 );
                 (Kind::Ok, "", vec![], None)
             }
-            Outcome::Deadlock { trace } if i.program.model.deadlock => {
+            Outcome::InvariantViolated { name, trace } if self.scalar.is_some() => {
+                let rows = trace
+                    .iter()
+                    .map(|step| Row::Struct(i.program.state, step.fields.clone()))
+                    .collect();
+                (Kind::Invariant, name.as_str(), rows, Some(&self.observed.identity))
+            }
+            Outcome::Deadlock { trace } if i.program.model.deadlock && self.scalar.is_none() => {
                 let rows = trace
                     .iter()
                     .map(|step| Row::Struct(i.program.state, step.fields.clone()))
@@ -142,14 +165,7 @@ impl Captured {
             }
             _ => bail!("no packet for this outcome"),
         };
-        let requested = Identity::new(
-            f,
-            &s.entry,
-            &s.model,
-            &json!([s.model, i.program.consts, i.program.types]),
-            &settings(),
-            &f.run,
-        )?;
+        let requested = f.expected_identity()?;
         ensure!(requested == self.observed.identity, "invocation identity differs");
         let exit = self.output.status.code().context("no engine exit")?;
         let capture = digest(&json!([
@@ -161,7 +177,13 @@ impl Captured {
             exit
         ]))?;
         Ok(Packet {
-            schema: if matches!(kind, Kind::Deadlock) {
+            contract: self
+                .scalar
+                .as_ref()
+                .map(|_| crate::certified_strict::search::b1::Issuer::Scalar),
+            schema: if self.scalar.is_some() {
+                "vrai.rust-search/3"
+            } else if matches!(kind, Kind::Deadlock) {
                 "vrai.rust-search/2"
             } else {
                 "vrai.rust-search/1"
@@ -187,10 +209,14 @@ impl Captured {
         })
     }
 
+    fn packet_name(&self) -> &'static str {
+        if self.scalar.is_some() { "packet.json" } else { "rust-run.json" }
+    }
+
     pub(super) fn stage(&self) -> Result<Staged> {
         let directory = tempfile::tempdir()?;
         let bytes = serde_json::to_vec(&self.packet()?)?;
-        let path = directory.path().join("rust-run.json");
+        let path = directory.path().join(self.packet_name());
         fs::File::create_new(path)?.write_all(&bytes)?;
         Ok(Staged { directory, bytes })
     }
@@ -198,14 +224,14 @@ impl Captured {
 
 pub(super) struct Staged {
     pub directory: TempDir,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
 }
 
 impl Staged {
     // At both boundaries, use the retained child observation as authority. In
     // particular a legal second interleaving can pass replay and every scalar check.
     pub fn check(&self, captured: &Captured) -> Result<Digest> {
-        let path = self.directory.path().join("rust-run.json");
+        let path = self.directory.path().join(captured.packet_name());
         ensure!(path.symlink_metadata()?.is_file(), "invalid staged file");
         let bytes = fs::read(path)?;
         let packet = decode(&bytes)?;

@@ -18,6 +18,8 @@ pub(super) const HALT_GRAPH: &str =
     "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00";
 const SEAL: Option<&str> = option_env!("VRAI_B3_SEAL");
 
+mod b1;
+
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -35,6 +37,7 @@ pub(super) struct Checker {
     python: PathBuf,
     pub seal: Digest,
     pub deadlock_replay: bool,
+    b1: Option<b1::Runtime>,
 }
 
 fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -50,6 +53,26 @@ fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+// On the private Ops host, lean_guard's real parent owns the shared
+// admission locks. A byte-identical copy reached via a parent symlink
+// would use a different pool. Apply this check at load and every reseal.
+fn verified_input(root: &Path, name: &Path, hash: &Digest, b1: bool) -> Result<PathBuf> {
+    let file = root.join(name);
+    if b1 && name.is_absolute() {
+        ensure!(
+            file.canonicalize()?.as_os_str() == name.as_os_str(),
+            "indirect B1 prerequisite: {}",
+            name.display()
+        );
+    }
+    ensure!(
+        file.symlink_metadata()?.is_file() && &sha256(&fs::read(&file)?).map_err(failure)? == hash,
+        "checker input changed: {}",
+        name.display()
+    );
+    Ok(file)
+}
+
 impl Checker {
     pub fn load(directory: &Path) -> Result<Option<Self>> {
         let root = directory.join("checker");
@@ -62,23 +85,19 @@ impl Checker {
         let bytes = fs::read(&path)?;
         let digest = sha256(&bytes).map_err(failure)?;
         ensure!(digest.as_str() == seal, "checker manifest differs from installed CLI");
+        decode(&bytes)?;
         let manifest: Manifest = serde_json::from_slice(&bytes)?;
         ensure!(
             manifest.python.is_absolute() && manifest.hashes.contains_key(&manifest.python),
             "missing interpreter pin"
         );
+        let b1 = b1::Runtime::load(&manifest)?;
         let mut expected = BTreeSet::from([path]);
         for (name, hash) in manifest.hashes {
-            let file = root.join(&name);
+            let file = verified_input(&root, &name, &hash, b1.is_some())?;
             if name.is_relative() {
-                expected.insert(file.clone());
+                expected.insert(file);
             }
-            ensure!(
-                file.symlink_metadata()?.is_file()
-                    && sha256(&fs::read(&file)?).map_err(failure)? == hash,
-                "checker input changed: {}",
-                name.display()
-            );
         }
         let mut actual = BTreeSet::new();
         files(&root, &mut actual)?;
@@ -90,6 +109,7 @@ impl Checker {
             root,
             python: manifest.python,
             seal: digest,
+            b1,
             deadlock_replay: manifest.deadlock_replay.is_some(),
         }))
     }
@@ -100,6 +120,10 @@ impl Checker {
         stage: &Staged,
         input: Digest,
     ) -> Result<(Claim, CheckerVerdict)> {
+        if let Some(assignment) = &capture.scalar {
+            return self.verify_b1(capture, assignment, stage, input);
+        }
+        ensure!(!capture.frozen.reserved_b1(), "unassigned B1 capture");
         let work = stage.directory.path();
         let reply = work.join("claim.json");
         ensure!(fs::read_dir(work)?.count() == 1 && !reply.try_exists()?, "unexpected prior reply");
@@ -125,7 +149,9 @@ impl Checker {
             log.lines().last().and_then(|s| s.strip_prefix("claim-sha256 ")) == Some(hash.as_str()),
             "reply differs from checker process"
         );
-        let claim: Claim = serde_json::from_value(decode(&bytes)?)?;
+        let raw = decode(&bytes)?;
+        ensure!(raw.get("contract").is_none(), "legacy reply carries contract");
+        let claim: Claim = serde_json::from_value(raw)?;
         ensure!(
             claim.schema == claim.result.schema()
                 && claim.input == input
@@ -142,6 +168,8 @@ impl Checker {
 #[serde(deny_unknown_fields)]
 pub(super) struct Claim {
     schema: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) contract: Option<crate::certified_strict::search::b1::Issuer>,
     pub input: Digest,
     run: String,
     model: String,
