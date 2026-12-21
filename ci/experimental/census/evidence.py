@@ -38,8 +38,26 @@ def collect(incoming: Path, group: Population, expected: dict, count: int,
     return combine(group, expected, count, parts), receipts
 
 
-def tables(summary: dict, catalog: dict) -> bytes:
+def add_marginals(summary: dict) -> None:
+    """The pinned producer emits inclusive estimates. Compare membership within one snapshot."""
+    for totals in summary.values():
+        base = totals["exact"]["b0"]
+        require(not base["unknown"], "incomplete B0 classification")
+        eligible = set(map(tuple, base["matches"]))
+        for scenario in totals["opportunities"].values():
+            matches = set(map(tuple, scenario["matches"]))
+            require(not scenario["unknown"] and eligible <= matches, "expected inclusive B0 opportunity")
+            scenario["additional_over_b0"] = sorted(matches - eligible)
+
+
+def tables(summary: dict, catalog: dict, harmless: set[str], producer_revision: str) -> bytes:
     lines = ["# Experimental fragment census", "", "Static eligibility does not establish certification."]
+    if producer_revision:
+        lines += ["", f"Producer commit {producer_revision}",
+                  "", "Estimates include B0. Additional matches are measured against exact B0.",
+                  "Scenarios overlap. Their counts cannot be added.",
+                  "", "The producer treats the following blockers as harmless.",
+                  "", "    " + ", ".join(sorted(harmless))]
     for snapshot, totals in sorted(summary.items()):
         lines += ["", f"## {snapshot} ({totals['count']})"]
         for field, label in zip(MEASURES, ("Exact eligibility", "Estimated opportunities"), strict=True):
@@ -47,14 +65,19 @@ def tables(summary: dict, catalog: dict) -> bytes:
             if not totals[field]:
                 lines += ["No measures supplied."]
                 continue
+            if field == "opportunities" and producer_revision:
+                lines += ["| Extension set | Estimated total | Additional over B0 |", "| --- | ---: | ---: |"]
+                for name, counts in sorted(totals[field].items()):
+                    lines.append(f"| {name} | {counts['true']} | {len(counts['additional_over_b0'])} |")
+                continue
             lines += ["| Measure | Match | No match | Unknown |", "| --- | ---: | ---: | ---: |"]
             for name, counts in sorted(totals[field].items()):
                 lines.append(f"| {name} | {counts['true']} | {counts['false']} | {counts['unknown']} |")
         lines += ["", "### Overlapping blockers", "", "| Blocker | Count |", "| --- | ---: |"]
-        for name, count in sorted(totals["blockers"].items()):
+        for name, count in sorted(totals["blockers"].items(), key=lambda pair: (-pair[1], pair[0])):
             lines.append(f"| {name} | {count} |")
         lines += ["", "| Exact blocker set | Count |", "| --- | ---: |"]
-        for item in totals["blocker_sets"]:
+        for item in sorted(totals["blocker_sets"], key=lambda item: (-item["count"], item["blockers"])):
             lines.append(f"| {', '.join(item['blockers'])} | {item['count']} |")
     # Literal blocks keep classifier descriptions out of Markdown markup.
     lines += ["", "## Measure and blocker definitions", ""]
@@ -65,12 +88,18 @@ def tables(summary: dict, catalog: dict) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def publish(output: Path, document: dict, assignment: dict, manifest: dict, receipts: dict) -> None:
+def publish(output: Path, document: dict, assignment: dict, manifest: dict, receipts: dict,
+            *, harmless: set[str] | None = None, producer_revision: str = "") -> None:
     require(sha256(encode(manifest)) == document["classifier_sha256"], "wrong classifier manifest")
     summary = summarize(document)
+    if producer_revision:
+        require(re.fullmatch("[0-9a-f]{40}", producer_revision) and harmless
+                and harmless <= document["catalog"]["blockers"].keys(), "invalid producer metadata")
+        add_marginals(summary)
     files = {"inventory.json": encode(document), "summary.json": encode(summary),
              "plan.json": encode(assignment), "classifier.json": encode(manifest),
-             "receipts.json": encode(receipts), "report.md": tables(summary, document["catalog"])}
+             "receipts.json": encode(receipts),
+             "report.md": tables(summary, document["catalog"], harmless or set(), producer_revision)}
     output.mkdir()
     for name, data in files.items():
         (output / name).write_bytes(data)

@@ -1,6 +1,6 @@
 # Shared fragment census inventory v1 (#606)
 
-Proposed interface for the experimental hosted census. The classifier owner
+Shared interface for the experimental hosted census. The classifier owner
 defines the grammar, eligibility, blockers, opportunity scenarios and
 interpretation. CI supplies verified inputs, partitions the work and counts
 the returned decisions. The #605 B0 comparison retains its own freeze.
@@ -17,7 +17,7 @@ against #586. Check every graph file's bytes before classification.
 
 ## Producer boundary
 
-Proposed module in the classifier owner's tree,
+The module in the classifier owner's tree is
 `ci/experimental/b0-compare/census.py`. It exports two deterministic
 functions. Neither writes files nor needs repository or network access.
 
@@ -100,12 +100,29 @@ triple must sum to that population. Present exact eligibility and estimated
 opportunities in separate tables. Retain the catalog, limitations, input
 pins, plan, inventory and output digests for reproducible reporting.
 
+## Limits of the pinned producer
+
+Blocker completeness is relative to the catalog. The producer identifies
+harmless declarations and settings in `HARMLESS`. The report displays
+these separately from features that need semantic support. The fairness
+module records strict admission for the current snapshot only. Historical
+fairness counts may be low because they cover only explicit settings.
+The installed-route cross-check is separate from classification.
+
+For this producer every opportunity is a Boolean per extension set.
+The estimate includes exact B0 matches. For each snapshot the report
+also lists the identities in that estimate outside B0 under
+`additional_over_b0`. These are overlapping upper bounds. The combined
+B1 language surface is an estimate, not an agreed grammar or a prediction
+of certification. A blocker frequency alone gives no marginal coverage.
+
 ## Hosted operation
 
-The **Experimental fragment census** workflow accepts a
-manual dispatch only. Select a revision containing the agreed producer
-and the CI consumer together. No added secrets are required. The job
-checks the whole producer directory against that commit before import.
+The **Experimental fragment census** workflow runs on relevant pushes
+to `codex/census-ci` and accepts manual dispatch once on the default
+branch. No added secrets are required. Each job checks out the producer
+separately at `cb5005d64a8c1247458fbf22fdc8121d0365fe95` and checks the
+whole directory, including `census_fairness.py`, against that commit before import.
 `classifier.json` maps its relative file names to SHA-256 digests.
 The classifier digest covers the canonical bytes of that manifest,
 including the trailing newline.

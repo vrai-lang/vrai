@@ -35,11 +35,17 @@ def verify_tree(root: Path, committed: dict[str, bytes]) -> dict[str, str]:
 def producer(revision: str):
     hosted()
     require(git("rev-parse", "HEAD").decode().strip() == revision, "wrong workflow revision")
-    root = HERE.parents[2] / PRODUCER
+    checkout = HERE.parents[2] / "census-producer"
+    pinned = os.environ["PRODUCER_REVISION"]
+    require(re.fullmatch("[0-9a-f]{40}", pinned) and
+            git("-C", str(checkout), "rev-parse", "HEAD").decode().strip() == pinned,
+            "wrong producer revision")
+    root = checkout / PRODUCER
     require((root / "census.py").is_file(), "missing #606 classifier at this revision")
-    tree = f"{revision}:{PRODUCER}"
-    names = git("ls-tree", "-r", "--name-only", "-z", tree).decode().split("\0")
-    committed = {name: git("cat-file", "blob", f"{tree}/{name}") for name in names if name}
+    tree = f"{pinned}:{PRODUCER}"
+    names = git("-C", str(checkout), "ls-tree", "-r", "--name-only", "-z", tree).decode().split("\0")
+    committed = {name: git("-C", str(checkout), "cat-file", "blob", f"{tree}/{name}") for name in names if name}
+    require({"census_fairness.py", "eligibility.py"} <= committed.keys(), "missing classifier inputs")
     manifest = verify_tree(root, committed)
     sys.path.insert(0, str(root))
     module = importlib.import_module("census")
@@ -77,7 +83,8 @@ def main(action: str) -> None:
             print(f"artifact={name}", file=output)
     else:
         document, receipts = collect(temp / "incoming", group, expected, count, run, attempt)
-        publish(temp / "results", document, assignment, manifest, receipts)
+        publish(temp / "results", document, assignment, manifest, receipts,
+                harmless=set(classifier.HARMLESS), producer_revision=os.environ["PRODUCER_REVISION"])
         with open(os.environ["GITHUB_STEP_SUMMARY"], "ab") as output:
             output.write((temp / "results/report.md").read_bytes())
 

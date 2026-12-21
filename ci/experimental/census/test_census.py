@@ -216,3 +216,31 @@ class Aggregation(unittest.TestCase):
             for line in sums:
                 digest, name = line.split()
                 self.assertEqual(sha256((out / name).read_bytes()), digest)
+
+    def test_inclusive_estimates_use_b0_membership_in_the_same_snapshot(self):
+        from combine import combine, decode
+        from evidence import plan, publish
+
+        self.header["catalog"]["exact"] = {"b0": "Static rule"}
+        for row in self.rows:
+            row["exact"] = {"b0": row["model"] == "a"}
+            row["opportunities"] = {"extra": row["model"] in ("a", "b")}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.artifacts(root)
+            document = combine(self.group, self.header, 2, self.parts(2))
+            assignment = plan(self.group, self.header, 2)
+            def write(folder):
+                publish(folder, document, assignment, self.manifest, {}, harmless={"a"}, producer_revision="1" * 40)
+            out = root / "results"
+            write(out)
+            summary = decode((out / "summary.json").read_bytes())
+            current = summary["current"]["opportunities"]["extra"]
+            self.assertEqual(current["true"], 2)
+            self.assertEqual(current["additional_over_b0"], [["specs/a.spock", "b"]])
+            self.assertEqual(summary["pinned"]["opportunities"]["extra"]["additional_over_b0"], [])
+            self.assertIn("| extra | 2 | 1 |", (out / "report.md").read_text())
+            for invalid in (None, False):
+                document["identities"][0]["opportunities"]["extra"] = invalid
+                with self.assertRaisesRegex(InventoryError, "inclusive B0"):
+                    write(root / "invalid")

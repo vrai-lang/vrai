@@ -1,11 +1,30 @@
 name: Experimental fragment census
 on:
+  push:
+    branches: [codex/census-ci]
+    paths:
+      - ".github/workflows/fragment-census.yml"
+      - "ci/experimental/census/**"
+      - "justfile"
   workflow_dispatch:
+
+concurrency:
+  group: >-
+    fragment-census-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
 
 env:
+  PRODUCER_REVISION: cb5005d64a8c1247458fbf22fdc8121d0365fe95
   SHARDS: "3"
   PYTHONHASHSEED: "0"
 
@@ -22,6 +41,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.PRODUCER_REVISION }}
+          path: census-producer
+          sparse-checkout: ci/experimental/b0-compare
+          persist-credentials: false
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
           just-version: "1.60.0"
@@ -30,6 +55,7 @@ jobs:
         env:
           SLOT: ${{ matrix.slot }}
         run: just census-shard
+      - run: just census-producer-controls
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ steps.measure.outputs.artifact }}
@@ -46,6 +72,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.PRODUCER_REVISION }}
+          path: census-producer
+          sparse-checkout: ci/experimental/b0-compare
           persist-credentials: false
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:

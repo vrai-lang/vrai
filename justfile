@@ -12,6 +12,9 @@ census-controls:
 census-shard:
     python3 -BS ci/experimental/census/runner.py shard
 
+census-producer-controls:
+    python3 -BS census-producer/ci/experimental/b0-compare/test_census.py
+
 census-aggregate:
     python3 -BS ci/experimental/census/runner.py aggregate
 
