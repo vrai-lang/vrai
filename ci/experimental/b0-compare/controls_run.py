@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+import pairing
+
 MODELS = ("b0_safe", "b0_bad", "continuation_free")
 EXPECT = {
     "b0_safe": ("vrai.b0-source/1", 0, 0),
@@ -24,34 +26,42 @@ EXPECT = {
 }
 
 
-def timed(cmd: list[str], cwd: Path | None = None, stdout=None, stderr=None) -> tuple[int, float, int]:
+def timed(cmd: list[str], cwd: Path | None = None, stdout=None, stderr=None, env=None,
+          watch: Path | None = None) -> tuple[int, float, int, dict[str, bytes]]:
+    """Run once. When `watch` is given, copy every rust-run.json the child stages there, byte for byte."""
     start = time.monotonic()
-    p = subprocess.Popen(cmd, cwd=cwd, stdout=stdout, stderr=stderr)
-    _, status, usage = os.wait4(p.pid, 0)
-    p.returncode = os.waitstatus_to_exitcode(status)
-    return p.returncode, round(time.monotonic() - start, 3), usage.ru_maxrss * 1024
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=stdout, stderr=stderr, env=env)
+    seen: dict[str, bytes] = {}
+    while True:
+        done, status, usage = os.wait4(p.pid, os.WNOHANG)
+        if watch is not None:
+            for f in watch.glob("*/rust-run.json"):
+                try:
+                    data = f.read_bytes()
+                except OSError:
+                    continue
+                if data:
+                    seen.setdefault(sha256(data).hexdigest(), data)
+        if done:
+            break
+        time.sleep(0.002)
+    code = os.waitstatus_to_exitcode(status)
+    return code, round(time.monotonic() - start, 3), usage.ru_maxrss * 1024, seen
 
 
-def reference(root: Path, checker: Path, round_: Path, report: dict) -> dict:
+def reference(checker: Path, round_: Path, report: dict, packets: dict[str, bytes]) -> dict:
     claim = report["claim"]
     h = claim["input"]
     if not re.fullmatch("[a-f0-9]{64}", h) or report["order"]["packet_sha256"] != h:
         return dict(status="no-source-receipt")
-    found = []
-    for here, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in ("target", "modules", ".git")]
-        if Path(here).name == h and "rust-run.json" in names:
-            found.append(Path(here) / "rust-run.json")
-    if len(found) != 1:
-        return dict(status="packet-not-found", matches=len(found))
-    data = found[0].read_bytes()
-    if sha256(data).hexdigest() != h:
-        return dict(status="packet-digest-mismatch")
+    data = packets.get(h)
+    if data is None:
+        return dict(status="packet-not-captured", staged=sorted(packets))
     work = round_ / h
     work.mkdir()
     (work / "rust-run.json").write_bytes(data)
     python = json.loads((checker / "manifest.json").read_bytes())["python"]
-    rc, wall, peak = timed([python, "-IB", str(checker / "rust_search_check.py")], cwd=work,
+    rc, wall, peak, _ = timed([python, "-IB", str(checker / "rust_search_check.py")], cwd=work,
                            stdout=(work / "stdout").open("wb"), stderr=(work / "stderr").open("wb"))
     (work / "exit").write_text(f"{rc}\n")
     out = dict(status="certified" if rc == 0 and (work / "stdout").read_bytes() == b"certified\n" else "failed",
@@ -68,16 +78,21 @@ def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
     rows, bad = [], 0
     for model in MODELS:
         report, stderr = round_ / "reports" / f"{model}.json", round_ / "logs" / f"{model}.stderr"
-        rc, wall, peak = timed([str(root / "install/spock"), "check", "--experimental-certified-run",
-                                "--experimental-require-certification", str(fixtures / f"{model}.spock"),
-                                "--model", model], stdout=report.open("xb"), stderr=stderr.open("xb"))
+        stage = round_ / "tmp" / model
+        stage.mkdir(parents=True)
+        rc, wall, peak, packets = timed(
+            [str(root / "install/spock"), "check", "--experimental-certified-run",
+             "--experimental-require-certification", str(fixtures / f"{model}.spock"), "--model", model],
+            stdout=report.open("xb"), stderr=stderr.open("xb"), env=dict(os.environ, TMPDIR=str(stage)), watch=stage)
         (round_ / "logs" / f"{model}.exit").write_text(f"{rc}\n")
         doc = json.loads(report.read_bytes())
         contract, engine_exit, strict_exit = EXPECT[model]
         row = dict(model=model, strict_exit=rc, wall_s=wall, peak_bytes=peak, receipt_bytes=report.stat().st_size,
                    contract=doc.get("claim", {}).get("contract"), expected_contract=contract,
                    expected_strict_exit=strict_exit, report=doc)
-        row["reference"] = reference(root, checker, round_, doc) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
+        row["reference"] = reference(checker, round_, doc, packets) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
+        if row["reference"] is not None:
+            row["pair"] = pairing.pair(doc, rc, row["reference"], wall, peak, report.stat().st_size)
         ok = rc == strict_exit and row["contract"] == contract
         bad += not ok
         row["as_expected"] = ok

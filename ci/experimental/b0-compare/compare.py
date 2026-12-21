@@ -68,5 +68,25 @@ def main(out: Path) -> int:
     return 0
 
 
+def controls(path: Path, out: Path) -> int:
+    """Report the disclosed positive and negative controls. These are not corpus identities."""
+    rows = json.loads(path.read_text())
+    lines = ["# B0 paired comparison, disclosed controls", "",
+             "| Model | Contract | Strict exit | Source verdict | Legacy verdict | Wall s | Peak bytes | Receipt bytes | Disagreement |",
+             "|---|---|---:|---|---|---:|---:|---:|---|"]
+    bad = 0
+    for r in rows:
+        p = r.get("pair")
+        lines.append(f"| {r['model']} | {r['contract']} | {r['strict_exit']} | {r['report'].get('verdict')} | "
+                     f"{p['legacy_verdict'] if p else 'no pair (recording contract)'} | {r['wall_s']} | {r['peak_bytes']} | "
+                     f"{r['receipt_bytes']} | {(p['disagreement'] or 'none') if p else 'n/a'} |")
+        bad += (not r["as_expected"]) or bool(p and p["disagreement"])
+    lines += ["", "Controls outside the corpus; no corpus result follows from them."]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "controls.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit(controls(Path(sys.argv[2]), Path(sys.argv[3])) if sys.argv[1] == "controls" else main(Path(sys.argv[1])))

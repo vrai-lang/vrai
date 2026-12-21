@@ -7,6 +7,8 @@ on:
       - ".github/workflows/b0-route-crosscheck.yml"
       - "ci/experimental/b0-compare/route_*.py"
       - "ci/experimental/b0-compare/controls_run.py"
+      - "ci/experimental/b0-compare/compare.py"
+      - "ci/experimental/b0-compare/pairing.py"
       - "ci/experimental/b0-compare/build_b0_install.sh"
   workflow_dispatch:
 
@@ -119,6 +121,8 @@ jobs:
           unset VRAI_CAPTURE LEAN_PATH ELAN_TOOLCHAIN
           python3 -B mine/ci/experimental/b0-compare/controls_run.py "$RUNNER_TEMP/root" \
             "$GITHUB_WORKSPACE/cand/spock/crates/spock/tests/fixtures" "$RUNNER_TEMP/round" "$RUNNER_TEMP/legacy/checker"
+      - name: Paired comparison report for the controls
+        run: python3 -B mine/ci/experimental/b0-compare/compare.py controls "$RUNNER_TEMP/round/controls.json" "$RUNNER_TEMP/round" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
