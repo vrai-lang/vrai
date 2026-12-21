@@ -1,0 +1,12 @@
+# Staging and result inspection only. Use the guarded Lean lane separately.
+stage install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -m 700 "$out"
+    cp NamedFrame.lean NamedProbe.lean "$out/"
+    cp Gate.in "$out/NearGate.lean"
+    python3 -IB cases.py stage {{quote(install)}} "$out"
+
+check out:
+    python3 -IB cases.py check {{quote(out)}}

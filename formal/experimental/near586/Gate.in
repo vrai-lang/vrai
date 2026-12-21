@@ -1,0 +1,42 @@
+import NamedFrame
+import NamedProbe
+import Lean
+
+open Lean (Json toJson)
+open F0029
+
+#print axioms NamedFrame.readModel_exact
+#print axioms NamedFrame.readSpec_exact
+#print axioms NamedFrame.Selected.target
+#print axioms NamedFrame.Selected.occurrences
+#print axioms NamedFrame.Resolved.position
+
+-- Diagnostic only. Neither Scope admission nor a provider is invoked to
+-- certify the proposed readings. Check that the old refusals stay in place.
+run_cmd do
+  let rows : List Json ← IO.ofExcept (Json.parse (← IO.FS.readFile "cases.json") >>= Lean.fromJson?)
+  unless rows.length == 19 do throwError "expected five readings and fourteen controls"
+  let mut results := #[]
+  for row in rows do
+    let label ← IO.ofExcept (row.getObjValAs? String "label")
+    let name ← IO.ofExcept (row.getObjValAs? String "model")
+    let named ← IO.ofExcept (row.getObjValAs? Bool "named")
+    let g ← IO.ofExcept (row.getObjVal? "graph" >>= Surface.decodeGraph)
+    let raw ← IO.ofExcept (row.getObjVal? "ir")
+    let expected ← IO.ofExcept (row.getObjValAs? String "reject")
+    match Near.compare g name named raw with
+    | .error reason =>
+      unless expected != "" && reason == expected do
+        throwError "{label}: unexpected refusal {reason}"
+      IO.println s!"rejected {label}: {reason}"
+    | .ok d =>
+      unless expected == "" do throwError "{label}: failed to reject {expected}"
+      if named && (Frame.selectInput g name).isSome then
+        throwError "{label}: expected baseline named-frame obstruction"
+      let call : Scope.Invocation := ⟨name,
+        [("experimental-certified-run",""),("experimental-require-certification",""),("model",name)]⟩
+      let .refused reason := Scope.classifyInput ⟨127⟩ g call
+        | throwError "{label}: unexpected admission"
+      IO.println s!"{label}: resolution only, Scope still refuses {reprStr reason}"
+      results := results.push (toJson d)
+  IO.FS.writeFile "diagnostics.json" (toJson results).compress

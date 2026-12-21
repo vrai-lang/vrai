@@ -1,0 +1,31 @@
+// A non-corpus control. The bounded field consumes the first predicate slot.
+struct Dial {
+    value: 0..=2,
+}
+
+impl Dial {
+    action start() -> Dial { Dial { value: 0 } }
+    action tick(self) -> Dial {
+        require self.value < 2;
+        Self { value: self.value + 1 }
+    }
+    action hold(self) -> Dial { self }
+    fn low(self) -> Bool { self.value >= 0 }
+    fn high(self) -> Bool { self.value <= 2 }
+}
+
+spec fallback {
+    init = Dial::start;
+    next = Dial::hold;
+}
+
+spec movement {
+    init = Dial::start;
+    next = Dial::tick;
+}
+
+model paired {
+    spec = movement;
+    invariants = [Dial::low, Dial::high, Dial::low];
+    deadlock = false;
+}
