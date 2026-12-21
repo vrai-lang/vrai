@@ -32,6 +32,9 @@ def actionKey (es : List ModelEntry) (key owner : String) : Option String := do
   guard (o.text == owner)
   return n.text
 
+def ownerAllowed (name : String) : Bool :=
+  !["Self","Bool","Int","Nat","Map","Set","Seq","Option"].contains name
+
 def header (g : Graph) (call : Scope.Invocation) : Option Header := do
   guard (Scope.modeOf call.options == some .engineLinked &&
     call.options.all fun (k,v) => (Scope.optionTest call.model (some .engineLinked) k v).isNone)
@@ -42,7 +45,7 @@ def header (g : Graph) (call : Scope.Invocation) : Option Header := do
   let [s] := items.filterMap (fun | .struct s => some s | _ => none) | none
   let [i] := items.filterMap (fun | .impl i => some i | _ => none) | none
   let [m] := items.filterMap (fun | .model m => some m | _ => none) | none
-  guard (s.typeParams.isEmpty && s.derived.isEmpty && !s.fields.isEmpty &&
+  guard (ownerAllowed s.name.text && s.typeParams.isEmpty && s.derived.isEmpty && !s.fields.isEmpty &&
     i.ty.text == s.name.text && i.typeParams.isEmpty && i.bounds.isEmpty &&
     i.traitPath.isNone && i.traitArgs.isEmpty && i.tyArgs.isEmpty &&
     m.name.text == call.model && m.base.isNone)
@@ -53,7 +56,9 @@ def header (g : Graph) (call : Scope.Invocation) : Option Header := do
         some k.text
       | _,_ => none
     | _ => none
-  guard (names.eraseDups.length == names.length && names.contains "invariants")
+  -- Preserve written positions. A reordered request cannot be repaired by sorting.
+  guard (names == ["init","next","invariants"] ||
+         names == ["init","next","invariants","deadlock"])
   let init ← actionKey m.entries "init" s.name.text
   let next ← actionKey m.entries "next" s.name.text
   guard (init != next)

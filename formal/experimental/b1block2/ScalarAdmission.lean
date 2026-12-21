@@ -12,8 +12,7 @@ def policy (g : Graph) : Bool :=
       | _ => true
     | _ => true
 
-def names (h : Header) : Bool :=
-  !["Self","Bool","Int","Nat","Map","Set","Seq","Option"].contains h.state.name.text
+def names (h : Header) : Bool := ownerAllowed h.state.name.text
 
 structure Candidate where
   reading : Reading

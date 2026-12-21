@@ -11,10 +11,12 @@ obligations. No unique refusal catalogue is claimed.
 
 ## Source rules
 
-* Use the original Block 1 header, single file, state, implementation and
-  inline model. Keep enabled deadlock policy, with absent and explicit
-  true distinct. Reject reserved record names. Use the original graph
-  for the exact request map. A complete literal initializer is required.
+* Use one file, state record, implementation and inline model. Reject
+  record names `Self`, `Bool`, `Int`, `Nat`, `Map`, `Set`, `Seq` and `Option`.
+  Require exactly `init`, `next`, `invariants` in that order, optionally
+  followed by `deadlock = true`. Only explicit true has a written site.
+  Preserve the original request map without sorting. A complete literal
+  initializer is required.
 * Use Bool, Int and direct nonnegative inclusive integer fields with
   ordered endpoints. Write each endpoint as an Int leaf. Require every
   signed Int leaf to be in [−2⁶³, 2⁶³−1]. A direct negative signed leaf

@@ -1,10 +1,27 @@
-"""Known development controls for free declarations and the policy boundary."""
+"""Development controls for free declarations, headers and the policy boundary."""
+from itertools import permutations
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 from graphs import sample, update
+
+
+def header_cases() -> dict[str, str]:
+    bare = sample(update("0"))
+    cases = {
+        "owner" + name: re.sub(r"\bS\b", name, bare)
+        for name in ("Self", "Bool", "Int", "Nat", "Map", "Set", "Seq", "Option")
+    }
+    prefix, entries = bare.split("model probe { ")
+    keys = entries.removesuffix("; }\n").split("; ")
+    for settings in (keys, [*keys, "deadlock = true"]):
+        for i, order in enumerate(permutations(settings)):
+            body = "; ".join(order) + ";"
+            cases[f"order{len(settings)}_{i}"] = prefix + "model probe { " + body + " }\n"
+    return cases
 
 
 def programs() -> dict[str, str]:
@@ -28,6 +45,7 @@ model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = 
     # Keep all request and range sites fixed. Only the last setting differs.
     explicit = ranged.replace("[S::inv];", "[S::inv]; deadlock = true;")
     return {
+        **header_cases(),
         "implFirst": before("", chain),
         "implMiddle": before(lower, cap),
         "implLast": before(chain),
@@ -57,7 +75,7 @@ def export(install: Path, out: Path) -> None:
         if not json.loads(graph).get("files"):
             raise ValueError(key)
         (root / "graph.json").write_bytes(graph)
-    print(f"Exported {len(cases)} schedule and profile controls")
+    print(f"Exported {len(cases)} schedule, header and profile controls")
 
 
 if __name__ == "__main__":

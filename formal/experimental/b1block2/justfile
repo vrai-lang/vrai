@@ -12,7 +12,9 @@ admit-source lane lean lib out:
     done
 
 freeze root out:
-    git diff --no-ext-diff --exit-code dcd633cc0 -- :/ ':(top,exclude)formal/experimental/b1block2'
+    git diff --no-ext-diff --exit-code dcd633cc0 -- :/ ':(top,exclude)formal/experimental/b1block2' ':(top,exclude)formal/experimental/b1block1/B1Inventory.lean'
+    # Pin the sole Block 1 header correction requested by review.
+    test "$(git hash-object ../b1block1/B1Inventory.lean)" = ee5dbaf408b433770dfcfc4a2bca19eee0b2f7f0
     git diff --no-ext-diff --exit-code cd26ecc94 -- :/ ':(top,exclude)formal/experimental/b1feas' ':(top,exclude)formal/experimental/b1block1' ':(top,exclude)formal/experimental/b1block2'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block2-freeze.json"
     cmp "{{out}}/block2-freeze.json" "{{root}}/freeze.json"
@@ -21,7 +23,7 @@ schedule-inputs install out:
     python3 -B schedule_inputs.py "{{install}}" "{{out}}"
 
 agreement lane lean lib out:
-    set -eu; for module in ScalarLookup ScalarFormals ScalarHelpers ScalarPaths ScalarSchedule \
+    set -eu; for module in ScalarHeaders ScalarLookup ScalarFormals ScalarHelpers ScalarPaths ScalarSchedule \
         ScalarGlobals ScalarPolicy ScalarRecord ScalarCommon ScalarStep ScalarCases ScalarAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
     done

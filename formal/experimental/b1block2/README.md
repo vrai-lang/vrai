@@ -3,7 +3,10 @@
 This is the Block 2 checkpoint 2 review boundary for #602, based on
 dcd633cc0. The intended consumer is the experimental certified search
 driver. This directory adds no installed route. [The source contract](CONTRACT.md)
-was frozen at b45c76829 before the lookup proofs.
+was frozen at b45c76829 before the lookup proofs. The CP2 review
+correction below tightens the shared header. The freeze recipe pins
+that one change to [B1Inventory](../b1block1/B1Inventory.lean) and
+retains the original B0 checks.
 
 ## Results and premises
 
@@ -81,6 +84,21 @@ agreement and fails both the independent frame match and the source
 crossing. The offset-one pair
 has two bounds sharing generated slot zero. The disabled variants
 exercise B1 refusal both inside and outside B0 eligibility.
+
+### Header regression
+
+At 0387b0bc1 the exported bare model with record name `Self` passed
+scope and failed production. The narrower v1 predicate already refused
+it. Moving `invariants` before `init` passed both readers with request
+entry 0 while the production frame parser refused the model. Three
+kernel assertions in [ScalarHeaders](ScalarHeaders.lean) failed on
+that baseline. Both readers now check the shared header before lookup.
+
+The agreement recipe checks 38 additional parser exports against both
+readers, Frame.selectInput and Machine.produce. The frame parser accepts
+all eight reserved names, then production refuses them. Of the six
+three-setting and 24 four-setting permutations, only the two prescribed
+orders pass. Both keep the request at zero-based entry 2.
 
 [ScalarAudit](ScalarAudit.lean) walks both dependency closures for 12
 theorem roots and prints axioms. A first attempt using B0SemWrites
