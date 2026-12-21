@@ -1,0 +1,15 @@
+captures install out:
+    python3 -B observations.py "{{install}}" "{{out}}"
+
+replay-base lane lean lib out:
+    set -eu; for module in B1Choice B1Equiv FeasRows; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module"; \
+    done
+    set -eu; for module in B1Fuel B1Named; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
+    done
+
+scheduled lane lean lib out:
+    set -eu; for module in B1V1Binding B1V1Admission B1V1Named B1V1Samples B1V1ScheduledControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
+    done

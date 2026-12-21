@@ -1,0 +1,18 @@
+impl Meter {
+    fn limit(self) -> Bool { below(self.x) }
+    fn unused(self) -> Bool { self.y == 0 }
+    fn stable(self) -> Bool { self.x == self.y }
+    action next(self) -> Meter { Meter { x: self.x + 1, y: self.y + 1 } }
+    action init() -> Meter { Meter { x: 0, y: 0 } }
+}
+
+struct Meter { x: Int, y: Int, }
+
+fn below(x: Int) -> Bool { x < 2 }
+
+model probe {
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::stable, Meter::limit, Meter::stable];
+    deadlock = true;
+}
