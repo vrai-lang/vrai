@@ -89,14 +89,51 @@ def build(out: Path) -> None:
     print("B0_SUPPORT", budget.elapsed(), budget.peak + monitor())
 
 
+CORE = {
+    "CorePlan": ["exactTree", "globalCheck"],
+    "CoreBind": ["exactOrder"],
+    "Mapping": ["mapped"],
+    "Translated": ["exactModel", "orderedTree", "translated"],
+}
+
+
+def core_groups(n: int) -> dict[str, str]:
+    """Only checkParts may advance the offset. Never check a leftover tail as a whole."""
+    if n < 1:
+        raise ValueError("empty core plan")
+    widths = [min(32, n - i) for i in range(0, n, 32)]
+    workers = min(2, len(widths))
+    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
+              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
+    result = {}
+    for i in range(workers):
+        ids = range(i, len(widths), workers)
+        body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
+                " = true := by decide +kernel" for k in ids]
+        result[f"CoreGroup{i}"] = chunks.module(["import CorePlan"] + header + body,
+                                              [f"corePart{k}" for k in ids])
+    proof = "coreEnd"
+    for i in reversed(range(len(widths))):
+        proof = f"(Certificate.checkParts {widths[i]} corePart{i} {proof})"
+    result["CoreJoin"] = chunks.module([f"import {k}" for k in result] + header + [
+        f"theorem exhausted : table.toList.drop {n} = [] := by decide +kernel",
+        f"theorem coreEnd : Certificate.remaining planCore.1 table {n} = true := by",
+        "  rw [Certificate.remaining, exhausted]", "  rfl",
+        "theorem coreAll : Certificate.remaining planCore.1 table 0 = true :=",
+        f"  {proof}",
+    ], ["exhausted", "coreEnd", "coreAll"])
+    return result
+
+
 def additions(n: int, front: Path) -> dict[str, str]:
     proof = {"Wire": wire(front)}
     proof.update(shards.generate(n, 2, True, width=16))
-    for name in shards.DRIVER:
+    for name in dict.fromkeys([*shards.DRIVER, *CORE]):
         if name not in ("Wire", "Complete"):
-            folder = "b0" if name == "Loaded" else "driver"
+            folder = "b0" if name in CORE or name == "Loaded" else "driver"
             proof[name] = (SCALE / folder / f"{name}.lean").read_text()
     proof.update(shards.source_groups(n))
+    proof.update(core_groups(n))
     proof["B0V1Kernel"] = (SCALE / "b0/B0V1Kernel.lean").read_text()
     return proof
 
@@ -104,10 +141,11 @@ def additions(n: int, front: Path) -> dict[str, str]:
 def phases(names: list[str]) -> list[list[str]]:
     groups = [key for key in names if key.startswith("Group")]
     source = [key for key in names if key.startswith("SourceGroup")]
-    return [["B0V1Select"], ["Wire"], ["Seed"], groups, ["Join"], ["Attach"], ["Loaded"],
-            ["RowCount"], ["Shape"], ["Mapping"], ["Translated"], ["SourceSeed"],
-            source, ["SourceJoin"], ["Independent"], ["B0V1Kernel"], ["RustSearchVerify"],
-            ["B0V1Audit"]]
+    core = [key for key in names if key.startswith("CoreGroup")]
+    return [["B0V1Select"], ["Seed"], ["Wire", *groups], ["Join"], ["Attach"],
+            ["Mapping", "RowCount", "CorePlan"], ["Loaded", "Shape", "SourceSeed"],
+            ["CoreBind"], core, ["CoreJoin", *source], ["SourceJoin"], ["Independent", "Translated"],
+            ["B0V1Kernel"], ["RustSearchVerify"], ["B0V1Audit"]]
 
 
 def run(out: Path, root: Path, n: int, *, ir_only: bool = False) -> None:
@@ -186,6 +224,8 @@ def run(out: Path, root: Path, n: int, *, ir_only: bool = False) -> None:
                 chunks.audit(log, ["covered", "verified"])
             elif name == "Loaded":
                 chunks.audit(log, ["agreement", "loaded", "inventory", "layout"])
+            elif name in CORE:
+                chunks.audit(log, CORE[name])
             elif name in shards.DRIVER:
                 shards.driver_audit(name, log)
             else:

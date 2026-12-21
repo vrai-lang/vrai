@@ -103,13 +103,31 @@ theorem finish {rows : List Val} (exactRows : p.table.flatten = rows)
 
 -- Proposal generation is executable. A failed lookup deliberately
 -- proposes an out-of-range block. No comparison function is trusted.
-def plan (c : Ctx) (xs : List Val) (width : Nat) : Plan :=
-  let blocks := (List.range ((xs.length + width - 1) / width)).map fun i =>
+def arrange (xs : List Val) (width : Nat) : Table :=
+  (List.range ((xs.length + width - 1) / width)).map fun i =>
     (xs.drop (i * width)).take width
+
+def addresses (blocks : Table) (xs : List Val) (width : Nat)
+    (edges : List (List (List Val))) : Plan :=
   let address := fun y =>
     let i := xs.findIdx (fun x => decide (x = y))
     if i < xs.length then (i / width, i % width) else (blocks.length, 0)
-  ⟨blocks, blocks.map fun block => block.map fun x => (successors c x).map address⟩
+  ⟨blocks, edges.map fun block => block.map fun ys => ys.map address⟩
+
+def timedPlan (c : Ctx) (xs : List Val) (width : Nat) : IO Plan := do
+  let blocks := arrange xs width
+  let start ← IO.monoNanosNow
+  let edges := blocks.map fun block => block.map (successors c)
+  let middle ← IO.monoNanosNow
+  let p := addresses blocks xs width edges
+  let stop ← IO.monoNanosNow
+  -- Count the equality probes implied by each first-match index. The
+  -- empty/missing case inspects the complete list.
+  let hints := p.hints.flatten.flatten
+  let n := xs.length
+  let probes := hints.foldl (fun k a => k + min n (a.1 * width + a.2 + 1)) 0
+  IO.println s!"SOURCE_PLAN {n} {hints.length} {probes} {middle - start} {stop - middle}"
+  return p
 
 deriving instance Lean.ToExpr for SourceSem.Val, SourceSem.Vals
 deriving instance Lean.ToExpr for Plan

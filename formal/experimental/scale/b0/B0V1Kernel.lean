@@ -12,7 +12,7 @@ theorem established : B0.V1.CheckedPacket B0.V1.contract proposedPacket.1 propos
   rw [result]
   exact joined.sourcePacket (c := produced.val) checked reading inputs produced.property
     inventory Indexed.Sample.layout agreement nonempty mapped independent
-    (joined.validated inputs shape mapped exactTree translated independent)
+    (joined.validated inputs shape mapped orderedTree translated independent)
 
 #print axioms established
 end F0029.RustSearch.Kernel

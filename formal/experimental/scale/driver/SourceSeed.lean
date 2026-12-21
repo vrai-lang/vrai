@@ -16,7 +16,7 @@ elab "sourceBlocks%" width:num : term => do
   let .ready c _ := SourceSem.load p.graph p.id.model
     | throwError "cannot load the source model"
   unless width.getNat > 0 do throwError "empty source block"
-  return Lean.toExpr (SourceIndex.plan c ss width.getNat)
+  return Lean.toExpr (← SourceIndex.timedPlan c ss width.getNat)
 
 noncomputable def proposed : SourceIndex.Plan := sourceBlocks% 32
 

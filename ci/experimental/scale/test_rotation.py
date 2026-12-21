@@ -81,3 +81,18 @@ class Provider(unittest.TestCase):
         self.assertIn("part39 : piece d 39", proof["Group1"])
         with self.assertRaises(ValueError):
             shards.generate(625, 2, True, width=0)
+
+class CoreBlocks(unittest.TestCase):
+    def test_final_partial_core_block_and_no_unchecked_suffix(self):
+        import rotation
+        for n in (2, 32, 33, 625):
+            modules = rotation.core_groups(n)
+            rows = []
+            for name, proof in modules.items():
+                if name != "CoreJoin":
+                    for part, first, width in re.findall(
+                            r"theorem (corePart\d+) : Certificate.block planCore.1 table (\d+) (\d+)", proof):
+                        self.assertIn(" " + part + " ", modules["CoreJoin"])
+                        rows.extend(range(int(first), int(first) + int(width)))
+            self.assertEqual(sorted(rows), list(range(n)))
+            self.assertIn(f"table.toList.drop {n} = []", modules["CoreJoin"])
