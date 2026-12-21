@@ -256,3 +256,8 @@ b3-order-accept out guards b0 readback: b3-negative (b3-order-guarded out guards
          cmp rust-run.json "$out/captures/$model/rust-run.json"
          echo "$model: Lean readiness withheld issuance")
     done
+
+# #605. Each line identifies the trial, retained proof directory, installed
+# profile and leaf for a guarded invocation. No claim can be issued here.
+b0-v1-trials mode root out:
+    python3 -IB b0_v1_trials.py {{quote(mode)}} {{quote(root)}} {{quote(out)}}

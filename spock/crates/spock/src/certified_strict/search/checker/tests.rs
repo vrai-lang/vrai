@@ -51,6 +51,8 @@ elif mode != "withhold":
     reply.write_bytes(data)
 if mode == "versioned":
     print("issuing-contract vrai.b0-source/1", file=sys.stderr)
+elif mode == "recording":
+    print("issuing-contract vrai.recording/1", file=sys.stderr)
 if mode != "silent":
     print("claim-sha256", sha256(data).hexdigest(), file=sys.stderr)
 if mode == "rewrite":
@@ -69,7 +71,7 @@ sys.exit(1 if mode == "failed" else 0)
     let checker = Checker {
         root,
         python: PathBuf::from("/usr/bin/python3"),
-        versioned: mode == "versioned",
+        versioned: matches!(mode, "versioned" | "recording"),
         seal: sha256(b"transport test").map_err(failure)?,
     };
     let err = checker.verify(c, &stage, input).err().expect(label);
@@ -121,6 +123,13 @@ pub(in crate::certified_strict::search) fn replies(one: &Captured, two: &Capture
         "issuing contract differs from checker process",
     )?;
     issued.contract = Some(Contract::Source);
+    transport(
+        two,
+        &serde_json::to_vec(&issued)?,
+        "recording",
+        "retagged recording reply",
+        "issuing contract differs from checker process",
+    )?;
     transport(two, &serde_json::to_vec(&issued)?, "reseal", "wrong installation", presence)?;
     let mut unknown_tag = serde_json::to_value(&issued)?;
     unknown_tag["contract"] = json!("vrai.b0-source/2");

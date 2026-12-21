@@ -255,6 +255,7 @@ def process_cases(work: Path) -> None:
         ("RustFamilyInventory", ["Anchor.alignment"]),
         ("RustFamilyEstablished", ["established"]),
         ("RustSearchFront", ["entered", "sweep_accepts", "recursion", "finish"]),
+        ("RustRecordingEstablished", ["selected", "recording", "established"]),
         ("RustB0Established", ["productionB0", "eligibleB0", "projections", "established"]),
     ]:
         lines = [line.replace("Run.verified", "Kernel." + name) for name in names]
@@ -294,11 +295,20 @@ def versioned_cases(work: Path, base: dict[str, list[str]]) -> None:
     require(first == b"import B0V1Kernel" and
             body == (work / "RustSearchVerify.lean").read_bytes().partition(b"\n")[2],
             "isolated gate body changed")
+    recording = work / "front/record"
+    record_gate = (recording / "RustSearchVerify.lean").read_bytes()
+    require(record_gate == b"import RustRecordingEstablished\n" + body,
+            "recording gate body changed")
+    record_plan = checker["plan_for"]("record")
+    require("B0V1Route" in record_plan["shared"] and "RustB0Established" not in record_plan["local"]
+            and list(record_plan["local"])[-1] == "RustRecordingEstablished",
+            "recording requires the grammar exclusion, without B0 membership")
     pin = STAGE["SOURCE_PIN"]
     with rejected("legacy pin for source installation", "reviewed consumer sources differ"):
         STAGE["reviewed"](work)
     shared = [work / "src" / (name + ".lean") for name in edges if name not in base]
-    for path in [*shared, *sorted(front.iterdir()), work / "rust_search_check.py",
+    for path in [*shared, *sorted(front.iterdir()), *sorted(recording.iterdir()),
+                 work / "rust_search_check.py",
                  work / "src/CertifiedRun/Order.lean"]:
         data = path.read_bytes()
         try:
