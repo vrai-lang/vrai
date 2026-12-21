@@ -1,0 +1,20 @@
+# Uses the same absolute guard, toolchain, library and private output as Block 11.
+# Only these two modules are needed by the consumer.
+tactic lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Work
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1OrdinaryTactic ../b1ordinary
+
+# After Block 11 scheduled, packet and reservation-plan on the original exports.
+# No reservation, VM run, provider, or new capture is needed here.
+tests lane lean lib out: (tactic lane lean lib out)
+    set -eu; for module in B1OrdinaryDie B1OrdinaryMeter B1OrdinaryRotor B1OrdinaryControls B1OrdinaryAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1ordinary; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 7c2c1afed8ec2adb779b695520b1316b27b44d39 -- :/ ':(top,exclude)formal/experimental/b1ordinary'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/ordinary-freeze.json"
+    cmp "{{out}}/ordinary-freeze.json" "{{root}}/freeze.json"
+    cmp ../../../spock/specs/die_hard.spock "{{out}}/captures/die_hard/root/die_hard.spock"
+    cmp ../b1block11/front.spock "{{out}}/captures/front/root/probe.spock"
+    cmp ../b1block11/orbit.spock "{{out}}/captures/orbit/root/orbit.spock"
