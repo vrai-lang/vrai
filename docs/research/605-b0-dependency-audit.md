@@ -31,6 +31,7 @@ legacy <module prefix>         # its modules are fingerprinted so copies can be 
 legacy-list <path>             # every legacy module of the audited revision; required with legacy
 axiom <name>                   # repeatable; allowed axioms (default: propext, Classical.choice, Quot.sound)
 inventory <path>               # the reviewed inventory to compare with
+shared <name> <legacy> <identity>  # repeatable; a reviewed match whose shape is not legacy's own
 ```
 
 The checker is a Lean file generated per run. It imports the roots'
@@ -175,6 +176,8 @@ states the verdict it expects:
 | `implemented_by` a legacy-using function | forbidden (compiled) |
 | unused legacy import | forbidden (import-only) |
 | copied-and-renamed legacy definition | not forbidden by name; inventory diff and `copy of` |
+| derived instances of an enumeration the size of a legacy one (change 9) | pass |
+| the same comparison by hand, and a copied legacy function on an enumeration (change 9) | `copy of` |
 | the weakening controls in (e) | fail |
 
 ## Changes after the freeze
@@ -243,3 +246,29 @@ point.
    685 missing. `b0-v1-source.conf` is the nine-root config for the
    source profile. A real audit therefore needs every legacy module
    compiled beside the subject build.
+9. Derived enumeration instances are not subject candidates, and a
+   config can pin a reviewed match. The full 707-module run (OPS-94,
+   `g8`) failed both packets with the same 16 `copy` lines, six
+   fingerprints in all. Eleven were what `deriving DecidableEq` and
+   `deriving BEq` generate for a fieldless enumeration (`ofNat`, the
+   instance, the `ctorIdx` comparison): their fingerprint is fixed by
+   the constructor count, so every two-constructor enumeration matched
+   `Fragment.DualTail.Kind` and every four-constructor one matched
+   `Temporal.Role`. A subject definition is now exempt when Lean's
+   declaration ranges say a deriving handler made it: its range is
+   absent or inside the range of a fieldless enumeration of its module
+   (the `deriving` clause belongs to that command), and every non-core
+   constant it mentions is that enumeration, a constructor, or a
+   declaration of the module ranged the same way. The enumeration must
+   have a range, so a build without ranges exempts nothing. Legacy
+   derived instances keep their fingerprints, so a hand-written copy of
+   one still fails. The `Derived` controls show both; the pre-fix
+   checker failed the derived instances. The other five lines were
+   hand-written and were reviewed one by one against git history: the
+   legacy side restates `Surface` definitions that predate it
+   (`literalForm` is proved equal to `untypedLiteral`), and
+   `F0029.Frame.Assumption` has the field types of a one-segment path
+   expression. They are `shared NAME LEGACY IDENTITY` lines in
+   `b0-v1-source.conf`. A pin holds only at the subject's identity and
+   only against that legacy name; otherwise the copy fails again and the
+   pin fails as stale.

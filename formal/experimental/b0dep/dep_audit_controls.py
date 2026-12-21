@@ -102,6 +102,33 @@ def refusal(name: str, runner: Path, lp: str, c: da.Config, out: Path, reason: s
     return refused
 
 
+def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
+    """What a deriving handler generates for a fieldless enumeration matches
+    the legacy stand-in's derived instances by construction and passes; the
+    same comparison written by hand, and a copied legacy function, still fail."""
+    derived = out / "derived"
+    shutil.copytree(FIX / "derived", derived)
+    for rel in ("LegacyFix/Derived.lean", "B0Fix/Derived.lean"):
+        da.run_lean(runner, f"{derived}:{legacy_path}", derived, rel, str(Path(rel).with_suffix(".olean")))
+    listed = out / "derived.list"
+    listed.write_text(LEGACY_LIST.read_text() + "LegacyFix.Derived\n")
+    lp = f"{derived}:{legacy_path}"
+
+    def cfg(root: str, inventory: Path | None) -> da.Config:
+        c = config("B0Fix.Derived", root, inventory)
+        c.forbid = c.legacy = [*FORBID, "LegacyFix"]
+        c.legacy_list = listed
+        return c
+    good = verdict("derived enumeration instances",
+                   da.audit(runner, lp, cfg("B0Fix.Derived.derived", out / "derived.inventory"),
+                            out / "derived0", True), [])
+    good &= verdict("hand-written copies on an enumeration",
+                    da.audit(runner, lp, cfg("B0Fix.Derived.handCopy", None), out / "derived1", False),
+                    ["copy B0Fix.Derived.Quad.same of legacy LegacyFix.Derived.instBEqRole.beq",
+                     "copy B0Fix.Derived.Quad.rank of legacy LegacyFix.Derived.Role.rank"])
+    return good
+
+
 def run(runner: Path, legacy_path: str, out: Path) -> int:
     da.require(not out.exists(), f"{out} exists")
     out.mkdir(parents=True)
@@ -161,6 +188,7 @@ def run(runner: Path, legacy_path: str, out: Path) -> int:
     missing.legacy = [*missing.legacy, "Pipeline.Surface.NoSuchLegacy"]
     good &= refusal("legacy prefix with no listed module", runner, lp, missing, out / "noprefix",
                     "legacy prefix Pipeline.Surface.NoSuchLegacy lists no module")
+    good &= derived_controls(runner, legacy_path, out)
     # Without legacy fingerprints the copy is still refused, by the inventory diff alone.
     d = out / "contract_copied"
     r = da.audit(runner, f"{d}:{legacy_path}",

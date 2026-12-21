@@ -82,6 +82,29 @@ class Verdicts(unittest.TestCase):
         f = da.failures(da.Report.parse(RAW + "\ncandidate\tC.Good", legacy), config())
         self.assertIn("copy C.Good of legacy Pipeline.Surface.Tr.Tm", f)
 
+    def test_a_reviewed_shared_match_passes_only_at_its_identity(self):
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Tm")
+        r = da.Report.parse(RAW + "\ncandidate\tC.Good", legacy)
+        pinned = config(shared={("C.Good", "Pipeline.Surface.Tr.Tm"): "00000000000000ff"})
+        self.assertFalse(any("copy" in l or "shared" in l for l in da.failures(r, pinned)))
+        # The copy line stays in the inventory, so the reviewed inventory records it.
+        self.assertIn("copy\tC.Good\tPipeline.Surface.Tr.Tm", r.inventory())
+        edited = da.Report.parse(RAW.replace("bb\t00000000000000ff", "bb\t00000000000000fe")
+                                 + "\ncandidate\tC.Good", legacy)
+        f = da.failures(edited, pinned)
+        self.assertIn("copy C.Good of legacy Pipeline.Surface.Tr.Tm", f)
+        self.assertIn("stale shared C.Good of legacy Pipeline.Surface.Tr.Tm 00000000000000ff", f)
+
+    def test_a_shared_pin_is_per_legacy_definition_and_fails_once_gone(self):
+        legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Other")
+        r = da.Report.parse(RAW + "\ncandidate\tC.Good", legacy)
+        pinned = config(shared={("C.Good", "Pipeline.Surface.Tr.Tm"): "00000000000000ff"})
+        f = da.failures(r, pinned)
+        self.assertIn("copy C.Good of legacy Pipeline.Surface.Tr.Other", f)
+        self.assertIn("stale shared C.Good of legacy Pipeline.Surface.Tr.Tm 00000000000000ff", f)
+        gone = da.failures(da.Report.parse(RAW), pinned)
+        self.assertIn("stale shared C.Good of legacy Pipeline.Surface.Tr.Tm 00000000000000ff", gone)
+
     def test_only_candidates_match_legacy_fingerprints(self):
         legacy = da.legacy_prints("legacy\t00000000000000bb\tPipeline.Surface.Tr.Tm")
         self.assertEqual(da.Report.parse(RAW, legacy).copies, set())
@@ -171,6 +194,18 @@ class ConfigParsing(unittest.TestCase):
                 da.Config.parse(p)
             p.write_text("forbid A\nroot X\nlegacy Pipeline.Surface.Tr\nlegacy-list l.list\n")
             self.assertEqual(da.Config.parse(p).legacy_list, (Path(d) / "l.list").resolve())
+
+    def test_shared_takes_name_legacy_and_identity_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.conf"
+            p.write_text("forbid A\nroot X\nshared B.f Pipeline.Surface.Tr.g 00000000000000ff  # why\n")
+            self.assertEqual(da.Config.parse(p).shared,
+                             {("B.f", "Pipeline.Surface.Tr.g"): "00000000000000ff"})
+            for bad in ("shared B.f Pipeline.Surface.Tr.g\n",
+                        "shared B.f Pipeline.Surface.Tr.g 01\nshared B.f Pipeline.Surface.Tr.g 02\n"):
+                p.write_text("forbid A\nroot X\n" + bad)
+                with self.assertRaises(da.AuditError):
+                    da.Config.parse(p)
 
 
 class LegacyList(unittest.TestCase):

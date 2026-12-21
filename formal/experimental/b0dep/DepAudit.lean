@@ -276,6 +276,55 @@ def fingerprints (env : Environment) (seeds : Array Name) : Std.HashMap Name UIn
       fp := fp.insert n (mixHash shape l)
   return fp
 
+/-- The source range Lean's elaborator recorded for a declaration. The
+deriving handlers record a derived instance at its class name in the
+`deriving` clause, and record nothing for the declarations they add straight
+to the kernel (an enumeration's `ofNat`). -/
+def rangeOf (env : Environment) (n : Name) : Option DeclarationRange :=
+  (declRangeExt.find? (level := .exported) env n <|> declRangeExt.find? (level := .server) env n).map
+    (·.range)
+
+def Position.le (a b : Position) : Bool :=
+  a.line < b.line || (a.line == b.line && a.column ≤ b.column)
+
+def within (inner outer : DeclarationRange) : Bool :=
+  Position.le outer.pos inner.pos && Position.le inner.endPos outer.endPos
+
+/-- A fieldless enumeration: one type, no parameters, indices or recursion,
+and constructors without fields. -/
+def enumeration (env : Environment) (i : InductiveVal) : Bool :=
+  i.all.length == 1 && i.numParams == 0 && i.numIndices == 0 && !i.isRec && !i.isUnsafe &&
+    !i.ctors.isEmpty && i.ctors.all fun c => match env.find? c with
+      | some (.ctorInfo ci) => ci.numFields == 0
+      | _ => false
+
+/-- Whether a subject definition is what a deriving handler generated for a
+fieldless enumeration `I` of its own module: `DecidableEq`'s `I.ofNat` and instance,
+`BEq`'s comparison of constructor indices, and the like. Such a definition's
+fingerprint is fixed by the number of `I`'s constructors, so it matches the
+derived instances of every other enumeration of that size. Two pieces of
+Lean's own metadata decide it, never the name: its declaration range is
+absent or lies inside `I`'s (the `deriving` clause is part of `I`'s command,
+and a hand-written declaration is a command of its own), and every non-core
+constant its type and value mention is `I`, a constructor of `I`, or a
+declaration of `I`'s module whose range is likewise absent or inside `I`'s.
+`I` must have a range of its own, so a build without declaration ranges
+exempts nothing. Only the subject side is exempt: legacy derived instances
+keep their fingerprints, so a hand-written copy of one still matches. Every
+fingerprint is computed either way and enters those of its users. -/
+def derivedForEnum (env : Environment) (n : Name) : Bool := Id.run do
+  let some (.defnInfo d) := env.find? n | return false
+  let m := moduleOf env n
+  let used := (d.type.getUsedConstants ++ d.value.getUsedConstants).filter fun c => !inCore env c
+  for i in used do
+    let some (.inductInfo iv) := env.find? i | continue
+    unless moduleOf env i == m && enumeration env iv do continue
+    let some outer := rangeOf env i | continue
+    let inside := fun (c : Name) => (rangeOf env c).all (within · outer)
+    let family := fun (c : Name) => c == i || iv.ctors.contains c || (moduleOf env c == m && inside c)
+    if inside n && used.all family then return true
+  return false
+
 /-- Whether a constant is distinctive enough for a fingerprint match to mean
 a copy. Name-free fingerprints make structurally identical declarations
 equal, so small ones (an enumeration, a matcher, a two-node definition)
@@ -366,7 +415,7 @@ def report (c : Config) : MetaM Unit := do
     for t in trustOf env n do IO.println s!"trust\t{n}\t{t}"
     if forbidden c m then
       IO.println s!"forbidden\t{n}\t{m}\t{info.via.render}\t{render (pathTo reached n)}"
-    else if !isLegacy c m && copyCandidate env n then
+    else if !isLegacy c m && copyCandidate env n && !derivedForEnum env n then
       IO.println s!"candidate\t{n}"
 
 /-- The fingerprint of every copy candidate in a legacy module. This runs

@@ -54,6 +54,10 @@ class Config:
     # Every legacy module of the audited revision, one per line, taken from
     # its source tree and not from the Lean path.
     legacy_list: Path | None = None
+    # Reviewed fingerprint matches whose common shape is not legacy's own: a
+    # subject definition, the legacy definition it matches, and the subject's
+    # 64-bit identity, so any edit to it is a new copy line again.
+    shared: dict[tuple[str, str], str] = field(default_factory=dict)
 
     @staticmethod
     def parse(path: Path) -> "Config":
@@ -79,6 +83,11 @@ class Config:
                 c.inventory = (path.parent / value).resolve()
             elif key == "legacy-list":
                 c.legacy_list = (path.parent / value).resolve()
+            elif key == "shared":
+                f = value.split()
+                require(len(f) == 3, f"{path}:{n}: shared needs NAME LEGACY IDENTITY")
+                require((f[0], f[1]) not in c.shared, f"{path}:{n}: {f[0]} of {f[1]} is shared twice")
+                c.shared[(f[0], f[1])] = f[2]
             else:
                 raise AuditError(f"dep audit: {path}:{n}: unknown directive {key}")
         require(bool(c.roots), f"{path}: no root")
@@ -270,7 +279,14 @@ def failures(r: Report, c: Config) -> list[str]:
     for root, m in sorted(r.imports):
         if under(m, c.forbid) and m not in used:
             out.append(f"forbidden import {m} of {root} (import-only)")
-    out += [f"copy {n} of legacy {l}" for n, l in sorted(r.copies)]
+    for n, l in sorted(r.copies):
+        if c.shared.get((n, l)) != r.consts[n][3]:
+            out.append(f"copy {n} of legacy {l}")
+    # A reviewed match that is gone, matches another legacy definition, or
+    # whose subject changed fails closed: the review no longer covers it.
+    for (n, l), ident in sorted(c.shared.items()):
+        if (n, l) not in r.copies or r.consts[n][3] != ident:
+            out.append(f"stale shared {n} of legacy {l} {ident}")
     out += [f"axiom {a} is not allowed" for a in sorted(r.axioms) if a not in c.axioms]
     for n, t in sorted(r.trust):
         if t == "unsafe" and r.consts.get(n, ("", "", "", "", ""))[4] == "kernel":
