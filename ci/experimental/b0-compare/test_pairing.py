@@ -86,6 +86,14 @@ class Pairing(unittest.TestCase):
                 ref["exit"] = False
             self.assertIsNotNone(pair(report, strict, ref, 1.0, 2, 3)["disagreement"], where)
 
+    def test_numeric_type_differences_in_the_result_are_disagreements(self) -> None:
+        source = control("b0_bad", "certified_violation", 1, 12, "invariant", "vrai.b0-source/1")
+        for field, value in (("slot", 1.0), ("occurrence", False), ("traceStates", 2.0)):
+            with self.subTest(field=field, value=value):
+                ref = copy.deepcopy(source["reference"])
+                ref["claim"]["result"][field] = value
+                self.assertIsNotNone(pair(source["report"], 1, ref, 1.0, 2, 3)["disagreement"])
+
     def test_packet_identity_difference(self) -> None:
         ref = copy.deepcopy(REF)
         ref["claim"]["input"] = "b" * 64
@@ -184,6 +192,23 @@ class Controls(unittest.TestCase):
         problems = verify(rows)
         self.assertTrue(any(p.startswith("b0_safe pair") for p in problems), problems)
         self.assertTrue(any(p.startswith("b0_bad pair") for p in problems), problems)
+
+    def test_recording_control_receipt_is_validated(self) -> None:
+        def bad(change):
+            rows = good_controls()
+            rows[2]["reference"] = None
+            change(rows[2]["report"])
+            return [p for p in verify(rows) if p.startswith("continuation_free")]
+        cases = dict(
+            engine_exit_false=lambda r: r["engine"].update(exit=False),
+            report_exit_float=lambda r: r.update(exit=0.0),
+            claim_schema_v1=lambda r: r["claim"].update(schema="vrai.rust-search-claim/1"),
+            other_invocation=lambda r: r.update(invocation="s" * 64),
+            unbound_packet=lambda r: r["order"].update(packet_sha256="b" * 64),
+            malformed_packet=lambda r: (r["claim"].update(input="xyz"), r["order"].update(packet_sha256="xyz")))
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.assertTrue(bad(change))
 
     def test_paired_result_is_recomputed(self) -> None:
         rows = good_controls()

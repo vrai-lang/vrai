@@ -44,13 +44,13 @@ def pair(report: dict, strict_exit: int, ref: dict | None, wall_s: float, peak_b
                                f"exit {(ref or {}).get('exit')!r}")
     elif legacy.get("schema") != LEGACY_SCHEMA or "contract" in legacy:
         row["disagreement"] = f"legacy claim is not an independent {LEGACY_SCHEMA} claim"
-    elif claim.get("result") != legacy.get("result") or claim.get("model") != legacy.get("model"):
+    elif not same(claim.get("result"), legacy.get("result")) or not same(claim.get("model"), legacy.get("model")):
         row["disagreement"] = "result differs"
-    elif claim.get("input") != legacy.get("input"):
+    elif not same(claim.get("input"), legacy.get("input")):
         row["disagreement"] = "packet identity differs"
-    elif claim.get("run") != legacy.get("run"):
+    elif not same(claim.get("run"), legacy.get("run")):
         row["disagreement"] = "invocation differs"
-    elif legacy != dict({k: v for k, v in claim.items() if k != "contract"}, schema=LEGACY_SCHEMA):
+    elif not same(legacy, dict({k: v for k, v in claim.items() if k != "contract"}, schema=LEGACY_SCHEMA)):
         row["disagreement"] = "legacy claim fields differ from the source claim"
     else:
         row["disagreement"] = _source_problem(report, strict_exit, legacy_verdict(legacy))
@@ -58,19 +58,27 @@ def pair(report: dict, strict_exit: int, ref: dict | None, wall_s: float, peak_b
 
 
 def _source_problem(report: dict, strict_exit: int, legacy: str | None) -> str | None:
-    """The source side must stand on its own: verdict, claim, exits and legacy verdict all agree."""
+    """The source side must stand on its own as a B0 receipt, and its verdict must match the legacy one."""
+    problem = receipt_problem(report, strict_exit, SOURCE)
+    if problem is None and legacy != report.get("verdict"):
+        return "source and legacy verdicts differ"
+    return problem
+
+
+def receipt_problem(report: dict, strict_exit: object, contract: str) -> str | None:
+    """Every control's strict CLI receipt, whatever its contract: verdict, schema, packet, invocation, exits."""
     claim = report.get("claim") or {}
     verdict = report.get("verdict")
     if verdict not in STRICT_EXIT:
         return f"source verdict {verdict!r} is not a certified verdict"
-    if claim.get("contract") != SOURCE:
-        return "source contract is not the B0 source contract"
+    if claim.get("contract") != contract:
+        return f"receipt contract {claim.get('contract')!r} is not {contract}"
     if claim.get("schema") != SOURCE_SCHEMA:
         return f"source claim is not a {SOURCE_SCHEMA} claim"
     packet = claim.get("input")
-    if not isinstance(packet, str) or not DIGEST.fullmatch(packet) or (report.get("order") or {}).get("packet_sha256") != packet:
+    if not isinstance(packet, str) or not DIGEST.fullmatch(packet) or not same((report.get("order") or {}).get("packet_sha256"), packet):
         return "packet identity is not a sha256 bound to the order"
-    if not isinstance(report.get("invocation"), str) or claim.get("run") != report["invocation"]:
+    if not isinstance(report.get("invocation"), str) or not same(claim.get("run"), report["invocation"]):
         return "source claim does not carry the report invocation"
     exits = dict(strict=strict_exit, report=report.get("exit"), engine=(report.get("engine") or {}).get("exit"))
     for name, value in exits.items():
@@ -78,13 +86,22 @@ def _source_problem(report: dict, strict_exit: int, legacy: str | None) -> str |
             return f"{name} exit {value!r} is not an integer"
     if KIND.get((claim.get("result") or {}).get("kind")) != verdict:
         return "source verdict contradicts its own claim"
-    if legacy != verdict:
-        return "source and legacy verdicts differ"
     if strict_exit != STRICT_EXIT[verdict] or report.get("exit") != strict_exit:
         return "strict exit does not match the verdict"
     if (report.get("engine") or {}).get("exit") != ENGINE_EXIT[verdict]:
         return "engine exit does not match the verdict"
     return None
+
+
+def same(a: object, b: object) -> bool:
+    """Equality that also requires equal types at every level, so 2 is not 2.0 and 0 is not False."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(same, a, b))
+    return a == b
 
 
 def _int(value: object) -> bool:
@@ -113,6 +130,9 @@ def row_problems(row: dict) -> list[str]:
     """Every departure of one control row, from its stored evidence alone."""
     model = row["model"]
     problems = [f"{model} {p}" for p in judge(model, row["strict_exit"], row["report"])]
+    receipt = receipt_problem(row["report"], row["strict_exit"], EXPECT[model][0])
+    if receipt:
+        problems.append(f"{model} receipt: {receipt}")
     p = recompute(row)
     if p is not None and p["disagreement"]:
         problems.append(f"{model} pair: {p['disagreement']}")
