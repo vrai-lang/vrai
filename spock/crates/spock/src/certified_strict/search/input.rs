@@ -147,19 +147,29 @@ impl Inputs {
         program.validate()?;
         ensure!(program.total_actions == program.compute_total_actions(), "derived actions differ");
         let m = &program.model;
+        // One refinement generates one step and one initial-state property.
+        // Capture this shape only to report #608 against the actual VM input.
+        // request_keys checks their source sites and the mapping below.
+        let refusal_only = matches!(m.refinements.as_slice(), [r] if r.fairness.is_empty())
+            && !m.deadlock
+            && m.invariants.is_empty()
+            && m.step_properties.len() == 1
+            && m.properties.len() == 1
+            && crate::certificate::enabled_through_bind(&program);
+        let invariant_only = !m.invariants.is_empty()
+            && m.step_properties.is_empty()
+            && m.properties.is_empty()
+            && m.refinements.is_empty();
         ensure!(
             m.name == s.model
                 && !local.expect_is_set
-                && !m.invariants.is_empty()
+                && (invariant_only || refusal_only)
                 && !m.assumptions_only
                 && m.assumptions.is_empty()
                 && m.constraints.is_empty()
                 && m.step_constraints.is_empty()
                 && m.inductive.is_empty()
-                && m.step_properties.is_empty()
-                && m.properties.is_empty()
                 && m.fairness.is_empty()
-                && m.refinements.is_empty()
                 && m.rankings.is_empty()
                 && m.closure.is_empty()
                 && m.covers.is_empty()
@@ -230,17 +240,26 @@ impl Inputs {
             .iter()
             .filter(|item| selected(&item["model"]))
             .collect::<Vec<_>>();
-        let names = inventory
-            .requests()
-            .iter()
-            .map(|r| r.key.name.qualified())
-            .collect::<Option<Vec<_>>>()
-            .context("expected named invariants")?;
-        ensure!(
-            matches!(entries.as_slice(), [item] if **item == json!({
+        let expected = if refusal_only {
+            let refinement = &m.refinements[0].name;
+            json!({
+                "model": s.model, "invariant": [], "step_property": [refinement],
+                "temporal": [m.properties[0].name], "refinement": [refinement], "fairness": 0
+            })
+        } else {
+            let names = inventory
+                .requests()
+                .iter()
+                .map(|r| r.key.name.qualified())
+                .collect::<Option<Vec<_>>>()
+                .context("expected named invariants")?;
+            json!({
                 "model": s.model, "invariant": names, "step_property": [], "temporal": [],
                 "refinement": [], "fairness": 0
-            })),
+            })
+        };
+        ensure!(
+            matches!(entries.as_slice(), [item] if **item == expected),
             "export request order or scope"
         );
         let exports = events(&output.stderr, &files, &edges, &s.entry, true)?;
