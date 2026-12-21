@@ -37,8 +37,9 @@ time measurement acts as a proof of the checker's answer.
 ## Accounting
 
 * `INSTALL` includes the sealed checker, CLI and exporter. `HARNESS`
-  measures building the test-only collector. Runner setup and toolchain
-  downloads are separate workflow steps.
+  measures building the test-only collector. `PROBE_SETUP` measures building
+  the quotation helper. It imports the B3 decoder and does not read a packet.
+  Runner setup and toolchain downloads are separate workflow steps.
 * `CAPTURE` is the Rust search plus custody and staging, in milliseconds.
   Only the original packet is used in subsequent phases. The consumer
   compares its digest with the one from the collector.
@@ -48,10 +49,141 @@ time measurement acts as a proof of the checker's answer.
   production preparation and core checks. The component timers are
   diagnostic. They are neither an issuance time nor a kernel verdict.
 * `Baseline` times a separate process proving the IR result directly with
-  `decide +kernel`, including decoding, quotation and the final proof. The
-  first two sizes serve as probes. The harness kills a child above 7 GiB
-  RSS or the specified wall deadline. Stops are censored observations.
+  `decide +kernel`, including decoding, quotation and the final proof.
+  `Startup` loads the same imports without the packet. `KernelProfile` at
+  100 and 625 states measures separate commands in a third process, with
+  asynchronous elaboration off. The isolated checks repeat context loading
+  and include a separate uniqueness proof outside `CertifiedRun.cover`.
+  They should not be added to the whole-proof time.
+* The harness samples Linux `VmHWM` at about 20 ms intervals and kills
+  a child above 7 GiB RSS or the wall deadline (90 s for a kernel run,
+  140 s for diagnostics). Stops are censored observations. The surviving
+  phases of a stopped process provide diagnostic data only.
 * The `summarize` recipe reads a single hosted log, compares packet
   digests, rejects reused nonces and missing sizes, and computes differences
   in wall time divided by differences in state count. It leaves gaps across
   stops. The `test-accounting` recipe exercises these rules.
+
+## First observation
+
+[Run 50694977892](https://github.com/vrai-lang/vrai/actions/runs/50694977892)
+at `cc74fb0ab` **failed**. A rewrite in the proof wrapper missed an
+unreduced match after context loading at 100. The kernel process at 625
+reached the 7 GiB stop after 20.736 s. Neither produced an accepted proof.
+The six independent Rust captures and executable profiles did finish.
+All reported true for IR, source and core. This first run took 1,000.18 s
+to build the installation (541.20 s for 297 Lean modules) and 30.85 s to
+build the harness. It used GitHub's Ubuntu 24.04.5 image `20261129.29.1`,
+Xeon Platinum 8573C, four logical CPUs, 16,366,484 KiB RAM, Lean 4.37.0
+(`8ace68f13`), Rust 1.97.1 and Python 3.12.3.
+
+| States | Capture s | Executable profile s | Added µs/state | Decode s | Shape s | IR closure s | Source s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 2.144 | 0.505 | | 0.010 | 0.001 | 0.004 | 0.008 |
+| 625 | 2.129 | 0.808 | 577 | 0.068 | 0.058 | 0.071 | 0.118 |
+| 1,000 | 2.162 | 1.250 | 1,179 | 0.166 | 0.153 | 0.171 | 0.262 |
+| 2,500 | 2.229 | 4.792 | 2,361 | 0.949 | 0.929 | 0.957 | 1.392 |
+| 5,000 | 2.321 | 17.390 | 5,039 | 3.826 | 3.804 | 3.741 | 5.387 |
+| 10,000 | 2.495 | 67.023 | 9,927 | 15.153 | 15.290 | 14.656 | 21.146 |
+
+At 10,000, these four phases accounted for 66.246 s (98.84%). All four
+grew about fourfold when doubling from 5,000 states. IR local checks took
+0.158 s, the core check 0.102 s and JSON parsing 0.005 s. The residual
+outside the phase timers ranged from 0.454 to 0.473 s.
+
+* [Decode](../../formal/experimental/f0029/RustSearchPacket.lean) and
+  [row shape](../../formal/experimental/f0029/RustSearch.lean) each
+  ask for list uniqueness. A complete pairwise pass over 10,000 unique
+  elements has 49,995,000 pairs. The decode timer also includes wire and
+  graph checks, so its whole cost cannot be charged to uniqueness.
+* [IR closure](../../formal/Certificate273/IRClosure.lean) resolves each
+  target with `findIdx` and reads indexed elements of a linked list.
+  [Source closure](../../formal/experimental/semantics/SemCheck.lean)
+  tests list membership while checking successors and diagnoses. The
+  cycle's targets permute the whole cover. One linear lookup per target
+  costs 50,005,000 element comparisons in either representation at 10,000.
+  This count follows from the fixture, independently of enumeration order.
+
+## CP6 reassessment
+
+[Run 50697204865](https://github.com/vrai-lang/vrai/actions/runs/50697204865)
+at `0979c5950` passed the measurement gate and log scan. **Only 100
+states completed the kernel check. The 10,000-state target remains open.**
+The wrapper now reduces the match before the rewrite. The same six inputs
+ran in a clean checkout with six fresh packet hashes and invocation IDs.
+The 100-state theorem used only `propext`, `Classical.choice` and
+`Quot.sound`. Dropping the last row from the decoded 100-state input
+gave `cover not closed` at the semantic check, independently of custody
+or the declared row count.
+
+The runner again used GitHub's Ubuntu 24.04.5 x64 image `20261129.29.1`
+and the same toolchains. This time it exposed an AMD EPYC 9V74, four
+logical CPUs (two cores, two threads each), and 16,367,504 KiB RAM.
+Neither run exposed a separate cgroup quota in the checked files. The
+jobs used a single Lean thread per measurement, sequential child processes
+and fresh working directories. Absolute differences across these two CPUs
+are not a speedup measurement.
+
+* Cold installation took **906.00 s** (297 Lean modules in 510.428 s,
+  peak installation RSS 1,756,400 KiB). The collector harness took
+  26.26 s and the quotation helper 0.46 s. None read a capture.
+* Import-only time was **0.445 to 0.466 s**. Rust capture including
+  custody cost 1.865 to 2.426 s. The packet grew from 12,175 to 308,285
+  bytes. Each timed proof started again from that size's packet on disk.
+
+| States | Capture s | Executable s | Added µs/state | Kernel result | Wall s to result or stop | Kernel process peak GiB |
+| ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 100 | 1.897 | 0.545 | | proved | 3.740 | 2.172 |
+| 625 | 1.865 | 0.868 | 615 | memory stop | 18.156 | 7.001 |
+| 1,000 | 1.886 | 1.353 | 1,293 | memory stop | 17.888 | 7.004 |
+| 2,500 | 1.977 | 5.165 | 2,541 | memory stop | 19.497 | 7.002 |
+| 5,000 | 2.144 | 18.580 | 5,366 | memory stop | 22.000 | 7.008 |
+| 10,000 | 2.426 | 72.771 | 10,838 | memory stop | 35.195 | 7.006 |
+
+The marginal column is for executable diagnostics. No two whole kernel
+proofs completed, so a whole-proof slope cannot be estimated. The
+35.195 s observation is time to a memory stop and earns no timing credit.
+At 10,000 the executable profile peaked at 1.332 GiB. Source closure
+took 22.462 s, decode 16.856 s, shape 16.759 s and IR closure 15.859 s,
+again 98.85% combined. Local IR checks took 0.161 s and core checking
+0.109 s. Only decode and the IR work are on the timed IR proof path.
+
+| Separate kernel commands | 100 states | 625 states |
+| --- | ---: | ---: |
+| Decode and quote | 0.051 s | 0.291 s |
+| Initialization | 0.009 s | 0.011 s |
+| Local checks of all rows | 0.863 s | 5.793 s |
+| IR closure | 2.460 s | stopped here |
+| Uniqueness in isolation | 1.370 s | unreached |
+
+The kernel bottleneck is **IR closure**. It was the largest term at
+100. At 625 the command immediately after the row marker hit the memory
+guard before writing the closure marker, 23.625 s into that process.
+The executable source and duplicate scans cannot explain this stop.
+One uniqueness scan runs in decoding, but the separate kernel uniqueness
+command follows closure. Local row proofs alone cost an additional
+**9.39 ms/state** between the two probes. Even perfect membership would
+leave that sequential slope above the entire 6 ms/state budget at 10,000.
+This is a two-point diagnostic, not a lower bound on other proof methods.
+
+### Proposed CP7–12 test
+
+1. Prove a sufficient condition for the existing
+   `Certificate273.closure c xs = true` from full-value membership of
+   every oracle start and admitted successor in the exact quoted rows.
+   Discharge graph lookup once with `findIdx` correctness and
+   `LeslieSim.allIdx_of_get`. Check actual successor values against
+   indexed witnesses, using structural equality even on a matching key.
+   A missing successor, an invalid index or a changed row must fail.
+2. Split row work into bounded kernel proofs, combining the membership
+   and raw local obligations to share successor evaluation. Test limited
+   concurrency against the same aggregate memory budget. Reassemble
+   `CertifiedRun.CoverOK` on the full list and apply `CertifiedRun.safe`.
+   Keep the shared decoder, order check, graph and actual packet unchanged.
+   With the current 16.856 s decode and 0.445 s startup, the remaining
+   budget including quotation and composition is about 4.27 ms/state.
+3. Repeat all six sizes and controls on a new hosted installation.
+   Report any residual gap to 60 s independently of a memory improvement.
+   A faster shared uniqueness check would need coordination with the
+   packet owner. Source membership would be additional work for a full
+   receipt. These observations do not require a new trusted evaluator.

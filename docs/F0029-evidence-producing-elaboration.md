@@ -49,6 +49,10 @@ effect-handler guarantee. The [reproduction gate](research/f0029-rust-consumer.m
 checks the statements, axioms, import boundaries and rejection cases from
 one checkout. It has no authority to issue a live certificate.
 
+The [#553 hosted cover benchmark](research/f0029-scale.md) measures the
+IR proof on fresh Rust packets separately from installation, search and
+executable diagnostics. Only the full receipt path can issue a verdict.
+
 ## Conditions for graduation
 
 Users supply models, properties and any necessary strengthening in the
