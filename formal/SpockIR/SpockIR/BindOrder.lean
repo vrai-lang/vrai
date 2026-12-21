@@ -80,6 +80,14 @@ private def symmetricGuard (body : Step) : String :=
   ["yield 0", "yield 0", "yield 2", "yield 2", overflow]
 #guard events (run callee divide) == ["undefined: division by zero", overflow]
 
+-- Compare the raw list, including multiplicity, the exact fault and its caller state.
+theorem ordered_blocks :
+    run (.any [good, emit (lit 2), bad]) (.any [forward, forward]) =
+      [some (.ok () (.struct 0 [.int 0])), some (.ok () (.struct 0 [.int 0])),
+       some (.ok () (.struct 0 [.int 2])), some (.ok () (.struct 0 [.int 2])),
+       some (.err (.undefined "integer overflow: 9223372036854775808") default)] := by
+  cbv
+
 -- The first callee yield alone does not establish enabledness. A stopped block
 -- can be followed by a successful continuation and then a fault.
 private def nonzero : Step := .ite (.mk (.binary .ne (field 1) (lit 0)) 1) forward .stop
@@ -94,6 +102,17 @@ private def atBudget (n : Nat) : Outs :=
 #guard events (atBudget 5) == ["limit: " ++ budgetErr.msg, "yield 0"]
 #guard events (atBudget 7) == [overflow, "yield 0"]
 
+-- Membership beyond a budget fault does not follow from OLe. Check the exact
+-- starting stream and transport the second event to every larger budget.
+theorem yield_after_budget (m : Nat) (hm : 5 ≤ m) :
+    some (.ok () (.struct 0 [.int 0])) ∈ atBudget m := by
+  have start : atBudget 5 =
+      [some (.err budgetErr default), some (.ok () (.struct 0 [.int 0]))] := by cbv
+  have growth : OExt (atBudget 5) (atBudget m) := outsF_ext hm _ _ _ _
+  apply growth.success
+  rw [start]
+  exact List.mem_cons_of_mem _ (List.mem_singleton_self _)
+
 -- The bind itself spends no recursive function fuel. Both frames receive the same fuel.
 private def atFuel (fuel : Nat) : Outs :=
   let f : Function := ⟨"id", 1, [⟨"x", 2⟩], 2, slot 0, true⟩
@@ -106,6 +125,9 @@ private def atFuel (fuel : Nat) : Outs :=
 
 end SpockIR.BindOrder
 
+#print axioms SpockIR.BindOrder.ordered_blocks
+#print axioms SpockIR.BindOrder.yield_after_budget
+#print axioms SpockIR.Prog.eval_forward
 #print axioms SpockIR.eval_stepD_bind
 #print axioms SpockIR.eval_stepD_bind_args_error
 #print axioms SpockIR.none_not_mem_outsF

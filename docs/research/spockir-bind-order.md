@@ -30,6 +30,15 @@ two observers, exercise filtering and repeated blocks, and vary recursive
 function fuel independently of nesting budget. These are Lean IR observations.
 They do not test frontend lowering or certify the Rust binary.
 
+Two fixture theorems check more than the rendered observations.
+`ordered_blocks` proves equality of the raw event list, including both copies
+of each yield and the final overflow with its caller state. It uses direct
+reduction, independently of run membership. `yield_after_budget` reduces
+budget 5 to exactly a budget error followed by a zero yield and proves that
+the yield survives at **every** larger budget. At budget 7 the earlier error
+has become an overflow. Across budgets the latter theorem promises successful
+membership, while the ordered expansion theorem below holds at each budget.
+
 ## Ordered interface
 
 In `formal/SpockIR/SpockIR/Eval.lean`, the new
@@ -71,14 +80,22 @@ of Rust work after a short circuit.
   error discards all partial successors. `collect_forward_ok` inverts clean collection
   to clean callee collection and clean continuations for every occurrence,
   with concatenated results, and proves the converse.
-* `SymEval.evalS .enabled` remains exhaustive via `collectS`. Preserve its
-  refusal on any error. Rust also forces exhaustion via `exhaustive_from` or
-  `Refinement.exhaustive` (`compile.rs:2334–2343,4897–4899`, synthesized
-  `init_to` and `next_any` in `spock_types/src/lower/refine.rs:91`).
-  Lean `Syntax.Refinement` stores map, init, next and fairness, without these
-  mode selectors. Do not infer them from names or apply ordinary first-success
-  agreement to those calls. Require independently bound mode information or
-  a proof of clean exhaustion for any such comparison. Retain refusals.
+
+## Unsupported execution modes at CP8
+
+Rust selects exhaustive enabledness in three cases
+(`spock_engine/src/compile.rs:2334–2343,4897–4899`). None is covered by the
+ordinary first-success comparison, including combinations of these cases.
+
+| Rust selector | Boundary of the Lean result |
+| --- | --- |
+| Action ID belongs to a refinement's `exhaustive` list | Exhaustive spec checks remain unsupported. The lowerer supplies IDs for `init_to` and `next_any` (`spock_types/src/lower/refine.rs:91`). Lean `Syntax.Refinement` carries map, init, next and fairness without the separate exhaustive list. |
+| Action index is at or above `exhaustive_from` | The live query threshold is a compiler input. The ordinary evaluator cannot reconstruct it from the action body. This includes generated nonvacuity queries where the threshold is set. |
+| `permuted.is_some()` | Symmetry-reduced execution remains unsupported for certification by this repair. Lean `evalS .enabled` does exercise exhaustive `collectS` and rejects any fault. The agreement and equivariance proofs still need migration. Permutation alone cannot justify first success or identical fault order across renamings. |
+
+Never infer the mode from synthesized action names. Retain containment.
+Future comparisons need independently bound mode inputs and a matching
+observer, or a proof that the observers agree on the inputs in question.
 
 ## Proof inventory and sequencing
 
