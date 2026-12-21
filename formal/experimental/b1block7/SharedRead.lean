@@ -1,4 +1,5 @@
 import SharedLet
+import LocalRead
 
 namespace B1.V1.Receiver
 open Surface F0029 Strict
@@ -6,32 +7,6 @@ open Surface F0029 Strict
 variable {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {n m : Nat} {table : Table}
     {e : Expr} {v : Lex.Value} {q : Size} {flat : Bool}
-
-theorem step_eq {bs ys : Lex.Names} {b} (step : Lex.extend bs b = some ys) :
-    ys = b :: bs ∧ Lex.allowed b.name = true := by
-  unfold Lex.extend at step
-  split at step
-  · next ok =>
-    exact ⟨(Option.some.inj step).symm,(Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1⟩
-  · contradiction
-
-private theorem oneRead {x i j k a b p}
-    (read : Lex.block (Lex.resolve n) env false (Flat.body x i j k p a b) = some v) :
-    ∃ f g, Lex.resolve n env false a = some f ∧
-      Lex.extend env.vars ⟨x.text,x.span,f.kind⟩ = some (⟨x.text,x.span,f.kind⟩ :: env.vars) ∧
-      Lex.resolve n {env with vars := ⟨x.text,x.span,f.kind⟩ :: env.vars} false b = some g ∧
-      g.kind = v.kind := by
-  cases ha : Lex.resolve n env false a with
-  | none => simp [Lex.block,Flat.body,localLet,ha] at read
-  | some f =>
-    cases step : Lex.extend env.vars ⟨x.text,x.span,f.kind⟩ with
-    | none => simp [Lex.block,Flat.body,localLet,ha,step] at read
-    | some bs =>
-      cases hb : Lex.resolve n {env with vars := bs} false b <;>
-        simp [Lex.block,Flat.body,localLet,ha,step,hb] at read
-      subst v
-      cases (step_eq step).1
-      exact ⟨_,_,rfl,step,hb,rfl⟩
 
 -- Invert the production partition and the unchanged charge pass together.
 -- In particular, shared does not imply Flat.Slice.
@@ -60,20 +35,22 @@ theorem deriveShared (read : Lex.resolve n env false e = some v)
           obtain ⟨_,cost,rfl⟩ := fee
           rw [← eq]
           exact Flat.empty (ih hit cost typed h)
-        · obtain ⟨_,_,first,step,last,eq⟩ := oneRead read
-          simp only [Bool.and_eq_true] at h
-          cases flat with
-          | false => contradiction
-          | true =>
-            simp [block,guard] at fee
-            simp only [Option.bind_eq_some_iff,Option.some.injEq] at fee
-            obtain ⟨_,⟨_,⟨_,ca,rfl⟩,rfl⟩,_,cb,rfl⟩ := fee
-            rw [← eq]
-            refine Flat.single typed step shared (ih first ca typed h.1.2) ?_
-            intro s' ρ' t
-            apply ih last cb t
-            rw [Flat.shared_push]
-            exact h.2
+        · cases Locals.reading read with
+          | cons first step suffix =>
+            cases suffix with
+            | tail last =>
+              simp only [Bool.and_eq_true] at h
+              cases flat with
+              | false => contradiction
+              | true =>
+                simp [block,guard] at fee
+                simp only [Option.bind_eq_some_iff,Option.some.injEq] at fee
+                obtain ⟨_,⟨_,⟨_,ca,rfl⟩,rfl⟩,_,cb,rfl⟩ := fee
+                refine Flat.single typed step shared (ih first ca typed h.1.2) ?_
+                intro s' ρ' t
+                apply ih last cb t
+                rw [Flat.shared_push]
+                exact h.2
       · exact Flat.derive (.int _ _) read original typed
       · exact Flat.derive (.bool _ _) read original typed
       · exact Flat.derive (.path _ _ _) read original typed
@@ -97,14 +74,7 @@ theorem deriveShared (read : Lex.resolve n env false e = some v)
           rw [kb,← eq_of_beq eq] at right
           exact Flat.conditional guardRead left right
 
-end B1.V1.Receiver
-
-namespace B1.V1.Receiver
-open Surface F0029 Strict
-
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
-  {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {σ : State cs}
-  {table : Table} {n m : Nat} {flat : Bool} {e : Expr}
+variable {cs : Columns} {σ : State cs}
 
 theorem ReadAt.shared (shared : Machine.shared l (Flat.names env.vars) e = true) :
     ReadAt cs ctx l env table n m flat e := by

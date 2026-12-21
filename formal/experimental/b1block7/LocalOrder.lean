@@ -3,7 +3,6 @@ import LocalStep
 namespace B1.V1.Receiver.Locals
 open Surface F0029 Strict
 
-
 abbrev Defs := List (String × Machine.Term)
 abbrev Cursor := Machine.Layout × List String × Defs
 
