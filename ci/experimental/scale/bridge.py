@@ -19,11 +19,19 @@ def visit(name: str) -> None:
             visit(parent)
 
 
-visit("CertifiedRun.Cover")
 lean = stage["toolchain"]()
-stage["compile_base"](out, lean, {k: v for k, v in edges.items() if k in needed})
-for name in ("Indexed", "IndexedControls", "Chunks"):
+
+
+def compile_probe(name: str, output: Path) -> None:
     subprocess.run([lean, "-j1", "-M7168", "-DwarningAsError=true", "-o",
-                    out / "modules" / (name + ".olean"), name + ".lean"],
+                    output / (name + ".olean"), name + ".lean"],
                    cwd=root / "formal/experimental/scale",
-                   env={"LEAN_PATH": str(out / "modules")}, check=True)
+                   env={"LEAN_PATH": f"{out}:{out / 'modules'}"}, check=True)
+
+decoder = sys.argv[2:] == ["decoder"]
+if decoder:
+    compile_probe("Unique", out)
+visit("RustSearchPacket" if decoder else "CertifiedRun.Cover")
+stage["compile_base"](out, lean, {k: v for k, v in edges.items() if k in needed})
+for name in (("ExactDecode",) if decoder else ("Indexed", "IndexedControls", "Chunks")):
+    compile_probe(name, out / "modules")

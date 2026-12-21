@@ -57,13 +57,13 @@ test-accounting:
     python3 -B -m unittest test_summary test_chunks test_shards
 
 # The bridge needs only the existing 273 graph and CoverOK, with no Rust installation.
-bridge out:
+bridge out mode="closure":
     #!/usr/bin/env bash
     set -euo pipefail
     export LC_ALL=C
     umask 077
     [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
-    python3 -IB bridge.py {{quote(out)}}
+    python3 -IB bridge.py {{quote(out)}} {{quote(mode)}}
 
 prepare out: test-accounting (capture out)
     #!/usr/bin/env bash

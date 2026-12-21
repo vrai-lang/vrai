@@ -27,10 +27,10 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Cold installation, parallel proofs and component costs
+      - name: Check structural uniqueness and equivalence to the installed decoder
         env:
           SCALE_RUNNER: ${{ runner.environment }}
-        run: just -f ci/experimental/scale/justfile parallel "$RUNNER_TEMP/scale"
+        run: just -f ci/experimental/scale/justfile bridge "$RUNNER_TEMP/scale" decoder
   scan-logs:
     if: always()
     needs: [measure]
