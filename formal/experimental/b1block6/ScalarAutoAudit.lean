@@ -1,4 +1,4 @@
-import NestedControls
+import ScalarRoutes
 import B0V1Inventory
 
 open Lean B1.V1 F0029.B0.V1.Inventory
@@ -24,6 +24,8 @@ private def rules : List Name :=
     ``Receiver.ReadAt.call,``Receiver.invokeAt,``Receiver.arguments,``Receiver.callEvidence,
     ``Receiver.Rel.staged,``Receiver.Scope.hidden,``Leaf.Valid.compile,``Strict.call,
     ``Strict.reached_fault,``Receiver.Derives.project,``Receiver.Derives.flat,
+    ``Receiver.ReadAt.negate,``Receiver.ReadAt.compare,``Receiver.ReadAt.block,
+    ``Receiver.ReadAt.conditional,``Receiver.sharedSlice,``Flat.select_runs,
     ``Receiver.ReadAt.arithmetic,``Receiver.ReadAt.less,``Receiver.Result.add,``Receiver.Result.sub]
 
 private def application : List Name :=
@@ -47,6 +49,13 @@ run_cmd checkProof ``Receiver.Nested.reached probes
 run_cmd checkProof ``Receiver.Nested.comparison probes
 run_cmd checkProof ``Receiver.Nested.budgets (``Strict.no_gap :: probes)
 
+run_cmd checkProof ``Receiver.residual
+run_cmd checkProof ``Receiver.Nested.Routes.routes application
+run_cmd checkProof ``Receiver.Nested.Routes.exclusions [``Strict.no_gap]
+
+#print axioms Receiver.residual
+#print axioms Receiver.Nested.Routes.routes
+#print axioms Receiver.Nested.Routes.exclusions
 #print axioms Receiver.Prefix.select
 #print axioms Receiver.recursive
 #print axioms Receiver.compile

@@ -27,9 +27,11 @@ nested-input install out:
     cd "{{out}}/nested" && "{{install}}/surface_ast_dump" nested.spock > graph.json
 
 recursive lane lean lib out:
-    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" ScalarRecursive ../b1block6
+    set -eu; for module in ScalarBoolean ScalarCoverage ScalarBranch ScalarRecursive ScalarResidual; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
+    done
 
 applications lane lean lib out:
-    set -eu; for module in NestedGraph NestedAutomatic NestedControls ScalarAutoAudit; do \
+    set -eu; for module in NestedGraph NestedAutomatic NestedControls ScalarRoutes ScalarAutoAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
     done

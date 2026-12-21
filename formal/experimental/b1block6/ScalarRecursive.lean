@@ -1,23 +1,7 @@
-import ScalarComposition
+import ScalarBranch
 
 namespace B1.V1.Receiver
 open Surface F0029 Strict
-
--- Executable coverage of this proof only. Names, kinds, argument lists,
--- literal limits and prices come from the frozen passes, not this test.
-def supported : Nat → Expr → Bool
-  | 0, _ => false
-  | n+1, e =>
-    match e with
-    | .mk (.int _) _ => true
-    | .mk (.bool _) _ => true
-    | .mk (.path ⟨[_],_⟩) _ => true
-    | .mk (.field (.mk .selfValue _) _) _ => true
-    | .mk (.binary op a b) _ =>
-      (op == .add || op == .sub || op == .lt) && supported n a && supported n b
-    | .mk (.call (.mk (.path ⟨[_],_⟩) _) args) _ =>
-      args.all fun arg => supported n (SourceSem.argValue arg)
-    | _ => false
 
 variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {pre : List Pass.Entry} {e : Expr} {n m : Nat} {flat : Bool}
@@ -26,33 +10,51 @@ variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.En
 -- f(f(x)) does not require the inner f to precede itself.
 theorem recursive (lib : Prefix ctx l env table pre) (cover : supported n e = true) :
     ReadAt cs ctx l env table n m flat e := by
-  induction n generalizing e m with
-  | zero => contradiction
-  | succ n ih =>
-    cases m with
-    | zero =>
-      intro _ _ _ _ _ _ _ cost
-      contradiction
-    | succ m =>
-      unfold supported at cover
-      split at cover
-      · exact @Derives.flat _ (.int _ _) cs ctx l env table _ _ flat
-      · exact @Derives.flat _ (.bool _ _) cs ctx l env table _ _ flat
-      · exact @Derives.flat _ (.path _ _ _) cs ctx l env table _ _ flat
-      · exact @Derives.project _ _ _ cs ctx l env table _ _ flat
-      · next op a b sp =>
-        simp only [Bool.and_eq_true] at cover
-        obtain ⟨⟨choice,left⟩,right⟩ := cover
-        have casesOp : (op = .add ∨ op = .sub) ∨ op = .lt := by
-          cases op <;> first | contradiction | simp
-        intro s ρ σ v q fields lex fee h
-        rcases casesOp with arith | rfl
-        · exact ReadAt.arithmetic arith (ih left) (ih right) fields lex fee h
-        · exact ReadAt.less (ih left) (ih right) fields lex fee h
-      · next id path head args span =>
-        apply ReadAt.call (u := ⟨id,path,head,span,args⟩) lib
-        exact fun a mem => ih (List.all_eq_true.mp cover a mem)
-      · contradiction
+  induction n using Nat.strongRecOn generalizing e m flat with
+  | ind n ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases m with
+      | zero =>
+        intro _ _ _ _ _ _ _ cost
+        contradiction
+      | succ m =>
+        have child {e flat} (h : supported n e = true) :
+            ReadAt cs ctx l env table n m flat e := ih n (by omega) h
+        have full := cover
+        unfold supported at cover
+        split at cover
+        · exact @Derives.flat _ (.int _ _) cs ctx l env table _ _ flat
+        · exact @Derives.flat _ (.bool _ _) cs ctx l env table _ _ flat
+        · exact @Derives.flat _ (.path _ _ _) cs ctx l env table _ _ flat
+        · exact @Derives.project _ _ _ cs ctx l env table _ _ flat
+        · exact @ReadAt.negate cs ctx l env table n m flat _ _ (child cover)
+        · next op a b sp =>
+          simp only [Bool.and_eq_true] at cover
+          obtain ⟨⟨choice,left⟩,right⟩ := cover
+          have casesOp : (op = .add ∨ op = .sub) ∨ op = .lt ∨ (op = .eq ∨ op = .ne) := by
+            cases op <;> first | contradiction | simp
+          intro s ρ σ v q fields lex fee h
+          rcases casesOp with arith | rfl | test
+          · exact ReadAt.arithmetic arith (child left) (child right) fields lex fee h
+          · exact ReadAt.less (child left) (child right) fields lex fee h
+          · exact ReadAt.compare test (child left) (child right) fields lex fee h
+        · next id path head args span =>
+          apply ReadAt.call (u := ⟨id,path,head,span,args⟩) lib
+          exact fun a mem => child (List.all_eq_true.mp cover a mem)
+        · intro s ρ σ v q fields lex fee h
+          exact ReadAt.block full (child cover) fields lex fee h
+        · next g a p b q r sp =>
+          simp only [Bool.and_eq_true] at cover
+          have no : supported (n-1) b = true := by
+            cases n with
+            | zero => exact False.elim (Bool.noConfusion cover.2)
+            | succ => exact cover.2
+          intro s ρ σ v size fields lex fee h
+          exact ReadAt.conditional full (child cover.1.1) (child cover.1.2)
+            (ih (n-1) (by omega) no) fields lex fee h
+        · contradiction
 
 structure Emitted (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout) (bs : Lex.Names)
     (e : Expr) (k : Lex.Kind) (q : Size) (d : Nat) (w : Option Machine.Shape)
