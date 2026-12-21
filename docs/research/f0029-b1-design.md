@@ -202,7 +202,7 @@ A fixed additive margin on H would miss repeated argument wrappers.
 | 2H⁺ + 12 per body for source evaluation | 512 | expanded heights 250 and 251 via calls |
 | Sum of N⁺ over all body roots | 65,536 | 65,536 and 65,537, including repeated calls |
 | Installed only, D | 127 | concrete heights 127 and 128, including nested actuals |
-| Installed only, maximum written offset and request index | 2³²−1 | maximum and maximum plus one on an offset |
+| Installed only, maximum of written offsets, request indices and physical slots | 2³²−1 | maximum and maximum plus one on an offset and on δ + i |
 
 Use the first six for the language and all eight for installed eligibility.
 Test both sides of every boundary and the first failing limit in
@@ -502,57 +502,191 @@ continuation still counts. Record each blocker separately and require a
 new decision on membership and call order. Do not count this model as
 the needed safety result in advance.
 
-## 4. Proof inventory at the base
+## 4. Proof reuse at the base
 
-Module names below refer to [F0029](../../formal/experimental/f0029)
-unless linked elsewhere. The whole B0 route remains unchanged. The
-distinction below concerns direct use **on scalar inputs**. A shared
-lemma must type-check under its existing statement and pass the new
-issuer's dependency audit before counting as reused.
+The proposed scalar path preserves the entire frozen B0 branch. This
+matrix specifies what the scalar issuer itself can call. It covers all
+79 `B0*.lean` modules in [F0029](../../formal/experimental/f0029) at
+`cd26ecc94`. The file groups below are disjoint. Restore the `B0` prefix
+and `.lean` suffix to read a filename.
 
-### Direct applications
+| Modules | Count | Default disposition for B1 |
+|---|---:|---|
+| Admission Bounds Catalog Expressions Language Origin Source | 7 | Generalize the syntax judgments and interpreter. Replace the Boolean data model and budget formulas. |
+| Actions Assignments Declarations Evidence Facts Frame Input Layout Projection Requests Resolve Schedule | 12 | Generalize the proof interfaces. Replace the fixed plan and singleton action representation. |
+| Order | 1 | Generalize scope compatibility separately from construction. |
+| V1Kernel V1Packet V1Plain V1Source V1Statement V1Translation V1Reading V1Route V1Select | 9 | Generalize the provider and its projections. Replace the contract, route decision, layout, and empty-reference argument. |
+| Core Inspect Safety SemExpr SemFrame SemLoad SemRequests SemWrites Complete | 9 | Reprove the relevant laws in a clean dependency closure. Their existing imports preclude direct use. |
+| Assembly Bindings BodyBlock BodyExpr BodyForms BodyLoop BodyModel BodyPass BodyWrites Callables Claims Elaborate Front Guarantee Local Marks Record Reserve Retention Signatures State Tables TrActions TrBool TrEntry TrField TrWrites TypeOk Types V1Differential | 30 | Leave in Boolean preservation or recording comparison only. No scalar issuer import. |
+| Controls EvidenceControls Fixture V1Audit V1CopyControl V1Inventory V1InventoryControls V1LegacyControl V1PacketControls V1Probe V1Review | 11 | Keep the original controls out of the theorem. Run the inspection tools externally on new roots and regenerate controls and reviews. |
 
-| Existing definitions and proofs | What they buy |
+### Unchanged B0 declarations selected for direct use
+
+The **scalar** branch targets 44 direct references across 18 modules,
+including 17 theorems. Count constructors under their parent types.
+This count excludes dispatch and external tooling. All other B0 names
+stay with their old callers or guide new proofs. A module import alone
+earns no reuse credit. Verify actual calls and the absence of forbidden
+dependencies in the compiled proofs after implementation.
+
+| Module | Direct references | Required interface |
+|---|---|---|
+| B0Language | `Source`, `Reference`, `Decl`, `Request`, `Occurrence`, `position`, `position_name`, `position_get` | Embed the original file and method references. Store free signatures separately. Index each request by the predicate count and use distinct names for lookup. |
+| B0Expressions | `spanOf` | Extract the written expression span. |
+| B0Source | `identifier`, `namedType` | Reuse the spelling and bare-type tests. Check the additional exclusions separately. |
+| B0Origin | `key`, `collision`, `collision_iff` | Use within one file and key group after enumerating the scalar sites. |
+| B0Facts | `Across`, `Across.all`, `legal` | Pointwise list relations and the no-internal-name fact. |
+| B0Frame | `Reference.framed` | Preserve both path and expression spans. |
+| B0Actions | `kind_eq`, `unique_member` | Recover kind equality and the unique member for a distinct key. |
+| B0Schedule | `yield_step` | Reduce an already successful loop iteration. Progress is a separate proof. |
+| B0Evidence | `Across.atIndex` | Recover a pointwise witness at each index, including duplicate requests. |
+| B0Projection | `selectColumn`, `project_get` | Position in a nonempty product, independent of column sort. |
+| B0Assignments | `Fields`, `pack_exists`, `gatherFields` | Preserve the optional RHS. Supply a result for every field in declaration order and positive width for packing. |
+| B0Layout | `Source.fs`, `type_bare`, `bool_column`, `mapM_as` | Use `bool_column` for Bool with no named range aliases. Anonymous bounded fields require their own proof. |
+| B0Input | `roots` | Filter only resolved methods for nullary Boolean predicates. Keep free functions separate. |
+| B0V1Translation | `ordinary` | Exactly non-recording ordinary acceptance. |
+| B0V1Plain | `plainB`, `plainB_iff` | Convert the actual Boolean checker result to the ordinary premise. |
+| B0V1Statement | `RequestSite`, `Summary`, `site`, `written` | Keep occurrence, declaration site, written site, slot and length distinct. |
+| B0V1Source | `unsafe_of_replay` | Any independent source replay refutes safety. Use in the proof layer only. |
+| B0V1Packet | `sites`, `summary`, `actionAt`, `project` | Preserve the normalized `Packet`, `Result` and `Binding` types. Recheck the two selected action sites and project the original rows. |
+
+The Boolean dispatch itself keeps `B0Admission.classify` (module and
+local name), `B0V1Route.route`, `selectsSource` and `exhausted`. Only
+the old grammar-exclusion result opens scalar classification. Preserve
+the old recording route after a final grammar exclusion. Prove that the
+combined selector respects these cases. Do not execute the old recording
+provider on the way to the scalar classifier. Outside issuance retain
+`B0V1Inventory.constants`, `imports` and `requireClean` for the two
+dependency bans. They do not detect a copied body on their own.
+
+### Generalize or replace
+
+Generalization means proving a new statement over the larger indices,
+keeping the original theorem available. Replacement means the old
+conclusion or data type cannot express a permitted observation. The
+following identifiers are precedents, never additional input premises.
+
+| Interface at the pin | Decision and exact new obligation |
 |---|---|
-| B0Language `Reference`, `Decl`, `Occurrence`, `position`, `position_name`, `position_get`. B0Source `identifier`, `namedType`. B0Origin `collision`, `collision_iff` | Recover position from distinct names, preserve method sites and detect duplicate keys. Rebuild the sequences being checked. |
-| B0Facts `Across`, `Across.all`. B0Evidence `Across.atIndex`. B0Frame `Reference.framed`. B0Actions `unique_member`. B0Schedule `yield_step` | Relate two ordered lists pointwise, identify a unique declaration and reduce a successful loop iteration. |
-| B0Projection `selectColumn`, `project_get`. B0Assignments `pack_exists`, `gatherFields`. B0Layout `mapM_as` | Projection paths and existence of a packed term are independent of column sort. |
-| [ScopeFirst](../../formal/experimental/scope/ScopeFirst.lean) `Catalog`, `FirstRefusal`, `first`. [ScopeIdentity](../../formal/experimental/scope/ScopeIdentity.lean) `DeadlockPolicy.enabled`, `slots`, `Slot.physical` | Instantiate the catalog with new reasons. Keep the independent slot calculation. |
-| Frame `readTail`, ModelInputs `parseInput`, `input_exact`, `selectInput`. ModelCheck `Program.position`, `Source.checks`, `Source.index`, `Source.position`, `Evidence.complete`, `derive_complete`, `produce_complete` | Parse both tail shapes, prepend at most one generated term and convert constructed derivations into equality with the executable producer. |
-| ModelPiece `Piece.complete`, `Piece.typed`, `Piece.preserves`. ModelEvidence `ValueIn.complete`, `Body.complete`. ModelLower `ValueIn.typed`, `ValueIn.preserves`, `Body.typed`, `Body.preserves` | Supply existing constructors and inherit their typing and evaluation theorems. Never infer surface coverage from target evidence alone. |
-| ModelMeaning `Checked.typed`, `initial`, `successors`, `observations`, `safe_iff`. ModelLoad `Checked.load_eq`. FiniteVerdict `ready`, `diagnose`, `certify` | Connect the emitted model to the resolved plan and validate covers or traces once the new source-to-plan bridge exists. |
-| [SemEval](../../formal/experimental/semantics/SemEval.lean) `eval`, `run`, [SemSystem](../../formal/experimental/semantics/SemSystem.lean) `load`, `generated`, `step`, `preds`, `diagnose`, `Safe`, SemEngine `engine_none_iff`, `checkReported_sound`, SemOutcome `Agrees`, `evidence` | Independent comparison target. Retain both diagnostic orders and the separate agreement projection. |
-| B0V1Statement `RequestSite`, `Summary`, `site`, `written`. B0V1Source `unsafe_of_replay`. B0V1Packet `sites`, `summary`, `project`. B0V1Plain `plainB_iff` | No equal-slot or empty-reference-map premise in these interfaces. Keep the new source statement upstream of packet and production imports. |
-| RustSearchRows `sourceRows`, `coreRows`, `sameRows`. RustSearchIR `FirstFalse`, `Replay`. RustSearchValidation `RowEvidence`, `validateRows`. RustSearchVerify `Run.verified` proof body. B0V1Inventory `constants`, `imports`, `requireClean` | Reuse the one validator for the existing two answer forms and the second-read kernel equality. The provider, its input proofs and audit roots change. Recheck compilation against any scope or packet type changes. |
+| B0Language `Term`, `State`, `Program`, `eval`, `advance`, `observations`. B0Safety `tick`, `Always` | Replace with sort-indexed values, lexical environments, faults, ordered candidate lists and path closure. Generalize `simultaneous` to every successful return and `observations_length` to the prefix plus the written count. |
+| B0Catalog `Rules`, B0Source `tabulate_get`, B0Facts `mapped`, B0Origin `keyGroups`, B0Bounds `enforce_iff` | Replace Boolean causes and charges. Generalize the interpreter correctness and indexed lookup lemmas. `Rules` fixes its reason type even when its result is polymorphic. Use the generic first-refusal catalog. |
+| B0Admission `classify_ok`, `classify_excluded`, `exclusion`, `reading_unique`, `classify_independent` | Prove both directions, uniqueness and independence for the union including dispatch priority, precise costs and sites. |
+| B0Declarations `Items`, `declared`. B0Frame `Declared.frame`. B0Order `declaration_pass`. B0Input `Declared.inventory`, `resolve_input` | Replace the six three-item cases and empty globals. Generalize filter, unique lookup and frame equations to arbitrary interleavings, anonymous range origins and both tail shapes. |
+| B0Layout `Declared.env`, `Declared.noBounds`. B0Projection `shape`, `columnValue`, `LayoutFor.lookup`. B0Core `select_eval`, `packed_eval` | Generalize typed lookup and projection to mixed vectors. Replace absence of bounds by exact conjunction membership, including the empty and singleton cases. |
+| B0Resolve `Represents.value`, `Reads.hint`, `Reads.resolve`. B0Core `Represents.evaluates` | Generalize by lexical context, result sort, call rank and every compatible expected sort including absent, formal, destination and sibling hints. Compare successes and faults. |
+| B0Assignments `Writes`, `pack_values`, `resolve_record`. B0Actions `run_action`. B0Schedule `schedule` | Replace full explicit writes and a single `give` by field partition and a typed step tree. Generalize the schedule to pending globals, resolved methods and action roots. |
+| B0Requests `method_evidence`, `request_terms`, `request_evidence`. B0Evidence `OriginAgreement`, `RequestAgreement`, `build_checked`, `source_has_checked`, `produce_complete_of_source` | Generalize the per-occurrence relation, global evidence and the ten derivation fields below. Replace `src.index i = i` with exact physical indexing. |
+| B0Inspect `Reads.inspect`, B0SemFrame `source_frame`, B0SemRequests `sem_requests`, B0SemExpr `Reads.source_eval`, B0SemWrites `source_action`, B0SemLoad `source_load` | Generalize inspection, frames, evaluation, ordered writes, defaults and load, proving fuel sufficiency. Replace `no_generated`. These files reach B0Core, B0Local and B0TrActions. Rebuild from the independent semantics and clean producer interfaces. |
+| B0Safety `faithful`, `named`, `Agrees.safe`, `SourceAgrees.safe`. B0Complete `source_agrees`, `language_guarantee` | Generalize both encoding injections, path directions and safety. Replace the recording-bearing result type. Use the original Boolean comparison downstream only. |
+| B0V1Translation `Derived`, `derive`, `translate_iff`, `complete`, `excluded`, `rejected` | Prove the executable specification for both profiles and the separate construction without ordinary acceptance. Preserve the ordinary premise on success. |
+| B0V1Statement `Layout`, `Verdict`, `Certifies`. B0V1Source `Matches`, `sourceOK`, `certify` | Replace disabled policy, empty generated list and equal indices. Generalize `Certifies.agrees`, `Certifies.source` and `Certifies.unique` to the reviewed scalar domain. For uniqueness recover i from the identified occurrence, j from the physical failure and length from the rows. |
+| B0V1Packet `aligned`, `Attached`, `CheckedPacket`, `components`, `confirms`, `checkedPacket`, `attach`. B0V1Reading `sourceReading` | Replace the alignment test. Generalize the unconditional packet conclusion and downstream source projection with the new version and admission. Keep #608 and both row checks. |
+| B0V1Plain `noCalls`, B0V1Kernel `checked`, `established`, B0V1Select `selectContract` | Replace the empty reference map argument and two-way selector. Discharge ordinary acceptance on the real call graph. Quote the actual scalar packet and prove its versioned contract. |
 
-### Generalize the following statements
+### Shared interfaces and the admission change
 
-| B0 interface | New obligation |
+* Use ScopeFirst `Catalog`, `FirstRefusal`, `first`, `first_iff`,
+  `FirstRefusal.unique` and `classify` unchanged. Use Frame `readTail`,
+  ModelInputs `parseInput`, `input_exact` and `selectInput`. Use the
+  existing ModelPiece `Piece`, ModelEvidence `ValueIn` and `Body` with
+  their `complete`, `typed` and `preserves` proofs, including those in
+  ModelLower. Their premises require actual derivations.
+* Construct all ten [ModelCheck derivation fields](../../formal/experimental/f0029/ModelCheck.lean#L158-L168).
+  Supply `init`, `next`, `functions` (all free definitions), `methods`,
+  `predicates` and `invs` (including the generated prefix). Prove
+  `helpers`, `constants`, `ranges` and `assumptions` empty. Here helpers
+  are unselected actions and ranges are named aliases. Neither list
+  contains the pure function or the anonymous field bounds. Apply
+  `Evidence.complete`, `derive_complete` and `produce_complete` unchanged.
+  Use ModelMeaning `Checked.typed`, `initial`, `successors`,
+  `observations`, `safe_iff` and ModelLoad `Checked.load_eq` to reach
+  the plan. The scalar-to-plan relation is still required.
+* Retain SemEval `eval` and `run`, SemSystem `load`, `generated`,
+  `step`, `preds`, `diagnose`, `Safe`, SemEngine `engine_none_iff`
+  and `checkReported_sound`, and SemOutcome `Agrees`, `agrees_names`
+  and `evidence`. These read source semantics independently of the
+  classifier. Keep ScopeReceipt `Binding.ofInventory` and `Binding.reads`.
+* [Scope.Bound](../../formal/experimental/scope/ScopeReceipt.lean#L94-L109)
+  fixes the old admission. Parameterize the shared admission and receipt
+  proof over a reviewed classifier profile with a proved catalog
+  equivalence. Fix that profile in the issuing contract. Give the old
+  profile an equality proof to the old decision, including every refusal.
+  Re-establish `bound_inScope`, `bound_unique`, `accepts_sound`,
+  `Domain.FiniteClaim`, `Outcome.FiniteViolation`, `receipt_sound` and
+  `receipt_reported` for the scalar profile. Preserve ordinary acceptance,
+  admission, absence of an exclusion witness and the actual safety or
+  replay proof. Never infer old `InScope` from new admission.
+* [RustSearchInputs.Inputs](../../formal/experimental/f0029/RustSearchInputs.lean#L16-L31)
+  fixes both `Observed` and `Bound`. Generalize those fields and
+  `admitEngine` and `loadInputs` together. Thread the profile through
+  `RowEvidence` and `validateRows` once. Their row logic can stay shared,
+  but their current types cannot admit this installation. Reuse
+  RustSearchRows `sourceRows`, `coreRows`, `sameRows`, RustSearchIR
+  `FirstFalse`, `Replay`, `replay_ok` and FiniteVerdict `ready`, `diagnose`,
+  `accepts` and `certify` unchanged. Keep the `Run.verified` second-read
+  proof body and axiom check. Its provider import and the elaborated
+  theorem type change. Audit each compiled instance.
+
+### One alignment theorem for either prefix
+
+Let R be the written invariant list of length n, G the ordered list of
+bounded field identities and δ the indicator of nonempty G. Each i below
+satisfies i < n. Prove the first three rows from the reading and bounds,
+the fourth from installed scope admission, and the last two at the
+packet boundary. Never take a supplied slot, function number or a
+successful name comparison as the offset.
+
+| Layer | Equality to establish |
 |---|---|
-| B0Catalog `Rules`, B0Source `tabulate_get`, B0Origin `keyGroups`, B0Bounds `enforce_iff`, B0Admission `classify_ok`, `classify_excluded`, `exclusion`, `reading_unique`, `classify_independent` | The B0 interpreter embeds its own reason type. Parameterize it or instantiate the generic catalog. Preserve exact reason, cost, uniqueness and graph independence. |
-| B0Declarations `declared`, B0Frame `Declared.frame`, B0Order `declaration_pass`, B0Layout `Declared.env`, B0Input `resolve_input` | Replace the six permutations of three items with filter and lookup lemmas for arbitrary interleavings. Include free definitions, range origins and both tail shapes. |
-| B0Projection `shape`, `columnValue`, B0Resolve `Represents.value`, `Reads.hint`, `Reads.resolve`, B0Core `select_eval`, `packed_eval` | Index by the vector of sorts, lexical context and result sort. Cover all compatible expected types including absent hints, scalar destinations, formal arguments and siblings. |
-| B0Assignments `pack_values`, `resolve_record`, B0Actions `run_action`, B0Schedule `schedule`, B0Requests `request_terms`, B0Evidence `OriginAgreement`, `RequestAgreement`, `source_has_checked`, `produce_complete_of_source` | Derive full plan agreement, generated terms, global and method evidence, ordered requests and shifted slots. Generalize action results to a typed tree of steps. |
-| B0Inspect `Reads.inspect`, B0SemFrame `source_frame`, B0SemRequests `sem_requests`, B0SemExpr `Reads.source_eval`, B0SemWrites `source_action`, B0SemLoad `source_load`, B0Complete `source_agrees` | Prove no source gaps, variable and call frame agreement, precise inspection and evaluation fuel, mixed field assembly and generated checks. Use these statements as guides only. Their import path runs through B0Core and B0Local into B0TrActions. |
-| B0V1Translation `Derived`, `translate_iff`, `complete`, `excluded`, `rejected`. B0V1Statement `Certifies` and its `agrees`, `source`, `unique` projections. B0V1Packet `Attached`, `CheckedPacket`, `components`, `checkedPacket` | Prove the new version and its packet projection for each answer. Preserve actual observation, authority of the scope inventory, precise result, replay and contract identity. Reprove the joint finite claim for any changed admission premise. |
+| Source | Each written occurrence has entry 2, list index i, its own span and a resolved declaration. Each bound has its own field, name, ordinal and span. The physical list is the optional generated head followed by requests 0 through n−1. |
+| Plan and core | `stateBounds` yields no term exactly when G is empty. Otherwise the sole term is the conjunction of all G tests in field order. `Program.position` gives the ith resolved lookup. `Source.checks` prepends the optional term, `Source.index i = δ + i` and `Source.position` recovers the same ith term there. Prove the emitted predicate list has length δ + n and its evaluations agree pointwise. |
+| Independent evaluation | `Frame.bounded` reports precisely δ = 1. `Frame.slots` yields the physical list. `generated` and `preds` give the same membership conjunction and ordered verdicts, including faults. Record the written policy identity separately from its effective value. |
+| Scope | Check `Binding.generated` against every `CheckId` in G and `Binding.invariants` against each `OccId` in R. Use `Scope.slots` and `Slot.physical`. Prove the index search inside `Binding.reads` returns the ith occurrence because indices are distinct even if declarations repeat. Require `Outcome.Agrees` on both answers. It compares the complete slot list and effective policy, so also check generated sites and absent versus explicit policy independently. |
+| Executed IR | Check all n request records before matching their ith function ID to its unique qualified name, declaration site and written reference. The IR invariant list has length n. A named replay uses `replayB` at i. The core uses `Finite.diagnose`, `Finite.accepts` and `Witness.replayNamedInvC` at j = δ + i. Check `namesSlot` and `checkReported` against j on the chronological source rows. |
+| Parent | Recompute δ from the retained typed state and compare with the source inventory. Require exact checked addition j = δ + i plus matching result, occurrence, declaration, trace length and bytes. Keep all unrelated results stopped on failure. For a cover require agreement for every slot even if all values are true. |
 
-### Replace assumptions that cease to hold
+For the inverse, j < δ can identify only the generated slot. For
+δ ≤ j < δ + n the unique inverse is i = j − δ. Every other j fails.
+In particular when G is empty the first request occupies slot 0. With
+one or more bounds it occupies slot 1. Two true requests interchanged
+must fail identity checks despite equal truth values. Check the
+[wire widths](../../spock/crates/spock/src/certified_strict/search/checker.rs#L174-L185)
+before conversion. Use a symbolic boundary test at maximum occurrence
+with δ = 1 to exclude wraparound without allocating a huge list.
 
-* B0Language `State`, `Term`, `eval`, `advance` and Boolean observations,
-  B0Safety `tick`, `Always` and deterministic reachability do not model
-  failing or branching executions. Replace them with the typed vector,
-  value/fault, list/bit and path relations above. Replace `noBounds`,
-  `no_generated` and the always-disabled deadlock conclusions.
-* Replace B0V1 `Layout`, `Matches`, `Verdict`, `aligned` and the kernel's
-  empty-reference argument. Extend the single selection decision and
-  Rust contract binding with a distinct tag. Preserve the existing B0
-  and recording meanings, with no retry on a failed source proof.
-* Keep B0BodyPass, B0Record, B0Tr*, B0Local, B0Assembly, B0Elaborate,
-  B0Guarantee, B0Complete and B0V1Differential outside the issuing
-  closure. Even a mathematically generic lemma in a forbidden import
-  chain cannot be imported there. Put the Boolean embedding comparison
-  downstream when using the old preservation theorem. Do not bring back
-  the old whole-model proof for `die_hard`.
+### Version and quotation boundary
+
+The two existing meanings of `vrai.rust-search-claim/2` preclude
+negotiating by the suffix. For review propose disjoint packet and reply
+schema names `vrai.b1-search/1` and `vrai.b1-search-claim/1` for a new
+isolated installation. Choose the transport from the sealed installation
+before routing. Keep existing installations on their pinned formats.
+Within the new transport choose the issuing contract once from the
+source. Preserve the B0 and recording statement meanings and their own
+eligibility and policy checks. Never use the installed transport as
+evidence that the scalar provider was selected.
+
+* The [wire decoder](../../formal/experimental/f0029/RustSearchPacket.lean#L9-L94)
+  normalizes to a `Packet` that omits the wire schema and capture digest.
+  The [quotation](../../formal/experimental/f0029/RustSearchQuotation.lean#L56-L63)
+  re-reads through that decoder. Extend the checked quotation for the
+  new installation to retain the schema, capture digest and selected
+  contract alongside the same packet and result. Check the seal and
+  expected schema independently, derive the route again for the theorem,
+  and use the second-read equality on the full quoted value. A changed
+  wrapper with identical normalized rows must fail.
+* Keep raw byte custody in the parent. Recompute the packet digest,
+  check the invocation, tools and staged bytes before and after checking,
+  and compare the reply schema, process-reported issuer, proved contract,
+  kind, exit and result to the same observation. No decoder probing,
+  reserialization as an older packet or alternate proof after failure.
+  The Lean theorem binds typed data. The parent and trusted quotation
+  still connect that data to the observed bytes.
+* Keep the general slot arithmetic of the deadlock-branch alignment as
+  a comparison target only. `RustSearchLinks.alignOne` uses recording
+  resolution and `align` consumes `Tr.TFull`. Import neither into the
+  issuer. The old `claimsOf` or `noOffset` shortcut cannot prove the
+  prefix case.
 
 ### How to build the missing bridges
 
