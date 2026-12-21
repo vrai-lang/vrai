@@ -19,7 +19,7 @@ def encode(value: Any) -> bytes:
 
 
 def decode(data: bytes) -> dict:
-    value = json.loads(data)
+    value = json.loads(data, parse_constant=lambda _: require(False, "nonfinite census value"))
     # Canonical round trip also rejects duplicate keys at any depth.
     require(type(value) is dict and encode(value) == data, "noncanonical census document")
     return value
@@ -27,7 +27,8 @@ def decode(data: bytes) -> dict:
 
 def public_text(value: str) -> bool:
     return (type(value) is str and bool(value.strip()) and value.isprintable() and len(value) <= 1024
-            and not re.search(r"(?i)(?:^|\s)/|file://|[a-z]:\\|(?:token|password|secret|_key)\s*[=:]|bearer\s", value))
+            and not re.search(r"(?i)(?<![a-z0-9])/|file://|\\|[a-z]:/|"
+                              r"(?:token|password|secret|_key)\s*[=:]|bearer\s", value))
 
 
 def header(group: Population, revision: str, classifier_sha256: str, catalog: dict) -> dict:

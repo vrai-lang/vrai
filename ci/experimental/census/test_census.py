@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -121,11 +123,68 @@ class Aggregation(unittest.TestCase):
                 combine(self.group, self.header, 2, parts)
         with self.assertRaises(InventoryError):
             decode(b'{"a":1,"a":2}\n')
+        with self.assertRaises(InventoryError):
+            decode(b'{"a":NaN}\n')
 
     def test_measures_cannot_be_both_estimates_and_exact(self):
         from combine import header
         catalog = self.header["catalog"]
         for change in [dict(opportunities=catalog["exact"]), dict(limitations=[]),
-                       dict(limitations=["on /home/runner/private"])]:
+                       dict(limitations=["on /home/runner/private"]), dict(limitations=["path=/Users/local/file"]),
+                       dict(limitations=["source (~/work/file)"])]:
             with self.assertRaises(InventoryError):
                 header(self.group, "e" * 40, "f" * 64, dict(catalog, **change))
+
+    def artifacts(self, root):
+        from combine import encode
+        from evidence import plan, prefix
+        self.manifest = {"example.py": "d" * 64}
+        self.header["classifier_sha256"] = sha256(encode(self.manifest))
+        assignment = plan(self.group, self.header, 2)
+        for slot, part in self.parts(2).items():
+            data = encode(part)
+            folder = root / (prefix("123", "1", assignment) + f"{slot}-{sha256(data)}")
+            folder.mkdir()
+            (folder / "inventory.json").write_bytes(data)
+        return assignment
+
+    def test_reject_missing_changed_duplicate_and_foreign_artifacts(self):
+        from evidence import collect
+        from shutil import copytree
+        for fault in ("missing", "changed", "extra", "duplicate", "run", "attempt", "plan"):
+            with self.subTest(fault=fault), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.artifacts(root)
+                folder = sorted(root.iterdir())[0]
+                if fault == "missing":
+                    from shutil import rmtree
+                    rmtree(folder)
+                if fault == "changed":
+                    (folder / "inventory.json").write_bytes(b"{}\n")
+                if fault == "extra":
+                    (folder / "unexpected").touch()
+                if fault == "duplicate":
+                    copytree(folder, root / (folder.name[:-64] + "f" * 64))
+                with self.assertRaises(InventoryError):
+                    collect(root, self.group, self.header, 3 if fault == "plan" else 2,
+                            "456" if fault == "run" else "123", "2" if fault == "attempt" else "1")
+
+    def test_publish_complete_report_and_verifiable_digests(self):
+        from combine import decode
+        from evidence import collect, publish
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assignment = self.artifacts(root)
+            document, receipts = collect(root, self.group, self.header, 2, "123", "1")
+            out = root / "results"
+            publish(out, document, assignment, self.manifest, receipts)
+            report = (out / "report.md").read_text()
+            self.assertEqual(report.count("### Exact eligibility"), 2)
+            self.assertEqual(report.count("### Estimated opportunities"), 2)
+            self.assertIn("Synthetic observations only.", report)
+            self.assertEqual(decode((out / "inventory.json").read_bytes())["identities"], self.rows)
+            sums = (out / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual(len(sums), 6)
+            for line in sums:
+                digest, name = line.split()
+                self.assertEqual(sha256((out / name).read_bytes()), digest)
