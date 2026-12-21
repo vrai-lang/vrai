@@ -222,122 +222,179 @@ unproved obligations, never inferred test passes.
    the process. This differs from the deadlock branch's meaning of
    claim/2. Preserve both distinctions when reconciling the pins.
 
-### What can be reused, and what still needs proof
+## Structural B1 handoff
 
-* Retain the frozen source, file and edge checks, tool seal, private
-  events and public renderer comparison. `Staged.check` compares each
-  typed row with the retained child, then the packet and bytes, before
-  and after verification. Keep the executed-program and packet digests
-  and independent Lean continuation test. No replay substitutes for
-  authenticating the actual run.
-* Use [prepare and loadInputs](https://github.com/vrai-lang/vrai/blob/a8dd87b00/formal/experimental/f0029/RustSearchLinks.lean#L178-L202)
-  as the checklist. Still unmeasured are plain Surface acceptance,
-  engine-linked Scope admission, recording, effect discipline, production
-  translation, IR load, F0020 lowering equality, `Machine.produce`,
-  `Finite.ready`, complete alignment and independent source agreement.
-  `Frame.selectInput` and `Frame.parseInput` accept an empty domain list.
-  `Machine.walk` in `ModelBlocks.lean` handles alternatives and local statements.
-  These definitions give reasons to try the existing machinery. No
-  successful reduction for this graph is assumed.
-* Reuse `requiredChecks`, `Links.deadlockPolicy`, `alignOne` and `agrees`.
-  They connect mandatory inventory, resolved declarations, written sites,
-  generated prefix, physical assignment and enabled policy across readers.
-  Reserve `Blocked.dead`, `Blocked.translated` and `accept_deadlock` for
-  actual exit 11. No closure or exhaustive deadlock proof is needed to
-  exhibit a reachable invariant failure.
-* [validateRows](https://github.com/vrai-lang/vrai/blob/a8dd87b00/formal/experimental/f0029/RustSearch.lean#L230-L254)
-  (B0's `RustSearchValidation`) already separates request from slot.
-  Use chronological IR `replayB` at index 0, including initial membership,
-  clean edges and first false predicate. Preserve integer field order
-  through `sourceRows`, `coreRows` and `sameRows`. Only `traceOf` reverses
-  core rows for final-state-first replay. Require `Witness.replayNamedInvC`
-  at slot 1, `Finite.diagnose` and `Finite.accepts` with clean prefix,
-  `SourceSem.namesSlot` and `checkReported`. The latter requires both
-  source replay and engine naming. Fault priority can differ between
-  these readings. A mismatch must withhold evidence.
-* Keep the kernel row proof and production proof joined by
-  `Components.establish`. The scalar sweep checks the real call order,
-  pending work and reference map. `RustScalarEstablished` joins both
-  passes. [Run.verified](https://github.com/vrai-lang/vrai/blob/a8dd87b00/formal/experimental/f0029/RustSearchVerify.lean#L13-L25)
-  rereads the capture and requires kernel equality and an axiom audit.
-  B0 uses the provider's `packetContract%` at the corresponding endpoint.
-  Under `Established`, `Established.receipt` yields `ReceiptFor`,
-  `ReceiptFor.source` retains the exact diagnosis and `ReceiptFor.production`
-  yields `ElabUnsafe`. A readiness proposal alone issues nothing.
-* After proof, preserve import and proposal equality checks, exact claim
-  hash, process, input, model and run checks. Rust `accepted` checks the
-  reported name, occurrence, position, length and exit. Its general slot
-  delta check admits 0 or 1, so exact assignment must come from the
-  checked proof. Use the existing predicate violation with trace digest
-  and packet receipt. Engine initialization is established. Other engine
-  obligations and all certified-tier mandatory checks remain stopped at
-  failure. Only after report assembly could strict return
-  `certified_violation` (1).
+**Source-derived proposal only.** The measured evidence ends at the Rust
+observations above. Slot assignment is derived. All proof obligations,
+costs and tests below are prospective. The target is the
+[structural scalar design](https://github.com/vrai-lang/vrai/blob/72bde7df3/docs/research/f0029-b1-design.md#L251-L324).
+Keep B0 and recording contracts fixed. A successful recording would
+supply no evidence for the universal B1 construction.
 
-## Interface decisions for the design lane
+### Receipt machinery and proof ownership
 
-These are proposed obligations only. Keep the existing B0 source contract
-and its disabled, zero-prefix domain intact. The smallest candidate to
-evaluate is the **recording** proof of the existing named violation. A
-recording receipt cannot be labeled a B0 source theorem or counted as
-structural B1 acceptance.
+* **Structural origin.** Follow [B0V1Translation](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Translation.lean#L32-L68).
+  From an independent bounded reading, construct the actual
+  `Machine.Checked` and prove `Machine.produce g m = some c`.
+  Discharge ordinary `Check.checkModel g m false` separately at issuance.
+  Compare the packet's loaded IR by F0020 `checkLowering` against
+  **that same `c.model`**. A successful lowering check alone cannot
+  establish the origin of the model.
+  Reuse `Evidence.complete`, `derive_complete` and `produce_complete`
+  after constructing the derivation. The existing `Checked` theorems
+  reach the plan. Relating that plan to the independent scalar reading
+  still needs a proof for each construct.
+* **Reusable with a reviewed profile.** [Inputs, admitEngine and loadInputs](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/RustSearchInputs.lean#L20-L66)
+  fix `Observed` and `Scope.Bound`. Thread the same profile through these,
+  [RowEvidence and validateRows](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/RustSearchValidation.lean#L93-L165)
+  and receipt soundness. Retain `Binding.reads`, `sourceRows`, `coreRows`,
+  `sameRows`, IR replay, finite checking and independent source diagnosis.
+  Reuse the second-read equality and axiom check of `Run.verified` with
+  a separately reviewed provider and theorem type.
+* **Recording only.** `RustSearchLinks.prepare`, `Front.run`, `Tr.accept`,
+  `Tr.TFull`, `alignOne` and `align` rely on the legacy route. Its sweep,
+  `RustScalarFront`, `RustScalarAlign`, `RustScalarEstablished`,
+  `Components.establish` and `Established.receipt` → `ReceiptFor.production`
+  → `ElabUnsafe` are comparison points only. Keep those dependencies out
+  of the structural issuer. Use the [compiled dependency audit](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Inventory.lean#L10-L70)
+  to reject imports, transitive constants or owners under
+  `Pipeline.Surface.Tr` and `Pipeline.Surface.Verify`.
+  A failed proof or exhausted budget ends that
+  attempt. No fallback to a recording proof.
+
+### Transport and semantic gates
 
 The cross-check uses [B0V1Packet](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Packet.lean#L11-L103)
 and [B0V1Statement](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Statement.lean#L23-L92)
 at `cd26ecc94`, and the [strict parent](https://github.com/vrai-lang/vrai/blob/a8dd87b00/spock/crates/spock/src/certified_strict/search.rs#L78-L132)
-at `a8dd87b00`. Line numbers in the table refer to those three files.
+at `a8dd87b00`. Each row is necessary. Passing a transport check gives
+no semantic credit.
 
-| Boundary | Packet and statement today | Required behavior for an enabled named replay |
+| Layer | Current restriction | Required for a reviewed scalar installation |
 | --- | --- | --- |
-| Selection | Packet 64–85 checks continuation, observation, `SpecB0`, installed limits and alignment. Statement 59–68 binds the contract tag, plain checker, selected reading, scope and engine mode. | Parent 82–103 currently withholds this result before staging. Only a reviewed, sealed provider for the supported structure and observed named exit 12 could proceed to 104–114. Keep the existing closure and exit-11 decisions separate. Preserve #608 on the executed packet, both custody checks and the kernel eligibility obligation. Selection alone earns nothing. |
-| Enabled policy | Packet 27–36 requires disabled IR. Statement 31–36 requires disabled binding. | Preserve source policy identity through `Scope.Bound`. Compare its effective Boolean with IR, translation, produced core and independent source reading. Derive the mandatory list from that Boolean in Rust, wire validation, Lean `decode` and `Observed`. Align policy by equality for recording. Preserve every other exclusion, including terminal exemptions. |
-| Ordered inventory | Packet 11–14 and 34–44 use declaration sites, actions and IR request count. Statement 23–36 separates declarations from written references but allows only request slots. | Keep the IR request list unshifted. Derive the optional generated prefix from the complete bound inventory. Prove exact translated predicate order and core indices, replacing the scalar template's zero-prefix lemmas. Retain both action sites and the checked helper call graph in both production passes. |
-| Verdict and projection | Packet 14–16 and 47–53 already carry both indices and project the original rows. Statement 45–57 and `B0V1Source.Matches` require `i = slot`. | Preserve result fields. Use the checked index equation below in recording. Retain slot-to-physical-failure equality, exact occurrence, name, length, finite violation, engine diagnosis and source unsafety. Check the receipt against the same binding. Projection by itself checks neither the reported count nor slot correctness. |
-| Endpoint and reply | Packet 59–68 and 86–98 attach the unique produced core, row evidence and source receipt. Statement 59–92 fixes what `Certifies` entails. | Parent 115–117 accepts only the checked process reply. Use `Run.verified` for the selected contract, `Established.receipt` for recording, and the existing predicate violation report. Bind issuer, result kind, schema, packet digest, model and run to the sealed profile. Keep Rust's `Contract::Source` equality restriction for B0. |
+| Rust capture and dispatch | B0 `Inputs::load` refuses enabled models before capture. Parent 82–103 on the deadlock revision withholds a named failure after capture. The enabled proof plan is selection-specific. | Preserve the default-enabled bit from frozen inputs through observed IR. Select the sealed structural provider by grammar and limits, with no fixture exceptions. Permit staging a matching named exit 12 or a supported closure. Keep recheck, both `Staged.check` calls at 105 and 114, the executed-program #608 check and process identity. |
+| Wire and quotation | The deadlock revision's Rust packet arm and schema exclude enabled invariant rows. B0 fixes two mandatory checks. Lean `decode` and `Observed` each constrain the combination. | Derive initialization and type checks plus deadlock iff enabled, in order, independently on both sides. Match outcome, exit, origin, nonempty chronological named trace and empty cover. Validate the sealed schema and retain capture digest and selected contract in the checked quotation. Recompute the route and compare the full second read. |
+| Lean admission and production | Packet 27–44 requires `!m.deadlock`. Lines 64–98 require eligibility, observation, `SpecB0`, alignment, admission, production and validated rows. | For the scalar profile prove exact written policy identity and effective policy equality across independent source, IR, binding and produced core. Retain all other exclusions, including terminal exemptions. Check both action sites and every declaration, written reference and occurrence. Derive the core structurally and apply the independent order, lowering and replay checks. |
+| Public claim | Statement 31–36 permits only request slots, no generated checks and disabled policy. Lines 45–57 and `B0V1Source.Matches` equate occurrence and slot. | A separately reviewed scalar `Layout`, `Matches` and `Verdict` must use the derived physical index below. Preserve `slot = j` for the actual failure, `occ.index = i`, name, length, finite violation, engine naming and source unsafety. Prove acceptance and result uniqueness again. |
+| Issuance and reply | Packet 47–68 already projects both indices and original rows. Statement 59–92 binds ordinary acceptance, selected reading, invocation, engine-linked Scope and accepted verdict. Parent 115–117 consumes the process reply. | From `Run.verified` alone recover the checked invocation, same produced core, exact projection, `Outcome.Agrees` and source safety or unsafety. Bind the reply to the seal, issuer, packet bytes, process, model, run and exact result. Preserve Rust's B0 `Contract::Source` equality rule. Check the scalar slot independently in the parent. |
+
+The [normalized packet](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/RustSearchPacket.lean#L79-L88)
+and [quotation](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/RustSearchQuotation.lean#L56-L63)
+alone omit wire schema and capture digest. The [design's disjoint packet,
+reply and contract names](https://github.com/vrai-lang/vrai/blob/72bde7df3/docs/research/f0029-b1-design.md#L657-L689)
+are proposals. Never infer the provider from a version suffix or try both
+v2 decoders. Rust retains raw bytes, frozen graph, tool seal, private
+events, public rendering and before/after digest checks. Lean binds the
+typed data and verified projection.
+
+**Independent admission blocker.** Even with transport repaired, the
+[current Scope declaration test](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/scope/ScopeClassify.lean#L392-L410)
+excludes `min`, which takes arguments and returns an integer. The
+[expression test](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/scope/ScopeClassify.lean#L542-L563)
+restricts single-segment calls to constructors and requires established
+integer operands for subtraction. A scalar profile must cover free calls
+and lexical operand types, preserve every older decision and prove its
+own admission facts. No inference to old `InScope` is justified.
 
 ### Exact layout and verdict to test
 
-Let `n` count **written invariant occurrences**, duplicates included.
-Let `g` be 0 when the generated inventory is empty and 1 otherwise.
-For every index `i < n` require all of the following together.
+Keep three ordered inventories. `R` contains `n` written invariant
+occurrences, including duplicates. `G` contains each bounded field's
+identity and site. `H = c.source.plan.generated.toList` contains the
+actual generated predicates. Prove `stateBounds` yields no term for
+empty `G` and exactly one field-ordered conjunction otherwise. Derive
+`g = length H` from this construction. Counting fields would over-shift
+the first request whenever two fields have bounds.
 
-* The ordered request, IR invariant, written occurrence, reference and
-  translated claim lists each have length `n`. Their index is `i`.
-  The IR list stores a function ID. No synthetic request is inserted.
-* The generated predicate list has length `g`. It precedes the named
-  predicates. The core invariant list and physical slots each have length
-  `g + n`. Require `slot = c.source.index i = g + i`, the translated
-  claim's slot equal to that slot, `b.slots[slot]? = some (.request i)`
-  and `b.reads (.predicateFalse slot) = some (.invariant occ)` for
-  `b.invariants[i]? = some occ`. Derive this from the checked binding,
-  translation and core. Never take the prefix from a reply.
-* For Die Hard, `b.generated` in field order contains exactly
-  `(0,big,0,287,292)` and `(1,small,0,305,310)` as
-  `(field,name,site,lo,hi)`. Both feed **one** generated predicate.
-  Thus `n=1`, `g=1`, IR replay index 0, physical slot 1, two total slots.
-  `b.deadlock = .absent` and `b.deadlock.enabled = true`.
-* Require `kind=invariant`, exit 12, name `State::not_solved`, matching
-  witness origin, empty cover and the seven original rows. The result
-  has occurrence 0, slot 1 and `traceStates=7`. The receipt has
-  `.failure (.predicateFalse 1) (.invariant occ) ss`, where `ss` is
-  exactly the chronological source projection. Neither 14 distinct
-  states nor six transitions is the trace length.
+* For each `i < n` the written reference, resolved occurrence, Rust
+  request and IR invariant list use index `i`. Each list has length `n`.
+  The IR stores a function ID at that index. No synthetic request is inserted.
+* [Source.checks, index and position](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/ModelCheck.lean#L127-L134)
+  give `H ++ c.source.invs` and `j = c.source.index i = g + i`.
+  Generalize **both** the slot equation and body lookup in
+  [RequestAgreement](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0Evidence.lean#L20-L26)
+  to recover the ith term at `checks[j]?`. Prove exactly `g+n` core
+  predicates and physical slots with pointwise equal verdicts. Independently
+  compare `Frame.slots` and `Scope.slots`, all `G` identities and every
+  written occurrence, including its span.
+* Require `b.slots[j]? = some (.request i)` and
+  `b.reads (.predicateFalse j) = some (.invariant occ)` for
+  `b.invariants[i]? = some occ`. If `j < g` only a generated failure is
+  possible. For `g ≤ j < g+n` the unique inverse is `i = j-g`.
+  Reject every other slot. Recompute the prefix from retained typed state
+  in Rust, compare with the source inventory and check addition against
+  the [32-bit wire limits](https://github.com/vrai-lang/vrai/blob/cd26ecc94/spock/crates/spock/src/certified_strict/search/checker.rs#L174-L185)
+  before conversion. The current general delta test permits either
+  0 or 1 and cannot establish which one applies.
+* For Die Hard `G` is `(0,big,0,287,292)` then `(1,small,0,305,310)`
+  as `(field,name,site,lo,hi)`. Thus `g=1`, `n=1`, `i=0`, `j=1`.
+  `b.deadlock = .absent` and `b.deadlock.enabled = true`. Require
+  `kind=invariant`, exit 12, name `State::not_solved`, matching origin,
+  empty cover and `traceStates=7`. The receipt must be
+  `.failure (.predicateFalse 1) (.invariant occ) ss` with exactly the
+  seven chronological projected rows. See the [match and uniqueness
+  obligations](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Source.lean#L17-L109).
 
-For a future structural claim, changing only `aligned` or deleting
-`i = slot` would leave a gap. The reading would have to derive policy,
-the complete generated inventory and the index equation. Its executable
-layout and match checks, public verdict, certification proof and result
-uniqueness proof must agree. See [B0V1Source lines 17–33 and 75–109](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/B0V1Source.lean#L17-L109).
-A fixed receipt determines the occurrence via `occ.index` and the slot via
-the physical failure. The two numbers need not coincide. This is a design
-constraint only. No new contract or wire version is assigned here.
+**Named replay.** Require `replayB` at `i` on chronological IR rows,
+initial membership, clean prefixes, real edges, typed final state,
+defined expansion and predicates and first failure at `j`. Only `traceOf`
+reverses core rows. Require `Witness.replayNamedInvC` at `j`,
+`Finite.diagnose`, `Finite.accepts`, `namesSlot` and `checkReported`.
+Withhold on disagreement between source replay and engine naming.
+A successor exists at (4,3). This trace proves no global deadlock freedom
+and says nothing about later requests. Only after verification could
+strict report `certified_violation` (1) with trace digest and receipt.
+Keep unrelated results stopped at failure.
+
+**Other outcomes.** An enabled safety cover must be initialized, nonempty,
+duplicate-free, correctly counted, closed and free of faults, false slots
+and blocked states. Check agreement even when all predicates hold.
+Preserve actual deadlocks, generated failures and arithmetic faults in
+the semantics. Withhold scalar receipts for them. `Blocked.dead`,
+`Blocked.translated` and `accept_deadlock` concern the separate exit-11
+route. They cannot justify a named invariant violation.
+
+## Dependency-ordered implementation estimate
+
+Future work only. The [design estimates](https://github.com/vrai-lang/vrai/blob/72bde7df3/docs/research/f0029-b1-design.md#L737-L772)
+below count additional handwritten Lean lines once per shared rule.
+Gates 4–8 of that estimate are grouped here. No Die Hard-specific
+translation or per-model proof is budgeted.
+
+| Order | Required result before proceeding | Estimated lines |
+| ---: | --- | ---: |
+| 1 | Freeze the independent scalar reading `S` and bounds `W` for both profiles. Prove classification iff `S ∧ W`, unique first exclusion, executable costs and conservative Boolean embedding. | 600–900 |
+| 2 | Prove reviewed scalar Scope catalog equivalence, exact binding and uniqueness, old-profile equality, `accepts_sound`, `FiniteClaim`, `FiniteViolation`, `receipt_sound` and `receipt_reported`. Freeze the policy and inventory interfaces. | 450–900 |
+| 3 | Prove injective heterogeneous source/core encodings, singleton handling, generated conjunction, physical lookup and bounds evaluation even for out-of-range states. | 350–650 |
+| 4 | In order, prove checked arithmetic, short-circuit control, lexical lets and simultaneous writes, pure calls and scheduling, then guards and n-way choice. Cover arbitrary related locals, duplicate references, untaken branches, ordered raw successors with multiplicity and equal fault bits before deduplication. | 2,100–3,900 |
+| 5 | For every bounded reading construct all ten [derivation fields](https://github.com/vrai-lang/vrai/blob/cd26ecc94/formal/experimental/f0029/ModelCheck.lean#L158-L168), including unused bodies. Prove actual unique production, typed core, independent load, singleton initialization, readiness, complete request and policy alignment. | 400–800 |
+| 6 | Prove fuel adequacy, both directions of path and reachability correspondence, diagnosis preservation and reflection, and `Safe(q) ↔ SourceSem.Safe(g,m) ↔ Pipeline.Safe(c.model)`. Prove two-order failure identity separately. Within `S ∧ W` prove executable success iff ordinary acceptance, with the exact produced result. | 600–1,000 |
+| 7 | Join structural and packet proofs, ordinary acceptance, F0020 equality, projection, statement and dependency audit. Require fresh installed safety and named replay through the same gate, independent holdouts and the controls below. | 500–1,100 |
+
+Total **5,000–9,250** estimated lines for the shared capability. Call
+scheduling, fuel and Scope dominate uncertainty. Re-estimate after the
+first generic proof at each gate. No schedule, successful recording,
+producer run, lowering, packet, search termination or verifier result
+may be a premise of the universal construction. Per-packet obligations
+start at gate 7.
+
+After gate 2, transport work can proceed independently against frozen
+types. My rough allowance is 2–4 engineer-days for Rust capture, schema,
+routing and exact reply checks plus 1–2 for paired custody fixtures,
+assuming existing seals and staging suffice. This excludes Lean work,
+instrumentation, review and host time. These are planning estimates,
+without a measured implementation or certification runtime.
 
 ## Seven proposed corruption controls
 
 **Test design only.** These cases have no certification run or red/green
 result. Expected messages below refer to `a8dd87b00` unless marked B0.
 Use the production types and one mutation per assertion. Keep three
-boundaries separate.
+boundaries separate. Messages from `align`, `alignOne` and the recording
+sweep describe comparison tests on their own admitted fixtures. Use
+the structural checks identified below for B1. In particular, the old
+`Scope.Bound` already fails for this source, so it cannot discriminate
+a tampered scalar binding.
 
 * **Positive before negative.** First require the unchanged input to
   reach the intended gate. The end-to-end target is the exact checked
@@ -372,9 +429,12 @@ boundaries separate.
   must return “unsupported behavior or additional obligations” and
   `Outcome.agrees` must be false. Separately substitute explicit **true**
   at a purported fourth entry. The effective bit still agrees. Exact
-  `Scope.Bound` must fail and `Receipt.accepts` must be false. A Boolean-only
+  binding equality must fail and `Receipt.accepts` must be false. A Boolean-only
   comparison would accept the second mutation. This distinguishes a
   forged binding from an independently selected explicit-true model.
+  For B1 test the effective-bit mutation at scalar packet alignment
+  and the identity-only mutation at the scalar profile's exact binding
+  and receipt check. Both tests start with a true, admitted binding.
 
 ### 2. Outcome, exit and origin
 
@@ -388,6 +448,9 @@ enabled-invariant guard is available, test a nonempty cover, empty rows,
 empty name and null or foreign origin separately for “missing or foreign
 trace”. The current enabled-invariant veto masks these latter checks.
 A test that merely checks for any nonzero exit would miss every mix-up.
+The v2 deadlock test is specific to `a8dd87b00`. For the proposed scalar
+transport, a genuine deadlock observation must stop before issuance even
+with a valid exit 11 and no name. A mixed name/exit pair is bad evidence.
 
 ### 3. Declaration, occurrence and source site
 
@@ -400,7 +463,10 @@ Remove the next action site for `align` → “behavior mismatch”.
 A name-only comparison misses the span and ordinal substitutions.
 On the separate admitted B0 fixture a shifted occurrence fails at
 “B0 source receipt”, as `shiftedOccurrences` demonstrates. B0's
-`aligned` alone does not check that ordinal.
+`aligned` alone does not check that ordinal. For B1 require the scalar
+packet alignment to reject function or action substitutions and the
+exact source layout to reject wrong declaration, ordinal or written
+site. Resolve each repeated declaration by occurrence.
 
 ### 4. Generated prefix and physical slot
 
@@ -414,17 +480,30 @@ On the separate admitted B0 fixture a shifted occurrence fails at
   `confirms` must be false against the recomputed result. Even if the
   physical failure is also changed to 0, `b.reads (.predicateFalse 0)`
   returns `some .generated`, so a receipt naming the invariant must fail.
-  Test this at the second conjunct of `Receipt.accepts` with `Bound`
-  still true. This catches an implementation comparing just the two
-  supplied slot numbers for equality.
+  Test this at the second conjunct of `Receipt.accepts` with the scalar
+  profile's binding still valid. This catches a check that compares
+  only the two supplied slot numbers for equality.
   Rust's general delta check alone admits **both** 0 and 1. Slot 2 is
   separately out of range and fails `accepted` with “replay does not
   identify this request and trace”.
-* Drop just one range identity while keeping `g=1`. `Bound` must fail
-  even though slot count and effective policy still agree. Split the
-  checks into two physical slots for “incomplete translated inventory”.
-  Retain a zero-prefix positive such as B0's `b0_bad` (occurrence 2,
-  slot 2) to catch a constant offset of one.
+* In the structural path, require the scalar layout to reject the
+  swapped slots before projection. With an intact layout and only the
+  reply slot changed, require both the parent recomputation and kernel
+  summary equality to fail. With a changed failure too, test
+  `Binding.reads` and the scalar receipt check separately.
+
+Exercise each row below against an independently valid positive of the
+same shape. Keep the graph and typed state fixed while mutating one
+derived inventory. Compare directly at the indicated layer.
+
+| Positive | One mutation | First discriminating check |
+| --- | --- | --- |
+| No bounds, `H=[]`, request 0 at slot 0. Also retain B0 `b0_bad` at 2 → 2. | Insert a generated head or apply a constant +1. | Structural generated-list equality rejects the head. Exact parent arithmetic rejects the shifted summary. |
+| Two bounds, one conjunction, request 0 at slot 1 | Split the conjunction into two slots, or derive slot 2 from the field count. | `Source.checks` length and ordered body equality reject the split. Parent rejects 2. The recording comparison is “incomplete translated inventory”. |
+| Both field identities in written order | Reverse only `G` or omit either bound, one at a time. | Profile binding and exact scalar layout reject altered `CheckId` lists. `Outcome.agrees` and the length of `H` alone may still agree. |
+| Both tests in the generated term | Reverse the tests or omit one while keeping `G` intact. | Compare the constructed `stateBounds` term with the proposed generated term before evaluation. All seven observed rows satisfy both ranges, so a truth-only assertion misses this. |
+| Repeated named declaration with two distinct written sites | Swap the two occurrence records. | Ordered site and index equality fails even when both predicates hold. |
+| Maximum representable occurrence with zero offset | Add a prefix of one to the same boundary value. | Checked wire-width addition must reject overflow before conversion. Use a symbolic arithmetic test without allocating a list. |
 
 ### 5. Trace length, order and final state
 
@@ -472,7 +551,10 @@ actual captured substitution.
   Keep both calls in the source. `RustSearchSweep.replay` and
   `RustScalarFront.recorded` require exact map equality. Compare the maps
   directly before proof automation. An acyclicity or edge-set test alone
-  loses multiplicity.
+  loses multiplicity. For B1 use the structural reference traversal
+  and complete function derivation. Remove each resolution independently
+  and require failure at the corresponding lookup. An empty-call
+  assumption would fail the unchanged positive.
 * Put a bind in an unselected arm of a typed program as in B0's `nested`
   fixture. Both continuation checks must detect it. At the parent order
   gate with matching packet and IR digests, require ineligible, no checker
@@ -490,6 +572,12 @@ actual captured substitution.
   other recognized tag while retaining the process issuer for “issuing
   contract differs from checker process”. A hash-only comparison would
   accept the internally consistent reply bytes.
+* For B1 keep normalized rows identical and change only the wrapper
+  schema, capture digest or issuer. Reject the schema at the sealed
+  decoder, the mismatched capture against retained bytes in Rust, and
+  the wrong issuer at route equality. Separately substitute the quoted
+  wrapper between reads. Full second-read equality must fail even when
+  normalized packet equality succeeds.
 
 I checked the example transitions against the six source alternatives
 and the rejection strings against the pinned code. Runtime rejection
