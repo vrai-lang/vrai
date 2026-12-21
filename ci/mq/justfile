@@ -49,4 +49,8 @@ compare:
 
 test:
     just -f ../baseline/justfile checker-probe-test
-    python3 -B -m unittest test_trial
+    python3 -B -m unittest test_trial test_cost
+
+# Read completed paired GitHub jobs. No installation is downloaded or executed.
+timings pair:
+    python3 -B cost.py {{quote(pair)}}
