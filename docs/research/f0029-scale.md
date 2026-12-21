@@ -1,15 +1,15 @@
 # Hosted finite cover experiment (#553)
 
-The benchmark uses one explicit Rust VM search per size on a new install
+The benchmark uses one explicit Rust VM search per input on a new install
 of the experimental B3 checker. It does not issue a receipt. The
 [workflow](../../.github/workflows/scale-553.yml) calls the
-[`source-only` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
-Ubuntu 24.04 x64. It records the image revision, CPU, CPU quota, available
-memory, toolchains and source revision. Each job starts with an empty build
-directory and restores no compiled objects. The `baseline`, `chunked` and
-`parallel` recipes retain the earlier comparisons. The `specialized` recipe
-retains the six-size IR proof. The `rows` recipe covers the driver
-components including the source proof.
+[`rotation` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+Ubuntu 24.04 x64 for the frozen B0 integration. Each job starts with an
+empty build directory and restores no compiled objects. The integer ring
+remains the performance benchmark. The `baseline`, `chunked` and `parallel`
+recipes retain the earlier comparisons. The `specialized` recipe retains
+the six-size IR proof. The `rows` and `source-only` recipes exercise the
+driver components and isolated source proof respectively.
 
 [Second series CP12](#specialized-decoder-second-series-cp712)
 met the experimental IR target in 43.947 s with four kernel processes
@@ -783,3 +783,144 @@ The audits reported only standard axioms. The final proof uses the
 unchanged `Components`, `RowEvidence`, #608 eligibility and executed IR
 binding. There is no installed issuance here. Testing a frozen B0
 installation with the Boolean rotation model remains a separate gate.
+
+## Driver integration CP7
+
+The [rotation fixture](../../ci/experimental/scale/rotation.spock) has
+three disjoint one-hot Boolean rings of lengths 3, 13 and 16. They return
+to their joint starting configuration after 624 steps. A separate
+`started` bit is false initially and true after every transition. This
+gives one transient state and a cycle of length 624. The invariant forbids
+adjacent true bits at positions zero and one of the first ring. The
+[capture test](../../spock/crates/spock/src/certified_strict/search/packet/tests/rotation.rs)
+compares all 625 actual Rust rows with that sequence in order and checks
+the staged packet twice around #608 eligibility and frozen-input revalidation.
+The mathematical period is a fixture check and contributes no Lean premise.
+
+The workflow checks out B0 at `cd26ecc945029b9f5f5d86f511768581bd6c6051`
+separately. Its own source-profile installer builds a sealed CLI from a
+clean archive. The test collector is added to a disposable Rust test target
+after that build. [The probe](../../ci/experimental/scale/rotation.py)
+uses the installed modules and a private proof directory. The new modules
+are outside the installation seal. No probe can write a receipt through
+the installed driver.
+
+[SourcePacket](../../formal/experimental/scale/b0/SourcePacket.lean)
+assembles the frozen `CheckedPacket` for a closure using the generic
+`Bound.validated` result. It consumes the same ordinary acceptance proof,
+checks the classified reading, layout, slot and request inventory, identifies
+the production result by uniqueness and proves that projecting the original
+answer gives the exact checked source rows. `B0.V1.certify` consumes the
+original `sourceOK` equation. The final proof uses the installed
+`RustSearchVerify` and `B0V1Audit` files verbatim. The probe checks their
+compiled dependencies, axiom reports, contract and exact response bytes.
+It never substitutes an IR-only verdict for this result.
+
+### Where the full rotation stops
+
+The [first run](https://github.com/vrai-lang/vrai/actions/runs/50737740446)
+at `f56ce2471` built the installation in 1,043 s and captured the
+625-state packet in 2.248 s. The original `B0V1Select` exceeded 90 s
+before choosing a provider. The [phase diagnostic](https://github.com/vrai-lang/vrai/actions/runs/50740679865)
+at `75796769f` took 0.0035 s parsing and 0.1683 s decoding the fresh
+packet. It passed the order check and entered `B0.V1.route`, where it
+remained until the deadline. This precedes `validateRows`. The two-state
+control in that run reached assembly but resolved `layout` to the wrong
+declaration. Qualifying the proof name fixes that elaboration error.
+
+[Cold run at ba19f9230](https://github.com/vrai-lang/vrai/actions/runs/50743721932)
+built the unmodified B0 installation in 961 s (558.23 s shared Lean),
+the harness in 26.70 s and the private library in 4.876 s. Rust captured
+the rotation in 2.341 s and `b0_safe` in 2.195 s. Each measurement below
+had a fresh proof directory, one 90 s budget and one aggregate 7 GiB
+guard. The rotation diagnostic and IR proof used identical packet bytes
+(`21c1817a585c` prefix), with no object reuse between them.
+
+| Input and endpoint | Wall (s) | Peak (GiB) | Result |
+|---|---:|---:|---|
+| 625, [selection phases](../../ci/experimental/scale/SelectionCosts.lean) | 90.035 | 1.311 | Deadline inside `B0.costs` |
+| 2, frozen `b0_safe` through `Run.verified` | 20.594 | 1.678 | Passed with standard axioms, no claim written |
+| 625, isolated `CoverOK` and `CertifiedRun.safe` | 14.570 | 3.003 | Passed with standard axioms, IR only |
+
+The full job exited 124. The two-state audit traversed 20,749 constants
+and 2,420 imports with zero banned entries. All 276 expected project
+modules matched. The IR-only run checked 40 blocks across two processes,
+including the final one-row block. It cannot select a provider or prove
+the B0 contract.
+
+### Isolating the field lookup
+
+Declarations, tabulation, action expressions, the full program and
+recording keys all completed in the selection diagnostic. The last marker
+before timeout was the start of `B0.costs`, before `B0.enforce`. The cost
+function reads `p.next i` for every field. The pinned Lean 4.37.0
+implementation of `Fin.cases` in `Init/Data/Fin/Lemmas.lean` uses
+`Fin.induction` with an unused recursive argument. Strict evaluation
+visits earlier indices too. Nesting those functions in `B0.tabulate`
+repeats the work for each suffix of the field list.
+
+[Column](../../formal/experimental/scale/b0/Column.lean) keeps
+`Fin.cases` as the logical definition and proves equality with a direct
+zero-or-successor match for every type, length, head, tail and index.
+The compiler simplification applies only to this wrapper.
+[The experimental builder](../../ci/experimental/scale/column_build.py)
+checks the frozen reader and installer hashes before editing a disposable
+archive. It pins the extended base and source profile separately. The
+staged module comparison against the original changes only `B0Source`.
+The original tabulation correctness proof, charge schedule, route,
+receipt statement and verification gate stay intact.
+
+### Rerun with the proved executable lookup
+
+[Hosted run at 7d166451e](https://github.com/vrai-lang/vrai/actions/runs/50746757538)
+used the extended source profile `058c9acd3ae5`. The fresh install took
+1,012 s including 612.15 s for the shared Lean build. Test harness
+compilation took 26.39 s and the proof support library took 4.994 s.
+The 28 harness tests and both Rust capture assertions passed. The
+column equality reported only `propext` and `Quot.sound`. The separate
+diagnostic completed in 2.259 s, including 0.186 ms between the costs
+and enforcement markers. The following measurements start over with
+the original selector and the exact corresponding capture.
+
+* `b0_safe` (two rows, packet `f00a2748ce06`) took 2.187 s to capture.
+  Its complete proof and audit passed in 21.936 s at 1.673 GiB aggregate.
+  `Run.verified` used only standard axioms. The audit covered 276 project
+  modules, 20,750 constants and 2,420 imports, with zero banned entries.
+  Crossed program and reversed row controls and all four source address
+  controls passed.
+* `rotation` (625 rows, packet `e0d2db7e77b5`) took 2.335 s to capture.
+  B0 proposed a closure of 625 entries. Ordinary checker acceptance,
+  IR closure, crossed-program and reversed-row controls, lowering, layout,
+  request agreement, row shape, source mapping and the ordered tree
+  equality all passed. **The job failed at the aggregate memory guard**
+  during the F0029 closure. No 625-state independent source proof,
+  assembly, verification gate or audit ran. Neither model issued a receipt.
+
+| Rotation stage | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|
+| Frozen B0 selector | 2.178 | 1.304 |
+| Wire quotation and ordinary checker proof | 20.931 | 2.008 |
+| IR seed, two workers and join | 15.945 | 2.981 |
+| Packet and executed IR binding | 0.377 | 1.286 |
+| Loaded inputs, reading, layout and inventory | 11.725 | 2.182 |
+| Row count and uniqueness | 3.907 | 1.965 |
+| Source mapping and ordered tree | 17.235 | 5.600 |
+| Translated closure, stopped | 14.841 | 6.977 |
+
+The stop occurred at **87.494 s**, including custody and process
+overhead. The last worker reached 7,315,968 KiB. With the monitor
+the total was 7,341,404 KiB against the unchanged 7,340,032 KiB limit.
+The 90 s clock also had under three seconds left.
+
+For CP8 the first split is at the original `Finite.accepts` closure
+equation, which is `checkTree`. Use the existing
+[checkList and checkParts](../../formal/experimental/f0029/CertificateChunks.lean)
+on one shared tree. To avoid rebuilding the right-nested values and
+sorting them for each part, quote a proposed tree and prove its equality
+to the required tree once. A proposed tree or permutation alone cannot
+replace the ordered-tree equation. The time budget also needs attention.
+The independent IR work can overlap ordinary acceptance after selection
+under the aggregate guard. The two must still join on the same packet.
+A sealed, installed implementation would need to cover all proof modules,
+the extended import plan, the scheduler and the issue-time audits. The
+private probe demonstrates none of that custody for its extra modules.
