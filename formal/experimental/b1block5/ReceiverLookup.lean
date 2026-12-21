@@ -28,18 +28,19 @@ theorem signatures {ys : List Pass.Entry} (all : ∀ a ∈ ys, Pass.Recorded a) 
     rw [List.map_cons,List.mapM_cons,ih tail]
     simp [signature,r.ret,r.params,Pass.Entry.signature,Pass.Entry.key]
 
-theorem locate (src : Pass.Source g c h q xs) (bound : Within q.cost)
+theorem locate (src : Pass.Source g c h q xs) (all : Free.All ctx base xs)
     (load : SourceSem.load g c.model = .ready ctx starts)
     (done : Pass.Finished base xs (globals h.items) last)
     (member : fn ∈ globals h.items) (key : u.id.text = fn.name.text)
-    (leaf : Leaf.Covered fn.body) (same : l.functions = last.functions) (cs bs) :
+    (same : l.functions = last.functions) (cs bs) :
     ∃ a prior, a ∈ xs ∧ a.fn = fn ∧ Linked a u ctx (globalsEnv h cs bs) (prices h) prior l := by
   rw [← src.original] at member
   obtain ⟨a,mem,rfl⟩ := List.mem_map.mp member
-  obtain ⟨original,sig,fee,_,_,prior,_,prefixOK,found⟩ := Pass.aligned src load done mem
+  obtain ⟨original,sig,fee,left,right,prior,split,prefixOK,found⟩ := Pass.aligned src load done mem
+  obtain ⟨code,proof⟩ := all left a right prior split prefixOK
   have name : u.id.text = a.key := key
-  refine ⟨a,prior,mem,rfl,src.ordered.mem mem,leaf,prefixOK.clean,(src.room bound mem).1,
-    name,?_,by rw [name]; exact original,?_,?_,by rw [name,same]; exact found⟩
+  refine ⟨a,prior,mem,rfl,src.ordered.mem mem,
+    name,?_,by rw [name]; exact original,?_,?_,code,proof,by rw [name,same,found]; exact Leaf.resolved proof.hit⟩
   · rw [SourceSem.ctorCall?,(src.functions load).2]; rfl
   · have all := signatures (ys := xs.reverse)
       (fun _ m => src.ordered.mem (List.mem_reverse.mp m))

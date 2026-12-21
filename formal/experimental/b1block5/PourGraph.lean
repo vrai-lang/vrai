@@ -42,21 +42,28 @@ def starts :=
 
 -- Only source syntax, formation, the independent load and the initial
 -- environment. Both the free-function pass and the argument stay unrun.
-theorem setup :
+theorem formation :
     Formed graph call d.h q ∧ Within q.cost ∧
     SourceSem.load graph call.model = .ready d.ctx starts ∧
-    Static d ∧ Pass.Clean d.l ∧ d.l.functions = [] ∧
-    (∀ f ∈ globals d.h.items, Leaf.Covered f.body) := by
+    Static d ∧ Pass.Clean d.l ∧ d.l.functions = [] := by
   obtain ⟨⟨h,formed⟩,bound⟩ := classify_iff.mp
     (show classify graph call = some q by rfl')
   cases Option.some.inj (formed.original.symm.trans (show header graph call = some d.h by rfl'))
   refine ⟨formed,bound,by rfl',⟨⟨by decide +kernel,by decide +kernel,
-    rfl,rfl,rfl,rfl,rfl,?_⟩,rfl,rfl,rfl⟩,⟨rfl,rfl,rfl⟩,rfl,?_⟩
+    rfl,rfl,rfl,rfl,rfl,?_⟩,rfl,rfl,rfl⟩,⟨rfl,rfl,rfl⟩,rfl⟩
   · intro c mem
     rcases List.mem_cons.mp mem with rfl | later
     · exact ⟨rfl,.range 0 5⟩
     cases List.mem_singleton.mp later
     exact ⟨rfl,.range 0 3⟩
+
+theorem setup :
+    Formed graph call d.h q ∧ Within q.cost ∧
+    SourceSem.load graph call.model = .ready d.ctx starts ∧
+    Static d ∧ Pass.Clean d.l ∧ d.l.functions = [] ∧
+    (∀ f ∈ globals d.h.items, Leaf.Covered f.body) := by
+  obtain ⟨s,w,r,env,clean,empty⟩ := formation
+  refine ⟨s,w,r,env,clean,empty,?_⟩
   · intro f mem
     cases List.mem_singleton.mp mem
     exact .tail (.cond (.lt (.path _ _ _) (.path _ _ _)) (.path _ _ _) (.path _ _ _))

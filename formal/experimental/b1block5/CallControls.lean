@@ -1,4 +1,4 @@
-import ReceiverLookup
+import FreePass
 import FieldGraphs
 
 namespace B1.V1.Receiver.Calls
@@ -27,16 +27,10 @@ theorem setup :
       Pass.Finished d.l xs (globals d.h.items) last ∧
       (∃ starts, SourceSem.load graph cmd.model = .ready d.ctx starts) ∧
       Rel d.cs [b] d.ctx (push last "x" none) s ρ state ∧ Scope d.cs [b] Γ ∧
-      ∀ f ∈ globals d.h.items, Leaf.Covered f.body := by
+      Free.All d.ctx d.l xs := by
   obtain ⟨⟨h,formed⟩,bound⟩ := classify_iff.mp
     (show classify graph cmd = some q by rfl')
   cases Option.some.inj (formed.original.symm.trans (show header graph cmd = some d.h by rfl'))
-  have leaves : ∀ f ∈ globals d.h.items, Leaf.Covered f.body := by
-    intro f mem
-    rcases List.mem_cons.mp mem with rfl | later
-    · exact .tail (.path _ _ _)
-    cases List.mem_singleton.mp later
-    exact .tail (.path _ _ _)
   have schema : Schema d.cs d.ctx d.l := by
     refine ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl,?_⟩
     intro c mem
@@ -45,11 +39,12 @@ theorem setup :
     cases List.mem_singleton.mp later
     exact ⟨rfl,.int⟩
   have ok : Matches state := Fin.cases (.int 7) (Fin.cases (.int 1) (fun i => Fin.elim0 i))
-  obtain ⟨xs,last,src,done⟩ := ordered formed bound (base := d.l) ⟨rfl,rfl,rfl⟩ rfl leaves d.ctx
+  have load : ∃ starts, SourceSem.load graph cmd.model = .ready d.ctx starts := ⟨_,by rfl'⟩
+  obtain ⟨_,ready⟩ := load
+  obtain ⟨xs,last,src,done,proofs⟩ := Free.finish formed bound ready (base := d.l) ⟨rfl,rfl,rfl⟩ rfl
   have h := (schema.after done.built).start done.built.clean.tags done.built.clean.constants ok
   obtain ⟨rel,scope⟩ := extend (b := b) h (Scope.initial _) (by rfl') (.int 42) .int (.inl rfl) rfl
-  refine ⟨xs,last,src,bound,done,?_,rel,scope,leaves⟩
-  exact ⟨_,by rfl'⟩
+  exact ⟨xs,last,src,bound,done,⟨_,ready⟩,rel,scope,proofs⟩
 
 def zero : Expr := .mk (.int 0) default
 def one : Expr := .mk (.int 1) default
@@ -87,8 +82,8 @@ private theorem check {u z} {f : FnItem} (mem : f ∈ globals d.h.items)
     (room : (price u).height ≤ 16 ∧ 2 * (price u).expanded ≤ 32)
     (args : ∀ arg ∈ u.args, Derives (SourceSem.argValue arg))
     (srcValue : SourceSem.eval 32 d.ctx s u.expr = expected z) : Observed u z := by
-  obtain ⟨xs,last,src,bound,done,⟨_,ready⟩,a,scope,leaves⟩ := setup
-  obtain ⟨_,_,_,_,link⟩ := locate src bound ready done mem name (leaves _ mem)
+  obtain ⟨xs,last,src,bound,done,⟨_,ready⟩,a,scope,proofs⟩ := setup
+  obtain ⟨_,_,_,_,link⟩ := locate src proofs ready done mem name
     (l := push last "x" none) rfl d.cs [b]
   obtain ⟨t,r⟩ := invoke link (by rfl) lex cost args a.runtime (d := 15) room.1 (w := none) (by decide)
   refine ⟨srcValue,xs,last,t,src,done,r.visit,?_,?_⟩

@@ -61,7 +61,7 @@ private theorem see {e w raw b ans}
   have rel := (extend h (Scope.initial _) initializer.2.2.2.2 (.int 7)
     (introTerm.known 511 (by decide +kernel)) introTerm.hint rfl).1
   have lib := Prefix.full src bound ready done.built (l := inner (actionLayout last []))
-    rfl leaves d.cs [x]
+    rfl (Free.entries src bound ready d.l) d.cs [x]
   obtain ⟨t,r⟩ := Receiver.compile lib (by rfl) lex fee rel.runtime room.1 safe
   refine ⟨last,t,done.firstPass,r,?_,fun ys depth δ =>
     value _ ((r.uniform rel.runtime).run ys 509 room.2 depth δ)⟩

@@ -6,27 +6,6 @@ open Surface F0029 Strict
 variable {ctx : SourceSem.Ctx} {prior base : Machine.Layout}
   {a : Pass.Entry} {pre : List Pass.Entry}
 
-def result (k : Lex.Kind) := (shapeOf k).getD Machine.Shape.bool
-
--- The output and its evidence are fixed before any actual values are chosen.
-structure Compiled (ctx : SourceSem.Ctx) (prior : Machine.Layout) (a : Pass.Entry)
-    (code : Machine.Term) : Prop where
-  shape : shapeOf a.kind = some (result a.kind)
-  hit : Machine.scopedValue prior false a.fn =
-    some ⟨a.key,formalHints a.params,result a.kind,code⟩
-  evidence : Flat.Evidence a.params a.kind code
-  run : ∀ {us vs}, Parameters a.fn.params us vs → ∀ ρ : TypedTLA.ValEnv,
-    ∃ s, SourceSem.bindParams ctx ⟨[],none,[]⟩ a.fn.params us = .ok s ∧ s.self = none ∧
-      ∀ n, 2*a.size.expanded ≤ n → ∀ depth δ,
-        Related a.kind (SourceSem.evalBlock n ctx s a.fn.body) (code.evalIn depth δ (enter ρ vs))
-
-theorem Compiled.infer {code Γ} (c : Compiled ctx prior a code) (scope : InScope a.params Γ) (Φ) :
-    ∃ ev : Machine.ValueIn Φ Γ code (result a.kind),
-      Machine.inferIn Φ Γ code = some ⟨_,ev⟩ := by
-  obtain ⟨_,eq,⟨ev⟩⟩ := c.evidence scope Φ
-  cases Option.some.inj (c.shape.symm.trans eq)
-  exact ⟨ev,ev.complete⟩
-
 private theorem bindArgs {us vs} (r : Pass.Recorded a) (clean : Pass.Clean prior)
     (args : Parameters a.fn.params us vs) (ctx) (ρ : TypedTLA.ValEnv) :
     ∃ s, SourceSem.bindParams ctx ⟨[],none,[]⟩ a.fn.params us = .ok s ∧ s.self = none ∧
@@ -69,17 +48,17 @@ private theorem declaration (r : Pass.Recorded a) (clean : Pass.Clean prior)
     obtain ⟨s,hit,self,aligned⟩ := bindArgs r clean args ctx ρ
     exact ⟨s,hit,self,ok.run aligned self⟩
 
--- No body restriction on a or the suffix. Only earlier entries have
--- the current leaf invariant. This step does not construct the prefix.
+-- Only earlier declarations supply semantic evidence. Neither the
+-- current declaration nor any entry of the suffix can be used here.
 theorem compileAt {g c h q starts xs rest} (src : Pass.Source g c h q xs)
     (bound : Within q.cost) (load : SourceSem.load g c.model = .ready ctx starts)
     (split : xs = pre ++ a :: rest) (built : Pass.Built base pre prior)
-    (leaves : ∀ earlier ∈ pre, Leaf.Covered earlier.fn.body) :
+    (all : All ctx base pre) :
     ∃ code, Compiled ctx prior a code := by
   obtain ⟨r,before⟩ := src.ordered pre a rest split
   rw [List.nil_append] at before
   exact declaration r built.clean
     ⟨g,c,h,q,starts,xs,a :: rest,base,prior,src,bound,load,split,built,rfl,
-      before.scope,before.prices,leaves⟩ (src.room bound (by rw [split]; simp)).1
+      before.scope,before.prices,all⟩ (src.room bound (by rw [split]; simp)).1
 
 end B1.V1.Receiver.Free

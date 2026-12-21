@@ -1,4 +1,5 @@
 import ExportBatch
+import FreePass
 
 namespace B1.V1.Receiver.Batch
 open Surface F0029 Strict Tests
@@ -54,7 +55,6 @@ structure Inputs (g : Graph) (c : _root_.Scope.Invocation) (d : Data) (q : Candi
   schema : Schema d.cs d.ctx d.l
   clean : Pass.Clean d.l
   empty : d.l.functions = []
-  leaves : ∀ f ∈ globals d.h.items, Leaf.Covered f.body
   readings : Checks d q
 
 def Projected (d : Data) (l : Machine.Layout) : Prop :=
@@ -73,9 +73,9 @@ def Verified (g : Graph) (c : _root_.Scope.Invocation) (d : Data) (q : Candidate
     ∀ methods, Projected d (actionLayout last methods)
 
 theorem walk (input : Inputs g c d q) : Verified g c d q := by
-  obtain ⟨formed,bound,⟨vs,ready⟩,agree,schema,clean,empty,leaves,checks⟩ := input
+  obtain ⟨formed,bound,⟨vs,ready⟩,agree,schema,clean,empty,checks⟩ := input
   obtain ⟨cr,ag⟩ := crossing (q := q) ⟨⟨d.h,formed⟩,bound⟩ agree
-  obtain ⟨xs,last,src,done⟩ := ordered formed bound clean empty leaves d.ctx
+  obtain ⟨xs,last,src,done,proofs⟩ := Free.finish formed bound ready clean empty
   refine ⟨cr,ag,checks,xs,last,src,done,?_⟩
   intro methods
   let l := actionLayout last methods
@@ -85,7 +85,7 @@ theorem walk (input : Inputs g c d q) : Verified g c d q := by
   have ok : Pass.Clean l :=
     ⟨done.built.clean.tags,done.built.clean.constants,done.built.clean.ranges⟩
   have lib : Library d l xs :=
-    fun same bs => Prefix.full src bound ready done.built same leaves d.cs bs
+    fun same bs => Prefix.full src bound ready done.built same proofs d.cs bs
   obtain ⟨totalFee,_,next,arms,ps,_⟩ := checks
   have budget := totalFee ▸ bound
   have enough {f} (fee : Charged d f) : Room (root d f) :=

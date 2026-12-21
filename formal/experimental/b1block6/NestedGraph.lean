@@ -60,19 +60,6 @@ theorem schema : Schema d.cs d.ctx d.l := by
   cases List.mem_singleton.mp mem
   exact ⟨rfl,.flag⟩
 
--- Uniform previous-body obligation only. No application or actuals here.
-theorem leaves : ∀ f ∈ globals d.h.items, Leaf.Covered f.body := by
-  refine List.forall_mem_cons.mpr ⟨?_, List.forall_mem_cons.mpr ⟨?_,
-    List.forall_mem_cons.mpr ⟨?_, List.forall_mem_cons.mpr ⟨?_,
-    List.forall_mem_cons.mpr ⟨?_, List.forall_mem_cons.mpr ⟨?_, by simp⟩⟩⟩⟩⟩⟩
-  all_goals apply Leaf.Covered.tail
-  all_goals
-    repeat' first
-      | exact Flat.Slice.path _ _ _
-      | exact Flat.Slice.int _ _
-      | refine Flat.Slice.sub ?_ ?_
-      | refine Flat.Slice.cond ?_ ?_ ?_
-
 def root := (bodySize table next).get (by decide +kernel)
 def roots := (table.map Prod.snd ++ (d.h.methods.mapM (bodySize table)).getD [])
 

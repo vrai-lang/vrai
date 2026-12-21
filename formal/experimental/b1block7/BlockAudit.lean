@@ -11,13 +11,15 @@ private def application (root : Name) : Inspect Unit := do
   let env ← getEnv
   let nodes ← constants env root
   for n in [``Meter.input,``walk,``Site.Paid.emit,``Binding.prove,``Receiver.compile,
-      ``Receiver.recursive,``Locals.blockStep,``Locals.ordered,``Locals.Body.cons,
+      ``Receiver.Free.finish,``Receiver.Free.entries,``Receiver.recursive,
+      ``Locals.blockStep,``Locals.ordered,``Locals.Body.cons,
       ``Locals.Steps.actual,``Rel.seed,``Rel.enter,``Prefix.under,``ReadAt.shared,
       ``Flat.single,``F0029.Raw.Checked.bind,``ReadAt.conditional,``Strict.call,
       ``Receiver.arguments,``Prefix.select,``F0029.Machine.ValueIn.complete] do
     unless nodes.contains n do throwError "missing {n} in {root}"
-  for n in [``Receiver.supported,``Receiver.atSite,``Receiver.invoke,``Leaf.root,
-      ``Meter.oldRefusal,``Meter.routes,`F0029.Machine.produce] do
+  for n in [``Receiver.supported,``Receiver.atSite,``Receiver.invoke,
+      ``Leaf.Valid.compile,``Leaf.Covered,``Pass.Source.buildLeaves,``Receiver.ordered,
+      ``Leaf.root,``Meter.oldRefusal,``Meter.routes,`F0029.Machine.produce] do
     if nodes.contains n then throwError "unexpected {n} in {root}"
   for (m,_) in ← imports env root do
     if [`ScalarCoverage,`ScalarResidual,`ScalarRoutes,`NestedGraph,`ExportApply,

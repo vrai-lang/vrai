@@ -208,9 +208,9 @@ fails guarded replay. The OPS-96 freeze matched byte for byte.
 
 ## Remaining boundaries
 
-* `Prefix` requires a ready full source load, a built helper prefix with
-  aligned tables, and covered leaves. General helper bodies require a
-  separate declaration induction.
+* Block 7 used covered leaves. Block 8 derives the semantic prefix
+  inductively at the [free helper pass](../f0029/ModelBlocks.lean#L212).
+  The associated-function pass at line 222 is separate.
 * At Block 7 the receiver-free bridge was open. Block 8 threads
   [Mode](../b1block5/ReceiverState.lean) through [Steps.cons](LocalOrder.lean),
   [Body.code](LocalBody.lean) and [Emitted.read](ScalarEmission.lean).

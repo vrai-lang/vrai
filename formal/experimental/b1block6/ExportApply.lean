@@ -19,7 +19,7 @@ def data (v : Variant) := (inputs (graph v) cmd.model).get (by cases v <;> decid
 def candidate (v : Variant) := (classify (graph v) cmd).get (by cases v <;> decide +kernel)
 
 -- The only fixture-specific proof obligations outside the static readings
--- are the two range columns and a single covered helper declaration.
+-- are the two range columns. The helper proof comes from the ordered pass.
 private theorem fields (v) : Schema (data v).cs (data v).ctx (data v).l := by
   cases v <;> refine ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl,?_⟩
   all_goals
@@ -29,22 +29,12 @@ private theorem fields (v) : Schema (data v).cs (data v).ctx (data v).l := by
     cases List.mem_singleton.mp last
     exact ⟨rfl,.range _ _⟩
 
-private theorem helpers (v) :
-    ∀ f ∈ globals (data v).h.items, Leaf.Covered f.body := by
-  cases v <;> intro f mem <;> cases List.mem_singleton.mp mem
-  all_goals
-    apply Leaf.Covered.tail
-    repeat' first
-      | exact Flat.Slice.path _ _ _
-      | refine Flat.Slice.lt ?_ ?_
-      | refine Flat.Slice.cond ?_ ?_ ?_
-
 theorem input (v) : Inputs (graph v) cmd (data v) (candidate v) := by
   obtain ⟨⟨h,formed⟩,bound⟩ := classify_iff.mp
     (show classify (graph v) cmd = some (candidate v) by cases v <;> rfl')
   cases Option.some.inj (formed.original.symm.trans
     (show header (graph v) cmd = some (data v).h by cases v <;> rfl'))
-  refine ⟨formed,bound,?_,?_,fields v,?_,?_,helpers v,?_⟩
+  refine ⟨formed,bound,?_,?_,fields v,?_,?_,?_⟩
   · cases v <;> exact ⟨_,by rfl'⟩
   · cases v <;> rfl'
   · cases v <;> exact ⟨rfl,rfl,rfl⟩

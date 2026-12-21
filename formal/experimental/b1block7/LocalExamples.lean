@@ -37,7 +37,7 @@ theorem aligned :
     rw [done.firstPass]
   refine ⟨⟨xs,last,src,done,shape,?_⟩,?_⟩
   · rw [shape]
-    exact Prefix.full src bound ready done.built rfl leaves d.cs [x]
+    exact Prefix.full src bound ready done.built rfl (Free.entries src bound ready d.l) d.cs [x]
   · intro live
     rw [shape]
     obtain ⟨_,g⟩ := all []

@@ -26,11 +26,17 @@ sums lane lean lib out:
     done
 
 calls lane lean lib out:
-    set -eu; for module in ReceiverArgs ReceiverEvidence ReceiverCall ReceiverLookup CallControls; do \
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" FreeContract ../b1block8
+    set -eu; for module in ReceiverArgs ReceiverEvidence ReceiverCall ReceiverLookup; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
     done
 
 pours lane lean lib out:
-    set -eu; for module in ReceiverMethod ReceiverLet PourCalls PourAssignments PourIdentity PourControls CallAudit; do \
+    just -f ../b1block6/justfile composition "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
+    just -f ../b1block6/justfile recursive "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
+    just pour-checks "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
+
+pour-checks lane lean lib out:
+    set -eu; for module in CallControls ReceiverMethod ReceiverLet PourCalls PourAssignments PourIdentity PourControls CallAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block5; \
     done

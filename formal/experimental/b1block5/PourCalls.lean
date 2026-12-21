@@ -23,8 +23,8 @@ private theorem originalCall {u : Use} (arm : Inside d.h next u)
     (lex : Lex.resolve 125 (globalsEnv d.h d.cs) false u.expr =
       some ⟨.int,readingAt d.h d.cs u⟩)
     (parts : ∀ arg ∈ u.site.args, Derives (SourceSem.argValue arg)) : Called u := by
-  obtain ⟨s,w,r,env,clean,empty,leaves⟩ := setup
-  exact insideCall s w r env.schema clean empty leaves rfl arm
+  obtain ⟨s,w,r,env,clean,empty⟩ := formation
+  exact insideCall s w r env.schema clean empty rfl arm
     (List.mem_of_getElem? (i := 0) (by rfl')) name lex parts
 
 private theorem firstParts : ∀ a ∈ first.site.args, Derives (SourceSem.argValue a) := by
@@ -72,17 +72,13 @@ theorem callFive : Called := by
     · exact ⟨rfl,.range 0 3⟩
     cases List.mem_singleton.mp later
     exact ⟨rfl,.range 0 5⟩
-  have leaves : ∀ f ∈ globals d.h.items, Leaf.Covered f.body := by
-    intro f mem
-    cases List.mem_singleton.mp mem
-    exact .tail (.cond (.lt (.path _ _ _) (.path _ _ _)) (.path _ _ _) (.path _ _ _))
   have arm : Inside d.h next first :=
     ⟨List.mem_of_getElem? (i := 1) (by rfl'),rfl,rfl,rfl,arms.1,arms.2.1,arms.2.2,
       rfl,List.mem_of_getElem? (i := 4) (by rfl')⟩
   let states := match SourceSem.load graph call.model with
     | .ready _ vs => vs
     | _ => []
-  refine insideCall formed bound (starts := states) (by rfl') env ⟨rfl,rfl,rfl⟩ rfl leaves rfl arm
+  refine insideCall formed bound (starts := states) (by rfl') env ⟨rfl,rfl,rfl⟩ rfl rfl arm
     (fn := fn) (List.mem_of_getElem? (i := 0) (by rfl')) rfl
     (v := ⟨.int,readingAt d.h d.cs first⟩) (by rfl') ?_
   exact firstParts

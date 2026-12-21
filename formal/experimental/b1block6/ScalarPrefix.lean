@@ -5,7 +5,7 @@ open Surface F0029
 
 -- The declaration prefix is shared by the lexical, cost and production
 -- tables. Source evaluation always searches the *full* loaded frame.
--- Only the uniform body clause below is restricted to covered leaves.
+-- A semantic derivation at each earlier cut justifies using its code.
 def Prefix (ctx : SourceSem.Ctx) (l : Machine.Layout) (env : Lex.Env)
     (table : Table) (pre : List Pass.Entry) : Prop :=
   ∃ g c h q starts xs suffix base top,
@@ -13,7 +13,7 @@ def Prefix (ctx : SourceSem.Ctx) (l : Machine.Layout) (env : Lex.Env)
     SourceSem.load g c.model = .ready ctx starts ∧
     xs = pre ++ suffix ∧ Pass.Built base pre top ∧
     l.functions = top.functions ∧ env.helpers = Pass.signatures pre ∧
-    table = Pass.table pre ∧ ∀ a ∈ pre, Leaf.Covered a.fn.body
+    table = Pass.table pre ∧ Free.All ctx base pre
 
 variable {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {pre : List Pass.Entry} {u : Leaf.Site}
@@ -23,17 +23,15 @@ theorem Prefix.full {g c h q starts xs base last}
     (src : Pass.Source g c h q xs) (bound : Within q.cost)
     (load : SourceSem.load g c.model = .ready ctx starts)
     (built : Pass.Built base xs last) (same : l.functions = last.functions)
-    (leaves : ∀ f ∈ globals h.items, Leaf.Covered f.body) (cs bs) :
+    (all : Free.All ctx base xs) (cs bs) :
     Prefix ctx l (globalsEnv h cs bs) (prices h) xs := by
   refine ⟨g,c,h,q,starts,xs,[],base,last,src,bound,load,(List.append_nil xs).symm,
-    built,same,?_,by rw [prices,src.charges]; rfl,?_⟩
+    built,same,?_,by rw [prices,src.charges]; rfl,all⟩
   · have all := signatures (ys := xs.reverse)
       (fun _ mem => src.ordered.mem (List.mem_reverse.mp mem))
     unfold globalsEnv
     rw [← src.original,← List.map_reverse,all]
     rfl
-  · intro a mem
-    exact leaves _ (by rw [← src.original]; exact List.mem_map_of_mem mem)
 
 -- Invert the successful lexical read, never a caller-nominated helper.
 -- Actuals retain pre. Only the free body gets left, strictly shorter.
@@ -62,15 +60,14 @@ theorem Prefix.select (lib : Prefix ctx l env table pre)
   rw [eq] at order
   obtain ⟨recorded,before⟩ := order.left left a right split
   rw [List.nil_append] at before
+  obtain ⟨code,proof⟩ := all left a right prior split earlier
   refine ⟨left,a,right,prior,split,by rw [split]; simp,before,?_,recorded,
-    all _ here,earlier.clean,(src.room bound full).1,name,?_,?_,found,?_,?_⟩
+    name,?_,?_,found,?_,code,proof,?_⟩
   · refine ⟨g,c,h,q,starts,xs,a :: right ++ suffix,base,prior,src,bound,ready,
-      by rw [eq,split,List.append_assoc],earlier,rfl,before.scope,before.prices,?_⟩
-    intro b hit
-    exact all b (by rw [split]; exact List.mem_append_left _ hit)
+      by rw [eq,split,List.append_assoc],earlier,rfl,before.scope,before.prices,all.take split⟩
   · rw [SourceSem.ctorCall?,(src.functions ready).2]; rfl
   · rw [name]; exact src.lookup ready full
   · rw [cost,name]; exact Pass.prices (List.nodup_append.mp unique).1 here
-  · rw [name,same]; exact entry
+  · rw [name,same,entry]; exact Leaf.resolved proof.hit
 
 end B1.V1.Receiver

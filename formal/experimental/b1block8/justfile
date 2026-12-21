@@ -13,7 +13,7 @@ base lane lean lib out:
     done
 
 proof lane lean lib out:
-    set -eu; for module in FreeBody FreeDeclaration; do \
+    set -eu; for module in FreeBody FreeDeclaration FreePass; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block8; \
     done
 

@@ -1,4 +1,4 @@
-import ReceiverLookup
+import FreePass
 
 namespace B1.V1.Receiver
 open Surface F0029
@@ -43,21 +43,20 @@ theorem Applied.result (a : Applied cs ctx l h f fn u k size t)
 theorem insideCall (formed : Formed g c h q) (bound : Within q.cost)
     (ready : SourceSem.load g c.model = .ready ctx starts)
     (schema : Schema cs ctx base) (clean : Pass.Clean base) (empty : base.functions = [])
-    (leaves : ∀ decl ∈ globals h.items, Leaf.Covered decl.body)
     (next : ctx.frame.next = f) (inside : Inside h f u)
     (member : fn ∈ globals h.items) (key : u.id.text = fn.name.text)
     (lex : Lex.resolve 125 (globalsEnv h cs) false u.expr = some v)
     (parts : ∀ arg ∈ u.site.args, Derives (SourceSem.argValue arg)) :
     AppliedAt g c h q cs ctx base f fn u v.kind := by
-  obtain ⟨xs,last,src,done⟩ := ordered formed bound clean empty leaves ctx
+  obtain ⟨xs,last,src,done,proofs⟩ := Free.finish formed bound ready clean empty
   refine ⟨next,xs,last,src,done,?_⟩
   intro methods
   let layout := actionLayout last methods
   have b := schema.after done.built
   have a : Schema cs ctx layout :=
     ⟨b.nonempty,b.unique,b.owner,b.source,b.fields,b.columns,b.outer,b.typed⟩
-  obtain ⟨entry,prior,_,eq,link⟩ := locate src bound ready done member
-    (u := u.site) key (leaves fn member) (l := layout) rfl cs []
+  obtain ⟨entry,prior,_,eq,link⟩ := locate src proofs ready done member
+    (u := u.site) key (l := layout) rfl cs []
   have fees : chargeHelpers (globals h.items) [] = some (prices h) := by
     rw [prices,src.charges]; rfl
   obtain ⟨_,room⟩ := inside.budget formed bound fees (fee := entry.size) link.price

@@ -13,6 +13,7 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
     unless nodes.contains name do throwError "missing {name} in {root}"
   for name in [``Receiver.atSite,``Receiver.stageFirst,``Receiver.Staged,``Receiver.Written,
       ``Receiver.locate,``Receiver.invoke,``Receiver.Derives.add,``Receiver.Derives.sub,
+      ``Leaf.Valid.compile,``Leaf.Covered,``Pass.Source.buildLeaves,``Receiver.ordered,
       ``Leaf.root,`F0029.Machine.readSource,`F0029.Machine.produce] do
     if nodes.contains name then throwError "unexpected {name} in {root}"
   if root != ``Receiver.residual && root != ``Receiver.Nested.Routes.exclusions then
@@ -33,7 +34,7 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
 private def rules : List Name :=
   [``Receiver.Prefix.select,``Pass.Source.lookup,``Pass.Built.lookup,``Pass.prices,
     ``Receiver.ReadAt.call,``Receiver.invokeAt,``Receiver.arguments,``Receiver.callEvidence,
-    ``Receiver.Rel.staged,``Receiver.Scope.hidden,``Leaf.Valid.compile,``Strict.call,
+    ``Receiver.Rel.staged,``Receiver.Scope.hidden,``Receiver.callAt,``Receiver.Free.Compiled.run,``Strict.call,
     ``Strict.reached_fault,``Receiver.Derives.project,``Receiver.Derives.flat,
     ``Receiver.ReadAt.negate,``Receiver.ReadAt.compare,``Receiver.Locals.blockStep,
     ``Receiver.Locals.ordered,``Receiver.Locals.Body.cons,``Receiver.Locals.Steps.actual,
@@ -42,8 +43,8 @@ private def rules : List Name :=
     ``Receiver.ReadAt.arithmetic,``Receiver.ReadAt.less,``Receiver.Result.add,``Receiver.Result.sub]
 
 private def application : List Name :=
-  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.ordered,
-    ``Pass.finish,``Pass.Source.buildLeaves,``Strict.root_room,``Receiver.extend,
+  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.Free.finish,
+    ``Pass.finish,``Receiver.Free.entries,``Strict.root_room,``Receiver.extend,
     ``Receiver.Nested.readings,``Receiver.Nested.original,``F0029.Machine.ValueIn.complete] ++ rules
 
 private def probes := [``Receiver.Nested.automatic,``Receiver.Nested.Generated.project] ++ application
@@ -67,8 +68,8 @@ run_cmd checkProof ``Receiver.Nested.Routes.routes application
 run_cmd checkProof ``Receiver.Nested.Routes.exclusions [``Strict.no_gap]
 
 private def batch : List Name :=
-  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.ordered,
-    ``Pass.finish,``Pass.Source.buildLeaves,``Strict.root_room,``Receiver.extend,
+  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.Free.finish,
+    ``Pass.finish,``Receiver.Free.entries,``Strict.root_room,``Receiver.extend,
     ``Receiver.Batch.walk,``Receiver.Batch.Binding.prove,
     ``Receiver.Batch.Site.Paid.emit,``Receiver.Batch.Exports.input,``B1.V1.crossing,
     ``F0029.Machine.ValueIn.complete] ++ rules

@@ -1,23 +1,21 @@
 import ReceiverEvidence
+import FreeContract
 
 namespace B1.V1.Receiver
 open Surface F0029 Strict
 
--- All lookups point to the same ordered declaration. The equality on
--- functions alone is compatible with two failures. Success follows from
--- compiling that declaration, without consulting the actual values.
+-- A successful lookup names exactly the declaration whose body was
+-- proved at the earlier cut, before any caller arguments are evaluated.
 structure Linked (a : Pass.Entry) (u : Leaf.Site) (ctx : SourceSem.Ctx)
     (env : Lex.Env) (table : Table) (prior l : Machine.Layout) : Prop where
   recorded : Pass.Recorded a
-  leaf : Leaf.Covered a.fn.body
-  clean : Pass.Clean prior
-  height : a.size.height ≤ 256
   name : u.id.text = a.key
   ctor : SourceSem.ctorCall? ctx [u.id] = none
   source : SourceSem.function? ctx u.id.text = some a.fn
   lexical : env.helpers.find? (·.1.name == u.id.text) = some a.signature
   price : table.lookup u.id.text = some a.size
-  entry : l.functions.find? (·.key == u.id.text) = Machine.resolveValue prior false a.fn
+  entry : ∃ code, Free.Compiled ctx prior a code ∧
+    l.functions.find? (·.key == u.id.text) = some (a.code code)
 
 variable {mode : Mode} {ctx : SourceSem.Ctx} {l prior : Machine.Layout}
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv}
@@ -59,7 +57,7 @@ private theorem Linked.split (link : Linked a u ctx env table prior l)
 
 -- The declaration is read at its own budget. The caller pays for
 -- evaluation of its children and the free body at each reached use.
-private theorem callAt (link : Linked a u ctx env table prior l)
+theorem callAt (link : Linked a u ctx env table prior l)
     (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
@@ -78,23 +76,17 @@ private theorem callAt (link : Linked a u ctx env table prior l)
       intro x mem
       have := (room (2 * (callSize a.size qs).expanded) (by omega)).2 x mem
       exact ⟨this.1,fun j ok => Nat.le_of_add_le_add_right ((room j ok).2 x mem).2⟩)
-  have valid := link.recorded.valid link.leaf link.clean
-  obtain ⟨_,ws,params⟩ := Pass.parameterWitness link.recorded.params
-  have aligned := Option.some.inj (params.formals.symm.trans link.recorded.params)
-  obtain ⟨_,code,_,decl,proof,_⟩ :=
-    valid.compile params ctx ρ link.height (Nat.le_refl _) 0 (fun _ => none)
-  let f : Machine.Function := ⟨a.key,formalHints (vars ws),(a.decl prior).result,code⟩
+  obtain ⟨code,compiled,found⟩ := link.entry
+  let f := a.code code
   let c : Call := ⟨u.id,u.path,u.head,u.span,a.fn,f,as,a.kind⟩
-  have found : l.functions.find? (·.key == u.id.text) = some f :=
-    link.entry.trans (Leaf.resolved decl)
   have selected (j depth δ) : Selected ⟨ctx,s,j,depth,δ⟩ ⟨d,l,mode.recv,Flat.names env.vars⟩ c :=
     ⟨by rw [show c.id = u.id from rfl,link.name]; exact link.recorded.ordinary,
      link.ctor,link.source,by simp [Machine.Layout.tagFor,h.locals.tags],found,ps,
-     by change formalHints (vars ws) = _; rw [aligned,hints],link.recorded.ret,valid.shape,
-     fun x mem => (args x mem).ready,fun p => valid.distinct p⟩
+     hints,link.recorded.ret,compiled.shape,
+     fun x mem => (args x mem).ready,fun p => (checked_helper link.recorded.lexical p).1⟩
   have same : u.expr = c.expr := by rw [Leaf.Site.expr,es]; rfl
   obtain ⟨applyFn,visit⟩ := (selected 0 0 (fun _ => none)).read nw
-  refine ⟨f,c.term,decl,found,?_,same.symm ▸ visit,?_⟩
+  refine ⟨f,c.term,compiled.hit,found,?_,same.symm ▸ visit,?_⟩
   · rw [es]; exact applyFn
   rw [out]
   refine ⟨?_,?_,?_,?_,?_⟩
@@ -108,10 +100,14 @@ private theorem callAt (link : Linked a u ctx env table prior l)
       exact returnType link.recorded.ret
   · intro j _
     simp only [Leaf.Site.expr,SourceSem.support,link.ctor,link.source,Option.isSome_some,ite_true]
-  · exact .inr (by rw [Leaf.Site.expr,Machine.hint,found]; exact valid.shape.symm)
+  · exact .inr (by rw [Leaf.Site.expr,Machine.hint,found]; exact compiled.shape.symm)
   · intro Γ scope Φ
-    exact ⟨f.result,valid.shape,callEvidence (f := f) args h.locals (ps ▸ params)
-      (valid.distinct params) (aligned.trans names) (aligned ▸ hints) valid.shape proof scope Φ⟩
+    obtain ⟨_,ws,params⟩ := Pass.parameterWitness link.recorded.params
+    have aligned := Option.some.inj (params.formals.symm.trans link.recorded.params)
+    have proof : Flat.Evidence (vars ws) a.kind f.body := by rw [aligned]; exact compiled.evidence
+    exact ⟨f.result,compiled.shape,callEvidence (f := f) args h.locals (ps ▸ params)
+      (checked_helper link.recorded.lexical params).1 (aligned.trans names) (aligned ▸ hints)
+      compiled.shape proof scope Φ⟩
   · intro xs fuel budget depth δ
     obtain ⟨j,rfl⟩ : ∃ j, fuel = j+1 := by
       change 2 * max (1 + _) _ ≤ fuel at budget
@@ -125,12 +121,9 @@ private theorem callAt (link : Linked a u ctx env table prior l)
       rw [eq]
       exact (args x mem).run _ j budget depth δ
     · intro us values actual e bind _ _
-      obtain ⟨_,_,ok,decl',_,result⟩ := valid.compile actual ctx
-        (stage (stage ρ xs) (saved values)) link.height (n := j) bound depth δ
+      obtain ⟨_,ok,_,run⟩ := compiled.run actual (stage (stage ρ xs) (saved values))
       cases SourceSem.Res.ok.inj (bind.symm.trans ok)
-      have eq := congrArg Machine.Function.body (Option.some.inj (decl.symm.trans decl'))
-      cases eq
-      exact result
+      exact run j bound depth δ
 
 -- One read before quantifying over states. The seed only inhabits the
 -- input relation. It need not return successfully or be reachable.

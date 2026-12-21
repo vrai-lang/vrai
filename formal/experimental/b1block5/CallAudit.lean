@@ -13,7 +13,7 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
   for name in required do
     unless nodes.contains name do throwError "missing {name} in {root}"
   for name in [``Receiver.atSite,``Receiver.stageFirst,``Receiver.Staged,``Receiver.Written,
-      ``Leaf.root,`F0029.Machine.readSource,`F0029.Machine.produce] do
+      ``Leaf.root,``Leaf.Valid.compile,``Leaf.Covered,``Pass.Source.buildLeaves,`F0029.Machine.readSource,`F0029.Machine.produce] do
     if nodes.contains name then throwError "unexpected {name} in {root}"
   for (m,_) in ← imports env root do
     if [`LeafGraphs,`PassGraph,`ChainGraphs,`ScalarSelection,`ScalarSamples].contains m then
@@ -21,8 +21,8 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
 
 private def strictCall : List Name :=
   [``Receiver.invoke,``Receiver.arguments,``Receiver.callEvidence,``Receiver.Rel.staged,
-    ``Receiver.Scope.hidden,``Leaf.Valid.compile,``Strict.call,``Strict.translate,``Strict.reached_fault,
-    ``Receiver.locate,``Pass.aligned,``Pass.finish,``Pass.Source.buildLeaves,``Flat.derive,
+    ``Receiver.Scope.hidden,``Receiver.Free.entries,``Strict.call,``Strict.translate,``Strict.reached_fault,
+    ``Receiver.locate,``Pass.aligned,``Pass.finish,``Receiver.Free.All.compile,``Flat.derive,
     ``Receiver.Derives.project,``Receiver.Derives.add,``F0029.Machine.ValueIn.complete]
 
 private def original : List Name :=

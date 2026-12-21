@@ -1,4 +1,5 @@
 import NestedGraph
+import FreePass
 
 namespace B1.V1.Receiver.Nested
 open Surface F0029 Strict
@@ -22,7 +23,7 @@ theorem automatic :
     ∃ xs last, Pass.Source graph cmd d.h q xs ∧ Pass.Finished d.l xs (globals d.h.items) last ∧
       ∀ methods, ∃ t, Generated (actionLayout last methods) t := by
   obtain ⟨formed,bound,⟨vs,ready⟩,_⟩ := original
-  obtain ⟨xs,last,src,done⟩ := ordered formed bound (base := d.l) ⟨rfl,rfl,rfl⟩ rfl leaves d.ctx
+  obtain ⟨xs,last,src,done,proofs⟩ := Free.finish formed bound ready (base := d.l) ⟨rfl,rfl,rfl⟩ rfl
   refine ⟨xs,last,src,done,?_⟩
   intro methods
   let l := actionLayout last methods
@@ -36,14 +37,14 @@ theorem automatic :
   obtain ⟨lex,cost,hd,hn,step⟩ := initializer
   obtain ⟨depth,fuel⟩ := room
   unfold SourceSem.budget at fuel
-  have lib := Prefix.full src bound ready done.built (l := l) rfl leaves d.cs []
+  have lib := Prefix.full src bound ready done.built (l := l) rfl proofs d.cs []
   obtain ⟨t,r⟩ := Receiver.compile lib (by rfl) lex cost seed.runtime (d := 256)
     (by omega) (w := none) (by decide)
   refine ⟨t,fields,clean,r,?_⟩
   have val := r.uniform seed.runtime
   have rel := (extend seed (Scope.initial _) step (.int 0)
     (val.known 511 (by omega)) val.hint rfl).1
-  have ext := Prefix.full src bound ready done.built (l := inner l) rfl leaves d.cs [x]
+  have ext := Prefix.full src bound ready done.built (l := inner l) rfl proofs d.cs [x]
   intro a mem
   obtain ⟨lexical,fee,height,_,_,_,safe⟩ := readings a mem
   have hit : (inner l).columns.lookup a.1.text = slot a := by

@@ -1,4 +1,4 @@
-import FreeDeclaration
+import FreePass
 import FieldGraphs
 
 namespace B1.V1.Receiver.Tally
@@ -38,15 +38,13 @@ theorem compiled :
           ∀ depth δ, Related .int (SourceSem.evalBlock SourceSem.budget d.ctx s adjust.body)
             (code.evalIn depth δ (enter ρ vs)) := by
   obtain ⟨formed,bound,⟨_,ready⟩,_,_,_,only⟩ := original
-  obtain ⟨xs,src⟩ := Pass.source formed
+  obtain ⟨xs,last,src,done,all⟩ := Free.finish formed bound ready (base := d.l) ⟨rfl,rfl,rfl⟩ rfl
   have eq := src.original.trans only
   cases xs with
   | nil => contradiction
   | cons a rest =>
     have fn := (List.cons.inj eq).1
-    have built : Pass.Built d.l [] d.l := .empty ⟨rfl,rfl,rfl⟩ rfl
-    obtain ⟨code,c⟩ := Free.compileAt (a := a) (rest := rest) src bound ready rfl
-      built (by simp)
+    obtain ⟨code,c⟩ := all [] a rest d.l rfl (.empty ⟨rfl,rfl,rfl⟩ rfl)
     have room := (src.room bound (a := a) (by simp)).2
     have r := src.ordered.mem (a := a) (by simp)
     have ret := r.ret
@@ -56,12 +54,12 @@ theorem compiled :
     have bs := Option.some.inj (params.symm.trans
       (show adjust.params.mapM Pass.formal = some ps by rfl'))
     have hit := c.hit
-    rw [Pass.Entry.key,fn,kind,bs] at hit
+    rw [Pass.Entry.code,Pass.Entry.key,Pass.Entry.result,fn,kind,bs] at hit
     refine ⟨code,hit,?_,?_⟩
     · intro Γ scope Φ
       rw [← bs] at scope
       have inf := c.infer scope Φ
-      rw [kind] at inf
+      rw [Pass.Entry.result,kind] at inf
       exact inf
     · intro us vs args ρ
       rw [← fn] at args

@@ -17,20 +17,13 @@ def q := (classify graph cmd).get (by decide +kernel)
 theorem input : Inputs graph cmd d q := by
   obtain ⟨⟨h,formed⟩,bound⟩ := classify_iff.mp (show classify graph cmd = some q by rfl')
   cases Option.some.inj (formed.original.symm.trans (show header graph cmd = some d.h by rfl'))
-  refine ⟨formed,bound,⟨_,by rfl'⟩,by rfl',?_,⟨rfl,rfl,rfl⟩,rfl,?_,by decide +kernel⟩
+  refine ⟨formed,bound,⟨_,by rfl'⟩,by rfl',?_,⟨rfl,rfl,rfl⟩,rfl,by decide +kernel⟩
   · refine ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl,?_⟩
     intro c mem
     rcases List.mem_cons.mp mem with rfl | last
     · exact ⟨rfl,.range _ _⟩
     cases List.mem_singleton.mp last
     exact ⟨rfl,.range _ _⟩
-  · intro f mem
-    cases List.mem_singleton.mp mem
-    apply Leaf.Covered.tail
-    repeat' first
-      | exact Flat.Slice.path _ _ _
-      | refine Flat.Slice.lt ?_ ?_
-      | refine Flat.Slice.cond ?_ ?_ ?_
 
 theorem verified : Verified graph cmd d q := walk input
 

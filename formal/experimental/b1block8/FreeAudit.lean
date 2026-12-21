@@ -11,13 +11,12 @@ private def audit (root : Name) (extra : List Name) : Inspect Unit := do
   for n in [``Free.compileAt,``Free.body,``Leaf.scopedSignature,``Parameters.typed,
       ``Locals.ordered,``Locals.Steps.actual,``Locals.Body.cons,``Runtime.seed,``Runtime.enter,
       ``Receiver.recursive,``ReadAt.shared,``ReadAt.conditional,``ReadAt.call,
-      ``Prefix.select,``Receiver.arguments,``Strict.call,``F0029.Machine.scopedValue,
+      ``Prefix.select,``Receiver.arguments,``Strict.call,``Receiver.callAt,``Free.Compiled.run,
+      ``F0029.Machine.scopedValue,
       ``F0029.Machine.localBindings,``SourceSem.evalBlock] ++ extra do
     unless nodes.contains n do throwError "missing {n} in {root}"
-  -- The existing call child still uses Leaf.Valid.compile for earlier helpers.
-  -- Exclude the old worklist, receiver initialization and fixture conclusions.
-  for n in [``Pass.Source.buildLeaves,``Receiver.ordered,``Schema.start,``Leaf.root,
-      ``Tally.identity,``Tally.isolated,`F0029.Machine.produce] do
+  for n in [``Leaf.Valid.compile,``Leaf.Covered,``Pass.Source.buildLeaves,``Receiver.ordered,
+      ``Schema.start,``Leaf.root,``Tally.identity,``Tally.isolated,`F0029.Machine.produce] do
     if nodes.contains n then throwError "unexpected {n} in {root}"
   for (m,_) in ← imports env root do
     if [`ScalarCoverage,`ScalarResidual,`ScalarRoutes,`BlockExport,`NestedGraph,
@@ -25,7 +24,7 @@ private def audit (root : Name) (extra : List Name) : Inspect Unit := do
       throwError "unexpected {m} in {root}"
 
 run_cmd audit ``Free.compileAt []
-run_cmd audit ``Tally.compiled [``Tally.original,``Pass.source,``Free.Compiled.infer,
+run_cmd audit ``Tally.compiled [``Tally.original,``Free.finish,``Free.entries,``Pass.source,``Free.Compiled.infer,
   ``F0029.Machine.ValueIn.complete]
 run_cmd audit ``Tally.outcomes [``Tally.compiled]
 run_cmd requireClean ``Tally.identity "tally-identity"
