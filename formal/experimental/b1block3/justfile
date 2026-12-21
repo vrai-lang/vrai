@@ -26,3 +26,12 @@ leaf lane lean lib out:
     set -eu; for module in LeafBody LeafDeclaration LeafActuals LeafEvidence LeafCall LeafAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
     done
+
+input-graphs install out:
+    just -f ../b1block2/justfile graphs "{{install}}" "{{out}}"
+    just -f ../b1block2/justfile schedule-inputs "{{install}}" "{{out}}"
+
+declarations lane lean lib out:
+    set -eu; for module in LeafGraphs LeafInstances LeafOutcomes LeafBoundary LeafControlAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
+    done
