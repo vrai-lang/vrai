@@ -25,7 +25,7 @@ theorem readings : ∃ s : _root_.Scope.Receipt SourceSem.Val,
        s.binding.reads f = some why) ∧
     (match capture.2 with
      | .closure _ => ElabSafe (Tr.Frontend.tr capture.1.graph) capture.1.id.model
-     | .invariant .. => ElabUnsafe (Tr.Frontend.tr capture.1.graph) capture.1.id.model) := by
+     | .invariant .. | .deadlock .. => ElabUnsafe (Tr.Frontend.tr capture.1.graph) capture.1.id.model) := by
   obtain ⟨s, h⟩ := (show Established capture.1 capture.2 from verified).receipt
   exact ⟨s, h, h.engine, h.source, h.production⟩
 

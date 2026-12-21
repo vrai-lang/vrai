@@ -1,17 +1,19 @@
 # Experimental F0029 Rust search evidence
 
-The [installed certification gate](f0029-rust-capture.md) implements this
-private handoff for the two unchanged lost update selections. The
+The [installed certification gate](f0029-rust-capture.md) uses this
+private handoff for Lost Update, transaction commit, two-phase handshake
+and the blocked halt model. The
 [consumer](f0029-rust-consumer.md) proves the verdict for the quoted inputs.
 The Rust parent binds those inputs to its retained execution.
 
 ## B3 to B1/B2 interface
 
 The [JSON Schema](f0029-rust-evidence.schema.json) describes a private
-handoff. Its root describes `rust-run.json` (`vrai.rust-search/1`).
-The fragment `#/$defs/claim` describes the success reply `claim.json`
-(`vrai.rust-search-claim/1`). These internal versions do not change any
-public report version. This is data only. The pinned installation
+handoff. Its root describes `rust-run.json`. The fragment `#/$defs/claim`
+describes the success reply `claim.json`. Closures and named replays
+retain `vrai.rust-search/1` and `vrai.rust-search-claim/1`. Only mandatory
+deadlock replay uses `vrai.rust-search/2` and `vrai.rust-search-claim/2`.
+Reject a version and kind mismatch in either direction. This is data only. The pinned installation
 selects the consumer, proof roots and permitted dependencies. Neither
 file names executable code, imports, paths to proofs or a strategy.
 
@@ -96,10 +98,33 @@ Check the correspondence by position and resolution. Repeated requests
 can share a declaration while having different written spans.
 
 This slice has no assumptions, strengthening, constraints, step,
-temporal, refinement or fairness claims. Both models
-disable deadlock. B3 must include and B1/B2 must check exactly
-`["initialization", "type_checks"]`, even with no generated predicate.
-The schema must never prune additional obligations to fit this slice.
+temporal, refinement or fairness claims. B3 records the executed
+`program.model.deadlock` boolean even when the source omits the setting.
+The [decoder and kernel](../../formal/experimental/f0029/RustSearchPacket.lean)
+require the exact ordered `mandatory` array, even with no generated predicate.
+
+| Executed policy | Mandatory checks in order | Permitted packets |
+| --- | --- | --- |
+| `false` (Lost Update, transaction commit) | `["initialization", "type_checks"]` | B1 closure, engine 0, or B2 named invariant replay, engine 12 |
+| `true` (handshake defaults to enabled) | `["initialization", "type_checks", "deadlock"]` | B1 closure, engine 0, or B2 mandatory deadlock replay, engine 11 |
+
+Changing both the policy and the list can satisfy the schema. The
+parent compares them with the retained execution. Lean separately
+requires the source, Scope binding, translation and IR to agree.
+Engine exit 11 with a nonempty chronological trace, matching origin,
+empty cover and empty name is the only deadlock packet. The strict
+parent withholds certification unless the installation seals a
+`deadlock_replay` graph pin into the checker manifest. It also requires the exact `halt.spock` selection and
+the reviewed export. This admits a proof attempt. Issuance still requires
+the response from `Run.verified` on this invocation’s packet. A guard
+fault is an error, never a deadlock.
+
+The strict exit 15 for unreviewed enabled closures applies only within
+the explicit-invariant capture slice. The existing
+[input filter](../../spock/crates/spock/src/certified_strict/search/input.rs#L150-L170)
+returns 150 before capture for excluded inputs, including models with
+no explicit invariant or with temporal claims. Changing that behavior
+is outside this milestone.
 
 Keep the engine's tagged `Struct` values throughout transport. Follow
 [the lossless decoder](../../formal/experimental/certified/CertifiedRun/Driver.lean)
@@ -119,21 +144,37 @@ of the Rust path.
   Pass the corresponding source values in that order to
   `SourceSem.checkReplay`. Reverse the mapped trace exactly once for
   [F0029 newest-first replay](../../formal/experimental/f0029/FiniteVerdict.lean#L49-L54).
-  Derive the first false slot by checked evaluation with fault priority.
+  For a named violation, derive the first false slot by checked evaluation with fault priority.
   Check the generated prefix and translation's occurrence-to-slot map.
   Require `Binding.reads` at that physical slot to identify the same
   written occurrence. Match its resolved declaration and qualified name
   against the observation. Never select the first key matching a name.
   Reject any ambiguity or disagreement across the three replays.
+* **Mandatory replay** requires the same clean path, all predicates true
+  at the final state, no terminal predicate, and a successful empty
+  expansion. A self-loop is a successor. Check `Binding.reads .deadlock`,
+  production `replayDead`, the F0029 failure and independent
+  `SourceSem.checkReported` on that trace. Derive unsafety directly.
+  The F0020 safety implication only runs in the forward direction.
 
 Emit `claim.json` only after the checked endpoint establishes **all**
 links for this packet, including `Scope.Bound`, the source verdict,
 F0020 and the applicable B1 or B2 proof. Partial checks leave no claim
 file. Return the input byte digest, nonce and model. Return the checked
 entry count for a closure or the checked qualified name, zero-based
-occurrence, zero-based slot and trace length for replay. B3 compares
+occurrence, zero-based slot and trace length for named replay. A mandatory
+reply contains only `kind = deadlock` and `traceStates` in its result.
+B3 compares
 these to the captured subject and checked request mapping. Counts and
 echoed hashes cannot replace a proof indexed by the actual rows.
+
+The engine-linked deadlock report uses `vrai.evidence-report/2` and a
+`mandatory_violation` summary with source scope, deadlock obligation,
+origin, trace digest and checker receipt. Only this mandatory row is
+refuted. Retain its raw, unvalidated engine observation separately.
+Named claims and other mandatory checks remain uncertified. A fully
+checked violation yields strict exit 1. Raw exit 11 alone earns nothing.
+Existing reports and the proof-only certification transport retain v1.
 
 ### Acceptance cases
 
@@ -145,6 +186,8 @@ echoed hashes cannot replace a proof indexed by the actual rows.
 | B3-04 | Exercise repeated names with a distinct intervening request. Reject a dropped occurrence, reordered keys, ambiguous origin, swapped declaration and request spans, altered position or generated offset, or missing `type_checks`. Leave unrelated claims unproved on failure. |
 | B3-05 | Withhold each link in turn, including scope admission, the source verdict and F0020. Stop the search or kill the verifier. Require no `claim.json` and no certification. Preserve the observed engine tier. No second search or strategy switch. |
 | B3-06 | Run installed positive and corruption controls in CI. Measure ordinary Rust with the feature off, collection overhead and full verification separately. Preserve ordinary output, exits and the performance gate. |
+| B3-07 | Run [`closure-schema captures`](../../formal/experimental/deadlock/justfile) on the five fresh capture directories. Validate enabled and disabled packets under Draft 2020-12. Reject a missing, substituted or reordered check, a changed IR policy alone and enabled invariant replay even with the matching inventory. |
+| B3-08 | Replay the three states of `halt.spock`. Reject a changed origin, missing or reordered step, disabled policy, named slot, downgraded version or guard fault at the same final state. |
 
 Exercise custody controls against the original retained observation and
 semantic controls against the checker. Preserve the engine exit separately

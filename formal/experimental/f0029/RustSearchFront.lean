@@ -1,8 +1,8 @@
 import RustSearchKernel
 
-/- #585 diagnostic for the two Lost Update captures. The concrete proofs
-   stop at the production body schedule. The closing theorem requires
-   evidence from both subsequent passes. It cannot issue either claim. -/
+/- A direct single-unit packet. The checker supplies the entire schedule.
+   Each verifier must discharge both pending-work drains and prove the
+   actual final recursion pass. No method list is assumed here. -/
 namespace F0029.RustSearch.Kernel
 open _root_.Surface _root_.Surface.Check
 set_option Elab.async false
@@ -127,14 +127,10 @@ def scheduled (s : St) : Option (List Header × St) :=
 
 def names (x : List Header × St) := x.1.map fun (o,_,f) => (o.map Ident.text, f.name.text)
 
-theorem schedule (r : Bool) :
-    (scheduled (baseState r)).map names = some
-      (["init","read","write","next","no_lost_update","terminated"].map (some "State", ·)) := by
+theorem scheduleFound (r : Bool) : (scheduled (baseState r)).isSome = true := by
   cases r <;> cbv
 
-def atBodies (r : Bool) := (scheduled (baseState r)).get (by
-  have h := congrArg Option.isSome (schedule r)
-  simpa using h)
+def atBodies (r : Bool) := (scheduled (baseState r)).get (scheduleFound r)
 
 /-- One obligation per scheduled production call. No elision of the
     per-unit wrapper or the end-of-sweep drain. -/
@@ -283,34 +279,31 @@ theorem rejectCycle {s : St} {a ps ret} (live : s.callables[a]? = some (.action 
 theorem scheduled_at (r : Bool) : scheduled (baseState r) = some (atBodies r) :=
   (Option.some_get _).symm
 
-theorem order (r : Bool) : names (atBodies r) =
-    ["init","read","write","next","no_lost_update","terminated"].map (some "State", ·) := by
-  have h := schedule r
-  rw [scheduled_at] at h
-  exact Option.some.inj h
+def invoke (h : Header) : M Unit :=
+  inUnit 0 (defineCallable h.1 h.2.1 h.2.2)
 
-private theorem nonempty (r : Bool) : (atBodies r).1 ≠ [] := by
-  intro h
-  have eq := order r
-  unfold names at eq
-  rw [h] at eq
-  cases eq
+def calls : List Header → St → Option St
+  | [], s => some s
+  | h :: hs, s => do
+    let (_,u) ← ((invoke h).run s).toOption
+    calls hs u
 
-def firstHeader (r : Bool) := (atBodies r).1.head (nonempty r)
-
-def First (r : Bool) : Prop :=
-  let (owner, iface, f) := firstHeader r
-  ∃ next, (inUnit 0 (defineCallable owner iface f)).run (atBodies r).2 = .ok ((),next)
-
-theorem first_required {r : Bool} {t : St} (b : Bodies (atBodies r).1 (atBodies r).2 t) :
-    First r := by
-  have first {xs : List Header} {s : St} (ready : Bodies xs s t) (ne : xs ≠ []) :
-      let (o,i,f) := xs.head ne
-      ∃ next, (inUnit 0 (defineCallable o i f)).run s = .ok ((),next) := by
-    cases ready with
-    | done => contradiction
-    | next hit _ => exact ⟨_,hit⟩
-  exact first b (nonempty r)
+theorem callsContinue {xs ys s u t} (hit : calls xs s = some u)
+    (rest : Bodies ys u t) : Bodies (xs ++ ys) s t := by
+  induction xs generalizing s with
+  | nil =>
+    rw [calls] at hit
+    cases hit
+    exact rest
+  | cons h hs ih =>
+    rcases h with ⟨o,i,f⟩
+    rw [calls] at hit
+    cases step : (invoke (o,i,f)).run s with
+    | error e => rw [step] at hit; cases hit
+    | ok p =>
+      rcases p with ⟨_,v⟩
+      rw [step] at hit
+      exact Bodies.next step (ih hit)
 
 def settings (ds : List Diag) : M ModelInfo := do
   if let some d ← firstError ds then throw d
@@ -323,9 +316,11 @@ def Residual (r : Bool) (out : St) : Prop :=
   ∃ t info last, Bodies (atBodies r).1 (atBodies r).2 t ∧
     (settings []).run t = .ok (info,last) ∧ Shallow last ∧ lastState r (info,last) = out
 
-theorem Residual.accepts {r : Bool} {s : St} (done : Residual r s) :
-    checkModel capture.1.graph capture.1.id.model r = .ok s := by
-  obtain ⟨t,info,last,bodies,settingsOk,shallow,rfl⟩ := done
+theorem sweep_accepts {r t info last}
+    (bodies : Bodies (atBodies r).1 (atBodies r).2 t)
+    (settingsOk : (settings []).run t = .ok (info,last))
+    (marked : markRecursion.run last = .ok ((),last)) :
+    checkModel capture.1.graph capture.1.id.model r = .ok (lastState r (info,last)) := by
   have eq : remaining [] = (do
       let ds ← defineCallables
       let info ← settings ([] ++ ds)
@@ -350,8 +345,13 @@ theorem Residual.accepts {r : Bool} {s : St} (done : Residual r s) :
 
   rw [entered,eq,StateT.run_bind,Bodies.pass (scheduled_at r) bodies,ok_bind]
   change Except.map _ ((settings [] >>= fun i => do markRecursion; return i).run t) = _
-  rw [StateT.run_bind,settingsOk,ok_bind,StateT.run_bind,recursion last shallow]
+  rw [StateT.run_bind,settingsOk,ok_bind,StateT.run_bind,marked]
   rfl
+
+theorem Residual.accepts {r : Bool} {s : St} (done : Residual r s) :
+    checkModel capture.1.graph capture.1.id.model r = .ok s := by
+  obtain ⟨t,info,last,bodies,settingsOk,shallow,rfl⟩ := done
+  exact sweep_accepts bodies settingsOk (recursion last shallow)
 
 open Pipeline.Surface
 
@@ -372,11 +372,11 @@ theorem finish {plain st t}
     (Tr.accept_iff.mpr ⟨chosen.file,st,chosen.found,front,translate,discipline⟩) same inventory
 
 #print axioms entered
-#print axioms order
+#print axioms sweep_accepts
 #print axioms recursion
 #print axioms finish
 run_cmd do
-  for decl in [``entered, ``order, ``first_required, ``recursion, ``fork, ``rejectCycle, ``finish] do
+  for decl in [``entered, ``sweep_accepts, ``callsContinue, ``recursion, ``fork, ``rejectCycle, ``finish] do
     let axs ← Lean.collectAxioms decl
     unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
       throwError "unapproved dependency in {decl}"

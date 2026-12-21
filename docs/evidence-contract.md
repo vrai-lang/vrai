@@ -1,6 +1,13 @@
 # Verification evidence contract
 
-Status: experimental, behind the `spock_report/experimental-evidence` feature. It implements roadmap §5.2 to §5.5. It uses the [F0023](F0023-property-ledger.md) aggregation function and exit conventions, with one departure, described under "Departure from F0023 §4". The CLI's report schema is `vrai.evidence-report/1`. The CLI does not consume it yet.
+Status: experimental, behind the `spock_report/experimental-evidence` feature. It implements roadmap §5.2 to §5.5. It uses the [F0023](F0023-property-ledger.md) aggregation function and exit conventions, with one departure, described under "Departure from F0023 §4". The default report format is `vrai.evidence-report/1`.
+The [experimental F0029 search parent](research/f0029-rust-evidence.md)
+uses `vrai.evidence-report/2` only for a checked mandatory deadlock
+violation. Consumers must distinguish that summary from a named replay.
+It preserves the mandatory row's unvalidated `engine_reported` observation
+and carries the origin, obligation and trace digest without a request key.
+The strict verdict is a certified violation even with zero certified named
+claims. Proof-only transport and existing named reports retain v1.
 
 The contract lives in `spock/crates/spock_report/src/evidence.rs` and `evidence/wire.rs`, outside the search loop. It reads results and never runs a search. Its purpose is to keep a Rust-only success from reading as a certified success.
 

@@ -15,7 +15,7 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "f70e289dc7aaf4748bf578677fca97e8926f4539b6bd0d4eabe735140aba9af9"
+PIN = "4c97e1450983ddfae8ba9274fba1fd69d58e9147abb98f985260eab84cd38e45"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -77,10 +77,81 @@ def front_sources(out: Path, core: dict[str, list[str]], audit: dict,
             dest = out / "src" / (name.replace(".", "/") + ".lean")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(paths[name], dest)
-    require((len(shared), len(local)) == (58, 20), "unexpected production proof inventory")
+    require((len(shared), len(local)) == (59, 21), "unexpected production proof inventory")
     # Preserve dependency order for the per-capture compiler.
     (out / "front.json").write_text(json.dumps(dict(shared=shared, local=local)))
     return shared
+
+
+def family_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list[str]],
+                   audit: dict, parser: dict) -> dict[str, list[str]]:
+    """Stage the fixed-size transaction proof, excluding the retained-packet test leaf."""
+    anchor = runpy.run_path(str(FORMAL.parent / "ci/experimental/f0029/anchor.py"))
+    paths, graph = anchor["proof_plan"](out, core.keys() | shared.keys(), audit, parser)
+    require(core.keys() <= graph.keys() and len(graph) == 359, "unexpected family closure")
+    front = out / "front/family"
+    front.mkdir()
+    parents = {k: v for k, v in shared.items() if k in graph}
+    local: dict[str, list[str]] = {}
+    static: dict[str, list[str]] = {}
+    for name, deps in graph.items():
+        if name not in paths:
+            continue
+        if name in ("InductionSelect", "RustSearchKernel") or deps & local.keys():
+            local[name] = sorted(deps)
+            if name == "RustSearchKernel":
+                continue
+            dest = front
+        else:
+            static[name] = sorted(deps)
+            dest = out / "src"
+        shutil.copyfile(paths[name], dest / (name + ".lean"))
+    require((len(parents), len(static), len(local)) == (54, 26, 40),
+            "unexpected family proof inventory")
+    (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **static}, local=local)))
+    # Only the provider of Kernel.established changes. Pin both complete sources.
+    first, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
+    require(first == "import InstanceRustInventory", "unexpected verification entry point")
+    (front / "RustSearchVerify.lean").write_text("import RustFamilyEstablished\n" + body)
+    return static
+
+
+def scalar_sources(out: Path, core: dict[str, list[str]], audit: dict, parser: dict) -> None:
+    """Reuse the pinned sweep and inventory, with no atom domain premise."""
+    family = out / "front/family"
+    plan = json.loads((family / "plan.json").read_bytes())
+    dest = out / "front/scalar"
+    dest.mkdir()
+    local = {name: plan["local"][name] for name in (
+        "RustSearchKernel", "RustSearchFront", "RustSearchEdges", "RustSearchSweep",
+        "RustSearchInventory")}
+    for name in local:
+        if name != "RustSearchKernel":
+            shutil.copyfile(family / (name + ".lean"), dest / (name + ".lean"))
+    for name, deps in {
+        "RustScalarFront": ["RustSearchSweep"],
+        "RustScalarAlign": ["RustScalarFront", "RustSearchInventory"],
+        "RustScalarEstablished": ["RustScalarAlign"],
+    }.items():
+        src = HERE / (name + ".lean")
+        require(sorted(audit["project"](parser["imports"](src.read_text()))) == deps,
+                f"unexpected scalar dependencies: {name}")
+        local[name] = deps
+        shutil.copyfile(src, dest / src.name)
+    pending = [dep for deps in local.values() for dep in deps]
+    shared: dict[str, list[str]] = {}
+    while pending:
+        dep = pending.pop()
+        if dep in core or dep in local or dep in shared:
+            continue
+        shared[dep] = plan["shared"][dep]
+        pending.extend(shared[dep])
+    require(len(shared) == 46, "unexpected scalar proof inventory")
+    graph = {**core, **shared, **local}
+    audit["check"]({"RustScalarEstablished"}, graph, set(graph))
+    (dest / "plan.json").write_text(json.dumps(dict(shared=shared, local=local)))
+    _, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
+    (dest / "RustSearchVerify.lean").write_text("import RustScalarEstablished\n" + body)
 
 
 def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
@@ -115,8 +186,10 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
         shutil.copyfile(Path(__file__).with_name(name), out / name)
     (out / "edges.json").write_text(json.dumps(edges, sort_keys=True, separators=(",", ":")))
     shared = front_sources(out, edges, audit, parser, generic)
+    static = family_sources(out, edges, shared, audit, parser)
+    scalar_sources(out, edges, audit, parser)
     reviewed(out)
-    return {**edges, **shared}
+    return {**edges, **shared, **static}
 
 
 def toolchain() -> Path:
@@ -127,7 +200,8 @@ def toolchain() -> Path:
     return lean.resolve(strict=True)
 
 
-def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
+def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
+                 guard: Path | None = None) -> None:
     modules = work / "modules"
     modules.mkdir()
     start = monotonic()
@@ -135,22 +209,30 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]]) -> None:
         stem = name.replace(".", "/")
         obj = modules / (stem + ".olean")
         obj.parent.mkdir(exist_ok=True, parents=True)
-        subprocess.run([lean, "-j1", "-M16384", "-o", obj, stem + ".lean"],
-                       cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        cmd = [lean, "-j1", "-M16384", "-o", obj, stem + ".lean"]
+        if guard is None:
+            subprocess.run(cmd, cwd=work / "src", env={"LEAN_PATH": str(modules)}, check=True)
+        else:
+            # Resource accounting at build time. The installation itself has
+            # exactly the usual toolchain, manifest and checker.
+            subprocess.run([sys.executable, "-B", guard, "--lean-path", modules, *cmd],
+                           cwd=work / "src", check=True)
+            require(0 < obj.stat().st_size < 64 * 1024**2, f"object size for {name}")
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path) -> None:
+def install(out: Path, *, guard: Path | None = None) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
+    runpy.run_path(str(HERE.parent / "deadlock/installation_specs.py"))["check"]()
     out.mkdir(mode=0o700)
     lean = toolchain()
     compiler = digest(lean)
     with TemporaryDirectory(dir=out) as folder:
         work = Path(folder)
         edges = sources(work, work)
-        compile_base(work, lean, edges)
+        compile_base(work, lean, edges, guard)
         reviewed(work)
         require(digest(lean) == compiler, "compiler changed during installation")
         checker = out / "checker"
@@ -169,7 +251,9 @@ def install(out: Path) -> None:
     python = Path(sys.executable).resolve()
     hashes.update({str(lean): compiler, str(python): digest(python)})
     manifest = checker / "manifest.json"
-    manifest.write_text(json.dumps(dict(python=str(python), hashes=hashes), sort_keys=True))
+    replay = "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00"
+    manifest.write_text(json.dumps(dict(python=str(python), hashes=hashes,
+                                        deadlock_replay=replay), sort_keys=True))
     (out / "seal").write_text(digest(manifest) + "\n")
 
 

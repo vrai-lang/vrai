@@ -1,6 +1,6 @@
 //! Decode the private event stream independently of the public answer.
 use crate::certified_strict::search::{decode, input::Frozen, packet::Identity};
-use crate::certified_strict::settings;
+use crate::certified_strict::{python_digest, settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use spock_engine::{Outcome, Report};
@@ -55,6 +55,7 @@ pub(super) fn events<'a>(
 
 pub(super) struct Observation {
     pub identity: Identity,
+    pub executed_ir: spock_report::evidence::Digest,
     pub report: Report,
     pub cover: Vec<Row>,
 }
@@ -75,7 +76,8 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         "source": inputs.files.get(&s.entry).context("entry")?}),
         "child input differs"
     );
-    ensure!(*ir == serde_json::to_value(program)?, "loaded IR differs");
+    let loaded = inputs.before_properties.as_ref().unwrap_or(program);
+    ensure!(*ir == serde_json::to_value(loaded)?, "loaded IR differs");
     ensure!(
         *execution
             == json!({
@@ -90,7 +92,8 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         *result
             == json!({
                 "run": f.run, "model": s.model, "files": program.files, "cached": false,
-                "settings": settings(), "report": report
+                "settings": settings(), "report": report,
+                "continuation": crate::certified_strict::order::has_continuation(program)
             }),
         "result identity, shape or settings differ"
     );
@@ -119,8 +122,19 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         cover.push(row);
     }
     match (&report.outcome, output.status.code()) {
-        (Outcome::Ok, Some(0)) => {
+        (Outcome::Ok, Some(0)) if f.needs_cover()? => {
             ensure!(u64::try_from(cover.len())? == report.distinct, "incomplete cover")
+        }
+        (Outcome::Ok, Some(0)) => ensure!(cover.is_empty(), "unexpected cover on refused source"),
+        (Outcome::Deadlock { trace }, Some(11)) => {
+            // Replay requires the exact chronological trace from this observed exit.
+            ensure!(
+                program.model.deadlock
+                    && cover.is_empty()
+                    && !trace.is_empty()
+                    && trace.iter().all(|step| step.fields.len() == program.state_fields().len()),
+                "unexpected deadlock or invalid trace"
+            );
         }
         (Outcome::InvariantViolated { name, trace }, Some(12)) => {
             ensure!(
@@ -154,5 +168,7 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         &result["settings"],
         result["run"].as_str().context("nonce")?,
     )?;
-    Ok(Observation { report, cover, identity })
+    let executed_ir =
+        python_digest(&execution["program"]).map_err(crate::certified_strict::search::failure)?;
+    Ok(Observation { report, cover, identity, executed_ir })
 }

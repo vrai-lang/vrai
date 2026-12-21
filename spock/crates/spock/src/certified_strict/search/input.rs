@@ -134,6 +134,9 @@ fn pins(directory: &Path, checker: Option<&Checker>) -> Result<Pins> {
 pub(super) struct Inputs {
     pub files: BTreeMap<String, String>,
     pub edges: Vec<Value>,
+    // For a refinement the loaded program lacks the VM's initial predicate.
+    // Retain it separately so both child events are compared in full.
+    pub before_properties: Option<Program>,
     pub program: Program,
     pub graph: Value,
     pub inventory: RequestInventory,
@@ -147,20 +150,28 @@ impl Inputs {
         program.validate()?;
         ensure!(program.total_actions == program.compute_total_actions(), "derived actions differ");
         let m = &program.model;
+        // One refinement generates one step and one initial-state property.
+        // Capture this shape only to report #608 against the actual VM input.
+        // request_keys checks their source sites and the mapping below.
+        let refinement_only = matches!(m.refinements.as_slice(), [r] if r.fairness.is_empty())
+            && !m.deadlock
+            && m.invariants.is_empty()
+            && m.step_properties.len() == 1
+            && m.properties.len() == 1;
+        let invariant_only = !m.invariants.is_empty()
+            && m.step_properties.is_empty()
+            && m.properties.is_empty()
+            && m.refinements.is_empty();
         ensure!(
             m.name == s.model
                 && !local.expect_is_set
-                && !m.invariants.is_empty()
-                && !m.deadlock
+                && (invariant_only || refinement_only)
                 && !m.assumptions_only
                 && m.assumptions.is_empty()
                 && m.constraints.is_empty()
                 && m.step_constraints.is_empty()
                 && m.inductive.is_empty()
-                && m.step_properties.is_empty()
-                && m.properties.is_empty()
                 && m.fairness.is_empty()
-                && m.refinements.is_empty()
                 && m.rankings.is_empty()
                 && m.closure.is_empty()
                 && m.covers.is_empty()
@@ -175,12 +186,12 @@ impl Inputs {
             .into_iter()
             .map(|key| Request { key, resolution: Resolution::Resolved })
             .collect();
-        let inventory = RequestInventory::new(
-            key,
-            requests,
-            BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]),
-        )
-        .map_err(|e| anyhow!("request inventory: {e:?}"))?;
+        let mut mandatory = BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]);
+        if m.deadlock {
+            mandatory.insert(Mandatory::Deadlock);
+        }
+        let inventory = RequestInventory::new(key, requests, mandatory)
+            .map_err(|e| anyhow!("request inventory: {e:?}"))?;
         let files = local.files;
         ensure!(program.files.len() == files.len(), "duplicate program files");
         for name in files.keys() {
@@ -231,17 +242,26 @@ impl Inputs {
             .iter()
             .filter(|item| selected(&item["model"]))
             .collect::<Vec<_>>();
-        let names = inventory
-            .requests()
-            .iter()
-            .map(|r| r.key.name.qualified())
-            .collect::<Option<Vec<_>>>()
-            .context("expected named invariants")?;
-        ensure!(
-            matches!(entries.as_slice(), [item] if **item == json!({
+        let expected = if refinement_only {
+            let refinement = &m.refinements[0].name;
+            json!({
+                "model": s.model, "invariant": [], "step_property": [refinement],
+                "temporal": [m.properties[0].name], "refinement": [refinement], "fairness": 0
+            })
+        } else {
+            let names = inventory
+                .requests()
+                .iter()
+                .map(|r| r.key.name.qualified())
+                .collect::<Option<Vec<_>>>()
+                .context("expected named invariants")?;
+            json!({
                 "model": s.model, "invariant": names, "step_property": [], "temporal": [],
                 "refinement": [], "fairness": 0
-            })),
+            })
+        };
+        ensure!(
+            matches!(entries.as_slice(), [item] if **item == expected),
             "export request order or scope"
         );
         let exports = events(&output.stderr, &files, &edges, &s.entry, true)?;
@@ -250,7 +270,14 @@ impl Inputs {
             matches!(bindings.as_slice(), [event] if event.1 == json!([s.model, program.consts, program.types])),
             "export bindings"
         );
-        Ok(Self { files, edges, program, graph, inventory })
+        let before_properties = if refinement_only {
+            let executed = spock_engine::cert::enabled_refusal_program(&program)
+                .context("outside the explicit invariant capture slice")?;
+            Some(std::mem::replace(&mut program, executed))
+        } else {
+            None
+        };
+        Ok(Self { files, edges, before_properties, program, graph, inventory })
     }
 }
 

@@ -43,8 +43,9 @@ PINS = {"spock": "e5a2f5ab4f23cd8824794e0572e3ed7768ede9d54e1cf9f3fde24ddab4ec74
 
 
 def score(data: dict, code: int, requests=REQ, entry=ENTRY, model=MODEL, timed_out=False, pins=PINS,
-          flavor="b3") -> strict.Strict:
-    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600, pins, flavor)
+          flavor="b3", graph=None) -> strict.Strict:
+    return strict.score_strict(requests, entry, model, code, timed_out, json.dumps(data).encode(), 3600,
+                               pins, flavor, graph=graph)
 
 
 def edited(name: str, change) -> tuple[dict, int]:
@@ -133,6 +134,119 @@ class RealRuns(unittest.TestCase):
         result = score(data, code, timed_out=True)
         self.assertEqual((result.outcome, result.verdict), (Outcome.RESOURCE_EXHAUSTED, None))
         self.assertEqual(result.requests, {REQ[0]: Status.OPEN})
+
+
+class Withheld(unittest.TestCase):
+    # Preserve the real engine results. Replace the old verdict with the three
+    # observed exit-15 forms from strict acceptance run 50804992522.
+    NESTED = "unsupported: nested action continuation (Rust and IR evaluator order, #608)"
+    CLOSURE = "no reviewed deadlock-enabled closure proof for this source and model"
+    REPLAY = "no reviewed deadlock-enabled replay for this installation, source and outcome"
+
+    def envelope(self, reason, source="safe"):
+        data, _ = fixture(source)
+        del data["claim"]
+        data.update(verdict="incomplete", exit=15, evidence=None, error=reason)
+        if reason == self.NESTED:
+            data["order"] = dict(status="unsupported", reason="nested_action_continuation",
+                                 ir_sha256="a" * 64, packet_sha256="b" * 64)
+        return data
+
+    def test_observed_refusals_keep_the_engine_result_but_answer_no_request(self):
+        for reason, source in ((self.NESTED, "safe"), (self.NESTED, "violation"),
+                               (self.CLOSURE, "safe"), (self.REPLAY, "violation")):
+            with self.subTest(reason=reason, source=source):
+                data = self.envelope(reason, source)
+                result = score(data, 15, model=data["engine"]["report"]["model"])
+                self.assertEqual((result.outcome, result.verdict, result.requests, result.engine_exit),
+                                 (Outcome.UNSUPPORTED, None, UNRUN, data["engine"]["exit"]))
+
+    def rejected(self, data, **kwargs):
+        result = score(data, 15, **kwargs)
+        self.assertEqual(result.outcome, Outcome.VERIFIER_FAILURE)
+        self.assertTrue(result.detail.startswith("report contract,"), result.detail)
+
+    def test_unreviewed_deadlock_is_unsupported_only_with_a_trace(self):
+        data = self.envelope(self.REPLAY, "violation")
+        data["engine"]["exit"] = 11
+        report = data["engine"]["report"]
+        report["outcome"] = {"kind": "deadlock"}
+        self.assertEqual(score(data, 15, model="two_procs").outcome, Outcome.UNSUPPORTED)
+        report["trace"] = []
+        self.rejected(data, model="two_procs")
+
+    def test_guard_refusal_order(self):
+        for change in (dict(reason="other"), dict(status="eligible"), dict(ir_sha256="a" * 63),
+                       dict(packet_sha256="z" * 64), dict(extra=None)):
+            data = self.envelope(self.NESTED)
+            data["order"].update(change)
+            self.rejected(data)
+
+    def test_guard_refusal_subject(self):
+        data = self.envelope(self.CLOSURE)
+        self.rejected(data, model="other")
+        self.rejected(data, entry="other.spock")
+        self.rejected(dict(data, invocation=None))
+        self.rejected(dict(data, files=[]))
+        data["engine"]["report"]["spec"] = "unrelated/lost_update.spock"
+        self.rejected(dict(data, files=["unrelated/lost_update.spock"]))
+
+    def test_refusal_requires_the_assigned_entry_and_imports_relative_to_spec_root(self):
+        data = self.envelope(self.CLOSURE)
+        entry = "example/spec/nested/lost_update.spock"
+        graph = (inventory.GraphFile(entry, "lost_update", "a" * 64, ("base",)),
+                 inventory.GraphFile("example/spec/base.spock", "base", "b" * 64, ()))
+        data["files"] = ["base.spock", "nested/lost_update.spock"]
+        data["engine"]["report"]["spec"] = "nested/lost_update.spock"
+        self.assertEqual(score(data, 15, entry=entry, graph=graph).outcome, Outcome.UNSUPPORTED)
+        for files in (data["files"][1:], ["other/base.spock", *data["files"][1:]], data["files"] * 2):
+            self.rejected(dict(data, files=files), entry=entry, graph=graph)
+
+    def test_guard_refusal_search(self):
+        for change in (dict(distinct=0), dict(distinct=True), dict(unchecked=["State::no_lost_update"]),
+                       dict(seen_set="packed"), dict(witnesses=[{}]), dict(distinct_by_depth=[1, 2])):
+            data = self.envelope(self.NESTED)
+            data["engine"]["report"].update(change)
+            self.rejected(data)
+
+    def test_guard_refusal_invariant(self):
+        for outcome in ({"kind": "invariant"}, {"kind": "invariant", "name": "Other::no_lost_update"}):
+            data = self.envelope(self.REPLAY, "violation")
+            data["engine"]["report"]["outcome"] = outcome
+            self.rejected(data, model="two_procs")
+
+    def test_guard_refusal_trace(self):
+        data = self.envelope(self.REPLAY, "violation")
+        report = data["engine"]["report"]
+        trace = report["trace"]
+        for invalid in ([None], [None, *trace[1:]], trace[:-1],
+                        [dict(trace[0], action="State::read"), *trace[1:]],
+                        [*trace[:-1], dict(trace[-1], args=None)],
+                        [*trace[:-1], dict(trace[-1], state={"other": 0})]):
+            report["trace"] = invalid
+            self.rejected(data, model="two_procs")
+
+    def test_guard_refusal_engine(self):
+        self.rejected(self.envelope(self.REPLAY))
+        data = self.envelope(self.CLOSURE)
+        self.rejected(dict(data, engine=None))
+        self.rejected(dict(data, engine=dict(data["engine"], exit=False)))
+        data["engine"]["report"]["outcome"] = {"kind": "deadlock"}
+        self.rejected(data)
+
+    def test_refusal_does_not_admit_a_claim_or_widen_other_envelopes(self):
+        data = self.envelope(self.NESTED)
+        self.rejected(data, flavor="legacy")
+        self.rejected(dict(data, claim=None))
+        self.rejected(dict(data, evidence={}))
+        self.rejected(dict(data, error=self.CLOSURE))
+        self.rejected(dict(data, error=self.NESTED + " suffix"))
+        self.rejected(dict(data, error=strict.CAPTURE_ONLY))
+        self.rejected(dict(data, extra=None))
+        certified, _ = fixture("safe")
+        certified["order"] = data.pop("order")
+        self.rejected(data)
+        self.assertEqual(score(certified, 0).outcome, Outcome.VERIFIER_FAILURE)
 
 
 class Shapes(unittest.TestCase):
@@ -415,7 +529,9 @@ for _name, (_base, _change, _kwargs) in LEGACY_GUARDS.items():
     setattr(Guards, f"test_guard_legacy_{_name}", guard_test(_name, _base, _change, _kwargs))
 
 
-EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate"}
+EXTRA_GUARDS = {"damaged_install", "host_guard", "readiness_gate",
+                "refusal_order", "refusal_subject", "refusal_engine",
+                "refusal_search", "refusal_invariant", "refusal_trace"}
 
 
 if __name__ == "__main__":

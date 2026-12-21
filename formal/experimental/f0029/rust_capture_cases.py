@@ -1,4 +1,4 @@
-"""Read the *same* two child outputs independently with the #273 collector."""
+"""Read the same child outputs independently with the #273 collector."""
 from __future__ import annotations
 
 from hashlib import sha256
@@ -18,15 +18,15 @@ records = COLLECTOR["records"]
 one = COLLECTOR["one"]
 
 
-def read_child(directory: Path, model: str, run: str, pins: dict[str, str],
+def read_child(directory: Path, source: Path, model: str, run: str, pins: dict[str, str],
                stdout: bytes, stderr: bytes, exit_code: int) -> dict:
     env = dict(COLLECTOR["ENV"], VRAI_CAPTURE=run)
-    entry = SOURCE.name
+    entry = source.name
     export = subprocess.run([directory / "surface_ast_dump", "--inventory", entry],
-                            cwd=SOURCE.parent, env=env, capture_output=True, timeout=60, check=True)
+                            cwd=source.parent, env=env, capture_output=True, timeout=60, check=True)
     graph = parse(export.stdout)
     events = records(export.stderr)
-    files = COLLECTOR["sources"](SOURCE.parent, graph)
+    files = COLLECTOR["sources"](source.parent, graph)
     edges = events["edges"][0]
     bindings = one([b for b in events["bindings"] if b[0] == model], "selected binding")
     inventory = one([i for i in graph["inventory"] if i["model"] == model], "inventory")
@@ -37,10 +37,11 @@ def read_child(directory: Path, model: str, run: str, pins: dict[str, str],
     frozen = COLLECTOR["Frozen"](entry, model, graph, files, edges, inventory, identity,
                                  argv, env, pins)
     child = subprocess.CompletedProcess([directory / "spock", *argv], exit_code, stdout, stderr)
-    return COLLECTOR["observe"](frozen, child, parse(stdout)).packet
+    return COLLECTOR["observe"](frozen, child, parse(stdout), allow_deadlock=exit_code == 11).packet
 
 
-def compare(directory: Path, scratch: Path, model: str, code: int) -> str:
+def compare(directory: Path, scratch: Path, model: str, code: int,
+            source: Path = SOURCE, entries: int = 3) -> str:
     folder = scratch / model
     packet = parse((folder / "rust-run.json").read_bytes())
     raw = (folder / "stderr").read_bytes()
@@ -52,7 +53,7 @@ def compare(directory: Path, scratch: Path, model: str, code: int) -> str:
     manifest = directory / "checker/manifest.json"
     if manifest.is_file():
         pins["checker"] = sha256(manifest.read_bytes()).hexdigest()
-    expected = read_child(directory, model, run, pins, (folder / "stdout").read_bytes(), raw, code)
+    expected = read_child(directory, source, model, run, pins, (folder / "stdout").read_bytes(), raw, code)
     for key in ("requested", "observed", "graph", "program", "kind", "name", "rows", "origin",
                 "cached", "unchecked", "distinct", "cover", "exit", "capture"):
         require(encode(packet[key]) == encode(expected[key]), f"{model}: collector disagrees on {key}")
@@ -60,13 +61,21 @@ def compare(directory: Path, scratch: Path, model: str, code: int) -> str:
     require(packet["options"] == [["experimental-certified-run", ""],
                                   ["experimental-require-certification", ""], ["model", model]],
             "ordered parent invocation")
-    require(packet["mandatory"] == ["initialization", "type_checks"], "mandatory checks")
+    enabled = execution["program"]["model"]["deadlock"]
+    required = ["initialization", "type_checks"] + (["deadlock"] if enabled else [])
+    require(packet["mandatory"] == required, "mandatory checks")
     require(packet["settings"] == COLLECTOR["SETTINGS"], "effective settings")
     require([req["key"]["name"] for req in packet["requests"]] == expected["invariants"],
             "request order")
-    require(packet["schema"] == "vrai.rust-search/1", "packet version")
+    version = 2 if code == 11 else 1
+    require(packet["schema"] == f"vrai.rust-search/{version}", "packet version")
     if code == 0:
-        require(len(packet["cover"]) == packet["distinct"] == 3 and not packet["rows"], "cover")
+        require(len(packet["cover"]) == packet["distinct"] == entries and not packet["rows"], "cover")
+    elif code == 11:
+        require(enabled and packet["kind"] == "deadlock" and packet["name"] == ""
+                and not packet["cover"] and packet["origin"] == packet["requested"]
+                and packet["rows"] == [{"Struct": [0, [{"Int": i}]]} for i in range(3)],
+                "mandatory replay trace")
     else:
         require(len(packet["rows"]) == 5 and not packet["cover"]
                 and packet["name"] == "State::no_lost_update", "trace")

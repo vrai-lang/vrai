@@ -7,8 +7,8 @@ search. This scorer reads the strict consumer's own output instead: the envelope
 commit that built the installed checker) around a `ReportRecord`
 (spock_report/src/evidence/wire.rs) and the checker's `vrai.rust-search-claim/1` reply.
 
-Exit contract: 0 certified, 1 certified violation, 15 capture only (the installation has no
-sealed verifier), 150 any evidence failure. Only 0 and 1 are answers, and only when the report,
+Exit contract: 0 certified, 1 certified violation, 15 incomplete (including an unsupported
+search or capture only), 150 evidence failure. Only 0 and 1 are answers, and only when the report,
 the claim and the engine's own report agree with each other and with the identity asked for.
 Anything else scores as a refusal class, never as success. A reading that does not fit the
 contract is a verifier failure, never a refusal.
@@ -26,9 +26,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import PurePosixPath
 import re
 from typing import Any
 
+from inventory import GraphFile
 from rows import Outcome, Status, Verdict
 
 VERDICTS = {0: "certified", 1: "certified_violation", 15: "incomplete", 150: "evidence_failure"}
@@ -37,6 +39,11 @@ REPORT_SCHEMA = "vrai.evidence-report/1"
 CLAIM_SCHEMA = "vrai.rust-search-claim/1"
 ENGINE_EXIT = {0: 0, 1: 12}  # the engine's exit behind each certified answer
 CAPTURE_ONLY = "experimental Rust capture only"
+NESTED = "unsupported: nested action continuation (Rust and IR evaluator order, #608)"
+DEADLOCK_CLOSURE = "no reviewed deadlock-enabled closure proof for this source and model"
+DEADLOCK_REPLAY = "no reviewed deadlock-enabled replay for this installation, source and outcome"
+WITHHELD = {NESTED: (0, 12), DEADLOCK_CLOSURE: (0,), DEADLOCK_REPLAY: (11, 12)}
+SHA256 = re.compile("[0-9a-f]{64}")
 
 # An installation that cannot run the verifier it names. Never an answer about the model. These
 # are the messages `Frozen::new` and `Checker::load` raise first, so they open the error: a loader
@@ -176,7 +183,75 @@ def certified(envelope: dict[str, Any], code: int, requests: tuple[str, ...], en
                   f"{result['traceStates']} state trace replayed" if b3 else "typed model violation replayed", 12)
 
 
-def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> Strict:
+def valid_search(report: dict, code: int) -> bool:
+    """Public projection of the unreduced, explicit search in search/observe.rs."""
+    distinct, levels = report["distinct"], report["distinct_by_depth"]
+    return (type(distinct) is int and distinct > 0 and report["seen_set"] == "plain"
+            and report["unchecked"] == [] and "witnesses" not in report
+            and isinstance(levels, list) and all(type(n) is int and 0 < n <= distinct for n in levels)
+            and all(a < b for a, b in zip(levels, levels[1:]))
+            and type(report["depth"]) is int and report["depth"] > 0
+            and (code != 0 or (len(levels) == report["depth"] and levels[-1] == distinct))
+            and report["expected"] == "ok" and report["warnings"] == []
+            and report["passed"] is (code == 0) and report["expectation_matched"] is (code == 0))
+
+
+def valid_trace(trace: list) -> bool:
+    # The public report has named state fields, not the private IR type table.
+    # Require the same fields throughout and the initial step before any action.
+    for index, step in enumerate(trace):
+        if (not isinstance(step, dict) or set(step) != {"action", "args", "state"}
+                or not isinstance(step["state"], dict) or not isinstance(step["args"], list)):
+            return False
+        if index == 0:
+            if step["action"] is not None or step["args"]:
+                return False
+        elif (not isinstance(step["action"], str) or not step["action"]
+              or step["state"].keys() != trace[0]["state"].keys()):
+            return False
+    return True
+
+
+def withheld(envelope: dict[str, Any], entry: str, model: str, requests: tuple[str, ...],
+             graph: tuple[GraphFile, ...] | None) -> None:
+    """A completed B3 search refused before verification. No certificate to score."""
+    error, engine = envelope["error"], envelope["engine"]
+    code, report = engine["exit"], engine["report"]
+    require(set(engine) == {"exit", "report"} and type(code) is int and code in WITHHELD[error]
+            and report["outcome"]["kind"] == {0: "ok", 11: "deadlock", 12: "invariant"}[code]
+            and isinstance(report["trace"], list) and bool(report["trace"]) == (code != 0),
+            "refusal contradicts engine result")  # guard: refusal_engine
+    require(valid_search(report, code), "incomplete or reduced search")  # guard: refusal_search
+    outcome = report["outcome"]
+    if code == 12:
+        name = outcome.get("name")
+        require(set(outcome) == {"kind", "name"} and isinstance(name, str) and name
+                and any(re.fullmatch(r"invariants\[[0-9]+\]:" + re.escape(name), key) for key in requests),
+                "missing or unrequested invariant")  # guard: refusal_invariant
+    else:
+        require(set(outcome) == {"kind"}, "unexpected outcome fields")
+    trace = report["trace"]
+    require(valid_trace(trace) and (not trace or len(trace) == report["depth"]),
+            "invalid refusal trace")  # guard: refusal_trace
+    # Selection::of without --root uses the nearest spec directory, else the parent.
+    path = PurePosixPath(entry)
+    root = next((p for p in path.parents if p.name == "spec"), path.parent)
+    files = [PurePosixPath(f.path) for f in graph] if graph is not None else [path]
+    require(path in files and all(f.is_relative_to(root) for f in files), "invalid assigned source graph")
+    require(SHA256.fullmatch(envelope["invocation"]) and report["model"] == model
+            and report["spec"] == path.relative_to(root).as_posix()
+            and envelope["files"] == sorted(f.relative_to(root).as_posix() for f in files),
+            "refusal is about another search")  # guard: refusal_subject
+    if error == NESTED:
+        order = envelope["order"]
+        require(set(order) == {"status", "reason", "ir_sha256", "packet_sha256"}
+                and order["status"] == "unsupported" and order["reason"] == "nested_action_continuation"
+                and SHA256.fullmatch(order["ir_sha256"]) and SHA256.fullmatch(order["packet_sha256"]),
+                "invalid continuation refusal")  # guard: refusal_order
+
+
+def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...],
+            entry: str, model: str, flavor: str, graph: tuple[GraphFile, ...] | None) -> Strict:
     """Exit 15 or 150: never an answer, and `evidence` must be absent."""
     unrun = {r: Status.NOT_CHECKED for r in requests}
     require(envelope["evidence"] is None and "claim" not in envelope,
@@ -186,6 +261,9 @@ def refused(envelope: dict[str, Any], code: int, requests: tuple[str, ...]) -> S
     engine = envelope["engine"]
     engine_exit = engine.get("exit") if isinstance(engine, dict) else None
     if code == 15:
+        if flavor == "b3" and error in WITHHELD:
+            withheld(envelope, entry, model, requests, graph)
+            return Strict(Outcome.UNSUPPORTED, None, None, unrun, error, engine_exit)
         require(error.startswith(CAPTURE_ONLY), f"unknown incomplete reason: {error[:120]}")  # guard: capture_only
         # An installation without a sealed verifier observed a run and checked nothing.
         return Strict(Outcome.UNAVAILABLE, None, None, unrun, f"no verifier installed: {error}"[:300], engine_exit)
@@ -239,7 +317,7 @@ def incomplete(envelope: dict[str, Any], requests: tuple[str, ...], entry: str, 
 
 def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | None, timed_out: bool,
                  stdout: bytes, wall_limit: int, pins: dict[str, str] | None = None,
-                 flavor: str = "b3") -> Strict:
+                 flavor: str = "b3", *, graph: tuple[GraphFile, ...] | None = None) -> Strict:
     """The outcome of one retained strict run. Never raises: a misfit is a verifier failure."""
     if timed_out:
         return Strict(Outcome.RESOURCE_EXHAUSTED, None, None, {r: Status.OPEN for r in requests},
@@ -248,8 +326,11 @@ def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | 
     try:
         envelope = parse(stdout)
         require(flavor in FLAVORS, f"unknown flavor {flavor}")
-        require(set(envelope) - ({"claim"} if flavor == "b3" else set()) == ENVELOPE,
-                f"envelope fields differ: {sorted(set(envelope) ^ ENVELOPE)}")
+        expected = ENVELOPE
+        if flavor == "b3" and code == 15 and envelope.get("error") == NESTED:
+            expected = ENVELOPE | {"order"}
+        fields = set(envelope) - ({"claim"} if flavor == "b3" else set())
+        require(fields == expected, f"envelope fields differ: {sorted(fields ^ expected)}")
         require(type(envelope["exit"]) is int and envelope["exit"] == code and code in VERDICTS
                 and envelope["verdict"] == VERDICTS[code], "exit and verdict disagree")  # guard: exit_verdict
         require(isinstance(envelope["files"], list), "files is not a list")
@@ -257,6 +338,6 @@ def score_strict(requests: tuple[str, ...], entry: str, model: str, code: int | 
             return certified(envelope, code, requests, entry, model, pins or {}, flavor)
         if code == 15 and envelope["evidence"] is not None:
             return incomplete(envelope, requests, entry, model, pins or {}, flavor)
-        return refused(envelope, code, requests)
+        return refused(envelope, code, requests, entry, model, flavor, graph)
     except (Contract, KeyError, TypeError, AttributeError) as error:
         return Strict(Outcome.VERIFIER_FAILURE, None, None, unrun, f"report contract, exit {code}: {error}"[:300])

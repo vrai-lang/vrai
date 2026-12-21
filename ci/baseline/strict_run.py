@@ -156,7 +156,7 @@ def strict_rows(out: Path) -> tuple[Any, list[Row], dict[str, dict[str, Any]]]:
         stdout = (out / "output" / a["stdout"]).read_bytes()
         require(sha256(stdout) == a["stdout_sha256"], f"{identity.key}: retained stdout changed")
         result = score_strict(identity.requests, identity.entry, identity.model, a["exit"], a["timed_out"], stdout,
-                              STRICT_WALL, meta["strict_pins"], meta["strict_flavor"])
+                              STRICT_WALL, meta["strict_pins"], meta["strict_flavor"], graph=identity.graph)
         stages = (Stage("certified_run_process", a["wall"], a["peak_bytes"]),)
         rows.append(Row(inv.snapshot, inv.revision, inv.digest(), identity.key, identity.source_sha256,
                         RunPath.CERTIFIED_RUN, result.outcome, result.verdict, result.failing, result.requests,

@@ -2,6 +2,11 @@
 
 ## Decision
 
+The [#608 continuation-order restriction](research/f0029-continuation-order.md)
+applies before issuing either kind of Rust search receipt. A checked cover
+or replay cannot authorize an executed action bind while Rust and the IR
+evaluator may observe its continuation in different orders.
+
 For [#543](https://github.com/vrai-lang/vrai/issues/543), Lean checks a raw
 Surface graph and returns evidence indexed by the expressions and environments
 it checked. Lowering consumes those decisions directly. In particular, it
@@ -43,6 +48,43 @@ five-state replay. They confer no general every-size, liveness or
 effect-handler guarantee. The [reproduction gate](research/f0029-rust-consumer.md#reproduction)
 checks the statements, axioms, import boundaries and rejection cases from
 one checkout. It has no authority to issue a live certificate.
+
+The [experimental installation](research/f0029-rust-capture.md) also
+checks the fixed three-manager transaction model. For a closure,
+[#553](research/f0029-tcommit-scaling.md) splits the IR and source
+scans into kernel proofs over the same packet. Every chunk uses the
+whole cover for membership. The final proof covers all remaining rows,
+even when the schedule is empty. The issuance theorem, replay checks
+and trusted quotation and rendering boundaries stay the same.
+
+The [experimental deadlock checks](research/f0029-rust-evidence.md)
+extend the same endpoint to a four-state handshake closure and a
+three-state mandatory failure. Enabled policy must agree across the
+source, invocation binding, production translation and executed IR.
+A successful empty successor list witnesses blocking. A failed expansion
+is a fault. A checked mandatory violation refutes only the deadlock check.
+These two graph-pinned fixtures confer no broader coverage.
+
+## Scope of every-N certification
+
+The [#576 decision](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890934860)
+recognizes the every-N generator as a demonstrated production-backed
+capability within its [documented grammar](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890058410).
+In [round two](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890749676),
+the installed driver automatically certified two independently authored
+protocols on the first attempt. For every positive population size, it
+established invariant preservation, fault freedom, deadlock freedom and
+production correspondence. Both mutants produced the predicted counterexamples.
+
+The procedural disclosures in the round-two report apply. Both protocols
+added obligations within [familiar protocol classes](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7890782058).
+The [round-one failure](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7885904253)
+stands. The generator could not prove deadlock freedom for the safe input.
+
+The public feature remains experimental pending full-corpus CI, human
+sign-off on the [statement audit](https://github.com/vrai-lang/vrai/issues/577)
+and integration. The priorities now are broader coverage and lower
+certification cost.
 
 ## Temporal certification
 

@@ -1,4 +1,5 @@
 import RustSearchQuote
+import RustSearchChunks
 
 /- Diagnostic only. The executable proposes the packet, model and
    result. The kernel checks the rows and makes the production premises
@@ -10,13 +11,18 @@ open SourceSem.Outcome (agrees)
 def Components (p : Packet) (M : Model) (r : Result) : Prop :=
   ∃ a : Inputs p M, agrees p.graph p.id.model a.binding = true ∧ RowEvidence p a p.answer r
 
-def checkComponents (p : Packet) (M : Model) :
-    Except String {r : Result // Components p M r} := do
+def checkInputs (p : Packet) (M : Model) :
+    Except String {a : Inputs p M // agrees p.graph p.id.model a.binding = true} := do
   let ⟨ho⟩ ← requireFact "wrong observed invocation or result" (Observed p)
   let ⟨b,hb⟩ ← admitEngine p
   let a ← loadInputs p M ho b hb
   let ⟨agree⟩ ← requireFact "source slots or deadlock policy"
     (agrees p.graph p.id.model a.binding = true)
+  return ⟨a,agree⟩
+
+def checkComponents (p : Packet) (M : Model) :
+    Except String {r : Result // Components p M r} := do
+  let ⟨a,agree⟩ ← checkInputs p M
   let ⟨r,h⟩ ← validateRows p a p.answer
   return ⟨r,a,agree,h⟩
 
@@ -76,20 +82,46 @@ set_option maxHeartbeats 64000000
 
 def capture : Packet × Model × Result := rustComponents%
 
-theorem checked : Components capture.1 capture.2.1 capture.2.2 :=
-  confirms_sound (by decide +kernel)
+/-- Reuse the same preflight for both forms of evidence. -/
+theorem fromInputs {p : Packet} {M : Model} {r : Result}
+    (input : {a : Inputs p M // agrees p.graph p.id.model a.binding = true})
+    (rows : RowEvidence p input.val p.answer r) : Components p M r :=
+  ⟨input.val, input.property, rows⟩
 
--- Controls on the two private captures only. Require actual refusal,
--- even if the proposed answer and count could both be changed.
-private def dropRow (p : Packet) : Packet :=
-  match p.answer with
+open Lean Elab Tactic in
+elab "certifyRows" : tactic => do
+  match capture.1.answer with
+  | .deadlock .. | .invariant .. => evalTactic (← `(tactic| exact confirms_sound (by decide +kernel)))
   | .closure xs =>
-    let rest := xs.eraseIdx 1
-    {p with answer := .closure rest, distinct := rest.length}
-  | .invariant name xs => {p with answer := .invariant name (xs.eraseIdx 1)}
+    let p := capture.1
+    let some ss := sourceRows p.program xs | throwError "unsupported state representation"
+    let widths := SourceSem.Chunks.plan p.graph p.id.model ss 112
+    logInfo m!"checking {xs.length} rows in chunks {widths.toList}"
+    evalTactic (← `(tactic|
+      refine fromInputs
+        ((checkInputs capture.1 capture.2.1).toOption.get (by decide +kernel))
+        ?_))
+    evalTactic (← `(tactic|
+      refine validates _
+        ((checkedOk "IR load" (SpockIR.Ctx.load capture.1.program)).toOption.get (by decide +kernel))
+        (rawRows capture.1.answer)
+        ((sourceRows capture.1.program (rawRows capture.1.answer)).getD [])
+        rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
+        (by decide +kernel) (by decide +kernel) ?_ ?_))
+    dischargeScans widths
 
-theorem missingRow :
-    (checkComponents (dropRow capture.1) capture.2.1).toOption.isNone = true := by
+theorem checked : Components capture.1 capture.2.1 capture.2.2 := by certifyRows
+
+-- Even a singleton has evidence to remove. Keep the closure count
+-- consistent and the reported invariant unchanged.
+private def emptyEvidence (p : Packet) : Packet :=
+  match p.answer with
+  | .closure _ => {p with answer := .closure [], distinct := 0}
+  | .deadlock _ => {p with answer := .deadlock []}
+  | .invariant name _ => {p with answer := .invariant name []}
+
+theorem missingEvidence :
+    (checkComponents (emptyEvidence capture.1) capture.2.1).toOption.isNone = true := by
   decide +kernel
 
 theorem missingPredicates :
@@ -100,7 +132,7 @@ theorem missingPredicates :
 #print axioms Components.establish
 
 run_cmd do
-  for decl in [``checked, ``Components.establish, ``missingRow, ``missingPredicates] do
+  for decl in [``checked, ``Components.establish, ``missingEvidence, ``missingPredicates] do
     let axs ← Lean.collectAxioms decl
     unless axs.all (fun x => [``propext, ``Classical.choice, ``Quot.sound].contains x) do
       throwError "unapproved dependency in {decl}"

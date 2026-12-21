@@ -1,6 +1,6 @@
 //! Private transport to B1/B2. Nothing here reads a caller-supplied packet.
 use crate::certified_strict::search::{Captured, decode, failure, input::Frozen};
-use crate::certified_strict::{python_digest, settings, sha256};
+use crate::certified_strict::{order::has_continuation, python_digest, settings, sha256};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -29,6 +29,12 @@ fn digest(value: &Value) -> Result<Digest> {
     python_digest(value).map_err(failure)
 }
 
+impl Frozen {
+    pub(super) fn graph_digest(&self, entry: &str) -> Result<Digest> {
+        digest(&json!([entry, self.inputs.files, self.inputs.edges]))
+    }
+}
+
 impl Identity {
     // The source reads, import resolutions and pins have been compared in full.
     pub fn new(
@@ -45,7 +51,7 @@ impl Identity {
             run: run.into(),
             bindings: digest(bindings)?,
             sources: digest(&json!(f.inputs.files))?,
-            graph: digest(&json!([entry, f.inputs.files, f.inputs.edges]))?,
+            graph: f.graph_digest(entry)?,
             settings: digest(options)?,
             tools: digest(&json!(f.pins))?,
         })
@@ -57,6 +63,7 @@ impl Identity {
 enum Kind {
     Ok,
     Invariant,
+    Deadlock,
 }
 
 #[derive(Serialize)]
@@ -83,6 +90,26 @@ struct Packet<'a> {
 }
 
 impl Captured {
+    // Binding is checked again at acceptance, even if a different provider
+    // supplies a well-formed answer. A stale packet is an evidence failure.
+    pub(super) fn check_order(&self, input: &Digest) -> Result<bool> {
+        let packet = self.packet()?;
+        ensure!(
+            sha256(&serde_json::to_vec(&packet)?).map_err(failure)? == *input,
+            "continuation check: wrong executed packet"
+        );
+        ensure!(
+            digest(&serde_json::to_value(packet.program)?)? == self.observed.executed_ir,
+            "continuation check: wrong executed IR"
+        );
+        let eligible = !has_continuation(packet.program);
+        ensure!(
+            !eligible || packet.program.model.refinements.is_empty(),
+            "refinement captures are refusal only"
+        );
+        Ok(eligible)
+    }
+
     pub(super) fn trace_digest(&self) -> Result<Digest> {
         digest(&serde_json::to_value(self.packet()?.rows)?)
     }
@@ -92,8 +119,21 @@ impl Captured {
         let s = &f.selection;
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
-            Outcome::Ok => (Kind::Ok, "", vec![], None),
-            Outcome::InvariantViolated { name, trace } => {
+            Outcome::Ok => {
+                ensure!(
+                    u64::try_from(self.observed.cover.len())? == self.observed.report.distinct,
+                    "cannot stage an incomplete cover"
+                );
+                (Kind::Ok, "", vec![], None)
+            }
+            Outcome::Deadlock { trace } if i.program.model.deadlock => {
+                let rows = trace
+                    .iter()
+                    .map(|step| Row::Struct(i.program.state, step.fields.clone()))
+                    .collect();
+                (Kind::Deadlock, "", rows, Some(&self.observed.identity))
+            }
+            Outcome::InvariantViolated { name, trace } if !i.program.model.deadlock => {
                 let rows = trace
                     .iter()
                     .map(|step| Row::Struct(i.program.state, step.fields.clone()))
@@ -121,7 +161,11 @@ impl Captured {
             exit
         ]))?;
         Ok(Packet {
-            schema: "vrai.rust-search/1",
+            schema: if matches!(kind, Kind::Deadlock) {
+                "vrai.rust-search/2"
+            } else {
+                "vrai.rust-search/1"
+            },
             requested,
             observed: &self.observed.identity,
             options: &f.call.options,
@@ -167,7 +211,7 @@ impl Staged {
         let packet = decode(&bytes)?;
         let rows: Vec<Row> = serde_json::from_value(packet["rows"].clone())?;
         match &captured.observed.report.outcome {
-            Outcome::InvariantViolated { trace, .. } => {
+            Outcome::InvariantViolated { trace, .. } | Outcome::Deadlock { trace } => {
                 let state = captured.frozen.inputs.program.state;
                 ensure!(trace.len() == rows.len() && trace.iter().zip(&rows).all(|(step, row)|
                     matches!(row, Row::Struct(id, fields) if *id == state && fields == &step.fields)),

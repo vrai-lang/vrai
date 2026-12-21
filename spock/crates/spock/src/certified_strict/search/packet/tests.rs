@@ -4,7 +4,7 @@ use super::*;
 use crate::certified_strict::search::{collect, input::Call, observe, report};
 use std::{ffi::OsString, path::Path};
 
-fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
+fn search(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
     let args: Vec<OsString> = vec![
         "check".into(),
         "--experimental-certified-run".into(),
@@ -14,13 +14,43 @@ fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
         model.into(),
     ];
     let call = Call::read(&args, &[source.to_owned()], Some(model), None)?;
-    let capture = collect(directory, call)?;
+    collect(directory, call)
+}
+
+fn capture(directory: &Path, source: &Path, model: &str) -> Result<Captured> {
+    let capture = search(directory, source, model)?;
     let staged = capture.stage()?;
     let digest = staged.check(&capture)?;
     capture.frozen.recheck()?;
     assert_eq!(staged.check(&capture)?, digest);
     assert!(!staged.directory.path().join("claim.json").exists());
     Ok(capture)
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn unreviewed_deadlock_closure_keeps_the_result_without_materializing_the_cover() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().canonicalize()?.join("two_phase_handshake.spock");
+    // Same model, transitions and filename as the reviewed closure, different source digest.
+    let mut body = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../specs/two_phase_handshake.spock"),
+    )?;
+    body.push(b'\n');
+    fs::write(&source, body)?;
+    let run = search(Path::new(&directory), &source, "mc")?;
+    assert_eq!(run.output.status.code(), Some(0));
+    assert_eq!(run.observed.report.distinct, 4);
+    assert_eq!(run.observed.report.outcome, Outcome::Ok);
+    let rows = std::str::from_utf8(&run.output.stderr)?
+        .lines()
+        .filter(|line| line.starts_with("#273 row "))
+        .count();
+    assert_eq!(rows, 0, "the engine serialized a cover that cannot be submitted");
+    assert!(run.observed.cover.is_empty());
+    assert!(run.stage().is_err(), "a summary cannot be staged as a closure");
+    Ok(())
 }
 
 fn reject(capture: &Captured, label: &str, packet: Value, reason: &str) -> Result<()> {
@@ -139,6 +169,34 @@ fn same_cover_substitutions(directory: &Path, source: &Path, one: &Captured) -> 
 
 #[test]
 #[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn enabled_refusal_checks_the_generated_initial_predicate() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/continuation_enabled/enabled_through_bind.spock");
+    let run = capture(Path::new(&directory), &source, "test")?;
+    let loaded = run.frozen.inputs.before_properties.as_ref().context("original IR")?;
+    assert_eq!(run.output.status.code(), Some(0));
+    assert_eq!(run.packet()?.program.fns.len(), loaded.fns.len() + 1);
+    let staged = run.stage()?;
+    assert!(!run.check_order(&staged.check(&run)?)?);
+
+    let raw = std::str::from_utf8(&run.output.stderr)?;
+    let prefix = "#273 execution ";
+    let line = raw.lines().find(|s| s.starts_with(prefix)).context("execution")?;
+    let mut event = decode(line.trim_start_matches(prefix).as_bytes())?;
+    let functions = event["program"]["fns"].as_array_mut().context("functions")?;
+    functions.last_mut().context("initial predicate")?["body"]["kind"] = json!({"Bool": true});
+    let mut child = run.output.clone();
+    child.stderr = raw.replacen(line, &format!("{prefix}{event}"), 1).into_bytes();
+    let error =
+        observe::observe(&run.frozen, &child, &run.public).err().expect("changed predicate");
+    assert!(error.to_string().contains("executed program"), "{error}");
+    println!("rejected substituted refinement initial predicate: {error}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
 fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     let directory = std::env::var("VRAI_B3_INSTALL")?;
     let scratch = std::env::var("VRAI_B3_SCRATCH")?;
@@ -148,17 +206,47 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
         .canonicalize()?;
     let one = capture(directory, &source, "one_proc")?;
     let two = capture(directory, &source, "two_procs")?;
+    let commit = capture(directory, &source.with_file_name("tcommit.spock"), "three_rms")?;
     assert_eq!(one.output.status.code(), Some(0));
     assert_eq!(two.output.status.code(), Some(12));
+    assert_eq!(commit.output.status.code(), Some(0));
+    assert_eq!(commit.observed.cover.len(), 34);
     assert_eq!(one.observed.cover.len(), 3);
     assert_ne!(one.frozen.run, two.frozen.run);
-    for c in [&one, &two] {
+    assert_ne!(commit.frozen.run, one.frozen.run);
+    assert_ne!(commit.frozen.run, two.frozen.run);
+    for c in [&one, &two, &commit] {
         let folder = Path::new(&scratch).join(&c.frozen.selection.model);
         fs::create_dir(&folder)?;
         fs::write(folder.join("stdout"), &c.output.stdout)?;
         fs::write(folder.join("stderr"), &c.output.stderr)?;
         fs::write(folder.join("rust-run.json"), &c.stage()?.bytes)?;
     }
+    let other = serde_json::to_value(one.packet()?)?;
+    reject(&commit, "Lost Update for tcommit", other.clone(), "staged cover differs")?;
+    reject(
+        &one,
+        "tcommit for Lost Update",
+        serde_json::to_value(commit.packet()?)?,
+        "staged cover differs",
+    )?;
+    let mut changed = serde_json::to_value(commit.packet()?)?;
+    changed["requests"] = other["requests"].clone();
+    reject(&commit, "foreign tcommit request", changed, "staged packet differs")?;
+    let mut relabelled = serde_json::to_value(commit.packet()?)?;
+    for key in ["requested", "observed", "options", "requests"] {
+        relabelled[key] = other[key].clone();
+    }
+    reject(&commit, "wrong proof family on intact cover", relabelled, "staged packet differs")?;
+    let mut missing = commit.packet()?;
+    missing.cover = &missing.cover[..33];
+    missing.distinct = 33;
+    reject(
+        &commit,
+        "tcommit state removed",
+        serde_json::to_value(missing)?,
+        "staged cover differs",
+    )?;
     reject(
         &one,
         "two_procs for one_proc",
@@ -235,4 +323,115 @@ fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     substitutions::run(directory, &source, &one, &two)?;
     crate::certified_strict::search::checker::tests::replies(&one, &two)?;
     Ok(())
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn handshake_binds_deadlock_to_the_original_search_and_all_four_states() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/two_phase_handshake.spock")
+        .canonicalize()?;
+    let run = capture(Path::new(&directory), &source, "mc")?;
+    let packet = run.packet()?;
+    assert!(packet.program.model.deadlock);
+    assert_eq!(packet.exit, 0);
+    assert_eq!(packet.distinct, 4);
+    assert_eq!(packet.cover.len(), 4);
+    let mut summary = run.output.clone();
+    summary.stderr = std::str::from_utf8(&run.output.stderr)?
+        .lines()
+        .filter(|line| !line.starts_with("#273 row "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes();
+    assert!(
+        observe::observe(&run.frozen, &summary, &run.public)
+            .is_err_and(|err| err.to_string() == "incomplete cover")
+    );
+    let mut mandatory =
+        BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock]);
+    assert_eq!(packet.mandatory, &mandatory);
+    let folder = Path::new(&scratch).join("mc");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("stdout"), &run.output.stdout)?;
+    fs::write(folder.join("stderr"), &run.output.stderr)?;
+    fs::write(folder.join("rust-run.json"), &run.stage()?.bytes)?;
+
+    let mut short = run.packet()?;
+    short.cover = &packet.cover[..3];
+    short.distinct = 3;
+    reject(
+        &run,
+        "missing handshake successor",
+        serde_json::to_value(short)?,
+        "staged cover differs",
+    )?;
+    mandatory.remove(&Mandatory::Deadlock);
+    let mut missing = run.packet()?;
+    missing.mandatory = &mandatory;
+    reject(&run, "dropped deadlock", serde_json::to_value(&missing)?, "staged packet differs")?;
+    let mut disabled = packet.program.clone();
+    disabled.model.deadlock = false;
+    missing.program = &disabled;
+    reject(
+        &run,
+        "disabled deadlock and inventory",
+        serde_json::to_value(missing)?,
+        "staged packet differs",
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "just closure-capture supplies the isolated B3 installation"]
+fn blocked_trace_is_bound_to_the_original_exit_11_and_policy() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../formal/experimental/deadlock/halt.spock")
+        .canonicalize()?;
+    let mut run = capture(Path::new(&directory), &source, "halt")?;
+    let packet = run.packet()?;
+    assert_eq!(packet.schema, "vrai.rust-search/2");
+    assert_eq!(packet.exit, 11);
+    assert!(packet.program.model.deadlock && packet.name.is_empty() && packet.cover.is_empty());
+    assert!(packet.origin == Some(&packet.requested));
+    assert_eq!(
+        packet.mandatory,
+        &BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock])
+    );
+    let expected: Vec<_> =
+        (0..3).map(|x| Row::Struct(packet.program.state, vec![Row::Int(x)])).collect();
+    assert_eq!(packet.rows, expected);
+    let folder = Path::new(&scratch).join("halt");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("stdout"), &run.output.stdout)?;
+    fs::write(folder.join("stderr"), &run.output.stderr)?;
+    fs::write(folder.join("rust-run.json"), &run.stage()?.bytes)?;
+    let mut skipped = run.packet()?;
+    skipped.rows.remove(1);
+    reject(&run, "skipped step", serde_json::to_value(skipped)?, "staged trace differs")?;
+    let mut reordered = run.packet()?;
+    reordered.rows.swap(0, 1);
+    reject(&run, "wrong trace order", serde_json::to_value(reordered)?, "staged trace differs")?;
+    let mut disabled = packet.program.clone();
+    disabled.model.deadlock = false;
+    let missing = BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks]);
+    let mut changed = run.packet()?;
+    changed.program = &disabled;
+    changed.mandatory = &missing;
+    reject(&run, "disabled replay", serde_json::to_value(changed)?, "staged packet differs")?;
+    for (field, value) in [
+        ("origin", Value::Null),
+        ("exit", json!(12)),
+        ("name", json!("State::bounded")),
+        ("schema", json!("vrai.rust-search/1")),
+    ] {
+        let mut other = serde_json::to_value(&packet)?;
+        other[field] = value;
+        reject(&run, field, other, "staged packet differs")?;
+    }
+    crate::certified_strict::search::checker::tests::blocked(&mut run)
 }

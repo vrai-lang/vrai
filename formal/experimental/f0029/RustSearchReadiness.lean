@@ -10,6 +10,7 @@ open Lean (Json toJson)
 def response (p : Packet) (r : Result) : Json :=
   let result := match r with
     | .closure n => Json.mkObj [("kind", .str "closure"), ("entries", toJson n)]
+    | .deadlock n => Json.mkObj [("kind", .str "deadlock"), ("traceStates", toJson n)]
     | .invariant name i slot n =>
       Json.mkObj [("kind", .str "invariant"), ("name", .str name),
         ("occurrence", toJson i), ("slot", toJson slot), ("traceStates", toJson n)]
@@ -27,6 +28,7 @@ run_cmd do
   let raw ← IO.FS.readFile "rust-run.json"
   let p ← IO.ofExcept (Json.parse raw >>= decode)
   let r ← IO.ofExcept (inspect p)
+  IO.FS.writeFile "order" (if CertifiedRun.continuationFree p.program then "eligible" else "unsupported")
   IO.FS.writeFile "proposal.json" (response p r).compress
 
 end F0029.RustSearch

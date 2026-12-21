@@ -13,8 +13,23 @@ namespace F0029.RustSearch
 open Pipeline
 open SourceSem.Outcome (FiniteViolation agrees source_closure source_reported)
 
+namespace Blocked
+
+def translated (M : Model) (tr : List TypedTLA.Val) : Bool :=
+  M.plain && Witness.clean M tr && tr.tail.all (fun s => !badAt M s) &&
+    tr.head?.any (fun s => M.invs.all (fun f => isTrue (M.ev (Model.env s) f))) &&
+    replayDead M tr
+
+theorem translated_sound {M tr} (h : translated M tr = true) : ¬ SafeC M := by
+  simp only [translated, Bool.and_eq_true] at h
+  intro safe
+  exact replay_refutes (tr := tr) (.inr (.inr h.2)) ((safeC_iff_safe h.1.1.1.1).mp safe)
+
+end Blocked
+
 inductive Result where
   | closure (entries : Nat)
+  | deadlock (traceStates : Nat)
   | invariant (name : String) (occurrence slot traceStates : Nat)
   deriving DecidableEq, Repr
 
@@ -123,6 +138,18 @@ inductive Evidence (p : Packet) (a : Links p) : Answer → Result → Prop
     SourceSem.EngineNames p.graph p.id.model ss (.predicateFalse slot) →
     SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
     Evidence p a (.invariant name xs) (.invariant name i slot xs.length)
+  | deadlock {xs : List SpockIR.Val} {ss : List SourceSem.Val} :
+    a.binding.reads .deadlock = some .deadlock →
+    Blocked.Replay a.ir xs → (¬ Lowering.IRSafe a.ir) →
+    SameRows p.program xs (coreRows p.program xs) ss →
+    Blocked.translated a.translation.model.M (traceOf p xs) = true → (¬ SafeC a.translation.model.M) →
+    Finite.Certified a.core (.failure .deadlock (traceOf p xs)) →
+    sourceRows p.program xs = some ss →
+    SourceSem.checkReported p.graph p.id.model ss .deadlock = true →
+    FiniteViolation limits p.graph p.id.model p.options ss .deadlock →
+    SourceSem.EngineNames p.graph p.id.model ss .deadlock →
+    SourceSem.Outcome.Agrees p.graph p.id.model a.binding →
+    Evidence p a (.deadlock xs) (.deadlock xs.length)
 
 /-- Unconditional row facts. They establish safety or a replay in the
     independent source semantics even before production acceptance. -/
@@ -153,6 +180,17 @@ inductive RowEvidence (p : Packet) {M : Model} (a : Inputs p M) : Answer → Res
     SourceSem.Replay p.graph p.id.model ss (.predicateFalse slot) →
     SourceSem.EngineNames p.graph p.id.model ss (.predicateFalse slot) →
     RowEvidence p a (.invariant name xs) (.invariant name i slot xs.length)
+  | deadlock {xs : List SpockIR.Val} {ss : List SourceSem.Val} :
+    a.binding.reads .deadlock = some .deadlock →
+    Blocked.Replay a.ir xs → (¬ Lowering.IRSafe a.ir) →
+    SameRows p.program xs (coreRows p.program xs) ss →
+    Blocked.translated M (traceOf p xs) = true → (¬ SafeC M) →
+    Finite.Certified a.core (.failure .deadlock (traceOf p xs)) →
+    sourceRows p.program xs = some ss →
+    SourceSem.checkReported p.graph p.id.model ss .deadlock = true →
+    SourceSem.Replay p.graph p.id.model ss .deadlock →
+    SourceSem.EngineNames p.graph p.id.model ss .deadlock →
+    RowEvidence p a (.deadlock xs) (.deadlock xs.length)
 
 def validateRows (p : Packet) {M : Model} (a : Inputs p M) :
     (answer : Answer) → Except String {r : Result // RowEvidence p a answer r}
@@ -174,6 +212,21 @@ def validateRows (p : Packet) {M : Model} (a : Inputs p M) :
     return ⟨.closure xs.length,.closure shape.1 shape.2.1 shape.2.2 direct ir.1 ir.2
       (Lowering.checkLowering_sound a.lowered ir.2) (sameRows mapped) perm
       (Finite.certify a.core (.closure tree) a.ready ok) source (SourceSem.closure_safe source)⟩
+  | .deadlock xs => do
+    let ⟨read⟩ ← requireFact "deadlock is disabled" (a.binding.reads .deadlock = some .deadlock)
+    let ⟨raw⟩ ← requireFact "IR deadlock replay" (Blocked.dead a.ir xs = true)
+    let ⟨ss,mapped⟩ ← checkedSome "unsupported state representation" (sourceRows p.program xs)
+    let tr := traceOf p xs
+    let ⟨blocked⟩ ← requireFact "translated deadlock" (Blocked.translated M tr = true)
+    let candidate := Finite.Candidate.failure .deadlock tr
+    let ⟨ok⟩ ← requireFact "F0029 deadlock" (Finite.accepts a.core candidate = true)
+    let ⟨source⟩ ← requireFact "source deadlock or engine diagnosis mismatch"
+      (SourceSem.checkReported p.graph p.id.model ss .deadlock = true)
+    have ir := Blocked.replay_ok raw
+    have report := SourceSem.checkReported_sound source
+    return ⟨.deadlock xs.length, .deadlock read ir.1 ir.2 (sameRows mapped) blocked
+      (Blocked.translated_sound blocked) (Finite.certify a.core candidate a.ready ok)
+      mapped source report.1 report.2⟩
   | .invariant name xs => do
     let tr := traceOf p xs
     let some (.invariant i slot owner member) := tr.head?.bind (Finite.diagnose a.core)
@@ -206,6 +259,10 @@ theorem attach {p : Packet} (a : Links p) (agree : agrees p.graph p.id.model a.b
   | closure ne nd count direct reach ir safe rows perm core source _ =>
     have claim := source_closure (call := p.call) a.plainOK a.bound agree source
     exact .closure ne nd count direct reach ir safe rows perm core source claim.1 claim.2
+  | deadlock read raw ir rows blocked unsafeModel core mapped source _ _ =>
+    obtain ⟨bad,engine,bindings,resolution⟩ := source_reported (call := p.call)
+      (f := .deadlock) (why := .deadlock) a.plainOK a.bound agree read source
+    exact .deadlock resolution raw ir rows blocked unsafeModel core mapped source bad engine bindings
   | @invariant xs ss i slot name owner member occ id req atIndex idx read raw ir rows
         named core names mapped source _ _ =>
     obtain ⟨bad,engine,bindings,resolution⟩ := source_reported (call := p.call)

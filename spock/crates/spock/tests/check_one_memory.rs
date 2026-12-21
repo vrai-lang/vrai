@@ -28,6 +28,35 @@ const GUARDS: &[&str] = &["--cover", "guards", "--json"];
 const WALK: &[&str] = &["--cover", "guards", "--walk-seed", "7", "--walk-steps", "4", "--json"];
 const CERT: &[&str] = &["--certificate", "cert.json"];
 
+#[test]
+fn enabled_through_a_bind_withholds_the_file_even_via_a_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let probe = include_str!("fixtures/continuation_enabled/enabled_through_bind.spock");
+    fs::write(
+        root.join("cert_spec.spock"),
+        include_str!("fixtures/continuation_enabled/cert_spec.spock"),
+    )
+    .unwrap();
+    let helper = probe
+        .replace(
+            "action next(self)",
+            "fn ready(self) -> Bool { enabled(self.wrap()) } action next(self)",
+        )
+        .replace("require enabled(self.wrap());", "require self.ready();");
+    for source in [probe, helper.as_str()] {
+        fs::write(root.join("model.spock"), source).unwrap();
+        let out = check(&dir, "test", CERT, None, 22);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("nested action continuation"));
+        assert!(!root.join("cert.json").try_exists().unwrap());
+    }
+    // Same names, imports and refinement helpers, but a guard without a bind.
+    let direct = probe.replace("let t = self.callee();", "require self.n > 0; let t = self;");
+    fs::write(root.join("model.spock"), direct).unwrap();
+    check(&dir, "test", CERT, None, 0);
+    assert!(root.join("cert.json").is_file());
+}
+
 fn fixture() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("model.spock"), SPEC).unwrap();

@@ -1819,7 +1819,7 @@ fn run(
     };
     // #585. Observe the compiler input after all search transformations. Program's
     // serialization deliberately skips total_actions, which the parent checks separately.
-    #[cfg(feature = "experimental-rust-evidence")]
+    #[cfg(feature = "experimental-certified-run")]
     if let Ok(run) = std::env::var("VRAI_CAPTURE")
         && let Ok(program_json) = serde_json::to_value(program)
     {
@@ -2130,7 +2130,10 @@ fn run(
                 // The observer reads completed frontiers while the seen set is still alive.
                 // No probes or extra state storage in the search loop.
                 #[cfg(feature = "experimental-certified-run")]
-                if report.outcome == Outcome::Ok && std::env::var_os("VRAI_CAPTURE").is_some() {
+                if report.outcome == Outcome::Ok
+                    && std::env::var_os("VRAI_CAPTURE").is_some()
+                    && std::env::var_os("VRAI_CAPTURE_NO_COVER").is_none()
+                {
                     for level in &search.frontiers {
                         for &id in level.iter() {
                             let state = Value::Struct(program.state, search.values(id).fields);
@@ -2787,6 +2790,9 @@ impl<'a> Search<'a, '_> {
         let shared = self.shared;
         let program = shared.program;
         let model = &program.model;
+        if crate::cert::enabled_through_bind(program) {
+            return Err("enabled observes a nested action continuation (#608)".into());
+        }
         if model.view.is_some() {
             return Err("a certificate needs the full graph: the model has a view, so the \
                         search's graph is a quotient (F0014)"
