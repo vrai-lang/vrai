@@ -63,3 +63,35 @@ class Sharding(unittest.TestCase):
             module.unlink()
             with self.assertRaises(FileNotFoundError):
                 shards.intact({module: saved})
+
+
+class RowBridge(unittest.TestCase):
+    def test_join_keeps_the_executable_equation_for_driver_use(self):
+        join = shards.generate(625, 4, True)['Join']
+        self.assertIn("CertifiedRun.cover c d.rows = .ok ()", join)
+        self.assertIn("CertifiedRun.cover_ok", join)
+        self.assertIn("theorem verified", join)
+
+    def test_driver_requires_final_components_and_negative_controls(self):
+        good = {k: f"'F0029.Indexed.Sample.{k}' does not depend on any axioms\n"
+                for k in ('joined', 'crossedProgram', 'crossedRows')}
+        with self.assertRaises(ValueError):
+            shards.driver_audit('Attach', good['joined'])
+        with self.assertRaises(ValueError):
+            shards.driver_audit('Complete', good['joined'])
+        shards.driver_audit('Attach', ''.join(good.values()))
+        shards.driver_audit('Complete', good['joined'].replace('joined', 'checked'))
+
+    def test_installed_components_are_used_before_the_monolithic_proof(self):
+        consumer = Path(__file__).resolve().parents[3] / 'formal/experimental/f0029'
+        modules = shards.driver_sources(consumer)
+        self.assertIn('def capture : Packet × Model × Result := rustComponents%', modules['Wire'])
+        self.assertNotIn('theorem checked', modules['Wire'])
+        self.assertEqual(list(modules), list(shards.DRIVER))
+        for name, code in modules.items():
+            self.assertEqual(re.findall(r'^#print axioms (\w+)$', code, re.M), shards.DRIVER[name])
+        with tempfile.TemporaryDirectory() as tmp:
+            original = consumer / 'RustSearchKernel.lean'
+            (Path(tmp) / original.name).write_bytes(original.read_bytes() + b'\n')
+            with self.assertRaisesRegex(ValueError, 'unexpected installed row consumer'):
+                shards.driver_sources(Path(tmp))

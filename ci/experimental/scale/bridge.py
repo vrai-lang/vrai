@@ -25,13 +25,13 @@ lean = stage["toolchain"]()
 def compile_probe(name: str, output: Path) -> None:
     subprocess.run([lean, "-j1", "-M7168", "-DwarningAsError=true", "-o",
                     output / (name + ".olean"), name + ".lean"],
-                   cwd=root / "formal/experimental/scale",
+                   cwd=root / "formal/experimental" / ("f0029" if name == "RustSearchChunks" else "scale"),
                    env={"LEAN_PATH": f"{out}:{out / 'modules'}"}, check=True)
 
 targets = {
     "closure": ("CertifiedRun.Cover", ["Indexed", "IndexedControls", "Chunks"]),
     "decoder": ("RustSearchPacket", ["ExactDecode"]),
-    "rows": ("RustSearch", ["Indexed", "Chunks", "BoundRows"]),
+    "rows": ("RustSearch", ["RustSearchChunks", "Indexed", "Chunks", "BoundRows"]),
 }
 module, probes = targets[sys.argv[2]]
 if module == "RustSearchPacket":

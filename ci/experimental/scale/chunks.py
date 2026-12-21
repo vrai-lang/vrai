@@ -55,9 +55,14 @@ def assembly(parts: list[str]) -> list[str]:
     for part in reversed(parts):
         rest = f"(F0029.Indexed.cons {part} {rest})"
     return [
+        "theorem accepted : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
+        "    CertifiedRun.cover c d.rows = .ok () :=",
+        f"  accepts (d := d) rfl (by decide +kernel) {rest}",
         "theorem covered : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
         "    CertifiedRun.CoverOK c d.rows :=",
-        f"  assemble (d := d) rfl (by decide +kernel) {rest}",
+        "  by",
+        "    obtain ⟨c, load, h⟩ := accepted",
+        "    exact ⟨c, load, CertifiedRun.cover_ok h⟩",
         "theorem verified : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
         "    (∀ x, Pipeline.Lowering.IRReach c x → x ∈ d.rows) ∧",
         "    Pipeline.Lowering.IRSafe c := safety (d := d) covered",

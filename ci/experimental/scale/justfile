@@ -153,3 +153,22 @@ specialized out: (prepare out)
     for n in 100 625 1000 2500 5000 10000; do
         python3 -B -u diagnostics.py "$out" "$n" Uniqueness unique-4
     done
+
+# Exercise the actual installed consumer through Components. No receipt.
+rows out: (prepare out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
+    checker="$out/build/install/checker"
+    lean=$(cat "$checker/tools")
+    (cd ../../../formal/experimental
+        for m in f0029/RustSearchChunks scale/BoundRows; do
+            (cd "${m%/*}"
+                LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f "PROBE_SETUP $m %e wall %M peak_KiB" \
+                    "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/${m#*/}.olean" "${m#*/}.lean")
+        done)
+    for n in 100 625; do
+        python3 -B -u shards.py "$out" "$n" 4 driver
+    done
