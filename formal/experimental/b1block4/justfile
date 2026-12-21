@@ -1,0 +1,15 @@
+# All outputs and the precompiled library are external.
+base lane lean lib out:
+    set -eu; for group in base typed flat leaf; do \
+        just -f ../b1block3/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
+    done
+
+ordered lane lean lib out:
+    set -eu; for module in PassFrame PassSource PassPrefix PassProduction PassLookup PassAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code c18880d8b -- :/ ':(top,exclude)formal/experimental/b1block4'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block4-freeze.json"
+    cmp "{{out}}/block4-freeze.json" "{{root}}/freeze.json"
