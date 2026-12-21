@@ -5,7 +5,7 @@ open Pipeline TypedTLA
 set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 private def tick (file label : String) : IO Unit :=
-  IO.FS.withFile file .append fun f => f.putStrLn s!"{label} {← IO.monoNanosNow}"
+  IO.FS.withFile file .append fun f => do f.putStrLn s!"{label} {← IO.monoNanosNow}"
 
 noncomputable def costBase (i : Nat) := decide (((table.toList.drop i).take 16).length = 16)
 noncomputable def costStep (i : Nat) := ((table.toList.drop i).take 16).all fun s =>

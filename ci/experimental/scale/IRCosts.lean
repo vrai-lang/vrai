@@ -5,7 +5,7 @@ open SpockIR Certificate273
 set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 private def tick (file label : String) : IO Unit :=
-  IO.FS.withFile file .append fun f => f.putStrLn s!"{label} {← IO.monoNanosNow}"
+  IO.FS.withFile file .append fun f => do f.putStrLn s!"{label} {← IO.monoNanosNow}"
 
 private noncomputable def slice (offset : Nat) (f : Ctx → List Val → List (List Addr) → Bool) : Bool :=
   match Ctx.load d.program, d.table[offset / 16]?, d.hints[offset / 16]? with

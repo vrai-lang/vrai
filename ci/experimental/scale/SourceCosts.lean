@@ -7,7 +7,7 @@ open SourceSem
 set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 private def tick (file label : String) : IO Unit :=
-  IO.FS.withFile file .append fun f => f.putStrLn s!"{label} {← IO.monoNanosNow}"
+  IO.FS.withFile file .append fun f => do f.putStrLn s!"{label} {← IO.monoNanosNow}"
 
 private noncomputable def slice (offset : Nat) (f : Ctx → List Val → List (List SourceIndex.Addr) → Bool) : Bool :=
   match load packet.graph packet.id.model, proposed.table[offset / 32]?, proposed.hints[offset / 32]? with
