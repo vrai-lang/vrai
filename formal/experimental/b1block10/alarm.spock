@@ -1,0 +1,28 @@
+struct Alarm {
+    active: Bool,
+    count: 0..=2,
+}
+
+impl Alarm {
+    action init() -> Alarm { Alarm { active: false, count: 1 } }
+
+    fn quiet(self) -> Bool {
+        let count = self.count + 1;
+        let count = count - 1;
+        if enabled(self.active) {
+            9223372036854775807 + count == 9223372036854775807
+        } else {
+            count == self.count
+        }
+    }
+
+    action next(self) -> Alarm { Self { ..self, active: !self.active } }
+}
+
+fn enabled(flag: Bool) -> Bool { flag }
+
+model alarm {
+    init = Alarm::init;
+    next = Alarm::next;
+    invariants = [Alarm::quiet];
+}

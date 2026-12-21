@@ -1,0 +1,9 @@
+alarm install out:
+    mkdir "{{out}}/alarm"
+    cp alarm.spock "{{out}}/alarm/"
+    cd "{{out}}/alarm" && "{{install}}/surface_ast_dump" alarm.spock > graph.json
+
+declarations lane lean lib out:
+    set -eu; for module in PredicateDeclaration PredicateControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
+    done
