@@ -1,0 +1,22 @@
+# Compare the two retained packets with the unsigned G9 baselines.
+# Use absolute paths. D1 owns the roots, copy policy and legacy list.
+audit d1 runner packets merged out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d1={{quote(d1)}}
+    dep="$d1/formal/experimental/b0dep"
+    packets={{quote(packets)}}
+    merged={{quote(merged)}}
+    out={{quote(out)}}
+    pins="$PWD/packets.sha256"
+    (cd "$packets" && shasum -a 256 -c "$pins")
+    mkdir "$out"
+    cp "$dep/b0-legacy.list" "$out/"
+    for model in b0_safe b0_bad; do
+        config="$out/$model.conf"
+        cat "$dep/b0-v1-source.conf" > "$config"
+        printf '\ninventory %s/%s.inventory\n' "$PWD" "$model" >> "$config"
+        just -f "$d1/justfile" experimental-b0-dep-audit {{quote(runner)}} \
+            "$packets/$model:$merged" "$config" "$out/$model"
+        cmp "$model.inventory" "$out/$model/inventory.txt"
+    done
