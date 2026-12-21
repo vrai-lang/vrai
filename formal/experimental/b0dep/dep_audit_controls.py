@@ -102,6 +102,31 @@ def refusal(name: str, runner: Path, lp: str, c: da.Config, out: Path, reason: s
     return refused
 
 
+def alias_controls(runner: Path, legacy_path: str, out: Path) -> bool:
+    """Compare separate environments, with aliases first on one side, then the other."""
+    dest = out / "alias"
+    shutil.copytree(FIX / "alias", dest)
+    lp = f"{dest}:{legacy_path}"
+    for rel in ("LegacyFix/TypeAlias.lean", "B0Fix/TypeAlias.lean"):
+        da.run_lean(runner, lp, dest, rel, str(Path(rel).with_suffix(".olean")))
+    listed = out / "alias.list"
+    listed.write_text("LegacyFix.TypeAlias\n")
+    names = ["pair", "triple"]
+    roots = [f"B0Fix.TypeAlias.{n}" for n in [*names, "different"]]
+    c = da.Config(imports=["B0Fix.TypeAlias"], roots=roots, forbid=["LegacyFix"],
+                  legacy=["LegacyFix"], axioms=list(da.DEFAULT_AXIOMS),
+                  inventory=out / "alias.inventory", legacy_list=listed)
+    result = da.audit(runner, lp, c, out / "alias-run", True)
+    expected = {(f"B0Fix.TypeAlias.{n}", f"LegacyFix.TypeAlias.{n}") for n in names}
+    good = verdict("type aliases on either side", result,
+                   [f"copy {s} of legacy {l}" for s, l in sorted(expected)])
+    if not set(roots) <= result.report.candidates or result.report.copies != expected:
+        print(f"BAD alias candidates {set(roots) & result.report.candidates}, "
+              f"copies {sorted(result.report.copies)}")
+        return False
+    return good
+
+
 def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
     """What Lean's stock deriving handlers generate for a fieldless
     enumeration, the `_sizeOf` function and the other constructions of every
@@ -251,6 +276,7 @@ def run(runner: Path, legacy_path: str, out: Path) -> int:
     missing.legacy = [*missing.legacy, "Pipeline.Surface.NoSuchLegacy"]
     good &= refusal("legacy prefix with no listed module", runner, lp, missing, out / "noprefix",
                     "legacy prefix Pipeline.Surface.NoSuchLegacy lists no module")
+    good &= alias_controls(runner, legacy_path, out)
     good &= derived_controls(runner, legacy_path, out)
     # Without legacy fingerprints the copy is still refused, by the inventory diff alone.
     d = out / "contract_copied"
