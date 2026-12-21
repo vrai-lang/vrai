@@ -17,6 +17,15 @@ below exist and have been checked mechanically.
 - **Independence:** no coordination with the b0 lane, and no sealed
   challenge material read. The packets are the b0 lane's retained files,
   selected by the digests in its CP16 reports.
+- **Build caveat:** the installation I built has the *reference* source
+  pin, `0838ca55…`, with 386 modules. The subject is the author-diagnostic
+  `b0-v1-stage` set of the same source files, plus `B0V1Reading` and
+  `B0V1Review`. The sealed source installation, with pin `aa257957…` and
+  393 modules, is built by `install(source=True)` instead. It compiles
+  `B0V1Route` into the library and builds `B0V1Select`, `B0V1Kernel`,
+  `RustSearchVerify` and `B0V1Audit` per request. CP5 must rebuild on
+  that profile before anything here counts as evidence about the
+  installed contract.
 
 ## 1. What has been checked so far
 
@@ -25,7 +34,7 @@ below exist and have been checked mechanically.
 | A1 | The nine statement inventories rebuild from my installation. | Both packets give `b0-review.json` sha256 `097803d75dd2776a5b24b352ac1166c0263b861f837da902608f841e5340db13`, which matches the b0 lane, and `b0_v1_review.check` accepts both against the pending policy. This reproduces the b0 lane's tool. It does not replace an independent review. |
 | A2 | An independent dependency walk over all nine roots, covering types, values, proofs and the compiled closure (`claude/b0-dep-audit` 2ab81d50e). | 0 forbidden constants, 0 forbidden or import-only imports and 0 legacy copies, for both packets. 12183 constants in 164 modules. Inventories: `b0_safe` `6f7286881ad965fb…`, `b0_bad` `493da5fe22ca1415…`. |
 | A3 | The generic statements do not depend on the packet. | Across the two packets, the name-free fingerprints of the seven generic roots are identical. Only `Kernel.checked`, `Kernel.established` and the captured data differ. `attach`, `certify` and `complete` keep their f4cbf11a7 fingerprints. |
-| A4 | Trust reached. | The only axiom referenced directly outside core is `propext`, and `Run.verified` enforces the standard three. There is one opaque, `SpockIR.encodeVal`, and 92 compiled `ctorIdx` `implemented_by`/`unsafe` pairs. Nothing is `extern`. |
+| A4 | Trust reached, recounted from the cd26 inventories. | The only axiom referenced directly outside core is `propext`, and `Run.verified` enforces the standard three. There is one opaque, `SpockIR.encodeVal`, and 93 compiled `ctorIdx` `implemented_by`/`unsafe` pairs. Nothing is `extern`. |
 
 ## 2. The main gap against the #577 method
 
@@ -46,6 +55,10 @@ Josh cannot sign a body-free membership list as a claim. Section 6 shows
 how to close this gap.
 
 ## 3. The 140 modules behind `Run.verified`
+
+*Provenance: the owner lists below come from the b0 lane's own statement
+walk (`B0V1Review.lean`), rebuilt here. My own statement-level walk does
+not exist yet (CP5).*
 
 `Run.verified : CheckedPacket contract capture.1 capture.2`. Through
 `Attached`, its statement existentially packs:
@@ -110,6 +123,12 @@ carries:
 `Safe` is the reachability invariant of the source semantics
 (`SemSystem.lean:302`).
 
+**The violation side has not been read yet.** `Safe` is `False` whenever
+`load` is not `.ready`, so `¬ Safe` alone says little. Whether
+`FiniteViolation`, `Replay` and `EngineNames` pin a successful load and a
+real reachable failure is the first thing to check in CP5. If that content
+lives only in `verdict`, Josh has to decide on it.
+
 **Ordinary acceptance** is in better shape than #577's T5. For the
 captured packet it is proved, not assumed: `Kernel.checked` evaluates
 `checkModel` with `cbv`, and `Run.verified` discharges `ordinary` through
@@ -134,7 +153,14 @@ hashing, and on the `kernel_rfl` equality between the spliced capture and
    assumptions to be empty, so a claim covers request invariants alone.
 5. **`Certifies.unique`.** Decide whether uniqueness of the receipt's
    reading is part of the claim or a sanity theorem.
-6. **The opaque `SpockIR.encodeVal`.** It is reached from the closure.
+6. **Owner pins of realized declarations.** Lean attributes a realized
+   match equation or splitter to whichever imported module realized it
+   first. Between the 07ae57dfc and f4cbf11a7 builds, four
+   `Pipeline.ands.match_1` splitters moved from `Pipeline.Lowering.Sim` to
+   `Pipeline.Surface.Tr.Base`, with no change in meaning. Name and owner
+   pins can therefore drift, or report a legacy owner, without any change
+   in meaning. Body pins are needed.
+7. **The opaque `SpockIR.encodeVal`.** It is reached from the closure.
    Decide whether its meaning is needed and trusted.
 
 ## 6. Remaining plan (CP5 to CP8)
