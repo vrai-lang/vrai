@@ -15,9 +15,10 @@ DRIVER = {
     "Wire": [],
     "Attach": ["joined", "crossedProgram", "crossedRows"],
     "Loaded": ["agreement", "loaded"],
+    "RowCount": ["nonempty", "counted"],
+    "Shape": ["distinct", "shape"],
     "Mapping": ["mapped", "exactTree"],
     "Translated": ["translated"],
-    "Shape": ["shape"],
     "Independent": ["independent"],
     "Complete": ["checked"],
 }

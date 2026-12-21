@@ -95,3 +95,13 @@ class RowBridge(unittest.TestCase):
             (Path(tmp) / original.name).write_bytes(original.read_bytes() + b'\n')
             with self.assertRaisesRegex(ValueError, 'unexpected installed row consumer'):
                 shards.driver_sources(Path(tmp))
+
+    def test_shape_requires_separate_uniqueness_and_count_reports(self):
+        def report(name: str) -> str:
+            return f"'F0029.Indexed.Sample.{name}' does not depend on any axioms\n"
+        with self.assertRaises(ValueError):
+            shards.driver_audit("Shape", report("shape"))
+        with self.assertRaises(ValueError):
+            shards.driver_audit("RowCount", report("nonempty"))
+        shards.driver_audit("RowCount", report("nonempty") + report("counted"))
+        shards.driver_audit("Shape", report("distinct") + report("shape"))

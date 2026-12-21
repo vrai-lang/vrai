@@ -164,7 +164,7 @@ rows out: (prepare out)
     checker="$out/build/install/checker"
     lean=$(cat "$checker/tools")
     (cd ../../../formal/experimental
-        for m in f0029/RustSearchChunks scale/BoundRows; do
+        for m in f0029/RustSearchChunks scale/BoundRows scale/Positions; do
             (cd "${m%/*}"
                 LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f "PROBE_SETUP $m %e wall %M peak_KiB" \
                     "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/${m#*/}.olean" "${m#*/}.lean")
