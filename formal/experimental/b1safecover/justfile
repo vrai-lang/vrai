@@ -1,0 +1,17 @@
+# Pass the frozen install and a fresh absolute output directory.
+observe install out:
+    python3 -B observe.py "{{install}}" "{{out}}"
+
+# lib overlays Block 11 at 574c8095f and the three row projection modules
+# at 14db4ff9b on their common dependencies. Run observe before verify.
+verify lane lean lib out:
+    set -eu; for module in B1SafeCover B1SafeCoverAudit B1SafeCoverExamples B1SafeCoverControls; do \
+        cp "$module.lean" "{{out}}/"; \
+        (cd "{{out}}"; python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$module.olean" "$module.lean"); \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 5f21b2c9e -- B1SafeCover.lean B1SafeCoverAudit.lean
+    git diff --no-ext-diff --exit-code 14db4ff9b -- :/ ':(top,exclude)formal/experimental/b1safecover'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/cover-freeze.json"
+    cmp "{{out}}/cover-freeze.json" "{{root}}/freeze.json"

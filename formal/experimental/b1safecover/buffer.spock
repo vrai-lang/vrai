@@ -1,0 +1,27 @@
+// Fill a two-place buffer one item at a time, then drain the batch.
+impl Buffer {
+    action next(self) -> Buffer {
+        any {
+            {
+                require self.used < 2;
+                Buffer { room: self.room - 1, flush: self.used == 1, used: self.used + 1 }
+            },
+            {
+                require self.flush;
+                Buffer { room: 2, flush: false, used: 0 }
+            },
+        }
+    }
+
+    fn conserved(self) -> Bool { self.room + self.used == 2 }
+    action init() -> Buffer { Buffer { room: 2, flush: false, used: 0 } }
+}
+
+struct Buffer { used: 0..=2, flush: Bool, room: Int, }
+
+model buffer {
+    init = Buffer::init;
+    next = Buffer::next;
+    invariants = [Buffer::conserved];
+    deadlock = true;
+}
