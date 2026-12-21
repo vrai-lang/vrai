@@ -39,16 +39,25 @@ structure Retained where
   modelSite : CertifiedRun.Site
   inventory : List Listing
 
+def AnswerStatus (p : Packet) : Prop :=
+  match p.answer with
+  | .closure _ => p.observed.exit = 0 ∧ p.observed.origin = none
+  | .invariant .. => p.observed.exit = 12 ∧ p.observed.origin = some p.id
+
+instance (p) : Decidable (AnswerStatus p) := by
+  unfold AnswerStatus
+  split <;> infer_instance
+
 def observation (expected : CertifiedRun.Identity) (e : Retained) (p : Packet) : Bool :=
   let id := p.id
   let obs := p.observed
   e.schema == "vrai.rust-search/3" && e.issuer == contract &&
-  decide (id = expected ∧ id = obs.id ∧ obs.origin = some id) &&
+  decide (id = expected ∧ id = obs.id ∧ AnswerStatus p) &&
   !id.entry.isEmpty && !id.model.isEmpty &&
   [id.bindings,id.graph,id.sources,id.settings,id.tools,id.run,e.capture].all digest &&
   strict id.model p.options && decide (e.settings = vm) &&
   obs.mandatory == ["initialization","type_checks","deadlock"] &&
-  !obs.cached && obs.unchecked.isEmpty && obs.exit == 12 && p.distinct > 0 &&
+  !obs.cached && obs.unchecked.isEmpty && p.distinct > 0 &&
   p.graph.root == "." && p.graph.entry == id.entry &&
   p.graph.models.count id.model == 1 && p.graph.lowered.lookup id.model == some none &&
   p.program.model.name == id.model && e.files == p.graph.files.map (·.path) &&

@@ -8,9 +8,9 @@ set_option pp.maxSteps 90
 
 -- This reduction includes the whole typed component. The separate
 -- ordinary-checker premise is on the original graph, as in Checked.
-theorem seven : (result die).toOption = some jug := by decide +kernel
-theorem three : (result front).toOption = some meter := by decide +kernel
-theorem falseAndStuck : (result both).toOption = some simultaneous := by decide +kernel
+theorem seven : (result die).toOption = some (.invariant jug) := by decide +kernel
+theorem three : (result front).toOption = some (.invariant meter) := by decide +kernel
+theorem falseAndStuck : (result both).toOption = some (.invariant simultaneous) := by decide +kernel
 
 -- Check that the two deadlock-policy probes really have no successor.
 -- A successor computation error is a different case.
@@ -40,7 +40,7 @@ theorem refused :
 theorem project {r t} (ok : (result r).toOption = some t) :
     ∃ x, fixture r = .ok x ∧
       (Ordinary x.packet.graph x.packet.call →
-        ∃ xs ss, x.packet.answer = .invariant t.name xs ∧
+        ∃ xs ss, rowsAt x.packet xs t ∧
           F0029.RustSearch.sourceRows x.packet.program xs = some ss ∧
           Certifies contract x.packet.graph x.packet.call x.layout t ss) := by
   cases f : fixture r with
@@ -62,7 +62,7 @@ theorem project {r t} (ok : (result r).toOption = some t) :
 private def priorReport (dir : String) (r : Run) : IO Unit := do
   let x ← IO.ofExcept (fixture r)
   let w ← IO.ofExcept (propose x.expected x.retained x.packet x.layout)
-  let t := w.result
+  let .invariant t := w.result | throw (IO.userError "expected named report")
   let reply := F0029.RustSearch.response w.packet (.invariant t.name t.occurrence t.slot t.traceStates)
   IO.FS.writeFile s!"captures/{dir}/diagnosis.json"
     (← IO.ofExcept (reply.getObjVal? "result")).compress

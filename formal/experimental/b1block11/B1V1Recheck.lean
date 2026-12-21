@@ -1,58 +1,38 @@
-import B1V1Wrapper
+import B1V1Matrix
 
-/- Post-search projection test only. The private matrix has already checked
-   the packet and reply bytes against its retained route. This test has no
-   preflight output, cover decision or fallback. No verdict is inferred. -/
+/- First read. The fixture parent contributes the expected identity.
+   Kernel reduction recomputes the layout, issuer check, production and
+   full components on the packet without importing a preflight answer. -/
 namespace B1.V1.Scheduled.Sample
 open F0029.RustSearch
 
-private structure Projection where
-  schema : String
-  issuer : String
-  model : String
-  options : List (String × String)
-  graph : Surface.Graph
-  program : SpockIR.Program
-  requests : List Request
-  deriving Lean.ToExpr
-
-private def projectPacket (dir : String) : IO Projection := do
-  let raw ← IO.ofExcept (Lean.Json.parse
-    (← IO.FS.readFile s!"captures/{dir}/matrix-packet.json"))
-  let issuer ← IO.ofExcept (raw.getObjValAs? String "contract")
-  let w : Wire ← IO.ofExcept (Lean.fromJson? raw)
-  return ⟨w.schema,issuer,w.requested.model,w.options,
-    ← IO.ofExcept (Surface.decodeGraph w.graph),
-    ← IO.ofExcept (SpockIR.decodeProgram w.program),
-    ← IO.ofExcept (w.requests.mapM (request w.requested))⟩
-
-elab "matrixInput% " dir:str : term => do
-  return Lean.toExpr (← projectPacket dir.getString)
-
-private def recheck (x : Projection) : Bool :=
-  CertifiedRun.continuationFree x.program &&
-  x.schema == "vrai.rust-search/3" && x.issuer == contract &&
-  strict x.model x.options && x.program.model.name == x.model &&
-  supportedModel x.program.model &&
-  (admit x.graph ⟨x.model,x.options⟩).any fun a =>
-    stateLayout a.header x.program && decide (x.requests = requested a.layout)
-
-private def rotor := matrixInput% "orbit"
-private def meterInput := matrixInput% "front"
-private def jugInput := matrixInput% "die_hard"
-
 set_option maxRecDepth 32768
-set_option maxHeartbeats 16000000
+set_option maxHeartbeats 32000000
+set_option Elab.async false
+
+def rotor := matrixRead% "orbit"
+def meterInput := matrixRead% "front"
+def jugInput := matrixRead% "die_hard"
 
 theorem reclassified :
-    recheck rotor = true ∧ recheck meterInput = true ∧ recheck jugInput = true :=
+    rotor.confirmed rotor.packet.id = true ∧
+    meterInput.confirmed meterInput.packet.id = true ∧
+    jugInput.confirmed jugInput.packet.id = true :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
--- Reject an ineligible graph even with the original tag and positive hint.
+theorem reports :
+    rotor.result = .closure 3 ∧
+    meterInput.result = .invariant ⟨"Meter::limit",1,1,3⟩ ∧
+    jugInput.result = .invariant ⟨"State::not_solved",0,1,7⟩ :=
+  ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+private def changed (f : Packet → Packet) : Bool :=
+  ({rotor with packet := f rotor.packet} : Wrapper).confirmed rotor.packet.id
+
 theorem stale :
-    recheck {rotor with graph := {rotor.graph with entry := ""}} = false ∧
-    recheck {rotor with issuer := "vrai.recording/1"} = false ∧
-    recheck {rotor with requests := rotor.requests.reverse} = false :=
+    changed (fun p => {p with graph := {p.graph with entry := ""}}) = false ∧
+    ({rotor with issuer := "vrai.recording/1"} : Wrapper).confirmed rotor.packet.id = false ∧
+    changed (fun p => {p with requests := p.requests.reverse}) = false :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 #print axioms reclassified

@@ -41,14 +41,14 @@ def result (r : Run) (edit : Fixture → Fixture := id) : Except String Report :
   let ⟨t,_⟩ ← components x.expected x.retained x.packet x.layout
   return t
 
-def trial (r : Run) (t : Report) (edit : Fixture → Fixture := id) : Except String Unit := do
+def trial (r : Run) (t : NamedReport) (edit : Fixture → Fixture := id) : Except String Unit := do
   let x := edit (← fixture r)
-  let w : Wrapper := ⟨x.retained,x.packet,t⟩
+  let w : Wrapper := ⟨x.retained,x.packet,.invariant t⟩
   let _ ← w.validate x.expected x.layout
   return ()
 
-def jug : Report := ⟨"State::not_solved",0,1,7⟩
-def meter : Report := ⟨"Meter::limit",1,1,3⟩
-def simultaneous : Report := ⟨"S::inv",0,0,2⟩
+def jug : NamedReport := ⟨"State::not_solved",0,1,7⟩
+def meter : NamedReport := ⟨"Meter::limit",1,1,3⟩
+def simultaneous : NamedReport := ⟨"S::inv",0,0,2⟩
 
 end B1.V1.Scheduled.Sample

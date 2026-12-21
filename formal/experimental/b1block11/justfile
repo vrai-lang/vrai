@@ -14,6 +14,20 @@ scheduled lane lean lib out:
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
     done
 
+# Add only the reviewed proof slices to the existing Block 10 + scheduled library.
+bridges lane lean lib out:
+    set -eu; for module in B1BridgeEdges B1BridgeReach B1SafetySlots B1SafetyDiagnosis B1SafetyLocal B1Safety B1SafetyProduced B1ViolationScan B1ViolationSite B1ViolationPath B1Violation B1ViolationRows B1RowLayout B1RowProjection B1RowList B1RowScheduled B1SafeCover; do \
+        case "$module" in \
+            B1Bridge*) sub=b1reach ;; B1Safety*) sub=b1safety ;; \
+            B1Violation*) sub=b1violation ;; B1Row*) sub=b1rowlink ;; \
+            B1SafeCover) sub=b1safecover ;; \
+        esac; \
+        pin=14db4ff9bb5625e4eb429215e6b8aa2d65dbcfb2; \
+        if test "$sub" = b1safecover; then pin=74f986d5234bb2b6c8a9521555110e9caf2c4dfa; fi; \
+        git show "$pin:formal/experimental/$sub/$module.lean" > "{{out}}/$module.lean"; \
+        (cd "{{out}}" && python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -s65536 -DwarningAsError=true -o "$module.olean" "$module.lean"); \
+    done
+
 packet lane lean lib out:
     set -eu; for module in B1V1Statement B1V1Inventory B1V1Answer B1V1Packet B1V1Wrapper B1V1Fixtures B1V1KernelTests B1V1Controls B1V1WrapperControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
@@ -54,4 +68,5 @@ reservation install out mode="check":
     uv run --no-cache --no-project --with jsonschema==4.26.0 env GIT_DIR="$(git rev-parse --absolute-git-dir)" PYTHONPATH="{{out}}/compat" python -B reservation.py "{{mode}}" "{{out}}/captures" "{{install}}"
 
 reservation-recheck lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Matrix ../b1block11
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Recheck ../b1block11

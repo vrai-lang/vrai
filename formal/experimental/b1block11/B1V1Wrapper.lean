@@ -14,6 +14,7 @@ structure Wrapper extends Retained where
 deriving instance Lean.ToExpr for Settings
 deriving instance Lean.ToExpr for Listing
 deriving instance Lean.ToExpr for Retained
+deriving instance Lean.ToExpr for NamedReport
 deriving instance Lean.ToExpr for Report
 deriving instance Lean.ToExpr for Wrapper
 
@@ -29,6 +30,11 @@ def Wrapper.confirms (expected : CertifiedRun.Identity) (l : Layout) (w : Wrappe
   match components expected w.toRetained w.packet l with
   | .ok actual => decide (actual.val = w.result)
   | .error _ => false
+
+def layoutOf (p : Packet) := (header p.graph p.call).bind (·.layout p.call)
+
+def Wrapper.confirmed (expected : CertifiedRun.Identity) (w : Wrapper) : Bool :=
+  (layoutOf w.packet).any (w.confirms expected)
 
 def Wrapper.validate (expected : CertifiedRun.Identity) (l : Layout) (w : Wrapper) :=
   Scheduled.validate expected w.toRetained w.packet l w.result
@@ -57,7 +63,7 @@ theorem Paired.source (h : Paired expected l first second)
     (plain : Ordinary second.packet.graph second.packet.call) :
     second.schema = "vrai.rust-search/3" ∧ second.capture = first.capture ∧
     second.issuer = contract ∧ second.packet = first.packet ∧ second.result = first.result ∧
-    ∃ xs ss, second.packet.answer = .invariant second.result.name xs ∧
+    ∃ xs ss, rowsAt second.packet xs second.result ∧
       sourceRows second.packet.program xs = some ss ∧
       Certifies second.issuer second.packet.graph second.packet.call l second.result ss := by
   have valid := h.checked plain

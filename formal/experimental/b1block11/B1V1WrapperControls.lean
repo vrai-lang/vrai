@@ -37,7 +37,7 @@ theorem matching : Pair repeatedRead :=
   ⟨by kernel_rfl,by decide +kernel⟩
 
 theorem fields : original.schema = "vrai.rust-search/3" ∧ original.issuer = contract ∧
-    original.capture = marker '7' ∧ original.result = jug :=
+    original.capture = marker '7' ∧ original.result = .invariant jug :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 -- Show each mutation changes precisely one field. Comparing the old
