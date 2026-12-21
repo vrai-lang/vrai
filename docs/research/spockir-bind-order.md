@@ -1,22 +1,20 @@
 # Ordered action calls in the Lean IR evaluator
 
-CP4 design for [#608](https://github.com/vrai-lang/vrai/issues/608), based on
+CP8 progress for [#608](https://github.com/vrai-lang/vrai/issues/608), based on
 `7631048d0`. Affects [F0018](../F0018-verified-pipeline-plan.md) and the IR
-boundary of [F0019](../F0019-surface-semantics.md). This checkpoint changes
-only regression tests and their gate. Keep B0 frozen and retain containment
+boundary of [F0019](../F0019-surface-semantics.md). Keep B0 frozen and retain containment
 on the executed IR. The base predates the containment patch, so a differential
 pass here cannot authorize any change in admission on the integration branch.
 
-## Red baseline
+## Regression gate
 
 `just spockir-bind-order` builds and imports the isolated test module on a
-hosted runner. Its three target guards failed on the original evaluator.
-Temporary `#guard_msgs` wrappers require those exact failures. A separate
-guard checks the actual old results. Remove both when turning the tests green.
+hosted runner. Its three target guards failed on the original evaluator
+(`36991ee83` captures those diagnostics). All three now run directly.
 
 In [BindOrder.lean](../../formal/SpockIR/SpockIR/BindOrder.lean), the input
 is a struct with field `n = i64max`. The callee yields zero, then overflows
-adding one to the input field. All three observations currently report only
+adding one to the input field. All three observations previously reported only
 that overflow (`undefined: integer overflow: 9223372036854775808`).
 
 | Observation | Required result |
@@ -27,25 +25,27 @@ that overflow (`undefined: integer overflow: 9223372036854775808`).
 
 Controls check the raw unbound callee, exhaustive loss of the prefix at the
 **outer** error boundary, a stopped continuation, fault before success,
-empty choice and ordered duplicate yields. These are Lean IR observations.
+empty choice and ordered duplicate yields. Additional guards distinguish the
+two observers, exercise filtering and repeated blocks, and vary recursive
+function fuel independently of nesting budget. These are Lean IR observations.
 They do not test frontend lowering or certify the Rust binary.
 
-## Interface and theorem to implement
+## Ordered interface
 
-In `formal/SpockIR/SpockIR/Eval.lean:445–474,682–714`, change
-`Sem.call : ActionId → List Val → Outs`. Supply `outsF n c fuel` directly
+In `formal/SpockIR/SpockIR/Eval.lean`, the new
+`Sem.call : ActionId → List Val → Outs` receives `outsF n c fuel` directly
 at both recursive construction sites (`outsF (n+1)` and `semAt n`).
 Use `collect (S.call a vs)` only when asking for the entire callee result.
-Retain `outsF_succ`, zero-budget failure, arity checks, argument order and the
-separate recursion fuel. Replace the incorrect comment at lines 471–472.
+`outsF_succ`, zero-budget failure, arity checks, argument order and the
+separate recursion fuel are unchanged.
 The Rust compiler sends non-tail yields into the continuation
 (`spock_engine/src/compile.rs`, `bind_action_ungated`, `Yield::Cont`).
 
-Use `Prog.forward xs K`, a `Prog.oneOf` over events. A success chooses
+`Prog.forward xs K` uses `Prog.oneOf` over events. A success chooses
 `K v`, a fault chooses `Act.fail e` and an unlistable event chooses the same
-limit error as `collect`. In `stepD .bind`, lift argument evaluation once,
-then forward the callee events to `K v := stepD S (env.put l v) k`.
-The key theorem, for **every** caller state `s`, has the following shape.
+limit error as `collect`. The `stepD .bind` clause lifts argument evaluation once,
+then forwards the callee events to `K v := stepD S (env.put l v) k`.
+`Prog.eval_forward` proves the following equality for **every** caller state `s`.
 
 ```lean
 Act.eval 0 (Prog.forward xs K) s =
@@ -56,9 +56,9 @@ Act.eval 0 (Prog.forward xs K) s =
 ```
 
 The callee passes its yield through the local. Each continuation starts at
-the caller state. Prove this by unfolding list choice and `Act.evalK`, then
-specialize to `stepD` with successful arguments. Failed arguments give the
-single corresponding fault. Prove `none` impossible for evaluator images.
+the caller state. `eval_stepD_bind` specializes the theorem to successful
+arguments. Failed arguments give the single corresponding fault
+(`eval_stepD_bind_args_error`). `none_not_mem_outsF` rules out unlistable events.
 This is ordered list equality, including empty expansions, repeated values,
 all continuation events and the unobserved suffix. Lean may compute a strict
 list. The theorem makes no claim of lazy execution, memory bounds or absence
@@ -68,9 +68,9 @@ of Rust work after a short circuit.
   skips empty expansions, stops at a yield or an earlier error and returns
   false on exhaustion. A successful prefix says nothing about suffix safety.
 * `runAction` and full exploration use `collect`. The earliest continued
-  error discards all partial successors. Prove that clean collection inverts
+  error discards all partial successors. `collect_forward_ok` inverts clean collection
   to clean callee collection and clean continuations for every occurrence,
-  with concatenated results, and prove the converse.
+  with concatenated results, and proves the converse.
 * `SymEval.evalS .enabled` remains exhaustive via `collectS`. Preserve its
   refusal on any error. Rust also forces exhaustion via `exhaustive_from` or
   `Refinement.exhaustive` (`compile.rs:2334–2343,4897–4899`, synthesized
@@ -83,7 +83,10 @@ of Rust work after a short circuit.
 ## Proof inventory and sequencing
 
 Paths below are relative to `formal/`. The first four rows concern
-`SpockIR/SpockIR/`. These are obligations, not completed proofs.
+`SpockIR/SpockIR/`. At CP8 the first two rows compile, including
+`outsF_ext` and `call_sem_yield`. `SymEval` also compiles with raw events.
+The remaining proofs are pending. In particular `SymAgree.SemAg.call` still
+expects the old monadic result. The focused gate does not import that proof.
 
 | Files | Required bridge |
 | --- | --- |

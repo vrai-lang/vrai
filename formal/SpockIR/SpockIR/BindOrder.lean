@@ -1,4 +1,6 @@
-import SpockIR.Eval
+import SpockIR.BigStep
+import SpockIR.Mono
+import SpockIR.SymEval
 
 /-! #608. Ordered observations of a nested action, including the OPS-29 guard.
 Exercise the evaluator on typed IR without involving a frontend or a certificate. -/
@@ -52,36 +54,68 @@ private def overflow := "undefined: integer overflow: 9223372036854775808"
 #guard events (run .stop forward 3) == []
 #guard events (run (.any [good, emit (lit 2), good]) forward) == ["yield 0", "yield 2", "yield 0"]
 
--- CP4 red baseline. Remove the three expected-error wrappers and this old-result
--- check together when changing stepD. The inner guards specify the target behavior.
-#guard exhaustive (run callee divide) == overflow &&
-  events (run callee forward 3) == [overflow] && events (run callee forward) == [overflow]
-
 -- The first continuation faults before the second callee branch.
-/--
-error: Expression
-  exhaustive (run callee divide) == "undefined: division by zero"
-did not evaluate to `true`
--/
-#guard_msgs in
 #guard exhaustive (run callee divide) == "undefined: division by zero"
 
 -- require enabled(self.wrap()) succeeds on the first continued yield.
-/--
-error: Expression
-  events (run callee forward 3) == ["yield 9223372036854775807"]
-did not evaluate to `true`
--/
-#guard_msgs in
 #guard events (run callee forward 3) == ["yield 9223372036854775807"]
 
+-- The exhaustive observer must still see the later fault. Check the actual guard
+-- evaluation, before runActionS can turn any other failure into the same refusal.
+private def symmetricGuard (body : Step) : String :=
+  let env := Env.ofArgs [.struct 0 [.int i64max]] 1
+  match evalS 32 (context body forward) maxDepth env enabledWrap with
+  | .ok (.bool true) => "enabled"
+  | .error e => s!"{e.kind}: {e.msg}"
+  | _ => "unexpected"
+
+#guard symmetricGuard good == "enabled"
+#guard symmetricGuard callee == "unsupported: " ++ symErr.msg
+
 -- A later callee fault remains observable *after* the continued prefix.
-/--
-error: Expression
-  events (run callee forward) == ["yield 0", overflow]
-did not evaluate to `true`
--/
-#guard_msgs in
 #guard events (run callee forward) == ["yield 0", overflow]
 
+-- Expand a whole block per yield, preserving duplicates and errors on both sides.
+#guard events (run (.any [good, emit (lit 2), bad]) (.any [forward, forward])) ==
+  ["yield 0", "yield 0", "yield 2", "yield 2", overflow]
+#guard events (run callee divide) == ["undefined: division by zero", overflow]
+
+-- The first callee yield alone does not establish enabledness. A stopped block
+-- can be followed by a successful continuation and then a fault.
+private def nonzero : Step := .ite (.mk (.binary .ne (field 1) (lit 0)) 1) forward .stop
+#guard events (run (.any [good, emit (lit 2), bad]) nonzero 3) == ["yield 9223372036854775807"]
+#guard events (run callee nonzero 3) == [overflow]
+
+-- A budget fault in the deeper branch cannot erase a later, shallower yield.
+private def atBudget (n : Nat) : Outs :=
+  outsF n (context (.any [bad, good]) (.yield (slot 1))) maxDepth 2 [.struct 0 [.int i64max]]
+
+#guard events (atBudget 0) == ["limit: " ++ budgetErr.msg]
+#guard events (atBudget 5) == ["limit: " ++ budgetErr.msg, "yield 0"]
+#guard events (atBudget 7) == [overflow, "yield 0"]
+
+-- The bind itself spends no recursive function fuel. Both frames receive the same fuel.
+private def atFuel (fuel : Nat) : Outs :=
+  let f : Function := ⟨"id", 1, [⟨"x", 2⟩], 2, slot 0, true⟩
+  let callId := fun e => Step.yield (.mk (.call 0 [e]) 2)
+  let c := context (.any [callId (slot 0), good]) (callId (slot 1))
+  outsF 32 { c with prog.fns := #[f] } fuel 2 [.struct 0 [.int 2]]
+
+#guard events (atFuel 0) == List.replicate 2 s!"limit: a recursion deeper than {maxDepth} calls"
+#guard events (atFuel 1) == ["yield 2", "yield 0"]
+
 end SpockIR.BindOrder
+
+#print axioms SpockIR.eval_stepD_bind
+#print axioms SpockIR.eval_stepD_bind_args_error
+#print axioms SpockIR.none_not_mem_outsF
+#print axioms SpockIR.collect_forward_ok
+#print axioms SpockIR.run_stepD_iff
+#print axioms SpockIR.runAction_ok
+#print axioms SpockIR.runAction_error
+#print axioms SpockIR.outsF_ext
+#print axioms SpockIR.collect_outsF_mono
+#print axioms SpockIR.firstOk_outsF_mono
+#print axioms SpockIR.call_sem_yield
+#print axioms SpockIR.run_stepD_bind_actionProg
+#print axioms SpockIR.enabled_actionProg
