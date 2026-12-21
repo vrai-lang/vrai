@@ -400,7 +400,35 @@ let, call, argument, addition, field and receiver.
 Verify against the exported raw nodes before freezing the profile,
 especially block representation and any synthetic shorthand nodes.
 
-### Installed obstacles in execution order
+### Independent execution evidence and version boundaries
+
+Integration CP3 at `a887ec7da` documents both installations in
+`docs/research/f0029-die-hard-readiness.md`. Its ordinary Rust runs on
+the same source blob reproduced the seven states above, engine exit 12
+and 14 distinct states. The executed actions contained zero binds. The
+export and IR identify occurrence 0 and the two range sites sharing
+slot 0, hence the named failure at physical slot 1. Both strict probes
+stopped before staging. Packet-bound #608 eligibility and kernel replay
+remain open.
+
+| Revision | First strict refusal | Independent remaining gates |
+|---|---|---|
+| B0 `cd26ecc94` | Exit 150 before search because deadlock checking is enabled. | The two-check inventory and [B0 packet alignment](../../formal/experimental/f0029/B0V1Packet.lean#L27-L44) exclude this policy. B0 also assumes no generated prefix. |
+| Deadlock predecessor `a4f723405` | Exit 15 after retaining engine exit 12 and the trace. | At `a8dd87b00`, the same parent guard in `certified_strict/search.rs` lines 82–103 withholds enabled named violations before staging. This later pin was inspected only. Its Rust packet arm, wire schema, Lean decoder, `Observed` and proof selection each independently exclude this combination. |
+
+For a future B1 transport require the enabled inventory in order,
+initialization, type checks and deadlock, together with engine exit 12,
+the exact origin, a named nonempty trace and an empty cover for this
+answer. At (4,3) arm 4 still returns (0,3). Keep the deadlock failure
+answer reserved for exit 11. Gate enabled named replay on a reviewed
+structural profile without a model allowlist. Bind the installation,
+transport version, answer kind and issuing contract separately. The
+two pins use `vrai.rust-search-claim/2` differently. The [B0 checker](../../spock/crates/spock/src/certified_strict/search/checker.rs#L119-L138)
+authenticates the provider, while the deadlock revision selects that
+schema by failure kind. Reject cross-pin substitution even when the
+version strings match.
+
+### Installed obstacles in execution order at the B0 base
 
 1. [Strict input](../../spock/crates/spock/src/certified_strict/search/input.rs#L147-L185)
    rejects `m.deadlock` before dispatch. It builds a fixed two-element
@@ -651,7 +679,12 @@ earlier gates remain valid if any of the following occur.
    proof failure with an otherwise accepting fallback available. Require
    no retry and no claim. Test nested binds under both answer shapes
    after packet substitution, and run the independent refusal controls
-   against each retained installation.
+   against each retained installation. Include all seven negative
+   control groups from integration CP3, especially swapping exit 12
+   for 11 and substituting a different legal trace with a fresh digest.
+   Require the latter to fail against the retained engine rows even
+   when it passes semantic replay. Test replay separately on controlled
+   inputs so an earlier custody failure cannot mask a missing check.
 3. Measure the exact source and corpus revision, exporter, proof library,
    binaries, flags and host. Compare on identical packet bytes wherever
    both providers accept that transport. Otherwise report separate
