@@ -49,7 +49,9 @@ def cases() -> dict[str, str]:
                        ("maximum", "9223372036854775807"), ("positive", "9223372036854775808"),
                        ("computed", "-9223372036854775807 - 1")):
         sources[name] = sample(update(expr))
-    sources["require"] = sample("require self.x <= 0; " + update("1"))
+    step = "require self.x <= 0; " + update("1")
+    sources["require"] = sample(step)
+    sources["both"] = sample(step, "self.x == 0")
     # Depend on the live initial x. The true guard must reach checked addition.
     overflow = update("9223372036854775807 + (1 - self.x)")
     for name, guard in (("enabled", "=="), ("disabled", "!=")):
@@ -57,6 +59,7 @@ def cases() -> dict[str, str]:
         sources[name] = sample("any { " + arm + ", " + same + " }")
     sources["only"] = sample("require self.x == 0; " + overflow)
     sources["mixed"] = sample("any { " + same + ", " + overflow + " }")
+    sources["conflict"] = sample(overflow, "self.x != 0")
     return sources
 
 
@@ -96,6 +99,20 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
     assert events["execution"]["program"] == events["ir"]
     assert events["result"]["continuation"] is False
     (dest / "ir.json").write_text(json.dumps(events["ir"]))
+    if key in {"die_hard", "both", "require", "conflict", "enabled", "mixed", "only"}:
+        # Compare public and private chronological integer rows, then let
+        # CertifiedRun.readRows recheck every value against the IR layout.
+        public = json.loads(run.stdout)
+        outcome, = events["result"]["report"]["outcome"].values()
+        rows = outcome["trace"]
+        assert rows and len(rows) == len(public["trace"])
+        fields = ["big", "small"] if key == "die_hard" else ["x", "y"]
+        m = events["ir"]["model"]
+        for i, (row, view) in enumerate(zip(rows, public["trace"])):
+            assert row["action"] == (m["next"] if i else None) and not row["args"]
+            assert [v["Int"] for v in row["fields"]] == [view["state"][k] for k in fields]
+        values = [{"Struct": [events["ir"]["state"], row["fields"]]} for row in rows]
+        (dest / "rows.json").write_text(json.dumps({"rows": values}))
     if key == "minimum":
         assert b'"Int":-9223372036854775808' in graph
     if key == "edge":
@@ -107,7 +124,7 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
     elif key == "require":
         assert run.returncode == 11 and json.loads(run.stdout)["outcome"]["kind"] == "deadlock"
     else:
-        assert run.returncode == (12 if key in {"die_hard", "lt", "gt"} else 0), key
+        assert run.returncode == (12 if key in {"die_hard", "lt", "gt", "both", "conflict"} else 0), key
     if key == "die_hard":
         assert run.returncode == 12
         reply = json.loads(run.stdout)

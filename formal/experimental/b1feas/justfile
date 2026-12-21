@@ -25,3 +25,12 @@ ordinary lane lean lib out:
 range lane lean lib out:
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Range
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Sort
+
+policy lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Policy
+
+profiles lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" FeasRows
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B0RowProbe
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1RowProbe
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1FeasAudit
