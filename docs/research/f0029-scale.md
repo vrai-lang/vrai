@@ -187,3 +187,84 @@ This is a two-point diagnostic, not a lower bound on other proof methods.
    A faster shared uniqueness check would need coordination with the
    packet owner. Source membership would be additional work for a full
    receipt. These observations do not require a new trusted evaluator.
+
+## Indexed closure and chunk assembly (CP7–10)
+
+The [CP8 hosted check](https://github.com/vrai-lang/vrai/actions/runs/50702146299)
+at `c9ebf6e0a` established [`closure_of_mem`](../../formal/experimental/scale/Indexed.lean).
+It proves the existing `Certificate273.closure` Boolean accepts, including
+the original graph's first-occurrence lookup, bound and value checks.
+A witness is a pair of natural numbers indexing a block and then a row.
+Both lookups must succeed. `Val.eqB_sound` proves equality of the entire
+value, including nominal identity. The algorithm traverses the evaluator's
+list and the witnesses together and requires both to end simultaneously.
+It accepts repeated edges with matching witnesses. The
+[controls](../../formal/experimental/scale/IndexedControls.lean) include
+two atoms with the same ordinal and different nominal types that compare
+equal under the ordinary IR ordering.
+
+The [CP9 hosted check](https://github.com/vrai-lang/vrai/actions/runs/50702350352)
+at `c9e00c5f2` rebuilt the 149 dependencies and checked
+[`assemble` and `safety`](../../formal/experimental/scale/Chunks.lean).
+All four audited theorems used only standard axioms. The suffix argument
+leaves no unchecked tail. Reassembly requires the flattened table to equal
+the original ordered packet rows, including their multiplicities. The
+separate `CertifiedRun.row` premise still checks raw errors and local safety
+even when the admitted-edge oracle filters candidates. The proof also
+requires the assumptions, successful initialization and all admitted starts.
+Its conclusions are `CertifiedRun.CoverOK`, then the original
+`CertifiedRun.safe` result for that same program and list.
+
+The [scheduler](../../formal/experimental/scale/Schedule.lean) runs in
+each fresh Lean process. It uses the original decoder and quotes the
+program and rows directly. It walks those rows to propose addresses with
+a tree map. It never adds states or searches for a closed set. The kernel
+checks its output. An ordering collision may cause a refusal.
+
+The [chunked recipe](../../ci/experimental/scale/justfile) uses 64 rows
+per theorem and two Lean workers in one address space. Each measurement
+gets a new process. The 7 GiB guard counts the monitor and both workers
+together. The reported aggregate is the conservative sum of Linux peak
+RSS for the monitor and its one child. The 90 s deadline remains in force.
+The timer includes the Python preflight over all six packet hashes, proof
+file generation, Lean startup, decoding, scheduling, quotation, kernel
+checking and axiom output through Lean exit. Controls and installation
+run separately. The paired local-only control repeats the preflight and
+quotation and proves the original `CertifiedRun.row` checks in identical
+blocks. It cannot supply an endpoint. Differences between full and local
+runs also include composition and audit overhead and run-to-run noise.
+
+### CP10 measurements
+
+[Run 50705425866](https://github.com/vrai-lang/vrai/actions/runs/50705425866)
+at `ef2a76ce9` passed on the Ubuntu 24.04.5 image `20261129.29.1`,
+AMD EPYC 9V74, four logical CPUs, 16,367,500 KiB RAM, Lean 4.37.0,
+Rust 1.97.1 and Python 3.12.3. A preceding attempt at `76fedbc30`
+failed to compile the timer and gave no kernel measurements. The fresh
+installation took 973.16 s including 557.834 s for 297 shared modules.
+The capture harness took 28.97 s and the five probe modules 1.93 s.
+Only the three smaller sizes were checked at this checkpoint.
+
+| States | Chunks | Rust capture s | Full proof s | Of which decode, plan and quote s | Aggregate GiB | Local only s | Local only GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 2 | 1.925 | 1.502 | 0.079 | 1.520 | 1.351 | 1.482 |
+| 625 | 10 | 1.886 | 7.067 | 0.491 | 1.561 | 6.264 | 1.548 |
+| 1,000 | 16 | 1.903 | 11.476 | 1.000 | 1.623 | 9.667 | 1.559 |
+
+The full and local commands matched the capture digests. All proofs used
+only standard axioms. On the genuine 100-state packet, the
+[controls](../../formal/experimental/scale/PacketControls.lean) proved
+the unchanged first row passes and that the following four mutations
+fail the same check. They omit a successor witness, remove the target
+table, use a block index equal to the block count, and substitute Boolean
+values at the original addresses. The controls took 0.605 s separately.
+
+The memory stop condition did not fire. From 625 to 1,000 the full
+slope was **11.76 ms/state** and the local-only slope was **9.07 ms/state**.
+After subtracting the respective decode, plan and quote timers those slopes
+were 10.40 and 8.01 ms/state. By comparison the sequential CP6 local
+command slope was 9.39 ms/state. The paired process has additional import,
+audit and scheduling costs. Its local-only wall time was 84.2% of the
+full time at 1,000 states. This leaves even the local control above
+6 ms/state. The remaining experiment keeps the same guards and records
+child CPU time to distinguish nominal worker count from actual parallelism.
