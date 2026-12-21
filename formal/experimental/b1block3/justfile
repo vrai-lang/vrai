@@ -21,3 +21,8 @@ freeze root out:
     git diff --no-ext-diff --exit-code 6db060666 -- :/ ':(top,exclude)formal/experimental/b1block3'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block3-freeze.json"
     cmp "{{out}}/block3-freeze.json" "{{root}}/freeze.json"
+
+leaf lane lean lib out:
+    set -eu; for module in LeafBody LeafDeclaration LeafActuals LeafEvidence LeafCall LeafAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
+    done
