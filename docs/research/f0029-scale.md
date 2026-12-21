@@ -3,11 +3,12 @@
 The benchmark uses one explicit Rust VM search per size on a new install
 of the experimental B3 checker. It does not issue a receipt. The
 [workflow](../../.github/workflows/scale-553.yml) calls the
-[`specialized` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
+[`rows` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
 Ubuntu 24.04 x64. It records the image revision, CPU, CPU quota, available
 memory, toolchains and source revision. Each job starts with an empty build
 directory and restores no compiled objects. The `baseline`, `chunked` and
-`parallel` recipes retain the earlier comparisons.
+`parallel` recipes retain the earlier comparisons. The `specialized` recipe
+retains the six-size IR proof.
 
 [Second series CP12](#specialized-decoder-second-series-cp712)
 met the experimental IR target in 43.947 s with four kernel processes
@@ -523,3 +524,113 @@ F0020 validation, source and core correspondence and safety, request
 alignment, order eligibility and the sole `Run.verified` issuance gate.
 This experiment replaces none of those checks. In particular the decoder
 speedup does not discharge the separate shape proof.
+
+## Driver integration CP1–4
+
+### Where the proof enters the driver
+
+The closure branch of [validateRows](../../formal/experimental/f0029/RustSearch.lean#L157)
+consumes an equation for the executable `CertifiedRun.cover` check.
+[Indexed.accepts](../../formal/experimental/scale/Chunks.lean) proves that
+equation from the exact flattening, initial checks and every block. The
+old `assemble` and `safety` conclusions follow through `cover_ok` and
+`CertifiedRun.safe`.
+
+[Bound](../../formal/experimental/scale/BoundRows.lean) requires the quoted
+program to equal the executed program, the packet answer to equal the
+closure of precisely those rows in order, and the executed program to
+pass #608. Uniqueness of successful loading identifies the context with
+`Inputs.ir`, the context used for F0020. The existing
+[Kernel.validates](../../formal/experimental/f0029/RustSearchChunks.lean#L83)
+then rewrites the original validator and extracts `RowEvidence` from its
+success. That module is byte-identical to the one at `ee5f061bf` and
+on the B0 branch at `cd26ecc94`. The driver still needs nonempty, distinct
+and correctly counted rows, their exact source image, lossless construction
+of the ordered tree, F0029 closure and independent source safety.
+
+The [rows harness](../../ci/experimental/scale/shards.py) verifies the hash
+of the installed `RustSearchKernel.lean` and stages its unchanged prefix
+through `capture`. This preserves the installed `Components` statement,
+quotation and candidate model. The planner and installed quotation decode
+the same bytes separately. Only one search takes place. Both evaluations
+are charged. Source and object digests are rechecked between phases, and
+the original capture and the staged packet must still match at exit.
+[Controls](../../formal/experimental/scale/driver/Attach.lean) change only
+the state type or reverse the same rows with the same count. Both require
+a proof that the original proposal cannot bind to the changed packet.
+
+[Complete](../../formal/experimental/scale/driver/Complete.lean) requires
+the exact `Components` of the packet, candidate and result. The probe leaves
+the sealed installation untouched. It neither runs the installed provider's
+ordinary monolithic proof and negative controls nor enters issuance.
+
+### Hosted result and stopping point
+
+[Preflight](https://github.com/vrai-lang/vrai/actions/runs/50724248333)
+at `969eb0ded` passed the generic equation and loaded-context checks.
+[Fresh run](https://github.com/vrai-lang/vrai/actions/runs/50725074703)
+at `43ef7abf5` reused the reviewed row lemma and **failed at the 625-state
+shape guard**. The 100-state invocation finished all the way through
+`Kernel.Components` in 16.014 s at 2.873 GiB aggregate RSS. Neither size
+is an issued receipt. The stock Lean 4.37.0 process and group monitor
+retained the 7 GiB aggregate cap and 90 s invocation limit.
+
+The four-vCPU Ubuntu 24.04 x64 host took 1,224.11 s for the cold installation
+(297 Lean modules in 674.93 s included), 35.32 s for the Rust test harness
+and 5.27 s for the probe modules. Separate Rust captures took 2.630 s and
+2.626 s for the two measured sizes. The remaining four captures have no
+driver measurements. The 21 accounting tests passed. The retained row and
+four successor corruption controls passed separately in 0.669 s. Both
+sizes rejected the crossed program and reordered packet. Completed proof
+audits reported only the standard axioms.
+
+The table gives seconds per process or group, including import time.
+RSS in GiB sums the workers' individual high-water marks within each group,
+excluding the monitor. The overall admission guard also counts the monitor.
+Each invocation uses its own packet. The table omits interstage custody
+and Python overhead, included in the completed total above.
+
+| Stage | 100 states (s) | RSS (GiB) | 625 states (s) | RSS (GiB) |
+|---|---:|---:|---:|---:|
+| Proposal from packet | 0.462 | 1.290 | 0.513 | 1.297 |
+| Indexed blocks (2 or 4 processes) | 1.445 | 2.846 | 4.570 | 5.951 |
+| IR join, reachability and safety | 0.463 | 1.278 | 0.501 | 1.278 |
+| Installed quotation and executable proposal | 0.914 | 1.368 | 1.729 | 1.391 |
+| Packet binding and two rejection proofs | 0.450 | 1.279 | 0.460 | 1.286 |
+| Inputs, F0020, slots and loaded cover | 1.187 | 1.406 | 1.178 | 1.406 |
+| Source map and ordered tree equality | 1.073 | 1.400 | 13.412 | 4.693 |
+| F0029 closure | 1.710 | 1.605 | 16.526 | 5.545 |
+| Nonempty, distinct, correctly counted rows | 2.257 | 1.677 | stopped at 20.145 | 6.973 |
+| Independent source closure | 5.553 | 1.494 | unrun | unrun |
+| Components | 0.440 | 1.273 | unrun | unrun |
+
+At 625 the IR portion took 5.584 s. Mapping and the core proof alone
+took 29.938 s. The next command was the single conjunction in
+[Shape](../../formal/experimental/scale/driver/Shape.lean). The monitor
+killed it at 7,340,232 KiB against 7,340,032 KiB allowed. No later proof
+ran. The duplicate scan is the leading suspect within that command
+given its pairwise comparisons and the earlier isolated measurement.
+The log gives no separate completion time for any conjunct. The earlier
+decoder specialization does not imply a kernel proof of uniqueness.
+
+### Reassessment before installed issuance
+
+* First isolate the shape conjuncts. A proposed inverse from values to
+  positions, checked at every row, would prove uniqueness even with
+  untrusted keys. Preserve the original `Nodup` conclusion. Price source
+  closure separately because it uses list membership for successors.
+  Reuse an address only after checking the independent source value.
+  Split the mapping and exact-tree costs before choosing a tree change.
+* The installed [schedule](../../formal/experimental/f0029/RustSearchFront.lean#L130)
+  requires six specific Lost Update methods. The integer ring has three
+  different methods. The installed proof cannot establish its production
+  premises without additional work. No ring-specific proof was added.
+* The alternative to assess with the B0 owner is a 625-state Boolean model
+  on the [shared provider](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/experimental/f0029/B0V1Packet.lean#L78).
+  Three disjoint rotations of lengths 3, 13 and 16, each with one true
+  bit, have period 624. A separate bit set once on the first step adds
+  one transient state. This is a candidate input, with no tested cost
+  or admission yet. B0 also requires ordinary acceptance, classification,
+  production, alignment, receipt projection and source evidence. The
+  existing `Run.verified`, #608 checks, seals, import and axiom audits
+  must remain in force. Row validation alone cannot select a provider.
