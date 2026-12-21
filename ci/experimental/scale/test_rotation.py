@@ -119,3 +119,10 @@ class Issuance(unittest.TestCase):
                     require_used(33, other + [(name, "Wire")])
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     require_used(33, pairs + [(name, "Wire")])
+
+    def test_core_plan_and_order_check_run_without_sibling_workers(self):
+        from chunk_plan import phases
+        from issue import dynamic
+        groups = phases(list(dynamic(625)))
+        for name in ("CorePlan", "CoreBind"):
+            self.assertEqual([g for g in groups if name in g], [[name]])

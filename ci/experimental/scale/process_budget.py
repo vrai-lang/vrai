@@ -71,6 +71,7 @@ class Budget:
                         del running[pid]
                         peaks[name] = max(peaks[name], ru.ru_maxrss)
                         self.cpu += ru.ru_utime + ru.ru_stime
+                        print("WORKER", name, f"{self.elapsed() - begin:.6f}", peaks[name])
                         if status:
                             print(Path(name + ".log").read_text(errors="replace")[:2000])
                             raise ValueError(f"{name} exit {os.waitstatus_to_exitcode(status)}")

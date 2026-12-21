@@ -191,7 +191,7 @@ source-only out: (capture out)
     done
 
 # The frozen source profile is built from a second checkout at an exact
-# commit. Instrument a disposable copy of the Rust test target only.
+# commit. Only the archive gets probe tests or CLI stderr forwarding.
 rotation-install out mode="probe": test-accounting
     #!/usr/bin/env bash
     set -euo pipefail

@@ -22,13 +22,13 @@ elab "corePlan%" : term => do
   let p := Kernel.capture.1
   let some c := Machine.produce p.graph p.id.model | throwError "core unavailable"
   let rows := ordered (coreRows p.program (Kernel.rawRows p.answer))
-  return Lean.toExpr (c.model, rows)
+  return Lean.toExpr (c.model, Tree.ofList rows)
 
-noncomputable def planCore : Model × List TypedTLA.Val := corePlan%
-noncomputable def table : VTree := Tree.ofList planCore.2
+noncomputable def planCore : Model × VTree := corePlan%
+noncomputable def table : VTree := planCore.2
 noncomputable def data := ordered (coreRows packet.program d.rows)
 
-theorem exactTree : (Tree.ofList planCore.2).toList = planCore.2 := by decide +kernel
+theorem exactTree : Tree.ofList table.toList = table := by kernel_rfl
 theorem globalCheck : checkGlobal planCore.1 table = true := by decide +kernel
 
 #print axioms exactTree

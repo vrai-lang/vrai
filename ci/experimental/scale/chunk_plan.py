@@ -202,6 +202,6 @@ def phases(names: list[str]) -> list[list[str]]:
     source = [key for key in names if key.startswith("SourceGroup")]
     core = [key for key in names if key.startswith("CoreGroup")]
     return [["B0V1Select"], ["Seed"], ["Wire", *groups], ["Join"], ["Attach"],
-            ["Mapping", "RowCount", "CorePlan"], ["Loaded", "Shape", "SourceSeed"],
-            ["CoreBind"], core, ["CoreJoin", *source], ["SourceJoin"], ["Independent", "Translated"],
+            ["Mapping", "RowCount", "Loaded"], ["SourceSeed", "Shape"],
+            ["CorePlan"], ["CoreBind"], core, ["CoreJoin", *source], ["SourceJoin"], ["Independent", "Translated"],
             ["B0V1Kernel"], ["RustSearchVerify"], ["B0V1Audit"]]
