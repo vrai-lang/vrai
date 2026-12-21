@@ -119,6 +119,34 @@ def refusal(error: str) -> tuple[str, str]:
     return reason, detail
 
 
+CERTIFIED = ("certified", "certified_violation")
+LEAF_ERROR = re.compile(r"B1/B2 verifier (?:Some\(-?\d+\)|None): ([A-Za-z0-9_]+) exit -?\d+: ")
+
+
+def stage(state: str, doc: dict, stderr: str) -> tuple[str, bool | None, str | None]:
+    """Where the strict CLI stopped, from its JSON report: (stage, past continuation gate, verifier leaf).
+
+    The B1/B2 verifier runs only after the continuation eligibility gate (search.rs), and its
+    failure reaches the report's error, not the outer stderr. So a verifier-leaf error is past
+    the gate and is a decoder divergence; `unsupported: ...` is a continuation refusal; anything
+    else is unknown, and the gate is then known only if stderr shows the premises passing.
+    """
+    error = str(doc.get("error") or "")
+    seen = True if MARK in stderr or "issuing-contract" in stderr else None
+    if state != "exited":
+        return "unknown", seen, None
+    if doc.get("verdict") in CERTIFIED:
+        return "certified", True, None
+    leaf = LEAF_ERROR.match(error)
+    if leaf:
+        return "decoder-divergence", True, leaf.group(1)
+    if error.startswith("B1/B2 verifier"):
+        return "verifier-failure", True, None
+    if error.startswith("unsupported:"):
+        return "continuation-refusal", False, None
+    return "unknown", seen, None
+
+
 def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("VRAI_CAPTURE", "LEAN_PATH", "ELAN_TOOLCHAIN")}
     started = time.monotonic()
@@ -137,10 +165,13 @@ def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) ->
         doc = json.loads(out)
     except ValueError:
         doc = {}
+    if not isinstance(doc, dict):
+        doc = {}
     verdict = doc.get("verdict")
     reason, detail = refusal(str(doc.get("error") or ""))
+    where, past, leaf = stage(state, doc, text)
     return dict(cli_state=state, cli_exit=p.returncode if state == "exited" else None,
-                cli_past_continuation_gate=MARK in text or "issuing-contract" in text,
+                cli_stage=where, cli_past_continuation_gate=past, cli_leaf=leaf,
                 cli_verdict=verdict, cli_reason=reason, cli_detail=detail,
                 cli_stderr_tail=re.sub(r"\s+", " ", " | ".join(text.strip().splitlines()[-2:]))[:240],
                 cli_seconds=round(time.monotonic() - started, 1))

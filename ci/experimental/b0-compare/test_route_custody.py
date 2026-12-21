@@ -188,5 +188,72 @@ class Refusal(unittest.TestCase):
         self.assertTrue(reason.startswith("unsupported"))
 
 
+# The three strict CLI refusals the 93cf49506 cross-check recorded with an empty stderr tail.
+LEAF_FAILURES = (
+    ("current", "examples/fp_drift_vs_rational.spock", "exact_rational_sum",
+     "B1/B2 verifier Some(1): B0V1Select exit 1: B0V1Select.lean:18:0: error: unknown Type Rational "),
+    ("current", "specs/packet_sequence.spock", "wrapped",
+     "B1/B2 verifier Some(1): B0V1Select exit 1: B0V1Select.lean:18:0: error: unsupported value BitVec "),
+    ("pinned", "specs/packet_sequence.spock", "wrapped",
+     "B1/B2 verifier Some(1): B0V1Select exit 1: B0V1Select.lean:18:0: error: unsupported value BitVec "),
+)
+CLI = """#!/usr/bin/env python3
+import json, sys
+print(json.dumps(dict(verdict={verdict!r}, error={error!r})))
+sys.exit({code})
+"""
+
+
+def strict_cli(error: str | None, verdict: str = "evidence_failure", code: int = 150) -> dict:
+    """Run route_check.cli against a stand-in strict CLI that writes only its JSON report, no stderr."""
+    with tempfile.TemporaryDirectory() as d:
+        install = Path(d)
+        (install / "spock").write_text(CLI.format(verdict=verdict, error=error, code=code))
+        (install / "spock").chmod(0o755)
+        return route_check.cli(install, install, "x.spock", "m", 30)
+
+
+class Stage(unittest.TestCase):
+    def test_verifier_leaf_failures_are_decoder_divergences_past_the_gate(self) -> None:
+        for _, entry, _, error in LEAF_FAILURES:
+            row = strict_cli(error)
+            self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"], row.get("cli_leaf")),
+                             ("decoder-divergence", True, "B0V1Select"), entry)
+
+    def test_unsupported_refusal_is_a_continuation_refusal_before_the_gate(self) -> None:
+        row = strict_cli("unsupported: nested action continuation (Rust and IR evaluator order, #608)")
+        self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("continuation-refusal", False))
+
+    def test_other_refusal_is_unknown_not_before_the_gate(self) -> None:
+        row = strict_cli("the model did not load: unsupported ghost fields")
+        self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("unknown", None))
+
+    def test_certified_report_is_past_the_gate(self) -> None:
+        row = strict_cli(None, verdict="certified", code=0)
+        self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("certified", True))
+
+    def test_report_lists_decoder_divergences_in_their_own_section(self) -> None:
+        rows = shard_rows()
+        for r in rows:
+            r.update(cli_state="exited", cli_exit=150, cli_past_continuation_gate=False, cli_verdict="evidence_failure",
+                     cli_stage="continuation-refusal", cli_leaf=None, cli_reason="unsupported: x", cli_detail="")
+        keyed = {(r["snapshot"], r["entry"], r["model"]): r for r in rows}
+        for snap, entry, model, error in LEAF_FAILURES:
+            reason, detail = route_check.refusal(error)
+            keyed[(snap, entry, model)].update(cli_reason=reason, cli_detail=detail, cli_past_continuation_gate=True,
+                                               cli_stage="decoder-divergence", cli_leaf="B0V1Select")
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "route-0.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(route_report.main(folder, len(INVENTORY)), 0)
+            text = (folder / "route-crosscheck.md").read_text()
+        self.assertIn("Decoder divergences (verifier leaf failed after the continuation gate): 3", text)
+        section = text.split("Decoder divergences", 1)[1].split("\n\n", 2)[1]
+        self.assertEqual(sum("leaf=B0V1Select" in l for l in section.splitlines()), 3)
+        self.assertIn("unknown Type Rational", section)
+        self.assertEqual(section.count("unsupported value BitVec"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
