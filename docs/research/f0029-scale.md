@@ -338,3 +338,89 @@ That comparison is a planning estimate. It motivates profiling repeated
 row evaluation and the shared decoder's uniqueness check alongside any
 parallelism test. Changing the decoder requires coordination with its
 owner. The experiment makes no change to issuance or trust.
+
+## Independent kernel processes, second series CP1–6
+
+[Hosted run 50715778936](https://github.com/vrai-lang/vrai/actions/runs/50715778936)
+at `e65ebf731` proved **all six IR covers**. The 10,000-state proof
+took **85.980 s**, missing the 60 s target. The intended consumer is the
+experimental Rust search driver's IR closure stage. The driver still
+requires the other premises of `Run.verified` to issue a receipt.
+
+The [parallel recipe](../../ci/experimental/scale/justfile) charges
+one invocation for packet preflight, generating and compiling one fresh
+`Seed` module from the Rust observation, separate single-worker kernel
+processes checking disjoint round-robin groups of blocks, and the final
+kernel join. The join imports all those objects and uses the [same
+proof terms](../../ci/experimental/scale/chunks.py) as the single-process
+baseline. It still proves the original ordered list satisfies
+`CertifiedRun.CoverOK` and derives coverage and safety via `CertifiedRun.safe`.
+There is no saved proof cache between invocations. The controller
+fingerprints the input, generated sources and fresh objects in a private
+directory and rechecks them across stages. It requires successful child
+exits and standard-only axiom reports for the blocks and both endpoints.
+The packet comes from the same decoder and quotation boundary as before.
+
+The [monitor](../../ci/experimental/scale/process_budget.py) charges
+the maximum across stages of the sum of all sibling RSS peaks, including
+any already finished siblings, plus its own peak. This conservatively
+counts shared pages once per process. The 7 GiB limit and 90 s deadline
+apply to the whole attempt. At 100 states only two blocks exist, so only
+two processes ran in the group stage. Each other main sample used three.
+
+GitHub-hosted Ubuntu 24.04.5 x64 image `20261129.29.1` exposed an AMD
+EPYC 7763 with two cores, four logical CPUs and 16,367,492 KiB of RAM.
+Lean 4.37.0 and Rust 1.97.1 were unchanged. Cold installation took
+1,293.55 s (297 shared modules in 743.299 s), the Rust test harness
+36.68 s and the probe modules 2.41 s. The four earlier corruptions and
+their retained-row control passed separately in 0.781 s. All 17
+accounting and generator tests passed. Each of the six Rust nonces was
+different. All eight timed proofs matched the corresponding packet digest.
+
+| States | Capture s | Seed s | Groups s | Join s | Total s | Added ms/state | Aggregate GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 2.465 | 0.597 | 1.469 | 0.576 | 2.667 | | 2.779 |
+| 625 | 2.245 | 0.714 | 4.951 | 0.617 | 6.310 | 6.94 | 4.376 |
+| 1,000 | 2.266 | 0.857 | 7.249 | 0.692 | 8.827 | 6.71 | 4.445 |
+| 2,500 | 2.390 | 2.032 | 16.278 | 0.846 | 19.189 | 6.91 | 4.436 |
+| 5,000 | 2.577 | 6.367 | 32.059 | 1.142 | 39.608 | 8.17 | 4.394 |
+| 10,000 | 2.918 | 22.052 | 62.098 | 1.783 | 85.980 | 9.27 | 4.412 |
+
+On the same 2,500-state packet, one, two and three group processes took
+37.395, 21.328 and 19.189 s end to end. Aggregate peaks were 1.500,
+2.895 and 4.436 GiB. In the 10,000-state group stage, 179.861 CPU
+seconds over 62.098 wall seconds show actual overlap. The single-process
+CP12 numbers came from a different CPU and cannot establish this speedup.
+
+### Residual work
+
+[Six independent kernel commands per block](../../ci/experimental/scale/Costs.lean)
+on 625 rows isolated the following costs, in ms/state. Timers exclude
+imports and run synchronously. These commands cannot issue a verdict.
+
+| Predicate | Good including predicate | Raw action cardinality | Local row | Admitted edges and targets | Combined piece |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3.98 | 5.60 | 5.43 | 12.13 | 7.78 | 13.53 |
+
+Local and edge checks both mention successor evaluation. Combining them
+added 1.40 ms/state to local alone, well below the separately measured
+7.78. Summing standalone timings overstates the saving available from
+factoring repeated evaluations. These timings do not count reductions.
+
+The [decoder experiment](../../ci/experimental/scale/Uniqueness.lean)
+repeated exactly `decide xs.Nodup` after normal decoding. At 2,500, 5,000
+and 10,000 states the isolated check took 1.260, 5.155 and 20.493 s,
+versus 1.296, 5.208 and 20.385 s for the entire decoder in independent
+timings. A diagnostic tree of structural collision buckets took 0.036,
+0.080 and 0.170 s. Every size rejected a duplicate at unchanged length
+in both the decoder and the diagnostic. Different nominal atoms sharing
+an ordinal stayed distinct. This observation is insufficient to replace
+the decoder's check.
+
+**CP6 reassessment.** From 5,000 to 10,000, seed cost grew by
+3.14 ms/state, groups by 6.01 and join by 0.13. Eliminating even 20 s
+of preparation alone would miss the target on this run. Test a fourth
+group under the same aggregate limit and a proved collision-safe
+specialization of just the uniqueness decision, preserving the result
+of the entire shared decoder on arbitrary inputs. Keep the production
+checker, its pins and the reviewed block proofs unchanged.
