@@ -66,11 +66,11 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.SOURCE }}
           persist-credentials: false
-      - uses: extractions/setup-just@v3
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
       - uses: ./.github/actions/lean
         with:
           key: pipeline
@@ -88,30 +88,31 @@ jobs:
           just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
 
   certified-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [gate, strict-gate]
     runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
     steps:
       - *mask-cache
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.SOURCE }}
           persist-credentials: false
-      - uses: extractions/setup-just@v3
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
       - uses: ./.github/actions/lean
         with:
           key: pipeline
           save: "false"
-      - name: Audit certified_run_sound and check captured answers and refusals
+      - name: Audit certified_run_sound and run ${{ matrix.recipe }} with the real checker
         working-directory: formal/experimental/certified
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           rustup toolchain install 1.97 --profile minimal --no-self-update
-          just gate "$RUNNER_TEMP/certified-run"
-      - name: Check strict certification exits with the real checker
-        working-directory: formal/experimental/certified
-        run: just strict-gate "$RUNNER_TEMP/certified-strict"
+          just "${{ matrix.recipe }}" "$RUNNER_TEMP/certified-run"
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/invocation-cover.yml@')
