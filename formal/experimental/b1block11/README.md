@@ -31,8 +31,10 @@ and receipt writer remain unchanged.
   plus the written ordinal. A cover has the reported size, contains
   every reachable state, and establishes source safety. Extra unreachable
   members are allowed. Neither arm takes an IR or producer output as a
-  public premise. For the same graph, invocation and source rows,
-  `Certifies.unique` fixes the issuer, complete layout and report.
+  public premise. `Certifies.layout_unique` fixes the complete layout
+  across witnesses for the same graph and invocation, even with
+  different source rows. When the rows also agree, `Certifies.unique`
+  fixes the issuer, complete layout and report.
   The final engine diagnosis fixes the physical slot. Subtracting the
   common generated prefix fixes the ordinal, and lookup fixes the name.
   Safe and violating reports are incompatible. Different row lists
@@ -59,26 +61,27 @@ and receipt writer remain unchanged.
   permutation. Independent source closure and safety use the original
   order. Exit 11 is outside both arms.
 
-The cover check decides equality of the tree contents with the ordered
-projection. `B1V1Order` retrieves the existing private sorting theorem
-through its public `csimp` registration. The kernel checks the precise
-comparator and equality before applying `List.mergeSort_perm`. The audit
-requires this proof and bans `List.decidablePerm`. A reversed 24-entry
-index exercises the new path. The old decision also reduced on this
-small integer probe, so it supplies no evidence for a slowdown threshold.
+The reviewed `Cover.coreCheck` decides both equality of the tree
+contents with the ordered projection and permutation of the original
+data. `largeIndex` reduces both comparisons for 24 reversed integers.
+This isolates the index check. It measures neither a whole closure
+nor a performance threshold.
 
 ## Two reads and their proof
 
-`B1V1Matrix` reads retained test packets through the existing `Wire`
-type. It round-trips the full JSON value with the contract field,
-checks VM settings and disjoint answer shapes, and uses the shared
-lossless row reader. `quoteWrapper` takes an independent identity and
-reads the JSON text on each expansion. `Matrix.lossless` proves that
+Both reads use the full `matrix-packet.json` files saved by the
+compatibility test. `B1V1Matrix` checks the pinned contract and schema
+explicitly and round-trips the complete JSON value through the existing
+`Wire` type with the contract field restored. It checks VM settings and
+exclusive answer shapes and uses the shared lossless row reader.
+`quoteWrapper` takes an independent identity and reads the JSON text
+on each expansion. `Matrix.lossless` proves that
 a successful read retains the complete text and decoded projections,
 matches the pin and carries components for the derived layout.
 Each read independently proposes the report. `B1V1Recheck` recomputes
-the full components for the first read by kernel reduction. `B1V1Verify` reads the files again and applies
-`b1_ordinary` to the second graph and selected model. This proves
+the full components for the first read by kernel reduction.
+`B1V1Verify` reads the files again and applies `b1_ordinary` to the
+second graph and selected model. This proves
 `Surface.Check.checkModel` success by using `B1Feas.worklist` on the
 checker's own references. The runtime `validate` path is excluded from
 the proof audit.
@@ -97,7 +100,10 @@ supplies an expected identity. Changing the run in both identity
 copies passed the earlier self-comparison. The same coherent edit
 now fails against the Rotor pin. Adding only JSON whitespace preserves
 the decoded wrapper but fails the full second-read equality.
-Extra envelope members and duplicate contract keys also fail.
+Missing fields, extra envelope members, wrong schema and wrong contracts
+also fail. Duplicate contract keys fail at the Lean JSON parser before
+the value round-trip. A value round-trip alone cannot detect duplicate
+keys or establish byte identity.
 
 `B1V1GateControls` recomputes proposals on two fresh reads of a
 reversed Rotor cover. Both original and reversed orders verify on
@@ -278,9 +284,11 @@ are diagnostic, with the older labels hashed for the fixture nonce.
 The ordinary VM supplied the rows. The two Lean quotations establish
 equality of the retained text and typed data. Parsing happens before
 quotation. The kernel checks the typed components independently.
-It does not prove the origin of either input. The parent still owns
-byte custody, the executed program digest, the sealed preflight and
-the reply comparison.
+The kernel does not prove either input came from a sealed process.
+The shared strict parent must reject duplicate raw keys, own byte
+custody and bind the executed program, sealed preflight and reply.
+The matrix compares its reply in memory. Lean recomputes the report
+from the saved packet and has no installed packet or reply reader.
 
 ## Reproduction
 
@@ -291,10 +299,8 @@ fresh captures directory under that output. Use `replay-base`,
 `scheduled`, `bridges` and `packet` in order. Each takes the lane guard,
 Lean executable, base library path and output. `bridges` extracts the
 reviewed row and violation modules from 14db4ff9b and the safe cover
-module from 74f986d52. Its `cover-source` step applies
-`B1SafeCover.patch` only in the output, replacing the executable
-permutation decision with the symbolic proof. The reviewed branch and
-frozen validator stay unchanged. `freeze` takes the OPS-96 output root
+module from 74f986d52. All 17 extracted source files match their pins
+byte for byte. `freeze` takes the OPS-96 output root
 and this output. Block 10's `retained` uses a separate copy of the Block 1 replay
 library.
 
@@ -317,8 +323,8 @@ The proofs, controls and audit have separate roots. The audit checks
 both constant and import closure for the recording translator and
 verification modules, requires the scheduled production, replay,
 coverage and ordinary proof dependencies, and excludes sample controls
-from the proof. All six walks passed. `Run.verified` reached 23,137
-constants and 2,567 modules. Only `propext`, `Classical.choice` and
+from the proof. All seven walks passed. `Run.verified` reached 23,050
+constants and 2,565 modules. Only `propext`, `Classical.choice` and
 `Quot.sound` occurred as axioms.
 
 The author reused the saved VM observations and byte-compared all
@@ -327,18 +333,17 @@ matched byte for byte. A nested recipe invocation could not open the
 lane lock in the author sandbox. Running the individual commands through
 the same lane guard with warnings as errors succeeded. Measurements
 include process startup on an isolated output over the earlier proof
-library. The follow-up rebuilt 24 modules and reused timings for 23
-unchanged prerequisites. They exclude VM search, installation and
-external review.
+library. All 46 listed modules were rebuilt. The measurements exclude
+VM search, installation and external review.
 
 | Guarded checks | Modules | Wall seconds | Largest process MiB |
 |---|---:|---:|---:|
-| Replay prerequisites | 5 | 2.99 | 970 |
-| Pinned bridges with local cover change | 17 | 6.79 | 977 |
-| Generic proof and validation | 10 | 5.17 | 980 |
-| Scheduled and packet regressions | 6 | 12.96 | 1587 |
-| Reservation and first reads | 4 | 4.42 | 1541 |
-| Worklist and tactic | 2 | 3.39 | 422 |
-| Ordinary proofs and second reads | 1 | 12.14 | 1612 |
-| Paired controls | 1 | 4.05 | 1556 |
-| Kernel dependency audit | 1 | 8.70 | 1367 |
+| Replay prerequisites | 5 | 3.03 | 970 |
+| Unmodified pinned bridges | 17 | 6.69 | 978 |
+| Generic proof and validation | 9 | 4.09 | 979 |
+| Scheduled and packet regressions | 6 | 11.97 | 1582 |
+| Reservation and first reads | 4 | 4.30 | 1540 |
+| Worklist and tactic | 2 | 3.26 | 422 |
+| Ordinary proofs and second reads | 1 | 12.32 | 1621 |
+| Paired controls | 1 | 3.90 | 1557 |
+| Kernel dependency audit | 1 | 9.04 | 1364 |

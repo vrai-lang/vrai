@@ -19,7 +19,9 @@ private def listing (raw : Json) : Except String Listing := do
 -- or program choice is read from the classifier projection.
 def decodeWire (raw : Json) : Except String (Retained × Packet) := do
   let issuer ← raw.getObjValAs? String "contract"
+  unless issuer == contract do throw "wrong B1 contract"
   let w : Wire ← fromJson? raw
+  unless w.schema == "vrai.rust-search/3" do throw "wrong packet schema"
   unless (toJson w).setObjVal! "contract" (.str issuer) == raw && w.settings == settings do
     throw "fixture shape or settings"
   let g ← Surface.decodeGraph w.graph

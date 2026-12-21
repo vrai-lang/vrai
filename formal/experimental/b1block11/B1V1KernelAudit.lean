@@ -10,7 +10,7 @@ set_option maxHeartbeats 64000000
 def path := [``Wrapper.confirmed,``components,``observation,``inventory,``assess,
   ``CertifiedRun.continuationFree,``classify,``Production.starts,``Fuel.compared,
   ``Named.four,``required,``attach,``RowAdapter.aligned,``RowAdapter.bridge,``Violation.captured,
-  ``SourceSem.checkReported,``Cover.checked,``Cover.permutation,``List.mergeSort_perm,``SourceSem.checkSafe,``coverSource,
+  ``SourceSem.checkReported,``Cover.checked,``Cover.coreCheck,``SourceSem.checkSafe,``coverSource,
   ``Paired.checked,``Checked.source,``Surface.Check.checkModel]
 
 def checkRoot (root : Name) (needed : List Name) (generic := true) : Inspect Unit := do
@@ -19,7 +19,7 @@ def checkRoot (root : Name) (needed : List Name) (generic := true) : Inspect Uni
   let used ← constants env root
   for n in needed do
     unless used.contains n do throwError "missing {n} at {root}"
-  for n in [`sorryAx,`List.decidablePerm,`B1.Named.check,`B1.V1.Leaf.Covered,`B1.V1.Receiver.Batch.walk,
+  for n in [`sorryAx,`B1.Named.check,`B1.V1.Leaf.Covered,`B1.V1.Receiver.Batch.walk,
       ``validate,`B1.V1.Scheduled.Sample.project,`B1.V1.Scheduled.Sample.trial] do
     if used.contains n then throwError "unexpected {n} at {root}"
   for (m,_) in ← imports env root do
@@ -31,7 +31,8 @@ def checkRoot (root : Name) (needed : List Name) (generic := true) : Inspect Uni
     unless [``propext,``Classical.choice,``Quot.sound].contains ax do
       throwError "unexpected axiom {ax} at {root}"
 
-run_cmd checkRoot ``Certifies.unique [``Bound.unique,``SourceSem.EngineNames]
+run_cmd checkRoot ``Certifies.layout_unique [``Bound.unique]
+run_cmd checkRoot ``Certifies.unique [``Certifies.layout_unique,``SourceSem.EngineNames]
 run_cmd checkRoot ``Matrix.lossless [``Matrix.read,``Matrix.decodeWire,``layoutOf,``components] false
 run_cmd checkRoot ``Kernel.establish path
 run_cmd checkRoot ``Verified.verdict [``Certifies,``SourceSem.Safe,``SourceSem.Replay]

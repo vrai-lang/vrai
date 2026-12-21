@@ -86,12 +86,18 @@ private theorem NamedClaim.unique {g c l r r' ss}
   cases r'
   exact NamedReport.mk.injEq .. |>.mpr ⟨name,idx,slot,len⟩
 
+-- Layout depends only on the original graph and invocation. The two
+-- certificates may use different witnesses and have different reports.
+theorem Certifies.layout_unique {tag tag' g c l l' t t' ss ss'}
+    (a : Certifies tag g c l t ss) (b : Certifies tag' g c l' t' ss') : l = l' :=
+  (a.bound.unique b.bound).1
+
 -- The rows, graph and invocation are fixed. Different valid covers may
 -- have different sizes, and a violation can have more than one trace.
 theorem Certifies.unique {tag tag' g c l l' t t' ss}
     (a : Certifies tag g c l t ss) (b : Certifies tag' g c l' t' ss) :
     tag = tag' ∧ l = l' ∧ t = t' := by
-  cases (a.bound.unique b.bound).1
+  cases a.layout_unique b
   refine ⟨a.issuer.trans b.issuer.symm,rfl,?_⟩
   have x := a.verdict
   have y := b.verdict
@@ -101,5 +107,6 @@ theorem Certifies.unique {tag tag' g c l l' t t' ss}
   · exact (y.refutes x.safe).elim
   · exact congrArg Report.closure (x.count.symm.trans y.count)
 
+#print axioms Certifies.layout_unique
 #print axioms Certifies.unique
 end B1.V1.Scheduled

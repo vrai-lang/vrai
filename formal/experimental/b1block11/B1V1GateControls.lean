@@ -122,6 +122,9 @@ theorem finalConflict :
   let ys ← IO.ofExcept (named.getObjVal? "rows")
   let id ← IO.ofExcept (safe.getObjVal? "requested")
   for (raw,expected) in [
+      (safe.setObjVal! "contract" (.str "vrai.b0-source/1"),"wrong B1 contract"),
+      (named.setObjVal! "contract" (.str "vrai.recording/1"),"wrong B1 contract"),
+      (named.setObjVal! "schema" (.str "vrai.rust-search/1"),"wrong packet schema"),
       (safe.setObjVal! "rows" xs,"mixed closure"),
       (safe.setObjVal! "name" (.str "foreign"),"mixed closure"),
       (safe.setObjVal! "origin" id,"mixed closure"),
@@ -139,6 +142,10 @@ theorem finalConflict :
   let _ ← IO.ofExcept (Matrix.read foreign crossed.compress)
   unless Sample.reason (Matrix.read Pins.rotor crossed.compress) == "strict observation" do
     throw (IO.userError "accepted consistent nonce substitution")
+  let .obj fields := safe | throw (IO.userError "expected packet object")
+  for field in ["contract","capture","settings","origin","mandatory","observed"] do
+    unless (Matrix.decodeWire (.obj (fields.erase field))).toOption.isNone do
+      throw (IO.userError s!"accepted missing {field}")
   let extra := safe.setObjVal! "layout" .null
   unless Sample.reason (Matrix.read Pins.rotor extra.compress) == "fixture shape or settings" do
     throw (IO.userError "unretained envelope member")
@@ -148,15 +155,15 @@ theorem finalConflict :
   let normalized ← IO.ofExcept (Matrix.read Pins.rotor safe.compress)
   unless normalized.raw == safe.compress do throw (IO.userError "lost packet text")
 
--- Exercise the index equality at 24 entries. The permutation follows
--- symbolically even when the input order is reversed.
+-- Same two kernel comparisons as the reviewed Cover.coreCheck.
+-- This probes the index only, not a 24-state closure.
 private def data : List TypedTLA.Val :=
   (List.range 24).reverse.map fun n => .int (Int.ofNat n)
 
 theorem largeIndex :
-    (Pipeline.Tree.ofList (F0029.RustSearch.ordered data)).toList.Perm data :=
-  Cover.permutation (data := data)
-    (tree := Pipeline.Tree.ofList (F0029.RustSearch.ordered data)) (by decide +kernel)
+    let sorted := F0029.RustSearch.ordered data
+    let tree := Pipeline.Tree.ofList sorted
+    tree.toList = sorted ∧ tree.toList.Perm data := by decide +kernel
 
 #print axioms largeIndex
 #print axioms noCross
