@@ -61,6 +61,11 @@ def main(folder: Path, expected: int) -> int:
                   "| Snapshot | Exit | Verdict | Refusal | Identities |", "|---|---:|---|---|---:|"]
         for (sn, ex, vd, rs), n in sorted(why.items(), key=lambda kv: (-kv[1], str(kv[0]))):
             lines.append(f"| {sn} | {ex} | {vd} | {rs.replace('|', '/')} | {n} |")
+    leaf = [r for r in rows if r.get("cli_detail")]
+    if leaf:
+        lines += ["", "Verifier leaf failures, full text (first 1500 characters):", ""]
+        for r in leaf:
+            lines.append(f"* {r['snapshot']} {r['entry']} {r['model']} route={r['route']} exit={r['cli_exit']}: {r['cli_detail'][:1500]}")
     fails = collections.Counter(r["detail"][:60] for r in rows if r["route"] == "load-failure")
     if fails:
         lines += ["", "Load failures by detail:"] + [f"* {k}: {v}" for k, v in fails.most_common(15)]

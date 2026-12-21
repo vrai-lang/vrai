@@ -88,6 +88,19 @@ def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, ti
     return dict(route=kind, detail=text[:300] if kind == "budget-exhausted" else "", seconds=secs)
 
 
+def refusal(error: str) -> tuple[str, str]:
+    """Split a CLI error into a stable reason and the verifier's own text after ` exit N: `.
+
+    The reason drops elapsed times and byte counts so identical refusals group. The
+    detail keeps the leaf failure text (up to 4000 characters) that the reason cuts off.
+    """
+    error = re.sub(r"\s+", " ", error)
+    reason = re.sub(r"\d+(\.\d+)?(s| bytes)|\bpeak so far\b", "", error)
+    detail = error.split(" exit ", 1)[1][:4000] if " exit " in error else ""
+    reason = reason.split(" exit ")[0][-160:] if " exit " in reason else reason[:160]
+    return reason, detail
+
+
 def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("VRAI_CAPTURE", "LEAN_PATH", "ELAN_TOOLCHAIN")}
     started = time.monotonic()
@@ -107,13 +120,10 @@ def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) ->
     except ValueError:
         doc = {}
     verdict = doc.get("verdict")
-    error = re.sub(r"\s+", " ", str(doc.get("error") or ""))
-    # The refusal text without elapsed times and byte counts.
-    reason = re.sub(r"\d+(\.\d+)?(s| bytes)|\bpeak so far\b", "", error)
-    reason = reason.split(" exit ")[0][-160:] if " exit " in reason else reason[:160]
+    reason, detail = refusal(str(doc.get("error") or ""))
     return dict(cli_state=state, cli_exit=p.returncode if state == "exited" else None,
                 cli_past_continuation_gate=MARK in text or "issuing-contract" in text,
-                cli_verdict=verdict, cli_reason=reason,
+                cli_verdict=verdict, cli_reason=reason, cli_detail=detail,
                 cli_stderr_tail=re.sub(r"\s+", " ", " | ".join(text.strip().splitlines()[-2:]))[:240],
                 cli_seconds=round(time.monotonic() - started, 1))
 

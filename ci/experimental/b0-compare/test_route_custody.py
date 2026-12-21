@@ -86,5 +86,18 @@ class Producer(unittest.TestCase):
                 self.assertEqual(route_report.main(out, len(INVENTORY)), 0)
 
 
+class Refusal(unittest.TestCase):
+    def test_leaf_failure_text_survives_the_reason_cut(self) -> None:
+        error = "B1/B2 verifier Some(1): B0V1Select exit 1: B0V1Select.lean:9:2: error: (deterministic) timeout at whnf, maximum number of heartbeats"
+        reason, detail = route_check.refusal(error)
+        self.assertEqual(reason, "B1/B2 verifier Some(1): B0V1Select")
+        self.assertIn("(deterministic) timeout at whnf", detail)
+
+    def test_plain_refusal_has_no_detail(self) -> None:
+        reason, detail = route_check.refusal("unsupported: nested action continuation (Rust and IR evaluator order, #608)")
+        self.assertEqual(detail, "")
+        self.assertTrue(reason.startswith("unsupported"))
+
+
 if __name__ == "__main__":
     unittest.main()
