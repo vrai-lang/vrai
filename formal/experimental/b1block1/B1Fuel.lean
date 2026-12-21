@@ -6,17 +6,24 @@ open B1Feas Pipeline Pipeline.Lowering TypedTLA
 
 -- Exactly the recursive positions of the symmetric normalizer. Scalar
 -- subterms use structural recursion independent of this parameter.
-def height : Action → Nat
-  | .any xs => (xs.map height).foldr max 0 + 1
-  | .req _ a | .letAct _ _ a => height a + 1
-  | _ => 1
+-- Traverse the list structurally too, so closed comparisons reduce in
+-- the kernel without unfolding a well-founded fixpoint.
+mutual
+  def height : Action → Nat
+    | .any xs => heights xs + 1
+    | .req _ a | .letAct _ _ a => height a + 1
+    | _ => 1
+  def heights : List Action → Nat
+    | [] => 0
+    | a :: xs => max (height a) (heights xs)
+end
 
 theorem child {a : Action} {xs : List Action} (h : a ∈ xs) :
-    height a ≤ (xs.map height).foldr max 0 := by
+    height a ≤ heights xs := by
   induction xs with
   | nil => contradiction
   | cons b bs ih =>
-    simp only [List.map_cons,List.foldr_cons]
+    rw [heights]
     rcases List.mem_cons.mp h with rfl | ha
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih ha) (Nat.le_max_right _ _)

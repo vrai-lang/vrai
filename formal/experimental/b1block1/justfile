@@ -9,14 +9,44 @@ inventory lane lean lib out:
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1InventoryControls ../b1block1
 
 scope lane lean lib out:
-    for module in B1Lexical B1Scope B1Cross B1ScopeControls; do \
+    set -eu; for module in B1Lexical B1Scope B1Cross B1ScopeControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
     done
 
 replay lane lean lib out:
-    for module in B1Compare B1Choice B1Equiv FeasRows; do \
+    set -eu; for module in B1Compare B1Choice B1Equiv FeasRows; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module"; \
     done
-    for module in B1Fuel B1Named B1NamedControls; do \
+    set -eu; for module in B1Fuel B1Named B1NamedControls B1ReplayKernel; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block1; \
     done
+
+bounds-inputs install out:
+    python3 -B bounds.py "{{install}}" "{{out}}"
+    mkdir -p "{{out}}/widths"
+    set -eu; for width in 256 1024; do \
+        sed "s/1024/$width/g" B1Width.lean > "{{out}}/widths/B1Width$width.lean"; \
+    done
+
+bounds lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Repeated ../b1block1
+    set -eu; for width in 256 1024; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "B1Width$width" "{{out}}/widths"; \
+    done
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1WidthControls ../b1block1
+
+known-input install out source="renamed":
+    python3 -B known.py "{{install}}" "{{out}}" "{{source}}"
+
+known lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Known ../b1block1
+
+audit lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1BlockAudit ../b1block1
+
+# root contains the two original installations and their accepted freeze.
+freeze root out:
+    git diff --no-ext-diff --exit-code cd26ecc94 -- :/ ':(top,exclude)formal/experimental/b1feas' ':(top,exclude)formal/experimental/b1block1'
+    git diff --no-ext-diff --exit-code e54779372 -- :/ ':(top,exclude)formal/experimental/b1block1'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block-freeze.json"
+    cmp "{{out}}/block-freeze.json" "{{root}}/freeze.json"
