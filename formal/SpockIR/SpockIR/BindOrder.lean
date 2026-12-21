@@ -59,6 +59,18 @@ private def overflow := "undefined: integer overflow: 9223372036854775808"
 -- require enabled(self.wrap()) succeeds on the first continued yield.
 #guard events (run callee forward 3) == ["yield 9223372036854775807"]
 
+-- Same guard, environment and budget. First success accepts the yield, while
+-- exhaustive enabledness refuses and ordinary collection identifies the fault.
+#guard
+  let c := context callee forward
+  let args := [Val.struct 0 [.int i64max]]
+  let env := Env.ofArgs args 1
+  match evalF 32 c maxDepth env enabledWrap, evalS 32 c maxDepth env enabledWrap,
+      collect (outsF 31 c maxDepth 2 args) with
+  | .ok (.bool true), .error (.unsupported msg), .error (.undefined fault) =>
+    msg == symErr.msg && fault == "integer overflow: 9223372036854775808"
+  | _, _, _ => false
+
 -- The exhaustive observer must still see the later fault. Check the actual guard
 -- evaluation, before runActionS can turn any other failure into the same refusal.
 private def symmetricGuard (body : Step) (k : Step := forward) : String :=

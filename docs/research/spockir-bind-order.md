@@ -99,9 +99,14 @@ observer, or a proof that the observers agree on the inputs in question.
 
 ## Proof inventory at CP12
 
-The focused gate has 23 guards and 21 axiom reports. It imports
-`SpockIR.Equivariant` and exercises both enabledness observers. In particular
-the exhaustive observer distinguishes a clean stopped continuation (disabled)
+The focused gate has 24 guards and 21 axiom reports. It imports
+`SpockIR.Equivariant`. One paired guard evaluates the same expression with
+the same environment and budget. After a yield followed by overflow,
+`evalF` returns true, `evalS` refuses with `symErr` and full collection
+reports the exact overflow. On `36991ee83` only the first result differs,
+with `evalF` reporting overflow too.
+
+The exhaustive observer distinguishes a clean stopped continuation (disabled)
 from a stopped continuation followed by a callee fault (refusal). It refuses
 both orders of a success and a fault. Ordinary enabledness accepts the
 success-first order and reports the error in the other order.
