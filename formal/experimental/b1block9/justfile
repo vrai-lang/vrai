@@ -28,3 +28,21 @@ checks lane lean lib out:
     set -eu; for module in ActionControls ActionExercise ActionAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
     done
+
+# Extract only the generic assembly closure. Both source commits carry
+# the same setup tree. Reject a different setup before compiling anything.
+record-overlay out:
+    test "$(git -C ../../.. rev-parse 6917014ae1b8e5874e9e923e634257dbef937ac4:formal/experimental/b1setup)" = "$(git -C ../../.. rev-parse ddd98b99b0371a346d52057c674f6b764d724c34:formal/experimental/b1setup)"
+    mkdir "{{out}}/record"
+    git -C ../../.. archive 6917014ae1b8e5874e9e923e634257dbef937ac4:formal/experimental/b1record B1RecordSyntax.lean B1RecordPartition.lean B1RecordInput.lean B1RecordField.lean B1RecordPack.lean B1RecordSource.lean B1RecordSweep.lean B1RecordAssemble.lean B1RecordRun.lean | tar -x -C "{{out}}/record"
+
+records lane lean lib out:
+    just record-overlay "{{out}}"
+    set -eu; for module in B1RecordSyntax B1RecordPartition B1RecordInput B1RecordField B1RecordPack B1RecordSource B1RecordSweep B1RecordAssemble B1RecordRun; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/record"; \
+    done
+
+pair lane lean lib out:
+    set -eu; for module in ActionAssembly ActionMethods ActionSelect ActionRunBlock ActionPair ActionPairAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
+    done
