@@ -25,6 +25,7 @@ freeze root out:
     cmp ../../../spock/specs/die_hard.spock "{{out}}/die_hard/die_hard.spock"
     cmp ../b1block9/reservoir.spock "{{out}}/reservoir/reservoir.spock"
     cmp alarm.spock "{{out}}/alarm/alarm.spock"
+    cmp order.spock "{{out}}/order/order.spock"
 
 order install out:
     mkdir "{{out}}/order"
@@ -46,5 +47,24 @@ load lane lean lib out:
 
 requests lane lean lib out:
     set -eu; for module in ProductionInput ProductionRequests ProductionOrder ProductionPlan ProductionControls; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
+    done
+
+production lane lean lib out:
+    set -eu; for module in ProductionGlobals ProductionBounds ProductionEvidence ProductionChecked ProductionExports ProductionReplay ProductionAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
+    done
+
+# Optional downstream check, separately pinned from the production theorem.
+start-overlay out:
+    mkdir "{{out}}/optional"
+    git -C ../../.. archive a43ae8ffda83a066cb6c629595e197cd32a1621e:formal/experimental b1reach | tar -x -C "{{out}}/optional"
+
+start lane lean lib out:
+    just start-overlay "{{out}}"
+    set -eu; for module in B1BridgeRows B1BridgeStart B1BridgeReady; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/optional/b1reach"; \
+    done
+    set -eu; for module in ProductionStart ProductionStartExports ProductionStartAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block10; \
     done
