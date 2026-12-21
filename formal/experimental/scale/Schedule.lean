@@ -36,6 +36,6 @@ def localOnly (d : Proposal) (i : Nat) : Bool :=
   | _, _ => false
 
 def mark (label : String) : IO Unit := do
-  IO.FS.withFile "markers" .append fun f => f.putStrLn s!"{label} {← IO.monoNanosNow}"
+  IO.FS.withFile "markers" .append fun f => do f.putStrLn s!"{label} {← IO.monoNanosNow}"
 
 end F0029.Indexed
