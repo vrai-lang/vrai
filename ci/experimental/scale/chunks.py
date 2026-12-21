@@ -10,69 +10,7 @@ from pathlib import Path
 
 from bench import captures
 
-WIDTH = 64
-THREADS = 2
-LIMIT_KIB = 7 * 1024**2
-WALL = 90
-
-
-def audit(text: str, expected: list[str], namespace: str = "F0029.Indexed.Sample") -> None:
-    reports = re.findall(
-        rf"'{re.escape(namespace)}\.(\w+)' (?:depends on axioms:\s*\[([^\]]+)\]"
-        r"|does not depend on any axioms)$", text, re.M)
-    if sorted(name for name, _ in reports) != sorted(expected) or "sorry" in text:
-        raise ValueError("missing, repeated or incomplete proof")
-    for name, axs in reports:
-        if axs and set(axs.split(", ")) - {"propext", "Classical.choice", "Quot.sound"}:
-            raise ValueError(f"unexpected dependency for {name}: {axs}")
-
-
-def stop(peak: int, monitor: int, elapsed: float) -> str | None:
-    if peak + monitor > LIMIT_KIB:
-        return "memory"
-    return "timeout" if elapsed > WALL else None
-
-
-def packet(fast: bool = False, width: int = WIDTH) -> list[str]:
-    literal = "uniqueIR%" if fast else "indexedIR%"
-    return [
-        "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
-        "set_option maxHeartbeats 64000000", "set_option Elab.async false",
-        # Only the stock kernel consumes this literal. Code generation for
-        # the 5000-row definition exceeded the pinned recursion limit.
-        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := {literal} {width}",
-        'run_cmd do mark "ready"', "set_option Elab.async true",
-    ]
-
-
-def block(i: int, full: bool = True) -> str:
-    work = "piece" if full else "localOnly"
-    return f"theorem part{i} : {work} d {i} = true := by decide +kernel"
-
-
-def assembly(parts: list[str]) -> list[str]:
-    rest = f"(endSuffix (d := d) (k := {len(parts)}) rfl)"
-    for part in reversed(parts):
-        rest = f"(F0029.Indexed.cons {part} {rest})"
-    return [
-        "theorem accepted : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
-        "    CertifiedRun.cover c d.rows = .ok () :=",
-        f"  accepts (d := d) rfl (by decide +kernel) {rest}",
-        "theorem covered : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
-        "    CertifiedRun.CoverOK c d.rows :=",
-        "  by",
-        "    obtain ⟨c, load, h⟩ := accepted",
-        "    exact ⟨c, load, CertifiedRun.cover_ok h⟩",
-        "theorem verified : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
-        "    (∀ x, Pipeline.Lowering.IRReach c x → x ∈ d.rows) ∧",
-        "    Pipeline.Lowering.IRSafe c := safety (d := d) covered",
-    ]
-
-
-def module(lines: list[str], reports: list[str]) -> str:
-    lines.extend(f"#print axioms {name}" for name in reports)
-    lines.append("end F0029.Indexed.Sample")
-    return "\n".join(lines) + "\n"
+from chunk_plan import (LIMIT_KIB, THREADS, WALL, WIDTH, assembly, audit, block, module, packet, stop)
 
 
 def declaration(n: int, full: bool) -> tuple[str, list[str]]:

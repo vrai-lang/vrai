@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import chunks
+from chunk_plan import fingerprint, generate, intact, source_groups
 from bench import captures
 from process_budget import Budget, Deadline, monitor
 
@@ -47,70 +48,6 @@ def driver_sources(checker: Path) -> dict[str, str]:
         if name != "Wire":
             result[name] = (directory / f"{name}.lean").read_text()
     return result
-
-
-def source_groups(n: int) -> dict[str, str]:
-    """Split the independent proof. The kernel checks the final block count."""
-    if n < 1:
-        raise ValueError("empty source cover")
-    size = (n + 31) // 32
-    count = min(2, size)
-    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
-              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
-    parts = [f"sourcePart{i}" for i in range(size)]
-    result = {}
-    for i in range(count):
-        ids = range(i, size, count)
-        statements = [
-            f"theorem {parts[k]} : SourceIndex.piece packet.graph packet.id.model "
-            f"proposed {k} = true := by decide +kernel" for k in ids
-        ]
-        result[f"SourceGroup{i}"] = chunks.module(
-            ["import SourceSeed"] + header + statements, [parts[k] for k in ids])
-    rest = f"(SourceIndex.endSuffix (p := proposed) (k := {size}) rfl)"
-    for part in reversed(parts):
-        rest = f"(SourceIndex.cons {part} {rest})"
-    imports = [f"import {k}" for k in result]
-    result["SourceJoin"] = chunks.module(imports + header + [
-        "theorem sourceAll : SourceIndex.suffix packet.graph packet.id.model proposed 0 :=",
-        f"  {rest}",
-    ], ["sourceAll"])
-    return result
-
-
-def generate(n: int, count: int, fast: bool = False, *, width: int = chunks.WIDTH) -> dict[str, str]:
-    if n < 1 or width < 1 or not 1 <= count <= 4:
-        raise ValueError("out of range")
-    size = (n + width - 1) // width
-    count = min(count, size)
-    parts = [f"part{i}" for i in range(size)]
-    result = {"Seed": chunks.module(chunks.packet(fast, width), [])}
-    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
-              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
-    imports = []
-    for i in range(count):
-        name = f"Group{i}"
-        ids = range(i, size, count)
-        result[name] = chunks.module(["import Seed"] + header + [chunks.block(k) for k in ids],
-                                     [parts[k] for k in ids])
-        imports.append(f"import {name}")
-    result["Join"] = chunks.module(imports + header + chunks.assembly(parts),
-                                    ["covered", "verified"])
-    return result
-
-
-def fingerprint(path: Path) -> str:
-    with path.open("rb") as f:
-        h = sha256()
-        for buf in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(buf)
-        return h.hexdigest()
-
-
-def intact(files: dict[Path, str]) -> None:
-    for path, old in files.items():
-        if fingerprint(path) != old:
-            raise ValueError(f"changed during measurement: {path}")
 
 
 def execute(root: Path, n: int, count: int, fast: bool, driver: bool = False) -> None:

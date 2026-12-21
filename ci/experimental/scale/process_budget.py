@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import chunks
+import chunk_plan as chunks
 
 
 class Deadline(Exception):

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import chunks
 import shards
+from chunk_plan import CORE, core_groups, extended, phases
 from process_budget import Budget, Deadline, monitor
 
 
@@ -30,31 +31,6 @@ end F0029.RustSearch
 
 HERE = Path(__file__).resolve().parent
 SCALE = HERE.parents[2] / "formal/experimental/scale"
-
-
-def extended(base: dict[str, list[str]], additions: dict[str, str]) -> dict[str, list[str]]:
-    """Require the frozen graph as a subgraph through Wire, plus checked proof modules."""
-    if (base.keys() & additions.keys()) != {"B0V1Kernel"}:
-        raise ValueError("shadowed shared B0 imports")
-    edges = base.copy()
-    for name, text in additions.items():
-        deps = re.findall(r"^import ([\w.]+)$", text, re.M)
-        edges[name] = sorted({d for d in deps if d.split(".")[0] not in {"Lean", "Std", "Init"}})
-    if edges["Wire"] != base["B0V1Kernel"]:
-        raise ValueError("changed B0 quotation dependencies")
-    reachable = set()
-    todo = ["RustSearchVerify"]
-    while todo:
-        name = todo.pop()
-        if name in reachable:
-            continue
-        if name not in edges or name.startswith(("Pipeline.Surface.Tr", "Pipeline.Surface.Verify")):
-            raise ValueError(f"unexpected source dependency {name}")
-        reachable.add(name)
-        todo.extend(edges[name])
-    if reachable != edges.keys():
-        raise ValueError("incomplete verified closure")
-    return edges
 
 
 def library() -> dict[str, str]:
@@ -89,63 +65,19 @@ def build(out: Path) -> None:
     print("B0_SUPPORT", budget.elapsed(), budget.peak + monitor())
 
 
-CORE = {
-    "CorePlan": ["exactTree", "globalCheck"],
-    "CoreBind": ["exactOrder"],
-    "Mapping": ["mapped"],
-    "Translated": ["exactModel", "orderedTree", "translated"],
-}
-
-
-def core_groups(n: int) -> dict[str, str]:
-    """Only checkParts may advance the offset. Never check a leftover tail as a whole."""
-    if n < 1:
-        raise ValueError("empty core plan")
-    widths = [min(32, n - i) for i in range(0, n, 32)]
-    workers = min(2, len(widths))
-    header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
-              "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
-    result = {}
-    for i in range(workers):
-        ids = range(i, len(widths), workers)
-        body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
-                " = true := by decide +kernel" for k in ids]
-        result[f"CoreGroup{i}"] = chunks.module(["import CorePlan"] + header + body,
-                                              [f"corePart{k}" for k in ids])
-    proof = "coreEnd"
-    for i in reversed(range(len(widths))):
-        proof = f"(Certificate.checkParts {widths[i]} corePart{i} {proof})"
-    result["CoreJoin"] = chunks.module([f"import {k}" for k in result] + header + [
-        f"theorem exhausted : table.toList.drop {n} = [] := by decide +kernel",
-        f"theorem coreEnd : Certificate.remaining planCore.1 table {n} = true := by",
-        "  rw [Certificate.remaining, exhausted]", "  rfl",
-        "theorem coreAll : Certificate.remaining planCore.1 table 0 = true :=",
-        f"  {proof}",
-    ], ["exhausted", "coreEnd", "coreAll"])
-    return result
-
-
-def additions(n: int, front: Path) -> dict[str, str]:
+def static(front: Path) -> dict[str, str]:
     proof = {"Wire": wire(front)}
-    proof.update(shards.generate(n, 2, True, width=16))
     for name in dict.fromkeys([*shards.DRIVER, *CORE]):
         if name not in ("Wire", "Complete"):
             folder = "b0" if name in CORE or name == "Loaded" else "driver"
             proof[name] = (SCALE / folder / f"{name}.lean").read_text()
-    proof.update(shards.source_groups(n))
-    proof.update(core_groups(n))
     proof["B0V1Kernel"] = (SCALE / "b0/B0V1Kernel.lean").read_text()
     return proof
 
 
-def phases(names: list[str]) -> list[list[str]]:
-    groups = [key for key in names if key.startswith("Group")]
-    source = [key for key in names if key.startswith("SourceGroup")]
-    core = [key for key in names if key.startswith("CoreGroup")]
-    return [["B0V1Select"], ["Seed"], ["Wire", *groups], ["Join"], ["Attach"],
-            ["Mapping", "RowCount", "CorePlan"], ["Loaded", "Shape", "SourceSeed"],
-            ["CoreBind"], core, ["CoreJoin", *source], ["SourceJoin"], ["Independent", "Translated"],
-            ["B0V1Kernel"], ["RustSearchVerify"], ["B0V1Audit"]]
+def additions(n: int, front: Path) -> dict[str, str]:
+    return {**static(front), **shards.generate(n, 2, True, width=16),
+            **shards.source_groups(n), **core_groups(n)}
 
 
 def run(out: Path, root: Path, n: int, *, ir_only: bool = False) -> None:

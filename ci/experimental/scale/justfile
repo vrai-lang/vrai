@@ -192,7 +192,7 @@ source-only out: (capture out)
 
 # The frozen source profile is built from a second checkout at an exact
 # commit. Instrument a disposable copy of the Rust test target only.
-rotation-install out: test-accounting
+rotation-install out mode="probe": test-accounting
     #!/usr/bin/env bash
     set -euo pipefail
     export LC_ALL=C
@@ -206,11 +206,16 @@ rotation-install out: test-accounting
     mkdir "$out" "$out/repo"
     git -C "$frozen" archive "$sha" | tar -x -C "$out/repo"
     echo "B0_BASE $sha host $RUNNER_OS $RUNNER_ARCH $ImageOS $ImageVersion"
-    python3 -IB column_build.py "$out"
+    mode={{quote(mode)}}
     lscpu
     export CARGO_TARGET_DIR="$out/target" VRAI_B3_INSTALL="$out/install"
     unset VRAI_CAPTURE
     start=$SECONDS
+    if [[ "$mode" = issue ]]; then
+        /usr/bin/time -f 'B0_LIBRARY %e wall %M peak_KiB' python3 -B issue_build.py "$out"
+    else
+    [[ "$mode" = probe ]]
+    python3 -IB column_build.py "$out"
     (cd "$out/repo/formal/experimental/f0029"; /usr/bin/time -f 'B0_LIBRARY %e wall %M peak_KiB' python3 -IB - "$VRAI_B3_INSTALL" <<'PY'
     from pathlib import Path
     import runpy
@@ -218,6 +223,7 @@ rotation-install out: test-accounting
     runpy.run_path("rust_search_stage.py")["install"](Path(sys.argv[1]), source=True)
     PY
     )
+    fi
     export VRAI_B3_SEAL
     VRAI_B3_SEAL=$(cat "$out/install/seal")
     [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
@@ -229,10 +235,11 @@ rotation-install out: test-accounting
         { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$out/install/checker/sources.sha256" "$out/install/seal"; } > "$out/install/build.txt")
     echo B0_INSTALL $((SECONDS - start))
     cat "$out/install/build.txt"
+    cp rotation.spock "$out/"
+    if [[ "$mode" = issue ]]; then exit 0; fi
     tests=spock/crates/spock/src/certified_strict/search/packet/tests
     cp "$root/$tests/rotation.rs" "$out/repo/$tests/"
     echo 'mod rotation;' >> "$out/repo/$tests.rs"
-    cp rotation.spock "$out/"
     export VRAI_SCALE_WORK="$out"
     args=(--locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence)
     (cd "$out/repo/spock"; /usr/bin/time -f 'B0_HARNESS %e wall %M peak_KiB' cargo +1.97 test "${args[@]}" --no-run)
@@ -240,3 +247,6 @@ rotation-install out: test-accounting
 
 rotation out: (rotation-install out)
     python3 -B -u rotation.py {{quote(out)}}
+
+issue out: (rotation-install out 'issue')
+    python3 -B -u issue_gate.py {{quote(out)}}

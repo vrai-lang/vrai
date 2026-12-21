@@ -96,3 +96,26 @@ class CoreBlocks(unittest.TestCase):
                         rows.extend(range(int(first), int(first) + int(width)))
             self.assertEqual(sorted(rows), list(range(n)))
             self.assertIn(f"table.toList.drop {n} = []", modules["CoreJoin"])
+
+
+class Issuance(unittest.TestCase):
+    def test_issued_theorem_needs_each_ragged_last_block_and_its_exact_owner(self):
+        from issue import require_used
+        prefix = "F0029.Indexed.Sample."
+        pairs = [(prefix + name, owner) for name, owner in [
+            ("joined", "Attach"), ("accepted", "Join"), ("independent", "Independent"),
+            ("translated", "Translated"), ("sourceAll", "SourceJoin"), ("coreAll", "CoreJoin"),
+            ("part0", "Group0"), ("part1", "Group1"), ("part2", "Group0"),
+            ("sourcePart0", "SourceGroup0"), ("sourcePart1", "SourceGroup1"),
+            ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup1")]]
+        pairs.append(("F0029.RustSearch.Kernel.established", "B0V1Kernel"))
+        require_used(33, pairs)
+        for i, (name, _) in enumerate(pairs):
+            other = pairs[:i] + pairs[i+1:]
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "absent"):
+                    require_used(33, other)
+                with self.assertRaisesRegex(ValueError, "absent"):
+                    require_used(33, other + [(name, "Wire")])
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    require_used(33, pairs + [(name, "Wire")])
