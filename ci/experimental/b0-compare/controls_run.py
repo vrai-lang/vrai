@@ -68,7 +68,7 @@ def reference(checker: Path, round_: Path, report: dict, packets: dict[str, byte
 def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
     (round_ / "reports").mkdir(parents=True)
     (round_ / "logs").mkdir()
-    rows, bad = [], 0
+    rows = []
     for model in pairing.MODELS:
         report, stderr = round_ / "reports" / f"{model}.json", round_ / "logs" / f"{model}.stderr"
         stage = round_ / "tmp" / model
@@ -85,16 +85,13 @@ def main(root: Path, fixtures: Path, round_: Path, checker: Path) -> int:
                    expected_strict_exit=strict_exit, expected_engine_exit=engine_exit, expected_verdict=verdict,
                    report=doc)
         row["reference"] = reference(checker, round_, doc, packets) if contract == "vrai.b0-source/1" and rc in (0, 1) else None
-        if row["reference"] is not None:
-            row["pair"] = pairing.pair(doc, rc, row["reference"], wall, peak, report.stat().st_size)
-        row["problems"] = pairing.judge(model, rc, doc)
-        ok = not row["problems"]
-        bad += not ok
-        row["as_expected"] = ok
+        row["pair"] = pairing.recompute(row)
+        row["problems"] = pairing.row_problems(row)
+        row["as_expected"] = not row["problems"]
         rows.append(row)
     (round_ / "controls.json").write_text(json.dumps(rows, indent=1, sort_keys=True) + "\n")
     print(json.dumps([{k: v for k, v in r.items() if k not in ("report", "reference")} for r in rows], indent=1))
-    return 1 if bad else 0
+    return 1 if pairing.verify(rows) else 0
 
 
 if __name__ == "__main__":

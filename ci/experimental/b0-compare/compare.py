@@ -77,8 +77,11 @@ def controls(path: Path, out: Path) -> int:
              "| Model | Contract | Strict exit | Source verdict | Legacy verdict | Wall s | Peak bytes | Receipt bytes | Disagreement |",
              "|---|---|---:|---|---|---:|---:|---:|---|"]
     for r in rows:
-        p = r.get("pair")
-        lines.append(f"| {r['model']} | {r['contract']} | {r['strict_exit']} | {r['report'].get('verdict')} | "
+        if r.get("model") not in pairing.EXPECT:
+            continue
+        p = pairing.recompute(r)
+        contract = (r["report"].get("claim") or {}).get("contract")
+        lines.append(f"| {r['model']} | {contract} | {r['strict_exit']} | {r['report'].get('verdict')} | "
                      f"{p['legacy_verdict'] if p else 'no pair (recording contract)'} | {r['wall_s']} | {r['peak_bytes']} | "
                      f"{r['receipt_bytes']} | {(p['disagreement'] or 'none') if p else 'n/a'} |")
     lines += ["", f"Control problems: {len(problems)}"] + [f"* {x}" for x in problems]

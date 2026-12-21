@@ -6,13 +6,15 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import compare
+import controls_run
 from pairing import pair, verify
 
 REPORT = dict(verdict="certified", exit=0, engine=dict(exit=0), claim=dict(contract="vrai.b0-source/1", input="a" * 64, model="m",
                                               result=dict(kind="closure", entries=2)))
-REF = dict(status="certified", wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model="m",
+REF = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model="m",
                                                                     result=dict(kind="closure", entries=2)))
 
 
@@ -37,6 +39,14 @@ class Pairing(unittest.TestCase):
     def test_missing_or_failed_reference_is_never_agreement(self) -> None:
         self.assertIn("missing", pair(REPORT, 0, None, 1.0, 2, 3)["disagreement"])
         self.assertIn("failed", pair(REPORT, 0, dict(status="failed"), 1.0, 2, 3)["disagreement"])
+
+    def test_certified_status_with_a_failing_exit_is_not_agreement(self) -> None:
+        for exit_ in (150, None):
+            ref = copy.deepcopy(REF)
+            ref["exit"] = exit_
+            if exit_ is None:
+                del ref["exit"]
+            self.assertIn("legacy reference", pair(REPORT, 0, ref, 1.0, 2, 3)["disagreement"] or "", exit_)
 
     def test_packet_identity_difference(self) -> None:
         ref = copy.deepcopy(REF)
@@ -72,7 +82,7 @@ class Pairing(unittest.TestCase):
 def control(model: str, verdict: str, strict: int, engine: int, kind: str, contract: str) -> dict:
     claim = dict(contract=contract, input="a" * 64, model=model, result=dict(kind=kind, name="x", slot=1, occurrence=0, traceStates=2))
     report = dict(verdict=verdict, exit=strict, engine=dict(exit=engine), claim=claim)
-    ref = dict(status="certified", wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model=model, result=claim["result"]))
+    ref = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model=model, result=claim["result"]))
     return dict(model=model, strict_exit=strict, wall_s=1.0, peak_bytes=2, receipt_bytes=3, report=report, reference=ref)
 
 
@@ -113,6 +123,18 @@ class Controls(unittest.TestCase):
         rows[0]["strict_exit"] = 5
         self.assertTrue(verify(rows))
 
+    def test_reference_exit_is_checked_from_evidence(self) -> None:
+        rows = good_controls()
+        rows[2]["reference"] = None
+        rows[0]["reference"]["exit"] = 150
+        self.assertTrue(any("b0_safe pair" in p for p in verify(rows)))
+
+    def test_continuation_free_claim_must_match_its_verdict(self) -> None:
+        rows = good_controls()
+        rows[2]["reference"] = None
+        rows[2]["report"]["claim"]["result"] = dict(kind="invariant", name="x", slot=1, occurrence=0, traceStates=2)
+        self.assertTrue(any(p.startswith("continuation_free") for p in verify(rows)))
+
     def test_paired_result_is_recomputed(self) -> None:
         rows = good_controls()
         rows[1]["reference"]["claim"]["result"] = dict(kind="closure", entries=2)
@@ -132,12 +154,72 @@ class ControlReport(unittest.TestCase):
     def test_empty_control_list_exits_nonzero(self) -> None:
         self.assertEqual(self.run_report([]), 1)
 
+    def test_rendered_pair_is_recomputed_from_evidence(self) -> None:
+        rows = good_controls()
+        rows[2]["reference"] = None
+        for r in rows:
+            r["contract"] = r["report"]["claim"]["contract"]
+            r["pair"] = dict(legacy_verdict=r["report"]["verdict"], disagreement=None)
+        rows[1]["reference"]["claim"]["result"] = dict(kind="closure", entries=2)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "controls.json"
+            path.write_text(json.dumps(rows))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(compare.controls(path, Path(d) / "out"), 1)
+            line = next(l for l in (Path(d) / "out/controls.md").read_text().splitlines() if l.startswith("| b0_bad "))
+        self.assertIn("| certified | ", line)
+        self.assertIn("result differs", line)
+
     def test_complete_expected_controls_exit_zero(self) -> None:
         rows = good_controls()
         rows[2]["reference"] = None
         for r in rows:
             r["contract"] = r["report"]["claim"]["contract"]
         self.assertEqual(self.run_report(rows), 0)
+
+
+class ControlsRun(unittest.TestCase):
+    """controls_run.main, with doubles only for the child processes it starts."""
+
+    def run_main(self, legacy_result: dict) -> tuple[int, list[dict]]:
+        expected = {m: control(m, *args) for m, *args in (
+            ("b0_safe", "certified", 0, 0, "closure", "vrai.b0-source/1"),
+            ("b0_bad", "certified_violation", 1, 12, "invariant", "vrai.b0-source/1"),
+            ("continuation_free", "certified", 0, 0, "closure", "vrai.recording/1"))}
+
+        def child(cmd, cwd=None, stdout=None, stderr=None, env=None, watch=None):
+            if cmd[0].endswith("spock"):
+                model = cmd[cmd.index("--model") + 1]
+                digest = {"b0_safe": "a", "b0_bad": "b"}.get(model, "c") * 64
+                report = copy.deepcopy(expected[model]["report"])
+                report["claim"]["input"] = digest
+                report["order"] = dict(packet_sha256=digest)
+                stdout.write(json.dumps(report).encode())
+                stdout.close()
+                return expected[model]["strict_exit"], 1.0, 2, {digest: b"{}"}
+            stdout.write(b"certified\n")
+            stdout.close()
+            model = "b0_safe" if cwd.name.startswith("a") else "b0_bad"
+            result = legacy_result if model == "b0_bad" else expected[model]["report"]["claim"]["result"]
+            (cwd / "claim.json").write_text(json.dumps(dict(input=cwd.name, model=model, result=result)))
+            return 0, 1.0, 2, {}
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "checker").mkdir()
+            (root / "checker/manifest.json").write_text(json.dumps(dict(python="python3")))
+            with mock.patch.object(controls_run, "timed", child), contextlib.redirect_stdout(io.StringIO()):
+                code = controls_run.main(root, root / "fixtures", root / "round", root / "checker")
+            return code, json.loads((root / "round/controls.json").read_text())
+
+    def test_agreeing_pairs_pass_the_run(self) -> None:
+        code, rows = self.run_main(control("b0_bad", "certified_violation", 1, 12, "invariant", "")["report"]["claim"]["result"])
+        self.assertEqual((code, [r["as_expected"] for r in rows]), (0, [True, True, True]))
+
+    def test_disagreeing_pair_fails_the_run(self) -> None:
+        code, rows = self.run_main(dict(kind="closure", entries=2))
+        self.assertEqual(code, 1)
+        self.assertFalse(next(r for r in rows if r["model"] == "b0_bad")["as_expected"])
 
 
 if __name__ == "__main__":
