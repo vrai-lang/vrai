@@ -153,6 +153,8 @@ def reference_files(case: Case) -> list[str]:
     """The hand-written reference statements for a case's endpoints."""
     if case.name.startswith("rust_"):
         return ["rust"]
+    if case.name.startswith("b0_"):
+        return ["b0"]
     if case.name.startswith("m82_"):
         return ["m82", case.name]
     if case.name.startswith("finite_"):
