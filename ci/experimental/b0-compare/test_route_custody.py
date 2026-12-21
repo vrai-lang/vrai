@@ -228,6 +228,17 @@ class Stage(unittest.TestCase):
         row = strict_cli("the model did not load: unsupported ghost fields")
         self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("unknown", None))
 
+    def test_leaf_heartbeat_timeout_is_a_verifier_failure_not_a_decoder_divergence(self) -> None:
+        row = strict_cli("B1/B2 verifier Some(1): B0V1Select exit 1: B0V1Select.lean:9:2: error: "
+                         "(deterministic) timeout at whnf, maximum number of heartbeats")
+        self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"], row.get("cli_leaf")),
+                         ("verifier-failure", True, "B0V1Select"))
+
+    def test_unrelated_unsupported_refusal_is_not_the_continuation_refusal(self) -> None:
+        for error in ("unsupported: ghost fields", "unsupported: nested action continuation in a spec"):
+            row = strict_cli(error)
+            self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("unknown", None), error)
+
     def test_certified_report_is_past_the_gate(self) -> None:
         row = strict_cli(None, verdict="certified", code=0)
         self.assertEqual((row.get("cli_stage"), row["cli_past_continuation_gate"]), ("certified", True))

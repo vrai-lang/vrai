@@ -121,15 +121,22 @@ def refusal(error: str) -> tuple[str, str]:
 
 CERTIFIED = ("certified", "certified_violation")
 LEAF_ERROR = re.compile(r"B1/B2 verifier (?:Some\(-?\d+\)|None): ([A-Za-z0-9_]+) exit -?\d+: ")
+# The leaf's first Lean error is a throw of the candidate's SpockIR JSON decoders
+# (SpockIR/Json.lean `unknown Type`, `unknown TypeDefKind`; SpockIR/ValueJson.lean `unsupported value`).
+DECODER_ERROR = re.compile(r"[A-Za-z0-9_]+\.lean:\d+:\d+: error: (?:unknown Type|unknown TypeDefKind|unsupported value) \S")
+# The one continuation refusal, verbatim from the candidate's certified_strict/order.rs (#608).
+CONTINUATION_REFUSAL = "unsupported: nested action continuation (Rust and IR evaluator order, #608)"
 
 
 def stage(state: str, doc: dict, stderr: str) -> tuple[str, bool | None, str | None]:
     """Where the strict CLI stopped, from its JSON report: (stage, past continuation gate, verifier leaf).
 
     The B1/B2 verifier runs only after the continuation eligibility gate (search.rs), and its
-    failure reaches the report's error, not the outer stderr. So a verifier-leaf error is past
-    the gate and is a decoder divergence; `unsupported: ...` is a continuation refusal; anything
-    else is unknown, and the gate is then known only if stderr shows the premises passing.
+    failure reaches the report's error, not the outer stderr. So any verifier error is past the
+    gate. It is a decoder divergence only when the leaf's Lean error is a SpockIR decoder throw;
+    any other verifier error (a heartbeat timeout, say) is a verifier-failure. Only the exact
+    #608 refusal is a continuation refusal. Anything else is unknown, and the gate is then known
+    only if stderr shows the premises passing.
     """
     error = str(doc.get("error") or "")
     seen = True if MARK in stderr or "issuing-contract" in stderr else None
@@ -138,11 +145,11 @@ def stage(state: str, doc: dict, stderr: str) -> tuple[str, bool | None, str | N
     if doc.get("verdict") in CERTIFIED:
         return "certified", True, None
     leaf = LEAF_ERROR.match(error)
-    if leaf:
+    if leaf and DECODER_ERROR.match(error[leaf.end():]):
         return "decoder-divergence", True, leaf.group(1)
     if error.startswith("B1/B2 verifier"):
-        return "verifier-failure", True, None
-    if error.startswith("unsupported:"):
+        return "verifier-failure", True, leaf.group(1) if leaf else None
+    if error.strip() == CONTINUATION_REFUSAL:
         return "continuation-refusal", False, None
     return "unknown", seen, None
 
