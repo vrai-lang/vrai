@@ -14,8 +14,14 @@ scheduled lane lean lib out:
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block11; \
     done
 
-# Add only the reviewed proof slices to the existing Block 10 + scheduled library.
+# Apply the local symbolic permutation proof only to the extracted cover module.
+cover-source out:
+    git show 74f986d5234bb2b6c8a9521555110e9caf2c4dfa:formal/experimental/b1safecover/B1SafeCover.lean > "{{out}}/B1SafeCover.lean"
+    cd "{{out}}" && git apply "{{justfile_directory()}}/B1SafeCover.patch"
+
 bridges lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Order ../b1block11
+    just cover-source "{{out}}"
     set -eu; for module in B1BridgeEdges B1BridgeReach B1SafetySlots B1SafetyDiagnosis B1SafetyLocal B1Safety B1SafetyProduced B1ViolationScan B1ViolationSite B1ViolationPath B1Violation B1ViolationRows B1RowLayout B1RowProjection B1RowList B1RowScheduled B1SafeCover; do \
         case "$module" in \
             B1Bridge*) sub=b1reach ;; B1Safety*) sub=b1safety ;; \
@@ -23,8 +29,9 @@ bridges lane lean lib out:
             B1SafeCover) sub=b1safecover ;; \
         esac; \
         pin=14db4ff9bb5625e4eb429215e6b8aa2d65dbcfb2; \
-        if test "$sub" = b1safecover; then pin=74f986d5234bb2b6c8a9521555110e9caf2c4dfa; fi; \
-        git show "$pin:formal/experimental/$sub/$module.lean" > "{{out}}/$module.lean"; \
+        if test "$sub" != b1safecover; then \
+            git show "$pin:formal/experimental/$sub/$module.lean" > "{{out}}/$module.lean"; \
+        fi; \
         (cd "{{out}}" && python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -s65536 -DwarningAsError=true -o "$module.olean" "$module.lean"); \
     done
 
@@ -69,6 +76,7 @@ reservation install out mode="check":
 
 reservation-recheck lane lean lib out:
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Matrix ../b1block11
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Pins ../b1block11
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Recheck ../b1block11
 
 # Worklist proof on the second quoted inputs, then the two-read gate and audits.

@@ -16,7 +16,8 @@ private def reread (edit : String) : IO Wrapper := do
   | "capture" => return {w with capture := marker '8'}
   | _ => throw (IO.userError "unknown wrapper control")
 
-elab "quotedRead% " edit:str : term => quoteWrapper (reread edit.getString)
+elab "quotedRead% " edit:str : term => do
+  return Lean.toExpr (← reread edit.getString)
 
 set_option maxRecDepth 32768
 set_option maxHeartbeats 16000000

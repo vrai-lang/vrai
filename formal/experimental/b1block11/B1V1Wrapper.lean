@@ -23,8 +23,11 @@ def propose (expected : CertifiedRun.Identity) (e : Retained) (p : Packet) (l : 
   let ⟨t,_⟩ ← components expected e p l
   return ⟨e,p,t⟩
 
-def quoteWrapper (read : IO Wrapper) : Lean.Elab.Term.TermElabM Lean.Expr := do
-  return Lean.toExpr (← read)
+-- Preserve the original JSON text across reads, including any nested
+-- graph and program data erased by the semantic projections.
+structure WireRead extends Wrapper where
+  raw : String
+  deriving Lean.ToExpr
 
 def Wrapper.confirms (expected : CertifiedRun.Identity) (l : Layout) (w : Wrapper) : Bool :=
   match components expected w.toRetained w.packet l with

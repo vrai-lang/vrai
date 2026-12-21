@@ -62,8 +62,44 @@ structure Certifies (tag : String) (g : Graph) (c : Scope.Invocation)
     | .invariant r => NamedClaim g c l r ss
     | .closure n => CoverClaim g c l n ss
 
-theorem Certifies.unique {tag g c l l' t t' ss ss'}
-    (a : Certifies tag g c l t ss) (b : Certifies tag g c l' t' ss') : l = l' :=
-  (a.bound.unique b.bound).1
+-- For one chronological trace the engine's final diagnosis is functional.
+-- The range prefix then fixes the written ordinal, even with repeated names.
+private theorem NamedClaim.unique {g c l r r' ss}
+    (a : NamedClaim g c l r ss) (b : NamedClaim g c l r' ss) : r = r' := by
+  have left := a.engineNames
+  have right := b.engineNames
+  have slot : r.slot = r'.slot := by
+    unfold EngineNames at left right
+    split at left
+    · next _ _ _ loaded last =>
+        rw [loaded,last] at right
+        exact Failure.predicateFalse.inj (Option.some.inj (Res.ok.inj (left.symm.trans right)))
+    · contradiction
+  have idx := Nat.add_left_cancel (a.offset.symm.trans (slot.trans b.offset))
+  obtain ⟨x,xs,_,_,nx,_⟩ := a.request
+  obtain ⟨y,ys,_,_,ny,_⟩ := b.request
+  rw [idx] at xs
+  cases Option.some.inj (xs.symm.trans ys)
+  have len := a.count.symm.trans b.count
+  have name := nx.trans ny.symm
+  cases r
+  cases r'
+  exact NamedReport.mk.injEq .. |>.mpr ⟨name,idx,slot,len⟩
 
+-- The rows, graph and invocation are fixed. Different valid covers may
+-- have different sizes, and a violation can have more than one trace.
+theorem Certifies.unique {tag tag' g c l l' t t' ss}
+    (a : Certifies tag g c l t ss) (b : Certifies tag' g c l' t' ss) :
+    tag = tag' ∧ l = l' ∧ t = t' := by
+  cases (a.bound.unique b.bound).1
+  refine ⟨a.issuer.trans b.issuer.symm,rfl,?_⟩
+  have x := a.verdict
+  have y := b.verdict
+  cases t <;> cases t'
+  · exact congrArg Report.invariant (NamedClaim.unique x y)
+  · exact (x.refutes y.safe).elim
+  · exact (y.refutes x.safe).elim
+  · exact congrArg Report.closure (x.count.symm.trans y.count)
+
+#print axioms Certifies.unique
 end B1.V1.Scheduled

@@ -1,4 +1,4 @@
-import B1V1Matrix
+import B1V1Pins
 
 /- First read. The fixture parent contributes the expected identity.
    Kernel reduction recomputes the layout, issuer check, production and
@@ -15,9 +15,9 @@ def meterInput := matrixRead% "front"
 def jugInput := matrixRead% "die_hard"
 
 theorem reclassified :
-    rotor.confirmed rotor.packet.id = true ∧
-    meterInput.confirmed meterInput.packet.id = true ∧
-    jugInput.confirmed jugInput.packet.id = true :=
+    rotor.confirmed Pins.rotor = true ∧
+    meterInput.confirmed Pins.meter = true ∧
+    jugInput.confirmed Pins.die = true :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 theorem reports :
@@ -27,11 +27,11 @@ theorem reports :
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 private def changed (f : Packet → Packet) : Bool :=
-  ({rotor with packet := f rotor.packet} : Wrapper).confirmed rotor.packet.id
+  ({rotor with packet := f rotor.packet} : WireRead).confirmed Pins.rotor
 
 theorem stale :
     changed (fun p => {p with graph := {p.graph with entry := ""}}) = false ∧
-    ({rotor with issuer := "vrai.recording/1"} : Wrapper).confirmed rotor.packet.id = false ∧
+    ({rotor with issuer := "vrai.recording/1"} : WireRead).confirmed Pins.rotor = false ∧
     changed (fun p => {p with requests := p.requests.reverse}) = false :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 

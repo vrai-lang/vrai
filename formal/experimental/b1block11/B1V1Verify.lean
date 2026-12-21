@@ -21,12 +21,12 @@ theorem diePlain : Ordinary die.packet.graph die.packet.call := by b1_ordinary
 theorem meterPlain : Ordinary meter.packet.graph meter.packet.call := by b1_ordinary
 theorem rotorPlain : Ordinary rotor.packet.graph rotor.packet.call := by b1_ordinary
 
--- The fixture's first requested identity stands in for a parent pin.
+-- Both reads use the fixed fixture parent identity.
 -- The right side is quoted independently, including all envelope fields.
 theorem verified :
-    Verified Sample.jugInput.packet.id Sample.jugInput die ∧
-    Verified Sample.meterInput.packet.id Sample.meterInput meter ∧
-    Verified Sample.rotor.packet.id Sample.rotor rotor := by
+    Verified Pins.die Sample.jugInput die ∧
+    Verified Pins.meter Sample.meterInput meter ∧
+    Verified Pins.rotor Sample.rotor rotor := by
   exact ⟨Kernel.establish Sample.reclassified.2.2 (by kernel_rfl) diePlain,
     Kernel.establish Sample.reclassified.2.1 (by kernel_rfl) meterPlain,
     Kernel.establish Sample.reclassified.1 (by kernel_rfl) rotorPlain⟩

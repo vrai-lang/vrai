@@ -11,26 +11,36 @@ set_option pp.maxSteps 150
 
 -- Retain the same test digest on purpose. There is no second VM run.
 -- Recompute the proposal from the mutated rows on each independent read.
-private def reverseRead : IO Wrapper := do
-  let raw ← IO.FS.readFile "captures/orbit/matrix-packet.json"
-  let (e,p) ← IO.ofExcept (Lean.Json.parse raw >>= Matrix.decodeFixture)
-  let .closure xs := p.answer | throw (IO.userError "expected cover")
-  let q := {p with answer := .closure xs.reverse}
-  let some l := layoutOf q | throw (IO.userError "missing source layout")
-  IO.ofExcept (propose p.id e q l)
+private def orbitInput : IO String := IO.FS.readFile "captures/orbit/matrix-packet.json"
 
-elab "reverseRead%" : term => quoteWrapper reverseRead
+private def reverseRead : IO String := do
+  let raw ← IO.ofExcept (Lean.Json.parse (← orbitInput))
+  let xs ← IO.ofExcept (raw.getObjValAs? (Array Lean.Json) "cover")
+  return (raw.setObjVal! "cover" (.arr xs.reverse)).compress
+
+elab "reverseRead%" : term => quoteWrapper Pins.rotor reverseRead
+
+-- The same decoded JSON at two different text inputs. Even if every
+-- typed projection agrees, the second read must retain the whole input.
+elab "paddedRead%" : term => quoteWrapper Pins.rotor (do return " " ++ (← orbitInput))
+
+def padded := paddedRead%
+
+theorem textOnly : padded.toWrapper = Sample.rotor.toWrapper ∧
+    ¬ Verified Pins.rotor Sample.rotor padded := by
+  refine ⟨by kernel_rfl,fun h => ?_⟩
+  exact (by decide +kernel : padded.raw ≠ Sample.rotor.raw) (congrArg WireRead.raw h.same)
 
 def firstRev := reverseRead%
 def secondRev := reverseRead%
 
-private def rows (w : Wrapper) : List SpockIR.Val :=
+private def rows (w : WireRead) : List SpockIR.Val :=
   match w.packet.answer with
   | .closure xs => xs
   | _ => []
 
 theorem reverseValid :
-    Verified Sample.rotor.packet.id firstRev secondRev :=
+    Verified Pins.rotor firstRev secondRev :=
   Kernel.establish (by decide +kernel) (by kernel_rfl) Run.rotorPlain
 
 theorem permuted :
@@ -43,8 +53,8 @@ theorem permuted :
 -- Each order works separately. A sorted index or a summary check alone
 -- would miss the difference between these two packets.
 theorem noCross :
-    ¬ Verified Sample.rotor.packet.id Sample.rotor secondRev ∧
-    ¬ Verified Sample.rotor.packet.id firstRev Run.rotor := by
+    ¬ Verified Pins.rotor Sample.rotor secondRev ∧
+    ¬ Verified Pins.rotor firstRev Run.rotor := by
   refine ⟨fun h => permuted.2.1 (congrArg rows h.same),fun h => ?_⟩
   exact permuted.2.1 (congrArg rows
     (reverseValid.same.trans (h.same.symm.trans Run.verified.2.2.same)))
@@ -52,48 +62,48 @@ theorem noCross :
 def edited := {Run.rotor with capture := Sample.marker 'a'}
 
 theorem captureOnly :
-    edited.confirmed Sample.rotor.packet.id = true ∧
+    edited.confirmed Pins.rotor = true ∧
     (edited.packet,edited.result) = (Sample.rotor.packet,Sample.rotor.result) ∧
-    ¬ Verified Sample.rotor.packet.id Sample.rotor edited := by
+    ¬ Verified Pins.rotor Sample.rotor edited := by
   refine ⟨by decide +kernel,by kernel_rfl,fun h => ?_⟩
   exact (by decide +kernel : edited.capture ≠ Sample.rotor.capture)
     (congrArg (·.capture) h.same)
 
-private def reason (w : Wrapper) (p : Packet) : String :=
+private def reason (expected : CertifiedRun.Identity) (w : WireRead) (p : Packet) : String :=
   match layoutOf w.packet with
   | none => "no layout"
-  | some l => Sample.reason (components w.packet.id w.toRetained p l)
+  | some l => Sample.reason (components expected w.toRetained p l)
 
 def counted := {Run.rotor with
   packet := {Run.rotor.packet with distinct := 4}, result := .closure 4}
 
 theorem countChanged :
     counted.capture = Sample.rotor.capture ∧ rows counted = rows Sample.rotor ∧
-    reason Run.rotor counted.packet = "cover shape, comparison or closure" ∧
-    counted.confirmed Sample.rotor.packet.id = false :=
+    reason Pins.rotor Run.rotor counted.packet = "cover shape, comparison or closure" ∧
+    counted.confirmed Pins.rotor = false :=
   ⟨by kernel_rfl,by kernel_rfl,by decide +kernel,by decide +kernel⟩
 
-private def changeStatus (w : Wrapper) (exit : Nat)
+private def changeStatus (expected : CertifiedRun.Identity) (w : WireRead) (exit : Nat)
     (origin : Option CertifiedRun.Identity) :=
-  reason w {w.packet with observed := {w.packet.observed with exit,origin}}
+  reason expected w {w.packet with observed := {w.packet.observed with exit,origin}}
 
 theorem observations :
-    changeStatus Run.rotor 0 (some Run.rotor.packet.id) = "strict observation" ∧
-    changeStatus Run.rotor 12 (some Run.rotor.packet.id) = "strict observation" ∧
-    changeStatus Run.die 0 none = "strict observation" ∧
-    changeStatus Run.rotor 11 none = "strict observation" ∧
-    changeStatus Run.die 11 (some Run.die.packet.id) = "strict observation" :=
+    changeStatus Pins.rotor Run.rotor 0 (some Run.rotor.packet.id) = "strict observation" ∧
+    changeStatus Pins.rotor Run.rotor 12 (some Run.rotor.packet.id) = "strict observation" ∧
+    changeStatus Pins.die Run.die 0 none = "strict observation" ∧
+    changeStatus Pins.rotor Run.rotor 11 none = "strict observation" ∧
+    changeStatus Pins.die Run.die 11 (some Run.die.packet.id) = "strict observation" :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 theorem crossedReports :
-    ({Run.rotor with result := Run.die.result} : Wrapper).confirmed Sample.rotor.packet.id = false ∧
-    ({Run.die with result := Run.rotor.result} : Wrapper).confirmed Sample.jugInput.packet.id = false ∧
-    Run.meter.confirmed Sample.rotor.packet.id = false :=
+    ({Run.rotor with result := Run.die.result} : WireRead).confirmed Pins.rotor = false ∧
+    ({Run.die with result := Run.rotor.result} : WireRead).confirmed Pins.die = false ∧
+    Run.meter.confirmed Pins.rotor = false :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 theorem order :
-    reason Run.rotor (Sample.nested Run.rotor.packet) = "nested action continuation (#608)" ∧
-    reason Run.die (Sample.nested Run.die.packet) = "nested action continuation (#608)" :=
+    reason Pins.rotor Run.rotor (Sample.nested Run.rotor.packet) = "nested action continuation (#608)" ∧
+    reason Pins.die Run.die (Sample.nested Run.die.packet) = "nested action continuation (#608)" :=
   ⟨by decide +kernel,by decide +kernel⟩
 
 theorem finalConflict :
@@ -118,9 +128,37 @@ theorem finalConflict :
       (named.setObjVal! "cover" ys,"mixed or unbound trace"),
       (named.setObjVal! "origin" .null,"mixed or unbound trace"),
       (safe.setObjVal! "exit" (Lean.toJson (11 : Nat)),"unsupported kind or exit")] do
-    let actual := Sample.reason (Matrix.decodeFixture raw)
+    let actual := Sample.reason (Matrix.decodeWire raw)
     unless actual == expected do throw (IO.userError s!"expected {expected}, got {actual}")
 
+  -- Consistently changing both identity copies used to pass the old
+  -- self-pin. The packet remains internally coherent.
+  let swapped := id.setObjVal! "run" (.str (Sample.marker 'c'))
+  let crossed := (safe.setObjVal! "requested" swapped).setObjVal! "observed" swapped
+  let foreign ← IO.ofExcept (Lean.fromJson? (α := CertifiedRun.Identity) swapped)
+  let _ ← IO.ofExcept (Matrix.read foreign crossed.compress)
+  unless Sample.reason (Matrix.read Pins.rotor crossed.compress) == "strict observation" do
+    throw (IO.userError "accepted consistent nonce substitution")
+  let extra := safe.setObjVal! "layout" .null
+  unless Sample.reason (Matrix.read Pins.rotor extra.compress) == "fixture shape or settings" do
+    throw (IO.userError "unretained envelope member")
+  let duplicate := "{\"contract\":\"vrai.b1-source/1\"," ++ (safe.compress.drop 1).toString
+  unless (Sample.reason (Matrix.read Pins.rotor duplicate)).contains "duplicate object key" do
+    throw (IO.userError "duplicate contract")
+  let normalized ← IO.ofExcept (Matrix.read Pins.rotor safe.compress)
+  unless normalized.raw == safe.compress do throw (IO.userError "lost packet text")
+
+-- Exercise the index equality at 24 entries. The permutation follows
+-- symbolically even when the input order is reversed.
+private def data : List TypedTLA.Val :=
+  (List.range 24).reverse.map fun n => .int (Int.ofNat n)
+
+theorem largeIndex :
+    (Pipeline.Tree.ofList (F0029.RustSearch.ordered data)).toList.Perm data :=
+  Cover.permutation (data := data)
+    (tree := Pipeline.Tree.ofList (F0029.RustSearch.ordered data)) (by decide +kernel)
+
+#print axioms largeIndex
 #print axioms noCross
 #print axioms captureOnly
 #print axioms countChanged

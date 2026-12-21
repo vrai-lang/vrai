@@ -17,11 +17,10 @@ private def listing (raw : Json) : Except String Listing := do
 
 -- The source graph is retained in the packet. No layout, preflight answer
 -- or program choice is read from the classifier projection.
-def decodeFixture (raw : Json) : Except String (Retained × Packet) := do
-  let .obj fields := raw | throw "expected matrix packet"
+def decodeWire (raw : Json) : Except String (Retained × Packet) := do
   let issuer ← raw.getObjValAs? String "contract"
   let w : Wire ← fromJson? raw
-  unless Json.obj (fields.erase "contract") == toJson w && w.settings == settings do
+  unless (toJson w).setObjVal! "contract" (.str issuer) == raw && w.settings == settings do
     throw "fixture shape or settings"
   let g ← Surface.decodeGraph w.graph
   let program ← SpockIR.decodeProgram w.program
@@ -45,13 +44,44 @@ def decodeFixture (raw : Json) : Except String (Retained × Packet) := do
     | _,_ => throw "unsupported kind or exit"
   return (kept,⟨w.requested,obs,w.options,g,program,⟨actions,functions⟩,requests,w.distinct,answer⟩)
 
-def read (dir : String) : IO Wrapper := do
-  let raw ← IO.FS.readFile s!"captures/{dir}/matrix-packet.json"
-  let (e,p) ← IO.ofExcept (Json.parse raw >>= decodeFixture)
-  let some l := layoutOf p
-    | throw (IO.userError "no source layout")
-  IO.ofExcept (propose p.id e p l)
+-- The parent supplies expected separately. Retain the complete input
+-- string as well as its decoded projections. Json.parse rejects duplicate
+-- keys and trailing data. Neither the layout nor the result comes from JSON.
+def read (expected : CertifiedRun.Identity) (raw : String) : Except String WireRead := do
+  let (e,p) ← Json.parse raw >>= decodeWire
+  let some l := layoutOf p | throw "no source layout"
+  return ⟨← propose expected e p l,raw⟩
 
-elab "matrixRead% " dir:str : term => quoteWrapper (read dir.getString)
+-- The reader preserves the exact input and checks against the external
+-- pin and the derived layout. This does not equate that input with a
+-- sealed parent capture.
+theorem lossless {expected raw w} (pass : read expected raw = .ok w) :
+    w.raw = raw ∧ w.packet.id = expected ∧
+    (Json.parse raw >>= decodeWire) = .ok (w.toRetained,w.packet) ∧
+    ∃ l, layoutOf w.packet = some l ∧ Components expected w.toRetained w.packet l w.result := by
+  unfold read at pass
+  cases d : (Json.parse raw >>= decodeWire) with
+  | error e => rw [d] at pass; contradiction
+  | ok pair =>
+    obtain ⟨e,p⟩ := pair
+    rw [d] at pass
+    cases lay : layoutOf p with
+    | none => simp only [lay,Bind.bind,Except.bind] at pass; contradiction
+    | some l =>
+      cases result : components expected e p l with
+      | error msg => simp [lay,propose,result,Bind.bind,Except.bind] at pass
+      | ok proof =>
+        simp only [lay,propose,result,Bind.bind,Except.bind,Pure.pure,Except.pure,
+          Except.ok.injEq] at pass
+        subst w
+        exact ⟨rfl,proof.property.identity.2.2.1,rfl,l,lay,proof.property⟩
 
 end B1.V1.Scheduled.Matrix
+
+namespace B1.V1.Scheduled
+
+def quoteWrapper (expected : CertifiedRun.Identity) (input : IO String) :
+    Lean.Elab.Term.TermElabM Lean.Expr := do
+  return Lean.toExpr (← IO.ofExcept (Matrix.read expected (← input)))
+
+end B1.V1.Scheduled
