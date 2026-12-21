@@ -24,6 +24,9 @@ impl S {
 }
 model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = false; }
 """
+    ranged = sample(update("self.x"), "self.x < 2").replace("x: Int, y: Int", "x: 0..=1, y: 0..=2")
+    # Keep all request and range sites fixed. Only the last setting differs.
+    explicit = ranged.replace("[S::inv];", "[S::inv]; deadlock = true;")
     return {
         "implFirst": before("", chain),
         "implMiddle": before(lower, cap),
@@ -36,6 +39,10 @@ model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = 
         "duplicate": before("fn cap(x: Int, x: Int) -> Int { x }").replace("cap(x)", "cap(x, x)"),
         "disabled": flags,
         "enabled": flags.replace("deadlock = false", "deadlock = true"),
+        "defaultFlags": flags.replace(" deadlock = false;", ""),
+        "defaultRanges": ranged,
+        "enabledRanges": explicit,
+        "disabledRanges": explicit.replace("deadlock = true", "deadlock = false"),
     }
 
 

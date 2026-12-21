@@ -57,9 +57,43 @@ def oldRoute (g : Graph) : Bool :=
   | .ok .source => true
   | _ => false
 
-example : oldRoute off = true ∧ (classify off invocation).isNone = true := by decide +kernel
+def policyRefusal (g : Graph) : Bool :=
+  !policy g && (read g invocation).isNone && (classify g invocation).isNone
+
+example : oldRoute off = true ∧ policyRefusal off = true := by decide +kernel
+example : oldRoute (sourceGraph% "disabledRanges") = false ∧
+    policyRefusal (sourceGraph% "disabledRanges") = true := by decide +kernel
 example : oldRoute onGraph = false ∧ Eligible onGraph invocation :=
   ⟨by decide +kernel,eligible_iff.mp (by decide +kernel)⟩
+
+-- The effective policy and every slot still agree after substitution.
+-- The independent frame and the source crossing must both detect it.
+private def detects (g : Graph) (other : Layout) : Bool :=
+  ordered other && SourceSem.Outcome.agrees g "probe" other.binding &&
+    !agrees g "probe" other && !cross g invocation other
+
+def provenance (implicitGraph explicitGraph : Graph) (δ : Nat) : Bool := Id.run do
+  let some a := classify implicitGraph invocation | return false
+  let some b := classify explicitGraph invocation | return false
+  let l := a.reading.layout
+  let r := b.reading.layout
+  let .absent := l.binding.deadlock | return false
+  let .explicit 3 true lo hi := r.binding.deadlock | return false
+  let some h := header explicitGraph invocation | return false
+  let some (ModelEntry.set key (.mk (.bool true) span) _) := h.selected.entries[3]? | return false
+  let moved := {r with binding := {r.binding with deadlock := .explicit 2 true lo hi}}
+  let shifted := {r with binding := {r.binding with deadlock := .explicit 3 true (lo+1) (hi+1)}}
+  return key.text == "deadlock" && lo == span.lo && hi == span.hi && lo < hi &&
+    l.delta == δ && l.sites.map Site.physical == [δ] &&
+    l.binding.generated.length == 2 * δ &&
+    decide ({l with binding := {l.binding with deadlock := r.binding.deadlock}} = r) &&
+    cross implicitGraph invocation l && cross explicitGraph invocation r &&
+    detects implicitGraph r && detects explicitGraph l &&
+    detects explicitGraph moved && detects explicitGraph shifted
+
+example : provenance (sourceGraph% "defaultFlags") onGraph 0 = true := by decide +kernel
+example : provenance (sourceGraph% "defaultRanges") (sourceGraph% "enabledRanges") 1 = true := by
+  decide +kernel
 
 -- The two files differ only at the final written policy. Use the actual
 -- old next terms and requests, and the independently loaded enabled frame.
@@ -82,7 +116,8 @@ def fourStates : Bool := Id.run do
 example : fourStates = true := by decide +kernel
 
 #eval show IO Unit from do
-  for id in ["implFirst","implMiddle","implLast","enabled","die_hard"] do
+  for id in ["implFirst","implMiddle","implLast","enabled","defaultFlags","defaultRanges",
+      "enabledRanges","die_hard"] do
     let g ← load id
     let [m] := g.models | throw (IO.userError id)
     let c := strict m

@@ -31,10 +31,11 @@ was frozen at b45c76829 before the lookup proofs.
   argument uses the grammar of identifiers. [ScalarPaths](ScalarPaths.lean)
   connects visible paths to the actual production reader and both
   evaluators under alignment, positive read fuel and a non-Nat hint.
-* [ScalarPolicy](ScalarPolicy.lean) extracts the written disabled site
-  from B0 declarations in all six orders. The B0 source provider and
-  v1 selection are disjoint. This says nothing about compatibility
-  of programs with different policies or a future fallback order.
+* [ScalarPolicy](ScalarPolicy.lean) proves that any written
+  `deadlock = false` site forces the B1 reader and classifier to
+  return none before resource filtering. B0 requires that site in
+  all six declaration orders. Every eligible installed B0 input still
+  selects the B0 source provider. The two profiles are disjoint.
 * [ScalarCommon](ScalarCommon.lean) proves expression agreement for
   literals, fields and Boolean negation with matching receiver layout
   and sufficient depth. It derives the common syntax from B0 Reads
@@ -60,18 +61,28 @@ the same output directory. Finish with freeze again. The probe uses
 one thread, a 16 GiB memory limit and warnings as errors.
 
 [ScalarControls](ScalarControls.lean) uses 38 parser exports and three
-graph mutations. [ScalarCases](ScalarCases.lean) uses 11 more parser
+graph mutations. [ScalarCases](ScalarCases.lean) uses 15 more parser
 exports. Kernel checks include the old placement failure, exact helper
 targets and original frame functions at all three placements, forward,
 recursive and cyclic calls, caller and receiver capture, duplicate
 formals and both policy selections. A paired two-field example changes
 only the written policy. All four states compare the actual B0 advance
 and observations to the enabled source frame, including reversed
-constructor order. Separate executable checks run the ordinary checker,
-production and independent crossing for the three placements, the
-enabled Boolean case and unchanged Die Hard.
+constructor order. This comparison covers only expressions and
+transitions. Separate executable checks run the ordinary checker,
+production and independent crossing for the three placements, all four
+enabled policy cases and unchanged Die Hard.
 
-[ScalarAudit](ScalarAudit.lean) walks both dependency closures for 11
+At offsets zero and one, omission and explicit true both pass B1 with
+the same requests and slots. Only the latter carries the written entry
+and Boolean span. Swapping those two identities in either direction,
+changing the entry index or shifting the span preserves effective
+agreement and fails both the independent frame match and the source
+crossing. The offset-one pair
+has two bounds sharing generated slot zero. The disabled variants
+exercise B1 refusal both inside and outside B0 eligibility.
+
+[ScalarAudit](ScalarAudit.lean) walks both dependency closures for 12
 theorem roots and prints axioms. A first attempt using B0SemWrites
 brought in 22 recording modules via B0Inspect and B0Core. The final
 proof uses clean B0Actions and SemOutcome with no change to the gate.
@@ -81,6 +92,11 @@ does not replace independent review or the separate copy audit.
 ## Reassessment
 
 Strict actual evaluation, call fuel and fault propagation remain open.
+The next probes include a flat pure conditional with no expected type,
+comparing a formal and a let-local in ModelResolve.visit. The CP4
+estimate should report observed proof costs separately from hardware
+and installation work.
+
 The existing Block 1 named check calls the original order-sensitive
 scope pass. Future integration must consume the scheduled reading and
 retain the independent frame crossing, all four checks on the same
