@@ -421,3 +421,20 @@ point.
    `brecOn.go`, `ctorIdx._impl`) are now exempt as constructions, none
    with a legacy match. Exemptions number 3994 in all, candidates 2233.
    Open: fingerprints still do not unfold aliases (change 9).
+12. Copy matching now also compares fingerprints after expanding type
+   abbreviations in each environment. A reference to a definition with
+   Lean's `abbrev` hint and a declared type that is a `Sort` contributes
+   its body at the reference's universe levels. This applies recursively
+   in types and values. Ordinary definitions, term abbreviations and
+   abbreviations with term parameters keep their original treatment.
+   The audit takes the union of the raw matches and the expanded matches
+   for each candidate and lists both sets of matches on exemptions.
+   Statements, `const` lines, identity pins and generator comparisons
+   still use the original unexpanded terms. A pin covers only its named
+   pair at the reviewed subject identity.
+
+   The `TypeAlias` control uses the real `Surface.Expr`. The legacy
+   `pair` uses `SExpr`, and the subject `triple` uses a chain of two
+   aliases. At 43d4f8f84 both copies escaped the check. Both now fail
+   while a different list length stays unmatched. The same comparison
+   exposes the `Assumption.expr` and `LocalRef.name` pair from change 9.

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -191,16 +192,24 @@ def legacy_source(c: Config, modules: list[str]) -> str:
     return lean_source(c, modules, "legacyPrints")
 
 
+def is_fingerprint(value: str) -> bool:
+    return re.fullmatch("[0-9a-f]{16}", value) is not None
+
+
 def legacy_prints(text: str, modules: list[str] | None = None) -> dict[str, list[str]]:
-    """Fingerprint to every legacy name that has it, sorted. With `modules`,
+    """Index raw and alias-expanded fingerprints separately. With `modules`,
     fail unless the run loaded exactly those legacy modules."""
     out: dict[str, list[str]] = {}
     loaded: set[str] = set()
     for line in text.splitlines():
         tag, _, rest = line.partition("\t")
         if tag == "legacy":
-            fp, name = rest.split("\t")
+            fields = rest.split("\t")
+            require(len(fields) == 3 and is_fingerprint(fields[0]) and is_fingerprint(fields[2]),
+                    f"bad legacy line {line!r}")
+            fp, name, expanded = fields
             out.setdefault(fp, []).append(name)
+            out.setdefault("alias:" + expanded, []).append(name)
         elif tag == "legacymodule":
             loaded.add(rest)
     if modules is not None:
@@ -230,8 +239,9 @@ class Report:
     @staticmethod
     def parse(text: str, legacy: dict[str, list[str]] | None = None) -> "Report":
         """Parse a report; `legacy` maps fingerprints to legacy names. A
-        candidate is a copy of every legacy name of its fingerprint."""
+        candidate is a copy of every legacy name matching either comparison."""
         r = Report()
+        expanded: dict[str, str] = {}
         statements: dict[str, str] = {}
         pending: dict[str, tuple[str, str]] = {}
         for line in text.splitlines():
@@ -252,9 +262,13 @@ class Report:
             elif tag == "axiom":
                 r.axioms.add(f[0])
             elif tag == "candidate":
+                require(len(f) == 2 and is_fingerprint(f[1]), f"bad candidate line {line!r}")
                 r.candidates.add(f[0])
+                expanded[f[0]] = f[1]
             elif tag == "exempt":
-                require(f[0] in EXEMPT_KINDS and len(f) == 3, f"bad exempt line {line!r}")
+                require(f[0] in EXEMPT_KINDS and len(f) == 4 and is_fingerprint(f[3]),
+                        f"bad exempt line {line!r}")
+                expanded[f[1]] = f[3]
                 r.exempt[f[1]] = (f[0], f[2], "")
             elif tag == "forbidden":
                 r.forbidden.add((f[0], f[1], f[2], f[3]))
@@ -263,11 +277,16 @@ class Report:
             sha = hashlib.sha256(statements[name].encode()).hexdigest()
             r.roots[name] = (fp, sha, module)
         require(bool(r.toolchain) and bool(r.roots), "DepAudit printed no report")
+
+        def matches(n: str) -> list[str]:
+            index = legacy or {}
+            return sorted(set(index.get(r.consts[n][2], [])) | set(index.get("alias:" + expanded[n], [])))
+
         for n in r.candidates:
-            for match in (legacy or {}).get(r.consts[n][2], []):
+            for match in matches(n):
                 r.copies.add((n, match))
         for n, (kind, anchor, _) in r.exempt.items():
-            r.exempt[n] = (kind, anchor, ",".join((legacy or {}).get(r.consts[n][2], [])) or "-")
+            r.exempt[n] = (kind, anchor, ",".join(matches(n)) or "-")
         return r
 
     def modules(self) -> dict[str, str]:
@@ -365,7 +384,7 @@ def audit(runner: Path, lean_path: str, c: Config, out: Path, write_inventory: b
     (work / "Audit.lean").write_text(audit_source(c))
     text = run_lean(runner, f"{tool}:{lean_path}", work, "Audit.lean")
     (work / "report.txt").write_text(text)
-    legacy: dict[str, str] = {}
+    legacy: dict[str, list[str]] = {}
     if c.legacy:
         (work / "Legacy.lean").write_text(legacy_source(c, modules))
         prints = run_lean(runner, f"{tool}:{lean_path}", work, "Legacy.lean")

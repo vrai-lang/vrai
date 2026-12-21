@@ -122,29 +122,41 @@ partial def levelHash (params : List Name) : Level → UInt64
   | .param n => mixHash 15 (hash (params.idxOf n))
   | .mvar _ => 16
 
+/-- Only a nullary type abbreviation is transparent for the extra copy check.
+Instantiate the reference's universes before descending into the body. -/
+private def typeAlias? (env : Environment) (n : Name) (ls : List Level) : Option Expr := do
+  let some (.defnInfo d) := env.find? n | none
+  guard (d.type.isSort && (d.hints matches .abbrev))
+  return d.value.instantiateLevelParams d.levelParams ls
+
 /-- A 64-bit hash of a term in which every constant (and the structure of
 every projection) is replaced by `ref`, so the names of non-core constants
 never enter it. Binder names, binder information and metadata are left
 out. Shared subterms are hashed once. -/
-partial def exprHash (params : List Name) (ref : Name → UInt64) (e : Expr) :
+partial def exprHash (params : List Name) (ref : Name → UInt64) (e : Expr)
+    (aliasEnv : Option Environment := none) :
     StateM (Std.HashMap Expr UInt64) UInt64 := do
   if let some h := (← get)[e]? then return h
+  let visit := fun sub => exprHash params ref sub aliasEnv
   let h ← match e with
     | .bvar i => pure (mixHash 1 (hash i))
     | .fvar _ => pure 2
     | .mvar _ => pure 3
     | .sort l => pure (mixHash 4 (levelHash params l))
-    | .const n ls => pure (mixHash 5 (ls.foldl (fun a l => mixHash a (levelHash params l)) (ref n)))
-    | .app f a => return mixHash 6 (mixHash (← exprHash params ref f) (← exprHash params ref a))
-    | .lam _ t b _ => return mixHash 7 (mixHash (← exprHash params ref t) (← exprHash params ref b))
+    | .const n ls =>
+      match aliasEnv.bind (fun env => typeAlias? env n ls) with
+      | some value => visit value
+      | none => pure (mixHash 5 (ls.foldl (fun a l => mixHash a (levelHash params l)) (ref n)))
+    | .app f a => return mixHash 6 (mixHash (← visit f) (← visit a))
+    | .lam _ t b _ => return mixHash 7 (mixHash (← visit t) (← visit b))
     | .forallE _ t b _ =>
-      return mixHash 8 (mixHash (← exprHash params ref t) (← exprHash params ref b))
-    | .letE _ t v b _ => return mixHash 9 (mixHash (← exprHash params ref t)
-        (mixHash (← exprHash params ref v) (← exprHash params ref b)))
+      return mixHash 8 (mixHash (← visit t) (← visit b))
+    | .letE _ t v b _ => return mixHash 9 (mixHash (← visit t)
+        (mixHash (← visit v) (← visit b)))
     | .lit (.natVal n) => pure (mixHash 10 (hash n))
     | .lit (.strVal s) => pure (mixHash 17 (hash s))
-    | .mdata _ b => exprHash params ref b
-    | .proj s i b => return mixHash 18 (mixHash (ref s) (mixHash (hash i) (← exprHash params ref b)))
+    | .mdata _ b => visit b
+    | .proj s i b => return mixHash 18 (mixHash (ref s) (mixHash (hash i) (← visit b)))
   modify (·.insert e h)
   return h
 
@@ -169,8 +181,9 @@ def fingerprintSuccessors : ConstantInfo → Array Name
 /-- The parts of a constant the fingerprint covers, beyond its type: a
 definition's or opaque's value, a constructor's index and field count, an
 inductive's shape, a recursor's rules. A theorem's proof is left out. -/
-def bodyHash (info : ConstantInfo) (params : List Name) (ref : Name → UInt64) : UInt64 :=
-  let h := fun e => (exprHash params ref e).run' {}
+def bodyHash (info : ConstantInfo) (params : List Name) (ref : Name → UInt64)
+    (aliasEnv : Option Environment := none) : UInt64 :=
+  let h := fun e => (exprHash params ref e aliasEnv).run' {}
   let base := mixHash (kindTag info) (mixHash (hash params.length) (h info.type))
   match info with
   | .defnInfo d => mixHash base (h d.value)
@@ -240,8 +253,10 @@ constant contributes its name; any other constant its own fingerprint;
 a constant of the same strongly connected component a placeholder. A
 component's members are ordered by their placeholder hashes, never by
 name. Constants in `known` keep the fingerprint given there and are not
-opened. -/
-def fingerprints (env : Environment) (seeds : Array Name) (known : Std.HashMap Name UInt64 := {}) :
+opened. The extra copy comparison expands type aliases throughout a fresh
+graph, without changing the raw inventory or generator rebuilds. -/
+def fingerprints (env : Environment) (seeds : Array Name) (known : Std.HashMap Name UInt64 := {})
+    (expandAliases : Bool := false) :
     Std.HashMap Name UInt64 := Id.run do
   let succ := fun (n : Name) =>
     if inCore env n then #[] else
@@ -271,7 +286,7 @@ def fingerprints (env : Environment) (seeds : Array Name) (known : Std.HashMap N
       else if inCore env m then mixHash 20 (hash m)
       else fp.getD m (mixHash 21 (hash m))
     let local_ := fun (n : Name) => match env.find? n with
-      | some info => bodyHash info info.levelParams ref
+      | some info => bodyHash info info.levelParams ref (if expandAliases then some env else none)
       | none => (0 : UInt64)
     let locals := comp.map local_
     let shape := (locals.qsort (· < ·)).foldl mixHash 22
@@ -628,7 +643,9 @@ def report (c : Config) : MetaM Unit := do
   for r in c.roots do
     unless env.contains r do throwError "unknown root {r}"
   let reached := walk env c.roots
-  let fp := fingerprints env (c.roots ++ reached.keys.toArray)
+  let seeds := c.roots ++ reached.keys.toArray
+  let fp := fingerprints env seeds
+  let expanded := fingerprints env seeds (expandAliases := true)
   let stock ← IO.mkRef {}
   let twins ← IO.mkRef {}
   IO.println s!"toolchain\t{Lean.versionString}"
@@ -659,12 +676,13 @@ def report (c : Config) : MetaM Unit := do
     if forbidden c m then
       IO.println s!"forbidden\t{n}\t{m}\t{info.via.render}\t{render (pathTo reached n)}"
     else if !isLegacy c m && copyCandidate env n then
+      let some h := expanded[n]? | throwError "missing expanded fingerprint for {n}"
       if let some i ← derivedForEnum fp stock n then
-        IO.println s!"exempt\tderived\t{n}\t{i}"
+        IO.println s!"exempt\tderived\t{n}\t{i}\t{hex h}"
       else if let some (kind, anchor) ← generatedKind fp twins n then
-        IO.println s!"exempt\t{kind}\t{n}\t{anchor}"
+        IO.println s!"exempt\t{kind}\t{n}\t{anchor}\t{hex h}"
       else
-        IO.println s!"candidate\t{n}"
+        IO.println s!"candidate\t{n}\t{hex h}"
 
 /-- The fingerprint of every copy candidate in a legacy module. This runs
 in its own process: importing legacy modules beside the subject would
@@ -677,8 +695,11 @@ def legacyPrints (c : Config) : MetaM Unit := do
   for m in env.header.moduleNames do
     if isLegacy c m then IO.println s!"legacymodule\t{m}"
   let fp := fingerprints env names
+  let expanded := fingerprints env names (expandAliases := true)
   for n in names do
     if copyCandidate env n then
-      if let some h := fp[n]? then IO.println s!"legacy\t{hex h}\t{n}"
+      let some h := fp[n]? | throwError "missing legacy fingerprint for {n}"
+      let some a := expanded[n]? | throwError "missing expanded legacy fingerprint for {n}"
+      IO.println s!"legacy\t{hex h}\t{n}\t{hex a}"
 
 end B0Dep
