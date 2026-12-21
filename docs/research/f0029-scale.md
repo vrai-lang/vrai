@@ -2,7 +2,8 @@
 
 The [workflow](../../.github/workflows/scale-553.yml) runs the
 [`issue` recipe](../../ci/experimental/scale/justfile) twice on separate
-GitHub-hosted Ubuntu 24.04 x64 runners for [CP11](#driver-integration-cp11).
+GitHub-hosted Ubuntu 24.04 x64 runners for [CP11](#driver-integration-cp11)
+and [CP12](#driver-integration-cp12).
 Each job starts with an empty build directory, restores no compiled
 objects and builds an isolated installation from frozen B0. It attempts
 installed receipt issuance for the two-state control and the 625-state
@@ -1447,7 +1448,7 @@ block lemma and both B0 theorems under their expected module owners.
 ### Two cold installed trials
 
 **Both independent installations issued a fresh 625-state receipt.**
-The [hosted run](https://github.com/vrai-lang/vrai/actions/runs/50778952821)
+The [first attempt](https://github.com/vrai-lang/vrai/actions/runs/50778952821/attempts/1)
 used `dbf5c6588` and the `issue` recipe on Ubuntu 24.04 x64. The
 aggregate pin was
 `f3f853e1dd06a57ade0fd37d15e285303a6a991824ca31a88f30559103fad0f4`.
@@ -1514,8 +1515,8 @@ the verifier clock. Workers in different lanes overlap.
 | B0V1Audit | 83.034 / 1.904 / 1.616 | 73.692 / 1.680 / 1.616 |
 
 The source workers' combined elapsed time fell from 91.757 s in CP10
-trial 2 to 37.102 s and 30.725 s here. Including the new column proof
-gives 42.502 s and 35.282 s. These are cross-run comparisons on
+trial 2 to 37.101 s and 30.725 s here. Including the new column proof
+gives 42.501 s and 35.282 s. These are cross-run comparisons on
 different hosts. The two IR stripes now cost 43.859 s and 35.601 s
 combined. The last lane to finish in both trials ran the first IR
 stripe, mapping, source setup, column proof, first source stripe and
@@ -1542,3 +1543,119 @@ failed to elaborate its timer. Earlier installation builds stopped on
 and [ambiguous row types](https://github.com/vrai-lang/vrai/actions/runs/50777367304).
 The measurements above exclude those failures. This is isolated
 experimental issuance. No larger installed model was attempted.
+
+## Driver integration CP12
+
+**Both fresh installed captures issued through `Run.verified`.** Only
+one met the 75 s engineering target. The slower verification had 3.361 s
+left under the 90 s guard. The [second attempt](https://github.com/vrai-lang/vrai/actions/runs/50778952821/attempts/2)
+repeated both `issue` jobs at the identical code revision `dbf5c6588`
+on new Ubuntu 24.04 x64 runners. Each started with an empty installation
+directory, built against frozen B0 `cd26ecc94` and ran one Rust search
+per input. The two CP11 captures are excluded from these figures.
+
+| Measure | [Trial 1](https://github.com/vrai-lang/vrai/actions/runs/50778952821/job/156714854040) | [Trial 2](https://github.com/vrai-lang/vrai/actions/runs/50778952821/job/156714853242) |
+|---|---:|---:|
+| AMD EPYC | 9V45 | 9V74 |
+| Cold installation (s) | 913 | 1,099 |
+| Rebuilding 406 shared modules, included above (s) | 556.626 | 664.001 |
+| Two-state control verification (s) | 18.572 | 25.215 |
+| Rotation CLI including search and verification (s) | 68.369 | 88.496 |
+| Rotation verification (s) | 66.869 | 86.639 |
+| Margin under 90 s (s) | 23.131 | 3.361 |
+| Aggregate verification peak including monitor (GiB) | 6.100 | 6.115 |
+| Main three-lane batch (wall s) | 50.280 | 64.972 |
+| Main three-lane batch (CPU s) | 134.509 | 168.938 |
+| All verifier workers (CPU s) | 157.269 | 197.663 |
+| Source address lookup, 195,626 probes (s) | 0.177 | 0.262 |
+
+The packet and invocation identifiers were distinct across all four
+rotation receipts at CP11 and CP12.
+
+| Trial | Packet SHA-256 | Invocation |
+|---|---|---|
+| 1 | `ab434f9b5f5afcc225900b34ea8cd93647b6c9b6da902385ef80757f615b382f` | `43ae51b5f9f0e2e4e302665b96a71e30c1dc4e475a6d87995bc3f0358ef3e835` |
+| 2 | `5a7649db9d895595c4e1de8fb38d00c768bcc66dfc6e3210a4c352a20a83d388` | `66b734e2e575a025c864a5150c54bc6849c9868efd53b0e52242689e71398db4` |
+
+Each job passed all 33 accounting tests and the positive `b0_safe`
+control. All six CP11 installation substitutions per job returned
+exit 150 before search without evidence. Each rotation passed #608,
+the packet and custody checks, and the compiled dependency audit for
+288 project modules, 21,198 constants and 2,432 imports, with zero
+banned dependencies. The proof required all 40 IR, 20 source and 20
+core chunks, ordinary acceptance and the independent source result.
+Both `Run.verified` audits reported only `propext`, `Classical.choice`
+and `Quot.sound`. There was no fallback or change to the 7 GiB guard.
+
+### Stage measurements
+
+Each cell gives **start (s) / wall (s) / peak (GiB)** for one stock
+Lean process. Starts are relative to the verifier clock. The aggregate
+guard uses lane high-water marks and the monitor, so adding the peaks
+of sequential processes would overcount.
+
+| Stage | Trial 1 | Trial 2 |
+|---|---:|---:|
+| B0V1Select | 0.001 / 2.055 / 1.304 | 0.001 / 2.907 / 1.301 |
+| Wire | 2.060 / 2.707 / 1.379 | 2.913 / 3.834 / 1.380 |
+| Seed | 2.061 / 0.547 / 1.267 | 2.914 / 0.669 / 1.292 |
+| PacketInput | 4.786 / 0.419 / 1.266 | 6.761 / 0.480 / 1.266 |
+| Ordinary | 5.211 / 23.301 / 1.919 | 7.249 / 26.797 / 1.939 |
+| Group0 | 5.218 / 17.804 / 1.478 | 7.257 / 23.061 / 1.504 |
+| Group1 | 5.225 / 13.944 / 1.522 | 7.267 / 22.044 / 1.521 |
+| Mapping | 23.028 / 3.122 / 1.844 | 30.326 / 3.783 / 1.843 |
+| SourceSeed | 26.158 / 4.779 / 1.895 | 34.147 / 5.693 / 1.888 |
+| Join | 23.035 / 0.648 / 1.281 | 30.334 / 0.772 / 1.279 |
+| Attach | 23.690 / 0.585 / 1.281 | 31.114 / 0.547 / 1.281 |
+| Loaded | 24.282 / 14.251 / 2.174 | 31.669 / 15.944 / 2.176 |
+| CorePlan | 28.565 / 7.725 / 1.427 | 34.108 / 11.393 / 1.421 |
+| ColumnPlan | 30.966 / 4.023 / 1.658 | 39.875 / 5.227 / 1.652 |
+| SourceGroup0 | 35.020 / 14.221 / 1.635 | 45.138 / 19.258 / 1.625 |
+| CoreGroup0 | 36.323 / 9.457 / 1.627 | 45.538 / 10.971 / 1.627 |
+| SourceGroup1 | 38.566 / 14.822 / 1.632 | 47.648 / 16.124 / 1.624 |
+| CoreGroup1 | 49.269 / 6.215 / 1.602 | 64.431 / 7.782 / 1.602 |
+| CoreBind | 55.517 / 4.974 / 2.443 | 72.248 / 5.726 / 2.443 |
+| RowCount | 55.548 / 0.458 / 1.277 | 72.285 / 0.552 / 1.276 |
+| CoreJoin | 55.581 / 0.696 / 1.297 | 72.322 / 0.711 / 1.296 |
+| Shape | 56.038 / 3.804 / 1.959 | 72.874 / 4.339 / 1.959 |
+| SourceJoin | 56.314 / 0.489 / 1.270 | 73.069 / 0.578 / 1.270 |
+| Independent | 56.833 / 0.552 / 1.271 | 73.683 / 0.605 / 1.271 |
+| Translated | 60.520 / 1.510 / 1.694 | 78.010 / 1.915 / 1.694 |
+| B0V1Kernel | 62.060 / 0.426 / 1.287 | 79.961 / 0.552 / 1.287 |
+| RustSearchVerify | 62.516 / 2.645 / 1.411 | 80.549 / 3.727 / 1.411 |
+| B0V1Audit | 65.201 / 1.622 / 1.616 | 84.325 / 2.259 / 1.598 |
+
+### Reassessment
+
+The [CP11 kernel profile](#what-the-kernel-spends-time-on) measured
+source step, diagnosis and complete checking on the same slices.
+The data did not support adding a shared-step lemma. It also measured
+the IR and core paths separately. In these two installed trials,
+combined IR worker times were 31.748 and 45.105 s, core workers took
+15.673 and 18.753 s, and source workers including the column proof took
+33.067 and 40.609 s. These sums describe work in parallel lanes.
+
+The critical lane in both trials ran `Group0`, mapping, source setup,
+column equality, `SourceGroup0` and finally `CoreGroup1`. In trial 2,
+`CoreGroup1` waited 18.930 s after its input became available while
+the lane completed source work. The last core block finished at
+72.213 s. Order, shape, joins, assembly, issuance and the final audit
+took another 14.426 s. Address lookup took less than 0.3 s.
+
+**Estimated follow-up cost, subject to direction.** Allow 2–3 checkpoints
+to schedule ready core blocks and the independent order and shape
+checks across the existing three lanes, test failures at the new
+boundaries and repeat the two cold measurements. Keep all dependencies
+and the conservative memory accounting. Merely moving the second core
+stripe to a fixed lane would have worsened CP11 trial 1 by about 0.8 s
+at unchanged worker durations. The slower CP12 batch used 168.938 CPU s.
+Even perfect scheduling inside that batch at fixed CPU cost could save
+at most 64.972 − 168.938 / 3 = 8.659 s, leaving about 78 s overall.
+
+If overlap with the subsequent checks is insufficient, estimate a
+further 4–6 checkpoints to profile IR record evaluation, prove generic
+reductions against the existing successor and local checks, and remeasure.
+With the current barriers, reaching 75 s on trial 2 would require
+removing at least 8.94 CPU s from the main batch even with ideal balance
+and unchanged work elsewhere. This estimate assumes fixed work per
+worker. Larger installed models remain deferred.
