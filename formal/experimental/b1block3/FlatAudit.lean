@@ -1,4 +1,4 @@
-import FlatControls
+import FlatProducerControls
 import B0V1Inventory
 
 open B1.V1 F0029.B0.V1.Inventory
@@ -14,6 +14,10 @@ run_cmd requireClean ``Flat.root "Flat.root"
 run_cmd requireClean ``Flat.paths "Flat.paths"
 run_cmd requireClean ``Flat.Controls.arbitrary "Flat.Controls.arbitrary"
 run_cmd requireClean ``Flat.Controls.extremes "Flat.Controls.extremes"
+run_cmd requireClean ``Flat.Inline.produce "Flat.Inline.produce"
+run_cmd requireClean ``Flat.Evidence.infer "Flat.Evidence.infer"
+run_cmd requireClean ``Flat.empty "Flat.empty"
+run_cmd requireClean ``Flat.Controls.nested_production "Flat.Controls.nested_production"
 
 #print axioms Flat.subtraction
 #print axioms Flat.less
@@ -25,3 +29,7 @@ run_cmd requireClean ``Flat.Controls.extremes "Flat.Controls.extremes"
 #print axioms Flat.paths
 #print axioms Flat.Controls.arbitrary
 #print axioms Flat.Controls.extremes
+#print axioms Flat.Inline.produce
+#print axioms Flat.Evidence.infer
+#print axioms Flat.empty
+#print axioms Flat.Controls.nested_production

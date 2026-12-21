@@ -7,12 +7,13 @@ base lane lean lib out:
     done
 
 typed lane lean lib out:
-    set -eu; for module in TypedFrame TypedParams TypedLet TypedAudit; do \
+    set -eu; for module in TypedFrame TypedParams TypedLet TypedContext TypedAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
     done
 
 flat lane lean lib out:
-    set -eu; for module in FlatLeaf FlatArithmetic FlatIf FlatSource FlatBlock FlatRoutes FlatControls FlatAudit; do \
+    set -eu; for module in FlatEvidence FlatLeaf FlatArithmetic FlatIf FlatEmpty FlatSource FlatBlock \
+        FlatRoutes FlatControls FlatProducerControls FlatAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
     done
 

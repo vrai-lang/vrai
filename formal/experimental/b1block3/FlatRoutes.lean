@@ -20,6 +20,7 @@ theorem paths (a : Typed bs s ρ l) {g x y : Ident} {bg bx by'}
     let code := if l.scalarNames.contains x.text || l.scalarNames.contains y.text then raw e
       else Machine.Term.select (raw c) (raw t) (raw f)
     Machine.expression l recv (names bs) none e = some code ∧
+    Evidence bs bx.kind code ∧
     Related bx.kind (SourceSem.eval SourceSem.budget ctx s e) (code.evalIn depth δ ρ) := by
   have cg := path (ctx := ctx) a hg pg sg
   have ct := path (ctx := ctx) a hx px sx
@@ -27,7 +28,7 @@ theorem paths (a : Typed bs s ρ l) {g x y : Ident} {bg bx by'}
   rw [kg] at cg
   rw [← same] at cf
   have h := conditional (p := p) (q := q) (r := r) (sp := sp) cg ct cf
-  obtain ⟨t,hit,ev⟩ := h.read 256 (by decide) recv none (by decide)
+  obtain ⟨t,hit,proof,ev⟩ := h.read 256 (by decide) recv none (by decide)
   have exactRead := branch_read (p := p) (q := q) (r := r) (sp := sp)
     (w := none) (by decide) (read_path a hg pg sg 254 recv (by decide))
     (read_path a hx px sx 254 recv (by decide)) (read_path a hy py sy 254 recv (by decide))
@@ -36,7 +37,7 @@ theorem paths (a : Typed bs s ρ l) {g x y : Ident} {bg bx by'}
   dsimp only
   refine ⟨exactRead,?_⟩
   have eq := Option.some.inj (hit.symm.trans exactRead)
-  rw [eq] at ev
-  exact ev _ (by decide) depth δ
+  rw [eq] at ev proof
+  exact ⟨proof,ev _ (by decide) depth δ⟩
 
 end B1.V1.Flat

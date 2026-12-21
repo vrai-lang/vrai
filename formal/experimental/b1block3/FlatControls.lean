@@ -29,6 +29,7 @@ theorem both (shadow : Bool) {s ρ l} (ctx : SourceSem.Ctx)
     (a : Typed (scope shadow).vars s ρ l)
     (ps : l.scalarNames = if shadow then ["b"] else ["b","x","y"]) (depth δ) :
     Machine.expression l false (names (scope shadow).vars) none rhs = some (expected shadow) ∧
+    Evidence (scope shadow).vars .int (expected shadow) ∧
     Related .int (SourceSem.eval SourceSem.budget ctx s rhs) ((expected shadow).evalIn depth δ ρ) ∧
     Result ctx s ρ l (scope shadow).vars (idOf "z") default default default default rhs tail
       .int false (some .int) 256 SourceSem.budget depth δ := by
@@ -44,9 +45,10 @@ theorem both (shadow : Bool) {s ρ l} (ctx : SourceSem.Ctx)
   have run := root (ctx := ctx) (.cond (.path _ _ _) (.path _ _ _) (.path _ _ _))
     (.sub (.path _ _ _) (.path _ _ _)) lex scan (roots := [cost]) (by simp)
     (fields := 2) (ranges := 10) (within_iff.mp rfl) a false (w := some .int) (by decide) depth δ
-  refine ⟨?_,?_,run⟩
+  refine ⟨?_,?_,?_,run⟩
   · cases shadow <;> exact look.1
-  · cases shadow <;> exact look.2
+  · cases shadow <;> exact look.2.1
+  · cases shadow <;> exact look.2.2
 
 def param (x t : String) : Param :=
   .mk (idOf x) (.mk (.path ⟨[idOf t],default⟩ []) default) default
@@ -89,13 +91,17 @@ def locals (shadow : Bool) (s : SourceSem.Env) (x y : Int) :=
 def values (shadow : Bool) (ρ : TypedTLA.ValEnv) (x y : Int) :=
   if shadow then (ρ.extend "x" (.int x)).extend "y" (.int y) else ρ
 
+def args (b : Bool) (x y : Int) : Values :=
+  [(⟨"b",default,.flag⟩,.bool b),(⟨"x",default,.int⟩,.int x),(⟨"y",default,.int⟩,.int y)]
+
+theorem parameters (b : Bool) (x y : Int) :
+    Parameters ps [.bool b,.int x,.int y] (args b x y) :=
+  .cons rfl rfl (.flag b) (.cons rfl rfl (.int x) (.cons rfl rfl (.int y) .nil))
+
 theorem inputs (ctx : SourceSem.Ctx) (ρ : TypedTLA.ValEnv) (shadow b : Bool) (x y : Int) :
     Typed (scope shadow).vars (locals shadow (source b x y) x y)
       (values shadow (machine ρ b x y) x y) (if shadow then afterY else start) := by
-  let args : Values := [(⟨"b",default,.flag⟩,.bool b),(⟨"x",default,.int⟩,.int x),
-    (⟨"y",default,.int⟩,.int y)]
-  have h : Parameters ps [.bool b,.int x,.int y] args :=
-    .cons rfl rfl (.flag b) (.cons rfl rfl (.int x) (.cons rfl rfl (.int y) .nil))
+  have h := parameters b x y
   obtain ⟨s,eq,_,ok⟩ := h.typed (by change ["b","x","y"].Nodup; decide) ctx ρ (l := base) rfl rfl
   have formed : SourceSem.bindParams ctx ⟨[],none,[]⟩ ps [.bool b,.int x,.int y] =
       .ok (source b x y) := rfl
@@ -122,7 +128,7 @@ theorem arbitrary (ctx : SourceSem.Ctx) (ρ : TypedTLA.ValEnv) (shadow b : Bool)
       .int false (some .int) 256 SourceSem.budget depth δ ∧
     SourceSem.evalBlock SourceSem.budget ctx s test = .ok (.int 0) := by
   have a := inputs ctx ρ shadow b x y
-  obtain ⟨hit,agree,whole⟩ := both shadow ctx a (by cases shadow <;> rfl) depth δ
+  obtain ⟨hit,_,agree,whole⟩ := both shadow ctx a (by cases shadow <;> rfl) depth δ
   dsimp only
   have result : SourceSem.eval SourceSem.budget ctx (locals shadow (source b x y) x y) rhs =
       .ok (.int (if b then x else y)) := by cases shadow <;> cases b <;> rfl
@@ -163,7 +169,7 @@ theorem checked_arm (ctx : SourceSem.Ctx) (ρ : TypedTLA.ValEnv) (x y : Int) :
   have term : Slice diff := .cond (.lt (.path _ _ _) (.path _ _ _))
     (.sub (.path _ _ _) (.path _ _ _)) (.path _ _ _)
   have h := derive (ctx := ctx) term ok scan (inputs ctx ρ false true x y)
-  obtain ⟨t,hit,rel⟩ := h.read 256 (by decide) false none (by decide)
+  obtain ⟨t,hit,_,rel⟩ := h.read 256 (by decide) false none (by decide)
   exact ⟨t,hit,rel SourceSem.budget (by decide)⟩
 
 theorem extremes (ctx : SourceSem.Ctx) (ρ : TypedTLA.ValEnv) (d δ) :

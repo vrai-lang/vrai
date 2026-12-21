@@ -15,14 +15,28 @@ inductive HasType : Lex.Kind → Option SourceSem.VTy → Prop
 def Hint (k : Lex.Kind) (t : Option Machine.Shape) : Prop :=
   t = none ∨ t = Strict.shapeOf k
 
+def SourceTypes (bs : Lex.Names) (s : SourceSem.Env) :=
+  ∀ ⦃x b⦄, Lex.lookup bs x = some b →
+    ∃ t, SourceSem.Ident.lookup x s.tys = some t ∧ HasType b.kind t
+
+theorem SourceTypes.cons {bs s} (ok : SourceTypes bs s) {b : Lex.Binder} {u t}
+    (ty : HasType b.kind t) : SourceTypes (b :: bs) (s.bind b.name u t) := by
+  intro y d pick
+  by_cases hit : b.name = y
+  · subst y
+    have eq : b = d := by simpa [Lex.lookup] using pick
+    subst d
+    exact ⟨_,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup],ty⟩
+  · obtain ⟨w,atKey,kind⟩ := ok (x := y) (b := d) (by simpa [Lex.lookup,hit] using pick)
+    exact ⟨w,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup,Ne.symm hit,atKey],kind⟩
+
 structure Typed (bs : Lex.Names) (s : SourceSem.Env) (ρ : TypedTLA.ValEnv)
     (l : Machine.Layout) : Prop where
   values : Aligned bs s ρ
   -- In v1 there are no tags or constants to override an absent hint.
   tags : l.tags = []
   constants : l.constants = []
-  source : ∀ ⦃x b⦄, Lex.lookup bs x = some b →
-    ∃ t, SourceSem.Ident.lookup x s.tys = some t ∧ HasType b.kind t
+  source : SourceTypes bs s
   hints : ∀ ⦃x b⦄, Lex.lookup bs x = some b → Hint b.kind (l.hints.lookup x)
 
 def push (l : Machine.Layout) (x : String) (h : Option Machine.Shape) : Machine.Layout :=
@@ -33,7 +47,7 @@ variable {bs bs' : Lex.Names} {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {l : Ma
 
 theorem Typed.empty (tags : l.tags = []) (cs : l.constants = []) :
     Typed [] s ρ l :=
-  ⟨Aligned.empty,tags,cs,by simp [Lex.lookup],by simp [Lex.lookup]⟩
+  ⟨Aligned.empty,tags,cs,by simp [SourceTypes,Lex.lookup],by simp [Lex.lookup]⟩
 
 theorem Typed.staged (a : Typed bs s ρ l) (xs) : Typed bs s (stage ρ xs) l :=
   {a with values := a.values.staged xs}
@@ -87,14 +101,10 @@ theorem Typed.extend {b : Lex.Binder} {u v t h} (a : Typed bs s ρ l)
     Typed bs' (s.bind b.name u t) (ρ.extend b.name v) (push l b.name h) := by
   obtain ⟨head,other,_⟩ := Lex.extend_sound step
   refine ⟨a.values.extend step same t,a.tags,a.constants,?_,?_⟩
-  · intro x d pick
-    by_cases hit : b.name = x
-    · subst x
-      cases Option.some.inj (head.symm.trans pick)
-      exact ⟨_,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup],ty⟩
-    · rw [other x hit] at pick
-      obtain ⟨w,atKey,kind⟩ := a.source pick
-      exact ⟨w,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup,Ne.symm hit,atKey],kind⟩
+  · unfold Lex.extend at step
+    split at step <;> try contradiction
+    cases step
+    exact a.source.cons ty
   · intro x d pick
     rw [push_lookup]
     split

@@ -17,9 +17,6 @@ private theorem visits {d} (hd : (node [u,v]).height ≤ d) :
   simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
   exact ⟨d-1,by omega,by omega,by omega⟩
 
-private theorem intLike {t} (h : HasType .int t) :
-    (t.map SourceSem.VTy.intLike).getD false = true := by cases h <;> rfl
-
 theorem checked (z : Int) : Related .int (SourceSem.checked z) (Raw.literal z) := by
   by_cases fit : -9223372036854775808 ≤ z ∧ z ≤ 9223372036854775807
   · simp [SourceSem.checked,SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,Raw.literal,fit]
@@ -31,7 +28,10 @@ theorem checked (z : Int) : Related .int (SourceSem.checked z) (Raw.literal z) :
 
 private theorem operand (h : Hint .int (Machine.hint l a)) :
     operandHint l a ≠ some Shape.nat := by
-  rcases h with eq | eq <;> rw [operandHint,eq] <;> decide
+  rw [operandHint]
+  split
+  · decide
+  · exact h.safe.1
 
 private theorem sub_read {d recv xs w ta tb} (nw : w ≠ some Shape.nat)
     (left : visit d l recv xs (operandHint l b) a = some ta)
@@ -50,22 +50,26 @@ theorem subtraction (x : Derived bs s ρ l ctx a .int u) (y : Derived bs s ρ l 
   · intro n hn
     obtain ⟨m,rfl,ha,_⟩ := room hn
     rw [SourceSem.tyOf]
-    simp only [intLike (x.known m ha),Bool.true_or,ite_true]
+    simp only [(x.known m ha).integer.1,Bool.true_or,ite_true]
     exact .int
   · rw [Machine.hint]
     exact x.hint
   · intro h; contradiction
   · intro d hd recv w nw
     obtain ⟨d,rfl,da,db⟩ := visits hd
-    obtain ⟨ta,ra,ea⟩ := x.read d da recv _ (operand y.hint)
-    obtain ⟨tb,rb,eb⟩ := y.read d db recv _ (operand x.hint)
-    refine ⟨_,sub_read nw ra rb x.hint y.scalar,?_⟩
+    obtain ⟨ta,ra,pa,ea⟩ := x.read d da recv _ (operand y.hint)
+    obtain ⟨tb,rb,pb,eb⟩ := y.read d db recv _ (operand x.hint)
+    refine ⟨_,sub_read nw ra rb x.hint y.scalar,?_,?_⟩
+    · intro Γ align Φ
+      obtain ⟨l⟩ := pa.get (Φ := Φ) (t := .int) align rfl
+      obtain ⟨r⟩ := pb.get (Φ := Φ) (t := .int) align rfl
+      exact ⟨.int,rfl,⟨.sub l r⟩⟩
     intro n hn depth δ
     obtain ⟨m,rfl,ha,hb⟩ := room hn
     have ca := ea m ha depth δ
     have cb := eb m hb depth δ
     rw [SourceSem.eval,Machine.Term.evalIn]
-    simp only [SourceSem.support,intLike (x.known m ha),Bool.true_or,ite_true]
+    simp only [SourceSem.support,(x.known m ha).integer.1,Bool.true_or,ite_true]
     generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ ρ = va at ca ⊢
     generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ ρ = vb at cb ⊢
     cases ca with
@@ -86,11 +90,15 @@ theorem less (x : Derived bs s ρ l ctx a .int u) (y : Derived bs s ρ l ctx b .
   · intro h; contradiction
   · intro d hd recv w nw
     obtain ⟨d,rfl,da,db⟩ := visits hd
-    obtain ⟨ta,ra,ea⟩ := x.read d da recv (some .int) (by decide)
-    obtain ⟨tb,rb,eb⟩ := y.read d db recv (some .int) (by decide)
-    refine ⟨.lt ta tb,?_,?_⟩
+    obtain ⟨ta,ra,pa,ea⟩ := x.read d da recv (some .int) (by decide)
+    obtain ⟨tb,rb,pb,eb⟩ := y.read d db recv (some .int) (by decide)
+    refine ⟨.lt ta tb,?_,?_,?_⟩
     · rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+    · intro Γ align Φ
+      obtain ⟨l⟩ := pa.get (Φ := Φ) (t := .int) align rfl
+      obtain ⟨r⟩ := pb.get (Φ := Φ) (t := .int) align rfl
+      exact ⟨.bool,rfl,⟨.lt l r⟩⟩
     intro n hn depth δ
     obtain ⟨m,rfl,ha,hb⟩ := room hn
     have ca := ea m ha depth δ

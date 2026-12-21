@@ -51,6 +51,7 @@ def Result (ctx : SourceSem.Ctx) (s : SourceSem.Env) (ρ : TypedTLA.ValEnv)
   ∃ a b, Machine.localBindings (Machine.visit d) l recv (names bs) [localLet x i j k e] =
           some (after,xs,[(x.text,a)]) ∧
         Machine.visit d after recv xs w tail = some b ∧
+        Evidence bs kind (.bind x.text a b) ∧
         Related kind (SourceSem.evalBlock fuel ctx s (body x i j k sp e tail))
           ((Machine.Term.bind x.text a b).evalIn depth δ ρ)
 
@@ -68,7 +69,7 @@ theorem let_step {n m d fuel} (rhs : Slice e) (rest : Slice tail)
     exact ⟨fuel-1,by omega⟩
   obtain ⟨da,db,ha,hb'⟩ := room hd hn
   have first := derive (ctx := ctx) rhs he ca aligned
-  obtain ⟨t,visit,ev⟩ := first.read d da recv none (by decide)
+  obtain ⟨t,visit,proof,ev⟩ := first.read d da recv none (by decide)
   have ty := first.known n ha
   have ready := ev n ha depth δ
   unfold Lex.extend at hb
@@ -80,18 +81,21 @@ theorem let_step {n m d fuel} (rhs : Slice e) (rest : Slice tail)
     have suffix : ∀ {y r}, Same u.kind y r →
         ∃ t', Machine.visit d (push l x.text (Machine.hint l e)) recv
           (x.text :: names env.vars) w tail = some t' ∧
+          Evidence env.vars v.kind (.bind x.text t t') ∧
           Related v.kind (SourceSem.eval n ctx (s.bind x.text y (SourceSem.tyOf ctx n s.tys e)) tail)
             (t'.evalIn depth δ (ρ.extend x.text r)) := by
       intro y r same
       have ext := aligned.extend (b := ⟨x.text,x.span,u.kind⟩)
         (by unfold Lex.extend; rw [ite_eq_left ok]) same ty first.hint
-      obtain ⟨t',hit,go⟩ := (derive (ctx := ctx) rest ht cb ext).read d db recv w nw
-      exact ⟨t',hit,eq ▸ go n hb' depth δ⟩
+      obtain ⟨t',hit,tailProof,go⟩ := (derive (ctx := ctx) rest ht cb ext).read d db recv w nw
+      have whole : Evidence env.vars z.kind (.bind x.text t t') :=
+        Evidence.bind (x := ⟨x.text,x.span,u.kind⟩) proof tailProof
+      exact ⟨t',hit,eq ▸ whole,eq ▸ go n hb' depth δ⟩
     generalize evS : SourceSem.eval n ctx s e = left, evT : t.evalIn depth δ ρ = right at ready
     cases ready with
     | ok same =>
-      obtain ⟨t',hit,value⟩ := suffix same
-      refine ⟨_,_,one,hit,?_⟩
+      obtain ⟨t',hit,whole,value⟩ := suffix same
+      refine ⟨_,_,one,hit,whole,?_⟩
       rw [body,localLet,SourceSem.evalBlock,SourceSem.blockWith,Machine.Term.evalIn,evT]
       simp only [SourceSem.patternName,Option.any_none,evS]
       exact value
@@ -102,8 +106,8 @@ theorem let_step {n m d fuel} (rhs : Slice e) (rest : Slice tail)
         intro kind t h
         cases h <;> first | exact ⟨_,_,.int 0⟩ | exact ⟨_,_,.flag false⟩
       obtain ⟨_,_,same⟩ := inhabited ty
-      obtain ⟨_,hit,_⟩ := suffix same
-      refine ⟨_,_,one,hit,?_⟩
+      obtain ⟨_,hit,whole,_⟩ := suffix same
+      refine ⟨_,_,one,hit,whole,?_⟩
       rw [body,localLet,SourceSem.evalBlock,SourceSem.blockWith,Machine.Term.evalIn,evT]
       simp only [SourceSem.patternName,Option.any_none,evS]
       exact .fault

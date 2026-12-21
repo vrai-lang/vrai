@@ -93,11 +93,17 @@ theorem conditional (guarded : Derived bs s ρ l ctx g .flag c)
     (yes : Derived bs s ρ l ctx a k u) (no : Derived bs s ρ l ctx b k v) :
     Derived bs s ρ l ctx (branch g a b p q r sp) k (price c u v) := by
   have inlineOK : shared l (names bs) (branch g a b p q r sp) = true →
+      Inline bs k (branch g a b p q r sp) ∧
       Runs ctx s ρ (branch g a b p q r sp) k (price c u v) (raw (branch g a b p q r sp)) := by
-    intro h n hn d δ
+    intro h
     simp only [branch,shared,Bool.and_eq_true] at h
+    obtain ⟨pg,rg⟩ := guarded.embed h.1.1
+    obtain ⟨pa,ra⟩ := yes.embed h.1.2
+    obtain ⟨pb,rb⟩ := no.embed h.2
+    refine ⟨pg.branch pa pb.block,?_⟩
+    intro n hn d δ
     rw [embed_eq]
-    exact select_runs (guarded.embed h.1.1) (yes.embed h.1.2) (no.embed h.2) n hn d δ
+    exact select_runs rg ra rb n hn d δ
   refine ⟨branch_type yes no,?_,(by intro _ _ h; cases h),.inl rfl,inlineOK,?_⟩
   · intro n
     cases n with
@@ -108,12 +114,14 @@ theorem conditional (guarded : Derived bs s ρ l ctx g .flag c)
     cases d with
     | zero => omega
     | succ d =>
-      obtain ⟨tg,rg,eg⟩ := guarded.read d (by omega) recv none (by decide)
-      obtain ⟨ta,ra,ea⟩ := yes.read d (by omega) recv w nw
-      obtain ⟨tb,rb,eb⟩ := no.read d (by omega) recv w nw
+      obtain ⟨tg,rg,pg,eg⟩ := guarded.read d (by omega) recv none (by decide)
+      obtain ⟨ta,ra,pa,ea⟩ := yes.read d (by omega) recv w nw
+      obtain ⟨tb,rb,pb,eb⟩ := no.read d (by omega) recv w nw
       refine ⟨_,branch_read nw rg ra rb,?_⟩
       split
-      · next hit => exact inlineOK (Bool.and_eq_true_iff.mp hit).1
-      · exact select_runs eg ea eb
+      · next hit =>
+        obtain ⟨ready,go⟩ := inlineOK (Bool.and_eq_true_iff.mp hit).1
+        exact ⟨ready.evidence,go⟩
+      · exact ⟨pg.select pa pb,select_runs eg ea eb⟩
 
 end B1.V1.Flat

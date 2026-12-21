@@ -1,4 +1,5 @@
 import FlatIf
+import FlatEmpty
 import FlatArithmetic
 
 namespace B1.V1.Flat
@@ -12,6 +13,7 @@ inductive Slice : Expr → Prop
   | bool (b sp) : Slice (.mk (.bool b) sp)
   | sub : Slice a → Slice b → Slice (.mk (.binary .sub a b) sp)
   | lt : Slice a → Slice b → Slice (.mk (.binary .lt a b) sp)
+  | empty : Slice e → Slice (wrap e p sp)
   | cond : Slice g → Slice a → Slice b → Slice (branch g a b p q r sp)
 
 private theorem integerOp {op k a b} (covered : op = BinaryOp.sub ∨ op = .lt)
@@ -71,6 +73,14 @@ theorem derive (h : Slice e) {n m flat}
       Option.some.injEq] at scan
     obtain ⟨_,_,u,hu,w,hw,rfl⟩ := scan
     exact less (ka ▸ ihA hx hu) (kb ▸ ihB hy hw)
+  case empty.succ.succ ih _ _ =>
+    rw [wrap,Lex.resolve] at read
+    obtain ⟨u,hu,ku⟩ := emptyBlock read
+    simp [wrap,measure,block,guard] at scan
+    simp only [Option.bind_eq_some_iff,Option.some.injEq] at scan
+    obtain ⟨_,ht,rfl⟩ := scan
+    rw [← ku]
+    exact empty (ih hu ht)
   case cond.succ.succ ihG ihA ihB n _ =>
     simp only [branch,Lex.resolve,bind,Option.bind_eq_some_iff,guard_ok,
       Option.pure_def,Option.some.injEq] at read

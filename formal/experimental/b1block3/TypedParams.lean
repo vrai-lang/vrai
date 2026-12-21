@@ -47,13 +47,9 @@ private theorem parameterType {t k} (h : Lex.scalar t = some k) :
 
 variable {ps : List Param} {us : List SourceSem.Val} {vs : Values}
 
-private def Types (bs : Lex.Names) (s : SourceSem.Env) :=
-  ∀ ⦃x b⦄, Lex.lookup bs x = some b →
-    ∃ t, SourceSem.Ident.lookup x s.tys = some t ∧ HasType b.kind t
-
 private theorem Parameters.sourceTypes (h : Parameters ps us vs) (nd : (keys vs).Nodup)
-    {bs s e ctx} (ok : Types bs s) (bound : SourceSem.bindParams ctx s ps us = .ok e) :
-    Types (vars vs ++ bs) e := by
+    {bs s e ctx} (ok : SourceTypes bs s) (bound : SourceSem.bindParams ctx s ps us = .ok e) :
+    SourceTypes (vars vs ++ bs) e := by
   induction h generalizing bs s with
   | nil => cases bound; exact ok
   | @cons x t sp k u v ps us vs legal ty same _ ih =>
@@ -61,19 +57,19 @@ private theorem Parameters.sourceTypes (h : Parameters ps us vs) (nd : (keys vs)
     change (b.name :: keys vs).Nodup at nd
     obtain ⟨fresh,rest⟩ := List.nodup_cons.mp nd
     rw [SourceSem.bindParams,narrow ty same] at bound
-    have head : Types (b :: bs) (s.bind b.name u (SourceSem.ofType ctx t)) := by
-      intro y d pick
-      by_cases hit : b.name = y
-      · subst y
-        have eq : b = d := by simpa [Lex.lookup] using pick
-        subst d
-        exact ⟨_,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup],(parameterType ty).1 ctx⟩
-      · obtain ⟨w,pick',kind⟩ := ok (x := y) (b := d) (by simpa [Lex.lookup,hit] using pick)
-        exact ⟨w,by simp [SourceSem.Env.bind,SourceSem.Ident.lookup,Ne.symm hit,pick'],kind⟩
+    have head := ok.cons (b := b) (u := u) ((parameterType ty).1 ctx)
     intro y d pick
     change Lex.lookup (b :: (vars vs ++ bs)) y = some d at pick
     rw [commute (b := b) (xs := vars vs) fresh] at pick
     exact ih rest head bound pick
+
+-- The source half of typed binding also works over an existing scope.
+theorem Parameters.bindTyped (h : Parameters ps us vs) (nd : (keys vs).Nodup)
+    (ctx) {bs s ρ} (ok : Aligned bs s ρ) (ts : SourceTypes bs s) :
+    ∃ e, SourceSem.bindParams ctx s ps us = .ok e ∧ e.self = s.self ∧
+      Aligned (vars vs ++ bs) e (enter ρ vs) ∧ SourceTypes (vars vs ++ bs) e := by
+  obtain ⟨e,bound,self,values⟩ := h.bind nd ctx ok
+  exact ⟨e,bound,self,values,h.sourceTypes nd ts bound⟩
 
 theorem Parameters.scalarNames (h : Parameters ps us vs) (l : Machine.Layout)
     (args : List (String × Machine.Shape)) :
@@ -115,9 +111,9 @@ theorem Parameters.typed (h : Parameters ps us vs) (nd : (keys vs).Nodup)
     (cs : l.constants = []) :
     ∃ e, SourceSem.bindParams ctx ⟨[],none,[]⟩ ps us = .ok e ∧ e.self = none ∧
       Typed (vars vs) e (enter ρ vs) (l.scope ps (formalHints (vars vs))) := by
-  obtain ⟨e,bound,self,ok⟩ := h.isolated nd ctx ρ
-  have types := h.sourceTypes nd (bs := []) (by simp [Types,Lex.lookup]) bound
-  rw [List.append_nil] at types
+  obtain ⟨e,bound,self,ok,types⟩ := h.bindTyped nd ctx (ρ := ρ) (s := ⟨[],none,[]⟩)
+    Aligned.empty (by simp [SourceTypes,Lex.lookup])
+  rw [List.append_nil] at types ok
   refine ⟨e,bound,self,ok,tags,cs,types,?_⟩
   intro x b pick
   change Hint b.kind ((formalHints (vars vs)).lookup x)
