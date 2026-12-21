@@ -48,3 +48,12 @@ summarize log:
 
 test-accounting:
     python3 -B -m unittest test_summary
+
+# The bridge only needs the existing 273 graph, with no Rust installation.
+bridge out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
+    python3 -IB bridge.py {{quote(out)}}

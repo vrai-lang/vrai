@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/scale-553.yml"
       - "ci/experimental/scale/**"
+      - "formal/experimental/scale/**"
       - "spock/crates/spock/src/certified_strict/search/packet/tests/scale.rs"
 permissions:
   contents: read
@@ -24,12 +25,11 @@ jobs:
           save: "off"
       - name: Install toolchains
         run: |
-          rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Cold installation, fresh Rust captures and Lean measurements
+      - name: Indexed closure theorem and adversarial controls
         env:
           SCALE_RUNNER: ${{ runner.environment }}
-        run: just -f ci/experimental/scale/justfile baseline "$RUNNER_TEMP/scale"
+        run: just -f ci/experimental/scale/justfile bridge "$RUNNER_TEMP/scale"
   scan-logs:
     if: always()
     needs: [measure]
