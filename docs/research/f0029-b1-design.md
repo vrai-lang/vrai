@@ -922,33 +922,96 @@ cost. Keep sealed failures under the custodian until adjudication.
 
 ## 6. Independent challenge requirements
 
-Follow #556 custody.
-Agree the protocol before implementation. After freezing implementation,
-grammar, costs, tool digests, proof library, installed selection and
-budgets, a custodian assigns authorship to a different model family.
-The development lane supplies **no** challenge programs, seeds or
-expected answers. The custodian seals the inputs, independent oracle,
-expected outcomes and invocation manifest before the one authorized
-run. Keep them inaccessible to implementers until adjudication.
+### Authority and freeze
 
-Propose ten unseen eligible finite cases within the agreed search
-envelope, with both safety and violation required, plus separate
-negative controls. Distribute coverage across mixed and bounded state,
-permutations, generated slots, repeated requests, both policy spellings
-and default, pure helper order and argument capture, shadowing,
-shorthand, partial writes, fault masking, disabled branches, duplicate
-successors and varying choice widths. Include separate controls for
-unmasked faults, conflicting failure priorities, deadlock, range failure,
-exact first exclusions, each budget boundary, #608 and packet damage.
-An expected refusal earns no positive certification coverage.
+Apply #556 custody to the scalar subset in #602. Passing this subset
+leaves the broader #556 language and driver criteria open. The following
+case counts and distribution are proposed for agreement **before**
+implementation. The public witnesses and controls in sections 3–5 are
+development evidence. Exclude them and their renamings from the holdout.
 
-Require the independent owner to retain exact graph and request
-identity, ordered candidate and fault observations where applicable,
-expected closure or replay criteria and the first permitted reason for
-every negative. Recheck covers and actual traces independently. Require
-zero mismatches, zero program-specific proofs and zero substitutions.
-Retain all outputs including missing receipts, timeouts and diagnostics.
-If any case fails, disclose and minimize it after the run, fix the
-general rule under review, refreeze and use a fresh holdout. The blind
-result, independent statement review, host acceptance and human
-authorization are separate gates.
+1. Commit the agreed protocol, outcome taxonomy, observation format and
+   resource envelope. Freeze the supported CLI, automatic selection,
+   grammar, both cost profiles, statement, proofs, checker, exporter,
+   engine, toolchain, installation and budgets by digest after review.
+   Pin the old installations separately for compatibility checks.
+2. Only then have the coordinator commission an independent author from
+   a different model family. Implementers supply no programs, seeds,
+   expected answers or oracle. The coordinator retains custody of the
+   private inputs and answer key. The oracle derives expectations from
+   the source rules and frozen policy, independently of both evaluators,
+   the checker, captured rows and the producer.
+3. Before execution seal the exact source bytes, selected names, options,
+   independent observations, expected results, control transformations,
+   designated rejection stages and run manifest. Include resource caps,
+   acceptable exit codes **per case**, allowed diagnostic stage and the
+   required receipts or their absence. Seal any rule for resolving a
+   trace tie in advance. Retain the digest of each artifact.
+4. Run the installed CLI with automatic selection once per sealed case.
+   Record every attempt. Keep originals immutable. Derive packet
+   mutations from retained bytes under the sealed plan and check each
+   once. Independent kernel checking and replay consume those artifacts.
+   No retries, case replacement, manual proof selection or tuning.
+
+### Required positives
+
+Propose ten unseen finite scalar programs within both profiles and the
+host envelope, five safe and five with a named violation. For **each**
+verdict require the four combinations of δ in {0,1} and deadlock enabled
+or disabled, plus one independent case. Include both absent and written
+true policy, multiple bounds sharing slot zero, later offending requests,
+duplicate names, and at least one enabled named violation with a generated
+prefix. All ten must exercise `vrai.b1-source/1` through `Run.verified`.
+A legacy receipt or an early refusal on a positive fails the run.
+
+Require a coverage ledger across the ten for declaration and field
+permutations, mixed state, signed arithmetic, nested positional calls,
+unused parameters, local shadowing, short-circuiting, partial simultaneous
+writes, shorthand, disabled alternatives, duplicated successors, self-loops
+and varying choice widths. Include masked faults on reachable states.
+Require every listed behavior to be exercised, with an observation that
+would distinguish its omission. Unreachable syntax alone is insufficient.
+
+For each case retain the typed source identity, all sites, request indices,
+physical slots, generated members, written and effective policy, costs,
+starts and the independently computed finite reachable set. For each
+reachable state retain the **ordered** candidates before deduplication,
+step fault, slot verdicts and both diagnoses. Compare the source and core
+observations on the same states separately from checking the receipt.
+A set comparison alone cannot expose lost duplicates or masked faults.
+Bind every result to the original invocation, executed IR and packet.
+
+| Required CLI result | Independent acceptance check |
+|---|---|
+| `certified`, strict exit 0 | Recheck the nonempty cover, count, unique typed rows, starts, every outgoing edge and every mandatory and requested check, including policy and full slot agreement. All independently reachable states must be covered. Check any extra rows too. |
+| `certified_violation`, strict exit 1 | Recheck the exact retained chronological trace, initial state, length, clean prefixes, real edges, defined final observations, matching first named failure under both orders, occurrence i, slot δ + i, spans and stopped results. Reverse only for the core witness. An alternative valid path cannot replace the captured one. |
+
+### Controls and decision rule
+
+Keep controls outside the ten. Before mutating artifacts, demonstrate
+acceptance of each original on its own pin. Use eligible historical
+answers for this step. The enabled named violation is a refusal on the
+old installations. Enforce the pin comparison in the new installation
+boundary, including when replaying compatibility cases. Record old
+decoder behavior separately. Exercise internal checks directly when
+an outer refusal would hide them. Never count diagnostic success as a
+receipt.
+
+| Family | What must discriminate |
+|---|---|
+| Exclusions and limits | Exact first reason, site and structural path on overlapping defects. Check both sides of all eight limits at the appropriate layer, including isolated arithmetic at the wire maximum. A grammar exclusion may select recording. Use cases unsupported by both for terminal unsupported tests. Budget exhaustion must identify the resource and never retry. |
+| Semantic refusals | Unmasked arithmetic faults, simultaneous success and fault, generated failure, enabled deadlock and differing first failures under the two orders. Check the raw observations even if the engine stops early. No named or safe receipt on those failures. Pair disabled actions with a self-loop control. |
+| Executed eligibility and custody | #608 under both answers, before and after executed-program or packet substitution. Include all seven integration CP3 groups at `a887ec7da`, corrupted covers and traces, altered origins, shifted slots, reordered true predicates, missing mandatory checks and policy substitutions. Reject at the designated check. |
+| Selection and proof | Retain positive B0 and recording controls on eligible inputs. Force an eligible B1 verification failure where recording could otherwise succeed. Require one selection, no alternate proof, no retry and no receipt. Distinguish exhausted search, unsupported input and invalid evidence. |
+| Cross-version substitution | Cross each historical installation and the proposed installation in both directions. Exchange packets, wrappers and replies separately. Include both provider-tagged replies and the deadlock reply under `vrai.rust-search-claim/2`, a changed issuer with the same answer, and a changed capture with identical normalized rows. Also change packet and reply together with recomputed outer digests, holding the trusted installation and invocation fixed. Require rejection even when the suffix, normalized rows or answer agree. |
+
+A positive needs the exact result and independently checked receipt.
+A negative needs its exact sealed outcome, including the refusal stage
+and receipt status. A crash, timeout on a positive, missing inventory,
+unplanned fallback, wrong-stage rejection or accepted substitution fails
+the run. Require zero mismatches and zero per-program frontend changes
+or proofs. Preserve all attempts, wall time, peak memory, artifact sizes,
+diagnostics and trust assumptions. After adjudication minimize failures,
+repair the general rule under review, refreeze and use a fresh holdout.
+Keep challenge results, corpus comparison, statement review, installed
+acceptance and Josh's authorization as separate decisions.
