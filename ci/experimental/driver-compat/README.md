@@ -185,3 +185,67 @@ packets, failed proofs and exhaustion with a real dispatch counter,
 no retry and no receipt. Recheck #608 before dispatch and in each
 proof, including the enabled handshake refusal. No installed zero-retry
 or statement result is claimed.
+
+## CP3 and CP4. Isolated dispatch probe
+
+The candidate starts at `733ba0f74`. The three compatibility commits are
+replayed as `6b13bd8b0`, `eb9d5ef8e` and `00b3cefaa`. No production
+module imports [pillar.rs](../../../spock/crates/spock/src/certified_strict/search/packet/tests/pillar.rs).
+The private host recipe links it only to a temporary export of the
+existing capture tests. The parent retains its original `Captured`
+throughout each exchange. Only the installation owner supplies binaries,
+compiled libraries and the two independently recorded manifest digests.
+
+Run `just live GUARDS BASE BASE_SEAL FROZEN FROZEN_SEAL` from this directory
+in a clean candidate checkout with the pinned Git history. GUARDS contains
+both fleet guards. BASE is the sealed `733ba0f74` installation with search
+tools and halt replay, FROZEN the source-profile `cd26ecc94` installation.
+Use absolute paths. The runner checks both file sets, hashes, source
+profiles and Lean executable, then repeats the checks before PASS.
+Each invocation uses a fresh temporary directory. The guarded single-crate
+test and guarded Lean leaves run as siblings. Neither invokes the other.
+
+1. Check the sealed parent, observed trace and cover, executed IR and #608.
+   For disabled deadlock, classify only retained graph, model and program
+   in [Preflight](../../../formal/experimental/driver-compat/Preflight.lean).
+   [Selection](../../../formal/experimental/driver-compat/Selection.lean)
+   requires eligibility or a first exclusion plus a recording decision.
+   Only the sealed parent can select mandatory halt replay.
+2. Reconstruct and compare all proposed bytes before the single-use
+   dispatch. The [Lean adapter](../../../formal/experimental/driver-compat/Boundary.lean)
+   requires an exact /3 envelope and assigned tag. It projects the typed
+   payload into one preselected library's internal validator. It never
+   probes a second schema. Each leaf checks order again. The structural
+   leaf checks ordinary acceptance and evaluates B0 components. Recording
+   rechecks exclusion and uses the frozen recording checker. Halt uses
+   the foundation's blocked-state checker.
+3. Compare the process exit, selected provider, proposal bytes and hash,
+   input digest, schema, contract, invocation, model and full typed result.
+   No receipt writer is linked. The host counts provider invocations
+   separately from classifier calls and checks the Rust ledger.
+
+| Required host observation | Provider attempts per trial |
+| --- | ---: |
+| B0 safe cover of two and B0 daylight failure at occurrence and slot 2 with two rows | 1 each |
+| Grammar-excluded `continuation_free` cover of two and sealed `halt` replay of three | 1 each |
+| /1, /2, opposite tag, all nonce copies replaced, or trailing byte | 0 each |
+| Enabled handshake with bind, or frozen budget mutation (128 against 127) | 0 each |
+| Extra false issuer equality after a real source proposal, rejected by Lean and then the parent | 1 |
+
+**Evidence boundary.** These are required outcomes, pending a guarded
+host run. The budget case mutates the classifier input from a real capture,
+as in the frozen trials. The failing equality tests process failure after
+proposal, not a failed installed proof of the model. Resealed substitutions
+on a returned proposal, including mutually consistent wrong process and
+claim issuers, are parent-side checks with no additional launch.
+`host-controls` tests only the filesystem exchange with a process double.
+`matrix` and `matrix -OO` remain fixture checks.
+
+This exercises two separately built libraries. It cannot establish a
+combined installation, the recording invariant slot prefix, compiled
+quotation, kernel second read, receipt issuance or `Run.verified`. Those
+require the installation owner's integration and fresh statement and
+dependency review as above. Keep the #553 overlay separate. The
+[early-fault benchmark](../../../docs/research/spockir-bind-order.md#cost-of-unobserved-branches)
+measured Lean median CPU time increasing from 0.379 to 2.170 seconds
+(+469.12% paired) for the repaired evaluator. No combined timing is inferred.

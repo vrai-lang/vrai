@@ -1,4 +1,4 @@
-# Read-only scratch diagnostics. No installed toolchain or shared recipes.
+# Read-only scratch inventory. No shared recipes.
 inventory:
     python3 -I -B inventory.py
 
@@ -6,3 +6,12 @@ inventory:
 [positional-arguments]
 matrix *flags:
     uv run --no-cache --no-project --with jsonschema==4.26.0 python -B "$@" -m unittest -v test_matrix
+
+# Filesystem and process-boundary controls only, no Cargo or Lean.
+host-controls:
+    python3 -B -m unittest -v test_live
+
+# Both installation seals are supplied independently by the installation owner.
+[positional-arguments]
+live guards base base_seal frozen frozen_seal:
+    python3 -IB live.py "$@"

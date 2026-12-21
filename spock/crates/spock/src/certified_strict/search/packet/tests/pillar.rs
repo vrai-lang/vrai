@@ -1,4 +1,5 @@
 //! Non-issuing scratch module, linked only into a temporary copy of packet::tests.
+mod controls;
 use super::*;
 use crate::certified_strict::search::checker::Answer;
 use serde::Deserialize;
