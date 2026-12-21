@@ -179,8 +179,11 @@ states the verdict it expects:
 ## Changes after the freeze
 
 The design above was committed at 68ba401e1 before the b0 checker was
-read. Building and running the controls changed four things, none of
-them after reading the b0 checker:
+read. Changes 1 to 4 came from building and running the controls, before
+the b0 checker was read. Change 5 came after reading `B0V1Inventory.lean`
+at f4cbf11a7, and it gives this checker the same subject-only environment
+the b0 walk has. That makes the two walks less independent on this
+point.
 
 1. Configs take an `import` directive. The audit file imports the
    listed modules, so a config can load the legacy modules for copy
