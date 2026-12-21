@@ -44,6 +44,19 @@ def cases() -> dict[str, str]:
                                "fn f(a: Int) -> Int { let a = a - a; a }")
     sources["lexical"] = sample("let a = 1; let b = a; let a = 0; " + update("b"))
     sources["capture"] = sample("let m = 1; " + update("min(0, m)"), helpers=MIN)
+    for name, expr in (("neg", "-1"), ("edge", "-9223372036854775807"),
+                       ("minimum", "-9223372036854775808"), ("outside", "-9223372036854775809"),
+                       ("maximum", "9223372036854775807"), ("positive", "9223372036854775808"),
+                       ("computed", "-9223372036854775807 - 1")):
+        sources[name] = sample(update(expr))
+    sources["require"] = sample("require self.x <= 0; " + update("1"))
+    # Depend on the live initial x. The true guard must reach checked addition.
+    overflow = update("9223372036854775807 + (1 - self.x)")
+    for name, guard in (("enabled", "=="), ("disabled", "!=")):
+        arm = "{ require self.x " + guard + " 0; " + overflow + " }"
+        sources[name] = sample("any { " + arm + ", " + same + " }")
+    sources["only"] = sample("require self.x == 0; " + overflow)
+    sources["mixed"] = sample("any { " + same + ", " + overflow + " }")
     return sources
 
 
@@ -70,6 +83,12 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
             if label in ("input", "execution", "ir", "result"):
                 assert label not in events
                 events[label] = json.loads(value)
+    if key in {"outside", "positive"}:
+        message = "this integer doesn't fit in 64 bits"
+        assert run.returncode == 150 and not ({"execution", "ir"} & events.keys())
+        assert json.loads(graph)["error"] == json.loads(run.stdout)["outcome"]["message"] == message
+        print(key, "rejected before execution")
+        return
     if "ir" not in events:
         raise ValueError(f"{key}: {run.returncode} {run.stderr[-350:]} {run.stdout[:300]}")
     assert events["input"]["source"] == source
@@ -77,6 +96,18 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
     assert events["execution"]["program"] == events["ir"]
     assert events["result"]["continuation"] is False
     (dest / "ir.json").write_text(json.dumps(events["ir"]))
+    if key == "minimum":
+        assert b'"Int":-9223372036854775808' in graph
+    if key == "edge":
+        assert b'"op":"Neg"' in graph and b'"Int":9223372036854775807' in graph
+    if key in {"enabled", "mixed", "only"}:
+        outcome = json.loads(run.stdout)["outcome"]
+        assert run.returncode == 150 and outcome["cause"] == "undefined"
+        assert "integer overflow" in outcome["message"]
+    elif key == "require":
+        assert run.returncode == 11 and json.loads(run.stdout)["outcome"]["kind"] == "deadlock"
+    else:
+        assert run.returncode == (12 if key in {"die_hard", "lt", "gt"} else 0), key
     if key == "die_hard":
         assert run.returncode == 12
         reply = json.loads(run.stdout)
@@ -88,6 +119,8 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
 
 
 def main(install: Path, out: Path) -> None:
+    if not __debug__:
+        raise RuntimeError("capture requires enabled assertions")
     assert sha256(DIE.read_bytes()).hexdigest() == "6538cac8140ca5a99eb225a1aac9dc9526860570fcf912db02e4b9f5b4cbb8d7"
     for exe in ("spock", "surface_ast_dump"):
         print(exe, sha256((install / exe).read_bytes()).hexdigest())

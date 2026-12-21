@@ -3,9 +3,15 @@ capture install out:
     python3 -B capture.py "{{install}}" "{{out}}"
 
 probe lane lean lib out name:
+    test ! -e "{{lib}}/{{name}}.olean"
     cp "{{name}}.lean" "{{out}}/"
     cd "{{out}}" && python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "{{name}}.olean" "{{name}}.lean"
 
 raw lane lean lib out:
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Compare
-    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" Raw
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Raw
+
+normalized lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Choice
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Equiv
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Controls
