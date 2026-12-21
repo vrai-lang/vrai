@@ -15,3 +15,8 @@ freeze root out:
     git diff --no-ext-diff --exit-code 15916a60d -- :/ ':(top,exclude)formal/experimental/b1block9'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block9-freeze.json"
     cmp "{{out}}/block9-freeze.json" "{{root}}/freeze.json"
+
+walk lane lean lib out:
+    set -eu; for module in ActionRecord ActionChoice ActionWalk ActionRoots; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
+    done
