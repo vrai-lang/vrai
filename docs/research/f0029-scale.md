@@ -1,18 +1,18 @@
 # Hosted finite cover experiment (#553)
 
-The [workflow](../../.github/workflows/scale-553.yml) calls the
-[`issue` recipe](../../ci/experimental/scale/justfile) on GitHub-hosted
-Ubuntu 24.04 x64. It builds an isolated installation from frozen B0 and
-attempts [installed receipt issuance](#driver-integration-cp8) for the
-two-state control and the 625-state Boolean rotation. Each job starts
-with an empty build directory and restores no compiled objects. Each
-input uses one Rust VM search.
+The [workflow](../../.github/workflows/scale-553.yml) runs two
+[recipes](../../ci/experimental/scale/justfile) on separate GitHub-hosted
+Ubuntu 24.04 x64 runners. Each job starts with an empty build directory
+and restores no compiled objects. Each input uses one Rust VM search.
+The [CP9](#driver-integration-cp9) measurements keep both workloads
+separate. The `issue` job builds an isolated installation from frozen B0
+and attempts installed receipt issuance for the two-state control and
+the 625-state Boolean rotation. The `rows` job proves the generic driver
+components on the integer ring at 100 and 625 states.
 
-The integer ring remains the performance benchmark. At
-[CP6](#driver-integration-cp6) the workflow ran `rows` to prove the
-driver components. The `source-only` recipe isolates source verification
-and `rotation` runs the CP7 B0 probe. None of these three recipes issues
-a receipt. The `baseline`, `chunked` and `parallel` recipes retain the
+The `source-only` recipe isolates source verification
+and `rotation` runs the CP7 B0 probe. Only the `issue` job produces
+receipts. The `baseline`, `chunked` and `parallel` recipes retain the
 earlier comparisons. The `specialized` recipe retains the six-size IR proof.
 
 [Second series CP12](#specialized-decoder-second-series-cp712)
@@ -1138,3 +1138,135 @@ join finish. Schedule the independent checks as soon as those inputs
 are available, charging all concurrent work to the same guard. Require
 the same joins, ordinary proof and final audit before issuing. Measure
 the gain on rotation before attempting a larger installed packet.
+
+## Driver integration CP9
+
+At `4c151b961`, `Wire` quotes the packet. `Ordinary` imports that
+quotation and proves the ordinary checker obligations from the pinned
+B0 kernel. The mapping proof needs only the packet and decoded rows.
+It can now start before ordinary acceptance and the IR join. The
+independent source workers check the mapped rows against the packet's
+original graph and selected model. A completed source worker alone
+cannot establish packet identity, acceptance or a verdict.
+
+The scheduler runs at most three single-threaded Lean workers. It
+checks the staged inputs before each launch and waits for each imported
+module to finish and pass its audit. The first lane runs ordinary
+acceptance then the second source worker. The second lane runs mapping,
+source planning, the first source worker and the loaded input check.
+The third lane checks the IR chunks, binds them to the packet and checks
+the core chunks. All three lanes share the same 90 s and 7 GiB budget.
+The memory check sums lane high-water marks, including finished workers,
+and charges the monitor. A failed worker stops the batch.
+
+`Kernel.established` still requires the original ordinary proof, exact
+IR and ordered row binding, loaded inputs, shape, mapping, translated
+closure and independent closure. The compiled dependency audit now
+also requires `Kernel.proposedPacket` from `Wire` and `Kernel.checked`
+from `Ordinary` in `Run.verified`. The tested installation uses source
+profile `7438182191d8afa78cb15dac8e6c6f82795a7b3987ef3083bc36df5bb9df9c55`.
+Frozen B0 at `cd26ecc94`, its reviewed statement, the #608 check and
+the stock kernel are unchanged. No model-specific proof was added.
+
+### Integer ring
+
+The [rows runner](https://github.com/vrai-lang/vrai/actions/runs/50764997182/job/156653423540)
+used an Intel Xeon 6975P-C. Cold installation took 861.58 s, shared
+probe setup 4.81 s and the harness build 25.95 s. The capture harness
+still writes all six sizes. Only 100 and 625 entered verification.
+Both proved `Components`, with no issuance. The 100-state check took
+10.074 s and 2.929 GiB. The 625-state packet `3ef11fa2d2a4` took 1.962 s
+to capture and 44.311 s to verify at 5.966 GiB including the monitor.
+The source planner spent 8.858 ms evaluating successors and 73.356 ms
+on address lookup (195,625 probes). The longest two stages were the
+translated closure and the ordered mapping. The ring uses four IR
+workers and a single translated closure check.
+
+| Integer ring, 625 rows | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|
+| IR seed, groups and join | 4.132 | 5.938 |
+| Wire quotation | 1.195 | 1.391 |
+| Packet input and binding | 0.715 | 1.286 |
+| Loaded inputs | 0.857 | 1.408 |
+| Count and uniqueness | 2.762 | 1.755 |
+| Mapping and ordered tree | 11.844 | 4.693 |
+| Translated closure | 14.963 | 5.545 |
+| Source proposal and initial checks | 1.393 | 1.464 |
+| Source workers | 5.251 | 2.883 |
+| Source join and independent closure | 0.716 | 1.278 |
+| Components | 0.379 | 1.281 |
+
+### Installed Boolean rotation
+
+**The [installed job](https://github.com/vrai-lang/vrai/actions/runs/50764997182/job/156653423981)
+issued a 625-state receipt through `Run.verified`.** The CLI returned 0
+in 91.527 s. The guarded verification within it took 89.674 s and
+6.317 GiB including teardown and the monitor. The margin was just
+0.326 s. The isolated installation took 953 s on an Intel Xeon 6975P-C,
+including 556.464 s rebuilding 404 shared modules. The control
+`b0_safe` issued in 20.565 s, including 18.806 s of verification at
+4.479 GiB.
+
+The installed `vrai.b0-source/1` claim, custody record, eligible order
+check and verification costs were checked against the same packet
+`90807d8bb8111f7fb3b63992c24277f44f35c56bb7798cb2b814b673d6452693`
+and invocation
+`ca0772246f5cd35d72eb065239ae00c2c75cb379d158e642075c428e95095c49`.
+The audit verified 284 project modules, 20,976 constants and 2,428
+imports, with no banned dependencies. The proof consumed all 40 IR,
+20 core and 20 source chunks. There was no monolithic fallback.
+`Run.verified` reported only `propext`, `Classical.choice` and
+`Quot.sound`. Both hosted jobs passed all 32 accounting tests. Separate
+substitutions of `CoreBind.lean`, `SourceIndex.olean` and `issue.py`
+each caused exit 150 before search, without a claim or evidence.
+
+Worker start times are relative to the verification clock. Overlapping
+durations cannot be added. The three-lane batch from ordinary acceptance
+through the last core chunk took 72.140 s, with a conservative sum of
+lane peaks of 6.206 GiB before the monitor.
+
+| Boolean rotation, 625 rows | Start (s) | Wall (s) | Worker peak (GiB) |
+|---|---:|---:|---:|
+| B0V1Select | 0.001 | 2.192 | 1.304 |
+| Seed | 2.197 | 0.513 | 1.303 |
+| Wire | 2.197 | 2.861 | 1.391 |
+| PacketInput | 5.072 | 0.346 | 1.266 |
+| Ordinary | 5.426 | 26.492 | 1.924 |
+| Mapping | 5.433 | 2.729 | 1.860 |
+| Group0 | 5.442 | 22.759 | 1.514 |
+| SourceSeed | 8.170 | 4.879 | 1.894 |
+| SourceGroup0 | 13.057 | 39.250 | 2.302 |
+| Group1 | 28.209 | 21.340 | 1.498 |
+| SourceGroup1 | 31.984 | 44.728 | 2.301 |
+| Join | 49.592 | 0.619 | 1.272 |
+| Attach | 50.249 | 0.540 | 1.281 |
+| CorePlan | 50.826 | 10.061 | 1.427 |
+| Loaded | 52.343 | 17.134 | 2.176 |
+| CoreGroup0 | 60.928 | 16.630 | 1.602 |
+| CoreBind | 77.595 | 5.228 | 2.443 |
+| RowCount | 77.633 | 0.521 | 1.277 |
+| CoreJoin | 77.677 | 0.590 | 1.297 |
+| Shape | 78.193 | 3.898 | 1.960 |
+| SourceJoin | 78.306 | 0.383 | 1.270 |
+| Independent | 78.728 | 0.486 | 1.268 |
+| Translated | 82.861 | 1.770 | 1.694 |
+| B0V1Kernel | 84.668 | 0.379 | 1.285 |
+| RustSearchVerify | 85.084 | 2.848 | 1.410 |
+| B0V1Audit | 87.981 | 1.637 | 1.605 |
+
+### CP9 reassessment
+
+The first source worker started at 13.057 s, during ordinary acceptance.
+The second started at 31.984 s, before the IR join. Both had waited
+until about 58 s on the CP8 repeat. The planner spent 232.466 ms
+evaluating successors and 199.038 ms finding their addresses in
+195,626 probes. The two source workers took 39.250 and 44.728 s.
+The slower one finished at 76.712 s, just before the core worker
+finished at 77.558 s. Reducing address lookup alone would leave that
+critical path intact. Both source evaluation in the kernel and the
+serial IR and core work merit measurement at larger sizes.
+
+This is one successful hosted run. The narrow deadline margin and host
+variation at CP8 leave repeatability open. The 10,000-state installed
+attempt awaits reassessment. The earlier 10,000-state IR proof measures
+only one part of the installed obligation.
