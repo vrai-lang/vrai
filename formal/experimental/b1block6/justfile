@@ -20,3 +20,16 @@ freeze root out:
         ':(top,exclude)formal/experimental/b1block5/ReceiverLookup.lean'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block6-freeze.json"
     cmp "{{out}}/block6-freeze.json" "{{root}}/freeze.json"
+
+nested-input install out:
+    mkdir "{{out}}/nested"
+    cp nested.spock "{{out}}/nested/"
+    cd "{{out}}/nested" && "{{install}}/surface_ast_dump" nested.spock > graph.json
+
+recursive lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" ScalarRecursive ../b1block6
+
+applications lane lean lib out:
+    set -eu; for module in NestedGraph NestedAutomatic NestedControls ScalarAutoAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
+    done

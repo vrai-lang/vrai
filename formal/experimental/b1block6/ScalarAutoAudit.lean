@@ -1,0 +1,62 @@
+import NestedControls
+import B0V1Inventory
+
+open Lean B1.V1 F0029.B0.V1.Inventory
+set_option maxHeartbeats 64000000
+
+private def checkProof (root : Name) (required : List Name := []) : Inspect Unit := do
+  requireClean root root.toString
+  let env ← getEnv
+  let nodes ← constants env root
+  for name in required do
+    unless nodes.contains name do throwError "missing {name} in {root}"
+  for name in [``Receiver.atSite,``Receiver.stageFirst,``Receiver.Staged,``Receiver.Written,
+      ``Receiver.locate,``Receiver.invoke,``Receiver.Derives.add,``Receiver.Derives.sub,
+      ``Leaf.root,`F0029.Machine.readSource,`F0029.Machine.produce] do
+    if nodes.contains name then throwError "unexpected {name} in {root}"
+  for (m,_) in ← imports env root do
+    if [`LeafGraphs,`PassGraph,`ChainGraphs,`ScalarSelection,`ScalarSamples,`PourGraph,
+        `PourCalls,`ReceiverMethod,`CallControls].contains m then
+      throwError "site dependency {m} in {root}"
+
+private def rules : List Name :=
+  [``Receiver.Prefix.select,``Pass.Source.lookup,``Pass.Built.lookup,``Pass.prices,
+    ``Receiver.ReadAt.call,``Receiver.invokeAt,``Receiver.arguments,``Receiver.callEvidence,
+    ``Receiver.Rel.staged,``Receiver.Scope.hidden,``Leaf.Valid.compile,``Strict.call,
+    ``Strict.reached_fault,``Receiver.Derives.project,``Receiver.Derives.flat,
+    ``Receiver.ReadAt.arithmetic,``Receiver.ReadAt.less,``Receiver.Result.add,``Receiver.Result.sub]
+
+private def application : List Name :=
+  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.ordered,
+    ``Pass.finish,``Pass.Source.buildLeaves,``Strict.root_room,``Receiver.extend,
+    ``Receiver.Nested.readings,``Receiver.Nested.original,``F0029.Machine.ValueIn.complete] ++ rules
+
+private def probes := [``Receiver.Nested.automatic,``Receiver.Nested.Generated.project] ++ application
+
+run_cmd checkProof ``Receiver.Prefix.select [``Pass.Source.lookup,``Pass.Built.lookup,``Pass.prices]
+run_cmd checkProof ``Receiver.recursive rules
+run_cmd checkProof ``Receiver.compile (``Receiver.recursive :: rules)
+run_cmd checkProof ``Receiver.Nested.automatic application
+run_cmd checkProof ``Receiver.Nested.Generated.project
+run_cmd checkProof ``Receiver.Nested.wrongPrefix
+run_cmd checkProof ``Receiver.Nested.identity
+run_cmd checkProof ``Receiver.Nested.order probes
+run_cmd checkProof ``Receiver.Nested.staged probes
+run_cmd checkProof ``Receiver.Nested.masked probes
+run_cmd checkProof ``Receiver.Nested.reached probes
+run_cmd checkProof ``Receiver.Nested.comparison probes
+run_cmd checkProof ``Receiver.Nested.budgets (``Strict.no_gap :: probes)
+
+#print axioms Receiver.Prefix.select
+#print axioms Receiver.recursive
+#print axioms Receiver.compile
+#print axioms Receiver.Nested.automatic
+#print axioms Receiver.Nested.Generated.project
+#print axioms Receiver.Nested.wrongPrefix
+#print axioms Receiver.Nested.identity
+#print axioms Receiver.Nested.order
+#print axioms Receiver.Nested.staged
+#print axioms Receiver.Nested.masked
+#print axioms Receiver.Nested.reached
+#print axioms Receiver.Nested.comparison
+#print axioms Receiver.Nested.budgets

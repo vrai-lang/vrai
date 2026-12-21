@@ -1,0 +1,43 @@
+struct S {
+    x: Int,
+    direct: Int,
+    reversed: Int,
+    staged: Int,
+    strict: Int,
+    live: Bool,
+}
+
+impl S {
+    action init() -> S {
+        S { x: 8, direct: 0, reversed: 0, staged: 0, strict: 0, live: false }
+    }
+
+    action next(self) -> S {
+        let x = self.x - 1;
+        S {
+            x: f(f(x)),
+            direct: early(later(x)),
+            reversed: later(early(x)),
+            staged: second(0, later(x) + f(x) - self.x),
+            strict: first(x, risk(self.live, x)),
+            live: later(x) < f(x),
+        }
+    }
+
+    fn inv(self) -> Bool { self.x < 100 }
+}
+
+fn f(x: Int) -> Int { x - 1 }
+fn early(x: Int) -> Int { 10 - x }
+fn later(x: Int) -> Int { x - 3 }
+fn second(x: Int, y: Int) -> Int { y }
+fn first(x: Int, y: Int) -> Int { x }
+fn risk(b: Bool, x: Int) -> Int {
+    if b { 9223372036854775807 - (0 - 1) } else { x }
+}
+
+model probe {
+    init = S::init;
+    next = S::next;
+    invariants = [S::inv];
+}
