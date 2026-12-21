@@ -7,10 +7,16 @@ the legacy side fails to certify. Nothing is inferred from a missing side.
 """
 from __future__ import annotations
 
+import re
+
 KIND = {"closure": "certified", "invariant": "certified_violation"}
 STRICT_EXIT = {"certified": 0, "certified_violation": 1}
 ENGINE_EXIT = {"certified": 0, "certified_violation": 12}
 SOURCE = "vrai.b0-source/1"
+# Claim schemas, as cd26ecc94 formal/experimental/f0029/b0_v1_compare.py requires them.
+SOURCE_SCHEMA = "vrai.rust-search-claim/2"
+LEGACY_SCHEMA = "vrai.rust-search-claim/1"
+DIGEST = re.compile("[a-f0-9]{64}")
 MODELS = ("b0_safe", "b0_bad", "continuation_free")
 # model: (contract, engine exit, strict exit, verdict)
 EXPECT = {
@@ -33,13 +39,19 @@ def pair(report: dict, strict_exit: int, ref: dict | None, wall_s: float, peak_b
                strict_exit=strict_exit, legacy_verdict=legacy_verdict(legacy), wall_s=wall_s,
                peak_bytes=peak_bytes, receipt_bytes=receipt_bytes,
                legacy_wall_s=(ref or {}).get("wall_s"), legacy_peak_bytes=(ref or {}).get("peak_bytes"))
-    if ref is None or ref.get("status") != "certified" or ref.get("exit") != 0 or legacy is None:
+    if ref is None or ref.get("status") != "certified" or not _int(ref.get("exit")) or ref["exit"] != 0 or legacy is None:
         row["disagreement"] = (f"legacy reference missing or not certified: status {(ref or {}).get('status')!r}, "
                                f"exit {(ref or {}).get('exit')!r}")
+    elif legacy.get("schema") != LEGACY_SCHEMA or "contract" in legacy:
+        row["disagreement"] = f"legacy claim is not an independent {LEGACY_SCHEMA} claim"
     elif claim.get("result") != legacy.get("result") or claim.get("model") != legacy.get("model"):
         row["disagreement"] = "result differs"
     elif claim.get("input") != legacy.get("input"):
         row["disagreement"] = "packet identity differs"
+    elif claim.get("run") != legacy.get("run"):
+        row["disagreement"] = "invocation differs"
+    elif legacy != dict({k: v for k, v in claim.items() if k != "contract"}, schema=LEGACY_SCHEMA):
+        row["disagreement"] = "legacy claim fields differ from the source claim"
     else:
         row["disagreement"] = _source_problem(report, strict_exit, legacy_verdict(legacy))
     return row
@@ -53,6 +65,17 @@ def _source_problem(report: dict, strict_exit: int, legacy: str | None) -> str |
         return f"source verdict {verdict!r} is not a certified verdict"
     if claim.get("contract") != SOURCE:
         return "source contract is not the B0 source contract"
+    if claim.get("schema") != SOURCE_SCHEMA:
+        return f"source claim is not a {SOURCE_SCHEMA} claim"
+    packet = claim.get("input")
+    if not isinstance(packet, str) or not DIGEST.fullmatch(packet) or (report.get("order") or {}).get("packet_sha256") != packet:
+        return "packet identity is not a sha256 bound to the order"
+    if not isinstance(report.get("invocation"), str) or claim.get("run") != report["invocation"]:
+        return "source claim does not carry the report invocation"
+    exits = dict(strict=strict_exit, report=report.get("exit"), engine=(report.get("engine") or {}).get("exit"))
+    for name, value in exits.items():
+        if not _int(value):
+            return f"{name} exit {value!r} is not an integer"
     if KIND.get((claim.get("result") or {}).get("kind")) != verdict:
         return "source verdict contradicts its own claim"
     if legacy != verdict:
@@ -62,6 +85,10 @@ def _source_problem(report: dict, strict_exit: int, legacy: str | None) -> str |
     if (report.get("engine") or {}).get("exit") != ENGINE_EXIT[verdict]:
         return "engine exit does not match the verdict"
     return None
+
+
+def _int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def judge(model: str, strict_exit: int, report: dict) -> list[str]:

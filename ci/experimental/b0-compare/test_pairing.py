@@ -12,10 +12,13 @@ import compare
 import controls_run
 from pairing import pair, verify
 
-REPORT = dict(verdict="certified", exit=0, engine=dict(exit=0), claim=dict(contract="vrai.b0-source/1", input="a" * 64, model="m",
-                                              result=dict(kind="closure", entries=2)))
-REF = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model="m",
-                                                                    result=dict(kind="closure", entries=2)))
+RUN = "r" * 64
+REPORT = dict(verdict="certified", exit=0, engine=dict(exit=0), invocation=RUN, order=dict(packet_sha256="a" * 64),
+              claim=dict(schema="vrai.rust-search-claim/2", contract="vrai.b0-source/1", input="a" * 64, model="m",
+                         run=RUN, result=dict(kind="closure", entries=2)))
+REF = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2,
+           claim=dict(schema="vrai.rust-search-claim/1", input="a" * 64, model="m", run=RUN,
+                      result=dict(kind="closure", entries=2)))
 
 
 class Pairing(unittest.TestCase):
@@ -47,6 +50,41 @@ class Pairing(unittest.TestCase):
             if exit_ is None:
                 del ref["exit"]
             self.assertIn("legacy reference", pair(REPORT, 0, ref, 1.0, 2, 3)["disagreement"] or "", exit_)
+
+    def test_source_claim_substituted_for_the_legacy_claim_is_not_agreement(self) -> None:
+        ref = dict(REF, claim=copy.deepcopy(REPORT["claim"]))
+        self.assertIsNotNone(pair(REPORT, 0, ref, 1.0, 2, 3)["disagreement"])
+
+    def test_legacy_claim_with_another_invocation_is_not_agreement(self) -> None:
+        ref = copy.deepcopy(REF)
+        ref["claim"]["run"] = "s" * 64
+        self.assertIsNotNone(pair(REPORT, 0, ref, 1.0, 2, 3)["disagreement"])
+
+    def test_source_claim_must_carry_the_report_invocation(self) -> None:
+        report = copy.deepcopy(REPORT)
+        report["invocation"] = "s" * 64
+        self.assertIsNotNone(pair(report, 0, REF, 1.0, 2, 3)["disagreement"])
+
+    def test_packet_identity_must_be_a_digest_bound_to_the_order(self) -> None:
+        report = copy.deepcopy(REPORT)
+        report["order"]["packet_sha256"] = "b" * 64
+        self.assertIsNotNone(pair(report, 0, REF, 1.0, 2, 3)["disagreement"])
+        report, ref = copy.deepcopy(REPORT), copy.deepcopy(REF)
+        report["claim"]["input"] = ref["claim"]["input"] = report["order"]["packet_sha256"] = "not-a-digest"
+        self.assertIsNotNone(pair(report, 0, ref, 1.0, 2, 3)["disagreement"])
+
+    def test_exits_must_be_integers(self) -> None:
+        for where in ("strict", "report", "engine", "reference"):
+            report, ref, strict = copy.deepcopy(REPORT), copy.deepcopy(REF), 0
+            if where == "strict":
+                strict = False
+            elif where == "report":
+                report["exit"] = 0.0
+            elif where == "engine":
+                report["engine"]["exit"] = False
+            else:
+                ref["exit"] = False
+            self.assertIsNotNone(pair(report, strict, ref, 1.0, 2, 3)["disagreement"], where)
 
     def test_packet_identity_difference(self) -> None:
         ref = copy.deepcopy(REF)
@@ -80,9 +118,12 @@ class Pairing(unittest.TestCase):
 
 
 def control(model: str, verdict: str, strict: int, engine: int, kind: str, contract: str) -> dict:
-    claim = dict(contract=contract, input="a" * 64, model=model, result=dict(kind=kind, name="x", slot=1, occurrence=0, traceStates=2))
-    report = dict(verdict=verdict, exit=strict, engine=dict(exit=engine), claim=claim)
-    ref = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2, claim=dict(input="a" * 64, model=model, result=claim["result"]))
+    claim = dict(schema="vrai.rust-search-claim/2", contract=contract, input="a" * 64, model=model, run=RUN,
+                 result=dict(kind=kind, name="x", slot=1, occurrence=0, traceStates=2))
+    report = dict(verdict=verdict, exit=strict, engine=dict(exit=engine), invocation=RUN, order=dict(packet_sha256="a" * 64),
+                  claim=claim)
+    ref = dict(status="certified", exit=0, wall_s=1.0, peak_bytes=2,
+               claim=dict(schema="vrai.rust-search-claim/1", input="a" * 64, model=model, run=RUN, result=claim["result"]))
     return dict(model=model, strict_exit=strict, wall_s=1.0, peak_bytes=2, receipt_bytes=3, report=report, reference=ref)
 
 
@@ -134,6 +175,15 @@ class Controls(unittest.TestCase):
         rows[2]["reference"] = None
         rows[2]["report"]["claim"]["result"] = dict(kind="invariant", name="x", slot=1, occurrence=0, traceStates=2)
         self.assertTrue(any(p.startswith("continuation_free") for p in verify(rows)))
+
+    def test_substituted_source_claims_fail_both_controls(self) -> None:
+        rows = good_controls()
+        rows[2]["reference"] = None
+        for r in rows[:2]:
+            r["reference"]["claim"] = copy.deepcopy(r["report"]["claim"])
+        problems = verify(rows)
+        self.assertTrue(any(p.startswith("b0_safe pair") for p in problems), problems)
+        self.assertTrue(any(p.startswith("b0_bad pair") for p in problems), problems)
 
     def test_paired_result_is_recomputed(self) -> None:
         rows = good_controls()
@@ -201,7 +251,8 @@ class ControlsRun(unittest.TestCase):
             stdout.close()
             model = "b0_safe" if cwd.name.startswith("a") else "b0_bad"
             result = legacy_result if model == "b0_bad" else expected[model]["report"]["claim"]["result"]
-            (cwd / "claim.json").write_text(json.dumps(dict(input=cwd.name, model=model, result=result)))
+            (cwd / "claim.json").write_text(json.dumps(dict(schema="vrai.rust-search-claim/1", input=cwd.name, model=model,
+                                                            run=RUN, result=result)))
             return 0, 1.0, 2, {}
 
         with tempfile.TemporaryDirectory() as d:
