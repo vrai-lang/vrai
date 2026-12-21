@@ -15,8 +15,8 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "dbdb28d34dd5e891b011baaf62ddc70468ba05119f86361d0affc34b6bb980b8"
-SOURCE_PIN = "5b65b75a59cf1844346308cf51de01e81077443e5326fbfdbeb30bd258d4cf3f"
+PIN = "0838ca55d92f4dd9348326459bee9efc115919f9504d70ac793b43cbc2bc32a8"
+SOURCE_PIN = "aa25795730d5de16accf0f105272f20862f444b8c1e7fa57a72ea654a612e38a"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 
@@ -151,7 +151,7 @@ def b0_sources(out: Path, core: dict[str, list[str]], shared: dict[str, list[str
             added[name] = deps
             dest = out / "src"
         shutil.copyfile(HERE / (name + ".lean"), dest / (name + ".lean"))
-    require((len(parents), len(added), len(local)) == (48, 57, 6), "unexpected B0 proof inventory")
+    require((len(parents), len(added), len(local)) == (48, 57, 7), "unexpected B0 proof inventory")
     (front / "plan.json").write_text(json.dumps(dict(shared={**parents, **added}, local=local)))
     first, body = (out / "RustSearchVerify.lean").read_text().split("\n", 1)
     require(first == "import InstanceRustInventory", "unexpected verification entry point")
@@ -197,6 +197,35 @@ def sources(tmp: Path, out: Path) -> dict[str, list[str]]:
     return {**edges, **shared, **static, **b0}
 
 
+def recording_profile(work: Path, shared: dict[str, list[str]], parser: dict, project) -> None:
+    """Reuse the row and recording proofs, without assuming B0 membership."""
+    b0 = work / "front/b0"
+    front = work / "front/record"
+    front.mkdir()
+    local = json.loads((b0 / "plan.json").read_bytes())["local"]
+    require(local.pop("RustB0Established") == ["B0Complete", "RustSearchProjection"],
+            "unexpected recording prefix")
+    for name in local:
+        if name != "RustSearchKernel":
+            shutil.copyfile(b0 / (name + ".lean"), front / (name + ".lean"))
+    leaf = "RustRecordingEstablished"
+    text = (HERE / (leaf + ".lean")).read_text()
+    local[leaf] = sorted(project(parser["imports"](text)))
+    (front / (leaf + ".lean")).write_text(text)
+    core = json.loads((work / "edges.json").read_bytes())
+    parents = {}
+    pending = [dep for deps in local.values() for dep in deps]
+    while pending:
+        name = pending.pop()
+        if name not in core and name not in local and name not in parents:
+            parents[name] = shared[name]
+            pending.extend(shared[name])
+    (front / "plan.json").write_text(json.dumps(dict(shared=parents, local=local)))
+    first, body = (work / "RustSearchVerify.lean").read_text().split("\n", 1)
+    require(first == "import InstanceRustInventory", "unexpected verification entry point")
+    (front / "RustSearchVerify.lean").write_text("import " + leaf + "\n" + body)
+
+
 def source_profile(work: Path, base: dict[str, list[str]]) -> dict[str, list[str]]:
     """Extend the pinned legacy build only in an explicit isolated installation."""
     reviewed(work)
@@ -206,7 +235,7 @@ def source_profile(work: Path, base: dict[str, list[str]]) -> dict[str, list[str
     parser["COMMANDS"].add("run_cmd")
     project = runpy.run_path(str(HERE / "rust_imports.py"))["project"]
     shared = ("B0V1Translation", "B0V1Statement", "B0V1Source", "B0V1Plain", "B0V1Packet",
-              "B0V1Inventory")
+              "B0V1Inventory", "B0V1Route")
     local = ("B0V1Select", "B0V1Kernel", "RustSearchVerify", "B0V1Audit")
     edges = base.copy()
     for name in (*shared, *local):
@@ -245,8 +274,10 @@ def source_profile(work: Path, base: dict[str, list[str]]) -> dict[str, list[str
     text = driver.read_text()
     require(text.count("SOURCE_PROFILE = False") == 1, "missing fixed driver profile")
     driver.write_text(text.replace("SOURCE_PROFILE = False", "SOURCE_PROFILE = True"))
+    library = {**base, **{name: edges[name] for name in shared}}
+    recording_profile(work, library, parser, project)
     reviewed(work, SOURCE_PIN)
-    return {**base, **{name: edges[name] for name in shared}}
+    return library
 
 
 def toolchain() -> Path:

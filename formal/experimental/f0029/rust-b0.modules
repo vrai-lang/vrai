@@ -107,5 +107,6 @@ RustSearchEdges
 RustSearchFront
 RustSearchInventory
 RustSearchKernel
+RustSearchProjection
 RustSearchSweep
 SourceBool

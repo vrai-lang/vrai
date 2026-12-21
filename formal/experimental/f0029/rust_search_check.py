@@ -19,13 +19,15 @@ SOURCE_PROFILE = False
 SOURCE = HERE / "front/source"
 SOURCE_CONTRACT = "vrai.b0-source/1"
 RECORDING_CONTRACT = "vrai.recording/1"
-Route = Literal["instance", "family", "b0"]
-SOURCES = {"instance": HERE / "front", "family": HERE / "front/family", "b0": HERE / "front/b0"}
+Route = Literal["instance", "family", "b0", "record"]
+SOURCES = {"instance": HERE / "front", "family": HERE / "front/family",
+           "b0": HERE / "front/b0", "record": HERE / "front/record"}
 SUFFIX = {
     "instance": ("InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
                  "InstanceRustProduction", "InstanceRustInventory"),
     "family": ("RustFamilyEstablished",),
     "b0": ("RustB0Established",),
+    "record": ("RustRecordingEstablished",),
 }
 ENDPOINTS = {
     "RustSearchReadiness": (),
@@ -46,6 +48,7 @@ ENDPOINTS = {
     "RustSearchFront": ("Kernel.entered", "Kernel.sweep_accepts", "Kernel.recursion", "Kernel.finish"),
     "RustB0Established": ("Kernel.productionB0", "Kernel.eligibleB0", "Kernel.projections",
                           "Kernel.established"),
+    "RustRecordingEstablished": ("Kernel.selected", "Kernel.recording", "Kernel.established"),
     "RustSearchVerify": ("Run.verified",),
 }
 # The candidate model is quoted by the consumer. This theorem proves the
@@ -76,6 +79,12 @@ namespace F0029.RustSearch.Kernel
 example : ∃ q a, B0.SpecB0 capture.1.graph capture.1.id.model q ∧ B0.Within B0.installed q ∧
     B0.elaborate capture.1.graph capture.1.id.model = .ok a ∧ B0.Built q a :=
   productionB0 Plain.acceptance eligibleB0
+"""
+RECORD_FRONT = """
+namespace F0029.RustSearch.Kernel
+example : B0.V1.route capture.1.graph capture.1.id.model = .ok .recording ∧
+    CertifiedRun.continuationFree capture.1.program = true := selected
+example : Established capture.1 capture.2.2 := established
 """
 REPORT_FRONT = """
 run_cmd do
@@ -191,11 +200,13 @@ def proof(work: Path, leaf: str, after: str, output: str, data: bytes, proposed:
     return conclusion(work, output, data, proposed, route)
 
 
-def production(work: Path, data: bytes, proposed: bytes) -> Route:
+def production(work: Path, data: bytes, proposed: bytes, *, grammar_excluded: bool = False) -> Route:
     packet = json.loads(data)
     model = packet["requested"]["model"]
     route = proof_route(model, packet["graph"], proposed)
-    if route != "b0":
+    if grammar_excluded and route == "b0":
+        route = "record"
+    if route not in ("b0", "record"):
         # The legacy providers compare this separate projection with the packet.
         (work / "surface.json").write_text(json.dumps(packet["graph"], ensure_ascii=False,
                                                      separators=(",", ":")), encoding="utf-8")
@@ -203,7 +214,8 @@ def production(work: Path, data: bytes, proposed: bytes) -> Route:
     plan = plan_for(route)["local"]
     suffix = SUFFIX[route]
     require(tuple(plan)[-len(suffix):] == suffix, "missing production endpoint")
-    report = {"b0": B0_FRONT, "family": FAMILY_FRONT, "instance": FRONT}[route] + REPORT_FRONT
+    report = {"b0": B0_FRONT, "record": RECORD_FRONT, "family": FAMILY_FRONT,
+              "instance": FRONT}[route] + REPORT_FRONT
     source = SOURCES[route]
     for leaf in plan:
         if leaf == "RustSearchKernel":
@@ -229,21 +241,21 @@ def readiness(work: Path, data: bytes) -> bytes:
     return (work / "proposal.json").read_bytes()
 
 
-def prove(work: Path, data: bytes, proposed: bytes) -> dict:
+def prove(work: Path, data: bytes, proposed: bytes, *, grammar_excluded: bool = False) -> dict:
     # Proof regression also runs on withheld captures. Only main issues a claim.
     print("executable premises passed, kernel check pending", file=sys.stderr)
     proof(work, "RustSearchKernel", ROWS, "rows", data, proposed)
     print("row theorem checked, production proof pending", file=sys.stderr)
-    route = production(work, data, proposed)
+    route = production(work, data, proposed, grammar_excluded=grammar_excluded)
     print("translation and alignment proved, final packet check pending", file=sys.stderr)
     return json.loads(proof(work, "RustSearchVerify", AFTER, "verified", data, proposed, route))
 
 
-def verify(work: Path, data: bytes) -> dict:
+def verify(work: Path, data: bytes, *, grammar_excluded: bool = False) -> dict:
     proposed = readiness(work, data)
     require((work / "order").read_bytes() == b"eligible",
             "unsupported: nested action continuation (#608)")
-    return prove(work, data, proposed)
+    return prove(work, data, proposed, grammar_excluded=grammar_excluded)
 
 
 def versioned(work: Path, data: bytes) -> dict:
@@ -261,8 +273,9 @@ def versioned(work: Path, data: bytes) -> dict:
     compile_leaf("B0V1Select")
     compiled_imports(work / "selection-imports.json", plan["selection"])
     route = (work / "route").read_text()
-    if route == "legacy":
-        result = verify(work, data)
+    if route == RECORDING_CONTRACT:
+        result = verify(work, data, grammar_excluded=True)
+        require((work / "route").read_text() == route, "recording contract changed")
         return dict(contract=RECORDING_CONTRACT, **result)
 
     require(route == SOURCE_CONTRACT, "unknown source contract")

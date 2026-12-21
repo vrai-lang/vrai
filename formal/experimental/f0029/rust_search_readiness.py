@@ -15,6 +15,8 @@ from time import monotonic
 
 CASES = runpy.run_path(str(Path(__file__).with_name("rust_capture_cases.py")))
 MODELS = CASES["MODELS"]
+VERSIONED = {**MODELS, "continuation_free": (
+    CASES["SINGLETON"].with_name("continuation_free.spock"), 0, 2, "Toggle::consistent")}
 require = CASES["require"]
 HEADER = "front/family/ParametricInput.lean"
 HEADER_ATTACKS = ("header", "resealed header")
@@ -22,7 +24,7 @@ HEADER_ATTACKS = ("header", "resealed header")
 
 def invoke(directory: Path, model: str) -> dict:
     args = [directory / "spock", "check", "--experimental-certified-run",
-            "--experimental-require-certification", MODELS[model][0], "--model", model]
+            "--experimental-require-certification", VERSIONED[model][0], "--model", model]
     child = subprocess.run(args, capture_output=True, timeout=1300)
     obj = CASES["parse"](child.stdout)
     require(child.returncode == obj["exit"], f"{model}: exit disagrees with report")
@@ -133,12 +135,12 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
     order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
     require((directory / "checker/front/source/plan.json").is_file() == versioned,
             "wrong installation profile")
-    models = ("three_rms",) if repeat else tuple(MODELS)
+    models = ("three_rms",) if repeat else tuple(VERSIONED if versioned else MODELS)
     runs = set()
     receipts = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
     for model in models:
-        source, code, entries, invariant = MODELS[model]
+        source, code, entries, invariant = VERSIONED[model]
         start = monotonic()
         result = invoke(directory, model)
         elapsed = monotonic() - start
@@ -166,7 +168,7 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
             path = reports / (model + (".repeat.json" if repeat else ".json"))
             with path.open("x") as output:
                 json.dump(result, output)
-        if model not in ("b0_safe", "b0_bad"):
+        if model not in ("b0_safe", "b0_bad", "continuation_free"):
             require(result["exit"] == 15 and result["verdict"] == "incomplete"
                     and result["evidence"] is None and "claim" not in result
                     and observed["status"] == "unsupported" and "unsupported" in result["error"]
@@ -190,8 +192,10 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         evidence = result["evidence"]
         identity = evidence["identity"]
         if versioned:
+            expected_contract = ("vrai.recording/1" if model == "continuation_free"
+                                 else "vrai.b0-source/1")
             require(claim["schema"] == "vrai.rust-search-claim/2" and
-                    claim["contract"] == identity["certification"]["strategy"] == "vrai.b0-source/1",
+                    claim["contract"] == identity["certification"]["strategy"] == expected_contract,
                     f"{model}: missing or wrong source contract")
         else:
             require(claim["schema"] == "vrai.rust-search-claim/1" and "contract" not in claim,
