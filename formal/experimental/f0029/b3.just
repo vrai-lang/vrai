@@ -268,3 +268,10 @@ b0-v1-review root:
 
 b0-v1-compare root:
     python3 -IB b0_v1_compare.py {{quote(root)}}
+
+# Read-only. The custodian supplies the frozen identities and original reports.
+b0-v1-freeze root:
+    python3 -IB b0_v1_freeze.py {{quote(root)}}
+
+b0-v1-cohort root census digest reports:
+    python3 -IB b0_v1_freeze.py {{quote(root)}} {{quote(census)}} {{quote(digest)}} {{quote(reports)}}

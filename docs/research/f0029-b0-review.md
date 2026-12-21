@@ -80,3 +80,48 @@ standard axioms, compiled quotation and JSON rendering, and the process
 and file boundary in the driver. A kernel equality about quoted values
 alone cannot establish file custody. The old translator remains a
 differential reference for B0 and an issuer outside that grammar.
+
+## Freeze and independent custody
+
+Keep the candidate commit, its complete source tree, the guarded compiler
+and the isolated installation fixed for a round. Before releasing any
+inputs, the independent operator runs `b0-v1-freeze` from the same recipe
+file and seals its JSON alongside the commit, build transcript and tool
+digests. It verifies both checker manifests and source pins, including the
+installed selection plans, and records the proof libraries, exporter, CLI
+and unsigned policy. Keep each installation at its original location.
+Absolute tool paths are part of its seal. A clean rebuild gets a new seal.
+
+Follow #556 custody. A different model family prepares the sealed programs
+and expected outcomes independently. Development lanes receive neither.
+Commit to the ordered set, expected outcomes, grammar, budget, compiler,
+selection and comparison procedure before any attempt. Use the experimental
+strict CLI once per identity without overrides. Keep every refusal,
+exhaustion, failed proof and missing result. No retry, substitution,
+case-specific proof or adjustment to the freeze is allowed in that round.
+The custodian retains raw inputs, exact packets, engine reports, requests,
+traces, both proof directories, compiler logs, inventories and costs. Check
+the sealed expectations independently. Compare the recording statement on
+the very same packet in a separate reference installation. Its output can
+never replace a failed source claim. Only the custodian reports results.
+
+For the separate corpus comparison, enumerate eligibility before checking
+outcomes. Record the census revision, original total, exclusions by reason,
+ordinary checker failures and limits. Freeze the complete eligible identity
+list, including repeated selections under different bindings. Preserve
+relative entry names and use each requested model, bindings digest, sources
+digest, graph digest and settings digest. The JSON input to `b0-v1-cohort`
+contains the objects `freeze` and `eligible`, using those six fields from
+the requested identity for each list element. Supply its precommitted digest
+and the directory of unmodified CLI reports in zero-based census order
+(`0.json`, `1.json`, etc.). Archive the two proof directories under
+`proofs` and `reference`, keyed by the packet digest. Keep the original
+schema 1 reply as `legacy-claim.json` in the latter.
+
+The comparison checks the frozen installation, exact identity, packet
+bytes, source dependency records, verified responses, version and outcomes.
+It reads retained evidence. It cannot establish census completeness,
+independent custody or kernel acceptance on its own. Check the guard logs
+and independently rebuild the proofs. Report zero eligible identities as
+zero. No fixture or empty corpus can satisfy the independent challenge.
+Activation and further language work remain gated by #605.
