@@ -1,0 +1,10 @@
+# Add to the isolated B1V1Samples capture root. Supply absolute paths.
+gauge install out:
+    python3 -B observe.py "{{install}}" "{{out}}"
+
+# lib contains the pinned violation and Block 11 modules and frozen B0 dependencies.
+verify lane lean lib out:
+    set -eu; for module in B1RowLayout B1RowProjection B1RowList B1RowScheduled B1RowExamples B1RowControls B1RowAudit; do \
+        cp "$module.lean" "{{out}}/"; \
+        (cd "{{out}}"; python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$module.olean" "$module.lean"); \
+    done

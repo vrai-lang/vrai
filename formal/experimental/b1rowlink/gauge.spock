@@ -1,0 +1,16 @@
+struct Gauge { right: 0..=2, live: Bool, left: Int, }
+
+impl Gauge {
+    action init() -> Gauge { Gauge { left: 8, live: true, right: 0 } }
+    action next(self) -> Gauge {
+        require self.right < 2;
+        Gauge { left: self.left - 1, live: false, right: self.right + 1 }
+    }
+    fn below(self) -> Bool { self.right < 2 }
+}
+
+model probe {
+    init = Gauge::init;
+    next = Gauge::next;
+    invariants = [Gauge::below];
+}
