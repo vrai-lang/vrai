@@ -29,10 +29,10 @@ and subsequent imports hit the RSS guard. Use B1Raw and a fresh directory.
 
 | Recipe | Arguments | What to review |
 |---|---|---|
-| `capture` | install out | 39 fresh single-file roots, 37 executed comparisons and two out-of-range parser refusals. Each successful capture retains source, graph, IR, public result and VM events. |
-| `raw` | lane lean lib out | Original ten component checks and per-slot comparisons for 25 roots, plus the profile 0 refusal and an admitted control. The file terms.txt retains both next actions and both predicate lists. |
-| `normalized` | lane lean lib out | Operational proof, 35 executed comparisons, regroupings, mutations and fault controls. |
-| `ordinary` | lane lean lib out | Actual checker acceptance, duplicate and indirect calls, cycle controls and four kernel comparisons including Die Hard. |
+| `capture` | install out | 40 fresh single-file roots, 38 executed comparisons and two out-of-range parser refusals. Each successful capture retains source, graph, IR, public result and VM events. |
+| `raw` | lane lean lib out | Original ten component checks and per-slot comparisons for 26 roots, plus the profile 0 refusal and an admitted control. The file terms.txt retains both next actions and both predicate lists. |
+| `normalized` | lane lean lib out | Operational proof, 35 comparisons at depth 32, a separate 40-arm depth sweep, regroupings, mutations and fault controls. |
+| `ordinary` | lane lean lib out | Actual checker acceptance, duplicate and indirect calls, cycle controls and kernel comparisons on five roots including Die Hard. |
 | `range` | lane lean lib out | Separate range and sort kernel equalities at 64, 256, 1,024 and 4,096 values. |
 | `policy` | lane lean lib out | Seven diagnostic traces, including the two additional simultaneous failures. |
 | `profiles` | lane lean lib out | Conditional row interface, both module instances and compiled dependency walks. |
@@ -59,7 +59,7 @@ Both bounds share slot 0. The last state still expands to six candidates.
 [B1Compare](B1Compare.lean) loads the captured IR, checks #608, runs the
 ordinary checker, and compares the public proved lift directly against
 `Machine.produce`'s `core.model`. A comparison with the recording front end
-would miss the binary choice shape. All 25 baseline cases produce ready
+would miss the binary choice shape. All 26 baseline cases produce ready
 cores. [B1Raw](B1Raw.lean) asserts each exact failure set.
 
 | Minimal roots | Original check | Explanation |
@@ -67,6 +67,7 @@ cores. [B1Raw](B1Raw.lean) asserts each exact failure set.
 | die_hard | next only | One six-child action against five right-associated binary joins. All six paired arms pass separately, including the pours. Mode, deadlock, assumptions, init, both invariants, constraints, step constraints, step properties and terminal match. |
 | bare, arms1 | pass, next | The executed lift retains a singleton choice. ModelResolve.pack returns its only child. The two payloads compare equal. |
 | arms2, arms3, arms6 | pass, next, next | Two children agree. Larger flat lists differ from the binary shape. |
+| arms40 | next | Forty alternating returns form one flat choice in the lift and 39 binary choices in the produced core. |
 | arms_left, arms_right | pass, pass | Explicit left and right nestings of the same three ordered arms survive both routes. |
 | call_guard, call_pred | next, invariants | A pure conditional with min calls and a non-strict comparison appears in a requirement or a predicate. At x=0 the check passes. At x=1 the VM reports deadlock or S::inv respectively. |
 | lt, gt, le, ge | pass, pass, invariants, invariants | The lift has le. The structural emitter has negated reversed lt, including the operand exchange for ge. |
@@ -101,11 +102,26 @@ distributing a binding or requirement across the choice. The regroup
 lemma unwraps exactly one surviving arm and keeps an empty list as an
 empty choice. Together with the append law this preserves order,
 duplicates, empty expansions and the disjunction of faults.
-At depth zero the subtree stays intact. The depth 32 used here
-limits comparison success only. It is neither a language bound nor a
-proof of normalization completeness. Retain strict `require e;`. Defer
+At depth zero the subtree stays intact. Retain strict `require e;`. Defer
 action conditionals and short-circuit conjunction and disjunction.
 The scalar conditional inside min is included.
+
+**Depth 32 is incomplete.** In arms40 the written choice and return
+have action depth two. The VM exited 0 with 81 generated states and
+two distinct states. From each state the lift and produced core, before
+and after normalization, yielded all 40 candidates in alternating
+order with a clear fault bit. Comparison failed at depths 32 and 37
+and passed at 38, 39 and 40. At 38 the parent still extracts the arms
+of the last untouched choice. Its leaves need no scalar rewrite.
+Depth 40 visits the entire spine including the final return.
+[B1Feas.depth_boundary](B1Exact.lean) kernel-checks the pair
+`(false, true)` at 32 and 40 on the same loaded IR and ready core.
+
+This false negative leaves the conditional soundness theorem intact.
+Before freezing, bound comparison by the actual emitted shapes on both
+sides or prove a sufficient source-derived bound accounting for the
+binary expansion of each choice. Written action depth alone fails here.
+Keep #608 independent and retain the depth-32 failure as a control.
 
 [B1Feas.comparison](B1Equiv.lean) requires the order gate, mkCx,
 liftModel at liftFuel and modelEq on both normalized models.
@@ -156,13 +172,14 @@ remaining worklist in the kernel. The same tactic handles both graphs.
   follows the original keys. A program-specific proof is a stop.
 
 Local wall time, process CPU and peak resident bytes below include
-imports and kernel checking, with a prebuilt base. These are single
-fresh-process measurements from the final run, without host acceptance.
+imports and kernel checking, with a prebuilt base. Each measurement
+uses a fresh process, without host acceptance. The 40-arm follow-up
+remeasured B1Exact and retained the ordinary and range timings.
 
 | Module | Wall s | CPU s | Peak bytes |
 |---|---:|---:|---:|
 | B1Ordinary, both graphs | 12.621 | 12.565 | 1,155,645,440 |
-| B1Exact, four comparisons | 1.192 | 1.133 | 1,228,210,176 |
+| B1Exact, five roots including both depth checks | 1.512 | 1.463 | 1,296,515,072 |
 | B1Range, 64 | 0.219 | 0.181 | 260,784,128 |
 | B1Sort, 64 | 0.218 | 0.186 | 263,225,344 |
 | B1Range, 256 | 0.329 | 0.266 | 293,650,432 |
@@ -339,7 +356,7 @@ three-way exchange tests. This is a planning estimate. It excludes
 external review, queue time and any change to the event semantics.
 
 Estimated additional Lean lines use the design's identifiers. The
-832 Lean lines in this directory include diagnostics. Do not count them as
+864 Lean lines in this directory include diagnostics. Do not count them as
 finished production proofs. Rust integration and controls consume time
 within the installation block but are excluded from the line counts.
 

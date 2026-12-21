@@ -39,6 +39,16 @@ theorem operational {g} {p : SpockIR.Program} (plain : accepted g p.model.name =
 set_option maxHeartbeats 9000000
 set_option maxRecDepth 32768
 set_option pp.maxSteps 140
+-- Hold the loaded IR, ready core and order gate fixed across both checks.
+private def depthPair (g : Surface.Graph) (p : SpockIR.Program) : Option (Bool × Bool) := do
+  let ir ← (SpockIR.Ctx.load p).toOption
+  let core ← F0029.Machine.produce g p.model.name
+  guard (F0029.Finite.ready core)
+  return (compareIR ir core.model 32, compareIR ir core.model 40)
+
+theorem depth_boundary :
+    depthPair (probeGraph% "arms40") (probeIR% "arms40") = some (false,true) := by decide +kernel
+
 theorem singleton_compared :
     exactCheck (probeGraph% "arms1") (probeIR% "arms1") = true := by decide +kernel
 theorem guard_compared :

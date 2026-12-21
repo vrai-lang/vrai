@@ -43,6 +43,27 @@ private def group (ids : List String) (xs : List Int) : IO Unit := do
       unless compareIR p.ir q.produced 32 do
         throw (IO.userError s!"grouping changed comparison: {id} to {other}")
 
+-- Count binary choices down the right spine, excluding the return leaf.
+private def spine : Action → Option Nat
+  | .ret _ => some 0
+  | .any [.ret _, rest] => (spine rest).map Nat.succ
+  | _ => none
+
+#eval do
+  let p ← load "arms40"
+  let .any xs := p.lifted.next | throw (IO.userError "missing flat choice")
+  unless p.ready && xs.length == 40 && xs.all (fun a => a matches .ret _) &&
+      spine p.produced.next == some 39 do throw (IO.userError "unexpected 40-arm shape")
+  let expected := (List.range 40).map fun i => state (Int.ofNat (i % 2))
+  for d in [32,37,38,39,40] do
+    let ok := compareIR p.ir p.produced d
+    unless ok == decide (38 ≤ d) do throw (IO.userError s!"40-arm comparison at {d}")
+    for m in [p.lifted,p.produced,norm d p.lifted,norm d p.produced] do
+      for x in [0,1] do
+        unless decide (m.evA (Model.env (state x)) m.next = (expected,false)) do
+          throw (IO.userError s!"40-arm expansion on {x} at {d}")
+    IO.println s!"arms40 depth={d} compared={ok} ordered candidates=40 fault=false"
+
 #eval do
   group ["bare","arms1"] [0]
   group ["arms3","arms_left","arms_right"] [0,1,2]

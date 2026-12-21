@@ -32,6 +32,7 @@ def cases() -> dict[str, str]:
     sources["bare"] = sample(update("0"))
     for n in (1, 2, 3, 6):
         sources[f"arms{n}"] = sample("any { " + ", ".join(update(str(i)) for i in range(n)) + " }")
+    sources["arms40"] = sample("any { " + ", ".join(update(str(i % 2)) for i in range(40)) + " }")
     a, b, c = (update(str(i)) for i in range(3))
     sources["arms_left"] = sample(f"any {{ any {{ {a}, {b} }}, {c} }}")
     sources["arms_right"] = sample(f"any {{ {a}, any {{ {b}, {c} }} }}")
@@ -138,6 +139,10 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
         assert json.loads(run.stdout)["outcome"] == {"kind": "invariant", "name": "S::inv"}
     else:
         assert run.returncode == (12 if key in {"die_hard", "lt", "gt", "both", "conflict"} else 0), key
+    if key == "arms40":
+        reply = json.loads(run.stdout)
+        assert reply["outcome"]["kind"] == "ok"
+        assert (reply["distinct"], reply["generated"]) == (2, 81)
     if key == "die_hard":
         assert run.returncode == 12
         reply = json.loads(run.stdout)

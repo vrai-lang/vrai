@@ -7,7 +7,8 @@ open B1Feas Pipeline.Lowering
   for (bad, ids) in [([],["bare","arms2","arms_left","arms_right","lt","gt","single_let",
                          "shadow","lexical"]),
                      (["invs"],["le","ge","call_pred"]),
-                     (["next"],["die_hard","arms1","arms3","arms6","call_guard","single","nested","later",
+                     (["next"],["die_hard","arms1","arms3","arms6","arms40","call_guard",
+                                 "single","nested","later",
                                  "nested_let","later_let","chain","formal","capture"])] do
     for id in ids do
       let p ← inspectPair id
