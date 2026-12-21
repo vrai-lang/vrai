@@ -106,11 +106,18 @@ one `field-other` blocker covering three different obligations.
    `254 + sent.to_u8()` in range. The other branch tests zero directly.
 
 The [selector](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/experimental/f0029/B0V1Select.lean#L11-L25)
-decodes before selection. Both observed failures exit 150.
-`wrapped` reports **`unsupported value BitVec`** in the
+decodes before selection. The route run records three decoder
+divergences at exit 150, two current and one historical.
+`wrapped` in both snapshots reports **`unsupported value BitVec`** in the
 [value decoder](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/SpockIR/SpockIR/ValueJson.lean#L11-L27).
-`exact_rational_sum` reports **`unknown Type Rational`** in the
+The current `exact_rational_sum` reports **`unknown Type Rational`** in the
 [type decoder](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/SpockIR/SpockIR/Json.lean#L63-L76).
+All three rows have `cli_past_continuation_gate = false`. The
+[route harness](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L117-L126)
+looks for markers in outer stderr. The selector errors in `cli_detail`
+show that verification ran after the Rust order check. Only the two
+current rows contribute to this estimate.
+
 Other rational uses need review after earlier gates clear. Decoder
 support alone supplies no arithmetic or replay proof.
 
@@ -187,8 +194,13 @@ neither action draws a value from a domain.
   The artifact `route-crosscheck-50717534013` contains
   `route-crosscheck.json` with SHA-256
   `4490e46010dfb69d3303b15a4a20a701bd1ba583dd6ce8abc2adfed275958a59`.
-  All 558 rows agree on snapshot, entry, model, revision, source digest
-  and static eligibility. All 27 diagnostic routes say `recording`.
+  All 558 rows match the census on snapshot, entry, model, recorded
+  revision, recorded source digest and static eligibility. The
+  [route harness can reuse an unchecked extraction](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L47-L54)
+  and [copies inventory digests](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L165-L172).
+  The match establishes metadata consistency only. Treat route results
+  as provisional until a rerun verifies the executed source bytes.
+  All 27 diagnostic routes say `recording`.
   The first stops use CLI exit, reason and detail. The 16 capture
   exclusions, four load failures and two decoder failures all exit 150.
 * [Strict run 50699699271](https://github.com/vrai-lang/vrai/actions/runs/50699699271)

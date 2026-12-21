@@ -5,8 +5,8 @@ estimates that the combined B1 language surface could cover **27 of 294**
 current identities (9.2%). Exact static B0 eligibility remains **0 of 294**.
 The [correction](README.md#correction) lists the six exclusions from the first run.
 The [historical snapshot](README.md#estimated-coverage) is separate.
-The [dependency closures](b1-dependencies.md) cover the handshake and
-water jug models and the first three identities in this table.
+The [dependency analysis](b1-dependencies.md) lists settings for all 27
+models and traces the handshake, water jug and first three models in detail.
 The [certificate opportunity estimates](b1-opportunities.md) separate
 fixed choices from enumeration and list [#608 eligibility for each
 identity](b1-opportunities.md#per-identity-checks).
