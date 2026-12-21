@@ -104,12 +104,14 @@ def refusal(name: str, runner: Path, lp: str, c: da.Config, out: Path, reason: s
 
 def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
     """What Lean's stock deriving handlers generate for a fieldless
-    enumeration, and the `_sizeOf` function of every inductive, match the
-    legacy stand-in's by construction and pass, each with an `exempt` line;
-    copies of legacy functions still fail however they are written."""
+    enumeration, the `_sizeOf` function and the other constructions of every
+    inductive, and a matcher, match the legacy stand-in's by construction and
+    pass, each with an `exempt` line; copies of legacy functions still fail
+    however they are written or tagged, each refused by one rebuild."""
     derived = out / "derived"
     shutil.copytree(FIX / "derived", derived)
-    for rel in ("LegacyFix/Derived.lean", "B0Fix/Derived.lean", "B0Fix/DerivedOther.lean"):
+    for rel in ("LegacyFix/Derived.lean", "B0Fix/Derived.lean", "B0Fix/DerivedOther.lean",
+                "B0Fix/DerivedForge.lean"):
         da.run_lean(runner, f"{derived}:{legacy_path}", derived, rel, str(Path(rel).with_suffix(".olean")))
     listed = out / "derived.list"
     listed.write_text(LEGACY_LIST.read_text() + "LegacyFix.Derived\n")
@@ -131,6 +133,11 @@ def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
         "B0Fix.Derived.instBEqQuad.beq":
             ("derived", "B0Fix.Derived.Quad", "LegacyFix.Derived.instBEqRole.beq"),
         "B0Fix.Derived.Quad._sizeOf_1": ("sizeOf", "B0Fix.Derived.Quad.rec", "LegacyFix.Derived.Role._sizeOf_1"),
+        "B0Fix.Derived.Quad.ctorIdx": ("construction", "B0Fix.Derived.Quad", "LegacyFix.Derived.Role.ctorIdx"),
+        "B0Fix.Derived.Quad.casesOn":
+            ("construction", "B0Fix.Derived.Quad", "LegacyFix.Derived.Role.casesOn,LegacyFix.Derived.Role.recOn"),
+        "B0Fix.Derived.Quad.pick.match_1":
+            ("matcher", "B0Fix.Derived.Quad.pick", "Pipeline.Surface.Tr.trTemp.match_10"),
     }
     missing = {n: e for n, e in want.items() if first.report.exempt.get(n) != e}
     print(f"{'ok  ' if not missing else 'BAD '} derived exemptions are listed: "
@@ -148,7 +155,28 @@ def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
                      "copy B0Fix.Derived.Quad.viaElab of legacy LegacyFix.Derived.Role.rank",
                      "copy B0Fix.Derived.Quad.tagged of legacy LegacyFix.Derived.Role.rank",
                      "copy B0Fix.Derived.Quint.rank of legacy LegacyFix.Derived.Role.rank",
-                     "copy B0Fix.Derived.Quint.bump of legacy LegacyFix.Derived.Role.bump"])
+                     "copy B0Fix.Derived.Quint.bump of legacy LegacyFix.Derived.Role.bump",
+                     # One recursor, as a `_sizeOf` function has: only the sizeOf rebuild refuses it.
+                     "copy B0Fix.Derived.Quad.viaRec of legacy LegacyFix.Derived.Role.viaRec",
+                     # Names Lean leaves free for a `Prop` inductive.
+                     "copy B0Fix.Derived.PQ.ctorIdx of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.PQ.noConfusionType of legacy LegacyFix.Derived.Role.rank",
+                     # A name Lean leaves free with `genCtorIdx` off: only the fingerprint refuses it.
+                     "copy B0Fix.Derived.Tri.ctorIdx of legacy LegacyFix.Derived.Role.rank",
+                     # A splitter's name: only the splitter rebuild refuses it.
+                     "copy _private.B0Fix.Derived.0.B0Fix.Derived.Quad.pick.match_1.splitter of legacy "
+                     "LegacyFix.Derived.Role.rank",
+                     # Registry tags any `elab` may set: only a rebuild refuses each.
+                     "copy B0Fix.Derived.Quad.match_77 of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quad.auxRec of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quad.noConf of legacy LegacyFix.Derived.Role.rank",
+                     "copy B0Fix.Derived.Quad.match_on_same_ctor of legacy LegacyFix.Derived.Role.rank"])
+    # A sparse `casesOn` tag with a forged `SparseCasesOnInfo`: only its rebuild refuses it.
+    forge = cfg("B0Fix.DerivedForge.forgedUse", None)
+    forge.imports = ["B0Fix.DerivedForge"]
+    good &= verdict("a forged sparse casesOn registry entry",
+                    da.audit(runner, lp, forge, out / "derived3", False),
+                    ["copy B0Fix.DerivedForge.Six.forged of legacy LegacyFix.Derived.Role.rank"])
     # A hand copy of stock code in another module, on lines inside the enumeration's range there.
     other = cfg("B0Fix.DerivedOther.otherCopy", None)
     other.imports = ["B0Fix.DerivedOther"]

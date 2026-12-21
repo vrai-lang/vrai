@@ -141,6 +141,20 @@ class Verdicts(unittest.TestCase):
         more = da.Report.parse(RAW + "\nexempt\tderived\tC.Good\tC.Mode", legacy).inventory()
         self.assertEqual(da.diff(more, inv), ["+ exempt\tderived\tC.impl\tC.Mode\t-"])
 
+    def test_an_exempt_line_needs_a_known_kind_and_three_fields(self):
+        # DepAudit.lean prints these kinds; any other word, or a line that is
+        # short or long, is refused rather than read as an exemption.
+        self.assertEqual(da.EXEMPT_KINDS, ("derived", "sparseCasesOn", "sizeOf", "splitter", "matcher",
+                                           "sameCtor", "construction"))
+        for kind in da.EXEMPT_KINDS:
+            r = da.Report.parse(RAW + f"\nexempt\t{kind}\tC.Good\tC.Mode")
+            self.assertEqual(r.exempt["C.Good"], (kind, "C.Mode", "-"))
+        for bad in ("exempt\tcopy\tC.Good\tC.Mode", "exempt\tDerived\tC.Good\tC.Mode",
+                    "exempt\tderived\tC.Good", "exempt\tderived\tC.Good\tC.Mode\textra"):
+            with self.assertRaises(da.AuditError, msg=bad) as e:
+                da.Report.parse(RAW + "\n" + bad)
+            self.assertIn("bad exempt line", str(e.exception))
+
     def test_every_compiled_module_under_each_legacy_prefix_is_found(self):
         with tempfile.TemporaryDirectory() as d:
             lib, own = Path(d) / "lib", Path(d) / "own"

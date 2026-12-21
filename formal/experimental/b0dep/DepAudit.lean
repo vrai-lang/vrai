@@ -370,30 +370,113 @@ def derivedForEnum (fp : Std.HashMap Name UInt64) (stock : IO.Ref (Std.HashMap N
     if prints.contains own then return some i
   return none
 
+/-- Run a rebuild in a scratch copy of the environment with the heartbeat
+budget of a command of its own, and with the kernel checking every
+declaration before `addDecl` returns (`Elab.async` off), so that a rejected
+one is an error here and not a message of the audit command. Any error,
+running out of heartbeats included, is `fallback`, and whatever a failed
+generator logs is dropped: a rebuild that does not finish exempts nothing,
+so its definition stays a candidate. -/
+def scratch (fallback : α) (x : MetaM α) : MetaM α := do
+  let saved ← getThe Core.State
+  try
+    withOptions (Elab.async.set · false) <| withCurrHeartbeats <| withoutModifyingEnv <|
+      tryCatchRuntimeEx x fun _ => pure fallback
+  finally
+    modifyThe Core.State ({ · with messages := saved.messages, snapshotTasks := saved.snapshotTasks })
+
 /-- The fingerprint of a definition Lean's own generator builds in a scratch
-copy of the environment, under a fresh name, by `make`; none if `make`
-throws an error or returns a name the environment already had (a cache hit
-would compare a definition with itself). Constants of the real environment keep their fingerprints
-from `fp`. Each rebuild has the heartbeat budget of a command of its own;
-running out of it stops the audit. -/
+copy of the environment (`scratch`), by `make`, which returns its name; none
+if `make` fails or returns a name the environment already had (a cache hit
+would compare a definition with itself). Constants of the real environment
+keep their fingerprints from `fp`. -/
 def rebuiltPrint (fp : Std.HashMap Name UInt64) (make : MetaM Name) : MetaM (Option UInt64) :=
-  withCurrHeartbeats <| withoutModifyingEnv do
-    try
+  scratch none do
+    let before ← getEnv
+    let n ← make
+    if before.contains n then return none
+    return (fingerprints (← getEnv) #[n] fp)[n]?
+
+/-- The name a constant of an inductive family takes in its twin
+(`constructions`): its user name under `B0Dep.Twin`. -/
+def twinName (n : Name) : Name :=
+  `B0Dep.Twin ++ privateToUserName n
+
+/-- Lean's own constructions for a twin of the inductive family of `ind`,
+built in a scratch copy of the environment, by twin name (`twinName`) to
+fingerprint. The twin is the family again, with every type and constructor
+renamed and nothing else changed, added to the kernel, with the recursors of
+its nested occurrences made known to the elaborator (`addAuxRecs`); then the
+constructions run on it as Lean's inductive elaborator runs them on the
+original (`mkAuxConstructions`, then `IndPredBelow.mkBelow`): `casesOn`,
+`recOn`, `ctorIdx`, `ctorElim` and the per-constructor `elim`,
+`noConfusionType`, `noConfusion` and the per-constructor `noConfusion`,
+`below` and `brecOn`. Each generator decides for itself what to build: a
+`Prop` inductive gets no `ctorIdx` and no `noConfusionType`, so neither name
+of its twin exists. Fingerprints are name-free, so a construction of the
+twin has the fingerprint of the original's construction of the same name.
+Constants of the real environment keep their fingerprints from `fp`; empty
+if any step fails (`scratch`). -/
+def constructions (fp : Std.HashMap Name UInt64) (ind : Name) : MetaM (Std.HashMap Name UInt64) :=
+  scratch {} do
+      let .inductInfo iv ← getConstInfo ind | return {}
+      let fam ← iv.all.mapM fun t => do
+        let .inductInfo v ← getConstInfo t | throwError "{t} is not an inductive"
+        return v
+      let own : Std.HashSet Name := fam.foldl (fun acc v => (acc.insert v.name).insertMany v.ctors) {}
+      let rename := fun (e : Expr) => e.replace fun
+        | .const c ls => if own.contains c then some (.const (twinName c) ls) else none
+        | _ => none
+      let types ← fam.mapM fun v => do
+        let ctors ← v.ctors.mapM fun c => do
+          return { name := twinName c, type := rename (← getConstInfo c).type : Constructor }
+        return { name := twinName v.name, type := rename v.type, ctors : InductiveType }
       let before ← getEnv
-      let n ← make
-      if before.contains n then return none
-      return (fingerprints (← getEnv) #[n] fp)[n]?
-    catch _ => return none
+      addDecl (.inductDecl iv.levelParams iv.numParams types iv.isUnsafe)
+      let twins := fam.map (twinName ·.name)
+      -- The kernel's recursors of nested occurrences, made known to the
+      -- elaborator as the inductive elaborator does (`addAuxRecs`).
+      for t in twins do
+        let mut i := 1
+        while true do
+          let aux := t ++ `rec |>.appendIndexAfter i
+          let env ← getEnv
+          let some const := env.toKernelEnv.find? aux | break
+          let res ← env.addConstAsync aux .recursor
+          res.commitConst res.asyncEnv (info? := const)
+          res.commitCheckEnv res.asyncEnv
+          setEnv res.mainEnv
+          i := i + 1
+      compileDecls twins.toArray (logErrors := false)
+      for n in twins do
+        mkCasesOn n
+        mkRecOn n
+        mkCtorIdx n
+        mkCtorElim n
+        mkNoConfusion n
+        mkBelow n
+      for n in twins do
+        mkBRecOn n
+      IndPredBelow.mkBelow twins.head!
+      let env ← getEnv
+      let added := env.constants.map₂.foldl (init := #[]) fun acc n ci =>
+        if before.contains n then acc else if ci matches .defnInfo _ then acc.push n else acc
+      let prints := fingerprints env added fp
+      return added.foldl (init := {}) fun acc n => match prints[n]? with
+        | some h => acc.insert n h
+        | none => acc
 
 /-- Whether Lean's own machinery made a subject definition that is
 otherwise a candidate, and from what. Such a definition's shape is fixed by
-an inductive type or a matcher. The inductive is a candidate in its own
-right; a matcher is not (`copyCandidate` drops it by Lean's tag), but the
-definition whose `match` it compiles is. So it matches the same generated definition of every legacy
-type or matcher of that shape. Each is decided by building the definition
-again with Lean's own generator in a scratch environment and comparing
-fingerprints, never by its name or a registry tag alone: `addDecl` and
-`markSparseCasesOn` are open to any `elab`.
+an inductive type or a matcher's patterns, so it matches the same generated
+definition of every legacy type or `match` of that shape. Each is decided by
+building the definition again with Lean's own generator in a scratch
+environment and comparing fingerprints, never by its name or a registry tag
+alone: `addDecl`, `markAuxRecursor`, `markNoConfusion`,
+`Match.addMatcherInfo`, `markSparseCasesOn` and, from a `module` with
+`import all`, the sparse `casesOn` registry are open to any `elab`. A
+definition that is tagged but not rebuilt to its own fingerprint is a
+candidate like any other.
 
 * `sparseCasesOn I`: tagged by `isSparseCasesOn`, and the fingerprint of
   the one `Lean.Meta.mkSparseCasesOn` builds from the inductive `I` and the
@@ -403,11 +486,24 @@ fingerprints, never by its name or a registry tag alone: `addDecl` and
 * `splitter M`: a private name `M.splitter` for a
   registered matcher `M`, and the fingerprint of the splitter
   `Lean.Meta.Match.getEquationsFor M` builds again.
+* `matcher F`: a registered matcher of the definition `F`, and the
+  fingerprint of the matcher `Lean.Meta.Match.mkMatcher` builds from the
+  input `Match.withMkMatcherInput` reads back from its type: the
+  discriminants and the patterns of its alternatives.
+* `sameCtor I`: `I.match_on_same_ctor` (with macro scopes) or its `het`
+  auxiliary, which `deriving DecidableEq` writes, and the fingerprint of the
+  one `mkCasesOnSameCtor` builds for `I`.
+* `construction I`: a name of `I`'s or one of its constructors', and the
+  fingerprint of the construction of the same name for `I`'s twin
+  (`constructions`): an auxiliary recursor, `ctorIdx`, `ctorElim`,
+  `noConfusionType` or `noConfusion`. `twins` caches them by family.
 
 Rebuilt definitions are compared by fingerprint, not by term, because Lean
 names a rebuilt definition's own auxiliary declarations after the module
 that builds it. -/
-def generatedKind (fp : Std.HashMap Name UInt64) (n : Name) : MetaM (Option (String × Name)) := do
+def generatedKind (fp : Std.HashMap Name UInt64)
+    (twins : IO.Ref (Std.HashMap Name (Std.HashMap Name UInt64))) (n : Name) :
+    MetaM (Option (String × Name)) := do
   let env ← getEnv
   let some (.defnInfo d) := env.find? n | return none
   let some own := fp[n]? | return none
@@ -415,7 +511,6 @@ def generatedKind (fp : Std.HashMap Name UInt64) (n : Name) : MetaM (Option (Str
     if let some info ← getSparseCasesOnInfo n then
       if (← rebuiltPrint fp (mkSparseCasesOn info.indName info.insterestingCtors)) == some own then
         return some ("sparseCasesOn", info.indName)
-    return none
   let recs := d.value.getUsedConstants.filter fun c => (env.find? c).any (· matches .recInfo _)
   if let #[r] := recs then
     let fresh := `_b0dep_sizeOf
@@ -426,6 +521,42 @@ def generatedKind (fp : Std.HashMap Name UInt64) (n : Name) : MetaM (Option (Str
       if Meta.isMatcherCore env m then
         if (← rebuiltPrint fp (return (← Match.getEquationsFor m).splitterName)) == some own then
           return some ("splitter", m)
+  -- `mkCasesOnSameCtor` registers its matcher too, but `mkMatcher` did not
+  -- write it, so it is rebuilt as what it is.
+  let (base, het) := match n.eraseMacroScopes with
+    | .str b "het" => (b, true)
+    | b => (b, false)
+  if let .str i "match_on_same_ctor" := base then
+    if (env.find? i).any (· matches .inductInfo _) then
+      let fresh := `_b0dep_sameCtor
+      let make := do mkCasesOnSameCtor fresh i; return if het then fresh ++ `het else fresh
+      if (← rebuiltPrint fp make) == some own then
+        return some ("sameCtor", i)
+  else if Meta.isMatcherCore env n then
+    let make := Match.withMkMatcherInput n (unfoldNamed := false) fun input => do
+      let res ← Match.mkMatcher { input with matcherName := `_b0dep_matcher }
+      res.addMatcher
+      return res.matcher.getAppFn.constName
+    if (← rebuiltPrint fp make) == some own then
+      return some ("matcher", n.getPrefix)
+  -- The inductive whose construction this may be: the name's prefix, or the
+  -- inductive of the constructor that is (`I.c.noConfusion`, `I.c.elim`).
+  for p in [n.getPrefix, n.getPrefix.getPrefix] do
+    let ind? := match env.find? p with
+      | some (.inductInfo _) => some p
+      | some (.ctorInfo c) => some c.induct
+      | _ => none
+    let some ind := ind? | continue
+    let some (.inductInfo iv) := env.find? ind | continue
+    let key := iv.all.headD ind
+    let built ← match (← twins.get)[key]? with
+      | some b => pure b
+      | none => do
+        let b ← constructions fp key
+        twins.modify (·.insert key b)
+        pure b
+    if built[twinName n]? == some own then
+      return some ("construction", ind)
   return none
 
 /-- Whether a constant is distinctive enough for a fingerprint match to mean
@@ -434,22 +565,17 @@ equal, so small ones (an enumeration, a matcher, a two-node definition)
 match unrelated code. Candidates are definitions and opaques whose value
 mentions a non-core constant and is at least six levels deep, and
 inductives one of whose constructor types mentions a non-core constant.
-Private and other internal names are candidates like any other: a
-`private def` is a hand-written definition, and the auxiliary definitions
-Lean adds for a recursive or `partial` definition (`_unsafe_rec`, `_f`,
-`_sunfold`, `_unary`) hold its body. Generated declarations that are
-fixed by an inductive's shape (matchers, auxiliary recursors,
-`noConfusion`, `noConfusionType`, `ctorIdx`) are never candidates; they
-are recognised by Lean's own registries, or by the name `I.ctorIdx` or
-`I.noConfusionType` of an inductive `I`, which `I`'s elaboration takes
-first. Those registries are tags that any `elab` may also set; unlike the
-exemptions of `derivedForEnum` and `generatedKind`, nothing rebuilds them. -/
+Nothing is dropped by its name or a registry tag: a `private def` is a
+hand-written definition, the auxiliary definitions Lean adds for a
+recursive or `partial` definition (`_unsafe_rec`, `_f`, `_sunfold`,
+`_unary`) hold its body, and Lean's registries of matchers, auxiliary
+recursors and `noConfusion` are tags any `elab` may set, as is any name: a
+`Prop` inductive has no `ctorIdx` or `noConfusionType`, so those names are
+free for a hand-written definition. A subject definition Lean generated is
+exempt only by a rebuild (`derivedForEnum`, `generatedKind`). -/
 def copyCandidate (env : Environment) (n : Name) : Bool :=
   let nonCore := fun (e : Expr) => e.getUsedConstants.any fun c => !inCore env c && c != n
-  let ofInductive := fun (p : Name) => (env.find? p).any (· matches .inductInfo _)
-  let generated := Meta.isMatcherCore env n || isAuxRecursor env n || isNoConfusion env n ||
-    (match n with | .str p "ctorIdx" | .str p "noConfusionType" => ofInductive p | _ => false)
-  !generated && match env.find? n with
+  match env.find? n with
     | some (.defnInfo d) => d.value.approxDepth ≥ 6 && nonCore d.value
     | some (.opaqueInfo o) => o.value.approxDepth ≥ 6 && nonCore o.value
     | some (.inductInfo i) => i.ctors.any fun c => (env.find? c).any fun ci => nonCore ci.type
@@ -500,6 +626,7 @@ def report (c : Config) : MetaM Unit := do
   let reached := walk env c.roots
   let fp := fingerprints env (c.roots ++ reached.keys.toArray)
   let stock ← IO.mkRef {}
+  let twins ← IO.mkRef {}
   IO.println s!"toolchain\t{Lean.versionString}"
   for r in c.roots do
     let info ← getConstInfo r
@@ -530,7 +657,7 @@ def report (c : Config) : MetaM Unit := do
     else if !isLegacy c m && copyCandidate env n then
       if let some i ← derivedForEnum fp stock n then
         IO.println s!"exempt\tderived\t{n}\t{i}"
-      else if let some (kind, anchor) ← generatedKind fp n then
+      else if let some (kind, anchor) ← generatedKind fp twins n then
         IO.println s!"exempt\t{kind}\t{n}\t{anchor}"
       else
         IO.println s!"candidate\t{n}"

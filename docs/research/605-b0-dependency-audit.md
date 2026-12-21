@@ -179,6 +179,8 @@ states the verdict it expects:
 | derived instances of an enumeration the size of a legacy one, and its `_sizeOf` (changes 9, 10) | pass, each with an `exempt` line |
 | the same comparison by hand, and a copied legacy function on an enumeration (change 9) | `copy of` |
 | that function copied privately, through `addAndCompile`, tagged as a sparse `casesOn`, or by a macro inside an enumeration's range, and a copy of a private legacy function (change 10) | `copy of` |
+| the other constructions of an inductive and the matcher of a `match` (change 11) | pass, each with an `exempt` line |
+| that function as `ctorIdx` or `noConfusionType` of a `Prop` inductive or as `ctorIdx` with `genCtorIdx` off, through one recursor, under a splitter's name, tagged as a matcher, auxiliary recursor, `noConfusion` or `casesOnSameCtor`, or with a forged sparse `casesOn` registry entry (change 11) | `copy of` |
 | the weakening controls in (e) | fail |
 
 ## Changes after the freeze
@@ -202,7 +204,8 @@ point.
    constant, and inductives whose constructors mention a non-core
    constant. Generated declarations (matchers, auxiliary recursors,
    `noConfusion`, `noConfusionType`, `ctorIdx`, and until change 10
-   internal names) never count. Without this, any two enums of the same size matched, and so
+   internal names) never count; change 11 makes them candidates again,
+   exempt only by a rebuild. Without this, any two enums of the same size matched, and so
    did every structure of two `Nat` fields through its generated
    `noConfusionType`. A copy too small to pass the filter still changes
    the inventory, which is the gate.
@@ -271,9 +274,10 @@ point.
    history shows `Assumption` predates `LocalRef`. `Assumption` came in
    25c40e5c5 (2026-12-19, #548), six days after legacy `LocalRef`
    (b98f41e74, 2026-12-13, which added it to `Tr/FragmentLetInput.lean`). `ModelInputs`
-   imports only `Frame`, but sibling f0029 modules of that commit
-   (`LostUpdateDifferential`, `RowControls`) import translator modules,
-   so its author had the translator in view. Open: fingerprints do not unfold aliases. Legacy
+   imports only `Frame`, but other f0029 modules in that commit's tree,
+   which it neither added nor changed (`LostUpdateDifferential`,
+   `RowControls`), import translator modules, so its author had the
+   translator in view. Open: fingerprints do not unfold aliases. Legacy
    `LocalRef.name` returns `SExpr`, an alias of `Surface.Expr`, so the
    same constructor application in `F0029.Frame.Assumption.expr` does
    not match it. A faithful copy of any legacy definition whose type
@@ -311,7 +315,10 @@ point.
      are compared by fingerprint because a rebuilt splitter's own
      auxiliary declarations are named after the auditing module.
    - `ctorIdx` and `noConfusionType` are dropped by name only when the
-     prefix is an inductive, whose elaboration takes that name first.
+     prefix is an inductive. (The reason this change gave, that the
+     inductive's elaboration takes the name first, is wrong: Lean
+     generates neither for a `Prop` inductive. Change 11 removes the
+     rule.)
    - The legacy side keeps every legacy name of a fingerprint, so a pin
      covers only the legacy definition it names. A later legacy
      definition of the same shape is a copy line of its own.
@@ -324,9 +331,78 @@ point.
    before the rebuilds, on 527 subject definitions: 500 sparse
    `casesOn`, 19 splitters and 8 `_sizeOf` functions. Each is rebuilt by
    Lean's generator to its own fingerprint, so all are forced. In all,
-   1008 generated definitions are exempt (867, 111 and 30), most with no
-   legacy match. The 597 new candidates (579 `_f`, 10 private, the rest
+   1038 generated definitions are exempt (867 sparse `casesOn`, 111
+   splitters, 30 derived and 30 `_sizeOf`), most with no legacy match. The 597 new candidates (579 `_f`, 10 private, the rest
    `_unary`, `_impl`, `_aux`, `_mutual`) match no legacy definition.
-   Open: matchers, auxiliary recursors and `noConfusion` are still
-   dropped on Lean's registry tags, which any `elab` can set; nothing
-   rebuilds them. Fingerprints still do not unfold aliases (change 9).
+   Open after this change (closed by change 11): matchers, auxiliary
+   recursors and `noConfusion` were still dropped on Lean's registry
+   tags, which any `elab` can set; nothing rebuilt them. Fingerprints
+   still do not unfold aliases (change 9).
+11. Nothing is dropped by name or tag; every exemption is a rebuild. An
+   independent review of 4899d584d found three holes, each with a
+   verbatim copy of legacy `Role.rank` that passed. Change 10's name rule
+   dropped `I.ctorIdx` and `I.noConfusionType` whenever `I` is an
+   inductive, but Lean generates neither for a `Prop` inductive, so both
+   names are free for a plain `def`. A copy added with `addDecl` under a
+   name tagged with `Match.addMatcherInfo`, `markAuxRecursor` or
+   `markNoConfusion` was dropped on the tag. And three of the four
+   rebuild comparisons had no control: deleting the `sizeOf`, splitter
+   or sparse `casesOn` comparison left every control green. Now
+   `copyCandidate` drops nothing by name or tag, on either side, and a
+   subject definition is exempt only when one of these rebuilds, in a
+   scratch environment, gives its fingerprint:
+   - `construction I`: a twin of `I`'s inductive family, every type and
+     constructor renamed under `B0Dep.Twin` and nothing else changed, is
+     added to the kernel (with the recursors of nested occurrences
+     registered, as the inductive elaborator's `addAuxRecs` does), and
+     Lean's generators run on it in the elaborator's order: `casesOn`,
+     `recOn`, `ctorIdx`, `ctorElim`, `noConfusion` (with
+     `noConfusionType` and the per-constructor ones), `below`, `brecOn`,
+     then `IndPredBelow.mkBelow`. A subject definition named after `I`
+     or one of its constructors is exempt when the twin's construction
+     of the same name has its fingerprint. Each generator decides what
+     to build, so a `Prop` inductive's twin has no `ctorIdx`.
+   - `matcher F`: `Match.withMkMatcherInput` reads the discriminants and
+     the patterns of the alternatives back from the matcher's type, as
+     Lean's splitter construction does, and `Match.mkMatcher` builds the
+     matcher again under a fresh name. A faithful rebuild was feasible,
+     so registered matchers are not merely left as candidates.
+   - `sameCtor I`: `I.match_on_same_ctor` and its `het` auxiliary,
+     written by `deriving DecidableEq`, rebuilt by `mkCasesOnSameCtor`.
+     It registers a matcher too, so it is rebuilt as what it is and
+     never as a `match` matcher.
+   - `sizeOf`, `splitter` and `sparseCasesOn` as in change 10. A sparse
+     `casesOn` tag without a rebuilt match now falls through to the
+     other rebuilds instead of ending the check (the per-constructor
+     `elim` is tagged without recording any `SparseCasesOnInfo`).
+   Each rebuild runs with `Elab.async` off, so the kernel rejects a bad
+   declaration inside the rebuild, and any failure, running out of
+   heartbeats included, leaves the definition a candidate. The registry
+   that records a sparse `casesOn`'s inductive and constructors is
+   private to Lean, but a `module` with `import all
+   Lean.Meta.Constructions.SparseCasesOn` writes it, so the
+   `DerivedForge` control forges an entry. New controls, each a copy of
+   `Role.rank` or `Role.viaRec` that must fail: `PQ.ctorIdx` and
+   `PQ.noConfusionType` of `inductive PQ : Prop`, `Tri.ctorIdx` of an
+   inductive elaborated with `genCtorIdx` off (its twin has a `ctorIdx`,
+   so only the fingerprint comparison refuses it), `Quad.viaRec` through
+   one `Nat.rec`, a private `Quad.pick.match_1.splitter`, and
+   `Quad.match_77`, `Quad.auxRec`, `Quad.noConf` and
+   `Quad.match_on_same_ctor` with their tags. Each comparison was
+   replaced by `true` in turn, and the twin comparison also by "the twin
+   has that name": every mutant turned its own probe green, so each
+   control bites. The audit at 4899d584d passes the seven tag and name
+   probes (it already fails the other three).
+   On the 707-module build, D1 on both packets has the same five copy
+   lines, the reviewed pins, and the same `const` lines as before. Of
+   the definitions that the tags and names used to drop, 2891 are now
+   checked: 2888 are exempt by a rebuild (1894 matchers, 988
+   constructions, 6 `casesOnSameCtor`), 435 of them with legacy matches
+   that would otherwise be copy lines (396 matchers, 39
+   constructions). Three are candidates with no legacy match:
+   `simS_bind.match_1_9`, `simS_bind.match_1_13` and
+   `enS_bind.match_1_10`, matchers whose rebuild from their own type
+   builds a different term. 68 former candidates (`ctorElimType`,
+   `brecOn.go`, `ctorIdx._impl`) are now exempt as constructions, none
+   with a legacy match. Exemptions number 3994 in all, candidates 2233.
+   Open: fingerprints still do not unfold aliases (change 9).

@@ -27,7 +27,7 @@ LEAN_VERSION = "v4.37.0"
 LEAN = Path.home() / f".elan/toolchains/leanprover--lean4---{LEAN_VERSION}/bin/lean"
 DEFAULT_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
 # How DepAudit.lean says Lean's own machinery made a subject definition.
-EXEMPT_KINDS = ("derived", "sparseCasesOn", "sizeOf", "splitter")
+EXEMPT_KINDS = ("derived", "sparseCasesOn", "sizeOf", "splitter", "matcher", "sameCtor", "construction")
 HEADER = [
     "# b0-dep-audit inventory v2. Rewritten only by dep_audit.py audit --inventory; review every change.",
     "# trust: the Lean kernel and the core library (Init, Std, Lean), its compiled code included.",
@@ -219,8 +219,9 @@ class Report:
     candidates: set[str] = field(default_factory=set)
     copies: set[tuple[str, str]] = field(default_factory=set)
     # Subject definitions Lean's own machinery made, which are not copy
-    # candidates: name to how (derived, sparseCasesOn, sizeOf, splitter), what
-    # anchors it (an enumeration, a recursor, a matcher, or -), and the
+    # candidates: name to how (EXEMPT_KINDS), what anchors it (an enumeration,
+    # a recursor, a matcher, the definition whose `match` it compiles, or an
+    # inductive), and the
     # legacy names of the same fingerprint (- for none).
     exempt: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     forbidden: set[tuple[str, str, str, str]] = field(default_factory=set)

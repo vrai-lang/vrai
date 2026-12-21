@@ -3,7 +3,8 @@ prefix of its own (Lean resolves `Pipeline` in the first Lean path entry
 that has it, so it cannot sit beside the legacy build). Fieldless
 enumerations of two and four constructors with derived instances, as
 `Fragment.DualTail.Kind` and `Whole.Records.Temporal.Role` have at
-cd26ecc94, hand-written functions on one, and a private one. -/
+cd26ecc94, hand-written functions on one, a private one, and one by
+`Nat.rec`. -/
 namespace LegacyFix.Derived
 
 inductive Kind where
@@ -21,5 +22,7 @@ def scale (n : Nat) : Nat := n * 2 + n / 5 + 13
 def Role.bump (r : Role) : Nat := scale (r.ctorIdx + 1) + 2 * r.ctorIdx
 
 private def Role.weight (r : Role) : Nat := r.ctorIdx * 5 + r.ctorIdx / 3 + 11
+
+def Role.viaRec (r : Role) : Nat := Nat.rec 3 (fun k acc => acc * 2 + k + 1) r.ctorIdx
 
 end LegacyFix.Derived
