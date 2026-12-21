@@ -45,6 +45,9 @@ def damaged(directory: Path) -> None:
     isolated = () if not source.is_dir() else (
         "front/source/plan.json", "front/source/B0V1Select.lean", "front/source/B0V1Kernel.lean",
         "front/source/RustSearchVerify.lean", "front/source/B0V1Audit.lean",
+        "front/record/plan.json", "front/record/RustSearchVerify.lean",
+        "front/record/RustRecordingEstablished.lean", "front/record/RustSearchProjection.lean",
+        "modules/B0V1Route.olean",
         "modules/B0V1Inventory.olean", "modules/B0V1Translation.olean", "modules/B0V1Packet.olean",
         "modules/B0V1Statement.olean", "modules/B0V1Plain.olean", "modules/B0V1Source.olean",
     )

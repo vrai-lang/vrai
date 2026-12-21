@@ -175,9 +175,18 @@ A [test input](../formal/experimental/f0029/B0V1CopyControl.lean)
 copies a renamed definition without that import. A separate exact-body
 comparison detects this control and makes no claim about arbitrary rewrites.
 
-This proposal leaves installed issuance at `Run.verified` under the existing
-contract. Switching requires clean packet dependencies, independent review,
-the #577 statement audit, human sign-off and installed acceptance.
+The isolated installation uses [source classification](../formal/experimental/f0029/B0V1Route.lean)
+once. A grammar exclusion selects `vrai.recording/1`. For a file with one
+record, one implementation and one model, the [recording proof](../formal/experimental/f0029/RustRecordingEstablished.lean)
+checks the exclusion, handle discipline, ordinary acceptance and the full
+production contract. The old B0 proof remains available to the differential
+check. Resource exhaustion ends selection. A failed proof ends issuance.
+The default installation has not switched.
+
+The [unsigned statement packet](research/f0029-b0-review.md) describes the
+new audit subjects and the paired comparison. Activation requires independent
+review, a new #577 audit, Josh's signature, clean host acceptance and the
+remaining #605 evidence.
 
 ### Ordinary checker completeness
 

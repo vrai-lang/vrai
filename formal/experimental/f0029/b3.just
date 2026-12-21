@@ -261,3 +261,10 @@ b3-order-accept out guards b0 readback: b3-negative (b3-order-guarded out guards
 # profile and leaf for a guarded invocation. No claim can be issued here.
 b0-v1-trials mode root out:
     python3 -IB b0_v1_trials.py {{quote(mode)}} {{quote(root)}} {{quote(out)}}
+
+# Compare statement inventories exported by B0V1Review on both installed proofs.
+b0-v1-review root:
+    python3 -IB b0_v1_review.py {{quote(root)}}
+
+b0-v1-compare root:
+    python3 -IB b0_v1_compare.py {{quote(root)}}
