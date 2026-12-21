@@ -102,8 +102,18 @@ def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) ->
         out, err = p.communicate()
         state = "timeout"
     text = err.decode("utf-8", "replace")
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        doc = {}
+    verdict = doc.get("verdict")
+    error = re.sub(r"\s+", " ", str(doc.get("error") or ""))
+    # The refusal text without elapsed times and byte counts.
+    reason = re.sub(r"\d+(\.\d+)?(s| bytes)|\bpeak so far\b", "", error)
+    reason = reason.split(" exit ")[0][-160:] if " exit " in reason else reason[:160]
     return dict(cli_state=state, cli_exit=p.returncode if state == "exited" else None,
                 cli_past_continuation_gate=MARK in text or "issuing-contract" in text,
+                cli_verdict=verdict, cli_reason=reason,
                 cli_stderr_tail=re.sub(r"\s+", " ", " | ".join(text.strip().splitlines()[-2:]))[:240],
                 cli_seconds=round(time.monotonic() - started, 1))
 

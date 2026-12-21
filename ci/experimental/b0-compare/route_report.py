@@ -32,6 +32,12 @@ def main(folder: Path, expected: int) -> int:
                   "| Snapshot | Route | State | Exit | Past gate | Identities |", "|---|---|---|---:|---|---:|"]
         for (s, rt, st, ex, g), n in sorted(t.items(), key=str):
             lines.append(f"| {s} | {rt} | {st} | {ex} | {g} | {n} |")
+    if any("cli_state" in x for x in rows):
+        why = collections.Counter((x["snapshot"], x.get("cli_exit"), x.get("cli_verdict"), (x.get("cli_reason") or "")[:100]) for x in rows)
+        lines += ["", "Strict CLI outcome by verdict and refusal text (first 100 characters):", "",
+                  "| Snapshot | Exit | Verdict | Refusal | Identities |", "|---|---:|---|---|---:|"]
+        for (sn, ex, vd, rs), n in sorted(why.items(), key=lambda kv: (-kv[1], str(kv[0]))):
+            lines.append(f"| {sn} | {ex} | {vd} | {rs.replace('|', '/')} | {n} |")
     fails = collections.Counter(r["detail"][:60] for r in rows if r["route"] == "load-failure")
     if fails:
         lines += ["", "Load failures by detail:"] + [f"* {k}: {v}" for k, v in fails.most_common(15)]
