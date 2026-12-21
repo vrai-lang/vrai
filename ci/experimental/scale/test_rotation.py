@@ -107,7 +107,7 @@ class Issuance(unittest.TestCase):
             ("translated", "Translated"), ("sourceAll", "SourceJoin"), ("coreAll", "CoreJoin"),
             ("part0", "Group0"), ("part1", "Group1"), ("part2", "Group0"),
             ("sourcePart0", "SourceGroup0"), ("sourcePart1", "SourceGroup1"),
-            ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup1")]]
+            ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup0")]]
         pairs.append(("F0029.RustSearch.Kernel.established", "B0V1Kernel"))
         require_used(33, pairs)
         for i, (name, _) in enumerate(pairs):
@@ -120,9 +120,11 @@ class Issuance(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     require_used(33, pairs + [(name, "Wire")])
 
-    def test_core_plan_and_order_check_run_without_sibling_workers(self):
+    def test_concurrent_stages_charge_no_more_than_three_workers(self):
         from chunk_plan import phases
         from issue import dynamic
-        groups = phases(list(dynamic(625)))
-        for name in ("CorePlan", "CoreBind"):
-            self.assertEqual([g for g in groups if name in g], [[name]])
+        for n in (2, 33, 625):
+            groups = phases(list(dynamic(n)))
+            self.assertLessEqual(max(map(len, groups)), 3)
+            self.assertIn(["CoreBind"], groups)
+            self.assertFalse(any("Mapping" in g and "CorePlan" in g for g in groups))

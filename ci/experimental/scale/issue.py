@@ -21,10 +21,11 @@ def require_used(n: int, pairs: list[tuple[str, str]]) -> None:
         raise ValueError("duplicate compiled constant")
     need = {"joined": "Attach", "accepted": "Join", "independent": "Independent",
             "translated": "Translated", "sourceAll": "SourceJoin", "coreAll": "CoreJoin"}
-    for name, owner, width in (("part", "Group", IR_WIDTH), ("corePart", "CoreGroup", 32),
-                               ("sourcePart", "SourceGroup", 32)):
+    for name, owner, width, workers in (("part", "Group", IR_WIDTH, 2),
+                                       ("corePart", "CoreGroup", 32, 1),
+                                       ("sourcePart", "SourceGroup", 32, 2)):
         for k in range((n + width - 1) // width):
-            need[f"{name}{k}"] = f"{owner}{k % 2}"
+            need[f"{name}{k}"] = f"{owner}{k % workers}"
     required = {"F0029.Indexed.Sample." + k: v for k, v in need.items()}
     required["F0029.RustSearch.Kernel.established"] = "B0V1Kernel"
     for name, module in required.items():

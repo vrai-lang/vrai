@@ -174,16 +174,14 @@ def core_groups(n: int) -> dict[str, str]:
     if n < 1:
         raise ValueError("empty core plan")
     widths = [min(32, n - i) for i in range(0, n, 32)]
-    workers = min(2, len(widths))
     header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
               "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
-    result = {}
-    for i in range(workers):
-        ids = range(i, len(widths), workers)
-        body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
-                " = true := by decide +kernel" for k in ids]
-        result[f"CoreGroup{i}"] = module(["import CorePlan"] + header + body,
-                                              [f"corePart{k}" for k in ids])
+    # The core process handles all blocks alongside two source processes.
+    ids = range(len(widths))
+    body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
+            " = true := by decide +kernel" for k in ids]
+    result = {"CoreGroup0": module(["import CorePlan"] + header + body,
+                                   [f"corePart{k}" for k in ids])}
     proof = "coreEnd"
     for i in reversed(range(len(widths))):
         proof = f"(Certificate.checkParts {widths[i]} corePart{i} {proof})"
@@ -202,6 +200,7 @@ def phases(names: list[str]) -> list[list[str]]:
     source = [key for key in names if key.startswith("SourceGroup")]
     core = [key for key in names if key.startswith("CoreGroup")]
     return [["B0V1Select"], ["Seed"], ["Wire", *groups], ["Join"], ["Attach"],
-            ["Mapping", "RowCount", "Loaded"], ["SourceSeed", "Shape"],
-            ["CorePlan"], ["CoreBind"], core, ["CoreJoin", *source], ["SourceJoin"], ["Independent", "Translated"],
+            ["Mapping", "RowCount", "Loaded"], ["SourceSeed", "Shape", "CorePlan"],
+            ["CoreBind"], [*core, *source], ["CoreJoin", "SourceJoin"],
+            ["Independent", "Translated"],
             ["B0V1Kernel"], ["RustSearchVerify"], ["B0V1Audit"]]
