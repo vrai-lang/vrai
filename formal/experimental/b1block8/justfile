@@ -1,0 +1,35 @@
+# Use a fresh private output directory for every build.
+inputs install out:
+    mkdir "{{out}}/tally" "{{out}}/illicit"
+    cp tally.spock "{{out}}/tally/"
+    sed 's/saved - amount/self.amount - amount/' tally.spock > "{{out}}/illicit/tally.spock"
+    set -eu; for dir in tally illicit; do \
+        (cd "{{out}}/$dir" && "{{install}}/surface_ast_dump" tally.spock > graph.json); \
+    done
+
+base lane lean lib out:
+    set -eu; for group in base lists meter; do \
+        just -f ../b1block7/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
+    done
+
+proof lane lean lib out:
+    set -eu; for module in FreeBody FreeDeclaration; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block8; \
+    done
+
+checks lane lean lib out:
+    set -eu; for module in TallyExport TallyControls FreeAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block8; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 401d7df87 -- :/ ':(top,exclude)formal/experimental/b1block8' \
+        ':(top,exclude)formal/experimental/b1block3/LeafDeclaration.lean' \
+        ':(top,exclude)formal/experimental/b1block5' ':(top,exclude)formal/experimental/b1block6' \
+        ':(top,exclude)formal/experimental/b1block7'
+    git diff --no-ext-diff --exit-code 3577c2433 -- :/ ':(top,exclude)formal/experimental/b1block8/tally.spock' \
+        ':(top,exclude)formal/experimental/b1block8/Tally*.lean' \
+        ':(top,exclude)formal/experimental/b1block8/FreeAudit.lean' \
+        ':(top,exclude)formal/experimental/b1block8/justfile' ':(top,exclude)formal/experimental/b1block8/README.md'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block8-freeze.json"
+    cmp "{{out}}/block8-freeze.json" "{{root}}/freeze.json"

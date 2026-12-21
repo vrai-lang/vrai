@@ -1,0 +1,32 @@
+struct Tally {
+    amount: Int,
+    trip: Bool,
+}
+
+impl Tally {
+    action init() -> Tally {
+        Tally { amount: 7, trip: false }
+    }
+
+    action next(self) -> Tally {
+        Tally { amount: adjust(self.amount, self.trip), trip: !self.trip }
+    }
+
+    fn positive(self) -> Bool {
+        0 < self.amount
+    }
+}
+
+fn adjust(amount: Int, trip: Bool) -> Int {
+    let amount = amount + 1;
+    let saved = { let copy = amount; copy + amount };
+    let amount = 3;
+    let unused = if trip { 9223372036854775807 + amount } else { 0 };
+    saved - amount
+}
+
+model tally {
+    init = Tally::init;
+    next = Tally::next;
+    invariants = [Tally::positive];
+}
