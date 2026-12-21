@@ -108,7 +108,25 @@ def cli(install: Path, spock_dir: Path, entry: str, model: str, timeout: int) ->
                 cli_seconds=round(time.monotonic() - started, 1))
 
 
+FIXTURES = (("b0_safe.spock", "b0_safe", "source"), ("b0_bad.spock", "b0_bad", "source"),
+            ("b0_swap.spock", "three_rms", "source"), ("continuation_free.spock", "continuation_free", "recording"))
+
+
+def controls(install: Path, fixtures: Path, out: Path) -> int:
+    """Positive and negative controls for the harness itself, outside the corpus."""
+    out.mkdir(parents=True, exist_ok=True)
+    bad, lines = 0, ["| Fixture | Model | Expected route | Observed route | Detail |", "|---|---|---|---|---|"]
+    for name, model, want in FIXTURES:
+        got = route(install, fixtures, name, model, out / "_work" / model, 300)
+        bad += got["route"] != want
+        lines.append(f"| {name} | {model} | {want} | {got['route']} | {got.get('detail', '')[:120]} |")
+    print("\n".join(lines))
+    return 1 if bad else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[-1] == "controls":
+        return controls(Path(argv[0]).resolve(), Path(argv[1]).resolve(), Path(argv[2]).resolve())
     install, repo, out = Path(argv[0]).resolve(), Path(argv[1]).resolve(), Path(argv[2]).resolve()
     shard, shards = int(argv[3]), int(argv[4])
     with_cli = len(argv) > 5 and argv[5] == "--cli"
