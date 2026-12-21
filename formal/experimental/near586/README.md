@@ -72,6 +72,8 @@ of the capture directory. The following steps use the near586 justfile.
 For an eventual driver integration, a checked named frame would have to
 feed the independent source derivation, generated checks, scope and
 request binding, with proofs joining their readings to the verified
-endpoint. The voucher transactions also need import, alias, constant and
-forward-call support in the relevant checks. All four real selections
-remain excluded by #608 even if resolution succeeds.
+endpoint. Scope still refuses the [match in the life cycle invariant](../../../spock/specs/voucher_life_cycle.spock#L62)
+and the [two set comprehensions in the commit action](../../../spock/specs/voucher_transaction.spock#L91-L92).
+The voucher transactions also need import, alias, constant and forward-call
+support in the relevant checks. All four real selections remain excluded
+by #608 even if resolution succeeds.

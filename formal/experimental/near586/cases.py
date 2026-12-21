@@ -27,6 +27,14 @@ SELECTIONS = {
 }
 
 
+# Independent half-open byte spans in the entry unit, including the closing brace.
+DECLARATIONS = {
+    LIFE: {"State::consistent": [1803, 2096]},
+    TX: {"State::type_ok": [6323, 6483], "State::consistent": [6489, 6728]},
+    HERE / "repeat.spock": {"Dial::low": [326, 366], "Dial::high": [371, 412]},
+}
+
+
 def require(ok: bool, why: str) -> None:
     if not ok:
         raise ValueError(why)
@@ -119,8 +127,10 @@ def check(out: Path) -> None:
             pos = text.index(expected, start)
             start = pos + len(expected)
             require(q["written"] == q["path"] == [pos, start], f"{model}: occurrence {i}")
-            unit, (lo, hi) = q["declaration"]
-            require(unit == 0 and text[lo:hi].startswith(b"fn " + expected.split(b"::")[1] + b"("),
+            lo, hi = DECLARATIONS[source][keys[i]]
+            require(q["declaration"] == [0, [lo, hi]]
+                    and text[lo:hi].startswith(b"fn " + expected.split(b"::")[1] + b"(")
+                    and text[hi - 1:hi] == b"}",
                     f"{model}: declaration {i}")
         print(f"{model}: {len(keys)} aligned, no certificate")
 
