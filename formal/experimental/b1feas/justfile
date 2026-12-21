@@ -1,0 +1,11 @@
+# Supply absolute paths. Reuse the merged cd26ecc94 library, never write to it.
+capture install out:
+    python3 -B capture.py "{{install}}" "{{out}}"
+
+probe lane lean lib out name:
+    cp "{{name}}.lean" "{{out}}/"
+    cd "{{out}}" && python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "{{name}}.olean" "{{name}}.lean"
+
+raw lane lean lib out:
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Compare
+    just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" Raw

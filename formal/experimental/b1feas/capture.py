@@ -1,0 +1,99 @@
+"""Small diagnostic roots, plus the unmodified corpus source. No issuance."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+DIE = Path(__file__).resolve().parents[3] / "spock/specs/die_hard.spock"
+MIN = "fn min(m: Int, n: Int) -> Int { if m < n { m } else { n } }"
+ENV = dict(SPOCK_VM="1", SPOCK_PACK="0", SPOCK_SROA="0", SPOCK_FLAT="0")
+
+
+def sample(body: str = "self", inv: str = "true", helpers: str = "") -> str:
+    return f"""struct S {{ x: Int, y: Int, }}
+{helpers}
+impl S {{
+    action init() -> S {{ S {{ x: 0, y: 0 }} }}
+    action next(self) -> S {{ {body} }}
+    fn inv(self) -> Bool {{ {inv} }}
+}}
+model probe {{ init = S::init; next = S::next; invariants = [S::inv]; }}
+"""
+
+
+def update(expr: str) -> str:
+    return f"S {{ ..self, x: {expr} }}"
+
+
+def cases() -> dict[str, str]:
+    same = update("self.x")
+    sources = {"die_hard": DIE.read_text()}
+    for n in (2, 3, 6):
+        sources[f"arms{n}"] = sample("any { " + ", ".join(update(str(i)) for i in range(n)) + " }")
+    for name, op in (("lt", "<"), ("gt", ">"), ("le", "<="), ("ge", ">=")):
+        sources[name] = sample(same, f"self.x {op} self.y")
+    for name, expr in (("single", "min(self.x, 2)"), ("nested", "min(min(self.x, 2), 3)"),
+                       ("later", "min(2, min(self.x, 3))")):
+        sources[name] = sample(update(expr), helpers=MIN)
+        sources[name + "_let"] = sample(f"let v = {expr}; " + update("v"), helpers=MIN)
+    sources["chain"] = sample(update("cap(self.x)"), helpers=
+                              "fn cap(x: Int) -> Int { min(x, 1) }\n" + MIN)
+    sources["shadow"] = sample("let a = 1; let a = a - 1; " + update("a"))
+    sources["formal"] = sample(update("f(self.x)"), helpers=
+                               "fn f(a: Int) -> Int { let a = a - a; a }")
+    sources["lexical"] = sample("let a = 1; let b = a; let a = 0; " + update("b"))
+    sources["capture"] = sample("let m = 1; " + update("min(0, m)"), helpers=MIN)
+    return sources
+
+
+def one(install: Path, out: Path, key: str, source: str) -> None:
+    name = "die_hard" if key == "die_hard" else "probe"
+    entry = f"{name}.spock"
+    dest = out / key
+    root = dest / "root"
+    root.mkdir(parents=True)
+    (root / entry).write_text(source)
+    graph = subprocess.run([install / "surface_ast_dump", entry], cwd=root,
+                           capture_output=True, check=True).stdout
+    (dest / "graph.json").write_bytes(graph)
+    run = subprocess.run([install / "spock", "check", entry, "--root", ".", "--model", name,
+                          "--workers", "1", "--local", "--no-config", "--no-cache", "--no-gpu",
+                          "--ignore-expect", "--json"], env=dict(ENV, VRAI_CAPTURE=key),
+                         cwd=root, timeout=15, capture_output=True, text=True)
+    (dest / "vm.log").write_text(run.stderr)
+    (dest / "result.json").write_text(run.stdout)
+    events = {}
+    for line in run.stderr.splitlines():
+        if line.startswith("#273 "):
+            _, label, value = line.split(" ", 2)
+            if label in ("input", "execution", "ir", "result"):
+                assert label not in events
+                events[label] = json.loads(value)
+    if "ir" not in events:
+        raise ValueError(f"{key}: {run.returncode} {run.stderr[-350:]} {run.stdout[:300]}")
+    assert events["input"]["source"] == source
+    assert events["execution"]["run"] == events["result"]["run"] == key
+    assert events["execution"]["program"] == events["ir"]
+    assert events["result"]["continuation"] is False
+    (dest / "ir.json").write_text(json.dumps(events["ir"]))
+    if key == "die_hard":
+        assert run.returncode == 12
+        reply = json.loads(run.stdout)
+        assert (reply["distinct"], reply["generated"]) == (14, 73)
+        assert reply["outcome"] == {"kind": "invariant", "name": "State::not_solved"}
+        assert [(r["state"]["big"], r["state"]["small"]) for r in reply["trace"]] == [
+            (0, 0), (5, 0), (2, 3), (2, 0), (0, 2), (5, 2), (4, 3)]
+    print(key, run.returncode, sha256((dest / "ir.json").read_bytes()).hexdigest()[:12])
+
+
+def main(install: Path, out: Path) -> None:
+    assert sha256(DIE.read_bytes()).hexdigest() == "6538cac8140ca5a99eb225a1aac9dc9526860570fcf912db02e4b9f5b4cbb8d7"
+    for exe in ("spock", "surface_ast_dump"):
+        print(exe, sha256((install / exe).read_bytes()).hexdigest())
+    for key, source in cases().items():
+        one(install, out, key, source)
+
+
+if __name__ == "__main__":
+    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
