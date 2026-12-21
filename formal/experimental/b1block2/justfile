@@ -30,6 +30,6 @@ agreement lane lean lib out:
 
 strict-calls lane lean lib out:
     set -eu; for module in ScalarActuals ScalarStaging ScalarCall ScalarRoom ScalarSelection \
-        ScalarSamples ScalarStrictControls ScalarCallAudit; do \
+        ScalarSamples ScalarStrictControls ScalarCallAudit ScalarDevelopment ScalarFlatControls; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
     done

@@ -1,6 +1,6 @@
 # F0029 experimental scalar admission and lookup
 
-This is the Block 2 checkpoint 3 review boundary for #602, based on
+This is the Block 2 checkpoint 4 review boundary for #602, based on
 dcd633cc0. The intended consumer is the experimental certified search
 driver. This directory adds no installed route. [The source contract](CONTRACT.md)
 was frozen at b45c76829 before the lookup proofs. The CP2 review
@@ -58,7 +58,8 @@ retains the original B0 checks.
 
 Use this directory's justfile with absolute paths. In a new private
 output directory run freeze with the OPS-96 root, then graphs and
-schedule-inputs with its install. Run base, admit-source, agreement and strict-calls
+schedule-inputs with its install. The two generators produce 98 parser
+exports and three graph mutations. Run base, admit-source, agreement and strict-calls
 with lane_lean.py, stock Lean 4.37.0, the merged cd26ecc94 library and
 the same output directory. Finish with freeze again. The probe uses
 one thread, a 16 GiB memory limit and warnings as errors.
@@ -152,11 +153,88 @@ The pure conditional masks and exposes overflow on opposite branches.
 One unit of source fuel gives a gap. One reader visit fails translation.
 [The audit](ScalarCallAudit.lean) adds eight theorem roots.
 
+## Two development programs
+
+[ScalarDevelopment](ScalarDevelopment.lean) applies the same
+[exercise theorem](ScalarSamples.lean) at both pour sites of unchanged
+Die Hard, twice each, and at two inputs to a three-helper fan controller.
+The harness locates a direct call in an unannotated action let, after
+any preceding scalar lets, with an optional choice arm and two integer
+fields. These restrictions belong to the harness. Neither the rule nor
+its proof branches on a model. Each application checks the recursive
+premises of Strict.compose in the kernel. It derives the visit and call
+result, source eligibility and independent frame agreement, including
+equality of the loaded and original free lists as an input check. Both
+models have two generated sites sharing slot zero and a request at one.
+The fan is a development case, outside the independent challenge.
+
+[ScalarFlatControls](ScalarFlatControls.lean) checks the same flat
+conditional with no expected shape in two helpers. The reader and
+the compiled body both use an inline expression for formal arms and
+a select for let-local arms. With true and false guards respectively,
+the source and machine bodies return 2 and 7 for the formals, 1 and 6
+for the locals. The third helper calls both.
+
+Separately, the ordinary checker and production accepted both inputs.
+An executable differential compared the source interpreter with the
+produced machine on initialization, complete ordered successor lists
+with duplicates, fault flags and both predicate slots. Counts are for
+the declared products, including unreachable states.
+
+| Input | States | Ordered candidates | States with false named predicate |
+|---|---:|---:|---:|
+| Die Hard | 24 | 144 | 4 |
+| Fan | 60 | 60 | 6 |
+
+The fan puts its implementation before the free helpers. Both models
+pass the scheduled lexical reading and cross against the **original**
+graph and independent frame. The order-sensitive accepts premise of
+Block 1 Named.check fails on the fan and passes on Die Hard. Installing
+the scheduled pass remains open. Keep the frame crossing, all four
+replays on the same rows and the outer #608 check. The fan has no
+installed packet here. No B0 selection, replay or trust change is
+part of this checkpoint.
+
 ## Reassessment
 
-The existing Block 1 named check calls the original order-sensitive
-scope pass. Future integration must consume the scheduled reading and
-retain the independent frame crossing, all four checks on the same
-rows and the outer #608 test. No B0 selection, replay, installation or
-trust change is part of this checkpoint. The two width probes 256 and
-257 both pass. No installed envelope is inferred.
+One local rebuild against the precompiled library used the probe
+settings above. Wall time sums the guard's process measurements,
+including startup and any executable tests. Peak is the largest
+individual process in each group. Generator time is excluded.
+
+| Group | Modules | Wall seconds | Peak MiB |
+|---|---:|---:|---:|
+| Block 1 imports | 5 | 2.58 | 565 |
+| Admission, lookup, common forms and controls | 17 | 14.87 | 670 |
+| Strict call, staging, selection and fuel | 5 | 4.52 | 474 |
+| Call harness, controls and audit | 3 | 4.16 | 718 |
+| Development and conditional controls | 2 | 3.49 | 775 |
+
+Four checkpoints used 2,339 Lean lines in this directory. Of these,
+595 cover the five generic call modules. The two development programs
+added 139 Lean lines of checks with no new translation rule. This
+supports reuse at a call site. Deriving every child and body hypothesis
+from source formation still needs structural induction. In particular,
+the fuel inequalities alone do not justify all type queries, blocks,
+expected shapes or visits. Widths 256 and 257 both pass admission.
+These build times establish no installed cap.
+
+Estimate **30 to 36 further checkpoints**. The strict step removes a
+local uncertainty, while the two conditional paths and old scope gate
+still need uniform proofs and integration. The estimate excludes
+independent review queues, signatures and any ordered-event migration.
+
+| Work | Further checkpoints | Exit evidence |
+|---|---:|---|
+| Scalar language | 4 to 5 | Relate values, fields, arithmetic faults and both conditional paths under every supported hint. Derive type support and local fuel from the measured syntax. |
+| Helpers and actions | 6 to 7 | Derive Selected and recursive premises through the helper worklist, lets and blocks. Preserve requirements, simultaneous writes, ordered choices and faults. |
+| Production and semantics | 4 to 5 | Derive production and readiness, align generated and named slots and prove both safety directions and replay correspondence under ordinary acceptance. |
+| Admission | 4 | Bridge source limits to executable domain checks and generalize ordinary worklist discharge separately. |
+| Installation | 9 to 11 | Integrate scheduled reading, provider selection, closure and failure, custody, three-way packet rejection and installed corruptions. |
+| Hardware measurements | 1 to 2 | Measure chunked covers and repeated bounds on target hardware before setting any installed budget. |
+| Audit and freeze | 2 | Compare corpus outcomes, run dependency and copy controls, freeze and transfer challenge custody. |
+
+The earliest useful next test is a single inductive rule deriving both
+no-hint conditional paths under aligned lexical extension. Stop on
+capture, a need for model-specific rules, frozen drift, weaker replay
+or continuation checks, or a need for ordered first-fault evidence.

@@ -46,6 +46,45 @@ fn second(x: Int, y: Int) -> Int { y }"""
     }
 
 
+# Development example. Same conditional text, formal and let-local arms.
+FAN = """struct Controller { load: 0..=5, speed: 0..=9, }
+
+impl Controller {
+    action init() -> Controller { Controller { load: 1, speed: 0 } }
+    action next(self) -> Controller {
+        let setting = adjust(self.load);
+        Controller { speed: setting, load: 5 - self.load }
+    }
+    fn within_limit(self) -> Bool { self.speed < 9 }
+}
+
+fn base(quiet: Bool) -> Int {
+    let low = 1;
+    let high = 6;
+    let value = if quiet { low } else { high };
+    value
+}
+
+fn choose_speed(quiet: Bool, low: Int, high: Int) -> Int {
+    let value = if quiet { low } else { high };
+    value
+}
+
+fn adjust(load: Int) -> Int {
+    let quiet = load < 3;
+    let baseline = base(quiet);
+    choose_speed(quiet, baseline, baseline + 1)
+}
+
+model fan {
+    init = Controller::init;
+    next = Controller::next;
+    invariants = [Controller::within_limit];
+    deadlock = true;
+}
+"""
+
+
 def programs() -> dict[str, str]:
     lower = "fn lower(x: Int, limit: Int) -> Int { if x < limit { x } else { limit } }"
     cap = "fn cap(x: Int) -> Int { lower(x, 2) }"
@@ -69,6 +108,7 @@ model probe { init = S::init; next = S::next; invariants = [S::inv]; deadlock = 
     return {
         **header_cases(),
         **call_cases(),
+        "fan": FAN,
         "implFirst": before("", chain),
         "implMiddle": before(lower, cap),
         "implLast": before(chain),
