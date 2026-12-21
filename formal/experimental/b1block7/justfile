@@ -1,0 +1,20 @@
+# Run in private output directories. Reuse the unmodified Block 6 build.
+graphs install out:
+    set -eu; for group in graphs nested-input changed-input; do \
+        just -f ../b1block6/justfile "$group" "{{install}}" "{{out}}"; \
+    done
+
+base lane lean lib out:
+    set -eu; for group in base composition recursive applications; do \
+        just -f ../b1block6/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
+    done
+
+step lane lean lib out:
+    set -eu; for module in LocalStep SharedLet SharedRead LocalOrder LocalBody LocalExamples; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block7; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code a94bcf2f3 -- :/ ':(top,exclude)formal/experimental/b1block7'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block7-freeze.json"
+    cmp "{{out}}/block7-freeze.json" "{{root}}/freeze.json"
