@@ -27,7 +27,7 @@ structure Valid (d : Declaration) : Prop where
 
 variable {d : Declaration} {us vs}
 
-private theorem signature {f : FnItem} {l : Machine.Layout} {bs t code}
+theorem scopedSignature {f : FnItem} {l : Machine.Layout} {bs t code}
     (guarded : (f.kind == .fn && f.typeParams.isEmpty && !f.isSpec &&
       Machine.variableName l f.name.text && f.selfParam.isNone) = true)
     (params : Machine.parameters l f.params = some (formalHints bs))
@@ -80,7 +80,7 @@ theorem Valid.compile (h : Valid d) (args : Parameters d.fn.params us vs)
   obtain ⟨code,read,proof,run⟩ := body (ctx := ctx) h.slice lex scan aligned hint hd hn depth δ
   have empty : Typed [] ⟨[],none,[]⟩ (fun _ => none) d.prior := Typed.empty h.tags h.constants
   have name := (empty.variable allowed).1
-  have decl := signature (f := d.fn) (by simp only [fn,types,spec,name,self,Bool.and_self])
+  have decl := scopedSignature (f := d.fn) (by simp only [fn,types,spec,name,self,Bool.and_self])
     (args.signature nd h.tags h.constants h.ranges) h.column read
   exact ⟨s,code,bound,decl,kind ▸ proof,kind ▸ run⟩
 
