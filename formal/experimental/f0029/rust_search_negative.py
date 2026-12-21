@@ -113,7 +113,7 @@ def source_cases(work: Path) -> None:
                  "front/scalar/RustScalarFront.lean", "front/scalar/RustScalarAlign.lean",
                  "front/scalar/RustScalarEstablished.lean", "src/RustSearchPacket.lean",
                  "src/RustSearch.lean", "src/RustSearchIR.lean",
-                 "src/RustSearchChunks.lean", "edges.json"):
+                 "src/CertifiedRun/Driver.lean", "src/RustSearchChunks.lean", "edges.json"):
         file = work / leaf
         original = file.read_bytes()
         file.write_bytes(b"import RustSearchQuote\n" if leaf.endswith(".lean") else b"{}\n")

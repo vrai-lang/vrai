@@ -1819,7 +1819,7 @@ fn run(
     };
     // #585. Observe the compiler input after all search transformations. Program's
     // serialization deliberately skips total_actions, which the parent checks separately.
-    #[cfg(feature = "experimental-rust-evidence")]
+    #[cfg(feature = "experimental-certified-run")]
     if let Ok(run) = std::env::var("VRAI_CAPTURE")
         && let Ok(program_json) = serde_json::to_value(program)
     {

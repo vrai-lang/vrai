@@ -48,9 +48,10 @@ b3-check out:
         -- --include-ignored --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
+    python3 -IB rust_search_order.py "$VRAI_B3_INSTALL"
     python3 -IB rust_search_receipts.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
 
-# A new verifier process and nonce, reusing only the installed shared parents.
+# Fresh transaction run and nonce. Bound actions must remain unsupported.
 b3-tcommit-repeat out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -89,3 +90,97 @@ b3-perf before out:
     sha256sum "$out/base" "$out/head" "$out/capture/spock"
     cd - >/dev/null
     python3 -IB rust_search_perf.py "$out"
+
+# #608. Compare ordinary and strict outcomes, including independently supplied B0 inputs.
+b3-order install:
+    python3 -IB rust_search_order.py {{quote(install)}}
+
+# Local delivery lane. The guard owns each individual build and test.
+b3-order-guarded out guards b0:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    guards={{quote(guards)}}
+    b0={{quote(b0)}}
+    export LC_ALL=C
+    unset VRAI_B3_SEAL VRAI_CAPTURE
+    export VRAI_B3_INSTALL="$out/install" VRAI_B3_SCRATCH="$out/captures"
+    mkdir -m 700 "$out" "$out/install" "$out/captures"
+    workspace=$(cd ../../../spock && pwd -P)
+    guarded() {
+        python3 -B "$guards/cargo_guard.py" "$workspace" -- "$1" --locked --profile gate \
+            --target-dir "$out/target" "${@:2}"
+    }
+    guarded build -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$out/target/gate/examples/surface_ast_dump" "$out/install/"
+    guarded build -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$out/target/gate/spock" "$out/install/"
+    git rev-parse HEAD > "$out/install/build.txt"
+    guarded test -p spock-cli --bin spock --features experimental-rust-evidence \
+        certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+    python3 -IB rust_search_order.py "$out/install" --b0 "$b0"
+
+# #608. Isolated cold install. The B0 fixtures and the parked read-back source
+# are test inputs only. No checker can opt out of the order restriction.
+b3-order-accept out guards b0 readback: b3-negative (b3-order-guarded out guards b0)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    export LC_ALL=C
+    unset VRAI_B3_SEAL VRAI_CAPTURE VRAI_B3_INSTALL VRAI_B3_SCRATCH
+    out={{quote(out)}}
+    guards={{quote(guards)}}
+    workspace=$(cd ../../../spock && pwd -P)
+    guarded() {
+        python3 -B "$guards/cargo_guard.py" "$workspace" -- "$1" --locked --profile gate \
+            --target-dir "$out/target" "${@:2}"
+    }
+    check="$out/check"
+    mkdir "$check" "$out/legacy"
+    python3 -IB rust_capture_cases.py "$out/install" "$out/captures"
+    python3 -IB rust_search_order.py "$out/install" --b0 {{quote(b0)}} \
+        --read-back {{quote(readback)}} --observations "$check/orders.json"
+    guarded build -p spock_types --example ast_dump --features experimental-certified-run
+    guarded build -p spock-cli --bin spock --features experimental-certified-run
+    cp "$out/target/gate/spock" "$out/target/gate/examples/ast_dump" "$out/install/build.txt" "$out/legacy/"
+    guarded test -p spock-cli --bin spock --features experimental-certified-run \
+        certified_strict -- --test-threads=1
+    python3 -IB rust_order_legacy.py "$out/legacy" "$check"
+    sealed="$out/sealed"
+    python3 -IB - "$sealed" "$guards/lane_lean.py" <<'PY'
+    from pathlib import Path
+    import runpy, sys
+    runpy.run_path("rust_search_stage.py")["install"](Path(sys.argv[1]), guard=Path(sys.argv[2]))
+    PY
+    checker="$sealed/checker"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$sealed/seal")
+    [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
+    guarded build -p spock-cli --bin spock --features experimental-rust-evidence
+    cp "$out/target/gate/spock" "$out/install/surface_ast_dump" "$sealed/"
+    cat "$out/install/build.txt" "$checker/sources.sha256" "$sealed/seal" > "$sealed/build.txt"
+    python3 -IB rust_search_order.py "$sealed" --read-back {{quote(readback)}}
+    python3 -IB rust_search_readiness.py "$sealed" --bound
+    python3 -IB rust_search_readiness.py "$sealed" --damage
+    cp RustSearchOrderControls.lean "$check/"
+    cd "$check"
+    run_lean() {
+        python3 -B "$guards/lane_lean.py" --lean-path "$checker/modules" "$(cat "$checker/tools")" \
+            -j1 -M16384 -DwarningAsError=true "$1"
+    }
+    run_lean RustSearchOrderControls.lean
+    for model in one_proc two_procs; do
+        mkdir "$model"
+        (cd "$model"
+         cp "$out/captures/$model/rust-run.json" "$checker/RustSearchReadiness.lean" .
+         run_lean RustSearchReadiness.lean
+         python3 -IB - "$checker/rust_search_check.py" <<'PY'
+    from pathlib import Path
+    import runpy, sys
+    runpy.run_path(sys.argv[1])["imports"](Path.cwd(), "loaded.json")
+    PY
+         test "$(cat order)" = unsupported
+         test ! -e claim.json
+         cmp rust-run.json "$out/captures/$model/rust-run.json"
+         echo "$model: Lean readiness withheld issuance")
+    done

@@ -28,6 +28,7 @@ run_cmd do
   let raw ← IO.FS.readFile "rust-run.json"
   let p ← IO.ofExcept (Json.parse raw >>= decode)
   let r ← IO.ofExcept (inspect p)
+  IO.FS.writeFile "order" (if CertifiedRun.continuationFree p.program then "eligible" else "unsupported")
   IO.FS.writeFile "proposal.json" (response p r).compress
 
 end F0029.RustSearch

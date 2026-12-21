@@ -16,6 +16,7 @@
 //! inconclusive, 150 anything else (missing, malformed, rejected or contradictory evidence,
 //! tool failure, timeout).
 
+pub(crate) mod order;
 #[cfg(feature = "experimental-rust-evidence")]
 pub(crate) mod search;
 
@@ -186,8 +187,30 @@ fn judge(
             "the artifact's program is not the one the CLI lowered",
         );
     }
-    let candidate = packet.candidate(&artifact, &identity, pins)?;
-    let checker = run_checker(&directory.join("certified-check"), &artifact, CHECKER_LIMIT)?;
+    let mut candidate = packet.candidate(&artifact, &identity, pins)?;
+    let blocked = order::has_continuation(&lowered);
+    let ir = python_digest(&packet.value["program"])?;
+    if packet.value["order"] != json!({"continuation": blocked, "ir_sha256": ir}) {
+        return fail(
+            EvidenceError::Rejected(spock_report::evidence::Rejection::Identity),
+            "the collector's continuation decision differs from the executed IR",
+        );
+    }
+    let checker = if blocked {
+        let reason = format!(
+            "{} (ir_sha256={}, packet_sha256={})",
+            order::UNSUPPORTED,
+            ir.as_str(),
+            artifact.digest()?.as_str()
+        );
+        candidate.claim = CandidateClaim::Unsupported {
+            reason: text(&reason)?,
+            affected: inventory.requests().iter().map(|request| request.key.clone()).collect(),
+        };
+        CheckerVerdict::not_run()
+    } else {
+        run_checker(&directory.join("certified-check"), &artifact, CHECKER_LIMIT)?
+    };
     // The tools and the sources must be the ones the identity was computed from, after too.
     if pin(directory)? != *pins {
         return fail(

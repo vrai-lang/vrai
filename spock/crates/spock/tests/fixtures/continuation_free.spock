@@ -1,0 +1,12 @@
+struct Toggle { lit: Bool }
+impl Toggle {
+    action start() -> Toggle { Toggle { lit: false } }
+    action flip(self) -> Toggle { Toggle { lit: !self.lit } }
+    fn consistent(self) -> Bool { self.lit || !self.lit }
+}
+model continuation_free {
+    init = Toggle::start;
+    next = Toggle::flip;
+    invariants = [Toggle::consistent];
+    deadlock = false;
+}

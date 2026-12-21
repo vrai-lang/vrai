@@ -186,6 +186,18 @@ pub(super) fn run(directory: &Path, source: &Path, one: &Captured, two: &Capture
     imports(directory, &file, &body)?;
     staged_files(two)?;
     invocation(two)?;
+    let mut other = capture(directory, source, "one_proc")?;
+    let first = one.stage()?.check(one)?;
+    let second = other.stage()?.check(&other)?;
+    assert_eq!(one.observed.executed_ir, other.observed.executed_ir);
+    assert_ne!(first, second);
+    assert!(!other.check_order(&second)?);
+    let stale = other.check_order(&first).expect_err("same IR, different invocation");
+    assert!(stale.to_string().contains("wrong executed packet"), "{stale}");
+    other.observed.executed_ir = two.observed.executed_ir.clone();
+    let crossed = other.check_order(&second).expect_err("different execution hash");
+    assert!(crossed.to_string().contains("wrong executed IR"), "{crossed}");
+    println!("rejected stale packet and crossed executed IR independently");
     let mut wrong_exit = two.output.clone();
     wrong_exit.status = one.output.status;
     let err = observe::observe(&two.frozen, &wrong_exit, &two.public).err().unwrap();

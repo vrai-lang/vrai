@@ -68,7 +68,17 @@ def replies(reports: Path) -> None:
     schema = json.loads(SCHEMA.read_bytes())
     validator = Draft202012Validator(schema).evolve(schema=schema["$defs"]["claim"])
     for model in ("one_proc", "two_procs", "three_rms", "mc", "halt"):
-        reply = json.loads((reports / f"{model}.json").read_bytes())["claim"]
+        report = json.loads((reports / f"{model}.json").read_bytes())
+        if model != "halt":
+            order = report.get("order", {})
+            if not (report["exit"] == 15 and report["verdict"] == "incomplete"
+                    and "claim" not in report and report["evidence"] is None
+                    and order.get("status") == "unsupported"
+                    and order.get("reason") == "nested_action_continuation"):
+                raise ValueError(f"{model}: expected #608 refusal without a claim")
+            print(f"{model}: checked continuation refusal")
+            continue
+        reply = report["claim"]
         validator.validate(reply)
         version = 1 if model == "halt" else 2
         other = dict(reply, schema=f"vrai.rust-search-claim/{version}")

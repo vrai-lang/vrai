@@ -21,9 +21,12 @@ references. RustScalarEstablished joins these facts to the plain pass and
 the existing row theorem. No atom domain, specialized model name or
 handwritten transition relation enters these proof templates.
 
-The experimental parent only sends an enabled closure to the verifier
-for the reviewed handshake selection and graph digest (entry, source
-bytes and import edges). The checker independently restricts the scalar
+The experimental parent requires the reviewed handshake selection and
+graph digest (entry, source bytes and import edges) for enabled closure.
+The [#608 guard](../../../docs/research/f0029-continuation-order.md)
+then withholds this four-state result before dispatch because the executed
+IR contains action binds. The installed CLI returns strict 15. The
+downstream proof remains a regression check only. The checker independently restricts the scalar
 plan to that selection and the reviewed export. Selection earns no
 evidence. Other enabled closures in the capture slice retain their
 engine result with strict exit 15, including a byte-only change and a
@@ -53,7 +56,7 @@ separate guarded Lean invocations. The closure-refusals recipe requires
 engine exit 11 from an unreviewed source to remain visible with strict exit 15 and no evidence.
 A fault on the same three states fails with strict exit 150. Set-valued
 two_phase rows remain out of scope.
-Disabled closures and disabled named replay retain their original paths.
+The same guard withholds the two Lost Update results and transaction commit.
 
 ## Experimental mandatory replay
 

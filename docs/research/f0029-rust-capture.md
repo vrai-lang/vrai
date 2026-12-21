@@ -13,6 +13,12 @@ enabled halt model require initialization, type checks and deadlock in
 that order. The other three selections disable deadlock and require only
 the first two checks.
 
+The [#608 eligibility check](f0029-continuation-order.md) withholds
+receipts for both Lost Update selections, transaction commit and the
+handshake because their executed programs contain action binds. Only
+the halt fixture in this cohort can issue. All five historical theorem
+checks remain required.
+
 ## Install and check
 
 Use [b3.just](../../formal/experimental/f0029/b3.just) on Linux with Bash,
@@ -35,10 +41,10 @@ and an empty build directory. It restores no Lean or Rust build products.
   `closure-schema CAPTURES` and `replay-replies REPORTS` on those directories.
 * The hosted job follows `b3-integration out` with `b3-tcommit-repeat out`.
   For separate timings, run `b3-install out` on an empty destination,
-  then `b3-check out` and `b3-tcommit-repeat out`. The first installed
-  certification in the check is transaction commit. The repeat uses the
-  same installation, requires a fresh invocation and packet digest and
-  records a second report. Both runs recheck all input-dependent proofs.
+  then `b3-check out` and `b3-tcommit-repeat out`. The first transaction
+  search and its repeat must both withhold certification. The repeat
+  requires a fresh invocation and packet digest for the same IR and
+  records a second report.
   Child RSS is a process high-water mark, cumulative within each harness
   process. The first call and repeat start in separate harnesses.
 * `b3-negative` checks source substitutions, compiled import records,
@@ -53,12 +59,12 @@ The strict invocation uses `check`, both `--experimental-certified-run` and
 The ordinary search path stays available. There is no public packet-import
 option, proof-only retry or search replay on verification failure.
 
-| Selection | Engine exit | Strict exit | Required receipt |
+| Selection | Engine exit | Strict exit | Required observation |
 | --- | ---: | ---: | --- |
-| `one_proc` | 0 | 0 | `certified` with a closed three-state cover |
-| `two_procs` | 12 | 1 | `certified_violation` with five chronological states and `State::no_lost_update` at occurrence 0, slot 0 |
-| `three_rms` | 0 | 0 | `certified` with a closed 34-state cover and `State::consistent` at occurrence 0 |
-| `mc` in `two_phase_handshake.spock` | 0 | 0 | `certified` with a closed four-state cover and enabled deadlock check |
+| `one_proc` | 0 | 15 | Unsupported continuation, three-state cover |
+| `two_procs` | 12 | 15 | Unsupported continuation, five chronological states and `State::no_lost_update` |
+| `three_rms` | 0 | 15 | Unsupported continuation, 34-state cover |
+| `mc` in `two_phase_handshake.spock` | 0 | 15 | Unsupported continuation, four-state cover and enabled deadlock check |
 | `halt` in `halt.spock` | 11 | 1 | `certified_violation` for the mandatory deadlock check on three chronological states |
 
 A capture-only development build has no embedded checker seal. Its
@@ -116,7 +122,7 @@ refusal is out of scope.
    the SHA-256 digest of the bytes. The kernel does not establish that
    those bytes produced `capture.1`. The general `verify_sound` theorem
    starts from a `Lean.Json` value and is not applied to this input.
-4. The issuance gate is `Run.verified : Established capture.1 capture.2`.
+4. For eligible programs issuance requires `Run.verified : Established capture.1 capture.2`.
    [`align`](../../formal/experimental/f0029/RustSearchLinks.lean) checks
    that the deadlock policy agrees across the scope binding, executed IR,
    translated model and checked machine, and that `Tr.deadlockOf` on the
@@ -142,8 +148,10 @@ refusal is out of scope.
 ## CI-only receipt projection
 
 `ReceiptFor` is a downstream theorem. It has no role in runtime issuance.
-For each fresh retained test capture, [the CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
-executes the installed proof path in a new directory, then imports that
+[The CI consumer](../../formal/experimental/f0029/rust_search_receipts.py)
+requires the installed verifier to reject all four bound programs. It
+exercises their proof paths separately without writing a claim. It also
+checks normal verification on halt. For every test capture it imports that
 capture's `RustSearchVerify.olean` in `RustSearchReceiptControls.lean`.
 The test stages fixture-specific controls for transaction commit, handshake
 and halt under that same module name. On every capture the installed kernel

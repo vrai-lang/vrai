@@ -140,105 +140,122 @@ def captures(directory: Path, scratch: Path) -> None:
 
 
 def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+    order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
     models = ("three_rms",) if repeat else tuple(MODELS)
     runs = set()
-    receipts = set()
+    packets = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
     for model in models:
         source, code, entries, invariant = MODELS[model]
+        ordinary, program = order["execute"](directory / "spock", source, model, code)
         start = monotonic()
         result = invoke(directory, model)
         elapsed = monotonic() - start
-        strict, verdict = (0, "certified") if code == 0 else (1, "certified_violation")
-        require(result["exit"] == strict and result["verdict"] == verdict and result["error"] is None,
-                f"{model}: expected {verdict}, got {result.get('error') or result}")
         engine = result["engine"]
         require(engine and engine["exit"] == code and engine["report"]["model"] == model
-                and result["files"] == [source.name], f"lost engine tier: {result}")
+                and result["files"] == [source.name] and order["stable"](engine["report"]) == ordinary,
+                f"{model}: engine differs from ordinary execution")
         runs.add(result["invocation"])
-        report = engine["report"]
-        claim = result["claim"]
-        evidence = result["evidence"]
-        identity = evidence["identity"]
-        assumptions = identity["certification"]["assumptions"]
-        require(isinstance(assumptions, list), f"{model}: missing declared assumptions")
-        require("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr"
-                in assumptions, f"{model}: missing compiled input quotation assumption")
-        require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
-                in assumptions, f"{model}: missing compiled rendering assumption")
-        cert = evidence["certification"]
-        version = 2 if code == 11 else 1
-        require(claim["schema"] == f"vrai.rust-search-claim/{version}" and
-                evidence["schema"] == f"vrai.evidence-report/{version}" and
-                identity["tools"]["checker"] == seal and
-                identity["model"]["entry"] == source.name and
-                identity["model"]["binding"]["model"] == claim["model"] == model and
-                identity["invocation"] == claim["run"] == result["invocation"] and
-                evidence["raw"] == dict(exit=code, cached=False) and
-                cert["scope"] == "source_model" and cert["receipt"] == claim["input"],
-                f"{model}: engine, source claim or receipt mismatch")
-        mandatory = evidence["mandatory"]
-        expected = ["initialization", "type_checks"] + (["deadlock"] if model in ("mc", "halt") else [])
-        require([row["obligation"] for row in mandatory] == expected, "wrong mandatory inventory")
-        if code == 0:
-            require(all(row["certified"] == row["engine"] == {"status": "established"}
-                        for row in mandatory), "mandatory checks not established")
-        key, = [row["key"] for row in evidence["claims"]]
-        require(key["model"] == identity["model"] and key["occurrence"] == 0 and
-                key["name"] == invariant, "wrong source request")
-        receipts.add(claim["input"])
-        if code == 0:
-            require(report["distinct"] == entries and report["outcome"]["kind"] == "ok",
-                    "wrong closure")
-            require(cert["status"] == "safe" and cert["obligations"] == entries and
-                    evidence["outcome"] == "complete" and
-                    claim["result"] == dict(kind="closure", entries=entries), "uncertified closure")
-        elif code == 11:
-            require(report["outcome"]["kind"] == "deadlock" and
-                    [step["state"] for step in report["trace"]] == [{"x": i} for i in range(3)] and
-                    claim["result"] == dict(kind="deadlock", traceStates=3), "wrong blocked path")
-            rows = [{"Struct": [0, [{"Int": i}]]} for i in range(3)]
-            trace = sha256(CASES["encode"](rows)).hexdigest()
-            stopped = dict(status="unchecked", why=dict(reason="stopped_at_failure"))
-            require(cert == dict(status="mandatory_violation", scope="source_model",
-                                 origin=identity["model"], obligation="deadlock",
-                                 receipt=claim["input"], trace=trace)
-                    and evidence["outcome"] == "failure" and evidence["certified_claims"] == 0
-                    and evidence["claims"][0]["certified"] == stopped
-                    and all(row["certified"] == stopped for row in mandatory[:2])
-                    and mandatory[2]["engine_reported"] == dict(
-                        status="unknown", why=dict(reason="unvalidated_deadlock", trace=trace))
-                    and mandatory[2]["certified"] == mandatory[2]["engine"] == dict(status="refuted"),
-                    "wrong mandatory replay or unrelated checks promoted")
+        decision = result["order"]
+        packet = decision["packet_sha256"]
+        require(decision["ir_sha256"] == sha256(CASES["encode"](program)).hexdigest()
+                and len(bytes.fromhex(packet)) == 32, f"{model}: wrong IR or packet identity")
+        packets.add(packet)
+        if model == "halt":
+            require(decision["status"] == "eligible" and packet == result["claim"]["input"],
+                    "issued claim does not bind the eligible packet")
+            check_deadlock(result, source, invariant, seal)
         else:
-            require(len(report["trace"]) == 5 and report["outcome"]["name"] == "State::no_lost_update",
-                    "wrong replay")
-            require(cert["status"] == "violation" and cert["key"] == key and
-                    evidence["outcome"] == "failure" and
-                    claim["result"] == dict(kind="invariant", name=key["name"], occurrence=0,
-                                           slot=0, traceStates=5), "uncertified named replay")
+            require(result["exit"] == 15 and result["verdict"] == "incomplete"
+                    and result["evidence"] is None and "claim" not in result
+                    and decision["status"] == "unsupported"
+                    and decision["reason"] == "nested_action_continuation"
+                    and "unsupported" in result["error"], f"{model}: expected #608 refusal")
+            if code == 0:
+                require(ordinary["outcome"]["kind"] == "ok" and ordinary["distinct"] == entries,
+                        f"{model}: wrong cover")
+            else:
+                require(ordinary["outcome"] == dict(kind="invariant", name=invariant)
+                        and len(ordinary["trace"]) == 5, f"{model}: wrong invariant replay")
         if reports is not None:
             if repeat:
                 prior = CASES["parse"]((reports / "three_rms.json").read_bytes())
-                require(prior["claim"]["run"] != claim["run"] and
-                        prior["claim"]["input"] != claim["input"] and
-                        prior["evidence"]["identity"]["tools"]["checker"] == seal,
-                        "expected a fresh search on the same installation")
+                require(prior["invocation"] != result["invocation"]
+                        and prior["order"]["packet_sha256"] != packet
+                        and prior["order"]["ir_sha256"] == decision["ir_sha256"]
+                        and prior["exit"] == 15 and "claim" not in prior,
+                        "expected a fresh unsupported transaction search")
             path = reports / (model + (".repeat.json" if repeat else ".json"))
             with path.open("x") as output:
                 json.dump(result, output)
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        print(f"{model}: engine {code}, {verdict}, strict {strict}, "
+        print(f"{model}: engine {code}, {result['verdict']}, strict {result['exit']}, "
               f"installed wall {elapsed:.3f}s, child peak so far "
               f"{peak * (1 if sys.platform == 'darwin' else 1024)} bytes, "
-              f"run {claim['run']}, receipt {claim['input']}", flush=True)
-    require(len(runs) == len(receipts) == len(models) and None not in runs,
-            "missing or repeated invocation or receipt")
+              f"run {result['invocation']}, packet {packet}", flush=True)
+    require(len(runs) == len(packets) == len(models) and None not in runs,
+            "missing or repeated invocation or packet")
+
+
+def check_deadlock(result: dict, source: Path, invariant: str, seal: str) -> None:
+    model, code = "halt", 11
+    require(result["exit"] == 1 and result["verdict"] == "certified_violation"
+            and result["error"] is None, "expected installed mandatory violation")
+    report = result["engine"]["report"]
+    claim = result["claim"]
+    evidence = result["evidence"]
+    identity = evidence["identity"]
+    assumptions = identity["certification"]["assumptions"]
+    require(isinstance(assumptions, list), f"{model}: missing declared assumptions")
+    require("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr"
+            in assumptions, f"{model}: missing compiled input quotation assumption")
+    require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
+            in assumptions, f"{model}: missing compiled rendering assumption")
+    cert = evidence["certification"]
+    require(claim["schema"] == "vrai.rust-search-claim/2" and
+            evidence["schema"] == "vrai.evidence-report/2" and
+            identity["tools"]["checker"] == seal and
+            identity["model"]["entry"] == source.name and
+            identity["model"]["binding"]["model"] == claim["model"] == model and
+            identity["invocation"] == claim["run"] == result["invocation"] and
+            evidence["raw"] == dict(exit=code, cached=False) and
+            cert["scope"] == "source_model" and cert["receipt"] == claim["input"],
+            f"{model}: engine, source claim or receipt mismatch")
+    mandatory = evidence["mandatory"]
+    expected = ["initialization", "type_checks", "deadlock"]
+    require([row["obligation"] for row in mandatory] == expected, "wrong mandatory inventory")
+    key, = [row["key"] for row in evidence["claims"]]
+    require(key["model"] == identity["model"] and key["occurrence"] == 0 and
+            key["name"] == invariant, "wrong source request")
+    require(report["outcome"]["kind"] == "deadlock" and
+            [step["state"] for step in report["trace"]] == [{"x": i} for i in range(3)] and
+            claim["result"] == dict(kind="deadlock", traceStates=3), "wrong blocked path")
+    rows = [{"Struct": [0, [{"Int": i}]]} for i in range(3)]
+    trace = sha256(CASES["encode"](rows)).hexdigest()
+    stopped = dict(status="unchecked", why=dict(reason="stopped_at_failure"))
+    require(cert == dict(status="mandatory_violation", scope="source_model",
+                         origin=identity["model"], obligation="deadlock",
+                         receipt=claim["input"], trace=trace)
+            and evidence["outcome"] == "failure" and evidence["certified_claims"] == 0
+            and evidence["claims"][0]["certified"] == stopped
+            and all(row["certified"] == stopped for row in mandatory[:2])
+            and mandatory[2]["engine_reported"] == dict(
+                status="unknown", why=dict(reason="unvalidated_deadlock", trace=trace))
+            and mandatory[2]["certified"] == mandatory[2]["engine"] == dict(status="refuted"),
+            "wrong mandatory replay or unrelated checks promoted")
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
         readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    elif sys.argv[2:] == ["--bound"]:
+        order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
+        for model in ("one_proc", "two_procs", "mc", "three_rms"):
+            source, code, _, _ = MODELS[model]
+            order["check"](Path(sys.argv[1]) / "spock", source, model, code, False)
+    elif sys.argv[2:] == ["--damage"]:
+        damaged(Path(sys.argv[1]))
+        substitutions(Path(sys.argv[1]))
     elif len(sys.argv) == 3:
         captures(Path(sys.argv[1]), Path(sys.argv[2]))
     elif len(sys.argv) == 2:

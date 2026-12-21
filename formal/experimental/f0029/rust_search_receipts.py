@@ -116,7 +116,7 @@ def reading_sources(modules: Path) -> dict[str, Path]:
 
 def receipts(checker: Path, captures: Path, work: Path) -> None:
     audit = runpy.run_path(str(HERE.parents[2] / "ci/experimental/f0029/gate.py"))
-    verify = runpy.run_path(str(checker / "rust_search_check.py"))["verify"]
+    consumer = runpy.run_path(str(checker / "rust_search_check.py"))
     lean, = (checker / "tools").read_text().splitlines()
     shared = work / "reading"
     shutil.copytree(checker / "modules", shared)
@@ -147,7 +147,19 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
         folder = work / model
         folder.mkdir()
         data = (captures / model / "rust-run.json").read_bytes()
-        result = verify(folder, data)
+        if model == "halt":
+            result = consumer["verify"](folder, data)
+        else:
+            # The installed verifier must refuse even when invoked directly.
+            try:
+                consumer["verify"](folder, data)
+            except ValueError as exc:
+                require(str(exc) == "unsupported: nested action continuation (#608)", str(exc))
+            else:
+                raise ValueError(f"{model}: verifier admitted a bound action")
+            # Historical theorem regression only. No runtime claim is issued.
+            result = consumer["prove"](folder, data, (folder / "proposal.json").read_bytes())
+        require(not (folder / "claim.json").exists(), "unexpected claim")
         reply = dict(model=model, run=json.loads(data)["requested"]["run"], result=expected)
         require(json.dumps(result, sort_keys=True) == json.dumps(reply, sort_keys=True),
                 "rendered result differs from expected capture")
@@ -165,7 +177,7 @@ def receipts(checker: Path, captures: Path, work: Path) -> None:
                             "-o", leaf + ".olean", src], cwd=folder,
                            env={"LEAN_PATH": f"{folder}:{shared}"}, check=True)
         audit["check_statements"](folder / "statements.json")
-        print(f"{model}: derived ReceiptFor from Run.verified", flush=True)
+        print(f"{model}: derived ReceiptFor from Run.verified (proof regression only)", flush=True)
 
 
 if __name__ == "__main__":
