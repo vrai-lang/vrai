@@ -1,5 +1,4 @@
 """Hosted proof-only preflight, using the pinned consumer's import closure."""
-import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -20,10 +19,10 @@ def visit(name: str) -> None:
             visit(parent)
 
 
-visit("Certificate273.IRClosure")
+visit("CertifiedRun.Cover")
 lean = stage["toolchain"]()
 stage["compile_base"](out, lean, {k: v for k, v in edges.items() if k in needed})
-for name in ("Indexed", "IndexedControls"):
+for name in ("Indexed", "IndexedControls", "Chunks"):
     subprocess.run([lean, "-j1", "-M7168", "-DwarningAsError=true", "-o",
                     out / "modules" / (name + ".olean"), name + ".lean"],
                    cwd=root / "formal/experimental/scale",
