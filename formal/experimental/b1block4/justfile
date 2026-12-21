@@ -13,3 +13,11 @@ freeze root out:
     git diff --no-ext-diff --exit-code c18880d8b -- :/ ':(top,exclude)formal/experimental/b1block4'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block4-freeze.json"
     cmp "{{out}}/block4-freeze.json" "{{root}}/freeze.json"
+
+graphs install out:
+    just -f ../b1block2/justfile schedule-inputs "{{install}}" "{{out}}"
+
+sites lane lean lib out:
+    set -eu; for module in PassLeaf PassSite PassBudget PassTail PassGraph PassSiteAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
+    done
