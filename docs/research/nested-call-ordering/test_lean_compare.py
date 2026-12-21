@@ -4,10 +4,17 @@ The Lean documents have the shape NestedEvents.lean writes. The flat controls' e
 the ones any-error/cases.py records for poszx and zx (`[0, OVER]` at MAX); the Rust rows
 are observed.tsv's.
 """
+import io
+import json
+import stat
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from lean_compare import OVER, Difference, Result, compare, replay, rust_result
+import lean_compare
+from lean_compare import (CERT, CONTROLS, OVER, PREDICT, Difference, Result, certification,
+                          check, compare, replay, rust_result)
 
 MAX = 2**63 - 1
 OVERFLOW = {"kind": "undefined", "msg": OVER + ": 9223372036854775807 + 1"}
@@ -89,6 +96,126 @@ class Replay(unittest.TestCase):
     def test_a_state_past_the_bound_fails(self):
         with self.assertRaises(Difference):
             replay(doc([row(MAX, [5])]))
+
+
+def control_docs() -> dict:
+    return {"zx": flat(), "poszx": flat(invariant_at_zero=False)}
+
+
+def run_check(docs: list[tuple[str, dict]], observed: Path | None = None) -> int:
+    """`check` on a lean.jsonl of these documents, in this order; output discarded."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        lines = [json.dumps({"name": n, "lean": d}) for n, d in docs]
+        (work / "lean.jsonl").write_text("\n".join(lines) + "\n")
+        args = {} if observed is None else {"observed": observed}
+        with redirect_stdout(io.StringIO()):
+            return check(work, **args)
+
+
+def inventory(controls: dict | None = None) -> list[tuple[str, dict]]:
+    # The fixtures' documents only need to replay; the controls are the subject here.
+    fixtures = [(n, doc([row(MAX, [OVERFLOW])])) for n in PREDICT]
+    return fixtures + list((controls or control_docs()).items())
+
+
+class Controls(unittest.TestCase):
+    def test_the_recorded_control_sequences_pass(self):
+        self.assertEqual(run_check(inventory()), 1)  # the fixtures disagree, the controls pass
+
+    def test_zx_must_yield_zero_first(self):
+        bad = control_docs()
+        bad["zx"] = doc([row(MAX, [1, OVERFLOW]), row(1, [1, 2])])
+        with self.assertRaises(Difference):
+            run_check(inventory(bad))
+
+    def test_poszx_must_fault_with_overflow(self):
+        bad = control_docs()
+        zero = {"kind": "undefined", "msg": "division by zero"}
+        bad["poszx"] = doc([row(MAX, [0, zero], (True,)), row(0, [0, 1], (False,))])
+        with self.assertRaises(Difference):
+            run_check(inventory(bad))
+
+    def test_zx_must_collect_the_overflow(self):
+        bad = control_docs()
+        bad["zx"]["rows"][0]["step"]["collected"] = {"kind": "unsupported", "msg": "an action"}
+        with self.assertRaises(Difference):
+            run_check(inventory(bad))
+
+    def test_the_controls_must_start_at_max(self):
+        bad = control_docs()
+        bad["zx"]["init"] = {"events": [0], "collected": [0]}
+        with self.assertRaises(Difference):
+            run_check(inventory(bad))
+
+
+class Duplicates(unittest.TestCase):
+    def test_a_duplicate_fixture_document_is_refused(self):
+        failing = doc([row(MAX, [OVERFLOW])])
+        docs = inventory()
+        docs.insert(0, ("poszx", failing))
+        with self.assertRaises(Difference):
+            run_check(docs)
+
+    def test_a_duplicate_state_row_is_refused(self):
+        with self.assertRaises(Difference):
+            # The second row would make it ok; the first is the fault.
+            replay(doc([row(MAX, [OVERFLOW]), row(MAX, [MAX])]))
+
+    def test_a_duplicate_observed_row_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lines = (lean_compare.HERE / "observed.tsv").read_text().splitlines()
+            observed = Path(tmp) / "observed.tsv"
+            observed.write_text("\n".join([lines[0], lines[1], *lines[1:]]) + "\n")
+            with self.assertRaises(Difference):
+                run_check(inventory(), observed)
+
+
+FAKE_SPOCK = """#!/usr/bin/env python3
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+name = Path(args[-1]).stem
+exits = {"enabled_guard_only": 0, "caller_fault_first": 150, "invariant_vs_callee_fault": 12}
+if name == "enabled_guard_only":
+    Path(args[args.index("--certificate") + 1]).write_text("{}")
+sys.exit(exits[name])
+"""
+
+
+class Certification(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+        (self.work / "formal" / "Cert").mkdir(parents=True)  # where spockworld runs
+        self.spock = self.work / "spock"
+        self.spock.write_text(FAKE_SPOCK)
+        self.spock.chmod(self.spock.stat().st_mode | stat.S_IXUSR)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def cert(self, binary: Path, world: list[str]) -> int:
+        with redirect_stdout(io.StringIO()):
+            return certification(binary, self.work, self.work, world=world)
+
+    def test_the_expected_issuance_passes(self):
+        self.assertEqual(self.cert(self.spock, ["/usr/bin/true"]), 0)
+
+    def test_a_binary_that_always_fails_does_not_pass(self):
+        self.assertEqual(self.cert(Path("/usr/bin/false"), ["/usr/bin/true"]), 1)
+
+    def test_a_binary_that_always_succeeds_does_not_pass(self):
+        self.assertEqual(self.cert(Path("/usr/bin/true"), ["/usr/bin/true"]), 1)
+
+    def test_a_refused_certificate_fails(self):
+        self.assertEqual(self.cert(self.spock, ["/usr/bin/false"]), 1)
+
+    def test_a_missing_spockworld_fails(self):
+        self.assertEqual(self.cert(self.spock, [str(self.work / "no-spockworld")]), 1)
+
+    def test_every_probe_fixture_has_an_expectation(self):
+        self.assertEqual(sorted(CERT), sorted(lean_compare.CERT_EXPECT))
 
 
 if __name__ == "__main__":
