@@ -2,9 +2,9 @@
 capture install out:
     python3 -B capture.py "{{install}}" "{{out}}"
 
-probe lane lean lib out name:
+probe lane lean lib out name src=".":
     test ! -e "{{lib}}/{{name}}.olean"
-    cp "{{name}}.lean" "{{out}}/"
+    cp "{{src}}/{{name}}.lean" "{{out}}/"
     cd "{{out}}" && python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "{{name}}.olean" "{{name}}.lean"
 
 raw lane lean lib out:
@@ -22,7 +22,21 @@ ordinary lane lean lib out:
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1WorkControls
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Exact
 
+# Specialize the same two kernel equalities, one width per process.
+range-inputs out:
+    mkdir -p "{{out}}/intervals"
+    for width in 64 256 1024; do \
+        for base in B1Range B1Sort; do \
+            sed -e "s/4095/$((width - 1))/g" -e "s/4096/$width/g" "$base.lean" > "{{out}}/intervals/$base$width.lean"; \
+        done; \
+    done
+
 range lane lean lib out:
+    just range-inputs "{{out}}"
+    for width in 64 256 1024; do \
+        just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "B1Range$width" "{{out}}/intervals"; \
+        just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "B1Sort$width" "{{out}}/intervals"; \
+    done
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Range
     just probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1Sort
 

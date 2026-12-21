@@ -12,6 +12,13 @@ private def experiment : Action :=
 example : evalActionM {ints := .checked64} (fun _ => none) (action 8 [] experiment) =
     ([.int 2,.int 1,.int 2],true) := by decide +kernel
 
+example : evalActionM {ints := .checked64} (fun _ => none)
+    (action 8 [] (.any [.any []])) = ([],false) := by decide +kernel
+
+example : evalActionM {ints := .checked64} (fun _ => none)
+    (action 8 [] (.any [.any [], .ret (.add (.intLit 9223372036854775807) (.intLit 1))])) =
+    ([],true) := by decide +kernel
+
 private def check (id : String) : IO Pair := do
   let p ← load id
   unless p.ready && compareIR p.ir p.produced 32 do
@@ -27,7 +34,32 @@ private def result (id : String) (x : Int) (xs : List Int) (fault : Bool) : IO U
     unless decide (r = (xs.map state,fault)) do
       throw (IO.userError s!"{id} on {x}: {repr r}")
 
+-- Exercise each source's actual IR against every grouping's produced core.
+private def group (ids : List String) (xs : List Int) : IO Unit := do
+  let ps ← ids.mapM check
+  for p in ps, id in ids do
+    result id 1 xs false
+    for q in ps, other in ids do
+      unless compareIR p.ir q.produced 32 do
+        throw (IO.userError s!"grouping changed comparison: {id} to {other}")
+
 #eval do
+  group ["bare","arms1"] [0]
+  group ["arms3","arms_left","arms_right"] [0,1,2]
+  let one ← check "arms1"
+  let two ← check "arms2"
+  let .any [u,v] := two.lifted.next | throw (IO.userError "missing pair of alternatives")
+  for xs in [[],[u,u],[v]] do
+    if compareIR one.ir {one.produced with next := .any xs} 32 then
+      throw (IO.userError "modified singleton accepted")
+  result "call_guard" 0 [1] false
+  result "call_guard" 1 [] false
+  let pred ← check "call_pred"
+  for m in [pred.lifted,pred.produced,norm 32 pred.lifted,norm 32 pred.produced] do
+    for (x,b) in [(0,true),(1,false)] do
+      let s := state x
+      unless decide ((observe m s s).invs = [EvalRes.ok (.bool b)]) do
+        throw (IO.userError s!"conditional predicate on {x}")
   let p ← check "die_hard"
   let m := p.produced
   let .any [a,.any [b,.any [c,.any [d,.any [e,f]]]]] := m.next
@@ -43,7 +75,7 @@ private def result (id : String) (x : Int) (xs : List Int) (fault : Bool) : IO U
   let some l := liftModel cx liftFuel | throw (IO.userError "substituted lift")
   unless modelEq (norm 32 l) (norm 32 m) && !CertifiedRun.continuationFree ir.prog &&
       !compareIR ir m 32 do throw (IO.userError "continuation bypass")
-  for id in ["arms2","arms3","arms6","lt","gt","le","ge","single","nested","later",
+  for id in ["arms6","lt","gt","le","ge","single","nested","later",
              "single_let","nested_let","later_let","chain","formal","capture"] do
     discard (check id)
   result "shadow" 0 [0] false
@@ -59,6 +91,6 @@ private def result (id : String) (x : Int) (xs : List Int) (fault : Bool) : IO U
   result "disabled" 0 [0] false
   result "only" 0 [] true
   result "mixed" 0 [0] true
-  IO.println "29 executed comparisons, ordered choice mutations and dormant continuation checked"
+  IO.println "35 executed comparisons, regroupings, ordered mutations and dormant continuation checked"
 
 end B1Feas

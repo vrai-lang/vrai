@@ -67,10 +67,23 @@ def arms : Action → List Action
   | .any xs => xs
   | a => [a]
 
+-- ModelResolve.pack drops a singleton. Keep a real empty expansion and
+-- every branch of a longer list, including repeated actions.
+def regroup : List Action → Action
+  | [a] => a
+  | xs => .any xs
+
+theorem regroup_eval (c : Cfg) (ρ : ValEnv) (xs : List Action) :
+    evalActionM c ρ (regroup xs) = evalActionsM c ρ xs := by
+  match xs with
+  | [] => rfl
+  | [a] => simp [regroup,evalActionsM]
+  | _ :: _ :: _ => rfl
+
 -- Depth only bounds the attempt. At zero preserve the entire subtree.
 def action : Nat → List Var → Action → Action
   | 0, _, a => a
-  | n+1, D, .any xs => .any (xs.flatMap fun a => arms (action n D a))
+  | n+1, D, .any xs => regroup (xs.flatMap fun a => arms (action n D a))
   | _+1, D, .ret e => .ret (scalar D e)
   | n+1, D, .letAct x e a => .letAct x (scalar D e) (action n (x :: D) a)
   | n+1, D, .req e a => .req (scalar D e) (action n D a)
@@ -95,7 +108,7 @@ theorem action_eval (c : Cfg) (n : Nat) (a : Action) {D ρ} (h : Defined D ρ) :
   | succ n ih =>
     cases a with
     | any xs =>
-      simp only [action,evalActionM]
+      rw [action,regroup_eval,evalActionM]
       induction xs with
       | nil => rfl
       | cons a xs tail =>

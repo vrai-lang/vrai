@@ -4,13 +4,13 @@ import RustSearchQuotation
 
 namespace B1Feas
 
-elab "probeIR%" : term => do
-  let raw ← IO.FS.readFile "die_hard/ir.json"
+elab "probeIR% " id:str : term => do
+  let raw ← IO.FS.readFile (id.getString ++ "/ir.json")
   match Lean.Json.parse raw >>= SpockIR.decodeProgram with
   | .ok prog => return Lean.toExpr prog
   | .error msg => throwError "{msg}"
 
-def program : SpockIR.Program := probeIR%
+def program : SpockIR.Program := probeIR% "die_hard"
 
 def exactCheck (g : Surface.Graph) (p : SpockIR.Program) : Bool :=
   match SpockIR.Ctx.load p, F0029.Machine.produce g p.model.name with
@@ -39,6 +39,12 @@ theorem operational {g} {p : SpockIR.Program} (plain : accepted g p.model.name =
 set_option maxHeartbeats 9000000
 set_option maxRecDepth 32768
 set_option pp.maxSteps 140
+theorem singleton_compared :
+    exactCheck (probeGraph% "arms1") (probeIR% "arms1") = true := by decide +kernel
+theorem guard_compared :
+    exactCheck (probeGraph% "call_guard") (probeIR% "call_guard") = true := by decide +kernel
+theorem predicate_compared :
+    exactCheck (probeGraph% "call_pred") (probeIR% "call_pred") = true := by decide +kernel
 theorem die_compared : exactCheck die program = true := by decide +kernel
 theorem die_operational : Operational die program :=
   operational die_checked (by decide +kernel) die_compared

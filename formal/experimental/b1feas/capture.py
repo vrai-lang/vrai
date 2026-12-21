@@ -29,8 +29,15 @@ def update(expr: str) -> str:
 def cases() -> dict[str, str]:
     same = update("self.x")
     sources = {"die_hard": DIE.read_text()}
-    for n in (2, 3, 6):
+    sources["bare"] = sample(update("0"))
+    for n in (1, 2, 3, 6):
         sources[f"arms{n}"] = sample("any { " + ", ".join(update(str(i)) for i in range(n)) + " }")
+    a, b, c = (update(str(i)) for i in range(3))
+    sources["arms_left"] = sample(f"any {{ any {{ {a}, {b} }}, {c} }}")
+    sources["arms_right"] = sample(f"any {{ {a}, any {{ {b}, {c} }} }}")
+    cond = "if self.x == 0 { min(self.x + 1, 2) <= 1 } else { min(self.x, 2) < 1 }"
+    sources["call_guard"] = sample(f"require {cond}; " + update("1"), helpers=MIN)
+    sources["call_pred"] = sample(update("1"), cond, MIN)
     for name, op in (("lt", "<"), ("gt", ">"), ("le", "<="), ("ge", ">=")):
         sources[name] = sample(same, f"self.x {op} self.y")
     for name, expr in (("single", "min(self.x, 2)"), ("nested", "min(min(self.x, 2), 3)"),
@@ -103,7 +110,10 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
         # Compare public and private chronological integer rows, then let
         # CertifiedRun.readRows recheck every value against the IR layout.
         public = json.loads(run.stdout)
-        outcome, = events["result"]["report"]["outcome"].values()
+        (variant, outcome), = events["result"]["report"]["outcome"].items()
+        if key == "conflict":
+            assert public["outcome"] == {"kind": "invariant", "name": "S::inv"}
+            assert (variant, outcome["name"]) == ("InvariantViolated", "S::inv")
         rows = outcome["trace"]
         assert rows and len(rows) == len(public["trace"])
         fields = ["big", "small"] if key == "die_hard" else ["x", "y"]
@@ -121,8 +131,11 @@ def one(install: Path, out: Path, key: str, source: str) -> None:
         outcome = json.loads(run.stdout)["outcome"]
         assert run.returncode == 150 and outcome["cause"] == "undefined"
         assert "integer overflow" in outcome["message"]
-    elif key == "require":
+    elif key in {"require", "call_guard"}:
         assert run.returncode == 11 and json.loads(run.stdout)["outcome"]["kind"] == "deadlock"
+    elif key == "call_pred":
+        assert run.returncode == 12
+        assert json.loads(run.stdout)["outcome"] == {"kind": "invariant", "name": "S::inv"}
     else:
         assert run.returncode == (12 if key in {"die_hard", "lt", "gt", "both", "conflict"} else 0), key
     if key == "die_hard":
