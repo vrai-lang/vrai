@@ -92,3 +92,90 @@ process boundary. Require fresh human statement and dependency sign-off,
 clean installation and cross-provider negatives before activation.
 The [frozen review packet](https://github.com/vrai-lang/vrai/blob/cd26ecc94/docs/research/f0029-b0-review.md)
 describes the original evidence only.
+
+## CP2. Wire compatibility matrix
+
+Run the local `matrix` recipe for the typed Python fixtures. It uses the
+same pinned Draft 2020-12 validator as the deadlock tests. Git supplies
+both historical schemas and the two archived captures. No compiler,
+installer, provider, live search or claim writer runs.
+
+| Installation and expected result | Packet | Reply | Required contract in reply and process | Matching fixtures |
+| --- | --- | --- | --- | ---: |
+| Main, closure (0) or named invariant (12) | /1 | /1 | absent | 2 |
+| Main, sealed deadlock replay (11) | /2 | /2 | absent | 1 |
+| Frozen versioned B0, closure or invariant | /1 | /2 | `vrai.b0-source/1` | 2 |
+| Frozen versioned recording, closure or invariant | /1 | /2 | `vrai.recording/1` | 2 |
+| Combined proposal, structural closure or invariant | /3 | /3 | `vrai.b0-source/1` | 2 |
+| Combined proposal, recording closure or invariant | /3 | /3 | `vrai.recording/1` | 2 |
+| Combined proposal, sealed deadlock replay | /3 | /3 | `vrai.deadlock/1` (proposed) | 1 |
+
+Numbers in parentheses are engine exits. A packet suffix follows
+`vrai.rust-search` and a reply suffix follows `vrai.rust-search-claim`.
+[Main checker.rs:173](https://github.com/vrai-lang/vrai/blob/2db55beb7/spock/crates/spock/src/certified_strict/search/checker.rs#L129-L177)
+uses the result variant. The [frozen checker.rs:128](https://github.com/vrai-lang/vrai/blob/cd26ecc94/spock/crates/spock/src/certified_strict/search/checker.rs#L119-L155)
+uses the sealed source profile. Its unversioned installation still uses
+/1 replies. The [frozen input](https://github.com/vrai-lang/vrai/blob/cd26ecc94/spock/crates/spock/src/certified_strict/search/packet.rs#L124-L152)
+stays /1 even for a versioned reply. A /1 packet can be byte-identical
+across providers. The two /2 replies have incompatible payloads despite
+their identical schema strings.
+
+### Reservation and independent authority
+
+Reserve **`vrai.rust-search/3` and `vrai.rust-search-claim/3`** here only.
+Both require an explicit contract. The proposed schema in `matrix.py`
+retains main's outcome shapes, origin, policy and mandatory checks.
+The route comparison further restricts each result to its assigned
+issuer. Old installations retain their exact old wire formats.
+A name alone conveys no signature or authorization.
+
+1. Fix the transport from the installation seal. Before consuming any
+   candidate packet, use the retained source graph, selection, installed
+   limits, executed IR, mode and observed engine result to fix the
+   expected issuer and polarity. Enforce existing capability restrictions
+   and #608 independently. A positive B0 classification selects source.
+   Only a positive grammar exclusion permits recording. Keep the sealed
+   mandatory deadlock selection separate. Withhold on budget, ambiguity,
+   unsupported policy, proof failure or any mismatch. Never try a second
+   reader or provider.
+2. Require matching requested, observed and applicable origin identities.
+   The run field carries the parent's nonce. Check these copies independently
+   of the reply run. Compare the complete staged packet against retained
+   bytes, the reply input against their SHA-256 and the process digest
+   against the exact reply bytes. Require the expected contract independently
+   of agreement between the process and the claim.
+3. Require full result equality including name, occurrence, physical slot
+   and chronological trace length, or the exact cover count. Never convert
+   a blocked state into a named violation or a failure into safety.
+
+### Executed controls and pending integration
+
+The 12 transport matches and 652 expected refusals each use exactly one
+assigned reader. The suite crosses all 132 ordered pairs of distinct
+fixtures. It also changes each schema independently, isolates the /2
+reply collision, swaps contracts and process issuers separately and
+together, and substitutes the packet, nonce copies, run, hashes, ordered
+rows, result polarity, exits and counts. Recomputed hashes keep later
+checks reachable. A wrong but mutually consistent issuer and reply can
+pass schema, process agreement and digest checks. The independent
+assignment rejects it. This last requirement strengthens the fixture
+relative to the frozen parent's process comparison.
+
+**Scope of the positives.** The /1 bytes come from the archived
+`one_proc` and `two_procs` captures. Both contain binds and remain
+withheld under #608. The deadlock shape uses a synthetic three-row
+envelope, without a claim that the state is blocked. The /3 packets,
+all reply values, process observations and prior route assignments
+are fixtures. These tests demonstrate wire and custody discrimination
+only. They establish no eligibility, production dispatch or certificate.
+
+**Pending after reassessment.** Exercise genuine continuation-free
+controls, the sealed halt replay and eligible source and recording
+fixtures through the actual Rust types, sealed parent, provider processes
+and Lean gate. Independently recompute the route in the kernel. Bind
+schema, capture digest and issuer across quotation and second read,
+then verify the process and exact bytes again. Challenge crossed compiled
+packets, failed proofs and exhaustion with a real dispatch counter,
+no retry and no receipt. Recheck #608 before dispatch and in each
+proof, including the enabled handshake refusal. No installed zero-retry
+or statement result is claimed.
