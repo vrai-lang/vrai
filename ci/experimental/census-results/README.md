@@ -1,11 +1,13 @@
 # Draft fragment census (#606)
 
-[Hosted run 50717564574](https://github.com/vrai-lang/vrai/actions/runs/50717564574)
-used [the CI consumer](https://github.com/vrai-lang/vrai/commit/6d9f09a5de496ab534b6827de715fce209126100)
-and [the producer](https://github.com/vrai-lang/vrai/tree/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare).
+[Hosted run 50726205396](https://github.com/vrai-lang/vrai/actions/runs/50726205396)
+used [the CI consumer](https://github.com/vrai-lang/vrai/commit/438ebb10e873ea0bb937335da2757ee38c263cf4)
+and [the producer](https://github.com/vrai-lang/vrai/tree/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare).
 Each of the three shards returned 98 current and 88 historical identities.
-The [frozen inventory](frozen/50717564574/inventory.json) records the
-decisions and blockers emitted in that run.
+The [frozen inventory](frozen/50726205396/inventory.json) records the
+decisions and blockers emitted in that run. The
+[comparison with run 50717564574](spec-refines.md) lists the 70
+changed identities in each snapshot and links all three shard jobs.
 
 ## Exact static eligibility
 
@@ -31,11 +33,23 @@ continuation containment, capture restrictions and earlier certificates.
 
 The producer includes B0 in each scenario. Since B0 has no matches here,
 the estimated totals also give the additional reach over B0. The
-[frozen summary](frozen/50717564574/summary.json) lists matching identities. The combined estimate
+[frozen summary](frozen/50726205396/summary.json) lists matching identities. The combined estimate
 is an upper bound under the producer's assumptions. It establishes
 neither a grammar decision nor certification.
 
+## Spec and refinement settings
+
+The [producer](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census.py#L191-L195)
+now reads the separate `Spec` and `Refines` entries. In each snapshot
+48 identities have `setting-spec` and 33 have `setting-refinement`.
+Eleven have both. The previous report incorrectly showed zero for
+each. All 558 exact decisions, all seven opportunity scenarios and
+both B1 candidate sets are unchanged.
+
 ## Correction
+
+The earlier [header and invariant correction](frozen/50717564574/)
+remains in effect.
 
 The [first run](frozen/50715670738/) reported four invalid zeros across
 two snapshots. Its producer declared the header and invariant shape
@@ -68,8 +82,8 @@ No identity entered the cohort.
 
 The producer recorded control flow, arithmetic or comparison, and
 quantification together for 277 current and 250 historical identities.
-There are 225 distinct nonempty blocker sets in the current snapshot and
-199 in the historical snapshot. The [report](report.md) ranks them by
+There are 226 distinct nonempty blocker sets in the current snapshot and
+200 in the historical snapshot. The [report](report.md) ranks them by
 frequency. Occurrences overlap and cannot be added to estimate gains.
 
 | Producer category | Blocker | Current | Historical |
@@ -79,6 +93,8 @@ frequency. Occurrences overlap and cannot be added to estimate gains.
 | Requires support | Extra type referenced elsewhere | 244 | 229 |
 | Requires support | Extra constant referenced elsewhere | 181 | 169 |
 | Requires support | Assumptions | 97 | 96 |
+| Requires support | Spec setting | 48 | 48 |
+| Requires support | Refinement setting | 33 | 33 |
 | Requires support | Explicit fairness | 71 | 67 |
 | Requires support | Strict fairness admission | 104 | Unavailable |
 
@@ -90,9 +106,9 @@ atomic domains or assumptions.
 
 ## Evidence
 
-The [initial artifact](frozen/50715670738/) and the
-[corrected artifact](frozen/50717564574/) are byte-for-byte copies of the
-hosted outputs. Each has its own checksums. The corrected
-[classifier manifest](frozen/50717564574/classifier.json) covers all 20
+The [initial run](frozen/50715670738/), [header and invariant correction](frozen/50717564574/)
+and [spec and refinement correction](frozen/50726205396/) retain the
+original hosted bytes and checksums. The latest
+[classifier manifest](frozen/50726205396/classifier.json) covers all 20
 producer files, including the fairness data. See the
 [shared schema](../census/schema.md) for the partition and reproduction procedure.

@@ -24,13 +24,12 @@ kinds. They exercise different operations.
 The 27 candidates in the [current inventory](../../baseline/snapshots/current.json)
 span 17 distinct entry files. Each is its own complete file graph, with no
 imports or base model. All 27 use `State::init`. None has an explicit
-fairness setting or a match in the [strict fairness inventory](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/census_fairness.py).
+fairness setting or a match in the [strict fairness inventory](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census_fairness.py).
 
 The [inventory represents model spec and refinement bindings separately](../../baseline/inventory.py#L134-L138).
-Producer `93cf49506` [checks only Set entries for those settings](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/census.py#L191-L194).
-Treat the published zeros for `setting-spec` and `setting-refinement`
-as unknown pending regeneration. A direct check of the current and
-[historical](../../baseline/snapshots/pinned.json) inventories found
+Producer `c0281b60f` [reads both entry kinds](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census.py#L191-L195).
+The [regenerated census](spec-refines.md) matches the current and
+[historical](../../baseline/snapshots/pinned.json) inventories on all
 48 identities with `Spec` and 33 with `Refines` in each snapshot.
 Neither kind occurs among the 27 current or 13 historical candidates.
 
@@ -84,13 +83,13 @@ snapshot, with no new certification claims or changes to coverage.
   step properties, temporal properties, refinement or a termination check.
 * **Fairness.** All five omit `fairness`. None of their exact
   `(entry, model, source_sha256)` keys appears in the
-  [current strict-admission fairness data](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/census_fairness.py).
+  [current strict-admission fairness data](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census_fairness.py).
   The [model defaults](https://github.com/vrai-lang/vrai/blob/f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c/spock/docs/rfds/RFD0001-spock-language.md#L404-L412)
   enable deadlock checking when omitted.
 * **Blockers.** The lists reproduce every emitted identifier from
-  [hosted run 50717564574](frozen/50717564574/inventory.json).
+  [hosted run 50726205396](frozen/50726205396/inventory.json).
   Only `setting-expect` is harmless among the listed kinds. The
-  [producer](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/census.py#L182-L274)
+  [producer](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census.py#L182-L274)
   scans the file, including unused methods. The dependency descriptions
   follow the selected actions and predicates. A blocker count alone
   cannot determine implementation cost.

@@ -8,7 +8,7 @@ The handshake has two measured action binds.
 The [27 current candidates](b1-candidates.md) are a language estimate.
 Exact static B0 eligibility stays **0/294 current and 0/264 historical**.
 This analysis counts current identities only. No new certificate was
-observed in the [route cross-check](https://github.com/vrai-lang/vrai/actions/runs/50717534013).
+observed in the [route cross-check](https://github.com/vrai-lang/vrai/actions/runs/50723645764).
 
 | Restrictions retained after adding the relevant language and proof support | Maximum additional identities | Ordinary Rust targets |
 | --- | ---: | --- |
@@ -112,11 +112,11 @@ divergences at exit 150, two current and one historical.
 [value decoder](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/SpockIR/SpockIR/ValueJson.lean#L11-L27).
 The current `exact_rational_sum` reports **`unknown Type Rational`** in the
 [type decoder](https://github.com/vrai-lang/vrai/blob/cd26ecc945029b9f5f5d86f511768581bd6c6051/formal/SpockIR/SpockIR/Json.lean#L63-L76).
-All three rows have `cli_past_continuation_gate = false`. The
-[route harness](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L117-L126)
-looks for markers in outer stderr. The selector errors in `cli_detail`
-show that verification ran after the Rust order check. Only the two
-current rows contribute to this estimate.
+The [corrected route harness](https://github.com/vrai-lang/vrai/blob/0bebbf062a73bbb0fceee9a44dfe36e767b98a1d/ci/experimental/b0-compare/route_check.py#L130-L155)
+reads the verifier error from the CLI report. All three rows have
+`cli_stage = decoder-divergence` and `cli_past_continuation_gate = true`.
+Only the two current rows contribute to this estimate. Clearing #608
+alone provides no certificate.
 
 Other rational uses need review after earlier gates clear. Decoder
 support alone supplies no arithmetic or replay proof.
@@ -254,27 +254,30 @@ the state budget. They are excluded from the 16 above.
 
 ## Evidence and limits
 
-* [Census 50717564574](frozen/50717564574/inventory.json) used
-  [producer 93cf49506](https://github.com/vrai-lang/vrai/tree/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare).
+* [Census 50726205396](frozen/50726205396/inventory.json) used
+  [producer c0281b60f](https://github.com/vrai-lang/vrai/tree/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare).
   Select current rows with `b1-language-surface` true in the order of
   the [blocker table](b1-candidates.md). Entry names are relative to
   [the frozen spock tree](https://github.com/vrai-lang/vrai/tree/f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c/spock).
   This manual analysis leaves all catalog decisions intact. Blocker
   completeness is relative to that catalog.
-* [Route run 50717534013](https://github.com/vrai-lang/vrai/actions/runs/50717534013)
-  at the same producer used CLI revision `cd26ecc945029b9f5f5d86f511768581bd6c6051`.
-  The artifact `route-crosscheck-50717534013` contains
+* [Route run 50723645764](https://github.com/vrai-lang/vrai/actions/runs/50723645764)
+  at `0bebbf062a73bbb0fceee9a44dfe36e767b98a1d` used CLI revision
+  `cd26ecc945029b9f5f5d86f511768581bd6c6051`. Its `route_check.py` and
+  `route_report.py` match the census producer byte for byte.
+  The artifact `route-crosscheck-50723645764` contains
   `route-crosscheck.json` with SHA-256
-  `4490e46010dfb69d3303b15a4a20a701bd1ba583dd6ce8abc2adfed275958a59`.
-  All 558 rows match the census on snapshot, entry, model, recorded
-  revision, recorded source digest and static eligibility. The
-  [route harness can reuse an unchecked extraction](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L47-L54)
-  and [copies inventory digests](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/route_check.py#L165-L172).
-  The match establishes metadata consistency only. Treat route results
-  as provisional until a rerun verifies the executed source bytes.
-  All 27 diagnostic routes say `recording`.
-  The first stops use CLI exit, reason and detail. The 16 capture
-  exclusions, four load failures and two decoder failures all exit 150.
+  `0071630998c32566ff8a53c8326116161410284457bfd5a3717e9fac2cb35956`.
+  The [route harness](https://github.com/vrai-lang/vrai/blob/0bebbf062a73bbb0fceee9a44dfe36e767b98a1d/ci/experimental/b0-compare/route_check.py#L48-L88)
+  requires fresh extraction and hashes the graph files on disk.
+  All 558 rows match the census on snapshot, entry, model, revision,
+  observed source digest and static eligibility. The run supersedes
+  [50717534013](https://github.com/vrai-lang/vrai/actions/runs/50717534013),
+  which copied expected digests and misidentified the three decoder stops.
+  The routes, CLI exits, verdicts, reasons and details agree across runs.
+  All 27 candidate routes say `recording`. The 16 capture exclusions,
+  four load failures and two decoder failures all exit 150. For the
+  16 capture exclusions only the separate IR diagnostic measures #608.
 * [Strict run 50699699271](https://github.com/vrai-lang/vrai/actions/runs/50699699271)
   supplies the earlier comparison and ordinary Rust targets. Its
   `reports/current.json` has SHA-256

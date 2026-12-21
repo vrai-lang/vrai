@@ -1,6 +1,6 @@
 # Draft B1 candidate cohort for the current snapshot
 
-The [hosted census](https://github.com/vrai-lang/vrai/actions/runs/50717564574)
+The [hosted census](https://github.com/vrai-lang/vrai/actions/runs/50726205396)
 estimates that the combined B1 language surface could cover **27 of 294**
 current identities (9.2%). Exact static B0 eligibility remains **0 of 294**.
 The [correction](README.md#correction) lists the six exclusions from the first run.
@@ -19,11 +19,11 @@ field types. All 27 candidates share `body-arithmetic-or-compare` and
 ## How to read the table
 
 Each row is one `current` identity with `b1-language-surface` set to true
-in the [frozen inventory](frozen/50717564574/inventory.json). The two blocker
+in the [frozen inventory](frozen/50726205396/inventory.json). The two blocker
 columns together give every blocker emitted by that
 [producer](report.md#measure-and-blocker-definitions).
 The count is the number of distinct blocker kinds outside the producer's
-[`HARMLESS` set](https://github.com/vrai-lang/vrai/blob/93cf495066d3af0b5e9092e8f546f1eb1232b4c0/ci/experimental/b0-compare/census.py#L73-L78).
+[`HARMLESS` set](https://github.com/vrai-lang/vrai/blob/c0281b60f2d649c10cdde29a34c16084d08becf1/ci/experimental/b0-compare/census.py#L73-L78).
 Ties are ordered by entry path and model.
 
 A blocker kind can require several changes, and one change can address
