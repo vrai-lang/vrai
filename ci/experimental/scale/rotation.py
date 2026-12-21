@@ -110,7 +110,8 @@ def phases(names: list[str]) -> list[list[str]]:
             ["B0V1Audit"]]
 
 
-def run(out: Path, root: Path, n: int) -> None:
+def run(out: Path, root: Path, n: int, *, ir_only: bool = False) -> None:
+    """An IR-only timing after a selector stop cannot proceed to B0 or produce a claim."""
     start = time.monotonic()
     checker = out / "install/checker"
     front = checker / "front/source"
@@ -120,18 +121,23 @@ def run(out: Path, root: Path, n: int) -> None:
     digest = sha256(data).hexdigest()
     if re.findall(rf"ROTATION {n} \d+ (\w+) ", (out / "capture.log").read_text()) != [digest]:
         raise ValueError("unexpected capture")
-    wd = root / "probe"
+    mode = "IR_ONLY" if ir_only else "B0"
+    wd = root / ("ir-costs" if ir_only else "probe")
     wd.mkdir(mode=0o700)
     os.chdir(wd)
     packet = Path("rust-run.json")
     packet.write_bytes(data)
     budget = Budget(start, (checker / "tools").read_text().strip(),
                     f"{wd}:{out / 'imports'}:{checker / 'modules'}")
-    proof = additions(n, front)
-    expected = extended(plan["verified"], {**library(), **proof})
-    for leaf in ("B0V1Select", "RustSearchVerify", "B0V1Audit"):
-        proof[leaf] = (front / (leaf + ".lean")).read_text()
-    stages = phases(list(proof))
+    if ir_only:
+        proof = shards.generate(n, 2, True, width=16)
+        stages = [["Seed"], [k for k in proof if k.startswith("Group")], ["Join"]]
+    else:
+        proof = additions(n, front)
+        expected = extended(plan["verified"], {**library(), **proof})
+        for leaf in ("B0V1Select", "RustSearchVerify", "B0V1Audit"):
+            proof[leaf] = (front / (leaf + ".lean")).read_text()
+        stages = phases(list(proof))
     if sorted(sum(stages, [])) != sorted(proof):
         raise ValueError("missing or duplicate phase")
     pins = {packet: digest}
@@ -139,7 +145,7 @@ def run(out: Path, root: Path, n: int) -> None:
         file = Path(name + ".lean")
         file.write_text(text)
         pins[file] = sha256(text.encode()).hexdigest()
-    print("B0_START", n, digest)
+    print(mode + "_START", n, digest)
     for group in stages:
         shards.intact(pins)
         label = group[0]
@@ -147,7 +153,7 @@ def run(out: Path, root: Path, n: int) -> None:
         try:
             budget.phase(label, group, emit=emit)
         except Exception:
-            print("B0_STOP", n, digest, label, budget.elapsed(), budget.peak + monitor())
+            print(mode + "_STOP", n, digest, label, budget.elapsed(), budget.peak + monitor())
             raise
         for name in group:
             log = Path(name + ".log").read_text()
@@ -176,6 +182,8 @@ def run(out: Path, root: Path, n: int) -> None:
             elif name in ("Wire", "B0V1Kernel"):
                 endpoint = "checked" if name == "Wire" else "established"
                 chunks.audit(log, [endpoint], "F0029.RustSearch.Kernel")
+            elif name == "Join":
+                chunks.audit(log, ["covered", "verified"])
             elif name == "Loaded":
                 chunks.audit(log, ["agreement", "loaded", "inventory", "layout"])
             elif name in shards.DRIVER:
@@ -187,7 +195,7 @@ def run(out: Path, root: Path, n: int) -> None:
     if (root / "rust-run.json").read_bytes() != data or Path("claim.json").exists():
         raise ValueError("changed packet or unexpected claim")
     budget.check()
-    print("B0_VERIFIED", n, digest, budget.elapsed(), budget.peak + monitor())
+    print("IR_ONLY_END" if ir_only else "B0_VERIFIED", n, digest, budget.elapsed(), budget.peak + monitor())
 
 
 def selection_costs(out: Path) -> bool:
@@ -226,5 +234,6 @@ if __name__ == "__main__":
         build(base)
         run(base, base / "control", 2)
     if not measured:
+        run(base, base, 625, ir_only=True)
         raise SystemExit(124)
     run(base, base, 625)

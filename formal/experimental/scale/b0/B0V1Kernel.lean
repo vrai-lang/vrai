@@ -11,7 +11,7 @@ theorem established : B0.V1.CheckedPacket B0.V1.contract proposedPacket.1 propos
   have result : proposedPacket.2 = .closure d.rows.length := by decide +kernel
   rw [result]
   exact joined.sourcePacket (c := produced.val) checked reading inputs produced.property
-    inventory layout agreement nonempty mapped independent
+    inventory Indexed.Sample.layout agreement nonempty mapped independent
     (joined.validated inputs shape mapped exactTree translated independent)
 
 #print axioms established
