@@ -57,12 +57,25 @@ theorem project {r t} (ok : (result r).toOption = some t) :
       rw [← pass.identity.2.1]
       exact (Checked.mk pass plain).source
 
+-- Reuse the two existing violation observations without another search.
+-- Their indices come from the typed component, never a name-based guess.
+private def priorReport (dir : String) (r : Run) : IO Unit := do
+  let x ← IO.ofExcept (fixture r)
+  let w ← IO.ofExcept (propose x.expected x.retained x.packet x.layout)
+  let t := w.result
+  let reply := F0029.RustSearch.response w.packet (.invariant t.name t.occurrence t.slot t.traceStates)
+  IO.FS.writeFile s!"captures/{dir}/diagnosis.json"
+    (← IO.ofExcept (reply.getObjVal? "result")).compress
+
 -- Execute the actual ordinary checker on both original file orders.
 -- This runtime assertion does not supply a proof of Ordinary.
 #eval do
   for (r,t) in [(die,jug),(front,meter),(both,simultaneous)] do
     IO.ofExcept (trial r t)
     IO.println s!"typed validation with ordinary checker: {repr t}"
+
+  priorReport "die_hard" die
+  priorReport "front" front
 
 #print axioms seven
 #print axioms three

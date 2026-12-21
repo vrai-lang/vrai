@@ -1,54 +1,50 @@
-import B1V1Fixtures
+import B1V1Inventory
 
-/- Test projection for the shared /3 matrix. This reads only the original
-   source export, strict test invocation and independent Rust lowering.
-   The preflight has no search result, provider selection input or packet. -/
+/- Private test for the pre-search decision. The parent retains the decoded
+   graph and invocation. The only classifier and limits are the imported
+   V1.classify and its within test. Nothing here assigns a provider. -/
 namespace B1.V1.Scheduled.Sample
 open Lean (Json toJson)
 open F0029.RustSearch
 
-private def preflight (dir : String) : IO Unit := do
-  let root := s!"captures/{dir}"
-  let raw ← IO.ofExcept (Json.parse (← IO.FS.readFile s!"{root}/graph.json"))
-  let g ← IO.ofExcept (Surface.decodeGraph raw)
-  let [m] := g.models | throw (IO.userError "expected one model")
-  let c : Scope.Invocation :=
-    ⟨m,[("experimental-certified-run",""),("experimental-require-certification",""),
-        ("model",m),("root",".")]⟩
-  let some a := admit g c | throw (IO.userError s!"{dir}: B1 refusal")
-  let independent ← IO.ofExcept (Json.parse (← IO.FS.readFile s!"{root}/validated.json"))
-  let [row] ← IO.ofExcept (independent.getObjValAs? (List Json) "rows")
-    | throw (IO.userError "expected one lowering")
-  let ir ← IO.ofExcept (Json.parse (← IO.ofExcept (row.getObjValAs? String "ir")))
-  let p ← IO.ofExcept (SpockIR.decodeProgram ir)
-  unless strict m c.options && p.model.name == m && supportedModel p.model &&
-      stateLayout a.header p && CertifiedRun.continuationFree p do
-    throw (IO.userError "wrong model, policy, layout or #608 refusal")
-  let l := a.layout
-  let bounds := l.binding.generated.map (·.name)
-  -- Request.json consumes just the entry and model. Digest fields are
-  -- deliberately unavailable at this projection.
-  let ref : CertifiedRun.Identity := ⟨g.entry,m,"","","","","",""⟩
-  let requests := (requested l).map (Request.json ref)
-  let data := Json.mkObj [("graph",raw),("program",ir),("options",toJson c.options),
-    ("requests",toJson requests),("bounds",toJson bounds),("delta",toJson l.delta),
-    ("slots",toJson (l.sites.map (·.physical))),("enabled",toJson l.binding.deadlock.enabled),
-    ("continuationFree",toJson (CertifiedRun.continuationFree p))]
-  IO.FS.writeFile s!"{root}/layout.json" data.compress
-  IO.println s!"{m} bounds={bounds} delta={l.delta} slots={l.sites.map (·.physical)}"
+-- Test serialization of retained values. Preserve option order and duplicates.
+private def sourceInput (graph : Json) (c : Scope.Invocation) : Json :=
+  Json.mkObj [("graph",graph),("model",toJson c.model),("options",toJson c.options)]
 
--- Reuse the two existing violation observations without another search.
--- Their indices come from the typed component, never a name-based guess.
-private def priorReport (dir : String) : IO Unit := do
-  let x ← IO.ofExcept (fixture (← readObservation dir))
-  let w ← IO.ofExcept (propose x.expected x.retained x.packet x.layout)
-  let t := w.result
-  let reply := response w.packet (.invariant t.name t.occurrence t.slot t.traceStates)
-  IO.FS.writeFile s!"captures/{dir}/diagnosis.json"
-    (← IO.ofExcept (reply.getObjVal? "result")).compress
+private def preflight (bytes : String) : Except String Json := do
+  let input ← Json.parse bytes
+  let graph ← input.getObjVal? "graph"
+  let c : Scope.Invocation := ⟨← input.getObjValAs? String "model",
+    ← input.getObjValAs? (List (String × String)) "options"⟩
+  unless bytes == (sourceInput graph c).compress && strict c.model c.options do
+    throw "unexpected classifier input"
+  let g ← Surface.decodeGraph graph
+  let some q := classify g c | throw "B1 refusal"
+  let l := q.reading.layout
+  -- Project only source facts for the matrix. Request.json uses entry and model.
+  let ref : CertifiedRun.Identity := ⟨g.entry,c.model,"","","","","",""⟩
+  return Json.mkObj [("requests",toJson ((requested l).map (Request.json ref))),
+    ("bounds",toJson (l.binding.generated.map (·.name))),("delta",toJson l.delta),
+    ("slots",toJson (l.sites.map (·.physical))),("enabled",toJson l.binding.deadlock.enabled)]
+
+-- Fixture IO only. Load the exported value once, before the pure preflight.
+private def projectSource (dir model : String) : IO Unit := do
+  let root := s!"captures/{dir}"
+  let graph ← IO.ofExcept (Json.parse (← IO.FS.readFile s!"{root}/graph.json"))
+  let c : Scope.Invocation :=
+    ⟨model,[("experimental-certified-run",""),("experimental-require-certification",""),
+        ("model",model),("root",".")]⟩
+  let input := sourceInput graph c
+  let bytes := input.compress
+  let hint ← IO.ofExcept (preflight bytes)
+  let slots ← IO.ofExcept (hint.getObjValAs? (List Nat) "slots")
+  IO.FS.writeFile s!"{root}/layout.json" (Json.mkObj [("source",input),("hint",hint)]).compress
+  IO.println s!"{dir} source-only preflight slots={slots}"
 
 #eval do
-  for dir in ["orbit","die_hard","front"] do preflight dir
-  for dir in ["die_hard","front"] do priorReport dir
+  projectSource "orbit" "orbit"
+  projectSource "die_hard" "die_hard"
+  projectSource "front" "probe"
+  projectSource "stuck" "probe"
 
 end B1.V1.Scheduled.Sample

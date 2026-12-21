@@ -38,6 +38,7 @@ reservation-inputs install example out:
     cd "{{out}}/captures/orbit/root" && "{{example}}" orbit.spock > ../validated.json
     cd "{{out}}/captures/die_hard/root" && "{{example}}" die_hard.spock > ../validated.json
     cd "{{out}}/captures/front/root" && "{{example}}" probe.spock > ../validated.json
+    cd "{{out}}/captures/stuck/root" && "{{example}}" probe.spock > ../validated.json
 
 reservation-plan lane lean lib out:
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Reservation ../b1block11
@@ -51,3 +52,6 @@ reservation install out mode="check":
     test "{{mode}}" = check || test "{{mode}}" = observe
     cmp orbit.spock "{{out}}/captures/orbit/root/orbit.spock"
     uv run --no-cache --no-project --with jsonschema==4.26.0 env GIT_DIR="$(git rev-parse --absolute-git-dir)" PYTHONPATH="{{out}}/compat" python -B reservation.py "{{mode}}" "{{out}}/captures" "{{install}}"
+
+reservation-recheck lane lean lib out:
+    just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Recheck ../b1block11

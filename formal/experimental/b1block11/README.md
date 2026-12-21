@@ -138,10 +138,11 @@ review here.
 
 ## Reserved B1 transport cases
 
-The private matrix uses one pair of unfrozen /3 envelopes. The retained
-preflight determines the expected route. Both envelopes must assert its
-contract. No value in a packet, reply or process report can select an
-issuer. The Lean provider stays pinned to `vrai.b1-source/1`.
+The private matrix uses one pair of unfrozen /3 envelopes. Preflight
+reserves evidence only. The installation pins the provider. Both
+envelopes must assert its contract. No value in a packet, reply or
+process report can select an issuer. The Lean provider stays pinned to
+`vrai.b1-source/1`.
 
 The live blocker at 06c4181fd is in `certified_strict/search.rs`
 (lines 31 to 38 and 73 to 75). For an unlisted enabled model,
@@ -150,37 +151,67 @@ The live blocker at 06c4181fd is in `certified_strict/search.rs`
 a successful run on that path must have no cover. Selecting B1 at
 that point cannot recover the rows.
 
-The intended parent must seal the Lean classification of the original
-graph and invocation with installation pins, limits, validated IR,
-model, policy, nonce and ordered layout before deciding whether to
-retain a cover. It must bind the executed IR digest, observed mode,
-model, nonce and outcome to that decision, then enforce #608 before
-provider dispatch. The kernel must recompute against the retained
-capture and module-pinned provider. Rust retains exact bytes. No model
-allowlist or second search is needed in this design.
+The intended parent serializes the retained decoded graph and invocation
+deterministically. It uses the sealed classifier and limits once, with
+no additional file reads. The parent keeps the independent validated
+IR, model, installation and nonce. It freezes the cover decision with
+those inputs before launch. After the child returns, the parent checks
+the executed IR digest, observed mode, model, nonce and outcome, then
+enforces #608 before provider dispatch. Rust retains the exact bytes.
+A failure or missing cover ends the attempt. No search retry, model
+allowlist or alternate provider is permitted.
 
-`B1V1Reservation` runs the existing Lean admission function and checks
-the independent Rust lowering, enabled policy, layout and #608. Its
-positive projection feeds the pinned test types in `reservation.py`.
-There is no second grammar. The new impl-first Rotor uses a helper
-declared later. Its two bounds share a single generated predicate.
-The test reserved the cover before one ordinary VM search. The existing
-violations use their earlier observations and Lean diagnoses offline.
+`B1V1Reservation.preflight` is pure. Its only input is deterministic
+serialization of the source graph, selected model and ordered options.
+The fixture loader reads each exported graph once outside this function.
+The classifier uses `V1.classify` with its existing limits. It returns
+source facts, with no issuer or program. The separate parent fixture
+uses the independent lowering and caches the matrix's `needs_cover`
+result in the immutable `Frozen` value. Launch and observation use that
+same bit. Decoded IR digests sort object keys because the independent
+export and VM write fields in different orders. Array order and the
+actual envelope bytes stay exact.
+
+The impl-first Rotor uses a helper declared later. Its two bounds share
+one generated predicate. The corrected tests replayed the saved output
+of the single ordinary Rotor search and three earlier runs. No child
+was rerun to recover evidence. The two named diagnoses come from
+`B1V1KernelTests` on the existing observations.
 
 | Observation | Exit | Generated predicates | Written slots | Evidence |
 |---|---:|---:|---|---|
 | Rotor | 0 | 1 | 1, 2, 3 | (0,0), (1,1), (2,2) in order |
 | Meter | 12 | 0 | 0, 1, 2 | Three rows, occurrence 1 |
 | Die Hard | 12 | 1 | 1 | Seven rows, occurrence 0 |
+| Deadlock alone | 11 | 0 | 0 | Two rows, withheld before the provider |
 
-The tests cross the executed program with the independent lowering and
-compare the inventory, files, VM settings, ordered sites, outcome and
-rows. Swapping repeated requests with the same declaration span fails
-on the ordinal. Other controls change only policy, replace all three
-issuer assertions together, reuse a stale preflight, or substitute
-the executed digest, mode, model, nonce, continuation flag, exit or
-physical slot. The unreserved enabled case loses its cover plan and an
-empty successful cover fails binding.
+### Sequencing controls
+
+* A crossed Meter lowering next to the Rotor graph made the earlier
+  preflight reject Rotor. The source-only preflight now succeeds in
+  that directory. The parent then rejects the wrong model. A diagnostic
+  run counted one parent plan per capture and one cover computation
+  per immutable ticket, including five separate control tickets.
+* Both directions of environment and cover-plan disagreement fail.
+  An enabled success with missing cover fails. Stale installation,
+  limits, graph, invocation, nonce and validated IR fail binding.
+  Execution changes to IR, policy, model, nonce, continuation or exit
+  also fail. The matrix checks settings, files, inventory, sites, slots,
+  rows and outcome. An ordinal swap with repeated declaration spans
+  fails, as does a joint issuer substitution across both envelopes and
+  the process report.
+* B1 exit 11 gives zero provider attempts in the dispatch fixture.
+  It cannot fall back to recording or deadlock replay. Only a separate
+  synthetic `halt` fixture with the independent graph pin from
+  `search/checker.rs` reaches the deadlock boundary. Wrong names,
+  missing pins and foreign graphs also give zero attempts.
+* `B1V1Recheck` quotes a test projection of the three retained matrix
+  packets without reading any preflight answer. Kernel reduction checks
+  the issuer, reclassifies the original input, and checks executed
+  continuation eligibility, enabled policy, state layout and ordered
+  requests. An ineligible graph, wrong issuer or reversed repeated
+  requests fail. This projection tests only those facts. The complete
+  named checks still run through `components` and the full typed wrapper.
 
 The reservation switch, installation and limits, invocation metadata,
 identities, hashes and transport envelopes are test inputs. Run labels
@@ -217,11 +248,14 @@ a private target directory to build the existing Rust example. Run
 `reservation` takes the tools, output and optional mode. Use `observe`
 once for the ordinary child. Its exclusive start marker prevents a
 retry. Subsequent checks use the default `check` mode on the saved
-observations.
+observations. Run `reservation-recheck` with the same arguments as
+`packet` after the matrix retains its packet fixtures.
 
-| Final incremental checks | Modules | Wall seconds | Largest process MiB |
+| Incremental checks | Modules | Wall seconds | Largest process MiB |
 |---|---:|---:|---:|
 | Generic proof and validation | 8 | 3.60 | 976 |
 | Applications and controls | 6 | 12.25 | 1579 |
 | Earlier replay and audit rerun | 3 | 7.42 | 1451 |
-| Reservation projection | 1 | 0.64 | 1000 |
+| Source-only reservation projection | 1 | 5.19 | 960 |
+| Named kernel tests rerun with diagnosis export | 1 | 3.89 | 1543 |
+| Retained packet projection | 1 | 1.17 | 1073 |
