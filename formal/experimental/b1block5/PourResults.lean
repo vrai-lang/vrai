@@ -26,7 +26,9 @@ def Observed (u : Use) : Prop :=
             Saves input u.arg t (x+y) (stage (ambient σ) xs) depth δ
 
 theorem observe {u : Use} (site : At u)
-    (pair : PairAt (cs := d.cs) ⟨0,by decide +kernel⟩ ⟨1,by decide +kernel⟩ u.arg) :
+    {a b : Ident} {p r w q sp : Span}
+    (expr : u.arg = .mk (.binary .add (field a p r) (field b w q)) sp)
+    (big : a.text = "big") (small : b.text = "small") :
     Observed u := by
   obtain ⟨w,_,last,a,_,code,sz,_,done,_,eq,listed,formal,_,room,proof⟩ := site
   have key : u.id.text = a.key := by rw [Pass.Entry.key,eq,w.name]
@@ -40,17 +42,16 @@ theorem observe {u : Use} (site : At u)
     ⟨h.nonempty,h.unique,h.owner,h.source,h.fields,h.columns,h.outer,h.typed⟩
   have rel := schema.start done.built.clean.tags done.built.clean.constants valid
   have fuel := room.evaluator
-  obtain ⟨src,mach⟩ := (result.uniform σ valid).outcome rel pair left right
+  obtain ⟨src,mach⟩ := (result.uniform σ valid).outcome rel expr
+    (i := ⟨0,by decide +kernel⟩) (j := ⟨1,by decide +kernel⟩) big small left right
     (n := 505) (by omega) xs depth δ
   exact ⟨src,mach,saves mach input u.arg⟩
 
 theorem firstResult : Observed first := by
-  apply observe pourFive
-  exact ⟨_,_,_,_,_,_,_,rfl,rfl,rfl⟩
+  exact observe pourFive rfl rfl rfl
 
 theorem secondResult : Observed second := by
-  apply observe pourThree
-  exact ⟨_,_,_,_,_,_,_,rfl,rfl,rfl⟩
+  exact observe pourThree rfl rfl rfl
 
 -- The quantified states cover every integer pair. The original
 -- capacity rectangle is a subset, with no enumeration or reachability

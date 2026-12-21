@@ -17,8 +17,6 @@ structure Result (cs : Columns) (bs : Lex.Names) (ctx : SourceSem.Ctx) (l : Mach
   known : ∀ n, 2 * q.expanded ≤ n → HasType k (SourceSem.tyOf ctx n s.tys e)
   support : ∀ n, 2 * q.expanded ≤ n+1 → SourceSem.support ctx s n e = none
   hint : Hint k (Machine.hint l e)
-  read : ∀ d, q.height ≤ d → ∀ w, w ≠ some Shape.nat →
-    visit d l true (Flat.names bs) w e = some t
   proof : ∀ {Γ}, Scope cs bs Γ → ∀ Φ, ∃ u, shapeOf k = some u ∧ Nonempty (ValueIn Φ Γ t u)
   run : ∀ xs, Flat.Runs ctx s (stage ρ xs) e k q t
 
@@ -57,6 +55,21 @@ theorem Rel.sourceValue (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
   simp only [SourceSem.support,h.source,record,bind,restored,(named h.schema.unique i σ).2.2]
   rfl
 
+theorem Rel.readField (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
+    {x : Ident} (name : x.text = (cs.get i).key) (p sp) :
+    ∀ d, fieldSize.height ≤ d → ∀ w, w ≠ some Shape.nat →
+      visit d l true (Flat.names bs) w (field x p sp) = some (path i) := by
+  obtain ⟨_,col,kind⟩ := h.lookup i
+  intro d hd w nw
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    have safe := (Hint.safe (k := (cs.get i).kind) (.inr kind.symm)).1
+    rw [field,visit]
+    simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,h.schema.outer,
+      name,h.schema.project i,col,Machine.readStored,beq_eq_false_iff_ne.mpr safe,
+      guard,Option.isNone_none,Bool.and_self,ite_true] <;> rfl
+
 theorem Rel.derive (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
     {x : Ident} (name : x.text = (cs.get i).key) (p sp) :
     Result cs bs ctx l s ρ (field x p sp) (cs.get i).kind fieldSize (path i) := by
@@ -73,15 +86,6 @@ theorem Rel.derive (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
     obtain ⟨_,rfl⟩ : ∃ j, n = j+1 := ⟨n-1,by omega⟩
     simp only [field,SourceSem.support,SourceSem.tyOf,name,decl,Option.isSome_some,ite_true]
   · exact .inr (by rw [field,Machine.hint,name,col,kind])
-  · intro d hd w nw
-    cases d with
-    | zero => contradiction
-    | succ d =>
-      have safe := (Hint.safe (k := (cs.get i).kind) (.inr kind.symm)).1
-      rw [field,visit]
-      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,h.schema.outer,
-        name,h.schema.project i,col,Machine.readStored,beq_eq_false_iff_ne.mpr safe,
-        guard,Option.isNone_none,Bool.and_self,ite_true] <;> rfl
   · exact fun a Φ => ⟨_,kind,evidence a i⟩
   · intro xs n hn depth δ
     change 4 ≤ n at hn

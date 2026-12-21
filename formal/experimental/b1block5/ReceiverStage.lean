@@ -57,21 +57,20 @@ theorem Schema.inhabited (a : Schema cs ctx l) : ∃ σ : State cs, Matches σ :
 
 theorem stageFirst (a : Schema cs ctx l) (clean : Pass.Clean l)
     (legal : Lex.allowed p.id.text = true) (kind : Lex.scalar p.ty = some .int)
-    (form : Sum u.arg) {refs}
+    (ih : Derives u.arg) {refs}
     (lex : Lex.resolve 124 (reading cs ctx) false u.arg = some ⟨.int,refs⟩)
     (room : Budget table f u fee size) : ∃ t, Staged cs ctx l u p size t := by
   have all (σ : State cs) (m : Matches σ) :=
-    derive form rfl lex room.measured (a.start clean.tags clean.constants m)
+    (ih rfl lex room.measured (a.start clean.tags clean.constants m)).2
+      255 room.reader (some .int) (by decide)
   obtain ⟨σ,m⟩ := a.inhabited
-  obtain ⟨t,one⟩ := all σ m
+  obtain ⟨t,hit,one⟩ := all σ m
   have ready : Ready (reader l) (p.child u.arg t) :=
-    ⟨legal,kind,rfl,one.read 255 room.reader (some .int) (by decide)⟩
+    ⟨legal,kind,rfl,hit⟩
   have uniform (τ : State cs) (ok : Matches τ) :
       Result cs [] ctx l (initial ctx τ) (ambient τ) u.arg .int size t := by
-    obtain ⟨term,r⟩ := all τ ok
-    have eq := Option.some.inj ((one.read 255 room.reader none (by decide)).symm.trans
-      (r.read 255 room.reader none (by decide)))
-    cases eq
+    obtain ⟨_,hit',r⟩ := all τ ok
+    cases Option.some.inj (hit.symm.trans hit')
     exact r
   refine ⟨t,ready,?_,uniform,?_⟩
   · intro hidden Φ

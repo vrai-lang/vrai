@@ -28,7 +28,6 @@ structure Written (cs : Columns) (h : Header) (ctx : SourceSem.Ctx)
   name : u.id.text = fn.name.text
   params : ∃ ps, fn.params = p.param :: ps
   kind : Lex.scalar p.ty = some .int
-  form : Sum u.arg
   lexical : ∃ refs, Lex.resolve 124 (reading cs ctx) false u.arg = some ⟨.int,refs⟩
 
 -- Tie the child to the first entry of the compiled parameter list.
@@ -76,7 +75,7 @@ theorem atSite (formed : Formed g c h q) (bound : Within q.cost)
     (ready : SourceSem.load g c.model = .ready ctx starts)
     (a : Schema cs ctx base) (clean : Pass.Clean base) (empty : base.functions = [])
     (leaves : ∀ decl ∈ globals h.items, Leaf.Covered decl.body)
-    (w : Written cs h ctx f fn u p) :
+    (w : Written cs h ctx f fn u p) (ih : Derives u.arg) :
     AtSite g c h q cs ctx base f fn u p := by
   obtain ⟨entries,src⟩ := Pass.source formed
   have covered (a : Pass.Entry) (mem : a ∈ entries) : Leaf.Covered a.fn.body :=
@@ -102,6 +101,6 @@ theorem atSite (formed : Formed g c h q) (bound : Within q.cost)
   obtain ⟨_,lex⟩ := w.lexical
   exact ⟨by rw [name]; exact listed.found,
     stageFirst layout ⟨done.built.clean.tags,done.built.clean.constants,done.built.clean.ranges⟩
-      legal w.kind w.form lex room⟩
+      legal w.kind ih lex room⟩
 
 end B1.V1.Receiver

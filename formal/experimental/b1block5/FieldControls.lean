@@ -46,7 +46,7 @@ theorem exampleAt {d : Data} (dOK : Static d) {σ : State d.cs} (m : Matches σ)
     Checked d σ (d.cs.get i).key i (path i) (d.cs.get i).kind (σ i).1 (σ i).2 := by
   have a := dOK.schema.start dOK.tags dOK.constants m
   have r := a.derive i (x := ⟨_,default⟩) rfl default default
-  exact ⟨r.read 2 (by decide) none (by decide),
+  exact ⟨a.readField i (x := ⟨_,default⟩) rfl default default 2 (by decide) none (by decide),
     a.sourceValue i rfl default default 2,Receiver.target a i,rfl,r.infer (Scope.initial _)⟩
 
 theorem positions :

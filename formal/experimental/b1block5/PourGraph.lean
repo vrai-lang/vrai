@@ -70,23 +70,24 @@ def refs (u : Use) :=
   ((Lex.resolve 124 (reading d.cs d.ctx) false u.arg).map Lex.Value.uses).getD []
 
 private theorem written {u : Use} (arm : Inside d.h next u)
-    (name : u.id.text = fn.name.text) (form : Sum u.arg)
+    (name : u.id.text = fn.name.text)
     (lex : Lex.resolve 124 (reading d.cs d.ctx) false u.arg = some ⟨.int,refs u⟩) :
     Written d.cs d.h d.ctx next fn u input :=
-  ⟨arm,rfl,List.mem_of_getElem? (i := 0) (by rfl'),name,⟨fn.params.tail,rfl⟩,rfl,form,_,lex⟩
+  ⟨arm,rfl,List.mem_of_getElem? (i := 0) (by rfl'),name,⟨fn.params.tail,rfl⟩,rfl,_,lex⟩
 
 def At (u : Use) := AtSite graph call d.h q d.cs d.ctx d.l next fn u input
 
-theorem proveSite {u : Use} (w : Written d.cs d.h d.ctx next fn u input) : At u := by
+theorem proveSite {u : Use} (w : Written d.cs d.h d.ctx next fn u input)
+    (ih : Derives u.arg) : At u := by
   obtain ⟨s,within,ready,env,clean,empty,leaves⟩ := setup
-  exact atSite s within ready env.schema clean empty leaves w
+  exact atSite s within ready env.schema clean empty leaves w ih
 
 theorem pourFive : At first :=
-  proveSite (written (inside (i := 4) (by rfl')) rfl
-    (.add (.project _ _ _) (.project _ _ _)) (by rfl'))
+  proveSite (written (inside (i := 4) (by rfl')) rfl (by rfl'))
+    (Derives.add (Derives.project _ _ _) (Derives.project _ _ _))
 
 theorem pourThree : At second :=
-  proveSite (written (inside (i := 5) (by rfl')) rfl
-    (.add (.project _ _ _) (.project _ _ _)) (by rfl'))
+  proveSite (written (inside (i := 5) (by rfl')) rfl (by rfl'))
+    (Derives.add (Derives.project _ _ _) (Derives.project _ _ _))
 
 end B1.V1.Receiver.Pour

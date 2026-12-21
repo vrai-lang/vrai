@@ -10,6 +10,7 @@ run_cmd requireClean ``Receiver.Rel.staged "Receiver.Rel.staged"
 run_cmd requireClean ``Receiver.extend "Receiver.extend"
 run_cmd requireClean ``Receiver.isolated "Receiver.isolated"
 run_cmd requireClean ``Receiver.Result.infer "Receiver.Result.infer"
+run_cmd requireClean ``Receiver.Rel.readField "Receiver.Rel.readField"
 run_cmd requireClean ``Receiver.Rel.derive "Receiver.Rel.derive"
 run_cmd requireClean ``Receiver.Tests.positions "Receiver.Tests.positions"
 run_cmd requireClean ``Receiver.Tests.wrongValue "Receiver.Tests.wrongValue"
@@ -22,6 +23,7 @@ run_cmd requireClean ``Receiver.Tests.shadow "Receiver.Tests.shadow"
 #print axioms Receiver.extend
 #print axioms Receiver.isolated
 #print axioms Receiver.Result.infer
+#print axioms Receiver.Rel.readField
 #print axioms Receiver.Rel.derive
 #print axioms Receiver.Tests.positions
 #print axioms Receiver.Tests.wrongValue
