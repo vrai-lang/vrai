@@ -47,7 +47,14 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat cand/formal/TypedTLA/lean-toolchain)"
+      - name: Restore the installation if this candidate was built before
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/b3/install
+          key: b0-install-cd26ecc94-v1-${{ runner.os }}
       - name: Build the isolated installation from the frozen candidate
+        if: steps.cache.outputs.cache-hit != 'true'
         run: mine/ci/experimental/b0-compare/build_b0_install.sh cand "$RUNNER_TEMP/b3"
       - name: Route decision for the shard
         run: |
@@ -87,7 +94,16 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat cand/formal/TypedTLA/lean-toolchain)"
+      - name: Restore the installations if this candidate was built before
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/root/install
+            ${{ runner.temp }}/legacy
+          key: b0-controls-install-cd26ecc94-v1-${{ runner.os }}
       - name: Build the isolated installation from the frozen candidate
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mine/ci/experimental/b0-compare/build_b0_install.sh cand "$RUNNER_TEMP/root"
           (cd cand/formal/experimental/f0029 && python3 -IB - "$RUNNER_TEMP/legacy" <<'PY'

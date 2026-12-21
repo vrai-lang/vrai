@@ -81,8 +81,8 @@ def route(install: Path, spock_dir: Path, entry: str, model: str, work: Path, ti
     out = work / "route.out"
     secs = round(time.monotonic() - started, 2)
     if run.returncode or not out.is_file():
-        tail = (run.stdout + run.stderr).decode("utf-8", "replace").strip().splitlines()[-3:]
-        return dict(route="load-failure", detail="lean: " + " | ".join(tail)[:300], seconds=secs)
+        text = (run.stdout + run.stderr).decode("utf-8", "replace").strip()
+        return dict(route="load-failure", detail="lean: " + re.sub(r"\s+", " ", text.replace(str(work), "WORK"))[:500], seconds=secs)
     text = out.read_text()
     kind = "budget-exhausted" if text.startswith("exhausted") else text
     return dict(route=kind, detail=text[:300] if kind == "budget-exhausted" else "", seconds=secs)
