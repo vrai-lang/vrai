@@ -32,6 +32,10 @@ class Acceptance(unittest.TestCase):
         self.assertIsNone(chunks.stop(6 * 1024**2, 1024, 20))
         self.assertEqual(chunks.stop(7 * 1024**2 - 1, 1024, 20), "memory")
 
+    def test_deadline_censors_even_a_small_process(self):
+        self.assertEqual(chunks.stop(1024, 512, 90.01), "timeout")
+        self.assertEqual(chunks.stop(7 * 1024**2, 512, 90.01), "memory")
+
 
 if __name__ == '__main__':
     unittest.main()

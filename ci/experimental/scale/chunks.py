@@ -1,6 +1,7 @@
 """One fresh stock kernel process per measurement. Only full proves safety."""
 import re
 import resource
+import signal
 import subprocess
 import sys
 import time
@@ -101,23 +102,31 @@ def run(root: Path, n: int, mode: str) -> None:
                 time.sleep(.01)
     # A fresh Python invocation launches exactly one child. Both Lean threads
     # share its address space. The sum of peak RSS values is conservative.
-    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    child = resource.getrusage(resource.RUSAGE_CHILDREN)
+    peak = child.ru_maxrss
+    cpu = child.ru_utime + child.ru_stime
     monitor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     elapsed = time.monotonic() - start
-    reason = reason or stop(peak, monitor, elapsed)
+    timed_kill = reason == "timeout" and proc.returncode == -signal.SIGKILL
+    reason = stop(peak, monitor, elapsed) or reason
     detail = output.read_text(errors="replace")
     print(detail[-3200:].strip())
-    if reason or proc.returncode:
+    if reason == "memory" or (proc.returncode and not timed_kill):
         raise ValueError(f"{n} {mode}: {reason or proc.returncode}, {elapsed:.3f} s, "
                          f"{peak + monitor} aggregate KiB")
-    audit(detail, required)
     if (wd / "rust-run.json").read_bytes() != data:
         raise ValueError("packet changed during measurement")
     begin, ready = markers.read_text().splitlines()
     markers.rename(wd / (mode + ".markers"))
     quote = (int(ready.removeprefix("ready ")) - int(begin.removeprefix("begin "))) / 1e9
-    print("CHUNKS", n, mode, sha256(data).hexdigest(), THREADS, WIDTH, f"{elapsed:.6f}",
-          f"{quote:.6f}", peak, monitor, peak + monitor)
+    print("PROCESS", n, mode, f"{cpu:.6f} CPU_s", f"{cpu / elapsed:.3f} CPU/wall")
+    fields = (n, mode, sha256(data).hexdigest(), THREADS, WIDTH, f"{elapsed:.6f}",
+              f"{quote:.6f}", peak, monitor, peak + monitor)
+    if reason:
+        print("CENSORED", reason, *fields)
+        raise SystemExit(124)
+    audit(detail, required)
+    print("CHUNKS", *fields)
 
 
 if __name__ == "__main__":
