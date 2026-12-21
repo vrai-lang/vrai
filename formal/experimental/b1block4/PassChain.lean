@@ -63,6 +63,7 @@ theorem Chain.execution {g c h q ctx base previous f u sp input}
     (run : Chain g c h q ctx base previous f u sp input) :
     ∃ last code k, SourceSem.function? ctx f.name.text = some f ∧
       Lex.scalar f.ret = some k ∧
+      first base (globals h.items) = .ok (last,[]) ∧
       reorder last (globals h.items) = .ok last.functions ∧
       last.functions.find? (·.key == f.name.text) = some code ∧
       Executes ctx f k code ∧
@@ -70,7 +71,7 @@ theorem Chain.execution {g c h q ctx base previous f u sp input}
         Machine.resolveInline h.items input = remaining input i.items last state generated := by
   obtain ⟨_,_,pre,b,l,a,prior,qs,t,last,s,_,rfl,_,p,built,_,done,hit,_,_,finish⟩ := run
   refine ⟨last,b.code t,b.kind,hit.original,(s.ordered.mem (a := b) (by simp)).ret,
-    done.ordered,hit.found,?_,finish⟩
+    done.firstPass,done.ordered,hit.found,?_,finish⟩
   intro us vs args ρ depth δ
   exact built.run args ρ SourceSem.budget depth δ p.enclosing.2
 

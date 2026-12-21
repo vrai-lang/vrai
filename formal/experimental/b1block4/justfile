@@ -26,3 +26,11 @@ chain lane lean lib out:
     set -eu; for module in PassCall PassFinish PassChain PassChainAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
     done
+
+chain-inputs install out:
+    python3 -B chain_inputs.py "{{install}}" "{{out}}"
+
+controls lane lean lib out:
+    set -eu; for module in ChainGraphs ChainExamples ChainOutcomes ChainCross ChainRefusals ChainAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block4; \
+    done
