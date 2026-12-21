@@ -6,7 +6,7 @@ on:
       - "formal/experimental/f0029/**"
       - "formal/experimental/certified/CertifiedRun/Driver.lean"
       - "spock/crates/spock/src/certified_strict.rs"
-      - "spock/crates/spock/src/certificate.rs"
+      - "spock/crates/spock_engine/src/cert.rs"
       - "spock/crates/spock/src/certified_strict/order.rs"
       - "spock/crates/spock/src/suite/run.rs"
       - "spock/crates/spock/tests/fixtures/continuation*.spock"

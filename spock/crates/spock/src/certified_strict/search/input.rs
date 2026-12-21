@@ -134,6 +134,9 @@ fn pins(directory: &Path, checker: Option<&Checker>) -> Result<Pins> {
 pub(super) struct Inputs {
     pub files: BTreeMap<String, String>,
     pub edges: Vec<Value>,
+    // For a refinement the loaded program lacks the VM's initial predicate.
+    // Retain it separately so both child events are compared in full.
+    pub before_properties: Option<Program>,
     pub program: Program,
     pub graph: Value,
     pub inventory: RequestInventory,
@@ -150,12 +153,11 @@ impl Inputs {
         // One refinement generates one step and one initial-state property.
         // Capture this shape only to report #608 against the actual VM input.
         // request_keys checks their source sites and the mapping below.
-        let refusal_only = matches!(m.refinements.as_slice(), [r] if r.fairness.is_empty())
+        let refinement_only = matches!(m.refinements.as_slice(), [r] if r.fairness.is_empty())
             && !m.deadlock
             && m.invariants.is_empty()
             && m.step_properties.len() == 1
-            && m.properties.len() == 1
-            && crate::certificate::enabled_through_bind(&program);
+            && m.properties.len() == 1;
         let invariant_only = !m.invariants.is_empty()
             && m.step_properties.is_empty()
             && m.properties.is_empty()
@@ -163,7 +165,7 @@ impl Inputs {
         ensure!(
             m.name == s.model
                 && !local.expect_is_set
-                && (invariant_only || refusal_only)
+                && (invariant_only || refinement_only)
                 && !m.assumptions_only
                 && m.assumptions.is_empty()
                 && m.constraints.is_empty()
@@ -240,7 +242,7 @@ impl Inputs {
             .iter()
             .filter(|item| selected(&item["model"]))
             .collect::<Vec<_>>();
-        let expected = if refusal_only {
+        let expected = if refinement_only {
             let refinement = &m.refinements[0].name;
             json!({
                 "model": s.model, "invariant": [], "step_property": [refinement],
@@ -268,7 +270,14 @@ impl Inputs {
             matches!(bindings.as_slice(), [event] if event.1 == json!([s.model, program.consts, program.types])),
             "export bindings"
         );
-        Ok(Self { files, edges, program, graph, inventory })
+        let before_properties = if refinement_only {
+            let executed = spock_engine::cert::enabled_refusal_program(&program)
+                .context("outside the explicit invariant capture slice")?;
+            Some(std::mem::replace(&mut program, executed))
+        } else {
+            None
+        };
+        Ok(Self { files, edges, before_properties, program, graph, inventory })
     }
 }
 

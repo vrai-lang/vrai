@@ -2787,6 +2787,9 @@ impl<'a> Search<'a, '_> {
         let shared = self.shared;
         let program = shared.program;
         let model = &program.model;
+        if crate::cert::enabled_through_bind(program) {
+            return Err("enabled observes a nested action continuation (#608)".into());
+        }
         if model.view.is_some() {
             return Err("a certificate needs the full graph: the model has a view, so the \
                         search's graph is a quotient (F0014)"

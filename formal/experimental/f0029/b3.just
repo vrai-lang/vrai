@@ -44,6 +44,8 @@ b3-check out:
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock_report --lib --features experimental-evidence evidence::)
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
+        -p spock-cli --test check_one_memory --features experimental-rust-evidence)
+    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"

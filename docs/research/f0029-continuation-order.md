@@ -28,8 +28,8 @@ Eligibility alone establishes no verification result.
 
 ## Enabled through a bind (F0014)
 
-The separate `--certificate` writer inspects the program it passes to
-`spock_engine::certify`. It checks every action expression and follows
+The separate `--certificate` path inspects the search's compiler input
+before constructing the certificate. It checks every action expression and follows
 function calls from those expressions. If an `Enabled` target contains a
 `Bind`, a successful search returns 22 before opening the certificate file.
 Generated refinement predicates already use synthetic bind wrappers.
@@ -39,7 +39,9 @@ guard coverage or other consumers of enabledness.
 
 For the same guard with a single refinement and its generated initial and
 step checks, B3 can capture a refusal even without a named invariant.
-It checks the request sites, exporter inventory, executed IR and packet.
+It checks the request sites and exporter inventory. The parent independently
+lowers the initial-state property and compares both the original and the
+executed IR in full. The packet binds the latter, including the added predicate.
 Refinement packets cannot reach a verifier. The `b3-order` regression requires
 an ordinary success, no legacy file and two fresh strict refusals with the
 independently observed IR digest.

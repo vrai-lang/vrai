@@ -15,7 +15,7 @@ use spock_engine::{
     Options, Outcome,
     cert::{Certificate, Request},
 };
-use spock_ir::{Expr, ExprKind, Program, Step};
+use spock_ir::Program;
 use spock_report::{Disk, Sources};
 
 use crate::{SPEC_ERROR, in_color};
@@ -23,36 +23,6 @@ use crate::{SPEC_ERROR, in_color};
 /// The certificate file's own exit code, after the check's: the check passed but no
 /// certificate was made.
 const NO_CERTIFICATE: u8 = 22;
-
-/// #608. An action can observe the first success of a bound action before
-/// a later fault. Inspect every action and the functions called from its
-/// expressions. The generated refinement predicates themselves use enabled
-/// on synthetic bind wrappers, even for a model with no action guards.
-pub(crate) fn enabled_through_bind(program: &Program) -> bool {
-    let mut pending = Vec::new();
-    let mut seen = vec![false; program.fns.len()];
-    let mut blocked = false;
-    let mut inspect = |expr: &Expr, pending: &mut Vec<_>| match &expr.kind {
-        ExprKind::Enabled(id, _) => {
-            blocked |= program.actions.get(id.index()).is_none_or(|action| {
-                action.body.nodes().any(|step| matches!(step, Step::Bind { .. }))
-            });
-        }
-        ExprKind::Call(id, _) => pending.push(*id),
-        _ => {}
-    };
-    for action in &program.actions {
-        action.body.visit(&mut |e| inspect(e, &mut pending), &mut |_| {});
-    }
-    while let Some(id) = pending.pop() {
-        let Some(visited) = seen.get_mut(id.index()) else { return true };
-        if !*visited {
-            *visited = true;
-            program.fns[id.index()].body.visit(&mut |e| inspect(e, &mut pending));
-        }
-    }
-    blocked
-}
 
 pub(crate) fn run(
     spec: &str,
@@ -77,12 +47,6 @@ pub(crate) fn run(
     print!("{}", spock_report::check(&sources, &report));
     if report.outcome != Outcome::Ok {
         return ExitCode::from(u8::try_from(report.outcome.exit_code()).unwrap_or(SPEC_ERROR));
-    }
-    if enabled_through_bind(program) {
-        eprintln!(
-            "spock check: no certificate: enabled observes a nested action continuation (#608)"
-        );
-        return ExitCode::from(NO_CERTIFICATE);
     }
     let found = request.found.into_inner().expect("the certificate");
     let certificate = match found {

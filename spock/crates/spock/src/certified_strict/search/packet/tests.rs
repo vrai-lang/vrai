@@ -139,6 +139,34 @@ fn same_cover_substitutions(directory: &Path, source: &Path, one: &Captured) -> 
 
 #[test]
 #[ignore = "just b3-integration supplies the isolated B3 installation"]
+fn enabled_refusal_checks_the_generated_initial_predicate() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/continuation_enabled/enabled_through_bind.spock");
+    let run = capture(Path::new(&directory), &source, "test")?;
+    let loaded = run.frozen.inputs.before_properties.as_ref().context("original IR")?;
+    assert_eq!(run.output.status.code(), Some(0));
+    assert_eq!(run.packet()?.program.fns.len(), loaded.fns.len() + 1);
+    let staged = run.stage()?;
+    assert!(!run.check_order(&staged.check(&run)?)?);
+
+    let raw = std::str::from_utf8(&run.output.stderr)?;
+    let prefix = "#273 execution ";
+    let line = raw.lines().find(|s| s.starts_with(prefix)).context("execution")?;
+    let mut event = decode(line.trim_start_matches(prefix).as_bytes())?;
+    let functions = event["program"]["fns"].as_array_mut().context("functions")?;
+    functions.last_mut().context("initial predicate")?["body"]["kind"] = json!({"Bool": true});
+    let mut child = run.output.clone();
+    child.stderr = raw.replacen(line, &format!("{prefix}{event}"), 1).into_bytes();
+    let error =
+        observe::observe(&run.frozen, &child, &run.public).err().expect("changed predicate");
+    assert!(error.to_string().contains("executed program"), "{error}");
+    println!("rejected substituted refinement initial predicate: {error}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "just b3-integration supplies the isolated B3 installation"]
 fn retained_engine_observation_rejects_resealed_substitutions() -> Result<()> {
     let directory = std::env::var("VRAI_B3_INSTALL")?;
     let scratch = std::env::var("VRAI_B3_SCRATCH")?;
