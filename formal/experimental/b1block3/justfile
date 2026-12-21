@@ -2,12 +2,17 @@
 base lane lean lib out:
     just -f ../b1block2/justfile base "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"
     set -eu; for module in ScalarCosts ScalarAdmission ScalarLookup ScalarFormals ScalarHelpers \
-        ScalarSchedule ScalarGlobals ScalarActuals; do \
+        ScalarSchedule ScalarGlobals ScalarActuals ScalarStaging ScalarCall ScalarRoom; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block2; \
     done
 
 typed lane lean lib out:
     set -eu; for module in TypedFrame TypedParams TypedLet TypedAudit; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
+    done
+
+flat lane lean lib out:
+    set -eu; for module in FlatLeaf FlatArithmetic FlatIf FlatSource FlatBlock FlatRoutes FlatControls FlatAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block3; \
     done
 
