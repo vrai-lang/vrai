@@ -1,0 +1,22 @@
+# Private build directory and shared read-only merged library.
+graphs install out:
+    just -f ../b1block5/justfile graphs "{{install}}" "{{out}}"
+
+base lane lean lib out:
+    set -eu; for group in base fields sums calls pours; do \
+        just -f ../b1block5/justfile "$group" "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}"; \
+    done
+
+composition lane lean lib out:
+    set -eu; for module in ScalarPrefix ScalarComposition; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 602a4e255 -- :/ ':(top,exclude)formal/experimental/b1block6' \
+        ':(top,exclude)formal/experimental/b1block5/ReceiverSum.lean' \
+        ':(top,exclude)formal/experimental/b1block5/ReceiverArgs.lean' \
+        ':(top,exclude)formal/experimental/b1block5/ReceiverCall.lean' \
+        ':(top,exclude)formal/experimental/b1block5/ReceiverLookup.lean'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block6-freeze.json"
+    cmp "{{out}}/block6-freeze.json" "{{root}}/freeze.json"

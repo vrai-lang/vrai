@@ -35,7 +35,7 @@ theorem arguments (fields : env.fields = cs.map Column.binder)
     (read : es.mapM (readArg env n) = some vs)
     (prices : es.mapM (priceArg table m flat) = some qs)
     (sorts : vs.map Lex.Value.kind = bs.map Lex.Binder.kind)
-    (parts : ∀ arg ∈ es, Derives (SourceSem.argValue arg))
+    (parts : ∀ arg ∈ es, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg))
     (room : ∀ q ∈ qs, q.height ≤ d ∧ ∀ j, 2 * cost.expanded ≤ j+1 → 2 * q.expanded ≤ j) :
     ∃ as : List Child, ps = as.map Child.param ∧ es = as.map Child.input ∧
       bs = as.map Child.binder ∧ formalHints bs = as.map Child.formal ∧
@@ -86,9 +86,8 @@ theorem arguments (fields : env.fields = cs.map Column.binder)
             · contradiction
         obtain ⟨ty,expected⟩ := shape
         have safe := (Hint.safe (k := v.kind) (.inr expected.symm)).1
-        have child : Derives e := part
-        obtain ⟨term,hit,r⟩ := (child fields (n := n) lex (table := table) (m := m)
-          (flat := flat) charge h).2 d hd _ safe
+        have child : ReadAt cs ctx l env table n m flat e := part
+        obtain ⟨term,hit,r⟩ := (child fields lex charge h).2 d hd _ safe
         let a : Child := ⟨x,t,sp,v.kind,ty,e,term⟩
         refine ⟨a :: as,rfl,rfl,congrArg (a.binder :: ·) names,?_,
           List.forall_mem_cons.mpr ⟨⟨⟨legal,kind,expected,hit⟩,?_,?_⟩,all⟩⟩

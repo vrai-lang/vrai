@@ -6,11 +6,11 @@ open Surface F0029 Strict
 
 open Machine (Shape visit operandHint)
 
--- The expression induction hypothesis, quantified over arbitrary input
--- environments, layouts and budgets. The term may depend on the actual
--- reader request, as it does in the existing receiver-free theorem.
-def Derives (e : Expr) : Prop :=
-  ∀ {cs : Columns} {ctx l s ρ} {σ : State cs} {env : Lex.Env} {v table q n m flat},
+-- An actual is read in one caller prefix and full source context.
+-- Runtime environments and reader requests remain universally quantified.
+def ReadAt (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout) (env : Lex.Env)
+    (table : Table) (n m : Nat) (flat : Bool) (e : Expr) : Prop :=
+  ∀ {s ρ} {σ : State cs} {v q},
     env.fields = cs.map Column.binder →
     Lex.resolve n env false e = some v → measure table m false flat e = some q →
     Rel cs env.vars ctx l s ρ σ →
@@ -18,6 +18,10 @@ def Derives (e : Expr) : Prop :=
     ∀ d, q.height ≤ d → ∀ w, w ≠ some Shape.nat →
       ∃ t, visit d l true (Flat.names env.vars) w e = some t ∧
         Result cs env.vars ctx l s ρ e v.kind q t
+
+-- The old context-independent fragment specializes at any prefix.
+def Derives (e : Expr) : Prop :=
+  ∀ {cs ctx l env table n m flat}, ReadAt cs ctx l env table n m flat e
 
 variable {cs : Columns} {l : Machine.Layout} {e a b : Expr}
 
@@ -37,7 +41,7 @@ private theorem ints {a b k op} (choice : op = BinaryOp.add ∨ op = .sub)
 -- No reimplementation of paths, arithmetic, blocks or conditional routes.
 -- Deterministic visit identifies the emitted term after any hidden prefix.
 theorem Derives.flat (part : Flat.Slice e) : Derives e := by
-  intro cs ctx l s ρ σ env v table q n m flat _ lex cost h
+  intro cs ctx l env table n m flat s ρ σ v q _ lex cost h
   have r := Flat.derive (ctx := ctx) part lex cost h.locals
   refine ⟨r.hint,?_⟩
   intro d hd w nw
@@ -57,7 +61,7 @@ theorem Derives.flat (part : Flat.Slice e) : Derives e := by
     exact ev'
 
 theorem Derives.project (x p sp) : Derives (field x p sp) := by
-  intro cs ctx l s ρ σ env v table q n m flat fields lex cost h
+  intro cs ctx l env table n m flat s ρ σ v q fields lex cost h
   cases n <;> first | contradiction | cases m <;> first | contradiction | skip
   simp only [field,Lex.resolve,Lex.read,fields,bind,Option.bind_eq_some_iff,
     Option.pure_def,Option.some.injEq] at lex
@@ -74,12 +78,12 @@ private theorem operand (h : Hint .int (Machine.hint l a)) :
   · decide
   · exact h.safe.1
 
-private theorem arithmetic {sp op} (choice : op = BinaryOp.add ∨ op = .sub)
-    (ihA : Derives a) (ihB : Derives b) :
-    Derives (.mk (.binary op a b) sp) := by
-  intro cs ctx l s ρ σ env v table q n m flat fields lex cost h
-  cases n <;> first | contradiction | cases m <;> first | contradiction | skip
-  rename_i n m
+theorem ReadAt.arithmetic {ctx env table n m flat sp op}
+    (choice : op = BinaryOp.add ∨ op = .sub)
+    (ihA : ReadAt cs ctx l env table n m flat a)
+    (ihB : ReadAt cs ctx l env table n m flat b) :
+    ReadAt cs ctx l env table (n+1) (m+1) flat (.mk (.binary op a b) sp) := by
+  intro s ρ σ v q fields lex cost h
   simp only [Lex.resolve,bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at lex
   obtain ⟨x,hx,y,hy,k,hit,rfl⟩ := lex
   obtain ⟨ka,kb,rfl⟩ := ints choice hit
@@ -112,6 +116,12 @@ private theorem arithmetic {sp op} (choice : op = BinaryOp.add ∨ op = .sub)
       bind,Option.bind_some,Option.pure_def]
     rcases left.1 with eq | eq <;> rw [eq] <;> simp only [shapeOf] <;>
       split <;> first | rfl | exact False.elim (scalar _ _ rfl)
+
+private theorem arithmetic {sp op} (choice : op = BinaryOp.add ∨ op = .sub)
+    (ihA : Derives a) (ihB : Derives b) : Derives (.mk (.binary op a b) sp) := by
+  intro cs ctx l env table n m flat s ρ σ v q fields lex cost h
+  cases n <;> first | contradiction | cases m <;> first | contradiction | skip
+  exact ReadAt.arithmetic choice (@ihA _ _ _ _ _ _ _ _) (@ihB _ _ _ _ _ _ _ _) fields lex cost h
 
 theorem Derives.add {sp} (ihA : Derives a) (ihB : Derives b) :
     Derives (.mk (.binary .add a b) sp) :=

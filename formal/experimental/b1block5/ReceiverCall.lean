@@ -63,7 +63,7 @@ private theorem callAt (link : Linked a u ctx env table prior l)
     (fields : env.fields = cs.map Column.binder)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
-    (parts : ∀ arg ∈ u.args, Derives (SourceSem.argValue arg))
+    (parts : ∀ arg ∈ u.args, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg))
     (h : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
     ∃ f t, Machine.scopedValue prior false a.fn = some f ∧
       l.functions.find? (·.key == u.id.text) = some f ∧
@@ -146,11 +146,11 @@ structure Invocation (cs : Columns) (bs : Lex.Names) (ctx : SourceSem.Ctx)
   uniform : ∀ {s ρ} {σ : State cs}, Rel cs bs ctx l s ρ σ →
     Result cs bs ctx l s ρ u.expr k q t
 
-theorem invoke (link : Linked a u ctx env table prior l)
+theorem invokeAt (link : Linked a u ctx env table prior l)
     (fields : env.fields = cs.map Column.binder)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
-    (parts : ∀ arg ∈ u.args, Derives (SourceSem.argValue arg))
+    (parts : ∀ arg ∈ u.args, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg))
     (seed : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
     ∃ t, Invocation cs env.vars ctx prior l a u d w v.kind q t := by
   obtain ⟨f,t,decl,found,app,hit,one⟩ := callAt link fields lex cost parts seed read nw
@@ -159,5 +159,16 @@ theorem invoke (link : Linked a u ctx env table prior l)
   obtain ⟨_,_,_,_,_,hit',r⟩ := callAt link fields lex cost parts h read nw
   cases Option.some.inj (hit.symm.trans hit')
   exact r
+
+-- Context-independent arguments are a special case.
+theorem invoke (link : Linked a u ctx env table prior l)
+    (fields : env.fields = cs.map Column.binder)
+    (lex : Lex.resolve (n+1) env false u.expr = some v)
+    (cost : measure table (m+1) false flat u.expr = some q)
+    (parts : ∀ arg ∈ u.args, Derives (SourceSem.argValue arg))
+    (seed : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
+    ∃ t, Invocation cs env.vars ctx prior l a u d w v.kind q t := by
+  exact invokeAt link fields lex cost (fun arg mem => @parts arg mem cs ctx l env table n m flat)
+    seed read nw
 
 end B1.V1.Receiver

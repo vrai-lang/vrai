@@ -19,7 +19,7 @@ variable {g : Graph} {c : _root_.Scope.Invocation} {h : Header} {q : Candidate}
   {base last l : Machine.Layout} {ctx : SourceSem.Ctx} {starts}
   {xs : List Pass.Entry} {u : Leaf.Site} {fn : FnItem}
 
-private theorem signatures {ys : List Pass.Entry} (all : ∀ a ∈ ys, Pass.Recorded a) :
+theorem signatures {ys : List Pass.Entry} (all : ∀ a ∈ ys, Pass.Recorded a) :
     (ys.map Pass.Entry.fn).mapM signature = some (ys.map Pass.Entry.signature) := by
   induction ys with
   | nil => rfl
