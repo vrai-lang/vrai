@@ -224,8 +224,9 @@ not just `¬ Safe`, which also holds of an unloadable model.
   (choice 5). The claim JSON carries `model`, `run` and `result`, but not
   the graph digests.
 - **G8.** D1's copy check needs all 707 legacy modules compiled from
-  cd26ecc94. The first full run is in progress on the audit lane, using
-  `legacy_all.sh`. Until it passes, or Ops runs it, D1 covers forbidden
+  cd26ecc94. That is 688 builds against the installation. The audit lane
+  stopped its run after 88, because the load gate held it most of the
+  time. It goes to Ops (section 7). Until then, D1 covers forbidden
   references but not copies.
 - **G9.** The dependency inventories are not a sign item. They are per
   packet, about 28000 lines each, and they exist only in scratch. Before
@@ -248,17 +249,24 @@ not just `¬ Safe`, which also holds of an unloadable model.
 | Dependency audit, nine roots × 2 | `/private/tmp/vrai-577-a3/b0/src/audit-b0_{safe,bad}`, `audit.sh` (`1c0753e7…`), `legacy.sh` (`bde43866…`) | scratch: 0 forbidden, 0 copies |
 | Dependency controls and red-before | `/private/tmp/vrai-577-a3/b0/c5.log`, `/private/tmp/vrai-577-a3/b0/fix2/` | scratch: CONTROLS PASS; red on the pre-fix checker |
 | Legacy coverage red | `b50f5b087` accepted the installation with 23 legacy modules (`audit-b0_safe/run/legacy.txt`). The list checker refuses it with 685 missing (`cov-install`). | scratch |
-| Full legacy build for D1 | `/private/tmp/vrai-577-a3/b0/src/legacy_all.log`, `legacy_all.sh` | scratch: in progress (G8) |
+| Full legacy build for D1 | `/private/tmp/vrai-577-a3/b0/src/legacy_all.log`, `legacy_all.sh` | scratch: stopped at 88 of 688 (G8); Ops to run |
 
-Ops commands. The install comes first, from `formal/experimental/f0029`
-at cd26ecc94. Then compile the four leaves per packet as `versioned`
-does, or use `build.sh`. For D1, compile all 707 legacy modules into a
-clone of the installation's module tree (`legacy_all.sh`). Then:
+Ops commands. The scripts are in `/private/tmp/vrai-577-a3/b0/src/`.
+Their SHA-256 prefixes are:
+
+- `build.sh` `98aed3b668bdd1a6`: the sealed install and both packet
+  directories;
+- `legacy_all.sh` `5b65a2f8e06e7e64`, with `legacy_all_order.py`
+  `296ad5b296ed8313` and `legacy_targets.txt`: all 707 legacy modules
+  and their closure, compiled into the `merged` clone. It skips modules
+  already built, so it resumes the stopped run;
+- `ops_d1.sh` `5ff67756e4da53a9`: D1 on both packets, with
+  `b0-v1-source.conf`.
 
 ```
 cd formal/experimental/f0029   # claude/b0-statement-audit
-just experimental-statement-audit-b0 $RUNNER <build> <out>
+just experimental-statement-audit-b0 $RUNNER <build> <out>   # expect B0 STATEMENT AUDIT PASS
 cd formal/experimental/b0dep   # claude/b0-dep-audit at fc94282d8
-python3 -B dep_audit.py audit $RUNNER <packet>:<merged> b0-v1-source.conf <out>
-just experimental-b0-dep-controls $RUNNER <m82-family-modules> <out>
+python3 -B dep_audit.py audit $RUNNER <packet>:<merged> b0-v1-source.conf <out>   # or ops_d1.sh
+just experimental-b0-dep-controls $RUNNER <m82-family-modules> <out>   # expect CONTROLS PASS
 ```
