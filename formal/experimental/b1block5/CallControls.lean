@@ -90,14 +90,14 @@ private theorem check {u z} {f : FnItem} (mem : f ∈ globals d.h.items)
   obtain ⟨xs,last,src,bound,done,⟨_,ready⟩,a,scope,leaves⟩ := setup
   obtain ⟨_,_,_,_,link⟩ := locate src bound ready done mem name (leaves _ mem)
     (l := push last "x" none) rfl d.cs [b]
-  obtain ⟨t,r⟩ := invoke link rfl lex cost args a (d := 15) room.1 (w := none) (by decide)
+  obtain ⟨t,r⟩ := invoke link (by rfl) lex cost args a.runtime (d := 15) room.1 (w := none) (by decide)
   refine ⟨srcValue,xs,last,t,src,done,r.visit,?_,?_⟩
   · intro Φ
     obtain ⟨_,eq,ev⟩ := r.infer scope Φ
     cases Option.some.inj eq
     exact ev
   · intro hidden depth δ
-    have run := (r.uniform a).run hidden 32 room.2 depth δ
+    have run := (r.uniform a.runtime).run hidden 32 room.2 depth δ
     rw [srcValue] at run
     generalize Machine.Term.evalIn .. = v at run ⊢
     cases z with

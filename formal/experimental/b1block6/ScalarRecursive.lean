@@ -3,20 +3,20 @@ import ScalarBranch
 namespace B1.V1.Receiver
 open Surface F0029 Strict
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {pre : List Pass.Entry} {e : Expr} {n m : Nat} {flat : Bool}
 
 -- Induct on measurement depth, keeping both the lexical depth and
 -- the local context general. Calls descend through the caller's actuals,
 -- while an ordered block instantiates the same IH at each extended scope.
 theorem recursive (lib : Prefix ctx l env table pre) :
-    ReadAt cs ctx l env table n m flat e := by
+    ReadAt mode ctx l env table n m flat e := by
   induction m generalizing n e flat l env with
   | zero =>
-    intro _ _ _ _ _ _ _ cost
+    intro _ _ _ _ _ _ cost
     contradiction
   | succ m ih =>
-    intro s ρ σ v q fields lex fee h
+    intro s ρ v q fields lex fee h
     cases n with
     | zero => contradiction
     | succ n =>
@@ -46,13 +46,13 @@ theorem recursive (lib : Prefix ctx l env table pre) :
         exact ReadAt.call (u := ⟨id,path,head,span,args⟩) lib
           (fun _ _ => ih lib) fields lex paid h
 
-theorem compile {s ρ} {σ : State cs} {v q d w}
+theorem compile {s ρ} {v q d w}
     (lib : Prefix ctx l env table pre)
-    (fields : env.fields = cs.map Column.binder)
+    (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve n env false e = some v)
     (cost : measure table m false flat e = some q)
-    (seed : Rel cs env.vars ctx l s ρ σ) (room : q.height ≤ d) (safe : w ≠ some .nat) :
-    ∃ t, Emitted cs ctx l env.vars e v.kind q d w t := by
+    (seed : Runtime mode env.vars ctx l s ρ) (room : q.height ≤ d) (safe : w ≠ some .nat) :
+    ∃ t, Emitted mode ctx l env.vars e v.kind q d w t := by
   exact ReadAt.emit (recursive lib) fields lex cost seed room safe
 
 end B1.V1.Receiver

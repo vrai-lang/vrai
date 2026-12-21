@@ -4,7 +4,7 @@ namespace B1.V1.Receiver
 open F0029 Strict
 open Machine (Context ValueIn ofScalar)
 
-variable {cs : Columns} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
+variable {mode : Mode} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
   {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {d : Nat} {cost : Size}
   {Γ : Context} {Φ : Machine.Signatures} {as : List Child} {body : Machine.Term} {t : Machine.Shape}
 
@@ -13,8 +13,8 @@ private def Slots (as : List Child) (Γ : Context) :=
 
 -- The continuation gets every saved slot and the preservation of
 -- pre-existing slots outside this suffix. No formal is visible yet.
-private theorem store (args : ∀ a ∈ as, Argument cs bs ctx l s ρ d cost a)
-    (typed : Typed bs s ρ l) (align : Scope cs bs Γ)
+private theorem store (args : ∀ a ∈ as, Argument mode bs ctx l s ρ d cost a)
+    (typed : Typed bs s ρ l) (align : ContextOK mode bs Γ)
     (unique : (as.map (fun a => a.id.text)).Nodup)
     (next : ∀ Δ, Slots as Δ →
       (∀ x ∉ as.map (fun a => a.id.text), Δ (temp x) = Γ (temp x)) →
@@ -73,12 +73,12 @@ private theorem restore {reader} (ready : ∀ a ∈ as, Ready reader a) (slots :
 -- The free body's original proof only sees the formals, even though
 -- the enclosing argument expressions need a receiver-bearing context.
 theorem callEvidence {f : Machine.Function} {us vs k}
-    (args : ∀ a ∈ as, Argument cs bs ctx l s ρ d cost a)
+    (args : ∀ a ∈ as, Argument mode bs ctx l s ρ d cost a)
     (typed : Typed bs s ρ l) (params : Parameters (as.map Child.param) us vs)
     (nd : (keys vs).Nodup) (names : vars vs = as.map Child.binder)
     (hints : formalHints (vars vs) = as.map Child.formal)
     (result : shapeOf k = some f.result) (proof : Flat.Evidence (vars vs) k f.body)
-    (align : Scope cs bs Γ) (Φ) :
+    (align : ContextOK mode bs Γ) (Φ) :
     Nonempty (ValueIn Φ Γ (inlineCall (as.map Child.binding) f) f.result) := by
   have unique : (as.map (fun a => a.id.text)).Nodup := by
     simpa [keys,names,List.map_map,Function.comp_def,Child.binder] using nd

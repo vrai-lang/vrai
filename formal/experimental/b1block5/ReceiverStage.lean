@@ -32,7 +32,7 @@ structure Staged (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
     ∃ v : Machine.ValueIn Φ Γ (.ascribe .int t) .int,
       Machine.inferIn Φ Γ (.ascribe .int t) = some ⟨_,v⟩
   uniform : ∀ σ : State cs, Matches σ →
-    Result cs [] ctx l (initial ctx σ) (ambient σ) u.arg .int q t
+    Result (.method cs) [] ctx l (initial ctx σ) (ambient σ) u.arg .int q t
   strict : ∀ σ : State cs, Matches σ → ∀ xs depth δ,
     let a := atArg ctx (initial ctx σ) depth δ
     let ρ := stage (ambient σ) xs
@@ -61,14 +61,14 @@ theorem stageFirst (a : Schema cs ctx l) (clean : Pass.Clean l)
     (lex : Lex.resolve 124 (reading cs ctx) false u.arg = some ⟨.int,refs⟩)
     (room : Budget table f u fee size) : ∃ t, Staged cs ctx l u p size t := by
   have all (σ : State cs) (m : Matches σ) :=
-    (ih rfl lex room.measured (a.start clean.tags clean.constants m)).2
+    (ih (by rfl) lex room.measured (a.start clean.tags clean.constants m).runtime).2
       255 room.reader (some .int) (by decide)
   obtain ⟨σ,m⟩ := a.inhabited
   obtain ⟨t,hit,one⟩ := all σ m
   have ready : Ready (reader l) (p.child u.arg t) :=
     ⟨legal,kind,rfl,hit⟩
   have uniform (τ : State cs) (ok : Matches τ) :
-      Result cs [] ctx l (initial ctx τ) (ambient τ) u.arg .int size t := by
+      Result (.method cs) [] ctx l (initial ctx τ) (ambient τ) u.arg .int size t := by
     obtain ⟨_,hit',r⟩ := all τ ok
     cases Option.some.inj (hit.symm.trans hit')
     exact r

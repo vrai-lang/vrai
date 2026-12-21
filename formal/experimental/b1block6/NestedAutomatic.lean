@@ -14,8 +14,8 @@ def inner (l : Machine.Layout) := push l x.name (Machine.hint l init)
 structure Generated (l : Machine.Layout) (t : Machine.Term) : Prop where
   fields : Schema d.cs d.ctx l
   clean : Pass.Clean l
-  introTerm : Emitted d.cs d.ctx l [] init .int start 256 none t
-  rhs : ∀ a ∈ writes, ∃ u, Emitted d.cs d.ctx (inner l) [x] a.2 (kind a)
+  introTerm : Emitted (.method d.cs) d.ctx l [] init .int start 256 none t
+  rhs : ∀ a ∈ writes, ∃ u, Emitted (.method d.cs) d.ctx (inner l) [x] a.2 (kind a)
     (charge a.2) 256 ((inner l).columns.lookup a.1.text) u
 
 theorem automatic :
@@ -37,10 +37,10 @@ theorem automatic :
   obtain ⟨depth,fuel⟩ := room
   unfold SourceSem.budget at fuel
   have lib := Prefix.full src bound ready done.built (l := l) rfl leaves d.cs []
-  obtain ⟨t,r⟩ := Receiver.compile lib rfl lex cost seed (d := 256)
+  obtain ⟨t,r⟩ := Receiver.compile lib (by rfl) lex cost seed.runtime (d := 256)
     (by omega) (w := none) (by decide)
   refine ⟨t,fields,clean,r,?_⟩
-  have val := r.uniform seed
+  have val := r.uniform seed.runtime
   have rel := (extend seed (Scope.initial _) step (.int 0)
     (val.known 511 (by omega)) val.hint rfl).1
   have ext := Prefix.full src bound ready done.built (l := inner l) rfl leaves d.cs [x]
@@ -51,7 +51,7 @@ theorem automatic :
     rw [fields.columns]
     rfl
   rw [hit]
-  exact Receiver.compile ext rfl lexical fee rel (by omega) safe
+  exact Receiver.compile ext (by rfl) lexical fee rel.runtime (by omega) safe
 
 -- A projection through the real local binding, before assembling the
 -- complete simultaneous update. runBody uses 512 for the outer block,
@@ -77,7 +77,7 @@ theorem Generated.project {l t} (g : Generated l t) {a} (mem : a ∈ writes) :
   have initRoom : 2 * start.expanded ≤ 511 := by omega
   have rhsRoom : 2 * (charge a.2).expanded ≤ 509 := by omega
   have h := g.fields.start g.clean.tags g.clean.constants ok
-  have first := g.introTerm.uniform h
+  have first := g.introTerm.uniform h.runtime
   have v := first.run xs 511 initRoom depth δ
   unfold compute
   dsimp only
@@ -91,6 +91,6 @@ theorem Generated.project {l t} (g : Generated l t) {a} (mem : a ∈ writes) :
     | int i =>
       have r := (extend (h.staged xs) (Scope.initial _) step (.int i)
         (first.known 511 initRoom) first.hint rfl).1
-      exact (ev.uniform r).run [] 509 rhsRoom depth δ
+      exact (ev.uniform r.runtime).run [] 509 rhsRoom depth δ
 
 end B1.V1.Receiver.Nested

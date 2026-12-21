@@ -41,7 +41,7 @@ def target (b : Bool) := (ambient (state b)).extend x.name (.int 7)
 
 def Seen (e : Expr) (w : Option Machine.Shape) (raw b : Bool) (ans : TypedTLA.EvalRes) : Prop :=
   ∃ last term, Pass.first d.l (globals d.h.items) = .ok (last,[]) ∧
-    Emitted d.cs d.ctx (inner (actionLayout last [])) [x] e .int (charge e) 256 w term ∧
+    Emitted (.method d.cs) d.ctx (inner (actionLayout last [])) [x] e .int (charge e) 256 w term ∧
     inlineTerm term = some raw ∧ ∀ xs depth δ,
       term.evalIn depth δ (stage (target b) xs) = ans
 
@@ -57,17 +57,17 @@ private theorem see {e w raw b ans}
   obtain ⟨_,bound,⟨_,ready⟩,_⟩ := original
   obtain ⟨_,g⟩ := all []
   have h := g.fields.start g.clean.tags g.clean.constants (valid b)
-  have introTerm := g.introTerm.uniform h
+  have introTerm := g.introTerm.uniform h.runtime
   have rel := (extend h (Scope.initial _) initializer.2.2.2.2 (.int 7)
     (introTerm.known 511 (by decide +kernel)) introTerm.hint rfl).1
   have lib := Prefix.full src bound ready done.built (l := inner (actionLayout last []))
     rfl leaves d.cs [x]
-  obtain ⟨t,r⟩ := Receiver.compile lib rfl lex fee rel room.1 safe
+  obtain ⟨t,r⟩ := Receiver.compile lib (by rfl) lex fee rel.runtime room.1 safe
   refine ⟨last,t,done.firstPass,r,?_,fun ys depth δ =>
-    value _ ((r.uniform rel).run ys 509 room.2 depth δ)⟩
+    value _ ((r.uniform rel.runtime).run ys 509 room.2 depth δ)⟩
   unfold route at path
   rw [done.firstPass] at path
-  change (Machine.visit 256 _ _ (Flat.names (globalsEnv d.h d.cs [x]).vars) _ _).bind inlineTerm = some raw at path
+  change (Machine.visit 256 _ (Mode.method d.cs).recv (Flat.names (globalsEnv d.h d.cs [x]).vars) _ _).bind inlineTerm = some raw at path
   rw [r.read] at path
   exact path
 

@@ -4,12 +4,12 @@ namespace B1.V1.Receiver
 open Surface F0029 Strict
 open Machine (operandHint)
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {n m : Nat} {flat : Bool} {a b : Expr} {sp : Span}
 
-theorem ReadAt.negate (child : ReadAt cs ctx l env table n m flat a) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat (.mk (.unary .not a) sp) := by
-  intro s ρ σ v q fields lex cost rel
+theorem ReadAt.negate (child : ReadAt mode ctx l env table n m flat a) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat (.mk (.unary .not a) sp) := by
+  intro s ρ v q fields lex cost rel
   simp only [Lex.resolve,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at lex
   obtain ⟨x,hx,_,kind,rfl⟩ := lex
   simp only [measure,bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at cost
@@ -77,10 +77,10 @@ private theorem compareRuns {op s ρ k u v ta tb}
         | simp only [ne_eq,decide_not,← eq]; exact .ok (.flag _)
 
 theorem ReadAt.compare {op} (which : op = BinaryOp.eq ∨ op = .ne)
-    (ihA : ReadAt cs ctx l env table n m flat a)
-    (ihB : ReadAt cs ctx l env table n m flat b) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat (.mk (.binary op a b) sp) := by
-  intro s ρ σ v q fields lex cost rel
+    (ihA : ReadAt mode ctx l env table n m flat a)
+    (ihB : ReadAt mode ctx l env table n m flat b) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat (.mk (.binary op a b) sp) := by
+  intro s ρ v q fields lex cost rel
   simp only [Lex.resolve,bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at lex
   obtain ⟨x,hx,y,hy,k,hit,rfl⟩ := lex
   have kinds : x.kind = y.kind ∧ k = .flag := by

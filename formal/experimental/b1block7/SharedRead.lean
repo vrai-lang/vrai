@@ -74,15 +74,15 @@ theorem deriveShared (read : Lex.resolve n env false e = some v)
           rw [kb,← eq_of_beq eq] at right
           exact Flat.conditional guardRead left right
 
-variable {cs : Columns} {σ : State cs}
+variable {mode : Mode}
 
 theorem ReadAt.shared (shared : Machine.shared l (Flat.names env.vars) e = true) :
-    ReadAt cs ctx l env table n m flat e := by
-  intro s ρ σ v q _ read fee h
+    ReadAt mode ctx l env table n m flat e := by
+  intro s ρ v q _ read fee h
   have r := deriveShared (ctx := ctx) read fee h.locals shared
   refine ⟨r.hint,?_⟩
   intro d hd w safe
-  obtain ⟨t,hit,proof,run⟩ := r.read d hd true w safe
+  obtain ⟨t,hit,proof,run⟩ := r.read d hd mode.recv w safe
   refine ⟨t,hit,r.known,?_,r.hint,fun scope Φ => proof scope.locals Φ,?_⟩
   · intro j bound
     have ok := run (j+1) bound 0 (fun _ => none)
@@ -93,21 +93,21 @@ theorem ReadAt.shared (shared : Machine.shared l (Flat.names env.vars) e = true)
     · assumption
   · intro xs
     have again := deriveShared (ctx := ctx) read fee (h.staged xs).locals shared
-    obtain ⟨_,hit',_,run'⟩ := again.read d hd true w safe
+    obtain ⟨_,hit',_,run'⟩ := again.read d hd mode.recv w safe
     cases Option.some.inj (hit.symm.trans hit')
     exact run'
 
 -- A child proof is uniform in values. Determinism of visit keeps the
 -- compiled suffix fixed across the static seed and every successful run.
-theorem ReadAt.emit {v q d w} (rule : ReadAt cs ctx l env table n m flat e)
-    (fields : env.fields = cs.map Column.binder)
+theorem ReadAt.emit {v q d w} (rule : ReadAt mode ctx l env table n m flat e)
+    (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve n env false e = some v)
     (fee : measure table m false flat e = some q)
-    (seed : Rel cs env.vars ctx l s ρ σ) (room : q.height ≤ d) (safe : w ≠ some .nat) :
-    ∃ t, Emitted cs ctx l env.vars e v.kind q d w t := by
+    (seed : Runtime mode env.vars ctx l s ρ) (room : q.height ≤ d) (safe : w ≠ some .nat) :
+    ∃ t, Emitted mode ctx l env.vars e v.kind q d w t := by
   obtain ⟨t,hit,r⟩ := (rule fields lex fee seed).2 d room w safe
   refine ⟨t,hit,fun scope Φ => r.infer scope Φ,?_⟩
-  intro s' ρ' σ' h
+  intro s' ρ' h
   obtain ⟨_,hit',res⟩ := (rule fields lex fee h).2 d room w safe
   cases Option.some.inj (hit.symm.trans hit')
   exact res

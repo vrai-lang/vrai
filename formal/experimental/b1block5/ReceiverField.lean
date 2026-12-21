@@ -11,16 +11,16 @@ variable {cs : Columns} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layo
 
 -- The same emitted term works under every prior hidden argument prefix.
 -- Receiver-free Flat.Derived remains unchanged.
-structure Result (cs : Columns) (bs : Lex.Names) (ctx : SourceSem.Ctx) (l : Machine.Layout)
+structure Result (mode : Mode) (bs : Lex.Names) (ctx : SourceSem.Ctx) (l : Machine.Layout)
     (s : SourceSem.Env) (ρ : TypedTLA.ValEnv) (e : Expr) (k : Lex.Kind) (q : Size)
     (t : Term) : Prop where
   known : ∀ n, 2 * q.expanded ≤ n → HasType k (SourceSem.tyOf ctx n s.tys e)
   support : ∀ n, 2 * q.expanded ≤ n+1 → SourceSem.support ctx s n e = none
   hint : Hint k (Machine.hint l e)
-  proof : ∀ {Γ}, Scope cs bs Γ → ∀ Φ, ∃ u, shapeOf k = some u ∧ Nonempty (ValueIn Φ Γ t u)
+  proof : ∀ {Γ}, ContextOK mode bs Γ → ∀ Φ, ∃ u, shapeOf k = some u ∧ Nonempty (ValueIn Φ Γ t u)
   run : ∀ xs, Flat.Runs ctx s (stage ρ xs) e k q t
 
-theorem Result.infer (r : Result cs bs ctx l s ρ e k q t) (a : Scope cs bs Γ) (Φ) :
+theorem Result.infer {mode : Mode} (r : Result mode bs ctx l s ρ e k q t) (a : ContextOK mode bs Γ) (Φ) :
     ∃ u, shapeOf k = some u ∧ ∃ v : ValueIn Φ Γ t u, Machine.inferIn Φ Γ t = some ⟨u,v⟩ := by
   obtain ⟨u,eq,⟨v⟩⟩ := r.proof a Φ
   exact ⟨u,eq,v,v.complete⟩
@@ -72,7 +72,7 @@ theorem Rel.readField (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
 
 theorem Rel.derive (h : Rel cs bs ctx l s ρ σ) (i : Fin cs.length)
     {x : Ident} (name : x.text = (cs.get i).key) (p sp) :
-    Result cs bs ctx l s ρ (field x p sp) (cs.get i).kind fieldSize (path i) := by
+    Result (.method cs) bs ctx l s ρ (field x p sp) (cs.get i).kind fieldSize (path i) := by
   obtain ⟨decl,col,kind⟩ := h.lookup i
   have ty := (h.schema.typed _ (cs.get_mem i)).2
   constructor

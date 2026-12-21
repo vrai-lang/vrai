@@ -90,7 +90,7 @@ theorem shadow (xs : List (String × TypedTLA.Val)) (n δ) :
     let ρ := stage ((ambient row).extend "x" (.int 42)) xs
     let Γ := Machine.Context.extend (Machine.Context.receiver (packed mixed.cs)) "x" .int
     let l := push mixed.l "x" none
-    Result mixed.cs [⟨"x",default,.int⟩] mixed.ctx l s ρ
+    Result (.method mixed.cs) [⟨"x",default,.int⟩] mixed.ctx l s ρ
       (field ⟨"x",default⟩ default default) .int fieldSize (.left (.name "self")) ∧
     Scope mixed.cs [⟨"x",default,.int⟩] Γ ∧
     (Machine.Term.name "x").evalIn n δ ρ = .ok (.int 42) ∧

@@ -40,7 +40,7 @@ def Library (d : Data) (l : Machine.Layout) (xs : List Pass.Entry) :=
 
 def Site.Code (a : Site) (d : Data) (l : Machine.Layout) (bs : Lex.Names)
     (w : Option Machine.Shape) (t : Machine.Term) :=
-  Emitted d.cs d.ctx l bs a.e a.kind (a.cost d) 256 w t
+  Emitted (.method d.cs) d.ctx l bs a.e a.kind (a.cost d) 256 w t
 
 theorem Site.Paid.emit {p : Machine.Layout} {s ρ σ w}
     (paid : a.Paid d bs root) (room : Room root) (lib : Library d l xs)
@@ -50,7 +50,7 @@ theorem Site.Paid.emit {p : Machine.Layout} {s ρ σ w}
   obtain ⟨lex,fee,_,depth,run⟩ := paid
   obtain ⟨rd,ev⟩ := room
   unfold SourceSem.budget at ev
-  exact ⟨by omega,Receiver.compile (lib same bs) rfl lex fee seed (by omega) safe⟩
+  exact ⟨by omega,Receiver.compile (lib same bs) (by rfl) lex fee seed.runtime (by omega) safe⟩
 
 structure Binding where
   name : Ident
@@ -95,7 +95,7 @@ theorem Binding.prove {b : Binding} (check : b.Checked d root) (room : Room root
   have h := schema.start clean.tags clean.constants ok
   obtain ⟨budget,t,first⟩ := init.emit room lib rfl h (w := none) (by decide)
   have initRoom : 2 * (b.first.cost d).expanded ≤ 509 := by omega
-  have val := first.uniform h
+  have val := first.uniform h.runtime
   have seed := (extend h (Scope.initial _) step (.int 0)
     (val.known 509 initRoom) val.hint rfl).1
   have safe : b.want l ≠ some .nat := by
@@ -110,7 +110,7 @@ theorem Binding.prove {b : Binding} (check : b.Checked d root) (room : Room root
     exact hit
   intro τ valid ys depth δ
   have base := schema.start clean.tags clean.constants valid
-  have atStart := first.uniform base
+  have atStart := first.uniform base.runtime
   have run := atStart.run ys 509 initRoom depth δ
   change Related .int (SourceSem.eval 509 d.ctx (initial d.ctx τ) b.init) _ at run
   unfold Binding.eval
@@ -125,6 +125,6 @@ theorem Binding.prove {b : Binding} (check : b.Checked d root) (room : Room root
     | int i =>
       have rel := (extend (base.staged ys) (Scope.initial _) step (.int i)
         (atStart.known 509 initRoom) atStart.hint rfl).1
-      exact (last.uniform rel).run [] 507 limit depth δ
+      exact (last.uniform rel.runtime).run [] 507 limit depth δ
 
 end B1.V1.Receiver.Batch

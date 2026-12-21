@@ -80,7 +80,7 @@ structure Continued (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
     let s := after ctx (initial ctx σ) u x (.int i)
     let ρ := (stage (ambient σ) xs).extend x.text (.int i)
     Rel cs [localInt x] ctx (inner l u x) s ρ σ ∧
-    Result cs [localInt x] ctx (inner l u x) s ρ rhs .int q right
+    Result (.method cs) [localInt x] ctx (inner l u x) s ρ rhs .int q right
 
 theorem Applied.continueAt (a : Applied cs ctx l h f fn u .int size init)
     (step : Lex.extend [] (localInt x) = some [localInt x])
@@ -101,7 +101,7 @@ theorem Applied.continueAt (a : Applied cs ctx l h f fn u .int size init)
     have safe : next.columns.lookup y.text ≠ some .nat := by
       rw [key,show next.columns.lookup (cs.get j).key = _ from col,← shape]
       decide
-    exact And.intro rel ((ih rfl lex cost rel).2 256 hd _ safe)
+    exact And.intro rel ((ih (by rfl) lex cost rel.runtime).2 256 hd _ safe)
   obtain ⟨σ,ok⟩ := a.schema.inhabited
   obtain ⟨_,t,hit,_⟩ := all σ ok [] 0
   refine ⟨t,hit,?_⟩

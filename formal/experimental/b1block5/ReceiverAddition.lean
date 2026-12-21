@@ -6,7 +6,7 @@ open Surface Strict
 open F0029 hiding Term
 open Machine (Term)
 
-variable {cs : Columns} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
+variable {mode : Mode} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
   {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {a b : Expr} {u v : Size}
   {left right : Term}
 
@@ -17,9 +17,9 @@ private theorem room {n} (hn : 2 * (node [u,v]).expanded ≤ n) :
 
 -- Each child may itself fault. A first fault consumes no right-hand
 -- success hypothesis. An exhausted evaluation has no Related constructor.
-theorem Result.add (x : Result cs bs ctx l s ρ a .int u left)
-    (y : Result cs bs ctx l s ρ b .int v right) (sp : Span) :
-    Result cs bs ctx l s ρ (.mk (.binary .add a b) sp) .int (node [u,v])
+theorem Result.add (x : Result mode bs ctx l s ρ a .int u left)
+    (y : Result mode bs ctx l s ρ b .int v right) (sp : Span) :
+    Result mode bs ctx l s ρ (.mk (.binary .add a b) sp) .int (node [u,v])
       (.add left right) := by
   constructor
   · intro n hn
@@ -56,9 +56,9 @@ theorem Result.add (x : Result cs bs ctx l s ρ a .int u left)
 
 -- The source rejects set difference here only after identifying an
 -- integer operand. Recover this information from the left child.
-theorem Result.sub (x : Result cs bs ctx l s ρ a .int u left)
-    (y : Result cs bs ctx l s ρ b .int v right) (sp : Span) :
-    Result cs bs ctx l s ρ (.mk (.binary .sub a b) sp) .int (node [u,v])
+theorem Result.sub (x : Result mode bs ctx l s ρ a .int u left)
+    (y : Result mode bs ctx l s ρ b .int v right) (sp : Span) :
+    Result mode bs ctx l s ρ (.mk (.binary .sub a b) sp) .int (node [u,v])
       (.sub left right) := by
   constructor
   · intro n hn

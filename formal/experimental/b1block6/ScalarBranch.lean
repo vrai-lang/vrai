@@ -3,7 +3,7 @@ import LocalList
 namespace B1.V1.Receiver
 open Surface F0029 Strict
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {n m : Nat} {flat : Bool} {g a b : Expr} {p q r sp : Span}
 
 -- The then arm has consumed flat permission. Any block in it must
@@ -42,11 +42,11 @@ private theorem joined {k x y} (left : HasType k x) (right : HasType k y) :
 -- The cost pass measures the bare arms with flat permission consumed.
 -- The lexical pass enters a second node only on the else side.
 theorem ReadAt.conditional
-    (ihG : ReadAt cs ctx l env table n m false g)
-    (ihA : ReadAt cs ctx l env table n m false a)
-    (ihB : ReadAt cs ctx l env table (n-1) m false b) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat (Flat.branch g a b p q r sp) := by
-  intro s ρ σ v size fields lex cost h
+    (ihG : ReadAt mode ctx l env table n m false g)
+    (ihA : ReadAt mode ctx l env table n m false a)
+    (ihB : ReadAt mode ctx l env table (n-1) m false b) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat (Flat.branch g a b p q r sp) := by
+  intro s ρ v size fields lex cost h
   by_cases shared : Machine.shared l (Flat.names env.vars) (Flat.branch g a b p q r sp) = true
   · exact ReadAt.shared shared fields lex cost h
   simp only [Flat.branch,Lex.resolve,bind,Option.bind_eq_some_iff,guard_ok,

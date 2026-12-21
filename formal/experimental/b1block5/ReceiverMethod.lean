@@ -21,7 +21,7 @@ structure Applied (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
     root.height ≤ 256 ∧ 2 * root.expanded + 12 ≤ SourceSem.budget
   read : Machine.actionValue l true [] u.expr = some t
   proof : ∃ a prior, a.fn = fn ∧ Linked a u.site ctx (globalsEnv h cs) (prices h) prior l ∧
-    Invocation cs [] ctx prior l a u.site 255 none k size t
+    Invocation (.method cs) [] ctx prior l a u.site 255 none k size t
 
 def AppliedAt (g : Graph) (c : _root_.Scope.Invocation) (h : Header) (q : Candidate)
     (cs : Columns) (ctx : SourceSem.Ctx) (base : Machine.Layout)
@@ -36,9 +36,9 @@ variable {g : Graph} {c : _root_.Scope.Invocation} {h : Header} {q : Candidate}
 
 theorem Applied.result (a : Applied cs ctx l h f fn u k size t)
     {σ : State cs} (ok : Matches σ) :
-    Result cs [] ctx l (initial ctx σ) (ambient σ) u.expr k size t := by
+    Result (.method cs) [] ctx l (initial ctx σ) (ambient σ) u.expr k size t := by
   obtain ⟨_,_,_,_,call⟩ := a.proof
-  exact call.uniform (a.schema.start a.clean.tags a.clean.constants ok)
+  exact call.uniform (a.schema.start a.clean.tags a.clean.constants ok).runtime
 
 theorem insideCall (formed : Formed g c h q) (bound : Within q.cost)
     (ready : SourceSem.load g c.model = .ready ctx starts)
@@ -66,9 +66,9 @@ theorem insideCall (formed : Formed g c h q) (bound : Within q.cost)
   obtain ⟨_,ok⟩ := a.inhabited
   have env : Pass.Clean layout :=
     ⟨done.built.clean.tags,done.built.clean.constants,done.built.clean.ranges⟩
-  obtain ⟨term,proof⟩ := invoke link rfl (n := 124) (v := v) lex
+  obtain ⟨term,proof⟩ := invoke link (by rfl) (n := 124) (v := v) lex
     (m := 238) (flat := true) (q := cost) paid parts
-    (a.start env.tags env.constants ok) (d := 255) (by omega) (w := none) (by decide)
+    (a.start env.tags env.constants ok).runtime (d := 255) (by omega) (w := none) (by decide)
   exact ⟨cost,term,inside,a,env,by omega,⟨root,body,paid,hd,hn,d,n⟩,proof.visit,
     entry,prior,eq,link,proof⟩
 

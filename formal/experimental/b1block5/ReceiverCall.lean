@@ -19,8 +19,8 @@ structure Linked (a : Pass.Entry) (u : Leaf.Site) (ctx : SourceSem.Ctx)
   price : table.lookup u.id.text = some a.size
   entry : l.functions.find? (·.key == u.id.text) = Machine.resolveValue prior false a.fn
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l prior : Machine.Layout}
-    {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {σ : State cs}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l prior : Machine.Layout}
+    {s : SourceSem.Env} {ρ : TypedTLA.ValEnv}
     {env : Lex.Env} {table : Table} {a : Pass.Entry} {u : Leaf.Site}
     {v : Lex.Value} {q : Size} {n m d : Nat} {flat : Bool} {w : Option Machine.Shape}
 
@@ -60,16 +60,16 @@ private theorem Linked.split (link : Linked a u ctx env table prior l)
 -- The declaration is read at its own budget. The caller pays for
 -- evaluation of its children and the free body at each reached use.
 private theorem callAt (link : Linked a u ctx env table prior l)
-    (fields : env.fields = cs.map Column.binder)
+    (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
-    (parts : ∀ arg ∈ u.args, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg))
-    (h : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
+    (parts : ∀ arg ∈ u.args, ReadAt mode ctx l env table n m flat (SourceSem.argValue arg))
+    (h : Runtime mode env.vars ctx l s ρ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
     ∃ f t, Machine.scopedValue prior false a.fn = some f ∧
       l.functions.find? (·.key == u.id.text) = some f ∧
-      Machine.applyFn (Machine.visit d) l true (Flat.names env.vars) f u.args = some t ∧
-      Machine.visit (d+1) l true (Flat.names env.vars) w u.expr = some t ∧
-      Result cs env.vars ctx l s ρ u.expr v.kind q t := by
+      Machine.applyFn (Machine.visit d) l mode.recv (Flat.names env.vars) f u.args = some t ∧
+      Machine.visit (d+1) l mode.recv (Flat.names env.vars) w u.expr = some t ∧
+      Result mode env.vars ctx l s ρ u.expr v.kind q t := by
   obtain ⟨vs,qs,refs,prices,sorts,out,rfl⟩ := link.split lex cost
   have room (j) (ok : 2 * (callSize a.size qs).expanded ≤ j+1) :=
     call_room read (fuel := j+12) (by omega)
@@ -87,7 +87,7 @@ private theorem callAt (link : Linked a u ctx env table prior l)
   let c : Call := ⟨u.id,u.path,u.head,u.span,a.fn,f,as,a.kind⟩
   have found : l.functions.find? (·.key == u.id.text) = some f :=
     link.entry.trans (Leaf.resolved decl)
-  have selected (j depth δ) : Selected ⟨ctx,s,j,depth,δ⟩ ⟨d,l,true,Flat.names env.vars⟩ c :=
+  have selected (j depth δ) : Selected ⟨ctx,s,j,depth,δ⟩ ⟨d,l,mode.recv,Flat.names env.vars⟩ c :=
     ⟨by rw [show c.id = u.id from rfl,link.name]; exact link.recorded.ordinary,
      link.ctor,link.source,by simp [Machine.Layout.tagFor,h.locals.tags],found,ps,
      by change formalHints (vars ws) = _; rw [aligned,hints],link.recorded.ret,valid.shape,
@@ -134,41 +134,41 @@ private theorem callAt (link : Linked a u ctx env table prior l)
 
 -- One read before quantifying over states. The seed only inhabits the
 -- input relation. It need not return successfully or be reachable.
-structure Invocation (cs : Columns) (bs : Lex.Names) (ctx : SourceSem.Ctx)
+structure Invocation (mode : Mode) (bs : Lex.Names) (ctx : SourceSem.Ctx)
     (prior l : Machine.Layout) (a : Pass.Entry) (u : Leaf.Site) (d : Nat)
     (w : Option Machine.Shape) (k : Lex.Kind) (q : Size) (t : Machine.Term) : Prop where
   application : ∃ f, Machine.scopedValue prior false a.fn = some f ∧
     l.functions.find? (·.key == u.id.text) = some f ∧
-    Machine.applyFn (Machine.visit d) l true (Flat.names bs) f u.args = some t
-  visit : Machine.visit (d+1) l true (Flat.names bs) w u.expr = some t
-  infer : ∀ {Γ}, Scope cs bs Γ → ∀ Φ, ∃ shape, shapeOf k = some shape ∧
+    Machine.applyFn (Machine.visit d) l mode.recv (Flat.names bs) f u.args = some t
+  visit : Machine.visit (d+1) l mode.recv (Flat.names bs) w u.expr = some t
+  infer : ∀ {Γ}, ContextOK mode bs Γ → ∀ Φ, ∃ shape, shapeOf k = some shape ∧
     ∃ ev : Machine.ValueIn Φ Γ t shape, Machine.inferIn Φ Γ t = some ⟨shape,ev⟩
-  uniform : ∀ {s ρ} {σ : State cs}, Rel cs bs ctx l s ρ σ →
-    Result cs bs ctx l s ρ u.expr k q t
+  uniform : ∀ {s ρ}, Runtime mode bs ctx l s ρ →
+    Result mode bs ctx l s ρ u.expr k q t
 
 theorem invokeAt (link : Linked a u ctx env table prior l)
-    (fields : env.fields = cs.map Column.binder)
+    (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
-    (parts : ∀ arg ∈ u.args, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg))
-    (seed : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
-    ∃ t, Invocation cs env.vars ctx prior l a u d w v.kind q t := by
+    (parts : ∀ arg ∈ u.args, ReadAt mode ctx l env table n m flat (SourceSem.argValue arg))
+    (seed : Runtime mode env.vars ctx l s ρ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
+    ∃ t, Invocation mode env.vars ctx prior l a u d w v.kind q t := by
   obtain ⟨f,t,decl,found,app,hit,one⟩ := callAt link fields lex cost parts seed read nw
   refine ⟨t,⟨f,decl,found,app⟩,hit,fun scope Φ => one.infer scope Φ,?_⟩
-  intro s' ρ' σ' h
+  intro s' ρ' h
   obtain ⟨_,_,_,_,_,hit',r⟩ := callAt link fields lex cost parts h read nw
   cases Option.some.inj (hit.symm.trans hit')
   exact r
 
 -- Context-independent arguments are a special case.
 theorem invoke (link : Linked a u ctx env table prior l)
-    (fields : env.fields = cs.map Column.binder)
+    (fields : mode.accepts env.fields env.receiver)
     (lex : Lex.resolve (n+1) env false u.expr = some v)
     (cost : measure table (m+1) false flat u.expr = some q)
     (parts : ∀ arg ∈ u.args, Derives (SourceSem.argValue arg))
-    (seed : Rel cs env.vars ctx l s ρ σ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
-    ∃ t, Invocation cs env.vars ctx prior l a u d w v.kind q t := by
-  exact invokeAt link fields lex cost (fun arg mem => @parts arg mem cs ctx l env table n m flat)
+    (seed : Runtime mode env.vars ctx l s ρ) (read : q.height ≤ d+1) (nw : w ≠ some .nat) :
+    ∃ t, Invocation mode env.vars ctx prior l a u d w v.kind q t := by
+  exact invokeAt link fields lex cost (fun arg mem => @parts arg mem mode ctx l env table n m flat)
     seed read nw
 
 end B1.V1.Receiver

@@ -60,7 +60,7 @@ theorem call :
     cases Option.some.inj kind
     exact infer
   · intro σ valid xs depth δ
-    exact (r.uniform (schema.start clean.tags clean.constants valid)).run xs 509
+    exact (r.uniform (schema.start clean.tags clean.constants valid).runtime).run xs 509
       (by decide +kernel) depth δ
 
 end B1.V1.Receiver.Batch.Meter

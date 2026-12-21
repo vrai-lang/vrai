@@ -42,7 +42,7 @@ theorem aligned :
     rw [shape]
     obtain ⟨_,g⟩ := all []
     have base := g.fields.start g.clean.tags g.clean.constants (valid live)
-    have v := g.introTerm.uniform base
+    have v := g.introTerm.uniform base.runtime
     exact (extend base (Scope.initial _) initializer.2.2.2.2 (.int 7)
       (v.known 511 (by decide +kernel)) v.hint rfl).1
 
@@ -62,7 +62,7 @@ theorem embedded :
     Machine.visit 256 caller true ["x"] none rawLets = some (Flat.raw rawLets) ∧
     (∀ {Γ}, InScope [x] Γ → ∃ c : Raw.Checked Γ.raw none rawLets (.scalar .int),
       Raw.produce (Raw.depth rawLets) Γ.raw none rawLets = some ⟨_,c⟩) ∧
-    Emitted d.cs d.ctx caller [x] rawLets .int (charge rawLets) 256 none (Flat.raw rawLets) ∧
+    Emitted (.method d.cs) d.ctx caller [x] rawLets .int (charge rawLets) 256 none (Flat.raw rawLets) ∧
     ∀ xs depth δ, (Flat.raw rawLets).evalIn depth δ (stage (Routes.target false) xs) = .ok (.int 7) := by
   have lex : Lex.resolve 126 env false rawLets = some ⟨.int,refs [x] 126 rawLets⟩ := by rfl'
   have fee : measure table 240 false true rawLets = some (charge rawLets) := by rfl'
@@ -71,7 +71,7 @@ theorem embedded :
   obtain ⟨⟨_,_,_,_,_,lib⟩,all⟩ := aligned
   have h := all false
   have derived := deriveShared (ctx := d.ctx) lex fee h.locals raw
-  obtain ⟨t,res⟩ := Receiver.compile lib rfl lex fee h (d := 256)
+  obtain ⟨t,res⟩ := Receiver.compile lib (by rfl) lex fee h.runtime (d := 256)
     (by decide +kernel) (w := none) (by decide)
   cases Option.some.inj (hit.symm.trans res.read)
   refine ⟨by rfl',hit,?_,res,?_⟩
@@ -79,7 +79,7 @@ theorem embedded :
     obtain ⟨s,eq,_,c,read⟩ := (derived.embed raw).1.produce scope
     cases s <;> first | contradiction | exact ⟨c,read⟩
   · intro xs depth δ
-    have go := (res.uniform h).run xs 509 (by decide +kernel) depth δ
+    have go := (res.uniform h.runtime).run xs 509 (by decide +kernel) depth δ
     have src : SourceSem.eval 509 d.ctx (boundState false) rawLets = .ok (.int 7) := by rfl'
     rw [src] at go
     generalize (Flat.raw rawLets).evalIn depth δ (stage (Routes.target false) xs) = out at go ⊢

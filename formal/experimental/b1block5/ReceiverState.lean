@@ -143,4 +143,57 @@ theorem isolated {ps us vs} (h : Rel cs bs ctx l s ρ σ) (args : Parameters ps 
   rw [field,Machine.visit]
   simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false] <;> rfl
 
+-- Free declarations have neither a schema nor a receiver witness.
+-- The caller's ambient target environment may still contain "self".
+inductive Mode where
+  | method (columns : Columns)
+  | free
+
+def Mode.recv : Mode → Bool
+  | .method _ => true
+  | .free => false
+
+def Mode.accepts (mode : Mode) (fields : Lex.Names) (receiver : Bool) : Prop :=
+  match mode with
+  | .method cs => fields = cs.map Column.binder
+  | .free => receiver = false
+
+def ContextOK (mode : Mode) (bs : Lex.Names) (Γ : Context) : Prop :=
+  match mode with
+  | .method cs => Scope cs bs Γ
+  | .free => InScope bs Γ
+
+def Runtime (mode : Mode) (bs : Lex.Names) (ctx : SourceSem.Ctx) (l : Machine.Layout)
+    (s : SourceSem.Env) (ρ : TypedTLA.ValEnv) : Prop :=
+  match mode with
+  | .method cs => ∃ σ, Rel cs bs ctx l s ρ σ
+  | .free => Typed bs s ρ l ∧ s.self = none
+
+variable {mode : Mode}
+
+theorem Rel.runtime (h : Rel cs bs ctx l s ρ σ) : Runtime (.method cs) bs ctx l s ρ :=
+  ⟨σ,h⟩
+
+theorem Runtime.locals (h : Runtime mode bs ctx l s ρ) : Typed bs s ρ l := by
+  cases mode with
+  | method _ => obtain ⟨_,r⟩ := h; exact r.locals
+  | free => exact h.1
+
+theorem Runtime.staged (h : Runtime mode bs ctx l s ρ) (xs) :
+    Runtime mode bs ctx l s (stage ρ xs) := by
+  cases mode with
+  | method _ => obtain ⟨_,r⟩ := h; exact (r.staged xs).runtime
+  | free => exact ⟨h.locals.staged xs,h.2⟩
+
+theorem ContextOK.locals (h : ContextOK mode bs Γ) : InScope bs Γ := by
+  cases mode with
+  | method _ => exact Scope.locals h
+  | free => exact h
+
+theorem ContextOK.hidden (h : ContextOK mode bs Γ) (a : Typed bs s ρ l) (xs : List (String × Shape)) :
+    ContextOK mode bs (Machine.scope Γ (xs.map fun (x,t) => (temp x,t))) := by
+  cases mode with
+  | method _ => exact Scope.hidden h a xs
+  | free => exact InScope.hidden h a xs
+
 end B1.V1.Receiver

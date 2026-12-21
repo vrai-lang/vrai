@@ -3,16 +3,16 @@ import ScalarPrefix
 namespace B1.V1.Receiver
 open Surface F0029 Strict
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {table : Table} {pre : List Pass.Entry} {u : Leaf.Site} {n m : Nat} {flat : Bool}
     {a b : Expr} {sp : Span}
 
 -- Calls are ordinary children. The smaller traversals of the actuals
 -- see the caller's tables, including helpers declared after the callee.
 theorem ReadAt.call (lib : Prefix ctx l env table pre)
-    (parts : ∀ arg ∈ u.args, ReadAt cs ctx l env table n m flat (SourceSem.argValue arg)) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat u.expr := by
-  intro s ρ σ v q fields lex cost rel
+    (parts : ∀ arg ∈ u.args, ReadAt mode ctx l env table n m flat (SourceSem.argValue arg)) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat u.expr := by
+  intro s ρ v q fields lex cost rel
   obtain ⟨_,_,_,_,_,_,_,_,link⟩ := lib.select (u := u) lex
   have one {d w} := invokeAt (d := d) (w := w) link fields lex cost parts rel
   constructor
@@ -33,10 +33,10 @@ theorem ReadAt.call (lib : Prefix ctx l env table pre)
 -- Comparisons share the same two-child rule as arithmetic, but have
 -- fixed integer operand requests and a Boolean result.
 theorem ReadAt.less
-    (ihA : ReadAt cs ctx l env table n m flat a)
-    (ihB : ReadAt cs ctx l env table n m flat b) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat (.mk (.binary .lt a b) sp) := by
-  intro s ρ σ v q fields lex cost rel
+    (ihA : ReadAt mode ctx l env table n m flat a)
+    (ihB : ReadAt mode ctx l env table n m flat b) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat (.mk (.binary .lt a b) sp) := by
+  intro s ρ v q fields lex cost rel
   simp only [Lex.resolve,bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at lex
   obtain ⟨x,hx,y,hy,k,op,rfl⟩ := lex
   have kinds : x.kind = .int ∧ y.kind = .int ∧ k = .flag := by

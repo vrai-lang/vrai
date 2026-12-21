@@ -33,7 +33,7 @@ def controlled :=
 def Project (e : Expr) (enabled : Bool) (src : SourceSem.Res SourceSem.Val)
     (tgt : TypedTLA.EvalRes) :=
   SourceSem.eval (2*(charge e).expanded) d.ctx (boundState enabled) e = src ∧
-  ∃ t, Emitted d.cs d.ctx caller [x] e .int (charge e) (charge e).height none t ∧
+  ∃ t, Emitted (.method d.cs) d.ctx caller [x] e .int (charge e) (charge e).height none t ∧
     ∀ xs depth δ, t.evalIn depth δ (stage (Routes.target enabled) xs) = tgt
 
 private theorem test {ss enabled src tgt}
@@ -43,13 +43,13 @@ private theorem test {ss enabled src tgt}
     (expect : ∀ z, Related .int src z → z = tgt) :
     Project (expr ss) enabled src tgt := by
   obtain ⟨⟨_,_,_,_,_,lib⟩,all⟩ := aligned
-  obtain ⟨t,out⟩ := Receiver.compile lib rfl lex fee (all enabled) (Nat.le_refl _)
+  obtain ⟨t,out⟩ := Receiver.compile lib (by rfl) lex fee (all enabled).runtime (Nat.le_refl _)
     (w := none) (by decide)
   refine ⟨value,t,out,?_⟩
   intro xs depth δ
   apply expect
   rw [← value]
-  exact (out.uniform (all enabled)).run xs _ (Nat.le_refl _) depth δ
+  exact (out.uniform (all enabled).runtime).run xs _ (Nat.le_refl _) depth δ
 
 theorem examples :
     Project (expr (sequence localX)) false (.ok (.int 6)) (.ok (.int 6)) ∧

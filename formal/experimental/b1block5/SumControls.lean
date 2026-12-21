@@ -33,13 +33,13 @@ private def uses (env : Lex.Env) (e : Expr) :=
 
 theorem arbitrary (x y : Int) :
     Machine.visit 3 mixed.l true [] (some .int) plus = some code ∧
-    Result mixed.cs [] mixed.ctx mixed.l (initial mixed.ctx (values x y))
+    Result (.method mixed.cs) [] mixed.ctx mixed.l (initial mixed.ctx (values x y))
       (ambient (values x y)) plus .int price code := by
   have a := mixedOrder.schema.start mixedOrder.tags mixedOrder.constants (matchesValues x y)
   let env := reading mixed.cs mixed.ctx
   obtain ⟨actual,hit,r⟩ := (fields (env := env) (v := ⟨.int,uses env plus⟩)
     (q := price) (m := 3) (n := 3) (table := []) (flat := true)
-    rfl (by rfl') rfl a).2 3 (by decide) (some .int) (by decide)
+    (by rfl) (by rfl') rfl a.runtime).2 3 (by decide) (some .int) (by decide)
   have eq : code = actual := Option.some.inj hit
   subst actual
   exact ⟨hit,r⟩
@@ -49,12 +49,12 @@ theorem arbitrary (x y : Int) :
 theorem permuted {σ : State perm.cs} (valid : Matches σ) :
     let t := Machine.Term.add (.left (.right (.name "self"))) (.left (.name "self"))
     Machine.visit 3 perm.l true [] none plus = some t ∧
-    Result perm.cs [] perm.ctx perm.l (initial perm.ctx σ) (ambient σ) plus .int price t := by
+    Result (.method perm.cs) [] perm.ctx perm.l (initial perm.ctx σ) (ambient σ) plus .int price t := by
   have a := permutedOrder.schema.start permutedOrder.tags permutedOrder.constants valid
   let env := reading perm.cs perm.ctx
   obtain ⟨actual,hit,r⟩ := (fields (env := env) (v := ⟨.int,uses env plus⟩)
     (q := price) (m := 3) (n := 3) (table := []) (flat := true)
-    rfl (by rfl') rfl a).2 3 (by decide) none (by decide)
+    (by rfl) (by rfl') rfl a.runtime).2 3 (by decide) none (by decide)
   let t := Machine.Term.add (.left (.right (.name "self"))) (.left (.name "self"))
   have eq : t = actual := Option.some.inj hit
   subst actual
@@ -79,7 +79,7 @@ theorem shadowSum (xs depth δ) :
     (Derives.flat (.sub (.path _ _ _) (.int _ _))) (Derives.project _ _ _)
   obtain ⟨_,hit,r⟩ := (parts (env := env) (v := ⟨.int,uses env localSum⟩)
     (q := node [node [leaf,leaf],fieldSize]) (m := 3) (n := 3) (table := []) (flat := true)
-    rfl (by rfl') rfl h).2 3 (by decide) none (by decide)
+    (by rfl) (by rfl') rfl h.runtime).2 3 (by decide) none (by decide)
   have run := r.run xs 6 (by decide) depth δ
   refine ⟨_,hit,rfl,?_⟩
   change Related .int (.ok (.int 47)) _ at run

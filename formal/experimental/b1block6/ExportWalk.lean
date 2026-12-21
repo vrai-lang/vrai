@@ -101,6 +101,6 @@ theorem walk (input : Inputs g c d q) : Verified g c d q := by
     obtain ⟨limit,t,code⟩ := checked.2.emit (enough checked.1) lib rfl
       (fields.start ok.tags ok.constants valid) (w := some .bool) (by decide)
     exact ⟨limit,t,code,fun _ good ys depth δ =>
-      (code.uniform (fields.start ok.tags ok.constants good)).run ys 511 (by omega) depth δ⟩
+      (code.uniform (fields.start ok.tags ok.constants good).runtime).run ys 511 (by omega) depth δ⟩
 
 end B1.V1.Receiver.Batch

@@ -10,12 +10,12 @@ def children (ss : List Stmt) (b : Expr) :=
     | .let_ _ _ a _ => a :: es
     | _ => es) [b]
 
-def Children (cs : Columns) (ctx : SourceSem.Ctx) (table : Table) (pre : List Pass.Entry)
+def Children (mode : Mode) (ctx : SourceSem.Ctx) (table : Table) (pre : List Pass.Entry)
     (n m : Nat) (flat : Bool) (ss : List Stmt) (b : Expr) : Prop :=
-  ∀ e ∈ children ss b, ∀ {l env}, Prefix ctx l env table pre → ReadAt cs ctx l env table n m flat e
+  ∀ e ∈ children ss b, ∀ {l env}, Prefix ctx l env table pre → ReadAt mode ctx l env table n m flat e
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
-  {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {σ : State cs} {pre : List Pass.Entry}
+variable {mode : Mode} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+  {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {pre : List Pass.Entry}
   {n m d fuel : Nat} {flat : Bool} {table : Table} {w : Option Machine.Shape}
   {ss : List Stmt} {b : Expr} {v : Lex.Value} {q : Size}
 
@@ -24,8 +24,8 @@ def Room (d fuel : Nat) (a : Size) := a.height ≤ d ∧ 2*a.expanded ≤ fuel
 -- Consume the lexical loop in source order alongside the exact mapM
 -- used by the charge pass. A local extends neither helper table.
 private theorem build (lex : Reading n env ss b v)
-    (lib : Prefix ctx l env table pre) (fields : env.fields = cs.map Column.binder)
-    (h : Rel cs env.vars ctx l s ρ σ) (parts : Children cs ctx table pre n m flat ss b)
+    (lib : Prefix ctx l env table pre) (fields : mode.accepts env.fields env.receiver)
+    (h : Runtime mode env.vars ctx l s ρ) (parts : Children mode ctx table pre n m flat ss b)
     (safe : w ≠ some .nat)
     {scan : Stmt → Option Size}
     (one : ∀ x i j k a, scan (localLet x i j k a) =
@@ -33,8 +33,8 @@ private theorem build (lex : Reading n env ss b v)
     {charges : List Size} (fees : ss.mapM scan = some charges)
     (tail : measure table m false flat b = some q)
     (bounds : ∀ a ∈ charges ++ [q], Room d fuel a) :
-    ∃ t, Body cs ctx l env.vars ss b v.kind d fuel w t := by
-  induction lex generalizing l s ρ σ charges with
+    ∃ t, Body mode ctx l env.vars ss b v.kind d fuel w t := by
+  induction lex generalizing l s ρ charges with
   | tail hit =>
     cases fees
     obtain ⟨height,run⟩ := bounds q (by simp)
@@ -75,12 +75,12 @@ private theorem rooms {qs : List Size} (hd : (node qs).height ≤ d+1) :
 -- No membership in a root list. The enclosing block pays one reader
 -- step and two evaluator ticks, independently of the number of lets.
 theorem ordered {p} (lib : Prefix ctx l env table pre)
-    (parts : Children cs ctx table pre n m flat ss b)
-    (fields : env.fields = cs.map Column.binder) (h : Rel cs env.vars ctx l s ρ σ)
+    (parts : Children mode ctx table pre n m flat ss b)
+    (fields : mode.accepts env.fields env.receiver) (h : Runtime mode env.vars ctx l s ρ)
     (lex : Lex.block (Lex.resolve n) env false (.mk ss b p) = some v)
     (fee : block (measure table m) false flat false (.mk ss b p) = some q)
     (hd : q.height ≤ d+1) (safe : w ≠ some .nat) :
-    ∃ fuel t, fuel + 2 ≤ 2*q.expanded ∧ Body cs ctx l env.vars ss b v.kind d fuel w t := by
+    ∃ fuel t, fuel + 2 ≤ 2*q.expanded ∧ Body mode ctx l env.vars ss b v.kind d fuel w t := by
   unfold block at fee
   dsimp only at fee
   simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at fee
@@ -93,9 +93,9 @@ theorem ordered {p} (lib : Prefix ctx l env table pre)
 -- One induction step. The caller supplies the expression induction
 -- hypothesis at depth n for each direct child, under any local extension.
 theorem blockStep {p sp} (lib : Prefix ctx l env table pre)
-    (parts : Children cs ctx table pre n m flat ss b) :
-    ReadAt cs ctx l env table (n+1) (m+1) flat (blockExpr ss b p sp) := by
-  intro s ρ σ v q fields lex fee h
+    (parts : Children mode ctx table pre n m flat ss b) :
+    ReadAt mode ctx l env table (n+1) (m+1) flat (blockExpr ss b p sp) := by
+  intro s ρ v q fields lex fee h
   by_cases raw : Machine.shared l (Flat.names env.vars) (blockExpr ss b p sp) = true
   · exact ReadAt.shared raw fields lex fee h
   rw [blockExpr,Lex.resolve] at lex

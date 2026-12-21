@@ -56,6 +56,40 @@ theorem Scope.under {Γ t} (scope : Scope cs bs Γ)
     exact ⟨scope.locals.cons kind,by simp [Machine.Context.extend,ne,scope.self]⟩
   · contradiction
 
+variable {mode : Mode}
+
+theorem Runtime.seed {ty hint} (h : Runtime mode bs ctx l s ρ)
+    (step : Lex.extend bs b = some (b :: bs))
+    (known : HasType b.kind ty) (safe : Hint b.kind hint) :
+    ∃ u v, Runtime mode (b :: bs) ctx (push l b.name hint)
+      (s.bind b.name u ty) (ρ.extend b.name v) := by
+  cases mode with
+  | method _ =>
+    obtain ⟨_,r⟩ := h
+    obtain ⟨_,_,next⟩ := r.seed step known safe
+    exact ⟨_,_,next.runtime⟩
+  | free =>
+    obtain ⟨_,_,_,same,_⟩ := known.seed
+    exact ⟨_,_,h.locals.extend step same known safe,h.2⟩
+
+theorem Runtime.enter {ty hint u v} (h : Runtime mode bs ctx l s ρ)
+    (step : Lex.extend bs b = some (b :: bs)) (same : Same b.kind u v)
+    (known : HasType b.kind ty) (safe : Hint b.kind hint) (xs) :
+    Runtime mode (b :: bs) ctx (push l b.name hint)
+      (s.bind b.name u ty) ((stage ρ xs).extend b.name v) := by
+  cases mode with
+  | method _ =>
+    obtain ⟨_,r⟩ := h
+    exact (r.enter step same known safe xs).runtime
+  | free => exact ⟨(h.locals.staged xs).extend step same known safe,h.2⟩
+
+theorem ContextOK.under {Γ t} (scope : ContextOK mode bs Γ)
+    (step : Lex.extend bs b = some (b :: bs)) (kind : shapeOf b.kind = some t) :
+    ContextOK mode (b :: bs) (Machine.Context.extend Γ b.name t) := by
+  cases mode with
+  | method _ => exact Scope.under scope step kind
+  | free => exact InScope.cons scope kind
+
 end Receiver
 
 namespace Flat
