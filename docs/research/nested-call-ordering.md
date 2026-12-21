@@ -112,10 +112,39 @@ issue none. `lean_compare.py` also runs `spockworld` on the issued certificate a
 fails if a certificate is issued for a failing check. The `spockworld` result is
 not yet measured.
 
+## Reading Lean's ordered events
+
+`lean_compare.py` used to read the `spockir walks` answer, `Ctx.successors`, which is
+`collect` over the outcomes: once any outcome is an error it lists no successors, so the
+comparison saw `emitted = 0` and no invariant check before every fault, even where Lean's
+own outcome list yields a state first. It now replays the search over the ordered outcomes
+(`SpockIR.outs` of the action's program, written by
+[NestedEvents.lean](../../formal/SpockIR/NestedEvents.lean)), the way
+[any-error](any-error-semantics.md)'s `agreement.py` does: invariants then constraints on
+each yielded state, the first fault or violation is the answer.
+
+Two flat controls from any-error, `poszx` and `zx` (`any { S { n: 0 }, S { n: self.n + 1 } }`
+with no bind, Lean outcomes `[0, overflow]` at MAX), must agree with Rust on the events.
+`check` also replays every fixture over the walks answer and fails if either control agrees
+there, so it shows the reading it replaced is the one that splits them. Fed the walks
+answer for `[0, overflow]`, the `lean_result` of ed1995033 gives zx `DIAGNOSTIC` (emitted 0
+against Rust's 1) and poszx `OUTCOME` (error against Rust's invariant). The event replay
+agrees on both (`just test`, on the same documents).
+
+The nested fixtures are a different case. `stepD .bind` lifts the continuation over the
+collected callee, so a callee fault stops the caller's program before its continuation runs
+on any earlier callee yield. The caller's ordered outcomes then hold the fault alone, for
+example `[overflow]` for `no_caller_fault`. The event reading should therefore keep all six
+predicted disagreements, including `no_caller_fault`, `constraint_excluded` and the two
+OUTCOME cases. That is the bind gap, not the harness. This is predicted from `Eval.lean`
+and has not been measured: `just compare` needs `lake env lean --run`, which runs host-side.
+
 ## Reproduce
 
 ```
 cd docs/research/nested-call-ordering
-python3 run_rust.py /path/to/spock          # compare with observed.tsv
-python3 lean_compare.py /path/to/spock /path/to/repo /path/to/workdir   # needs lake; exits 1 on any Rust/Lean disagreement
+just rust /path/to/spock      # compare with observed.tsv (14 fixtures, then the 2 controls)
+just test                     # the event replay on fixed documents, python3 only
+just compare /path/to/spock   # needs lake; exits 1 on any Rust/Lean disagreement
+just cert /path/to/spock      # needs lake; the certification probe
 ```

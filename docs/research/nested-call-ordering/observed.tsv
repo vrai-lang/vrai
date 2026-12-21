@@ -13,3 +13,5 @@ no_caller_fault.spock	150	error	undefined	computing the successors of a state: i
 order_ab.spock	12	invariant	-	S::small	-	2	2	init:0 S::next:11
 order_ba.spock	12	invariant	-	S::small	-	2	2	init:0 S::next:12
 reversed_arms.spock	150	error	undefined	computing the successors of a state: integer overflow	5:22	1	1	init:9223372036854775807
+../any-error/poszx.spock	12	invariant	-	S::positive	-	2	2	init:9223372036854775807 S::next:0
+../any-error/zx.spock	150	error	undefined	computing the successors of a state: integer overflow	6:34	2	2	init:9223372036854775807

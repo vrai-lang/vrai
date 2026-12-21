@@ -1,0 +1,32 @@
+# Replay the Lean event reading on fixed documents. Needs only python3.
+test:
+    python3 -B -m unittest -v test_lean_compare
+
+# Compare with observed.tsv the rows the given CLI gives now.
+rust $spock="../../../spock/target/release/spock":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    diff observed.tsv <(python3 -B run_rust.py "$spock")
+    echo "observed.tsv reproduced"
+
+# Rust against Lean's ordered events. Exits 1 while a fixture disagrees.
+compare $spock="../../../spock/target/release/spock":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(cd ../../.. && pwd)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    python3 -B lean_compare.py export "$spock" "$work"
+    (cd "$root/formal/SpockIR" && lake build SpockIR &&
+        lake env lean -j1 --run NestedEvents.lean "$work/inputs.jsonl" > "$work/lean.jsonl")
+    python3 -B lean_compare.py check "$work"
+
+# The certification probe: no certificate for a failing check, spockworld accepts the rest.
+cert $spock="../../../spock/target/release/spock":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(cd ../../.. && pwd)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    (cd "$root/formal/Cert" && lake build spockworld)
+    python3 -B lean_compare.py cert "$spock" "$root" "$work"
