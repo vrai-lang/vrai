@@ -243,3 +243,10 @@ hosted-accept:
 # Score published evidence only. No installed code is executed.
 hosted-replay evidence out receipt index:
     {{python}} -B hosted_report.py {{quote(evidence)}} {{quote(out)}} {{quote(receipt)}} {{quote(index)}}
+
+# Offline only. Images include architecture and exact runner image version from each build log.
+checker-probe before image_before after image_after:
+    {{python}} -B checker_probe.py {{quote(before)}} {{quote(image_before)}} {{quote(after)}} {{quote(image_after)}}
+
+checker-probe-test:
+    {{python}} -B -m unittest test_checker_probe
