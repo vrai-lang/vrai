@@ -2,9 +2,10 @@
 
 **Decision requested at CP4.** Keep the F0029 evidence producer and prove a
 new source reading for scalar programs. The first integration test is
-[unchanged `die_hard`](../../spock/specs/die_hard.spock). The first
-obstacle to an installed receipt is independent scope admission of its
-two-argument helper. Resolve that before investing in packet proofs.
+[unchanged `die_hard`](../../spock/specs/die_hard.spock). The strict
+parent currently refuses its enabled deadlock policy. Independent scope
+admission also rejects its two-argument helper. Resolve both before
+investing in packet proofs.
 
 This is a proposal at `cd26ecc945029b9f5f5d86f511768581bd6c6051` for
 [#602, option B](https://github.com/vrai-lang/vrai/issues/602#issuecomment-7900481572).
@@ -311,3 +312,237 @@ promises search termination or that every eligible source yields a receipt.
   claim, exhaustion and bad evidence. A future positive claim for any
   other failure needs its own packet and statement review. Checking
   deadlock remains mandatory even on a safety cover.
+
+## 3. Trace of the first unchanged input
+
+Use [the original 1,209 bytes](../../spock/specs/die_hard.spock) and model
+`die_hard`, SHA256
+`6538cac8140ca5a99eb225a1aac9dc9526860570fcf912db02e4b9f5b4cbb8d7`.
+Offsets below are zero-based half-open byte slices of this text. They
+are cross-checks for a future export, never replacements for the actual
+AST and IR sites. All results in this section are static predictions,
+arithmetic checks or existing repository evidence. No B1 binary was run.
+
+| Source | What the general proof must derive |
+|---|---|
+| Lines 5–8 | The ordered fields are big at index 0 and small at 1. The core layout is a pair of Ints. Type spans [287,292) and [305,310) generate two identities, each at local bound ordinal 0, and **one** predicate `0 ≤ big ≤ 5 ∧ 0 ≤ small ≤ 3`. No range aliases or constants. |
+| Lines 10–12 | Resolve the unique pure declaration `min` [315,378) by name, two positional Int formals and Int result. Rank zero. Under the formal environment, strict less-than selects m or n, choosing n on equality. The comparison prevents the whole if from taking the raw-literal shortcut. Prove the ordinary select case. |
+| Lines 15–17, 43 | Resolve `State::init` [1132,1143) to the action [397,462). Both literal writes are in range. Empty constants and assumptions load, init gives exactly (0,0) and no fault, so the ready check has a nonempty start. |
+| Lines 19–34, 44 | Resolve `State::next` [1156,1167) to [468,990). Check each arm under the same incoming receiver. Pack six ordered results via five binary choices. There is no action call in either let. |
+| Lines 26 and 30 | Both call sites [703,732) and [859,888) resolve to the same declaration. Evaluate the sum and capacity in the caller, bind both staged actuals, then bind the result to the arm-local name. Shorthand reads that local. The same spelling after `self.` still reads the old field. The two scopes end separately. |
+| Lines 36–38, 45 | Resolve `State::not_solved` [1187,1204) to [996,1053). Retain one request at entry 2, occurrence and position 0, physical slot 1. Its body negates equality of the old big field and 4. Request key site uses the declaration. Keep the written occurrence independently. |
+| Lines 42–46 | `Frame.Tail.named` with no explicit policy. The source binding must say absent, the frame, IR and core must enable deadlock. All six arms return on every in-range state, including self-loops. No fairness, constraints, assumptions, terminal or hidden requests. |
+
+With b and s the incoming amounts, the expected raw step is the following
+list in order. Arm numbers here start at one.
+
+| Arm | Construction | Returned (big, small) |
+|---:|---|---|
+| 1 | Spread, fill small | (b, 3) |
+| 2 | Spread, fill big | (5, s) |
+| 3 | Spread, empty small | (b, 0) |
+| 4 | Spread, empty big | (0, s) |
+| 5 | Local B = min(b + s, 5) | (B, s − (B − b)) |
+| 6 | Local S = min(b + s, 3) | (b − (S − s), S) |
+
+For in-range inputs, b + s lies in [0,8], B − b in [0,s] and S − s in
+[0,b]. Both pours preserve the sum. Every intermediate result fits and
+both output columns stay within their own bounds. There is no division,
+false guard or arithmetic fault on this witness. The general theorem
+still covers overflow, including a failing sum on an arbitrary shaped
+input. Independent arithmetic over 6 × 4 inputs gives 144 ordered results,
+122 distinct directed pairs and 38 self-loop occurrences. At (0,0) the
+list is (0,3), (5,0), then four copies of (0,0). A set-only comparison
+would miss three of those copies. The 24 inputs are the entire declared
+box, not a measured reachable count.
+
+The [checked-in ordinary CLI golden](../../spock/crates/spock/tests/golden/invariant.json)
+reports engine exit 12, 73 generated, 14 distinct and seven trace states.
+The edges use arms **2, 6, 3, 6, 2, 6** in order.
+
+> (0,0) → (5,0) → (2,3) → (2,0) → (0,2) → (5,2) → (4,3)
+
+All six prefixes satisfy both slots. The last state satisfies slot 0
+and fails slot 1. Its expansion is defined, both diagnostic orders name
+the same invariant, and the observed path can be replayed without adding
+stutters. The desired strict result is `certified_violation`, exit 1,
+with seven trace states under the new contract. Bind the actual captured
+rows even if a future search picks a different valid path. Count those
+rows separately from the whole search. A previous
+[lowering baseline](../../ci/lowercheck_proved.txt) and the historical
+[#405](https://github.com/vrai-lang/vrai/issues/405) experiment supply
+regression targets only. Neither establishes equality with the structurally
+produced B1 core.
+
+**Cost worksheet.** The method blocks have raw sizes 6 (init), 60 (next)
+and 5 (predicate). The free body costs 9. Next contributes one block,
+one choice, four 4-node returns and two 21-node blocks. Each such block
+has one let with an 8-node call and an 11-node return. The extra body
+at each of the two calls raises next to 78 and the total from 80 to 98.
+Maximum H and H⁺ are both 9. The longer path through the nested
+subtractions already reaches that height. A is 3. The ordered charges
+are **4, 10, 9, 3, 30, 98, 13** and a final offset/index at most 1,209.
+Verify against the exported raw nodes before freezing the profile,
+especially block representation and any synthetic shorthand nodes.
+
+### Installed obstacles in execution order
+
+1. [Strict input](../../spock/crates/spock/src/certified_strict/search/input.rs#L147-L185)
+   rejects `m.deadlock` before dispatch. It builds a fixed two-element
+   mandatory inventory. [Observed and decode](../../formal/experimental/f0029/RustSearchPacket.lean#L105-L130)
+   also hard-code that list. For an isolated B1 installation derive the
+   exact mandatory sequence from the parent-rebuilt IR, include deadlock
+   iff enabled after initialization and type checks, and verify it against
+   the decoded program and independently loaded source policy. Keep the
+   existing invariant-only restrictions on other settings. Pin the
+   transport revision with the two-sided decoder and keep old packets
+   and old contract selection unchanged. Do not edit the input to add
+   `deadlock = false`.
+2. Before selection and again at issuance, enforce
+   [continuationFree](../../formal/experimental/certified/CertifiedRun/Order.lean)
+   over all executed actions. Expect pure `min` calls under value lets,
+   as distinguished by [step lowering](../../spock/crates/spock_types/src/lower.rs#L6750-L6792).
+   Inspect the captured IR, recompute derived actions and match the VM
+   event, parent lowering and packet hashes. A single action bind,
+   including in a disabled arm, blocks either verdict. No provider retry.
+3. The shared [scope classifier](../../formal/experimental/scope/ScopeClassify.lean)
+   has three independent problems for this input. At lines 392–410,
+   `FnItem.closed` requires zero parameters and a Bool result, so expect
+   the rank-6 declaration refusal for `min` before expression refusals.
+   At lines 555–563 a one-segment call must name a constructor. At lines
+   111–184 and 542–551, `kindOf` cannot recover the free result, so
+   `envOf` loses the let's Int kind and subtraction can fail admission.
+   Also `independentRecord` handles just three Boolean-only items. It
+   cannot justify arbitrary scalar item permutations.
+4. Use a separately reviewed scalar scope profile in the shared classifier.
+   Collect unique free signatures, verify arity and the acyclic call
+   relation, carry lexical kinds through statement tails and branches,
+   and justify item-order independence for exactly the new declaration
+   shapes. Use the same site traversal, inventory, first-refusal logic,
+   binding and receipt checks. Prove admission for eligible installed
+   readings and valid strict options, plus noninterference for existing
+   profiles. Keep all old classifier refusals on their own profiles.
+   A signed scope change requires owner review. No bypass of `admitEngine`
+   or suppression of the subtraction check is acceptable.
+5. [Ordinary checking](../../formal/experimental/f0029/B0V1Kernel.lean#L29-L36)
+   uses `noCalls` with an empty reference map. `addRef` records callees
+   inside bodies. Do not assume emptiness with `min`. Reduce the real
+   [recursion pass](../../formal/Surface/Surface/Check/Model.lean#L1302-L1322)
+   or prove an acyclic, fuel-sufficient worklist lemma for the actual
+   reference lists, including duplicate calls. Retain the ordinary
+   acceptance fact for each packet.
+6. Compare the lifted executed model with the actual produced model via
+   [checkLowering](../../formal/Pipeline/Pipeline/Lowering/Check.lean).
+   Inspect generated range grouping, staged call lets, expanded spread
+   projections, choice association and deadlock separately on mismatch.
+   A successful comparison transfers IR safety in one direction. Require
+   independent source replay and core replay for a violation.
+7. Replace the B0-specific `!deadlock`, zero-generated and equal-index
+   tests in alignment, layout, matching and verdict. Require the exact
+   prefix δ on both sides of [reply acceptance](../../spock/crates/spock/src/certified_strict/search/acceptance.rs#L76-L100).
+   Derive it from the state declaration and check it against the typed
+   IR and loaded frame. Merely allowing either offset on a given packet
+   loses identity. Preserve `Binding.reads`, `Outcome.Agrees` and the
+   stopped status of unrelated requests and mandatory checks on failure.
+   A valid claim must pass a second packet read in
+   [Run.verified](../../formal/experimental/f0029/RustSearchVerify.lean).
+
+### Next investigation
+
+[Two-phase handshake](../../spock/specs/two_phase_handshake.spock) adds
+unbounded-declaration Int fields, complementary guards, remainder,
+a predicate with literal-set membership and calls to two actions.
+Its arithmetic and local updates belong to this design. The calls and
+set membership are outside the first profile. Inspect the **unchanged**
+lowering for a bind under #608 before proposing expansion. An identity
+continuation still counts. Record each blocker separately and require a
+new decision on membership and call order. Do not count this model as
+the needed safety result in advance.
+
+## 4. Proof inventory at the base
+
+Module names below refer to [F0029](../../formal/experimental/f0029)
+unless linked elsewhere. The whole B0 route remains unchanged. The
+distinction below concerns direct use **on scalar inputs**. A shared
+lemma must type-check under its existing statement and pass the new
+issuer's dependency audit before counting as reused.
+
+### Direct applications
+
+| Existing definitions and proofs | What they buy |
+|---|---|
+| B0Language `Reference`, `Decl`, `Occurrence`, `position`, `position_name`, `position_get`. B0Source `identifier`, `namedType`. B0Origin `collision`, `collision_iff` | Recover position from distinct names, preserve method sites and detect duplicate keys. Rebuild the sequences being checked. |
+| B0Facts `Across`, `Across.all`. B0Evidence `Across.atIndex`. B0Frame `Reference.framed`. B0Actions `unique_member`. B0Schedule `yield_step` | Relate two ordered lists pointwise, identify a unique declaration and reduce a successful loop iteration. |
+| B0Projection `selectColumn`, `project_get`. B0Assignments `pack_exists`, `gatherFields`. B0Layout `mapM_as` | Projection paths and existence of a packed term are independent of column sort. |
+| [ScopeFirst](../../formal/experimental/scope/ScopeFirst.lean) `Catalog`, `FirstRefusal`, `first`. [ScopeIdentity](../../formal/experimental/scope/ScopeIdentity.lean) `DeadlockPolicy.enabled`, `slots`, `Slot.physical` | Instantiate the catalog with new reasons. Keep the independent slot calculation. |
+| Frame `readTail`, ModelInputs `parseInput`, `input_exact`, `selectInput`. ModelCheck `Program.position`, `Source.checks`, `Source.index`, `Source.position`, `Evidence.complete`, `derive_complete`, `produce_complete` | Parse both tail shapes, prepend at most one generated term and convert constructed derivations into equality with the executable producer. |
+| ModelPiece `Piece.complete`, `Piece.typed`, `Piece.preserves`. ModelEvidence `ValueIn.complete`, `Body.complete`. ModelLower `ValueIn.typed`, `ValueIn.preserves`, `Body.typed`, `Body.preserves` | Supply existing constructors and inherit their typing and evaluation theorems. Never infer surface coverage from target evidence alone. |
+| ModelMeaning `Checked.typed`, `initial`, `successors`, `observations`, `safe_iff`. ModelLoad `Checked.load_eq`. FiniteVerdict `ready`, `diagnose`, `certify` | Connect the emitted model to the resolved plan and validate covers or traces once the new source-to-plan bridge exists. |
+| [SemEval](../../formal/experimental/semantics/SemEval.lean) `eval`, `run`, [SemSystem](../../formal/experimental/semantics/SemSystem.lean) `load`, `generated`, `step`, `preds`, `diagnose`, `Safe`, SemEngine `engine_none_iff`, `checkReported_sound`, SemOutcome `Agrees`, `evidence` | Independent comparison target. Retain both diagnostic orders and the separate agreement projection. |
+| B0V1Statement `RequestSite`, `Summary`, `site`, `written`. B0V1Source `unsafe_of_replay`. B0V1Packet `sites`, `summary`, `project`. B0V1Plain `plainB_iff` | No equal-slot or empty-reference-map premise in these interfaces. Keep the new source statement upstream of packet and production imports. |
+| RustSearchRows `sourceRows`, `coreRows`, `sameRows`. RustSearchIR `FirstFalse`, `Replay`. RustSearchValidation `RowEvidence`, `validateRows`. RustSearchVerify `Run.verified` proof body. B0V1Inventory `constants`, `imports`, `requireClean` | Reuse the one validator for the existing two answer forms and the second-read kernel equality. The provider, its input proofs and audit roots change. Recheck compilation against any scope or packet type changes. |
+
+### Generalize the following statements
+
+| B0 interface | New obligation |
+|---|---|
+| B0Catalog `Rules`, B0Source `tabulate_get`, B0Origin `keyGroups`, B0Bounds `enforce_iff`, B0Admission `classify_ok`, `classify_excluded`, `exclusion`, `reading_unique`, `classify_independent` | The B0 interpreter embeds its own reason type. Parameterize it or instantiate the generic catalog. Preserve exact reason, cost, uniqueness and graph independence. |
+| B0Declarations `declared`, B0Frame `Declared.frame`, B0Order `declaration_pass`, B0Layout `Declared.env`, B0Input `resolve_input` | Replace the six permutations of three items with filter and lookup lemmas for arbitrary interleavings. Include free definitions, range origins and both tail shapes. |
+| B0Projection `shape`, `columnValue`, B0Resolve `Represents.value`, `Reads.hint`, `Reads.resolve`, B0Core `select_eval`, `packed_eval` | Index by the vector of sorts, lexical context and result sort. Cover all compatible expected types including absent hints, scalar destinations, formal arguments and siblings. |
+| B0Assignments `pack_values`, `resolve_record`, B0Actions `run_action`, B0Schedule `schedule`, B0Requests `request_terms`, B0Evidence `OriginAgreement`, `RequestAgreement`, `source_has_checked`, `produce_complete_of_source` | Derive full plan agreement, generated terms, global and method evidence, ordered requests and shifted slots. Generalize action results to a typed tree of steps. |
+| B0Inspect `Reads.inspect`, B0SemFrame `source_frame`, B0SemRequests `sem_requests`, B0SemExpr `Reads.source_eval`, B0SemWrites `source_action`, B0SemLoad `source_load`, B0Complete `source_agrees` | Prove no source gaps, variable and call frame agreement, precise inspection and evaluation fuel, mixed field assembly and generated checks. Use these statements as guides only. Their import path runs through B0Core and B0Local into B0TrActions. |
+| B0V1Translation `Derived`, `translate_iff`, `complete`, `excluded`, `rejected`. B0V1Statement `Certifies` and its `agrees`, `source`, `unique` projections. B0V1Packet `Attached`, `CheckedPacket`, `components`, `checkedPacket` | Prove the new version and its packet projection for each answer. Preserve actual observation, authority of the scope inventory, precise result, replay and contract identity. Reprove the joint finite claim for any changed admission premise. |
+
+### Replace assumptions that cease to hold
+
+* B0Language `State`, `Term`, `eval`, `advance` and Boolean observations,
+  B0Safety `tick`, `Always` and deterministic reachability do not model
+  failing or branching executions. Replace them with the typed vector,
+  value/fault, list/bit and path relations above. Replace `noBounds`,
+  `no_generated` and the always-disabled deadlock conclusions.
+* Replace B0V1 `Layout`, `Matches`, `Verdict`, `aligned` and the kernel's
+  empty-reference argument. Extend the single selection decision and
+  Rust contract binding with a distinct tag. Preserve the existing B0
+  and recording meanings, with no retry on a failed source proof.
+* Keep B0BodyPass, B0Record, B0Tr*, B0Local, B0Assembly, B0Elaborate,
+  B0Guarantee, B0Complete and B0V1Differential outside the issuing
+  closure. Even a mathematically generic lemma in a forbidden import
+  chain cannot be imported there. Put the Boolean embedding comparison
+  downstream when using the old preservation theorem. Do not bring back
+  the old whole-model proof for `die_hard`.
+
+### How to build the missing bridges
+
+1. Prove a lexical environment relation carrying value, sort and binding
+   site. Weaken it under disjoint fresh names. Strengthen by shadowing
+   after proving an RHS. In [ModelResolve](../../formal/experimental/f0029/ModelResolve.lean)
+   split `visit` on the actual `shared` test. Prove the raw-piece route
+   for shared scalar fragments and the decomposed route for all others.
+   Do not assume `hint` is total. Prove that every present operand hint
+   is compatible for this grammar and handle the absent case. Relate
+   `SourceSem.tyOf` to the same context, particularly for subtraction.
+2. Induct on maximum dependency rank for globals. In
+   [resolveInline](../../formal/experimental/f0029/ModelBlocks.lean#L189-L244)
+   each pass must resolve at least the pending declarations whose
+   dependencies were already resolved. Prove stability under additional
+   unrelated entries, absence of recursive-stub capture, termination
+   within the number of globals and restoration of written order. For
+   `applyFn` prove all `#actual.` temporaries are private. Nested calls
+   may reuse temporary spellings inside their own scope. Show evaluation
+   of any later actual still sees the caller and the body cannot read a
+   caller-only local. Reuse that proof for every call, including both
+   pours.
+3. Prove a field-index partition into explicit, shorthand and inherited
+   cases. Translate `assignments` by declaration position. A successful
+   pack corresponds to all written expressions succeeding, and one
+   failed RHS prevents a returned record in either evaluation order.
+   Prove range membership against the generated set and prove the
+   conjunction selects exactly the bounded fields in order.
+4. Induct mutually on action, statement suffix and arm list. Show
+   `statements` and `walk` produce `Body` evidence. Use the identity
+   (empty, false) and associativity of concatenation paired with OR
+   for `pack Step.either`. For `chooseBranch` prove the two complementary
+   requirements execute only the selected body. If the pure guard faults
+   twice, both arms give empty results and the combined bit is true.
+   Retain all multiplicities. Close the frame, reachability and packet
+   obligations only after these local laws hold.
