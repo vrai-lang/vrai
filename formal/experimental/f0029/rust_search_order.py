@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 SPOCK = Path(__file__).resolve().parents[3] / "spock"
@@ -14,7 +15,7 @@ FIXTURES = SPOCK / "crates/spock/tests/fixtures"
 # Independent expectations for these unchanged inputs. Check Rust's own
 # result as well as the two collectors' agreement with it.
 COVERS = {"mc": 4, "bounded": 3, "one_proc": 3, "three_rms": 34, "tail": 13,
-          "continuation_free": 2, "b0_safe": 2}
+          "continuation_free": 2, "b0_safe": 2, "test": 1}
 FAILURES = {"stationary": ("Counter::stationary", 2), "test": ("S::positive", 2),
             "two_procs": ("State::no_lost_update", 5), "zero": ("State::read_back", 2),
             "b0_bad": ("Lamps::daylight", 2)}
@@ -84,8 +85,30 @@ def check(cli: Path, source: Path, model: str, exit_code: int, eligible: bool) -
         else:
             require(order["reason"] == "nested_action_continuation"
                     and "unsupported" in out["error"], f"{model}: {out}")
-    print(f"{source.name} {model}: Rust {exit_code}, {status}, IR {digest}, fresh packets")
+    print(f"{source.name} {model}: Rust {exit_code}, {status}, IR {digest}, fresh packets, "
+          "strict 15, no evidence or claim")
     return program
+
+
+def enabled_through_bind(cli: Path) -> None:
+    # F0014 --certificate is separate from both experimental collectors.
+    source = FIXTURES / "continuation_enabled/enabled_through_bind.spock"
+    with TemporaryDirectory() as tmp:
+        target = Path(tmp) / "refinement.json"
+        result = subprocess.run([cli, "check", source.name, "--root", ".", "--model", "test",
+                                 "--no-cache", "--no-config", "--certificate", target],
+                                cwd=source.parent, capture_output=True, timeout=60)
+        require(result.returncode == 22 and b"nested action continuation" in result.stderr
+                and not target.exists(), f"legacy issued or wrong refusal: {result!r}")
+        print(f"{source.name}: legacy 22, no certificate, {result.stderr.decode().strip()}")
+    program = check(cli, source, "test", 0, False)
+    # Generated refinement checks have binds of their own. Verify the actual
+    # enabled target still has the bind that gave the discrepant result.
+    actions = program["actions"]
+    guard = actions[program["model"]["next"]]["body"]["If"]["cond"]
+    wrapper, _ = guard["kind"]["Enabled"]
+    callee = actions[wrapper]["body"]["Bind"]["action"]
+    require(len(actions[callee]["body"]["Any"]) == 2, "missing two-way callee")
 
 
 def main() -> None:
@@ -96,6 +119,7 @@ def main() -> None:
     parser.add_argument("--observations", type=Path)
     args = parser.parse_args()
     cli = args.install.resolve() / "spock"
+    enabled_through_bind(cli)
     bound = FIXTURES / "continuation.spock"
     cases = [
         (bound, "bounded", 0, False),

@@ -102,7 +102,12 @@ impl Captured {
             digest(&serde_json::to_value(packet.program)?)? == self.observed.executed_ir,
             "continuation check: wrong executed IR"
         );
-        Ok(!has_continuation(packet.program))
+        let eligible = !has_continuation(packet.program);
+        ensure!(
+            !eligible || packet.program.model.refinements.is_empty(),
+            "refinement captures are refusal only"
+        );
+        Ok(eligible)
     }
 
     pub(super) fn trace_digest(&self) -> Result<Digest> {

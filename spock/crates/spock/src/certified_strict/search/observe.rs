@@ -76,7 +76,8 @@ pub(super) fn observe(f: &Frozen, output: &Output, public: &Value) -> Result<Obs
         "source": inputs.files.get(&s.entry).context("entry")?}),
         "child input differs"
     );
-    ensure!(*ir == serde_json::to_value(program)?, "loaded IR differs");
+    let loaded = inputs.before_properties.as_ref().unwrap_or(program);
+    ensure!(*ir == serde_json::to_value(loaded)?, "loaded IR differs");
     ensure!(
         *execution
             == json!({

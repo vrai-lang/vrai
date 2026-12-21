@@ -26,6 +26,26 @@ before acceptance. Unsupported runs retain the engine report and return
 `reason = nested_action_continuation`, no claim and null evidence.
 Eligibility alone establishes no verification result.
 
+## Enabled through a bind (F0014)
+
+The separate `--certificate` path inspects the search's compiler input
+before constructing the certificate. It checks every action expression and follows
+function calls from those expressions. If an `Enabled` target contains a
+`Bind`, a successful search returns 22 before opening the certificate file.
+Generated refinement predicates already use synthetic bind wrappers.
+Applying the B3 blanket exclusion to this writer would suppress ordinary
+refinement files too. This check makes no general claim about fairness,
+guard coverage or other consumers of enabledness.
+
+For the same guard with a single refinement and its generated initial and
+step checks, B3 can capture a refusal even without a named invariant.
+It checks the request sites and exporter inventory. The parent independently
+lowers the initial-state property and compares both the original and the
+executed IR in full. The packet binds the latter, including the added predicate.
+Refinement packets cannot reach a verifier. The `b3-order` regression requires
+an ordinary success, no legacy file and two fresh strict refusals with the
+independently observed IR digest.
+
 The `b3-order` recipe in [b3.just](../../formal/experimental/f0029/b3.just)
 exercises a capture-only installation. `b3-order-guarded` adds custody tests
 and B0 fixtures from the independent B0 branch. The base CLI returned only
