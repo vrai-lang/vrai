@@ -1,0 +1,33 @@
+{
+ "budgets": {
+  "certify_limits": "the driver's: 1,024 states, one Lean thread, 16 GiB guard",
+  "certify_strategy": "auto",
+  "certify_wall_s": 3600,
+  "rust_max_distinct": 5000000,
+  "rust_wall_s": 600,
+  "rust_workers": 1
+ },
+ "driver_pins": "c83d172dc6e70c8c9f35b949fd74ad917e2d08413a682f7946d4e5fea49e2a3b",
+ "driver_sha256": "24d0136c05b875f5d8c3109238524d49676597a7cc5bc5455842661a0d5bdf01",
+ "exporter_sha256": "bcfd7cf35db08bb9230bfb4ad805c2e46cdfa581794fa392f253f6e776cf1916",
+ "harness_revision": "a20eb4b199948676896f77d671a5ab259eb48962",
+ "host": {
+  "machine": "arm64",
+  "release": "27.2.0",
+  "system": "Darwin"
+ },
+ "identities": 294,
+ "inventory_sha256": "04fd61b5dd634768da043e5659512a6c8b7840f29cdf7f341f92d068dcc50cce",
+ "paths": [
+  "rust",
+  "certified_run",
+  "certify"
+ ],
+ "python": "$HOME/.local/share/mise/installs/python/3.14.7/bin/python3.14",
+ "report_reader_sha256": "05cba30d1f3e2110734f9d479bd21b4ae4ec501b366bddf173dda044c3d0baed",
+ "revision": "f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c",
+ "runner": "$TOOLS/lane_lean.py",
+ "runner_sha256": "349e290f28b86d391af5597898e33c20ed9a2e366aa563d34e527ab9fa0e8dc3",
+ "snapshot": "current",
+ "spock_sha256": "bb2128eef4f7596f9f945739ab1cad996557fa26a1aef6e246787ff813b0d335"
+}

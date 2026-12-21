@@ -1,9 +1,11 @@
 # #586 full-corpus certification baseline: identity inventories and result rows.
 # DUMP is a surface_ast_dump binary (an experimental-driver-install's proof-only/surface_ast_dump).
 # Every OUT path must not exist yet. Snapshots are never pooled: each has its own inventory,
-# rows and aggregate. Set PYTHON to a Python 3.10 or later when python3 is older.
+# rows and aggregate. Set PYTHON to override the Python 3.12 or later it looks for.
 
-python := env_var_or_default("PYTHON", "python3")
+# Python 3.12 or later (tarfile data filter). The default python3 may be older: look for a newer one,
+# and fail clearly when there is none.
+python := if env_var_or_default("PYTHON", "") != "" { env_var("PYTHON") } else { `for p in python3.14 python3.13 python3.12 python3.15; do command -v "$p" && exit 0; done; echo "no python3.12 or later on PATH: set PYTHON" >&2; exit 1` }
 
 default:
     @just --list
@@ -11,6 +13,27 @@ default:
 # Tool-free: base inheritance, request order, aggregation failures, snapshot binding.
 test:
     {{python}} -B test_baseline.py
+    {{python}} -B test_strict.py
+    {{python}} -B test_slice_blockers.py
+    just hosted-test
+
+hosted-test:
+    {{python}} -B -m unittest test_hosted
+
+# Plan only. Reads the frozen rows without invoking any installed tool.
+hosted-plan count="12":
+    {{python}} -B hosted_plan.py {{quote(count)}}
+
+# Remove each guard of the strict scorer in turn: its test must go red, and green again restored.
+strict-controls:
+    {{python}} -B strict_controls.py
+
+# Copy captured strict output (a `capture-strict` OUT) into the fixtures the tests read.
+adopt-strict captured:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p fixtures/strict/real
+    cp -f {{quote(captured)}}/*.json {{quote(captured)}}/*.exit {{quote(captured)}}/provenance.txt fixtures/strict/real/
 
 # Both inventories and their changes. The pinned one must reproduce the 264 historical identities.
 inventory dump current out:
@@ -39,3 +62,184 @@ unrun inventory out:
 # Reconciled totals for one snapshot. Fails on missing, duplicate or foreign rows.
 aggregate inventory rows out:
     {{python}} -B rows.py aggregate {{quote(inventory)}} {{quote(rows)}} {{quote(out)}}
+
+# INSTALL is an experimental-driver-install directory, whose guard runs every Lean leaf.
+# Every identity of one inventory down each path, sequentially, resuming in OUT.
+run inventory install out:
+    {{python}} -B run.py run {{quote(inventory)}} {{quote(install)}} {{quote(out)}}
+
+# Rows from a run's retained output, without running anything.
+score out rows:
+    {{python}} -B run.py score {{quote(out)}} {{quote(rows)}}
+
+# Both snapshots, each run, scored and aggregated on its own, never pooled. OUT must not exist.
+baseline install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    for s in pinned current; do
+        {{python}} -B run.py run "snapshots/$s.json" {{quote(install)}} "$out/run-$s"
+        {{python}} -B run.py score "$out/run-$s" "$out/$s-rows.jsonl"
+        {{python}} -B rows.py aggregate "snapshots/$s.json" "$out/$s-rows.jsonl" "$out/$s-aggregate.json"
+    done
+
+# Rescore a published run (results/SNAPSHOT) from its retained output and require the
+# published rows and aggregate byte for byte. Runs no checker.
+rescore snapshot out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    from="results/{{snapshot}}"
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    cp "$from/manifest.json" "$from/attempts.jsonl" "$out/"
+    tar -xzf "$from/output.tgz" -C "$out"
+    {{python}} -B run.py score "$out" "$out/rows.jsonl"
+    {{python}} -B rows.py aggregate "snapshots/{{snapshot}}.json" "$out/rows.jsonl" "$out/aggregate.json"
+    cmp "$out/rows.jsonl" "$from/rows.jsonl"
+    cmp "$out/aggregate.json" "$from/aggregate.json"
+
+# Strict certified-run fixtures: the real output of the installed CLI on the three cases plus a
+# damaged copy of the installation. INSTALL holds spock, surface_ast_dump, build.txt and checker/
+# built together. SCRATCH receives the damaged copy; OUT must not exist. Runs the sealed checker.
+capture-strict install scratch out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}; install={{quote(install)}}; scratch={{quote(scratch)}}
+    [[ "$out" = /* && ! -e "$out" && "$install" = /* && "$scratch" = /* && ! -e "$scratch" ]]
+    mkdir "$out" "$scratch"
+    specs="$PWD/fixtures/strict/specs"
+    cd "$specs"
+    run() { # NAME INSTALL MODEL SPEC; the exit is kept beside the stdout
+        set +e
+        "$2/spock" check --experimental-certified-run --experimental-require-certification \
+            "${4:-lost_update.spock}" --model "$3" > "$out/$1.json" 2> "$out/$1.stderr"
+        echo $? > "$out/$1.exit"
+        set -e
+    }
+    run safe "$install" one_proc
+    run violation "$install" two_procs
+    run refused "$install" with_temporal extras.spock
+    run unloaded "$install" unloadable extras.spock
+    run scope "$install" one_proc extras.spock
+    cp -R "$install" "$scratch/damaged"
+    printf '\n' >> "$scratch/damaged/checker/rust_search_check.py"
+    run damaged "$scratch/damaged" one_proc
+    rm -r "$scratch/damaged/checker"
+    run missing "$scratch/damaged" one_proc
+    {
+        echo "build.txt:"; cat "$install/build.txt"
+        echo "sha256 spock: $(shasum -a 256 "$install/spock" | cut -d' ' -f1)"
+        echo "seal: $(cat "$install/seal" 2>/dev/null | head -c 300)"
+    } > "$out/provenance.txt"
+
+# The harness dispatch test against a checkout of the harness before the strict scorer (BASE is the
+# root of such a worktree): the certified-run rows must be red there, and are green here.
+dispatch-red base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest={{quote(base)}}/ci/baseline
+    [[ -f "$dest/run.py" && ! -e "$dest/strict.py" ]]
+    cp -R fixtures strict.py test_strict.py "$dest/"
+    cd "$dest"
+    {{python}} -B -m unittest test_strict.Baseline
+
+# One snapshot through the strict certified-run path of a sealed installation (spock, surface_ast_dump,
+# build.txt, seal, checker/), one identity at a time, waiting for the five-minute load under 14.
+# The CLI spawns Lean itself, so this cannot go through lane_lean.py. Resumes in OUT; KEYs narrow it.
+[positional-arguments]
+strict-run snapshot install out *keys:
+    {{python}} -B strict_run.py run "snapshots/$1.json" "$2" "$3" "${@:4}"
+
+# Rows (published rust and certify rows kept, certified_run replaced) and the report of a strict run.
+strict-score snapshot out rows report:
+    {{python}} -B strict_run.py score {{quote(out)}} results/{{snapshot}} {{quote(rows)}} {{quote(report)}}
+
+# Both snapshots through the strict path, scored and reported on their own, never pooled. OUT must not exist.
+strict-baseline install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    for s in pinned current; do
+        just strict-run "$s" {{quote(install)}} "$out/run-$s"
+        just strict-score "$s" "$out/run-$s" "$out/$s-rows.jsonl" "$out/$s-report.json"
+    done
+
+# Rescore a published strict run (results/strict/SNAPSHOT) from its retained output and require the
+# published rows and report byte for byte. Runs no checker.
+strict-rescore snapshot out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    from="results/strict/{{snapshot}}"
+    [[ "$out" = /* && ! -e "$out" ]]
+    mkdir "$out"
+    cp "$from/manifest.json" "$from/attempts.jsonl" "$out/"
+    tar -xzf "$from/output.tgz" -C "$out"
+    {{python}} -B strict_run.py score "$out" "results/{{snapshot}}" "$out/rows.jsonl" "$out/report.json"
+    cmp "$out/rows.jsonl" "$from/rows.jsonl"
+    cmp "$out/report.json" "$from/report.json"
+
+# Publish a strict run without host paths, rescored from the sanitized copy. DEST must not exist.
+strict-publish snapshot out dest:
+    {{python}} -B strict_run.py publish {{quote(out)}} results/{{snapshot}} {{quote(dest)}}
+
+# What keeps each identity out of the strict path's invariant-only slice: the lowered model fields the
+# slice test reads, from the installed CLI's own --ir-json. INSTALL needs spock, surface_ast_dump, build.txt.
+# OUT must not exist.
+slice-facts snapshot install out:
+    {{python}} -B slice_blockers.py facts snapshots/{{snapshot}}.json {{quote(install)}} {{quote(out)}}
+
+# Capabilities by identities and files, their overlap and the cheapest additions, checked against the
+# strict run's rows (results/strict/SNAPSHOT/rows.jsonl). Fails if the reading disagrees with the CLI.
+slice-report snapshot json md:
+    {{python}} -B slice_blockers.py report results/slice/{{snapshot}}/facts.json results/strict/{{snapshot}}/rows.jsonl {{quote(json)}} {{quote(md)}}
+
+# Remove each guard of the slice classifier in turn: its test must go red.
+slice-controls:
+    {{python}} -B strict_controls.py slice_blockers
+
+# #607. The fresh path is restricted to GitHub-hosted Linux, including setup.
+hosted-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 -B hosted_install.py guard
+    # The upstream bootstrap selects the latest binary. Verify the exact
+    # Linux release archive instead, before extracting or running anything.
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    curl -fsSL https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$stage/elan.tar.gz"
+    echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $stage/elan.tar.gz" | sha256sum -c -
+    tar -xzf "$stage/elan.tar.gz" -C "$stage" elan-init
+    "$stage/elan-init" -y --no-modify-path --default-toolchain none
+    export PATH="$HOME/.elan/bin:$PATH"
+    elan toolchain install "$(cat ../../formal/TypedTLA/lean-toolchain)"
+
+hosted-build: hosted-tools
+    rustup toolchain install 1.97 --profile minimal
+    PATH="$HOME/.elan/bin:$PATH" python3 -B hosted_install.py build
+
+hosted-shard: hosted-tools
+    PATH="$HOME/.elan/bin:$PATH" python3 -B hosted_shard.py
+
+hosted-require-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$BUILD_STATUS" != success ]]; then
+        echo "::error::Strict installation build did not succeed ($BUILD_STATUS). No aggregate can be produced. See the build job." >&2
+        exit 1
+    fi
+
+hosted-aggregate:
+    python3 -B hosted_report.py "$RUNNER_TEMP/results/evidence" "$RUNNER_TEMP/results/reports" "$RECEIPT" hosted
+
+hosted-accept:
+    python3 -B hosted_report.py accept
+
+# Score published evidence only. No installed code is executed.
+hosted-replay evidence out receipt index:
+    {{python}} -B hosted_report.py {{quote(evidence)}} {{quote(out)}} {{quote(receipt)}} {{quote(index)}}
