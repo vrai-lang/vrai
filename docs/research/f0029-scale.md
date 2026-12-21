@@ -705,3 +705,81 @@ the original ordered list, and retain the original successor enumeration
 and diagnosis. An IR edge hint alone cannot prove a source transition.
 No provider, installation target, guard, trust assumption or issuance
 policy changed.
+
+## Driver integration CP6
+
+### Independent source closure
+
+[SourceIndex](../../formal/experimental/scale/SourceIndex.lean) takes
+address hints for the successors of each **source** row. Each hint names
+a block and an offset within it. The kernel compares the complete list
+of lookup results with the complete list of source successors wrapped
+in `some`. An invalid address returns `none`. Structural equality checks
+the values, including nominal type and field names. Nothing requires
+the source and IR to enumerate successors in the same order.
+
+[SourceSeed](../../formal/experimental/scale/driver/SourceSeed.lean)
+proposes blocks of 32 from the packet's mapped source values. The kernel
+checks that flattening them gives exactly the original ordered source
+image. The original initial-state inclusion check still runs on that
+image. Two stock Lean processes split the blocks by parity. Each proof
+checks the result of `SourceSem.load`, `successors` and `diagnose` on
+its part, with access to the entire table. The join requires every
+block through the actual end of the table. The proof recovers the
+original `SourceSem.Chunks.checkAt` for each row and uses
+`SourceSem.Chunks.finish` to prove `SourceSem.checkSafe` on the packet
+graph, selection and rows. The existing `Kernel.validates` consumes
+that equation unchanged.
+
+The planner uses executable linear search for each address. Its cost
+can still be quadratic. This experiment moves the kernel's repeated
+membership work to two bounded list lookups per edge, with up to one
+block-list traversal and one within-block traversal. It makes no
+constant-time claim. The preflight [row bridge run](https://github.com/vrai-lang/vrai/actions/runs/50733917246)
+at `a3009e400` passed with standard axioms only.
+
+### Results and reassessment
+
+[Hosted rows run](https://github.com/vrai-lang/vrai/actions/runs/50735025996)
+at `b87e5cbab` completed **both generic Components proofs** under the
+same 90 s and 7 GiB aggregate guards. It used the `rows` recipe in
+[the benchmark justfile](../../ci/experimental/scale/justfile) on
+Ubuntu 24.04 x64, four Intel Xeon 6975P-C CPUs, stock Lean 4.37.0
+and Rust 1.97.1. The cold installation took 855.94 s including 460.009 s
+for 297 shared Lean modules. Harness compilation took 26.31 s, probe
+setup 4.65 s. Fresh Rust captures took 1.947 and 1.944 s respectively.
+The captured packet digests beginning `3c0dc994a695` and `8a13a13b0b1d`
+matched the corresponding verification inputs. The other four sizes
+were captured only.
+
+| Verification stage | 100 states (s) | RSS (GiB) | 625 states (s) | RSS (GiB) |
+|---|---:|---:|---:|---:|
+| IR packet, groups and join | 1.715 | 2.825 | 3.932 | 5.938 |
+| Quotation, binding and loaded inputs | 1.835 | 1.407 | 2.315 | 1.408 |
+| Nonempty and count | 0.337 | 1.274 | 0.347 | 1.283 |
+| Inverse, uniqueness and shape | 0.550 | 1.335 | 2.246 | 1.755 |
+| Source mapping and ordered tree | 0.744 | 1.401 | 11.404 | 4.693 |
+| F0029 closure | 1.242 | 1.604 | 14.190 | 5.543 |
+| Source proposal, equality, starts and controls | 0.540 | 1.326 | 1.244 | 1.459 |
+| Source blocks | 1.287 | 2.904 | 4.982 | 2.899 |
+| Source join and independent verdict | 0.664 | 1.275 | 0.684 | 1.278 |
+| Components assembly | 0.337 | 1.274 | 0.346 | 1.281 |
+| **Whole invocation** | **9.313** | **2.931** | **41.786** | **5.965** |
+
+Each stage reports wall time and the largest sum of sibling peak RSS
+within it. The whole invocation includes custody, process overhead and
+the monitor. At 625 states, row shape took 2.593 s and independent
+source checking took 6.909 s across 20 blocks including setup and join.
+Mapping and translated closure together took 25.594 s, 61% of the
+invocation. The IR workers still set peak memory. These hosts and fresh
+packets differ from CP5, so the results establish feasibility without
+isolating a speedup attributable to any single change.
+
+All 23 accounting tests passed. The four IR corruption controls ran
+separately at 100 states in 0.505 s. Both sizes passed the program and
+order substitution controls and four synthetic source address controls
+(nominal substitution, missing occurrence, bad offset and extra target).
+The audits reported only standard axioms. The final proof uses the
+unchanged `Components`, `RowEvidence`, #608 eligibility and executed IR
+binding. There is no installed issuance here. Testing a frozen B0
+installation with the Boolean rotation model remains a separate gate.
