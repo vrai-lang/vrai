@@ -1,4 +1,5 @@
 """External oracle for the Boolean test input, outside certification."""
+from itertools import product
 from pathlib import Path
 import re
 import unittest
@@ -86,8 +87,8 @@ class Provider(unittest.TestCase):
 class CoreBlocks(unittest.TestCase):
     def test_final_partial_core_block_and_no_unchecked_suffix(self):
         import rotation
-        for n in (2, 32, 33, 625):
-            modules = rotation.core_groups(n)
+        for n, workers in product((2, 32, 33, 625), (1, 2)):
+            modules = rotation.core_groups(n, workers=workers)
             rows = []
             for name, proof in modules.items():
                 if name != "CoreJoin":
@@ -108,7 +109,11 @@ class Issuance(unittest.TestCase):
             ("translated", "Translated"), ("sourceAll", "SourceJoin"), ("coreAll", "CoreJoin"),
             ("part0", "Group0"), ("part1", "Group1"), ("part2", "Group0"),
             ("sourcePart0", "SourceGroup0"), ("sourcePart1", "SourceGroup1"),
-            ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup0")]]
+            ("corePart0", "CoreGroup0"), ("corePart1", "CoreGroup1"),
+            ("exactColumns", "ColumnPlan")]]
+        pairs.extend([("F0029.SourceColumns.piece", "SourceColumns"),
+                      ("F0029.B0.source_agrees", "ScaleAgreement"),
+                      ("F0029.B0.diagnose_iff", "ScaleAgreement")])
         pairs.append(("F0029.RustSearch.Kernel.established", "B0V1Kernel"))
         pairs.append(("F0029.RustSearch.Kernel.proposedPacket", "Wire"))
         pairs.append(("F0029.RustSearch.Kernel.checked", "Ordinary"))
@@ -130,7 +135,7 @@ class Issuance(unittest.TestCase):
         shared = {}
         for f in ("driver/PacketInput", "driver/RowCount", "driver/SourceSeed", "driver/Shape",
                   "driver/Attach", "driver/Independent", "b0/Mapping", "b0/CorePlan",
-                  "b0/CoreBind", "b0/Loaded", "b0/Translated", "b0/B0V1Kernel"):
+                  "b0/CoreBind", "b0/Loaded", "b0/ColumnPlan", "b0/Translated", "b0/B0V1Kernel"):
             shared[Path(f).stem] = (scale / (f + ".lean")).read_text()
         shared.update(Wire="", Ordinary="import Wire", RustSearchVerify="import B0V1Kernel",
                       B0V1Audit="import RustSearchVerify")
@@ -152,7 +157,9 @@ class Issuance(unittest.TestCase):
                     for key in reversed(order):
                         if key in ancestors:
                             ancestors.update(edges[key])
-                    self.assertTrue({"Mapping", "SourceSeed"} <= ancestors)
+                    self.assertTrue({"Mapping", "SourceSeed", "ColumnPlan"} <= ancestors)
+                    if n > 16:
+                        self.assertFalse(any("Group0" in lane and "Group1" in lane for lane in batch))
                     self.assertFalse({"Ordinary", "Join", "Attach"} & (ancestors | prior))
                 prior.update(order)
             self.assertEqual(prior, proof.keys())

@@ -14,7 +14,39 @@ import rotation
 
 ROOT = Path(__file__).resolve().parent
 CHECKER = "dbd5971805bb7d0d46245aac232399e9324ef68d5af1064e5fe3c91629859f38"
-PROFILE = "7438182191d8afa78cb15dac8e6c6f82795a7b3987ef3083bc36df5bb9df9c55"
+PROFILE = "6abaea5fb01b9e4dc7055f6c2c1593aec27418103df29bb6c500b0218e1d23f1"
+
+
+def agreement(src: Path) -> str:
+    """Recompile the pinned source semantics proofs without the legacy core imports.
+
+    The full B0Complete imports production translation, which cannot be in
+    the issuing closure. Both the inputs and this projection are sealed.
+    """
+    def section(name: str, start: str, stop: str) -> str:
+        text = (src / f"B0{name}.lean").read_text()
+        if text.count(start) != 1 or text.count(stop) != 1:
+            raise ValueError(f"ambiguous source proof boundary in B0{name}")
+        return text[text.index(start):text.index(stop, text.index(start))]
+
+    proof = ["import B0V1Packet", "namespace F0029.B0", "open Surface Rules",
+             "set_option Elab.async false",
+             section("Guarantee", "def sourceEncode ", "/-- Equalities of full outcomes"),
+             section("Guarantee", "def SourceAgrees ", "structure Preserves "),
+             "variable {f : FnItem} {fs : List Ident} {e : Expr} {assign : Fields}",
+             section("BodyForms", "theorem predicate_read ", "structure Supplied "),
+             section("BodyForms", "theorem initial_read ", "theorem Declared.methods_ok "),
+             "end F0029.B0"]
+    parent = "Core"
+    for name in ("Inspect", "SemRequests", "SemFrame", "SemExpr", "SemWrites", "SemLoad"):
+        text = (src / f"B0{name}.lean").read_text()
+        proof.append(once(text, f"import B0{parent}\n", ""))
+        parent = name
+    proof.extend([section("Complete", "namespace F0029.B0", "theorem source_evaluation "),
+                  section("Safety", "private def verdicts ", "open SourceSem in\ntheorem source_reachable "),
+                  "run_cmd Induction.audit ``source_agrees", "#print axioms source_agrees",
+                  "#print axioms diagnose_iff", "end F0029.B0"])
+    return "\n".join(proof) + "\n"
 
 
 def provider(text: str) -> str:
@@ -40,7 +72,10 @@ def extend(work: Path, base: dict[str, list[str]]) -> tuple[dict[str, list[str]]
     manifest = front / "plan.json"
     spec = json.loads(manifest.read_bytes())
     lib = {}
-    for name, text in rotation.library().items():
+    folder = rotation.SCALE / "b0"
+    library = dict(rotation.library(), ScaleAgreement=agreement(work / "src"),
+                   SourceColumns=(folder / "SourceColumns.lean").read_text())
+    for name, text in library.items():
         deps = re.findall(r"^import ([\w.]+)$", text, re.M)
         lib[name] = sorted({d for d in deps if d.split(".")[0] not in {"Lean", "Std", "Init"}})
         if name in base or not set(lib[name]) <= base.keys() | lib.keys():
@@ -49,6 +84,7 @@ def extend(work: Path, base: dict[str, list[str]]) -> tuple[dict[str, list[str]]
             f.write(text)
     # Extract quotation/ordinary checking from the pinned kernel before replacing it.
     static = rotation.static(front)
+    static["ColumnPlan"] = (folder / "ColumnPlan.lean").read_text()
     for name, text in static.items():
         (front / (name + ".lean")).write_text(text)
     for file in ("issue.py", "chunk_plan.py", "process_budget.py"):

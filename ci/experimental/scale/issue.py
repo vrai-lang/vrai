@@ -20,13 +20,17 @@ def require_used(n: int, pairs: list[tuple[str, str]]) -> None:
     if len(owners) != len(pairs):
         raise ValueError("duplicate compiled constant")
     need = {"joined": "Attach", "accepted": "Join", "independent": "Independent",
-            "translated": "Translated", "sourceAll": "SourceJoin", "coreAll": "CoreJoin"}
+            "translated": "Translated", "sourceAll": "SourceJoin", "coreAll": "CoreJoin",
+            "exactColumns": "ColumnPlan"}
     for name, owner, width, workers in (("part", "Group", IR_WIDTH, 2),
-                                       ("corePart", "CoreGroup", 32, 1),
+                                       ("corePart", "CoreGroup", 32, 2),
                                        ("sourcePart", "SourceGroup", 32, 2)):
         for k in range((n + width - 1) // width):
             need[f"{name}{k}"] = f"{owner}{k % workers}"
     required = {"F0029.Indexed.Sample." + k: v for k, v in need.items()}
+    required["F0029.SourceColumns.piece"] = "SourceColumns"
+    required["F0029.B0.source_agrees"] = "ScaleAgreement"
+    required["F0029.B0.diagnose_iff"] = "ScaleAgreement"
     required["F0029.RustSearch.Kernel.proposedPacket"] = "Wire"
     required["F0029.RustSearch.Kernel.checked"] = "Ordinary"
     required["F0029.RustSearch.Kernel.established"] = "B0V1Kernel"
@@ -36,8 +40,8 @@ def require_used(n: int, pairs: list[tuple[str, str]]) -> None:
 
 
 def dynamic(n: int) -> dict[str, str]:
-    return {**plan.generate(n, 2, True, width=IR_WIDTH), **plan.source_groups(n),
-            **plan.core_groups(n)}
+    return {**plan.generate(n, 2, True, width=IR_WIDTH), **plan.source_groups(n, columns=True),
+            **plan.core_groups(n, workers=2)}
 
 
 def check_leaf(name: str, text: str, log: str) -> None:
@@ -55,13 +59,14 @@ def schedule(proof: dict[str, str]) -> list[list[list[str]]]:
     same-batch imports to complete and pass their individual audits.
     """
     source = ["SourceGroup1"] if "SourceGroup1" in proof else []
-    ir = [k for k in ("Group0", "Group1") if k in proof]
+    core = ["CoreGroup1"] if "CoreGroup1" in proof else []
+    ir = ["Group1"] if "Group1" in proof else []
     batches = [
         [["Wire"], ["Seed"]],
         [["PacketInput"]],
-        [["Ordinary", *source],
-         ["Mapping", "SourceSeed", "SourceGroup0", "Loaded"],
-         [*ir, "Join", "Attach", "CorePlan", "CoreGroup0"]],
+        [["Ordinary", "CorePlan", "CoreGroup0"],
+         ["Group0", "Mapping", "SourceSeed", "ColumnPlan", "SourceGroup0", *core],
+         [*ir, "Join", "Attach", "Loaded", *source]],
         [["CoreBind"], ["RowCount", "Shape"], ["CoreJoin", "SourceJoin", "Independent"]],
         [["Translated"]],
         [["B0V1Kernel"]],

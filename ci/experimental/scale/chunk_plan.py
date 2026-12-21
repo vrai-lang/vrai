@@ -68,7 +68,7 @@ def module(lines: list[str], reports: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def source_groups(n: int) -> dict[str, str]:
+def source_groups(n: int, *, columns: bool = False) -> dict[str, str]:
     """Split the independent proof. The kernel checks the final block count."""
     if n < 1:
         raise ValueError("empty source cover")
@@ -78,14 +78,20 @@ def source_groups(n: int) -> dict[str, str]:
               "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
     parts = [f"sourcePart{i}" for i in range(size)]
     result = {}
+    inputs = ["import SourceSeed"]
+    proof = "by decide +kernel"
+    if columns:
+        inputs.append("import ColumnPlan")
+        proof = ("SourceColumns.piece selected.property.1 selected.property.2 "
+                 "exactColumns (by decide +kernel)")
     for i in range(count):
         ids = range(i, size, count)
         statements = [
             f"theorem {parts[k]} : SourceIndex.piece packet.graph packet.id.model "
-            f"proposed {k} = true := by decide +kernel" for k in ids
+            f"proposed {k} = true := {proof}" for k in ids
         ]
         result[f"SourceGroup{i}"] = module(
-            ["import SourceSeed"] + header + statements, [parts[k] for k in ids])
+            inputs + header + statements, [parts[k] for k in ids])
     rest = f"(SourceIndex.endSuffix (p := proposed) (k := {size}) rfl)"
     for part in reversed(parts):
         rest = f"(SourceIndex.cons {part} {rest})"
@@ -169,19 +175,20 @@ CORE = {
 }
 
 
-def core_groups(n: int) -> dict[str, str]:
+def core_groups(n: int, *, workers: int = 1) -> dict[str, str]:
     """Only checkParts may advance the offset. Never check a leftover tail as a whole."""
-    if n < 1:
-        raise ValueError("empty core plan")
+    if n < 1 or workers not in (1, 2):
+        raise ValueError("invalid core plan")
     widths = [min(32, n - i) for i in range(0, n, 32)]
     header = ["namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
               "set_option maxHeartbeats 64000000", "set_option Elab.async false"]
-    # The core process handles all blocks alongside two source processes.
-    ids = range(len(widths))
-    body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
-            " = true := by decide +kernel" for k in ids]
-    result = {"CoreGroup0": module(["import CorePlan"] + header + body,
-                                   [f"corePart{k}" for k in ids])}
+    result = {}
+    for i in range(min(workers, len(widths))):
+        ids = range(i, len(widths), workers)
+        body = [f"theorem corePart{k} : Certificate.block planCore.1 table {k * 32} {widths[k]}"
+                " = true := by decide +kernel" for k in ids]
+        result[f"CoreGroup{i}"] = module(["import CorePlan"] + header + body,
+                                        [f"corePart{k}" for k in ids])
     proof = "coreEnd"
     for i in reversed(range(len(widths))):
         proof = f"(Certificate.checkParts {widths[i]} corePart{i} {proof})"

@@ -27,7 +27,9 @@ def run(install: Path, file: Path) -> tuple[dict, str]:
 
 
 def damaged(out: Path, fixture: Path) -> None:
-    for leaf in ["front/source/CoreBind.lean", "modules/SourceIndex.olean", "front/source/issue.py"]:
+    for leaf in ["front/source/CoreBind.lean", "modules/SourceIndex.olean", "front/source/issue.py",
+                 "front/source/ColumnPlan.lean", "modules/ScaleAgreement.olean",
+                 "modules/SourceColumns.olean"]:
         with TemporaryDirectory(dir=out) as temp:
             copy = Path(temp) / "install"
             shutil.copytree(out / "install", copy, copy_function=os.link)

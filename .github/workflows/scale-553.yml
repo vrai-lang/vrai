@@ -12,18 +12,22 @@ permissions:
   contents: read
 jobs:
   measure:
+    name: ${{ matrix.recipe }} (trial ${{ matrix.trial }})
     if: github.repository == 'vrai-lang/vrai'
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        recipe: [row-costs]
+        # Cold installs on independent runners, even if one hits a guard.
+        recipe: [issue]
+        trial: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: actions/checkout@v5
+        if: matrix.recipe == 'issue'
         with:
           ref: cd26ecc945029b9f5f5d86f511768581bd6c6051
           path: frozen-b0
