@@ -1,0 +1,17 @@
+# The setup tree is read from the reviewed commit into private output only.
+setup lane lean lib out:
+    mkdir "{{out}}/overlay"
+    git archive ddd98b99b0371a346d52057c674f6b764d724c34:formal/experimental/b1setup | tar -x -C "{{out}}/overlay"
+    set -eu; for module in B1SetupFields B1SetupOriginal B1SetupBase B1SetupBounds B1Setup B1SetupEval B1SetupSource B1SetupAgreement B1SetupProduction; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" "{{out}}/overlay"; \
+    done
+
+statements lane lean lib out:
+    set -eu; for module in ActionScope ActionDispatch ActionReading ActionStatements; do \
+        just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block9; \
+    done
+
+freeze root out:
+    git diff --no-ext-diff --exit-code 15916a60d -- :/ ':(top,exclude)formal/experimental/b1block9'
+    python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block9-freeze.json"
+    cmp "{{out}}/block9-freeze.json" "{{root}}/freeze.json"
