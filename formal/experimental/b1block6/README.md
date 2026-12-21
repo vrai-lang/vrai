@@ -1,8 +1,8 @@
 # F0029 automatic scalar expression proofs
 
-Block 6 of #602 starts at 602a4e255. At CP2 the experimental proof for
+Block 6 of #602 starts at 602a4e255. The experimental proof for
 the certified search driver constructs one term for an expression and
-proves it correct for every related state. The exported example puts the
+proves it correct for every related state. The first exported example puts the
 implementation before all six free helpers. It uses the same proof for
 the initializer and every explicit field expression in the next action.
 
@@ -27,7 +27,7 @@ leaf proof. Four experimental Block 5 files factor out `ReadAt`, make
 the child rules consume it and expose the signature lemma. The earlier
 context-independent arguments specialize to this interface.
 
-## CP2. What is proved
+## CP2. Nested calls in the caller's prefix
 
 [Receiver.recursive and Receiver.compile](ScalarRecursive.lean) cover
 integer and Boolean literals, lexical paths, named receiver projections,
@@ -79,51 +79,130 @@ most 16 source fuel, while 2 yields a gap. The identity check compares
 all 31 lexical uses of the action, including target and use spans, against
 the scheduled reading.
 
-## Reproduction and costs
+## CP3. Boolean operators, blocks and flat conditionals
 
-Use this directory's `graphs` and `nested-input` recipes with the pinned
-installation and a fresh private output directory. Run `base`,
-`composition`, `recursive` and `applications` in order with the lane
-guard, Lean executable, read-only merged library and that output.
-`freeze` takes the accepted OPS-96 root and the output. In a separate
-capture directory the Block 1 recipes are `inputs`, `inventory`, `scope`
-and `replay`. This run reused the retained capture data for that group.
+The same induction now covers same-sort Int and Bool equality and
+inequality, Boolean negation, statement-free blocks and the admitted
+pure conditionals. [Comparisons](ScalarBoolean.lean) use sibling hints.
+[Coverage](ScalarCoverage.lean) recovers the existing inline proof on
+shared subtrees. [Branch](ScalarBranch.lean) also proves the select route
+with receiver reads or calls. The induction quantifies over the cost
+pass's flat permission. A conditional consumes it for all three children.
 
-The two fresh nested exports matched. The graph SHA256 is
-`cfb68bd7878e07e804931d511f789d3d11ef95905126f5e41683740b54e66c9e`.
-All 67 earlier graph exports matched. Guarded single-thread measurements
-sum successful process wall time including startup. The 95 modules took
-121.12 seconds with a largest process of 760 MiB.
+For a conditional at lexical depth n, the guard and then tail use n-1.
+The written else block leaves n-2 for its tail. Production unwraps the
+else and visits both tails at depth d-1. Source evaluation pays one
+tick for the guard, two for entry into the then tail and three for entry
+into the else tail, relative to the parent fuel. Each additional empty
+block costs two ticks. Only the chosen branch runs.
+
+[Receiver.residual](ScalarResidual.lean) proves that given successful
+scalar lexical and cost readings, `supported` equals `statementFree`.
+The remaining expression gap is a block containing statements, including
+an admitted local binding anywhere in the expression. The theorem
+says nothing about coverage of the callee body. No admission test changed.
+[Route controls](ScalarRoutes.lean) exercise both hint modes on inline
+and select, a receiver and nested calls, masked and reached overflow,
+an admitted block with a statement, a refused nested conditional, and
+distinct construct and fuel gaps. Two empty blocks around a local give
+a fuel gap at four ticks and a value at five.
+
+## CP4. Applications after freezing the rules at bde531861
+
+[Batch](ExportBatch.lean) and [Walk](ExportWalk.lean) project expressions
+from the independent frame. The traversal selects explicit writes after
+one unannotated Int binding in an alternative and each statement-free
+requested predicate tail. It skips shorthand and other alternatives.
+It derives the ordered helper pass, lookup, reader and evaluation bounds
+and calls `Receiver.compile` through `Site.Paid.emit`. The initializer
+uses no hint. The RHS gets the destination column hint under the local,
+with the original receiver intact. Both terms are related through a
+strict bind even when the initializer faults. The predicate uses a Bool
+hint. These results quantify over all matching states and hidden prefixes.
+
+[One application](ExportApply.lean) uses the same proof for both exports.
+The development variant reverses the two fields, uses a conditional
+in each first actual and one assignment, and negates equality in the
+predicate. [Identity controls](ExportControls.lean) check both bindings
+and limits in order, predicate identity, occurrence 0 at physical slot 1,
+each use sequence with original spans, and absence of all site charges
+from the body roots. Crossing either layout or lexical reading fails.
+
+| Frame projection | Original charged nodes | Changed charged nodes |
+|---|---:|---:|
+| `min(self.big + self.small, 5)` | 17 | 26 |
+| `self.small - (big - self.big)` | 7 | 7 |
+| `min(self.big + self.small, 3)` | 17 | 26 |
+| `self.big - (small - self.small)` | 7 | 16 |
+| `self.big != 4` | 4 | 5 |
+
+The common traversal still takes static inputs. The two applications
+discharge formation and budget, ready source load, original frame
+agreement, clean initial layout with empty functions, schema for two
+range columns, and leaf coverage for the one free helper. They check
+the extracted site readings, statement freedom, column and local types,
+method charges, actual root membership and height slack by reduction.
+Lexical and measurement depths are 125 and 239 for initializers, 124 and
+238 for RHSs, 127 and 241 for predicates. The associated source fuel is
+509, 507 and 511. These extraction facts are checked on the exports.
+A general derivation from arbitrary enclosing methods remains open.
+
+## Reproduction and measurements
+
+Use this directory's `graphs`, `nested-input` and `changed-input`
+recipes in order with the pinned installation and a fresh private
+output directory. Run `base`, `composition`, `recursive` and
+`applications` in order with the lane guard, Lean executable, read-only
+merged library and that output. `freeze` takes the accepted OPS-96 root
+and the output. The separate Block 1 recipes are `inputs`, `inventory`,
+`scope` and `replay`. This run retained the capture data for that group.
+
+The two exports of each new input matched. All 67 earlier graphs matched.
+The graph SHA256 digests are as follows.
+
+| Export | SHA256 |
+|---|---|
+| Nested | `cfb68bd7878e07e804931d511f789d3d11ef95905126f5e41683740b54e66c9e` |
+| Original | `9f7062d24b2c3ae5c29ac8192d152f582e6654d318941bfd847b7d41c46810ca` |
+| Changed | `d6b7835a725c0718b1bdd5060a3eea15d2e44bacdcb19a016c6ab4d28cf367d1` |
+
+Guarded single-thread timings sum one successful process per module,
+including startup. The 104 modules took 135.82 seconds with a largest
+process of 770 MiB. The earlier modules were reused after CP2.
 
 | Group | Lean lines | Seconds |
 |---|---:|---:|
-| Earlier modules including the four adjusted files | 41 added, 21 removed | 104.97 |
-| Prefix, composition and recursive theorem | 246 | 1.22 |
-| Export application and controls | 364 | 9.04 |
-| New dependency and axiom audit | 62 | 5.89 |
+| Earlier modules including four adjusted files | 41 added, 21 removed | 104.97 |
+| Prefix, composition, recursive compiler and coverage | 651 | 3.47 |
+| Common export traversal and binding proof | 237 | 0.84 |
+| Nested fixture and application | 218 | 5.12 |
+| Both layout applications combined | 63 | 3.22 |
+| Nested, route and layout controls | 313 | 9.52 |
+| Block 6 dependency and axiom audit | 92 | 8.66 |
 
-The four adjusted modules account for 1.39 seconds within the first row.
+The four adjusted modules took 1.39 seconds within the first row.
 The separate 15 replay regression modules took 12.84 seconds, peak
-1,450 MiB. [ScalarAutoAudit](ScalarAutoAudit.lean) walks 13 roots and
-requires the ordered lookups, strict call, argument evidence and generic
-operation rules. The compiler reaches 9,279 constants and 1,015 modules.
-The closed application reaches 9,886 constants and 1,400 modules.
-All 146 walks including prior audits had zero forbidden constants and
-imports. The reported axioms were limited to propext, Classical.choice
-and Quot.sound.
+1,450 MiB. [ScalarAutoAudit](ScalarAutoAudit.lean) checks 20 roots.
+Both layout conclusions must reach the traversal, recursive compiler,
+ordered lookups, operation rules, argument evidence, strict call,
+inference and original crossing. Earlier pour and sample modules are
+excluded, as is the nested example for the two layout results. Each
+layout reaches 10,114 constants and 1,405 modules. The compiler reaches
+9,359 constants and 1,018 modules. All 153 walks including prior audits
+had zero forbidden constants and imports. Reported axioms were limited
+to propext, Classical.choice and Quot.sound.
 
 ## Reassessment boundary
 
-The automatic induction still excludes equality, inequality, negation,
-empty blocks and pure conditionals. The masked test uses the existing
-conditional proof inside a covered leaf. General calls in helper bodies,
-multiple local bindings, simultaneous record assembly, action and method
-production and complete replay correspondence remain open. No global
-termination result follows from the shorter prefix alone.
+The projections do not prove action, record or method production.
+General helper bodies beyond covered leaves, scalar statement blocks,
+multiple locals, simultaneous updates and complete replay correspondence
+remain open. No global termination result follows from the shorter
+prefix alone. The implementation-first nested graph passes independent
+crossing and fails the old order-sensitive `accepts` in `Named.check`.
 
-The original graph passes the independent crossing and fails the old
-order-sensitive `accepts` guard in `Named.check`. No installation or
-policy changed. The four checks on the same rows remain mandatory,
-including the guarded final translated expansion alongside IR replay,
-finite acceptance and the independent source report. The outer #608
+No installation or policy changed. IR replay, guarded translated replay,
+finite acceptance and the independent source report remain mandatory
+on the same rows. The conflict control still fails the guarded final
+expansion despite passing stock translated replay. The outer #608
 continuation check and the OPS-96 freeze are intact.

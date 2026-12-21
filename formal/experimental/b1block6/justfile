@@ -18,6 +18,10 @@ freeze root out:
         ':(top,exclude)formal/experimental/b1block5/ReceiverArgs.lean' \
         ':(top,exclude)formal/experimental/b1block5/ReceiverCall.lean' \
         ':(top,exclude)formal/experimental/b1block5/ReceiverLookup.lean'
+    git diff --no-ext-diff --exit-code bde531861 -- :/ ':(top,exclude)formal/experimental/b1block6/Export*.lean' \
+        ':(top,exclude)formal/experimental/b1block6/ScalarAutoAudit.lean' \
+        ':(top,exclude)formal/experimental/b1block6/justfile' \
+        ':(top,exclude)formal/experimental/b1block6/README.md'
     python3 -B ../f0029/b0_v1_freeze.py "{{root}}" > "{{out}}/block6-freeze.json"
     cmp "{{out}}/block6-freeze.json" "{{root}}/freeze.json"
 
@@ -32,6 +36,16 @@ recursive lane lean lib out:
     done
 
 applications lane lean lib out:
-    set -eu; for module in NestedGraph NestedAutomatic NestedControls ScalarRoutes ScalarAutoAudit; do \
+    set -eu; for module in NestedGraph NestedAutomatic NestedControls ScalarRoutes \
+        ExportBatch ExportWalk ExportApply ExportControls ScalarAutoAudit; do \
         just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" "$module" ../b1block6; \
     done
+
+# A development variant of the export with the field order reversed.
+changed-input install out:
+    mkdir "{{out}}/changed"
+    sed -e 's/self.big + self.small/if self.small == 0 { self.big } else { self.small + self.big }/g' \
+        -e 's/self.big - (small - self.small)/if small == self.small { self.big } else { self.big - (small - self.small) }/' \
+        -e 's/self.big != 4/!(self.big == 4)/' \
+        "{{out}}/mirrored/die_hard.spock" > "{{out}}/changed/die_hard.spock"
+    cd "{{out}}/changed" && "{{install}}/surface_ast_dump" die_hard.spock > graph.json

@@ -1,4 +1,5 @@
 import ScalarRoutes
+import ExportControls
 import B0V1Inventory
 
 open Lean B1.V1 F0029.B0.V1.Inventory
@@ -16,8 +17,12 @@ private def checkProof (root : Name) (required : List Name := []) : Inspect Unit
     if nodes.contains name then throwError "unexpected {name} in {root}"
   for (m,_) in ← imports env root do
     if [`LeafGraphs,`PassGraph,`ChainGraphs,`ScalarSelection,`ScalarSamples,`PourGraph,
-        `PourCalls,`ReceiverMethod,`CallControls].contains m then
+        `PourCalls,`PourResults,`PourAssignments,`PourIdentity,`PourControls,
+        `ReceiverMethod,`ReceiverLet,`CallControls,`FieldControls].contains m then
       throwError "site dependency {m} in {root}"
+    if (`B1.V1.Receiver.Batch).isPrefixOf root &&
+        [`NestedGraph,`NestedAutomatic,`NestedControls,`ScalarRoutes].contains m then
+      throwError "cross-fixture dependency {m} in {root}"
 
 private def rules : List Name :=
   [``Receiver.Prefix.select,``Pass.Source.lookup,``Pass.Built.lookup,``Pass.prices,
@@ -53,6 +58,22 @@ run_cmd checkProof ``Receiver.residual
 run_cmd checkProof ``Receiver.Nested.Routes.routes application
 run_cmd checkProof ``Receiver.Nested.Routes.exclusions [``Strict.no_gap]
 
+private def batch : List Name :=
+  [``Receiver.compile,``Receiver.recursive,``Receiver.Prefix.full,``Receiver.ordered,
+    ``Pass.finish,``Pass.Source.buildLeaves,``Strict.root_room,``Receiver.extend,
+    ``Receiver.residual,``Receiver.Batch.walk,``Receiver.Batch.Binding.prove,
+    ``Receiver.Batch.Site.Paid.emit,``Receiver.Batch.Exports.input,``B1.V1.crossing,
+    ``F0029.Machine.ValueIn.complete] ++ rules
+
+run_cmd checkProof ``Receiver.Batch.Exports.original batch
+run_cmd checkProof ``Receiver.Batch.Exports.changed batch
+run_cmd checkProof ``Receiver.Batch.Exports.identity
+run_cmd checkProof ``Receiver.Batch.Exports.discriminate
+
+#print axioms Receiver.Batch.Exports.original
+#print axioms Receiver.Batch.Exports.changed
+#print axioms Receiver.Batch.Exports.identity
+#print axioms Receiver.Batch.Exports.discriminate
 #print axioms Receiver.residual
 #print axioms Receiver.Nested.Routes.routes
 #print axioms Receiver.Nested.Routes.exclusions
