@@ -11,6 +11,7 @@ import dep_audit as da
 
 FIX = da.HERE / "Fixtures"
 FORBID = ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"]
+LEGACY_LIST = FIX / "legacy-m82.list"
 
 
 @dataclass
@@ -75,7 +76,8 @@ def build(runner: Path, legacy_path: str, src: Path, dest: Path, strict: bool = 
 def config(module: str, root: str, inventory: Path | None, legacy: bool = True) -> da.Config:
     return da.Config(imports=[module], roots=[root], forbid=FORBID,
                      legacy=FORBID if legacy else [],
-                     axioms=list(da.DEFAULT_AXIOMS), inventory=inventory)
+                     axioms=list(da.DEFAULT_AXIOMS), inventory=inventory,
+                     legacy_list=LEGACY_LIST if legacy else None)
 
 
 def verdict(name: str, result: da.Result, expect: list[str]) -> bool:
@@ -88,6 +90,16 @@ def verdict(name: str, result: da.Result, expect: list[str]) -> bool:
         for line in lines[:40]:
             print(f"      {line}")
     return ok
+
+
+def refusal(name: str, runner: Path, lp: str, c: da.Config, out: Path, reason: str) -> bool:
+    try:
+        da.audit(runner, lp, c, out, False)
+        refused = False
+    except da.AuditError as e:
+        refused = reason in str(e)
+    print(f"{'ok  ' if refused else 'BAD '} {name}: refused={refused}", flush=True)
+    return refused
 
 
 def run(runner: Path, legacy_path: str, out: Path) -> int:
@@ -136,16 +148,19 @@ def run(runner: Path, legacy_path: str, out: Path) -> int:
     r = da.audit(runner, f"{d}:{legacy_path}", config("B0Fix.Pick", "B0Fix.Pick.contract", inv),
                  out / "pick1", False)
     good &= verdict("pick pointed at the identical twin", r, ["~ const\tB0Fix.Pick.pick"])
-    # A legacy prefix with no compiled module fails closed.
+    # A listed legacy module the build lacks, and a prefix with no listed
+    # module, each fail closed.
+    unbuilt = out / "unbuilt.list"
+    unbuilt.write_text(LEGACY_LIST.read_text() + "Pipeline.Surface.Tr.NotBuilt\n")
+    missing = config("B0Fix.Clean", "B0Fix.Clean.clean", None)
+    missing.legacy_list = unbuilt
+    good &= refusal("listed legacy module not compiled", runner, lp, missing, out / "unbuilt",
+                    "listed legacy modules not compiled on the Lean path: "
+                    "['Pipeline.Surface.Tr.NotBuilt']")
     missing = config("B0Fix.Clean", "B0Fix.Clean.clean", None)
     missing.legacy = [*missing.legacy, "Pipeline.Surface.NoSuchLegacy"]
-    try:
-        da.audit(runner, lp, missing, out / "missing_legacy", False)
-        refused = False
-    except da.AuditError as e:
-        refused = "Pipeline.Surface.NoSuchLegacy has no compiled module" in str(e)
-    print(f"{'ok  ' if refused else 'BAD '} legacy prefix with no module: refused={refused}", flush=True)
-    good &= refused
+    good &= refusal("legacy prefix with no listed module", runner, lp, missing, out / "noprefix",
+                    "legacy prefix Pipeline.Surface.NoSuchLegacy lists no module")
     # Without legacy fingerprints the copy is still refused, by the inventory diff alone.
     d = out / "contract_copied"
     r = da.audit(runner, f"{d}:{legacy_path}",

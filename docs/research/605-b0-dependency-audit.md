@@ -27,7 +27,8 @@ A config file with one directive per line:
 ```
 root <theorem>                 # repeatable; the endpoints being certified
 forbid <module prefix>         # repeatable; e.g. Pipeline.Surface.Tr
-legacy <module prefix>         # imported by the audit so copies can be recognised
+legacy <module prefix>         # its modules are fingerprinted so copies can be recognised
+legacy-list <path>             # every legacy module of the audited revision; required with legacy
 axiom <name>                   # repeatable; allowed axioms (default: propext, Classical.choice, Quot.sound)
 inventory <path>               # the reviewed inventory to compare with
 ```
@@ -228,3 +229,17 @@ point.
    `P A ∧ P pick`. The `Pick` control shows the identity change, which
    the pre-fix checker did not report. Changes 6 and 7 followed an
    independent review of 2ab81d50e.
+8. Legacy coverage comes from a reviewed list, not from the Lean path.
+   Change 6 took the legacy set from whatever was compiled, so a build
+   with some legacy modules passed with only those fingerprinted. The
+   sealed source installation at cd26ecc94 has 22 of the 706 `Tr`
+   modules, and change 6 accepted it with 23 legacy modules in all. A
+   config with `legacy` must now name a `legacy-list`. For codex/b0,
+   that is `b0-legacy.list`: all 707 legacy source modules, taken from
+   git at 07ae57dfc, f4cbf11a7 and cd26ecc94, which agree. Before any
+   Lean run, the audit refuses a build that lacks a listed module, a
+   compiled legacy module that is not listed, a list entry outside the
+   prefixes, and a prefix with no entry. On the installation it reports
+   685 missing. `b0-v1-source.conf` is the nine-root config for the
+   source profile. A real audit therefore needs every legacy module
+   compiled beside the subject build.

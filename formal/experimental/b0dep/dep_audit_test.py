@@ -163,5 +163,38 @@ class ConfigParsing(unittest.TestCase):
                                                                 (Path(d) / "inv.txt").resolve()))
 
 
+    def test_legacy_needs_its_reviewed_module_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.conf"
+            p.write_text("forbid A\nroot X\nlegacy Pipeline.Surface.Tr\n")
+            with self.assertRaises(da.AuditError):
+                da.Config.parse(p)
+            p.write_text("forbid A\nroot X\nlegacy Pipeline.Surface.Tr\nlegacy-list l.list\n")
+            self.assertEqual(da.Config.parse(p).legacy_list, (Path(d) / "l.list").resolve())
+
+
+class LegacyList(unittest.TestCase):
+    def listed(self, text: str, prefixes: list[str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "l.list"
+            path.write_text(text)
+            return da.read_legacy_list(config(legacy=prefixes, legacy_list=path))
+
+    def test_the_list_is_read_sorted_without_comments(self):
+        self.assertEqual(self.listed("# c\nPipeline.Surface.Verify\nPipeline.Surface.Tr.A  # x\n",
+                                     ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"]),
+                         ["Pipeline.Surface.Tr.A", "Pipeline.Surface.Verify"])
+
+    def test_a_prefix_without_a_listed_module_is_refused(self):
+        with self.assertRaises(da.AuditError):
+            self.listed("Pipeline.Surface.Tr.A\n", ["Pipeline.Surface.Tr", "Pipeline.Surface.Verify"])
+
+    def test_a_module_outside_the_prefixes_or_listed_twice_is_refused(self):
+        with self.assertRaises(da.AuditError):
+            self.listed("Pipeline.Surface.Tr.A\nPipeline.Model\n", ["Pipeline.Surface.Tr"])
+        with self.assertRaises(da.AuditError):
+            self.listed("Pipeline.Surface.Tr.A\nPipeline.Surface.Tr.A\n", ["Pipeline.Surface.Tr"])
+
+
 if __name__ == "__main__":
     unittest.main()

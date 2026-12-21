@@ -51,6 +51,9 @@ class Config:
     legacy: list[str] = field(default_factory=list)
     axioms: list[str] = field(default_factory=list)
     inventory: Path | None = None
+    # Every legacy module of the audited revision, one per line, taken from
+    # its source tree and not from the Lean path.
+    legacy_list: Path | None = None
 
     @staticmethod
     def parse(path: Path) -> "Config":
@@ -74,10 +77,14 @@ class Config:
                 c.axioms.append(value)
             elif key == "inventory":
                 c.inventory = (path.parent / value).resolve()
+            elif key == "legacy-list":
+                c.legacy_list = (path.parent / value).resolve()
             else:
                 raise AuditError(f"dep audit: {path}:{n}: unknown directive {key}")
         require(bool(c.roots), f"{path}: no root")
         require(bool(c.forbid), f"{path}: no forbid")
+        require(bool(c.legacy) == (c.legacy_list is not None),
+                f"{path}: legacy and legacy-list go together")
         if not c.axioms:
             c.axioms = list(DEFAULT_AXIOMS)
         return c
@@ -146,9 +153,23 @@ def legacy_modules(lean_path: str, prefixes: list[str]) -> dict[str, list[str]]:
     return {p: sorted(ms) for p, ms in out.items()}
 
 
+def read_legacy_list(c: Config) -> list[str]:
+    """The reviewed legacy modules. Each is under a legacy prefix, and each
+    prefix has at least one."""
+    require(c.legacy_list is not None and c.legacy_list.is_file(), "no legacy list")
+    names = [l.split("#", 1)[0].strip() for l in c.legacy_list.read_text().splitlines()]
+    names = [n for n in names if n]
+    require(len(names) == len(set(names)), f"{c.legacy_list}: a module is listed twice")
+    for n in names:
+        require(under(n, c.legacy), f"{c.legacy_list}: {n} is under no legacy prefix")
+    for p in c.legacy:
+        require(any(under(n, [p]) for n in names), f"legacy prefix {p} lists no module")
+    return sorted(names)
+
+
 def legacy_source(c: Config, modules: list[str]) -> str:
     """Legacy fingerprints come from a separate environment that loads every
-    compiled module under every legacy prefix."""
+    module of the reviewed legacy list."""
     return lean_source(c, modules, "legacyPrints")
 
 
@@ -289,6 +310,16 @@ class Result:
 
 def audit(runner: Path, lean_path: str, c: Config, out: Path, write_inventory: bool) -> Result:
     require(not out.exists(), f"{out} exists")
+    modules: list[str] = []
+    if c.legacy:
+        # Coverage is decided before any Lean run, from the reviewed list.
+        modules = read_legacy_list(c)
+        compiled = {m for ms in legacy_modules(lean_path, c.legacy).values() for m in ms}
+        missing = sorted(set(modules) - compiled)
+        require(not missing, f"listed legacy modules not compiled on the Lean path: {missing[:20]} "
+                             f"({len(missing)} in all)")
+        stale = sorted(compiled - set(modules))
+        require(not stale, f"compiled legacy modules missing from the list: {stale[:20]}")
     out.mkdir(parents=True)
     tool = build_tool(runner, out)
     work = out / "run"
@@ -298,10 +329,6 @@ def audit(runner: Path, lean_path: str, c: Config, out: Path, write_inventory: b
     (work / "report.txt").write_text(text)
     legacy: dict[str, str] = {}
     if c.legacy:
-        found = legacy_modules(lean_path, c.legacy)
-        for prefix, modules in found.items():
-            require(bool(modules), f"legacy prefix {prefix} has no compiled module on the Lean path")
-        modules = sorted({m for ms in found.values() for m in ms})
         (work / "Legacy.lean").write_text(legacy_source(c, modules))
         prints = run_lean(runner, f"{tool}:{lean_path}", work, "Legacy.lean")
         (work / "legacy.txt").write_text(prints)

@@ -1,0 +1,30 @@
+# The legacy modules the M8.2 build at 60f366d42 compiles, the controls' stand-in for a
+# revision's whole legacy tree. A real audit lists every legacy source module instead.
+Pipeline.Surface.Tr.Accept
+Pipeline.Surface.Tr.Alpha
+Pipeline.Surface.Tr.Base
+Pipeline.Surface.Tr.Cx
+Pipeline.Surface.Tr.Expr
+Pipeline.Surface.Tr.Fragment
+Pipeline.Surface.Tr.FragmentBodies
+Pipeline.Surface.Tr.FragmentCallables
+Pipeline.Surface.Tr.FragmentDefine
+Pipeline.Surface.Tr.FragmentFields
+Pipeline.Surface.Tr.FragmentFront
+Pipeline.Surface.Tr.FragmentRequests
+Pipeline.Surface.Tr.FragmentSignatures
+Pipeline.Surface.Tr.FragmentSpecs
+Pipeline.Surface.Tr.FragmentSyntax
+Pipeline.Surface.Tr.FragmentTypes
+Pipeline.Surface.Tr.Full
+Pipeline.Surface.Tr.Fx
+Pipeline.Surface.Tr.FxAlpha
+Pipeline.Surface.Tr.FxRefine
+Pipeline.Surface.Tr.IRDiff
+Pipeline.Surface.Tr.Model
+Pipeline.Surface.Tr.Pattern
+Pipeline.Surface.Tr.Props
+Pipeline.Surface.Tr.Reading
+Pipeline.Surface.Tr.Refine
+Pipeline.Surface.Tr.Sym
+Pipeline.Surface.Verify
