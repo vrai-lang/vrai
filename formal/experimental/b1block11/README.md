@@ -1,10 +1,10 @@
-# F0029 private scalar replay, Block 11 CP2
+# F0029 private scalar replay, Block 11 CP4
 
 This is an unsigned experiment for #602, based on 437e7ee06. Its intended
-consumer is the engine-linked strict search verifier. The Lean statement covers
-named invariant violations. A separate compatibility test also exercises
-the proposed transport of an enabled safe observation. No installation or
-receipt writer uses these modules.
+consumer is the engine-linked strict search verifier. The private Lean statement
+covers named invariant violations and safety by closure. The kernel
+verifies both answers on typed fixtures. The shared driver, installation
+and receipt writer remain unchanged.
 
 ## What a successful check entails
 
@@ -25,10 +25,13 @@ receipt writer uses these modules.
 * `B1V1Statement.Certifies` (namespace `B1.V1.Scheduled`) is a private
   public-data statement. It requires ordinary acceptance of the same
   original graph, engine mode, the scalar binding, exact physical and
-  written request identity, `Outcome.Agrees`, source evidence, replay,
-  engine naming, violation and refutation of source safety. The slot is
-  the generated prefix length (zero or one) plus the written ordinal.
-  It never takes an IR or an output of the producer as a public premise.
+  written request identity and `Outcome.Agrees`. A named failure has
+  chronological replay, engine naming, a violation and refutation of
+  source safety. Its slot is the generated prefix length (zero or one)
+  plus the written ordinal. A cover has the reported size, contains
+  every reachable state, and establishes source safety. Extra unreachable
+  members are allowed. Neither arm takes an IR or producer output as a
+  public premise.
 * `B1V1Inventory` checks the model and its span, the record and typed
   fields, both actions and their indices, the entire function table
   (including unused methods), then the ordered request list and each
@@ -39,13 +42,49 @@ receipt writer uses these modules.
   lowered IR interns range endpoints 0, 5 and 3. The check now verifies
   both references on each range, literal values, names, integer types,
   empty locals and the distinct endpoint count. A changed endpoint fails.
-* `B1V1Packet.components` computes the report from the last core state
-  and checks the engine answer. `B1V1Answer.attach` preserves the exact
-  IR rows, reversed core trace, chronological source projection and
-  length. `validate` compares the entire proposed report and runs
-  `Surface.Check.checkModel` on the original input. `Checked.source`
-  projects the source statement for the same answer. The module fixes
-  `vrai.b1-source/1`. There is no profile argument or retry.
+* `B1V1Packet.components` requires strict identity, enabled policy,
+  continuation eligibility and inventory before accepting an answer.
+  Both arms retain the pointwise lowering comparison. For exit 12 the
+  origin must equal the invocation. `B1V1Answer.attach` applies
+  `RowAdapter.bridge` to the very same scheduled replay, aligned IR
+  rows, reversed core trace and chronological source projection.
+  Exit 0 requires absent origin, no trace and no failure name.
+  `Cover.checked` checks the exact supplied rows, including distinctness
+  and count. Only the finite index sorts a projection and proves
+  permutation. Independent source closure and safety use the original
+  order. Exit 11 is outside both arms.
+
+## Two reads and their proof
+
+`B1V1Matrix` reads retained test packets through the existing `Wire`
+type and checks the additional contract field, settings and disjoint
+answer shapes before quotation. Each read independently proposes the
+report. `B1V1Recheck` recomputes the full components for the first read
+by kernel reduction. `B1V1Verify` reads the files again and applies
+`b1_ordinary` to the second graph and selected model. This proves
+`Surface.Check.checkModel` success by using `B1Feas.worklist` on the
+checker's own references. The runtime `validate` path is excluded from
+the proof audit.
+
+`Kernel.establish` takes the first confirmation, full second-to-first
+equality and ordinary acceptance on that second input. It yields
+`Verified`, including the same packet, report, issuer, identity, exit,
+row mapping and source certificate. `Run.verified` closes all three
+premises for each pair. `Run.reports` fixes the exact diagnoses and
+count. `Run.outcomes` refutes source safety for Die Hard and Meter
+and establishes it for Rotor on their second-read graphs.
+The expected identity here is the first fixture's requested identity.
+A real parent would have to fix it independently.
+
+`B1V1GateControls` recomputes proposals on two fresh reads of a
+reversed Rotor cover. Both original and reversed orders verify on
+their own. Crossing either pair fails despite equal reports and test
+digests. A well-formed capture-only substitution passes individual
+confirmation but fails equality. Reporting four entries against the
+original three rows fails the cover check. Other controls cross exits,
+origins, reports and parent identity, reject nested continuations on
+both arms, and retain the final expansion conflict. Six malformed
+fixture cases check mixed answer data and exit 11 before projection.
 
 ## Observations and limits
 
@@ -72,10 +111,10 @@ conflict in the retained controls.
 
 `seven`, `three`, `falseAndStuck`, `finalStates` and `refused` reduce in
 the kernel. `project` gives the conditional source statement.
-All three positive full validators passed at runtime. Direct kernel
-reduction of full validation stopped at the ordinary checker. A separate
-reduction of that checker alone also got stuck. The worklist proof of
-ordinary acceptance remains open here. No execution supplies that proof.
+All three positive validators passed at runtime. Direct reduction
+of the ordinary checker got stuck in the earlier experiment. The
+separate worklist proof above closes the two named matrix cases and
+Rotor. The simultaneous false-and-stuck probe remains a component test.
 
 `B1V1Controls` rejects the wrong ordinal and physical slot, swaps of
 repeated uses (including a copied-span graph mutation), both directions
@@ -133,8 +172,8 @@ request keys from observed declaration locations. These fixtures prove
 no custody. Exact JSON shape, lossless decoding, byte identity, digest
 recomputation, executed-program binding and rereading an installed
 packet still belong to the shared boundary and parent. There is no
-claim of closure, combined deployment, issuance, signature or independent
-review here.
+claim of combined deployment, issuance, signature or independent review
+here.
 
 ## Reserved B1 transport cases
 
@@ -205,38 +244,30 @@ was rerun to recover evidence. The two named diagnoses come from
   synthetic `halt` fixture with the independent graph pin from
   `search/checker.rs` reaches the deadlock boundary. Wrong names,
   missing pins and foreign graphs also give zero attempts.
-* `B1V1Recheck` quotes a test projection of the three retained matrix
-  packets without reading any preflight answer. Kernel reduction checks
-  the issuer, reclassifies the original input, and checks executed
-  continuation eligibility, enabled policy, state layout and ordered
-  requests. An ineligible graph, wrong issuer or reversed repeated
-  requests fail. This projection tests only those facts. The complete
-  named checks still run through `components` and the full typed wrapper.
+* `B1V1Recheck` quotes the three retained matrix packets without any
+  preflight answer. Each full confirmation checks the issuer, reclassifies
+  the original input and validates the answer. An ineligible graph,
+  wrong issuer or reversed repeated requests fail.
 
 The reservation switch, installation and limits, invocation metadata,
 identities, hashes and transport envelopes are test inputs. Run labels
 are diagnostic, with the older labels hashed for the fixture nonce.
-The ordinary VM supplied the rows. These checks do not execute the
-strict parent or establish a sealed preflight, a safe Lean verdict or
-a receipt.
+The ordinary VM supplied the rows. The two Lean quotations establish
+typed equality only. The parent still owns byte custody, the executed
+program digest, the sealed preflight and the reply comparison.
 
 ## Reproduction
 
 Use the Block 10 production and start libraries (including its pinned
 start overlay), a separate merged base library and a fresh output copy.
 The local justfile's `captures` takes the accepted tool directory and a
-fresh captures directory under that output. `replay-base`, `scheduled`
-and `packet` take the lane guard, Lean executable, base and output, in
-order. `freeze` takes the OPS-96 output root and this output. Block 10's
-`retained` uses a separate copy of the Block 1 replay library.
-
-The author ran captures and freeze via just and the individual guarded
-Lean commands of the probe recipe with warnings as errors. The OPS-96
-manifest matched byte for byte. No changes outside Block 11. Selected
-axiom checks reported only propext, Classical.choice and Quot.sound.
-Full dependency and installed evidence audits remain separate. The
-shared compatibility check used the integration justfile’s `matrix`
-recipe at 06c4181fd.
+fresh captures directory under that output. Use `replay-base`,
+`scheduled`, `bridges` and `packet` in order. Each takes the lane guard,
+Lean executable, base library path and output. `bridges` extracts the
+reviewed row and violation modules from 14db4ff9b and the safe cover
+module from 74f986d52. `freeze` takes the OPS-96 output root and this
+output. Block 10's `retained` uses a separate copy of the Block 1 replay
+library.
 
 For the separate reservation test, use absolute arguments and the same
 output after `packet`. Run `inventory-example` with the cargo guard and
@@ -251,11 +282,32 @@ retry. Subsequent checks use the default `check` mode on the saved
 observations. Run `reservation-recheck` with the same arguments as
 `packet` after the matrix retains its packet fixtures.
 
-| Incremental checks | Modules | Wall seconds | Largest process MiB |
+Finish with `kernel` using the same four arguments. It imports only
+the worklist tactic module from c8fb88c6a alongside the local `B1Work`.
+The proofs, controls and audit have separate roots. The audit checks
+both constant and import closure for the recording translator and
+verification modules, requires the scheduled production, replay,
+coverage and ordinary proof dependencies, and excludes sample controls
+from the proof. All four walks passed. `Run.verified` reached 23,043
+constants and 2,564 modules. Only `propext`, `Classical.choice` and
+`Quot.sound` occurred as axioms.
+
+The author reused the saved VM observations and byte-compared all
+three packet fixtures. The matrix ran in check mode. The OPS-96 freeze
+matched byte for byte. A nested recipe invocation could not open the
+lane lock in the author sandbox. Running the individual commands through
+the same lane guard with warnings as errors succeeded. Measurements
+include process startup on an isolated output over the earlier proof
+library. They exclude VM search, installation and external review.
+
+| Guarded checks | Modules | Wall seconds | Largest process MiB |
 |---|---:|---:|---:|
-| Generic proof and validation | 8 | 3.60 | 976 |
-| Applications and controls | 6 | 12.25 | 1579 |
-| Earlier replay and audit rerun | 3 | 7.42 | 1451 |
-| Source-only reservation projection | 1 | 5.19 | 960 |
-| Named kernel tests rerun with diagnosis export | 1 | 3.89 | 1543 |
-| Retained packet projection | 1 | 1.17 | 1073 |
+| Replay prerequisites | 5 | 2.99 | 970 |
+| Reviewed bridge modules | 17 | 6.77 | 979 |
+| Generic proof and validation | 9 | 4.28 | 979 |
+| Scheduled and packet regressions | 6 | 12.62 | 1582 |
+| Reservation and first reads | 3 | 3.94 | 1540 |
+| Worklist and tactic | 2 | 3.39 | 422 |
+| Ordinary proofs and second reads | 1 | 13.09 | 1613 |
+| Paired controls | 1 | 3.80 | 1549 |
+| Kernel dependency audit | 1 | 7.30 | 1351 |

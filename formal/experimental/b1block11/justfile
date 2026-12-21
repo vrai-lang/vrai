@@ -70,3 +70,12 @@ reservation install out mode="check":
 reservation-recheck lane lean lib out:
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Matrix ../b1block11
     just -f ../b1feas/justfile probe "{{lane}}" "{{lean}}" "{{lib}}" "{{out}}" B1V1Recheck ../b1block11
+
+# Worklist proof on the second quoted inputs, then the two-read gate and audits.
+kernel lane lean lib out:
+    cp ../b1feas/B1Work.lean "{{out}}/"
+    git show c8fb88c6ae40c6b2b35231acdbd25750cdab8ba2:formal/experimental/b1ordinary/B1OrdinaryTactic.lean > "{{out}}/B1OrdinaryTactic.lean"
+    cp B1V1Kernel.lean B1V1Verify.lean B1V1GateControls.lean B1V1KernelAudit.lean "{{out}}/"
+    set -eu; cd "{{out}}"; for module in B1Work B1OrdinaryTactic B1V1Kernel B1V1Verify B1V1GateControls B1V1KernelAudit; do \
+        python3 -B "{{lane}}" --lean-path "{{out}}:{{lib}}" "{{lean}}" -j1 -M16384 -s65536 -DwarningAsError=true -o "$module.olean" "$module.lean"; \
+    done
