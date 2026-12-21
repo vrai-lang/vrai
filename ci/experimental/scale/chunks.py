@@ -39,7 +39,9 @@ def declaration(n: int, full: bool) -> tuple[str, list[str]]:
     lines = [
         "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
         "set_option maxHeartbeats 64000000", "set_option Elab.async false",
-        'run_cmd do mark "begin"', f"def d : Proposal := indexedIR% {WIDTH}",
+        # Only the stock kernel consumes this literal. Code generation for
+        # the 5000-row definition exceeded the pinned recursion limit.
+        'run_cmd do mark "begin"', f"noncomputable def d : Proposal := indexedIR% {WIDTH}",
         'run_cmd do mark "ready"', "set_option Elab.async true",
     ]
     lines.extend(f"theorem {name} : {work} d {i} = true := by decide +kernel"
