@@ -1,5 +1,5 @@
 # GitHub-hosted Ubuntu x64 only. The Mac delivery lane never builds this suite.
-baseline out:
+capture out:
     #!/usr/bin/env bash
     set -euo pipefail
     export LC_ALL=C
@@ -38,6 +38,13 @@ baseline out:
         sed "s/LAST/$((n-1))/g" ring.spock.in > "$dst/ring.spock"
     done
     (cd "$root/spock"; cargo +1.97 test "${testargs[@]}" scale_captures -- --ignored --test-threads=1 --nocapture) | tee "$out/capture.log"
+
+baseline out: (capture out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
     python3 -IB -u bench.py "$out" | tee "$out/verification.log"
     cat "$out/capture.log" "$out/verification.log" > "$out/series.log"
     python3 -B summary.py "$out/series.log"
@@ -47,9 +54,9 @@ summarize log:
     python3 -B summary.py {{quote(log)}}
 
 test-accounting:
-    python3 -B -m unittest test_summary
+    python3 -B -m unittest test_summary test_chunks
 
-# The bridge only needs the existing 273 graph, with no Rust installation.
+# The bridge needs only the existing 273 graph and CoverOK, with no Rust installation.
 bridge out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -57,3 +64,23 @@ bridge out:
     umask 077
     [[ "$(uname -sm)" = "Linux x86_64" && "$SCALE_RUNNER" = github-hosted ]]
     python3 -IB bridge.py {{quote(out)}}
+
+# Each process includes the decoder, quotation and the whole set of workers.
+chunked out: test-accounting (capture out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    out={{quote(out)}}
+    checker="$out/build/install/checker"
+    lean=$(cat "$checker/tools")
+    (cd ../../../formal/experimental/scale
+        for m in Indexed IndexedControls Chunks Schedule; do
+            LEAN_PATH="$out/imports:$checker/modules" /usr/bin/time -f "PROBE_SETUP $m %e wall %M peak_KiB" \
+                "$lean" -j1 -M7168 -DwarningAsError=true -o "$out/imports/$m.olean" "$m.lean"
+        done)
+    python3 -B -u chunks.py "$out" 100 controls
+    for n in 100 625 1000; do
+        python3 -B -u chunks.py "$out" "$n" full
+        python3 -B -u chunks.py "$out" "$n" local
+    done

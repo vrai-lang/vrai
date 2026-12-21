@@ -1,0 +1,124 @@
+"""One fresh stock kernel process per measurement. Only full proves safety."""
+import re
+import resource
+import subprocess
+import sys
+import time
+from hashlib import sha256
+from pathlib import Path
+
+from bench import captures
+
+WIDTH = 64
+THREADS = 2
+LIMIT_KIB = 7 * 1024**2
+WALL = 90
+
+
+def audit(text: str, expected: list[str]) -> None:
+    reports = re.findall(
+        r"'F0029.Indexed.Sample\.(\w+)' (?:depends on axioms:\s*\[([^\]]+)\]"
+        r"|does not depend on any axioms)$", text, re.M)
+    if sorted(name for name, _ in reports) != sorted(expected) or "sorry" in text:
+        raise ValueError("missing, repeated or incomplete proof")
+    for name, axs in reports:
+        if axs and set(axs.split(", ")) - {"propext", "Classical.choice", "Quot.sound"}:
+            raise ValueError(f"unexpected dependency for {name}: {axs}")
+
+
+def stop(peak: int, monitor: int, elapsed: float) -> str | None:
+    if peak + monitor > LIMIT_KIB:
+        return "memory"
+    return "timeout" if elapsed > WALL else None
+
+
+def declaration(n: int, full: bool) -> tuple[str, list[str]]:
+    parts = [f"part{i}" for i in range((n + WIDTH - 1) // WIDTH)]
+    work = "piece" if full else "localOnly"
+    lines = [
+        "import Schedule", "namespace F0029.Indexed.Sample", "set_option maxRecDepth 32768",
+        "set_option maxHeartbeats 64000000", "set_option Elab.async false",
+        'run_cmd do mark "begin"', f"def d : Proposal := indexedIR% {WIDTH}",
+        'run_cmd do mark "ready"', "set_option Elab.async true",
+    ]
+    lines.extend(f"theorem {name} : {work} d {i} = true := by decide +kernel"
+                 for i, name in enumerate(parts))
+    reports = parts
+    if full:
+        rest = f"(endSuffix (d := d) (k := {len(parts)}) rfl)"
+        for part in reversed(parts):
+            rest = f"(F0029.Indexed.cons {part} {rest})"
+        lines += [
+            "theorem covered : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
+            "    CertifiedRun.CoverOK c d.rows :=",
+            f"  assemble (d := d) rfl (by decide +kernel) {rest}",
+            "theorem verified : ∃ c, SpockIR.Ctx.load d.program = .ok c ∧",
+            "    (∀ x, Pipeline.Lowering.IRReach c x → x ∈ d.rows) ∧",
+            "    Pipeline.Lowering.IRSafe c := safety (d := d) covered",
+        ]
+        reports = ["covered", "verified"]
+    lines.extend(f"#print axioms {name}" for name in reports)
+    lines.append("end F0029.Indexed.Sample")
+    return "\n".join(lines) + "\n", reports
+
+
+def run(root: Path, n: int, mode: str) -> None:
+    start = time.monotonic()
+    if mode not in ("full", "local", "controls"):
+        raise ValueError(mode)
+    data = captures(root)[n]
+    checker = root / "build/install/checker"
+    wd = root / "captures" / str(n)
+    if mode == "controls":
+        source = (Path(__file__).resolve().parents[3] /
+                  "formal/experimental/scale/PacketControls.lean").read_text()
+        required = ["retained", "missingEdge", "missingTarget", "badIndex", "changedValue"]
+    else:
+        source, required = declaration(n, mode == "full")
+    (wd / (mode + ".lean")).write_text(source)
+    markers = wd / "markers"
+    if markers.exists():
+        raise ValueError("stale timing data")
+    cmd = [(checker / "tools").read_text().strip(), f"-j{THREADS}", "-s131072",
+           "-M7168", "-DwarningAsError=true", mode + ".lean"]
+    output = wd / (mode + ".log")
+    env = {"LEAN_PATH": f"{root / 'imports'}:{checker / 'modules'}"}
+    reason = None
+    with output.open("xb") as log:
+        with subprocess.Popen(cmd, cwd=wd, stdout=log, stderr=subprocess.STDOUT, env=env) as proc:
+            while proc.poll() is None:
+                try:
+                    status = Path(f"/proc/{proc.pid}/status").read_text()
+                except FileNotFoundError:
+                    break
+                found = re.search(r"VmHWM:\s*(\d+)", status)
+                if found:
+                    reason = stop(int(found[1]), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                                  time.monotonic() - start)
+                    if reason:
+                        proc.kill()
+                        break
+                time.sleep(.01)
+    # A fresh Python invocation launches exactly one child. Both Lean threads
+    # share its address space. The sum of peak RSS values is conservative.
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    monitor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    elapsed = time.monotonic() - start
+    reason = reason or stop(peak, monitor, elapsed)
+    detail = output.read_text(errors="replace")
+    print(detail[-3200:].strip())
+    if reason or proc.returncode:
+        raise ValueError(f"{n} {mode}: {reason or proc.returncode}, {elapsed:.3f} s, "
+                         f"{peak + monitor} aggregate KiB")
+    audit(detail, required)
+    if (wd / "rust-run.json").read_bytes() != data:
+        raise ValueError("packet changed during measurement")
+    begin, ready = markers.read_text().splitlines()
+    markers.rename(wd / (mode + ".markers"))
+    quote = (int(ready.removeprefix("ready ")) - int(begin.removeprefix("begin "))) / 1e9
+    print("CHUNKS", n, mode, sha256(data).hexdigest(), THREADS, WIDTH, f"{elapsed:.6f}",
+          f"{quote:.6f}", peak, monitor, peak + monitor)
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])

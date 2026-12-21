@@ -25,11 +25,12 @@ jobs:
           save: "off"
       - name: Install toolchains
         run: |
+          rustup toolchain install 1.97 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
-      - name: Indexed closure theorem and adversarial controls
+      - name: Cold installation, indexed proofs and paired row costs
         env:
           SCALE_RUNNER: ${{ runner.environment }}
-        run: just -f ci/experimental/scale/justfile bridge "$RUNNER_TEMP/scale"
+        run: just -f ci/experimental/scale/justfile chunked "$RUNNER_TEMP/scale"
   scan-logs:
     if: always()
     needs: [measure]

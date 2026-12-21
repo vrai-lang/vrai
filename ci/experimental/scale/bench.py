@@ -78,9 +78,9 @@ def run(root: Path, n: int, name: str, limit: float) -> str:
     return result
 
 
-def main(root: Path) -> None:
+def captures(root: Path) -> dict[int, bytes]:
     ids = set()
-    failures = []
+    inputs = {}
     collector = (root / "capture.log").read_text()
     for n in SIZES:
         path = root / "captures" / str(n) / "rust-run.json"
@@ -94,7 +94,15 @@ def main(root: Path) -> None:
         digest = sha256(data).hexdigest()
         if len(re.findall(rf"\bCAPTURE {n} \d+ {digest} {re.escape(nonce)}$", collector, re.M)) != 1:
             raise ValueError("packet differs from Rust capture")
-        print("PACKET", n, len(data), digest)
+        inputs[n] = data
+    return inputs
+
+
+def main(root: Path) -> None:
+    failures = []
+    for n, data in captures(root).items():
+        path = root / "captures" / str(n) / "rust-run.json"
+        print("PACKET", n, len(data), sha256(data).hexdigest())
         if run(root, n, "Startup", 30) != "complete":
             raise ValueError("import failed")
         if n == 100 and run(root, n, "Missing", 60) != "complete":
