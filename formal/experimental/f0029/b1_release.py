@@ -17,9 +17,9 @@ do not select either guard. The compiled checker digest binds paths and bytes
 to report tool identity. Python and its standard library, stock Lean and host
 custody during execution remain prerequisites. This is a private build only.
 
-This source-selection guarantee covers installed execution. The two cold
-builders still invoke the provisioned lane directly under Ops host custody.
-No changes apply to the retained diagnostics or the frozen OPS-96 installation.
+Both private cold builds use this same bootstrap for every module. Builder
+digests are pinned before use and rechecked at readback. Standalone B3,
+the retained diagnostics and the frozen OPS-96 installation are unchanged.
 
 Preserve the cold build directory with rustc dependency evidence and record
 the build.json digest independently for verify. No search or activation here.
@@ -45,8 +45,20 @@ PROVIDER = HERE.parent / "b1provider"
 SELECTOR = HERE.parent / "driver-compat/B1Select.lean"
 BOOTSTRAP = ROOT / "spock/crates/spock/src/certified_strict/search/checker/guard_source.py"
 PINS = json.loads((HERE / "b1_release_pins.json").read_bytes())
-BASE = runpy.run_path(str(HERE / "rust_search_stage.py"))
-B1 = runpy.run_path(str(PROVIDER / "build.py"))
+BUILDERS = {"foundation": HERE / "rust_search_stage.py", "provider": PROVIDER / "build.py"}
+
+
+def check_builders() -> None:
+    for name, path in BUILDERS.items():
+        if (not path.is_file() or path.resolve() != path
+                or sha256(path.read_bytes()).hexdigest() != PINS["builders"][name]):
+            raise ValueError(f"unexpected {name} builder")
+
+
+check_builders()
+BASE = runpy.run_path(str(BUILDERS["foundation"]))
+B1 = runpy.run_path(str(BUILDERS["provider"]))
+SourceGuard = BASE["SourceGuard"]
 digest, require, pinned = BASE["digest"], BASE["require"], B1["pinned"]
 
 
@@ -68,16 +80,15 @@ def candidate(head: str) -> None:
                        parent, revision).removesuffix("\0").split("\0"))
 
     expected = {str((HERE / file).relative_to(ROOT)) for file in (
-        "b1_release.py", "b1_release.just", "b1_release_pins.json", "test_guard_source.py")}
-    # This correction stacks on the exact OPS-107 candidate.
+        "b1_release.py", "b1_release.just", "b1_release_pins.json", "test_cold_guards.py")}
+    expected.update(str(path.relative_to(ROOT)) for path in BUILDERS.values())
+    # Only the explicitly pinned build.py may differ from the original provider.
+    check_builders()
     git("diff", "--exit-code", "--no-ext-diff", PINS["components"]["provider"], parent,
         "--", "formal/experimental/b1provider")
     rust = PINS["components"]["rust"]
-    paths = delta(rust)
-    require(git("show", "-s", "--format=%P", rust) == parent and
-            all(p.startswith("spock/") for p in paths), "wrong Rust scope or parent")
     git("diff", "--exit-code", "--no-ext-diff", rust, head, "--", "spock")
-    require(delta(head) == expected | paths, "unexpected assembly delta")
+    require(delta(head) == expected, "unexpected assembly delta")
 
 
 def provisioned(path: Path, expected: Path, pin: str) -> None:
@@ -108,6 +119,7 @@ class Tools:
 
 
 def provider(tools: Tools, out: Path | None = None) -> None:
+    check_builders()
     mode = ["--verify-only"] if out is None else ["--out", out]
     subprocess.run([tools.python, "-IB", PROVIDER / "build.py", "--repo", ROOT,
                     "--lane", tools.lane, "--lean", tools.lean, *mode], check=True)
@@ -115,6 +127,9 @@ def provider(tools: Tools, out: Path | None = None) -> None:
 
 def preflight(tools: Tools) -> None:
     pinned(BOOTSTRAP, PINS["bootstrap"])
+    require((B1["BOOTSTRAP"], B1["LANE"], B1["GUARD"], B1["LOADER"]) ==
+            (PINS["bootstrap"], PINS["tools"]["lane_lean.py"], PINS["tools"]["lean_guard.py"],
+             BOOTSTRAP), "incompatible cold guard pins")
     require(B1["PROVIDER"] == PINS["provider"] and B1["LIBRARY"] == PINS["library"]
             and BASE["PIN"] == PINS["foundation_sources"], "incompatible source pins")
     pinned(PROVIDER / "sources.json", PINS["sources"])
@@ -165,10 +180,14 @@ def library(root: Path) -> dict[str, str]:
     return {"b1/lib/" + f: pin for f, pin in files.items()}
 
 
-def guard_command(tools: Tools) -> list[str]:
+def source_guard(tools: Tools) -> SourceGuard:
     source = pinned(BOOTSTRAP, PINS["bootstrap"]).decode("utf-8")
-    return [str(tools.python), "-IBS", "-c", source, str(tools.lane),
-            PINS["tools"]["lane_lean.py"], PINS["tools"]["lean_guard.py"]]
+    return SourceGuard(tools.python, source, tools.lane,
+                       PINS["tools"]["lane_lean.py"], PINS["tools"]["lean_guard.py"])
+
+
+def guard_command(tools: Tools) -> list[str]:
+    return source_guard(tools).command()
 
 
 def launcher(tools: Tools) -> bytes:
@@ -193,7 +212,9 @@ if guard["exit"] != 0 or guard["mode"] != "direct" or guard["stop_reason"] is no
 
 
 def release_record(head: str) -> dict:
+    check_builders()
     return dict(candidate=head, pins=PINS, builder=digest(PROVIDER / "build.py"),
+                foundation_builder=digest(BUILDERS["foundation"]),
                 staging=digest(Path(__file__)))
 
 
@@ -310,7 +331,8 @@ def build(head: str, tools: Tools, frozen: Path, out: Path) -> None:
     component_tests(tools, out / "target")
     tested = monotonic()
     tools.check()
-    BASE["install"](root, guard=tools.lane)
+    check_builders()
+    BASE["install"](root, guard=source_guard(tools))
     checked_manifest(root, PINS["foundation_manifest"])
     foundation_done = monotonic()
     provider(tools, out / "provider")

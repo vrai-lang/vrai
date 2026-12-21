@@ -1,5 +1,9 @@
 {
-  "parent": "06067b8166660752b497f4829a60dc328d657db2",
+  "parent": "afb6e7354085bdb8ce0a7f9f50c0f7f0042521c2",
+  "builders": {
+    "foundation": "43a907f95f0ea6efe4a25283860bc5e8c9b909fc9964483f9d44a15bc63624b1",
+    "provider": "89d29fa7db0ce21821fa5238a68a4a64e5e6e1b6481692bb546d5d4ac9958659"
+  },
   "bootstrap": "99d6c0db8530cf9f522b103820719bccc6632e370e8271635c69e59301b68255",
   "provider": "02cabdba38586cd56664026cc72b27af21a72d19",
   "contract": "vrai.b1-source/1",

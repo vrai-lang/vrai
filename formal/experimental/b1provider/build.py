@@ -26,6 +26,8 @@ LEAVES = {
 COMPILER = "c7da4c1b7adf0834e19aff92bf06da80172405a93f54964b4abbe820366a96de"
 LANE = "a28e3f6e12feb35da4a1e562271073f93c8074f1b8cb052363d4b65cd4d03a27"
 GUARD = "237a7199ad051b73d93cb6789884708390d42f640e1a23941f4be64de9ab97cb"
+BOOTSTRAP = "99d6c0db8530cf9f522b103820719bccc6632e370e8271635c69e59301b68255"
+LOADER = HERE.parents[2] / "spock/crates/spock/src/certified_strict/search/checker/guard_source.py"
 
 
 def checked(data: bytes, pin: str, name: str) -> bytes:
@@ -131,6 +133,9 @@ def compile_library(out: Path, modules: list[Module], sources: dict[str, bytes],
             dest.write_bytes(data)
         source_pins = {m.stem + ".lean": m.source for m in modules}
         check_tree(src, source_pins)
+        # Keep the checked loader in memory for every cold module. It hashes
+        # both Ops sources again in the child before executing either buffer.
+        bootstrap = pinned(LOADER, BOOTSTRAP).decode("utf-8")
         for index, m in enumerate(modules, 1):
             name = m.stem + ".lean"
             obj = lib / (m.stem + ".olean")
@@ -142,7 +147,8 @@ def compile_library(out: Path, modules: list[Module], sources: dict[str, bytes],
             # Match the original B0 stage and the stricter scalar build.
             flags = [] if m.commit == B0 else ["-s65536", "-DwarningAsError=true"]
             start = monotonic()
-            subprocess.run([sys.executable, "-B", lane, "--lean-path", lib, lean,
+            subprocess.run([Path(sys.executable).resolve(), "-IBS", "-c", bootstrap,
+                            lane, LANE, GUARD, "--lean-path", lib, lean,
                             "-j1", "-M16384", *flags, "-o", obj, name], cwd=src, check=True)
             pinned(obj, m.object)
             print(f"checked {index}/{len(modules)} {m.module} {monotonic() - start:.3f}s",

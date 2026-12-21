@@ -8,6 +8,7 @@ preflight head guards frozen:
     python3 -IB b1_release.py preflight "$@"
     python3 -IB test_b1_release.py -v
     python3 -IBS test_guard_source.py -v
+    python3 -IBS test_cold_guards.py -v
     python3 -IBS ../../../spock/crates/spock/src/certified_strict/search/checker/test_phase.py -v
     python3 -B ../b1provider/test_build.py -v
     just -f b3.just b3-negative

@@ -12,6 +12,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
@@ -200,8 +201,21 @@ def toolchain() -> Path:
     return lean.resolve(strict=True)
 
 
+class SourceGuard(NamedTuple):
+    """Private CP3 only. Standalone B3 retains its original Path/None modes."""
+    python: Path
+    bootstrap: str
+    lane: Path
+    lane_pin: str
+    guard_pin: str
+
+    def command(self) -> list[str]:
+        return [str(self.python), "-IBS", "-c", self.bootstrap, str(self.lane),
+                self.lane_pin, self.guard_pin]
+
+
 def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
-                 guard: Path | None = None) -> None:
+                 guard: Path | SourceGuard | None = None) -> None:
     modules = work / "modules"
     modules.mkdir()
     start = monotonic()
@@ -215,13 +229,14 @@ def compile_base(work: Path, lean: Path, edges: dict[str, list[str]],
         else:
             # Resource accounting at build time. The installation itself has
             # exactly the usual toolchain, manifest and checker.
-            subprocess.run([sys.executable, "-B", guard, "--lean-path", modules, *cmd],
+            prefix = guard.command() if isinstance(guard, SourceGuard) else [sys.executable, "-B", guard]
+            subprocess.run([*prefix, "--lean-path", modules, *cmd],
                            cwd=work / "src", check=True)
             require(0 < obj.stat().st_size < 64 * 1024**2, f"object size for {name}")
     print(f"rebuilt {len(edges)} shared modules in {monotonic() - start:.3f}s", file=sys.stderr)
 
 
-def install(out: Path, *, guard: Path | None = None) -> None:
+def install(out: Path, *, guard: Path | SourceGuard | None = None) -> None:
     # One build from an empty directory. No precompiled objects, cache or
     # caller-supplied build plan can enter this installation.
     require(out.is_absolute() and ":" not in str(out), "expected absolute installation directory")
