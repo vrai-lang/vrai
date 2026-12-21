@@ -390,9 +390,24 @@ point.
    `Quad.match_77`, `Quad.auxRec`, `Quad.noConf` and
    `Quad.match_on_same_ctor` with their tags. Each comparison was
    replaced by `true` in turn, and the twin comparison also by "the twin
-   has that name": every mutant turned its own probe green, so each
-   control bites. The audit at 4899d584d passes the seven tag and name
-   probes (it already fails the other three).
+   has that name": every mutant turned its own probe green. That did
+   not show that the matcher comparison itself bites: `Quad.match_77`
+   has a type that is not a matcher's, so its rebuild throws and only
+   the failure path was exercised, and weakening the comparison
+   `== some own` to `.isSome` kept every control green. `Quad.match_88`
+   closes that: it has `Quad.pick.match_1`'s type and `MatcherInfo` and
+   a different well-typed value (always the wildcard alternative), so
+   its rebuild succeeds and prints differently. It must not be exempt
+   and must be a `copy` of `LegacyFix.Derived.Role.wild`, which has its
+   fingerprint; with the comparison weakened to `.isSome` it is
+   exempt and the control fails. The audit at 4899d584d passes the
+   seven tag and name probes (it already fails the other three).
+   Scope of the sign-off: an exempt matcher whose fingerprint matches a
+   legacy definition's means the same pattern table, which is treated as
+   forced. The anchor named on a matcher's exempt line
+   (`n.getPrefix`) is a label only and is not verified, and a
+   construction is exempt only as the generator output of its
+   inductive.
    On the 707-module build, D1 on both packets has the same five copy
    lines, the reviewed pins, and the same `const` lines as before. Of
    the definitions that the tags and names used to drop, 2891 are now

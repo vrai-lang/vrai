@@ -92,6 +92,18 @@ run_cmd liftTermElabM do
   add `B0Fix.Derived.Quad.match_on_same_ctor
   modifyEnv (markAuxRecursor · `B0Fix.Derived.Quad.match_on_same_ctor)
 
+-- A matcher with `Quad.pick.match_1`'s type and `MatcherInfo` but a different
+-- well-typed value (always the wildcard alternative): its rebuild succeeds
+-- and prints differently, so only the fingerprint comparison refuses it.
+open Lean Elab Command Meta in
+run_cmd liftTermElabM do
+  let ci ← getConstInfoDefn ``Quad.pick.match_1
+  let v ← forallTelescope ci.type fun xs _ => do
+    mkLambdaFVars xs (mkApp xs[4]! xs[1]!)
+  addAndCompile (.defnDecl { ci with name := `B0Fix.Derived.Quad.match_88, value := v })
+  let some info ← getMatcherInfo? ``Quad.pick.match_1 | throwError "no matcher info"
+  Match.addMatcherInfo `B0Fix.Derived.Quad.match_88 info
+
 def scale (n : Nat) : Nat := n * 2 + n / 5 + 13
 
 set_option hygiene false in
@@ -109,7 +121,8 @@ quint_with_copies
 theorem handCopy : (Quad.same .w .w = true ∧ Quad.rank .w = 7 ∧ Quad.hidden .w = 7 ∧
     Quad.weight .w = 11 ∧ Quad.viaElab .w = 7 ∧ Quad.tagged .w = 7 ∧ Quint.rank .a = 7 ∧
     Quint.bump .a = 15 ∧ Quad.viaRec .w = 3 ∧ PQ.ctorIdx .w = 7 ∧ PQ.noConfusionType .w = 7 ∧
-    Tri.ctorIdx .w = 7 ∧ Quad.pick .w = 1) ∧
+    Tri.ctorIdx .w = 7 ∧ Quad.pick .w = 1 ∧
+    Quad.match_88 (motive := fun _ => Nat) .w (fun _ => 1) (fun _ => 2) (fun _ => 3) = 3) ∧
     [Quad.viaSplitter, Quad.match_77, Quad.auxRec, Quad.noConf, Quad.match_on_same_ctor].length = 5 :=
   ⟨by decide, rfl⟩
 

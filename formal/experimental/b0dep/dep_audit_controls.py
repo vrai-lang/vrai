@@ -144,8 +144,11 @@ def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
           f"{len(first.report.exempt)} exempt" + (f"; missing {missing} in {first.report.exempt}" if missing else ""),
           flush=True)
     good &= not missing
-    good &= verdict("copies on an enumeration, however written",
-                    da.audit(runner, lp, cfg("B0Fix.Derived.handCopy", None), out / "derived1", False),
+    hand = da.audit(runner, lp, cfg("B0Fix.Derived.handCopy", None), out / "derived1", False)
+    kept = "B0Fix.Derived.Quad.match_88" not in hand.report.exempt
+    print(f"{'ok  ' if kept else 'BAD '} a matcher of another value is not exempt: {kept}", flush=True)
+    good &= kept
+    good &= verdict("copies on an enumeration, however written", hand,
                     ["copy B0Fix.Derived.Quad.same of legacy LegacyFix.Derived.instBEqRole.beq",
                      "copy B0Fix.Derived.Quad.rank of legacy LegacyFix.Derived.Role.rank",
                      "copy _private.B0Fix.Derived.0.B0Fix.Derived.Quad.hidden of legacy "
@@ -170,7 +173,10 @@ def derived_controls(runner: Path, legacy_path: str, out: Path) -> bool:
                      "copy B0Fix.Derived.Quad.match_77 of legacy LegacyFix.Derived.Role.rank",
                      "copy B0Fix.Derived.Quad.auxRec of legacy LegacyFix.Derived.Role.rank",
                      "copy B0Fix.Derived.Quad.noConf of legacy LegacyFix.Derived.Role.rank",
-                     "copy B0Fix.Derived.Quad.match_on_same_ctor of legacy LegacyFix.Derived.Role.rank"])
+                     "copy B0Fix.Derived.Quad.match_on_same_ctor of legacy LegacyFix.Derived.Role.rank",
+                     # A matcher of the real one's type and `MatcherInfo` whose rebuild succeeds but
+                     # prints differently from its value: only the fingerprint comparison refuses it.
+                     "copy B0Fix.Derived.Quad.match_88 of legacy LegacyFix.Derived.Role.wild"])
     # A sparse `casesOn` tag with a forged `SparseCasesOnInfo`: only its rebuild refuses it.
     forge = cfg("B0Fix.DerivedForge.forgedUse", None)
     forge.imports = ["B0Fix.DerivedForge"]

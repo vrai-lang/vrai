@@ -25,4 +25,10 @@ private def Role.weight (r : Role) : Nat := r.ctorIdx * 5 + r.ctorIdx / 3 + 11
 
 def Role.viaRec (r : Role) : Nat := Nat.rec 3 (fun k acc => acc * 2 + k + 1) r.ctorIdx
 
+/-- The type of a `match` on `Role` with two constructor patterns and a
+wildcard, whose value is the wildcard alternative, as
+`B0Fix.Derived.Quad.match_88` has. -/
+def Role.wild.{u} (motive : Role → Sort u) (x : Role) (_h_1 : Unit → motive .action)
+    (_h_2 : Unit → motive .formula) (h_3 : (x : Role) → motive x) : motive x := h_3 x
+
 end LegacyFix.Derived

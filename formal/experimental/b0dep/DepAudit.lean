@@ -489,7 +489,11 @@ candidate like any other.
 * `matcher F`: a registered matcher of the definition `F`, and the
   fingerprint of the matcher `Lean.Meta.Match.mkMatcher` builds from the
   input `Match.withMkMatcherInput` reads back from its type: the
-  discriminants and the patterns of its alternatives.
+  discriminants and the patterns of its alternatives. An exempt matcher
+  that matches a legacy one has the same pattern table, treated as forced.
+  The anchor `n.getPrefix` it reports is a label only: the comparison
+  verifies the fingerprint, not that the prefix is the definition the
+  matcher was built for.
 * `sameCtor I`: `I.match_on_same_ctor` (with macro scopes) or its `het`
   auxiliary, which `deriving DecidableEq` writes, and the fingerprint of the
   one `mkCasesOnSameCtor` builds for `I`.
