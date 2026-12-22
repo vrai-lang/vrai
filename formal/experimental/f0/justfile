@@ -51,3 +51,25 @@ conservation out lane lean dump: (phase3 out lane lean dump)
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
             -o "$d/lib/$m.olean" "$m.lean"
     done
+
+# Keep the source refusal separate from diagnostics on the projected graph.
+stock-ledger out lane lean dump: (conservation out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp stock/*.lean "$d/src/"
+    (cd ../../.. && "{{dump}}" spock/examples/stock_ledger.spock) > "$d/src/stock.json"
+    src=../../../spock/examples/stock_ledger.spock
+    sed 's/const STOCK = 2;/const STOCK = -1;/' "$src" > "$d/src/invalid.spock"
+    sed 's/self.held - 1/self.held + 9223372036854775807/' "$src" > "$d/src/fault.spock"
+    sed 's/, State::nonnegative//' "$src" > "$d/src/weak.spock"
+    cd "$d/src"
+    for name in invalid fault weak; do
+        "{{dump}}" "$name.spock" > "$name.json"
+    done
+    for m in Stock{Input,Diagnostic,Controls,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
