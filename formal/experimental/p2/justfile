@@ -63,10 +63,10 @@ order-lean modules lane lean out:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir "{{out}}/CertifiedRun"
-    cp ../certified/CertifiedRun/{Cover,Request,Proof,Driver}.lean "{{out}}/CertifiedRun/"
+    cp ../certified/CertifiedRun/{Cover,Transport,Request,Proof,Order,Driver}.lean "{{out}}/CertifiedRun/"
     cp ../f0029/RustSearchOrderControls.lean "{{out}}/"
     cd "{{out}}"
-    for name in Cover Request Proof Driver; do
+    for name in Cover Transport Request Proof Order Driver; do
         python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "CertifiedRun/$name.olean" "CertifiedRun/$name.lean"
     done
     python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true RustSearchOrderControls.lean

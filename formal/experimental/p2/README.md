@@ -125,7 +125,7 @@ elapsed times and guard peaks. No publishing or activation.
 | `just strict-controls CARGO_GUARD OUT` | Run the strict search suite, including ignored installation tests, in OUT/controls. |
 | `just order OUT` | Run the unchanged order suite with B0 and read-back fixtures from pinned commits. |
 | `just legacy-controls CARGO_GUARD TARGET OUT` | Build the legacy CLI separately. Check both collectors and retain the original and forged packets. |
-| `just order-lean MODULES LANE LEAN OUT` | After order and legacy-controls, use the separate foundation modules to rebuild the four CertifiedRun modules and run RustSearchOrderControls. |
+| `just order-lean MODULES LANE LEAN OUT` | After order and legacy-controls, use the separate foundation modules to rebuild the six CertifiedRun modules and run RustSearchOrderControls. |
 
 Stop on a pin mismatch or first failed module. Retain diagnostics.
 Run the Cargo configurations sequentially. CP3 review covers P2-5 through
