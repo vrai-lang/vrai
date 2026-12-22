@@ -73,3 +73,17 @@ stock-ledger out lane lean dump: (conservation out lane lean dump)
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
             -o "$d/lib/$m.olean" "$m.lean"
     done
+
+# One source export and one symbolic proof per property for the full stock range.
+parametric-stock out lane lean dump: (stock-ledger out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp parametric/*.lean "$d/src/"
+    cd "$d/src"
+    for m in Stock{Binding,Arithmetic,Steps,Conservation,Loss,Endpoints,FamilyAudit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
