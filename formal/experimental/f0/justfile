@@ -17,3 +17,17 @@ probe out lane lean dump:
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 "${opts[@]}" \
             -o "$d/lib/$m.olean" "$m.lean"
     done
+
+# Reproduce the first multi-field refusal without changing the scalar reader.
+phase3 out lane lean dump: (probe out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../../.. && "{{dump}}" spock/specs/two_phase_handshake.spock) > "$d/src/handshake.json"
+    for name in scalar pair; do
+        "{{dump}}" "phase3/$name.spock" > "$d/src/$name.json"
+    done
+    cp phase3/FieldBoundary.lean "$d/src/"
+    cd "$d/src"
+    python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+        -DwarningAsError=true -o "$d/lib/FieldBoundary.olean" FieldBoundary.lean
