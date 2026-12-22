@@ -50,7 +50,8 @@ execution capture. The source comparison is diagnostic only.
 
 The experimental Rust constructor accepts a root choice of direct self
 calls with a single self slot per helper. The result retains the declaration
-table and result-local spans. Each arm holds the expanded body. Its ordered
+table and result-local spans. Construction and restored IR validation both limit the combined expanded
+helper bodies to 65,536 step and expression nodes. Each arm holds the expanded body. Its ordered
 invocation records the target and the call and receiver sites. The VM
 compiles that arm with the target's naming frame. The default build
 recognizes the metadata so it can refuse it. Ordinary programs omit it.
@@ -77,7 +78,7 @@ elapsed times and guard peaks. No publishing or activation.
 |---|---|
 | `just preflight EXPORTER` | Existing absolute surface_ast_dump path. Verify source, export digest and import order. No build. |
 | `just ops-tail CARGO_GUARD` | Fleet cargo_guard.py absolute path, two default tests for plain inlining and disabled-engine refusal. |
-| `just terminal CARGO_GUARD` | Same guard, four tests with experimental-terminal-actions enabled. |
+| `just terminal CARGO_GUARD` | Same guard, five tests with experimental-terminal-actions enabled. |
 | `just ops-lean EXPORTER LIB LANE LEAN` | Absolute paths to inventory exporter, verified CP4 419-object library, fleet lane_lean.py and stock Lean 4.37.0 binary. Require six guarded modules, no warnings and only standard axioms for compile, original_admission, expand, original, loaded and expanded. |
 
 Stop on a pin mismatch or first failed module. Retain diagnostics.

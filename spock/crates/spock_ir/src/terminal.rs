@@ -23,12 +23,15 @@ fn contains(outer: Span, inner: Span) -> bool {
     outer.file == inner.file && outer.lo <= inner.lo && inner.lo < inner.hi && inner.hi <= outer.hi
 }
 
+const EXPANSION_LIMIT: usize = 65_536;
+
 impl Program {
     fn terminal_helper(
         &self,
         next: &Action,
         index: usize,
         site: &Invocation,
+        remaining: &mut usize,
     ) -> Result<&Action, Invalid> {
         let bad = || unsupported(site.call);
         let helper = self.actions.get(site.target.index()).ok_or_else(bad)?;
@@ -56,6 +59,10 @@ impl Program {
         {
             return Err(bad());
         }
+        // Charge every occurrence before cloning or accepting a restored arm.
+        let mut nodes = helper.body.nodes().count();
+        helper.body.visit(&mut |_| nodes = nodes.saturating_add(1), &mut |_| {});
+        *remaining = remaining.checked_sub(nodes).ok_or_else(bad)?;
         Ok(helper)
     }
 
@@ -79,7 +86,7 @@ impl Program {
         }
         let mut calls = Vec::with_capacity(arms.len());
         let mut expansion = Vec::with_capacity(arms.len());
-        let mut remaining = 65536usize;
+        let mut remaining = EXPANSION_LIMIT;
         for (index, arm) in arms.iter().enumerate() {
             let Step::Bind { local, action, args, then } = arm else { return Err(bad()) };
             let [arg] = args.as_slice() else { return Err(bad()) };
@@ -93,10 +100,7 @@ impl Program {
                 return Err(bad());
             }
             let site = Invocation { target: *action, call: out.span, receiver: arg.span };
-            let helper = self.terminal_helper(next, index, &site)?;
-            let mut nodes = helper.body.nodes().count();
-            helper.body.visit(&mut |_| nodes = nodes.saturating_add(1), &mut |_| {});
-            remaining = remaining.checked_sub(nodes).ok_or_else(bad)?;
+            let helper = self.terminal_helper(next, index, &site, &mut remaining)?;
             expansion.push(helper.body.clone());
             calls.push(site);
         }
@@ -128,8 +132,9 @@ impl Program {
         {
             return Err(unsupported(next.span));
         }
+        let mut remaining = EXPANSION_LIMIT;
         for (index, (site, body)) in self.terminal_calls.iter().zip(arms).enumerate() {
-            if self.terminal_helper(next, index, site)?.body != *body {
+            if self.terminal_helper(next, index, site, &mut remaining)?.body != *body {
                 return Err(unsupported(site.call));
             }
         }

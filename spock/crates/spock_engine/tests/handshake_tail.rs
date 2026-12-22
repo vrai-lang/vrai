@@ -163,3 +163,27 @@ fn terminal_calls_keep_the_first_invariant_violation_and_its_trace() {
         if trace.len() == 2 && trace[1].action == Some(terminal.terminal_calls[0].target)));
     assert_eq!(check_on(&terminal, &options, Backend::Vm).outcome, violation);
 }
+
+#[cfg(feature = "experimental-terminal-actions")]
+#[test]
+fn restored_terminal_expansion_respects_the_same_aggregate_limit() {
+    let mut source = spock_types::load("two_phase_handshake.spock", SOURCE, Some("mc")).unwrap();
+    let mut candidate = source.terminal_choice().unwrap();
+    let next = source.model.next.index();
+    let first = candidate.terminal_calls[0].target.index();
+    let second = candidate.terminal_calls[1].target.index();
+    // One Any plus its children, then the other arm's single Stop.
+    for (children, allowed) in [(65_534, true), (65_535, false)] {
+        let bodies = vec![Step::Any(vec![Step::Stop; children]), Step::Stop];
+        for p in [&mut source, &mut candidate] {
+            p.actions[first].body = bodies[0].clone();
+            p.actions[second].body = bodies[1].clone();
+        }
+        source.validate().unwrap();
+        assert_eq!(source.terminal_choice().is_ok(), allowed);
+        candidate.actions[next].body = Step::Any(bodies);
+        let restored: Program =
+            serde_json::from_slice(&serde_json::to_vec(&candidate).unwrap()).unwrap();
+        assert_eq!(restored.validate().is_ok(), allowed, "restored {} nodes", children + 2);
+    }
+}
