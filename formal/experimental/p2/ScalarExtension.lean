@@ -1,0 +1,155 @@
+import SharedRead
+
+/- F0029 CP1. Consumers can use this expression reader without replacing
+   the pinned B1 classifier. No machine output enters admission. -/
+namespace B1.V1.Receiver.Extension
+open Surface F0029 Strict
+
+abbrev Reading := Lex.Value × Size
+
+def binary (k : Lex.Kind) (x y : Option Reading) : Option Reading := do
+  let a ← x
+  let b ← y
+  guard (decide (a.1.kind = k ∧ b.1.kind = k))
+  return (⟨k,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
+
+def pairSize := node [leaf,leaf]
+
+def membership (x : Option Reading) (i j : Int) : Option Reading := do
+  let a ← x
+  guard (decide (a.1.kind = .int ∧ Lex.fits i = true ∧ Lex.fits j = true))
+  return (⟨.flag,a.1.uses⟩,node [a.2,pairSize])
+
+-- Reuse only prefix-independent B1 rules. Requiring a completed B1
+-- helper pass here would presuppose admission of the entire program.
+def core : Nat → Expr → Bool
+  | 0, _ => false
+  | n+1, e =>
+    match e with
+    | .mk (.int _) _ => true
+    | .mk (.field (.mk .selfValue _) _) _ => true
+    | .mk (.binary .add a b) _ => core n a && core n b
+    | _ => false
+
+theorem coreDerives {n e} (ok : core n e = true) : Derives e := by
+  induction n generalizing e with
+  | zero => contradiction
+  | succ n ih =>
+    rw [core] at ok
+    split at ok
+    · exact Derives.flat (.int _ _)
+    · exact Derives.project _ _ _
+    · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
+      exact Derives.add (ih a) (ih b)
+    · contradiction
+
+-- Spend the same depth on the two B1 passes. The finite set is consumed
+-- only here. It cannot escape into state, helpers or another scalar term.
+def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option Reading
+  | 0, _ => none
+  | n+1, e =>
+    let child := read env table flat n
+    match e with
+    | .mk (.binary .rem a b) _ => binary .int (child a) (child b)
+    | .mk (.binary .and a b) _ => binary .flag (child a) (child b)
+    | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
+      if n ≥ 2 then membership (child a) i j else none
+    | _ => do
+      guard (core (n+1) e)
+      return (← Lex.resolve (n+1) env false e, ← measure table (n+1) false flat e)
+
+variable {mode : Mode} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
+    {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {a b : Expr} {u v : Size}
+    {ta tb : Machine.Term} {sp : Span}
+
+private theorem room {n} (hn : 2 * (node [u,v]).expanded ≤ n) :
+    ∃ m, n = m+1 ∧ 2 * u.expanded ≤ m ∧ 2 * v.expanded ≤ m := by
+  simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hn
+  exact ⟨n-1,by omega,by omega,by omega⟩
+
+private theorem remainder (i j : Int) :
+    Related .int (SourceSem.rem i j)
+      (if j = 0 then .err else Raw.literal (i.tmod j)) := by
+  unfold SourceSem.rem
+  by_cases zero : j = 0
+  · rw [if_pos zero,if_pos zero]
+    exact .fault
+  rw [if_neg zero,if_neg zero]
+  by_cases minus : j = -1
+  · rw [if_pos minus,minus,Int.tmod_neg,Int.tmod_one]
+    exact .ok (.int 0)
+  rw [if_neg minus]
+  exact Flat.checked _
+
+theorem remResult (x : Result mode bs ctx l s ρ a .int u ta)
+    (y : Result mode bs ctx l s ρ b .int v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .rem a b) sp) .int (node [u,v]) (.rem ta tb) := by
+  constructor
+  · intro n hn
+    obtain ⟨m,rfl,ha,hb⟩ := room hn
+    rw [SourceSem.tyOf]
+    simp only [beq_eq_false_iff_ne.mpr (x.known m ha).integer.2,
+      beq_eq_false_iff_ne.mpr (y.known m hb).integer.2,Bool.or_self,Bool.false_and,
+      Bool.false_eq_true,ite_false]
+    exact .int
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+    cases Option.some.inj ht
+    cases Option.some.inj hw
+    exact ⟨.int,rfl,⟨.rem p q⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨m,rfl,ha,hb⟩ := room hn
+    have ca := x.run xs m ha depth δ
+    have cb := y.run xs m hb depth δ
+    rw [SourceSem.eval,Machine.Term.evalIn]
+    simp only [SourceSem.support]
+    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok sa =>
+      cases sa with
+      | int i =>
+        cases cb with
+        | fault => exact .fault
+        | ok sb => cases sb with | int j => exact remainder i j
+
+theorem andResult (x : Result mode bs ctx l s ρ a .flag u ta)
+    (y : Result mode bs ctx l s ρ b .flag v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .and a b) sp) .flag (node [u,v]) (.conj ta tb) := by
+  constructor
+  · intro n hn
+    obtain ⟨_,rfl,_,_⟩ := room hn
+    exact .flag
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+    cases Option.some.inj ht
+    cases Option.some.inj hw
+    exact ⟨.bool,rfl,⟨.conj p q⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨m,rfl,ha,hb⟩ := room hn
+    have ca := x.run xs m ha depth δ
+    rw [SourceSem.eval,Machine.Term.evalIn]
+    simp only [SourceSem.support]
+    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok sa =>
+      cases sa with
+      | flag i =>
+        cases i with
+        | false => exact .ok (.flag false)
+        | true =>
+          have cb := y.run xs m hb depth δ
+          generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+          cases cb with
+          | fault => exact .fault
+          | ok sb => cases sb with | flag j => exact .ok (.flag j)
+
+end B1.V1.Receiver.Extension

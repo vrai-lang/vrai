@@ -1,0 +1,10 @@
+# No builds. Use the inventory exporter from an existing Ops installation.
+preflight exporter:
+    python3 -B ops.py "{{exporter}}"
+
+# Independent Ops jobs. Use a private checkout of the requested commit.
+ops-lean exporter lib lane lean:
+    python3 -B ops.py "{{exporter}}" --verify "{{lib}}" "{{lane}}" "{{lean}}"
+
+ops-tail cargo_guard:
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock_engine --test handshake_tail
