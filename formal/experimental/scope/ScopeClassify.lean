@@ -449,6 +449,23 @@ def itemSites (d : Decls) : Nat → List Item → List Site
   | _, [] => []
   | p, it :: rest => .item it d p :: itemSites d (max p ((itemClass it).getD 0)) rest
 
+/-- Exactly one Boolean state, its implementation and a model. Each
+    declaration is unique by shape, and the record needs no earlier type.
+    Larger units, duplicate declarations and generic pairs keep their phases. -/
+def independentRecord : List Item → Bool
+  | [.struct s, .impl i, .model _] | [.struct s, .model _, .impl i]
+  | [.impl i, .struct s, .model _] | [.impl i, .model _, .struct s]
+  | [.model _, .impl i, .struct s] | [.model _, .struct s, .impl i] =>
+    s.typeParams.isEmpty && s.derived.isEmpty && !s.fields.isEmpty && s.fields.all (·.ty.isBool) &&
+      i.ty.text == s.name.text && i.typeParams.isEmpty && i.bounds.isEmpty &&
+      i.traitPath.isNone && i.traitArgs.isEmpty && i.tyArgs.isEmpty
+  | _ => false
+
+/-- Preserve source order, including ties. Only the incoming phase changes.
+    The ordinary item, member and body tests still apply. -/
+def declarationSites (d : Decls) (items : List Item) : List Site :=
+  if independentRecord items then items.map (.item · d 0) else itemSites d 0 items
+
 def memberTest (f : FnItem) (generic : Bool) : Option Refusal :=
   if f.isSpec then some (.declaration f.name.text f.span)
   else if f.typeParams ≠ [] then some (.generic f.name.text f.span)
@@ -767,7 +784,7 @@ def modelSites (lim : Limits) (items : List Item) (m : ModelItem) : List Site :=
   [.base m.base m.span] ++ entries ++ [.finish m.entries.length phase m.span] ++
     (inv.assumptions ++ inv.invariants).map (.element · d) ++
     [.requested m.entries.length any m.span] ++
-    itemSites d 0 items ++
+    declarationSites d items ++
     [.combination (d.generic.getD "") mixed m.span] ++
     bodySites lim items m d
 

@@ -351,7 +351,12 @@ theorem covered_items {lim : Limits} {g : Graph} {call : Invocation} {m : ModelI
     (h : InScope lim g call) (hm : modelsNamed (entryItems g) call.model = [m]) {it : Item}
     (hi : it ∈ entryItems g) :
     ∃ d q, Site.item it d q ∈ (catalog lim g call).occs ∧ itemTest it d q = none := by
-  obtain ⟨q, hq⟩ := item_sites (declsOf lim.depth (entryItems g) m) (p := 0) hi
+  have tested (d : Decls) : ∃ q, Site.item it d q ∈ declarationSites d (entryItems g) := by
+    unfold declarationSites
+    split
+    · exact ⟨0, List.mem_map_of_mem hi⟩
+    · exact item_sites d hi
+  obtain ⟨q, hq⟩ := tested (declsOf lim.depth (entryItems g) m)
   have mem := model_sites (lim := lim) (call := call) hm (x := .item it _ q) (by
     unfold modelSites
     simp only [List.mem_append]

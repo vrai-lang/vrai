@@ -292,6 +292,7 @@ pub(super) struct Frozen {
     pub argv: Vec<String>,
     pub pins: Pins,
     pub checker: Option<Checker>,
+    pub provider: Option<super::checker::Contract>,
 }
 
 impl Frozen {
@@ -335,7 +336,7 @@ impl Frozen {
             fs::create_dir_all(path.parent().context("snapshot path")?)?;
             fs::write(path, text)?;
         }
-        let frozen = Self {
+        let mut frozen = Self {
             directory: directory.to_owned(),
             call,
             selection,
@@ -346,8 +347,12 @@ impl Frozen {
             argv,
             pins,
             checker,
+            provider: None,
         };
         frozen.check_snapshot()?;
+        if let Some(checker) = &frozen.checker {
+            frozen.provider = checker.select(&frozen)?;
+        }
         Ok(frozen)
     }
 

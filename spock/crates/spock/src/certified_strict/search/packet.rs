@@ -1,5 +1,7 @@
 //! Private transport to B1/B2. Nothing here reads a caller-supplied packet.
-use crate::certified_strict::search::{Captured, decode, failure, input::Frozen};
+use crate::certified_strict::search::{
+    Captured, checker::Contract, decode, failure, input::Frozen,
+};
 use crate::certified_strict::{order::has_continuation, python_digest, settings, sha256};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -69,6 +71,8 @@ enum Kind {
 #[derive(Serialize)]
 struct Packet<'a> {
     schema: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contract: Option<Contract>,
     requested: Identity,
     observed: &'a Identity,
     options: &'a [(String, String)],
@@ -90,6 +94,13 @@ struct Packet<'a> {
 }
 
 impl Captured {
+    pub(super) fn contract(&self) -> Option<Contract> {
+        match (self.frozen.provider, &self.observed.report.outcome) {
+            (Some(Contract::Recording), Outcome::Deadlock { .. }) => Some(Contract::Deadlock),
+            (issuer, _) => issuer,
+        }
+    }
+
     // Binding is checked again at acceptance, even if a different provider
     // supplies a well-formed answer. A stale packet is an evidence failure.
     pub(super) fn check_order(&self, input: &Digest) -> Result<bool> {
@@ -161,7 +172,10 @@ impl Captured {
             exit
         ]))?;
         Ok(Packet {
-            schema: if matches!(kind, Kind::Deadlock) {
+            contract: self.contract(),
+            schema: if self.contract().is_some() {
+                "vrai.rust-search/3"
+            } else if matches!(kind, Kind::Deadlock) {
                 "vrai.rust-search/2"
             } else {
                 "vrai.rust-search/1"

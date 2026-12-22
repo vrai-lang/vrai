@@ -1,25 +1,11 @@
 import Pipeline.Surface.Tr.Accept
 import Pipeline.Lowering.Check
 import Pipeline.WitnessCore
-import SpockIR.ValueJson
-import CertifiedRun.Cover
+import CertifiedRun.Transport
 
 namespace CertifiedRun
 open Pipeline Pipeline.Surface
 open _root_.Surface.Check (St)
-
-/-- The model instance includes the binding declarations in the frozen graph.
-The caller and the observer compute these fields independently. -/
-structure Identity where
-  entry : String
-  model : String
-  bindings : String
-  graph : String
-  sources : String
-  settings : String
-  tools : String
-  run : String
-  deriving DecidableEq, Lean.FromJson
 
 structure Request where
   invocation : Identity
@@ -34,17 +20,6 @@ inductive Actual where
   | pass
   | invariant (origin : Identity) (key : String) (rows : List SpockIR.Val)
   | other (reason : String)
-
-structure Site where
-  file : Nat
-  lo : Nat
-  hi : Nat
-  deriving DecidableEq, Lean.FromJson
-
-/-- Keep declaration sites before the generic IR decoder erases them. -/
-structure Sites where
-  actions : Array Site
-  fns : Array Site
 
 structure Observation where
   sites : Sites
