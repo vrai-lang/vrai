@@ -262,3 +262,56 @@ dependency review as above. Keep the #553 overlay separate. The
 [early-fault benchmark](../../../docs/research/spockir-bind-order.md#cost-of-unobserved-branches)
 measured Lean median CPU time increasing from 0.379 to 2.170 seconds
 (+469.12% paired) for the repaired evaluator. No combined timing is inferred.
+
+## Dec 27 reconciliation (#605, #522)
+
+The local `reconciliation` recipe compares all ten pairs and prints 292
+paths with modes and blob IDs. Columns are main after #598, evaluator,
+probe, signed B0 and G9. Counts below describe snapshots in the direction
+shown. Keep main's files even when absent upstream on B0.
+
+| From | To | Added | Modified | Removed |
+| --- | --- | ---: | ---: | ---: |
+| 2db55beb7 | 733ba0f74 | 6 | 15 | 0 |
+| 733ba0f74 | 48d1dc76c | 19 | 0 | 0 |
+| 2db55beb7 | 48d1dc76c | 25 | 15 | 0 |
+| 2db55beb7 | 3fc90fd99 | 108 | 65 | 83 |
+| 48d1dc76c | cd26ecc94 | 102 | 76 | 108 |
+| 48d1dc76c | 3fc90fd99 | 108 | 76 | 108 |
+| cd26ecc94 | 3fc90fd99 | 6 | 0 | 0 |
+
+A trial Git merge of 48d1dc76c and cd26ecc94 flags 19 content conflicts.
+Resolve the following together with the cleanly merging dependencies in
+CP1. Textual agreement alone cannot validate the two meanings of /2.
+
+* Workflow and pins (`b3.yml`, `sources.sha256`), F0029 design,
+  rust-capture, rust-consumer and rust-evidence schema.
+* RustSearch, Kernel, Links, Readiness and ReceiptControls in Lean.
+* rust_search check, negative, readiness, receipts and stage in Python.
+* Rust search acceptance, checker and checker tests.
+
+### Proposed single PR against 2db55beb7
+
+1. Review 733ba0f74 with #608 retained. Keep the isolated probes through
+   48d1dc76c as controls. The 8095ec1d0 compatibility directory already
+   matches 00b3cefaa. No second deadlock or compatibility merge is needed.
+   The first port adds the 24 frozen B0 modules reachable from B0V1Source,
+   B0V1Plain and B0V1Route. They have no installed consumer yet. Ops should
+   compile these roots against the candidate and run the sealed probe above.
+2. Complete CP1 on this branch. Add B0V1Packet, Inventory, Kernel, Select
+   and Audit with the shared validation and quotation split. Reconcile
+   the recording exclusion, scope proofs and blocked-state path. Bind
+   the /3 pair end to end in one experimental installation, with one
+   issuer chosen before dispatch. Refresh manifests and controls together.
+   Leave #602 and the separate scale overlay out of this diff.
+3. Freeze the resulting head. Require independent integration review,
+   clean guarded install, #608 on both paths, crossed packets, corruption,
+   budget and admission controls, safe and violation replay, sealed halt,
+   census and blind differential counts (including zero), and fresh hosted
+   coverage. Recheck #553 behavior. Run the fresh review described above
+   against this exact tree. Compare the alias-aware D1 audit (e14e88923)
+   to G9, including all seven pins, 465 reproduced matches, eight diagnostics
+   and three unreproduced matchers. G9 adds only comparison data and tools.
+   Review differences before Josh signs the new statement and dependency
+   packet. Recheck any changed candidate before a separately authorized
+   merge. If the checkpoint fails, reassess before B1 advances.

@@ -2,6 +2,9 @@
 inventory:
     python3 -I -B inventory.py
 
+reconciliation:
+    python3 -I -B inventory.py --reconciliation
+
 # Same Draft 2020-12 validator as the deadlock schema checks.
 [positional-arguments]
 matrix *flags:
