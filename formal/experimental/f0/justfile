@@ -1,0 +1,18 @@
+# Serial cold build with the same stock Lean settings as the original F0 probe.
+probe out lane lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    [[ "$d" == /private/tmp/* ]]
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../Surface/Surface/Syntax.lean "$d/src/Surface/"
+    cp ../scope/ScopeIdentity.lean ../semantics/Sem{Observation,Value,Frame,Eval,System,Check}.lean F0*.lean "$d/src/"
+    cd "$d/src"
+    for m in Surface/Syntax ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Check} F0{Induction,Graph,Input,Fragment,Obligations,Discharge,Pilot,Controls,Audit}; do
+        echo "$m"
+        opts=()
+        if [[ $m == F0* ]]; then opts=(-DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15); fi
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 "${opts[@]}" \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
