@@ -2,7 +2,7 @@ import Terminal
 import B1V1Wrapper
 import B1OrdinaryTactic
 
-/- Non-issuing closure reader. The Rust parent checks the original /1 packet
+/- Non-issuing closure reader. The Rust parent checks the /1 or /3 recording packet
    against its independent lowering and both child events before quotation.
    Keep the invocation sites the generic semantic IR decoder erases. -/
 namespace B1.V1.Receiver.Terminal.Capture
@@ -26,7 +26,11 @@ structure Input where
 def read (expected : CertifiedRun.Identity) (text : String) : Except String Input := do
   let raw ← Json.parse text
   let w : Wire ← fromJson? raw
-  unless toJson w == raw && w.schema == "vrai.rust-search/1" && w.settings == settings &&
+  let shape := match w.schema with
+    | "vrai.rust-search/1" => toJson w == raw
+    | "vrai.rust-search/3" => (toJson w).setObjVal! "contract" (.str "vrai.recording/1") == raw
+    | _ => false
+  unless shape && w.settings == settings &&
       w.kind == "ok" && w.exit == 0 && w.rows.isEmpty && w.name.isEmpty && w.origin == .null do
     throw "expected a strict closure capture"
   let graph ← Surface.decodeGraph w.graph

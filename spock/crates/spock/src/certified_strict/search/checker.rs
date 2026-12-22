@@ -1,5 +1,5 @@
 //! Installed verifier identity and one-shot process boundary for #585.
-use crate::certified_strict::search::{Captured, decode, failure, packet::Staged};
+use crate::certified_strict::search::{Captured, decode, failure, input::Frozen, packet::Staged};
 use crate::certified_strict::{search::deadline, sha256};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -18,8 +18,6 @@ pub(super) const HALT_GRAPH: &str =
     "04c854c50fc54ac70ed7711118fe5342227097e23e703e29516217c8eda63e00";
 const SEAL: Option<&str> = option_env!("VRAI_B3_SEAL");
 
-mod b1;
-
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -30,6 +28,8 @@ struct Manifest {
     hashes: BTreeMap<PathBuf, Digest>,
     // Absent on closure-only installations. The compiled seal binds this opt-in.
     deadlock_replay: Option<Digest>,
+    #[serde(default)]
+    source_profile: bool,
 }
 
 pub(super) struct Checker {
@@ -37,7 +37,7 @@ pub(super) struct Checker {
     python: PathBuf,
     pub seal: Digest,
     pub deadlock_replay: bool,
-    b1: Option<b1::Runtime>,
+    source_profile: bool,
 }
 
 fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -53,26 +53,6 @@ fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-// On the private Ops host, lean_guard's real parent owns the shared
-// admission locks. A byte-identical copy reached via a parent symlink
-// would use a different pool. Apply this check at load and every reseal.
-fn verified_input(root: &Path, name: &Path, hash: &Digest, b1: bool) -> Result<PathBuf> {
-    let file = root.join(name);
-    if b1 && name.is_absolute() {
-        ensure!(
-            file.canonicalize()?.as_os_str() == name.as_os_str(),
-            "indirect B1 prerequisite: {}",
-            name.display()
-        );
-    }
-    ensure!(
-        file.symlink_metadata()?.is_file() && &sha256(&fs::read(&file)?).map_err(failure)? == hash,
-        "checker input changed: {}",
-        name.display()
-    );
-    Ok(file)
-}
-
 impl Checker {
     pub fn load(directory: &Path) -> Result<Option<Self>> {
         let root = directory.join("checker");
@@ -85,19 +65,28 @@ impl Checker {
         let bytes = fs::read(&path)?;
         let digest = sha256(&bytes).map_err(failure)?;
         ensure!(digest.as_str() == seal, "checker manifest differs from installed CLI");
-        decode(&bytes)?;
         let manifest: Manifest = serde_json::from_slice(&bytes)?;
         ensure!(
             manifest.python.is_absolute() && manifest.hashes.contains_key(&manifest.python),
             "missing interpreter pin"
         );
-        let b1 = b1::Runtime::load(&manifest)?;
+        ensure!(
+            manifest.source_profile
+                == manifest.hashes.contains_key(Path::new("front/source/plan.json")),
+            "source profile disagrees with installed plan"
+        );
         let mut expected = BTreeSet::from([path]);
         for (name, hash) in manifest.hashes {
-            let file = verified_input(&root, &name, &hash, b1.is_some())?;
+            let file = root.join(&name);
             if name.is_relative() {
-                expected.insert(file);
+                expected.insert(file.clone());
             }
+            ensure!(
+                file.symlink_metadata()?.is_file()
+                    && sha256(&fs::read(&file)?).map_err(failure)? == hash,
+                "checker input changed: {}",
+                name.display()
+            );
         }
         let mut actual = BTreeSet::new();
         files(&root, &mut actual)?;
@@ -109,9 +98,48 @@ impl Checker {
             root,
             python: manifest.python,
             seal: digest,
-            b1,
+            source_profile: manifest.source_profile,
             deadlock_replay: manifest.deadlock_replay.is_some(),
         }))
+    }
+
+    fn command(&self, work: &Path) -> Command {
+        let mut command = Command::new(&self.python);
+        command
+            .current_dir(work)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .args(["-I", "-B"])
+            .arg(self.root.join("rust_search_check.py"));
+        command
+    }
+
+    // The sealed selector sees only retained source. A refusal has no alternate provider.
+    pub fn select(&self, frozen: &Frozen) -> Result<Option<Contract>> {
+        if !self.source_profile {
+            return Ok(None);
+        }
+        let work = tempfile::tempdir()?;
+        let input = serde_json::json!({
+            "graph": frozen.inputs.graph,
+            "model": frozen.selection.model,
+        });
+        fs::write(work.path().join("source.json"), serde_json::to_vec(&input)?)?;
+        let output = deadline::output(
+            self.command(work.path()).arg("--preflight"),
+            Instant::now() + Duration::from_secs(1200),
+        )
+        .map_err(failure)?;
+        ensure!(
+            output.status.success(),
+            "source selection failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        match output.stdout.as_slice() {
+            b"source\n" if !frozen.inputs.program.model.deadlock => Ok(Some(Contract::Source)),
+            b"recording\n" => Ok(Some(Contract::Recording)),
+            _ => anyhow::bail!("unsupported source selection"),
+        }
     }
 
     pub fn verify(
@@ -120,23 +148,18 @@ impl Checker {
         stage: &Staged,
         input: Digest,
     ) -> Result<(Claim, CheckerVerdict)> {
-        if let Some(assignment) = &capture.scalar {
-            return self.verify_b1(capture, assignment, stage, input);
-        }
-        ensure!(!capture.frozen.reserved_b1(), "unassigned B1 capture");
         let work = stage.directory.path();
         let reply = work.join("claim.json");
         ensure!(fs::read_dir(work)?.count() == 1 && !reply.try_exists()?, "unexpected prior reply");
-        let mut command = Command::new(&self.python);
-        command
-            .current_dir(work)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .args(["-I", "-B"])
-            .arg(self.root.join("rust_search_check.py"));
+        let mut command = self.command(work);
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
         let log = String::from_utf8_lossy(&output.stderr);
+        #[cfg(feature = "experimental-p2-installed")]
+        if std::env::var_os("VRAI_P2_AUDIT").is_some() {
+            eprintln!("{log}");
+            eprintln!("p2-packet {}", std::str::from_utf8(&fs::read(work.join("rust-run.json"))?)?);
+        }
         ensure!(
             output.status.success() && output.stdout == b"certified\n",
             "B1/B2 verifier {:?}: {log}",
@@ -149,11 +172,27 @@ impl Checker {
             log.lines().last().and_then(|s| s.strip_prefix("claim-sha256 ")) == Some(hash.as_str()),
             "reply differs from checker process"
         );
-        let raw = decode(&bytes)?;
-        ensure!(raw.get("contract").is_none(), "legacy reply carries contract");
-        let claim: Claim = serde_json::from_value(raw)?;
+        let value = decode(&bytes)?;
+        ensure!(value.get("contract").is_some() == self.source_profile, "wrong contract presence");
+        let claim: Claim = serde_json::from_value(value)?;
+        let schema = match capture.contract() {
+            Some(expected) => {
+                ensure!(
+                    self.source_profile
+                        && claim.contract == Some(expected)
+                        && log.lines().rev().nth(1).and_then(|s| s.strip_prefix("contract "))
+                            == Some(expected.id()),
+                    "issuing contract differs from preflight or checker process"
+                );
+                "vrai.rust-search-claim/3"
+            }
+            None => {
+                ensure!(!self.source_profile, "missing preflight decision");
+                claim.result.schema()
+            }
+        };
         ensure!(
-            claim.schema == claim.result.schema()
+            claim.schema == schema
                 && claim.input == input
                 && claim.model == capture.frozen.selection.model
                 && claim.run == capture.frozen.run,
@@ -164,12 +203,32 @@ impl Checker {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, serde::Serialize)]
+pub(super) enum Contract {
+    #[serde(rename = "vrai.b0-source/1")]
+    Source,
+    #[serde(rename = "vrai.recording/1")]
+    Recording,
+    #[serde(rename = "vrai.deadlock/1")]
+    Deadlock,
+}
+
+impl Contract {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Source => "vrai.b0-source/1",
+            Self::Deadlock => "vrai.deadlock/1",
+            Self::Recording => "vrai.recording/1",
+        }
+    }
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Claim {
     schema: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) contract: Option<crate::certified_strict::search::b1::Issuer>,
+    pub contract: Option<Contract>,
     pub input: Digest,
     run: String,
     model: String,

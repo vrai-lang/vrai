@@ -7,6 +7,38 @@ applies before issuing either kind of Rust search receipt. A checked cover
 or replay cannot authorize an executed action bind while Rust and the IR
 evaluator may observe its continuation in different orders.
 
+The [experimental P2 installation](../formal/experimental/p2/README.md)
+selects terminal expansion for the pinned handshake on the recording route.
+Both parent and child lower the original helper calls. The parent compares
+the full executed program and rechecks source and snapshot before release.
+The resulting four-row packet uses the existing recording theorem. Normal
+execution retains the two binds and remains ineligible for issuance.
+
+### Experimental integrated issuance (#605)
+
+In `formal/experimental/f0029/b3.just`, `b3-install OUT experimental-b0`
+builds a separate sealed installation. Run `b3-source-check OUT/install`
+with an absolute output path. The default installation retains the /1 and
+/2 readers. The experimental installation accepts only /3 and binds the
+issuer to the frozen source graph and selected model before search.
+The Lean reader repeats the decision on the captured packet. Rust checks
+the reply against its preflight, process output and retained observation.
+
+An eligible Boolean record uses `vrai.b0-source/1`. Only a grammar exclusion
+can select recording. A budget refusal or failed source proof ends the
+attempt. The existing mandatory deadlock replay retains its scope and
+`vrai.deadlock/1` label. The order restriction applies to every issuer.
+The installed checks compare ordinary execution with the strict result,
+including withheld results and repeated invariant requests.
+
+`B0V1Reading` is a downstream statement for review. The source branch
+projects only closure and named invariant results. A blocked path has no
+B0 summary. The integrated statement and alias-aware dependency inventories
+need fresh #577 human review. The signature on `cd26ecc94` covers only
+that revision.
+
+### Elaboration
+
 For [#543](https://github.com/vrai-lang/vrai/issues/543), Lean checks a raw
 Surface graph and returns evidence indexed by the expressions and environments
 it checked. Lowering consumes those decisions directly. In particular, it

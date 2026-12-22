@@ -6,12 +6,18 @@ import json
 from pathlib import Path
 import re
 import resource
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 HERE = Path(__file__).resolve().parent
+SOURCE = HERE / "front/source"
+RECORD = HERE / "front/record"
+SOURCE_CONTRACT = "vrai.b0-source/1"
+RECORDING_CONTRACT = "vrai.recording/1"
+DEADLOCK_CONTRACT = "vrai.deadlock/1"
 FAMILY = HERE / "front/family"
 SCALAR = HERE / "front/scalar"
 ENDPOINTS = {
@@ -33,6 +39,7 @@ ENDPOINTS = {
     "RustScalarFront": ("Kernel.Scalar.accepted",),
     "RustScalarAlign": ("Kernel.Scalar.ok",),
     "RustScalarEstablished": ("Kernel.established",),
+    "RustRecordingEstablished": ("Kernel.selected", "Kernel.recording", "Kernel.established"),
     "RustSearchVerify": ("Run.verified",),
 }
 # The candidate model is quoted by the consumer. This theorem proves the
@@ -64,6 +71,12 @@ example : ∃ s, _root_.Surface.Check.checkModel
     capture.1.graph capture.1.id.model false = .ok s := Plain.acceptance
 example : Pipeline.Surface.Front.run capture.1.graph capture.1.id.model = .ok Scalar.finalState :=
   Scalar.accepted
+"""
+RECORD_FRONT = """
+namespace F0029.RustSearch.Kernel
+example : B0.V1.route capture.1.graph capture.1.id.model = .ok .recording ∧
+    CertifiedRun.continuationFree capture.1.program = true := selected
+example : Established capture.1 capture.2.2 := established
 """
 REPORT_FRONT = """
 run_cmd do
@@ -113,6 +126,12 @@ def proof_plan(packet: dict) -> Path | None:
                 "3c11865202142c9038de3c9d679747a8e5648bfb92e70c4ef2cc1339e2bac2f8",
                 "unexpected handshake export")
         return SCALAR
+    if SOURCE.is_dir():
+        files = packet["graph"]["files"]
+        if len(files) == 1:
+            items = files[0]["ast"]["items"]
+            if len(items) == 3 and sorted(k for item in items for k in item) == ["Impl", "Model", "Struct"]:
+                return RECORD
     return FAMILY if model == "three_rms" else None
 
 
@@ -133,16 +152,20 @@ def imports(work: Path, filename: str, route: Path | None = None) -> None:
         # The main file is absent from its own import graph. The installed
         # kernel wrapper also imports the projection and import audit helpers.
         if filename == "front-imports.json":
-            leaves = (("RustScalarEstablished",) if route == SCALAR else
+            leaves = (("RustRecordingEstablished",) if route == RECORD else
+                      ("RustScalarEstablished",) if route == SCALAR else
                       ("RustFamilyEstablished",) if route == FAMILY else
                       ("InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
                        "InstanceRustProduction", "InstanceRustInventory"))
             for leaf in leaves:
                 del expected[leaf]
         expected["RustSearchKernel"] = ["RustSearchChunks", "RustSearchQuote", "RustSearchReadiness"]
+    compiled_imports(work / filename, expected)
+
+
+def compiled_imports(path: Path, expected: dict) -> None:
     def project(name: str) -> bool:
         return name.split(".")[0] not in {"Init", "Std", "Lean"}
-    path = work / filename
     loaded = {}
     for name, deps in json.loads(path.read_bytes()):
         if project(name):
@@ -204,12 +227,13 @@ def production(work: Path, data: bytes, proposed: bytes, route: Path | None) -> 
                                                  separators=(",", ":")), encoding="utf-8")
     (work / "selection").write_text(packet["requested"]["model"], encoding="utf-8")
     plan = plan_for(route)["local"]
-    suffix = (["RustScalarEstablished"] if route == SCALAR else
+    suffix = (["RustRecordingEstablished"] if route == RECORD else
+              ["RustScalarEstablished"] if route == SCALAR else
               ["RustFamilyEstablished"] if route == FAMILY else
               ["InstanceRustReaders", "InstanceRustInputs", "InstanceRustParts",
                "InstanceRustProduction", "InstanceRustInventory"])
     require(list(plan)[-len(suffix):] == suffix, "missing production endpoint")
-    report = (SCALAR_FRONT if route == SCALAR else FAMILY_FRONT if route == FAMILY else FRONT) + REPORT_FRONT
+    report = (RECORD_FRONT if route == RECORD else SCALAR_FRONT if route == SCALAR else FAMILY_FRONT if route == FAMILY else FRONT) + REPORT_FRONT
     source = route or HERE / "front"
     for leaf in plan:
         if leaf == "RustSearchKernel":
@@ -252,19 +276,61 @@ def verify(work: Path, data: bytes) -> dict:
     return prove(work, data, proposed)
 
 
+def versioned(work: Path, data: bytes) -> dict:
+    """Only an explicit grammar exclusion authorizes the legacy provider."""
+    packet = work / "rust-run.json"
+    packet.write_bytes(data)
+    plan = json.loads((SOURCE / "plan.json").read_bytes())
+
+    def compile_leaf(leaf: str) -> None:
+        file = leaf + ".lean"
+        (work / file).write_bytes((SOURCE / file).read_bytes())
+        check(work, leaf)
+        require(packet.read_bytes() == data, f"input changed during {leaf}")
+
+    compile_leaf("B0V1Select")
+    compiled_imports(work / "selection-imports.json", plan["selection"])
+    route = (work / "route").read_text()
+    if route == RECORDING_CONTRACT:
+        result = verify(work, data)
+        if result["result"]["kind"] == "deadlock":
+            route = DEADLOCK_CONTRACT
+        require((work / "route").read_text() == RECORDING_CONTRACT, "recording contract changed")
+        return dict(contract=route, **result)
+
+    require(route == SOURCE_CONTRACT, "unknown source contract")
+    proposed = (work / "proposal.json").read_bytes()
+    for name in ("B0V1Kernel", "RustSearchVerify", "B0V1Audit"):
+        compile_leaf(name)
+    compiled_imports(work / "verified-imports.json", plan["verified"])
+    require((work / "contract").read_text() == route, "issuing theorem contract mismatch")
+    result = (work / "verified.json").read_bytes()
+    require(result == proposed, "source theorem and proposal disagree")
+    return dict(contract=route, **json.loads(result))
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--preflight"] and SOURCE.is_dir():
+        leaf = "B0V1Preflight"
+        shutil.copyfile(SOURCE / (leaf + ".lean"), leaf + ".lean")
+        check(Path.cwd(), leaf)
+        print(Path("provider").read_text())
+        return
+    require(len(sys.argv) == 1, "invalid checker arguments")
     packet = Path("rust-run.json")
     claim = Path("claim.json")
     require(packet.is_file() and not packet.is_symlink() and not claim.exists(), "invalid stage")
     data = packet.read_bytes()
     with TemporaryDirectory(dir=packet.parent.resolve()) as folder:
-        result = verify(Path(folder), data)
+        result = (versioned if SOURCE.is_dir() else verify)(Path(folder), data)
     require(packet.read_bytes() == data, "parent input changed")
-    version = 2 if result["result"]["kind"] == "deadlock" else 1
+    version = 3 if SOURCE.is_dir() else 2 if result["result"]["kind"] == "deadlock" else 1
     reply = dict(schema=f"vrai.rust-search-claim/{version}", input=sha256(data).hexdigest(), **result)
     encoded = json.dumps(reply, separators=(",", ":")).encode()
     with claim.open("xb") as f:
         f.write(encoded)
+    if SOURCE.is_dir():
+        print("contract", result["contract"], file=sys.stderr)
     print("claim-sha256", sha256(encoded).hexdigest(), file=sys.stderr)
     print("certified")
 

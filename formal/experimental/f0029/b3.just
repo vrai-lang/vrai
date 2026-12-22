@@ -7,7 +7,19 @@ b3-negative:
 b3-row-stage packet sha out:
     python3 -IB ../../../ci/experimental/f0029/row_cost.py {{quote(packet)}} {{quote(sha)}} {{quote(out)}}
 
-b3-install out:
+b3-source-check install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL={{quote(install)}}
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    unset VRAI_CAPTURE
+    python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --source
+    cd ../../../spock
+    CARGO_TARGET_DIR="$VRAI_B3_INSTALL/../target" cargo +1.97 test --locked --profile gate \
+        -p spock-cli --bin spock --features experimental-rust-evidence crossed_issuers -- --ignored
+
+b3-install out profile="legacy":
     #!/usr/bin/env bash
     set -euo pipefail
     out={{quote(out)}}
@@ -16,7 +28,11 @@ b3-install out:
     mkdir "$out"
     out=$(cd "$out" && pwd -P)
     install="$out/install"
-    python3 -IB rust_search_stage.py "$install"
+    case {{quote(profile)}} in
+        legacy) python3 -IB rust_search_stage.py "$install" ;;
+        experimental-b0) python3 -IB rust_search_stage.py "$install" --experimental-b0 ;;
+        *) exit 2 ;;
+    esac
     cd ../../../spock
     unset VRAI_CAPTURE
     export CARGO_TARGET_DIR="$out/target"
@@ -47,7 +63,7 @@ b3-check out:
         -p spock-cli --test check_one_memory --features experimental-rust-evidence)
     (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
-        -- --include-ignored --test-threads=1 --nocapture)
+        -- --include-ignored --skip crossed_issuers --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --reports "$out/reports"
     python3 -IB rust_search_order.py "$VRAI_B3_INSTALL"
@@ -119,7 +135,7 @@ b3-order-guarded out guards b0:
     cp "$out/target/gate/spock" "$out/install/"
     git rev-parse HEAD > "$out/install/build.txt"
     guarded test -p spock-cli --bin spock --features experimental-rust-evidence \
-        certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+        certified_strict::search:: -- --include-ignored --skip crossed_issuers --test-threads=1 --nocapture
     python3 -IB rust_search_order.py "$out/install" --b0 "$b0"
 
 # #608. Isolated cold install. The B0 fixtures and the parked read-back source

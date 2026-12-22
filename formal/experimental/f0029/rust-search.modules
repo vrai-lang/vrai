@@ -1,8 +1,8 @@
 Assignment Base Callable CertificateChunks CertificateTree Elaboration Extension FiniteVerdict
 Frame ModelBlocks ModelCheck ModelDeclarations ModelEvidence ModelInputs ModelLink ModelLoad
 ModelLower ModelMeaning ModelPiece ModelResolve ModelScalar ModelSource ModelVerdicts Producer
-Production Provider Raw RowAccount Rows RustSearch RustSearchIR RustSearchLinks RustSearchPacket
-RustSearchQuote RustSearchRows ScopeClassify ScopeCoverage ScopeFirst ScopeIdentity ScopeInventory
+Production Provider Raw RowAccount Rows RustSearch RustSearchIR RustSearchInputs RustSearchLinks
+RustSearchPacket RustSearchTransport RustSearchQuotation RustSearchQuote RustSearchRows RustSearchValidation ScopeClassify ScopeCoverage ScopeFirst ScopeIdentity ScopeInventory
 ScopeReceipt ScopeSyntax SemCheck SemDomain SemEngine SemEval SemFrame SemObservation SemOutcome
 SemSystem SemValue SemVerdict Slice SliceProof Source Specialization SurfaceQuote TypedTLA
 
@@ -12,7 +12,7 @@ Cert.Sim Cert.Spock
 
 Certificate273.Bridge Certificate273.IRClosure
 
-CertifiedRun.Cover CertifiedRun.Driver CertifiedRun.Proof CertifiedRun.Request
+CertifiedRun.Cover CertifiedRun.Driver CertifiedRun.Order CertifiedRun.Proof CertifiedRun.Request CertifiedRun.Transport
 
 Composed.Act Composed.EffectLift Composed.EffectReplay Composed.EffectSubst Composed.Effects
 Composed.Lentil Composed.LentilTLA Composed.Leslie.Sim Composed.System Composed.TypedTLA

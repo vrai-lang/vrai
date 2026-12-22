@@ -1,7 +1,7 @@
 //! Assemble source evidence only after an accepted process and complete custody checks.
 use crate::certified_strict::search::{
     Captured,
-    checker::{Answer, Claim},
+    checker::{Answer, Claim, Contract},
     failure,
 };
 use crate::certified_strict::{engine_observations, text};
@@ -39,8 +39,8 @@ impl Captured {
             },
             certification: Some(CertificationSetup {
                 toolchain: pin("build.txt")?,
-                strategy: text(if self.scalar.is_some() {
-                    "F0029 experimental B1 source closure or named replay (vrai.b1-source/1)"
+                strategy: text(if let Some(contract) = self.contract() {
+                    contract.id()
                 } else if matches!(self.observed.report.outcome, Outcome::Deadlock { .. }) {
                     "F0029 Rust search mandatory deadlock replay"
                 } else {
@@ -51,16 +51,8 @@ impl Captured {
                     text("source parsing, export, decoding and quotation").map_err(failure)?,
                     text("source build, installed objects and Lean kernel")
                         .map_err(failure)?,
-                    text(if self.scalar.is_some() {
-                        "Lean stageRead% quoting packet.json twice against independent expected.json"
-                    } else {
-                        "Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr"
-                    }).map_err(failure)?,
-                    text(if self.scalar.is_some() {
-                        "B1Provider kernel check and B1Emit rendering from the same proof object"
-                    } else {
-                        "Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
-                    }).map_err(failure)?,
+                    text("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr").map_err(failure)?,
+                    text("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json").map_err(failure)?,
                     text("plain Surface checker and modeled engine priority").map_err(failure)?,
                 ]
                 .into_iter()
@@ -71,14 +63,6 @@ impl Captured {
     }
 
     pub fn accepted(&self, reply: Claim, process: CheckerVerdict) -> Result<(u8, Value)> {
-        ensure!(
-            reply.contract
-                == self
-                    .scalar
-                    .as_ref()
-                    .map(|_| crate::certified_strict::search::b1::Issuer::Scalar),
-            "wrong issuing contract"
-        );
         let inventory = &self.frozen.inputs.inventory;
         let receipt = reply.input.clone();
         let exit = self.output.status.code().context("engine did not exit")?;
@@ -107,23 +91,13 @@ impl Captured {
                 Answer::Invariant { name, occurrence, slot, trace_states },
                 Outcome::InvariantViolated { name: actual, trace },
             ) => {
-                // B1 fixes the prefix independently of the returned slot. The
-                // older checker proves its own layout under its original schema.
+                // The checked assignment includes the generated prefix (zero or one).
+                // Its exact slot is bound to the process reply, never chosen by name.
                 let request = inventory
                     .requests()
                     .get(usize::try_from(*occurrence)?)
                     .context("unrequested occurrence")?;
                 let key = &request.key;
-                let location = if let Some(scalar) = &self.scalar {
-                    scalar.matches_site(
-                        inventory.requests().iter().map(|r| &r.key.name),
-                        actual,
-                        *occurrence,
-                        *slot,
-                    )?
-                } else {
-                    matches!(slot.checked_sub(*occurrence), Some(0 | 1))
-                };
                 ensure!(
                     exit == 12
                         && name == actual
@@ -131,7 +105,8 @@ impl Captured {
                         && *trace_states == trace.len()
                         && key.occurrence == *occurrence
                         && matches!(&key.origin, Origin::Setting { position, .. } if position == occurrence)
-                        && location,
+                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1))
+                        && (reply.contract != Some(Contract::Source) || slot == occurrence),
                     "replay does not identify this request and trace"
                 );
                 let claim = CandidateClaim::Violation {
@@ -210,6 +185,7 @@ impl Captured {
             _ => bail!("checked conclusion contradicts the engine"),
         };
         ensure!(self.check_order(&reply.input)?, crate::certified_strict::order::UNSUPPORTED);
+        ensure!(reply.contract == self.contract(), "wrong accepted contract");
         let identity = self.identity()?;
         let scope = CertifiedScope::SourceModel;
         let expected = Expected { identity: &identity, inventory, scope };

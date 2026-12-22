@@ -1,5 +1,7 @@
 //! Private transport to B1/B2. Nothing here reads a caller-supplied packet.
-use crate::certified_strict::search::{Captured, decode, failure, input::Frozen};
+use crate::certified_strict::search::{
+    Captured, checker::Contract, decode, failure, input::Frozen,
+};
 use crate::certified_strict::{order::has_continuation, python_digest, settings, sha256};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -30,21 +32,6 @@ fn digest(value: &Value) -> Result<Digest> {
 }
 
 impl Frozen {
-    // Reconstruct from the parent's validated inputs, independently of the
-    // observed event stream and every copy inside the staged packet.
-    pub(super) fn expected_identity(&self) -> Result<Identity> {
-        let s = &self.selection;
-        let program = &self.inputs.program;
-        Identity::new(
-            self,
-            &s.entry,
-            &s.model,
-            &json!([s.model, program.consts, program.types]),
-            &settings(),
-            &self.run,
-        )
-    }
-
     pub(super) fn graph_digest(&self, entry: &str) -> Result<Digest> {
         digest(&json!([entry, self.inputs.files, self.inputs.edges]))
     }
@@ -85,7 +72,7 @@ enum Kind {
 struct Packet<'a> {
     schema: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    contract: Option<crate::certified_strict::search::b1::Issuer>,
+    contract: Option<Contract>,
     requested: Identity,
     observed: &'a Identity,
     options: &'a [(String, String)],
@@ -107,6 +94,13 @@ struct Packet<'a> {
 }
 
 impl Captured {
+    pub(super) fn contract(&self) -> Option<Contract> {
+        match (self.frozen.provider, &self.observed.report.outcome) {
+            (Some(Contract::Recording), Outcome::Deadlock { .. }) => Some(Contract::Deadlock),
+            (issuer, _) => issuer,
+        }
+    }
+
     // Binding is checked again at acceptance, even if a different provider
     // supplies a well-formed answer. A stale packet is an evidence failure.
     pub(super) fn check_order(&self, input: &Digest) -> Result<bool> {
@@ -133,6 +127,7 @@ impl Captured {
 
     fn packet(&self) -> Result<Packet<'_>> {
         let f = &self.frozen;
+        let s = &f.selection;
         let i = &f.inputs;
         let (kind, name, rows, origin) = match &self.observed.report.outcome {
             Outcome::Ok => {
@@ -142,14 +137,7 @@ impl Captured {
                 );
                 (Kind::Ok, "", vec![], None)
             }
-            Outcome::InvariantViolated { name, trace } if self.scalar.is_some() => {
-                let rows = trace
-                    .iter()
-                    .map(|step| Row::Struct(i.program.state, step.fields.clone()))
-                    .collect();
-                (Kind::Invariant, name.as_str(), rows, Some(&self.observed.identity))
-            }
-            Outcome::Deadlock { trace } if i.program.model.deadlock && self.scalar.is_none() => {
+            Outcome::Deadlock { trace } if i.program.model.deadlock => {
                 let rows = trace
                     .iter()
                     .map(|step| Row::Struct(i.program.state, step.fields.clone()))
@@ -165,7 +153,14 @@ impl Captured {
             }
             _ => bail!("no packet for this outcome"),
         };
-        let requested = f.expected_identity()?;
+        let requested = Identity::new(
+            f,
+            &s.entry,
+            &s.model,
+            &json!([s.model, i.program.consts, i.program.types]),
+            &settings(),
+            &f.run,
+        )?;
         ensure!(requested == self.observed.identity, "invocation identity differs");
         let exit = self.output.status.code().context("no engine exit")?;
         let capture = digest(&json!([
@@ -177,11 +172,8 @@ impl Captured {
             exit
         ]))?;
         Ok(Packet {
-            contract: self
-                .scalar
-                .as_ref()
-                .map(|_| crate::certified_strict::search::b1::Issuer::Scalar),
-            schema: if self.scalar.is_some() {
+            contract: self.contract(),
+            schema: if self.contract().is_some() {
                 "vrai.rust-search/3"
             } else if matches!(kind, Kind::Deadlock) {
                 "vrai.rust-search/2"
@@ -209,14 +201,10 @@ impl Captured {
         })
     }
 
-    fn packet_name(&self) -> &'static str {
-        if self.scalar.is_some() { "packet.json" } else { "rust-run.json" }
-    }
-
     pub(super) fn stage(&self) -> Result<Staged> {
         let directory = tempfile::tempdir()?;
         let bytes = serde_json::to_vec(&self.packet()?)?;
-        let path = directory.path().join(self.packet_name());
+        let path = directory.path().join("rust-run.json");
         fs::File::create_new(path)?.write_all(&bytes)?;
         Ok(Staged { directory, bytes })
     }
@@ -224,14 +212,14 @@ impl Captured {
 
 pub(super) struct Staged {
     pub directory: TempDir,
-    pub(super) bytes: Vec<u8>,
+    bytes: Vec<u8>,
 }
 
 impl Staged {
     // At both boundaries, use the retained child observation as authority. In
     // particular a legal second interleaving can pass replay and every scalar check.
     pub fn check(&self, captured: &Captured) -> Result<Digest> {
-        let path = self.directory.path().join(captured.packet_name());
+        let path = self.directory.path().join("rust-run.json");
         ensure!(path.symlink_metadata()?.is_file(), "invalid staged file");
         let bytes = fs::read(path)?;
         let packet = decode(&bytes)?;

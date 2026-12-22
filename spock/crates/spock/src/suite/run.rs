@@ -311,8 +311,7 @@ fn explicit(
     cache: Option<&spock_check::Session<'_>>,
     gpu: bool,
 ) -> CaseRun {
-    // Only the private P2 test parent requests this lowering. The ordinary
-    // strict launcher clears the environment and never sends this marker.
+    // The strict parent selects terminal expansion and compares the full executed IR.
     #[cfg(feature = "experimental-p2-capture")]
     let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
         && std::env::var_os("VRAI_P2_TERMINAL").is_some()

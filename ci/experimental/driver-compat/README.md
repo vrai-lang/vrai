@@ -263,38 +263,55 @@ dependency review as above. Keep the #553 overlay separate. The
 measured Lean median CPU time increasing from 0.379 to 2.170 seconds
 (+469.12% paired) for the repaired evaluator. No combined timing is inferred.
 
-## Block 12 CP2. Private B1 parent
+## Dec 27 reconciliation (#605, #522)
 
-The Rust candidate owns the parent exchange. It uses the two checker leaves
-from [the provider candidate](https://github.com/vrai-lang/vrai/tree/02cabdba38586cd56664026cc72b27af21a72d19/formal/experimental/b1block12)
-and its isolated 419-object library. Run
-`just scalar GUARDS BASE BASE_SEAL LIB` in this directory on a clean checkout
-with both Git histories, after the installation owner's staging work finishes.
-Use the independently verified capture installation and seal described above.
-Only the B1 library is on the selector and proof paths. Emission also sees
-the fresh proof object from the same attempt. The private manifest covers
-the two leaves, selector, library, capture tools, Lean executable and profile.
-The shared installation and public command remain unchanged.
+The local `reconciliation` recipe compares all ten pairs and prints 292
+paths with modes and blob IDs. Columns are main after #598, evaluator,
+probe, signed B0 and G9. Counts below describe snapshots in the direction
+shown. Keep main's files even when absent upstream on B0.
 
-The source-only [selector](../../../formal/experimental/driver-compat/B1Select.lean)
-runs once on retained values. A positive decision reserves cover capture.
-An unclassified input can only be observed and withheld. The matched execution
-must pass #608, enabled policy and all three mandatory checks. The parent
-cross-checks the generated prefix with the IR and checks addition at the
-written occurrence. No packet or reply can select the contract. Both carry
-`vrai.b1-source/1`. A fresh nonce, independent identity and retained bytes
-bind the two checker reads. The Rust parent compares the process status,
-quoted bytes, both digests and the complete result. The test export alone
-allows the private enabled trace. There is no publication step.
+| From | To | Added | Modified | Removed |
+| --- | --- | ---: | ---: | ---: |
+| 2db55beb7 | 733ba0f74 | 6 | 15 | 0 |
+| 733ba0f74 | 48d1dc76c | 19 | 0 | 0 |
+| 2db55beb7 | 48d1dc76c | 25 | 15 | 0 |
+| 2db55beb7 | 3fc90fd99 | 108 | 65 | 83 |
+| 48d1dc76c | cd26ecc94 | 102 | 76 | 108 |
+| 48d1dc76c | 3fc90fd99 | 108 | 76 | 108 |
+| cd26ecc94 | 3fc90fd99 | 6 | 0 | 0 |
 
-The required host ledger is seven preflights and five one-shot attempts.
-Die Hard must report seven states and `State::not_solved` at occurrence 0,
-slot 1. Rotor must report a three-entry closure. Three additional fresh
-Rotor runs challenge a coherent foreign nonce, whitespace at the second
-read and a failing equality after proposal generation. Each must fail.
-The handshake with a bind and an enabled scalar deadlock must stop before
-dispatch. Re-entering dispatch on a consumed capture must fail even after a
-checker error. The recipe logs phase timings, digests and the actual ledger.
-`just scalar-controls` checks file custody with a process double only.
-A host PASS is required for execution evidence. This experiment confers
-no installed claim, statement signature or release approval.
+A trial Git merge of 48d1dc76c and cd26ecc94 flags 19 content conflicts.
+Resolve the following together with the cleanly merging dependencies in
+CP1. Textual agreement alone cannot validate the two meanings of /2.
+
+* Workflow and pins (`b3.yml`, `sources.sha256`), F0029 design,
+  rust-capture, rust-consumer and rust-evidence schema.
+* RustSearch, Kernel, Links, Readiness and ReceiptControls in Lean.
+* rust_search check, negative, readiness, receipts and stage in Python.
+* Rust search acceptance, checker and checker tests.
+
+### Proposed single PR against 2db55beb7
+
+1. Review 733ba0f74 with #608 retained. Keep the isolated probes through
+   48d1dc76c as controls. The 8095ec1d0 compatibility directory already
+   matches 00b3cefaa. No second deadlock or compatibility merge is needed.
+   The first port adds the 24 frozen B0 modules reachable from B0V1Source,
+   B0V1Plain and B0V1Route. They have no installed consumer yet. Ops should
+   compile these roots against the candidate and run the sealed probe above.
+2. Complete CP1 on this branch. Add B0V1Packet, Inventory, Kernel, Select
+   and Audit with the shared validation and quotation split. Reconcile
+   the recording exclusion, scope proofs and blocked-state path. Bind
+   the /3 pair end to end in one experimental installation, with one
+   issuer chosen before dispatch. Refresh manifests and controls together.
+   Leave #602 and the separate scale overlay out of this diff.
+3. Freeze the resulting head. Require independent integration review,
+   clean guarded install, #608 on both paths, crossed packets, corruption,
+   budget and admission controls, safe and violation replay, sealed halt,
+   census and blind differential counts (including zero), and fresh hosted
+   coverage. Recheck #553 behavior. Run the fresh review described above
+   against this exact tree. Compare the alias-aware D1 audit (e14e88923)
+   to G9, including all seven pins, 465 reproduced matches, eight diagnostics
+   and three unreproduced matchers. G9 adds only comparison data and tools.
+   Review differences before Josh signs the new statement and dependency
+   packet. Recheck any changed candidate before a separately authorized
+   merge. If the checkpoint fails, reassess before B1 advances.

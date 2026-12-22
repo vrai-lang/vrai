@@ -436,6 +436,31 @@ fn blocked_trace_is_bound_to_the_original_exit_11_and_policy() -> Result<()> {
     crate::certified_strict::search::checker::tests::blocked(&mut run)
 }
 
+#[test]
+#[ignore = "b3-source-check supplies the experimental installation"]
+fn crossed_issuers() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (model, expected, crossed) in [
+        ("b0_safe", Contract::Source, Contract::Recording),
+        ("continuation_free", Contract::Recording, Contract::Source),
+    ] {
+        let run = capture(Path::new(&directory), &fixtures.join(format!("{model}.spock")), model)?;
+        assert_eq!(run.contract(), Some(expected));
+        let checker = run.frozen.checker.as_ref().context("missing checker")?;
+        let mut packet = run.packet()?;
+        packet.contract = Some(crossed);
+        let staged =
+            Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&packet)? };
+        fs::write(staged.directory.path().join("rust-run.json"), &staged.bytes)?;
+        let digest = sha256(&staged.bytes).map_err(failure)?;
+        let err = checker.verify(&run, &staged, digest).err().context("crossed issuer accepted")?;
+        assert!(err.to_string().contains("wrong issuing contract"), "{model}: {err:#}");
+        assert!(!staged.directory.path().join("claim.json").exists());
+    }
+    Ok(())
+}
+
 #[cfg(feature = "experimental-p2-capture")]
 #[test]
 #[ignore = "formal/experimental/p2 supplies a fresh, checker-free installation"]
@@ -491,7 +516,7 @@ fn p2_terminal_capture() -> Result<()> {
     assert_eq!(input, staged.check(&run)?);
     let folder = Path::new(&scratch).join("terminal");
     fs::create_dir(&folder)?;
-    fs::write(folder.join("expected.json"), serde_json::to_vec(&run.frozen.expected_identity()?)?)?;
+    fs::write(folder.join("expected.json"), serde_json::to_vec(&packet.requested)?)?;
     fs::write(folder.join("input"), input.as_str())?;
     fs::write(folder.join("stderr"), &run.output.stderr)?;
     fs::write(folder.join("stdout"), &run.output.stdout)?;

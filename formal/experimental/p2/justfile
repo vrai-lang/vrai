@@ -45,7 +45,7 @@ strict-controls cargo_guard out:
     set -euo pipefail
     export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/controls"
     mkdir "$VRAI_B3_SCRATCH"
-    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-capture certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-capture certified_strict::search:: -- --include-ignored --skip crossed_issuers --test-threads=1 --nocapture
 
 legacy-controls cargo_guard target out:
     #!/usr/bin/env bash
@@ -70,3 +70,50 @@ order-lean modules lane lean out:
         python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "CertifiedRun/$name.olean" "CertifiedRun/$name.lean"
     done
     python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true RustSearchOrderControls.lean
+
+# Build against a sealed P1 experimental-b0 installation copied into a private OUT.
+installed-build cargo_guard target out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    install="{{out}}/install"
+    test -f "$install/checker/front/source/plan.json"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$install/seal")
+    unset VRAI_CAPTURE VRAI_P2_TERMINAL
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock-cli --bin spock --features experimental-p2-installed
+    cp "{{target}}/spock" "$install/spock"
+
+# Diagnostic logs contain complete input source. Keep OUT private.
+installed-run out model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out="{{out}}"
+    model="{{model}}"
+    case "$model" in
+        mc) source=../../../spock/specs/two_phase_handshake.spock; expected=0 ;;
+        b0_bad) source=../../../spock/crates/spock/tests/fixtures/b0_bad.spock; expected=1 ;;
+        *) exit 2 ;;
+    esac
+    code=0
+    VRAI_P2_AUDIT=1 /usr/bin/time -l "$out/install/spock" check --experimental-certified-run --experimental-require-certification "$(realpath "$source")" --model "$model" > "$out/$model.json" 2> "$out/$model.log" || code=$?
+    test "$code" = "$expected"
+    just installed-audit "$out" "$model"
+
+installed-audit out model:
+    python3 -IB installed.py "{{out}}" "{{model}}"
+
+installed-controls out:
+    python3 -IB installed.py "{{out}}" controls
+    python3 -IB ../deadlock/refusals.py "{{out}}/install"
+    python3 -IB ../f0029/rust_search_order.py "{{out}}/install" --observations "{{out}}/orders-installed.json"
+
+# P1's legacy-only tests expect /1 and /2. Exercise /3 separately.
+installed-tests cargo_guard out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/strict"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    mkdir "$VRAI_B3_SCRATCH"
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-installed certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture

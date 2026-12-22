@@ -6,8 +6,8 @@ use serde_json::json;
 
 fn claim(capture: &Captured, result: Answer) -> Result<Claim> {
     Ok(Claim {
-        schema: result.schema().into(),
         contract: None,
+        schema: result.schema().into(),
         input: capture.stage()?.check(capture)?,
         run: capture.frozen.run.clone(),
         model: capture.frozen.selection.model.clone(),
@@ -68,7 +68,7 @@ sys.exit(1 if mode == "failed" else 0)
         root,
         python: PathBuf::from("/usr/bin/python3"),
         deadlock_replay: false,
-        b1: None,
+        source_profile: false,
         seal: sha256(b"transport test").map_err(failure)?,
     };
     let err = checker.verify(c, &stage, input).err().expect(label);

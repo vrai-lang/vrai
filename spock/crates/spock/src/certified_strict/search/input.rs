@@ -147,8 +147,8 @@ impl Inputs {
         let local = Local::load(s).map_err(failure)?;
         let mut program = local.program;
         program.files = local.names.files.clone();
-        // Repeat independently on the original and frozen source at every recheck.
-        #[cfg(all(test, feature = "experimental-p2-capture"))]
+        // Reproduce the selected lowering on both snapshot and original at every recheck.
+        #[cfg(feature = "experimental-p2-capture")]
         if env.contains_key("VRAI_P2_TERMINAL") {
             program = program.terminal_choice()?;
         }
@@ -297,7 +297,7 @@ pub(super) struct Frozen {
     pub argv: Vec<String>,
     pub pins: Pins,
     pub checker: Option<Checker>,
-    pub reservation: Option<crate::certified_strict::search::b1::Reservation>,
+    pub provider: Option<super::checker::Contract>,
 }
 
 impl Frozen {
@@ -341,7 +341,7 @@ impl Frozen {
             fs::create_dir_all(path.parent().context("snapshot path")?)?;
             fs::write(path, text)?;
         }
-        let frozen = Self {
+        let mut frozen = Self {
             directory: directory.to_owned(),
             call,
             selection,
@@ -352,9 +352,28 @@ impl Frozen {
             argv,
             pins,
             checker,
-            reservation: None,
+            provider: None,
         };
         frozen.check_snapshot()?;
+        if let Some(checker) = &frozen.checker {
+            frozen.provider = checker.select(&frozen)?;
+        }
+        // Only the pinned, deadlock-enabled recording route can request terminal expansion.
+        // Never inherit this marker from the caller or retry after a lowering failure.
+        #[cfg(feature = "experimental-p2-installed")]
+        if matches!(
+            frozen.provider,
+            Some(crate::certified_strict::search::checker::Contract::Recording)
+        ) && frozen.inputs.program.model.deadlock
+            && crate::certified_strict::search::reviewed_closure(
+                &frozen.selection.model,
+                frozen.graph_digest(&frozen.selection.entry)?.as_str(),
+            )
+        {
+            frozen.inputs.program = frozen.inputs.program.terminal_choice()?;
+            frozen.env.insert("VRAI_P2_TERMINAL".into(), "1".into());
+            frozen.check_snapshot()?;
+        }
         Ok(frozen)
     }
 

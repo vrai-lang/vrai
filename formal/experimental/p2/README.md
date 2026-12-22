@@ -1,8 +1,8 @@
-# F0029 experimental expression and terminal action checkpoints for #602
+# F0029 experimental expression and terminal action checkpoints
 
-The consumer is the strict B1 source compiler. This overlay leaves the
-419-object library, provider, selector and receipt contracts frozen.
-It does not issue certificates.
+CP1 through CP3 exercise the strict B1 source compiler against its frozen
+419-object library without issuing certificates. CP4 uses the integrated
+P1 installed driver. The two Lean checks have distinct roles.
 
 * ScalarExtension reads receiver fields, checked literals and addition
   through the prefix-independent B1 rules. Remainder, conjunction and
@@ -64,17 +64,48 @@ recognizes the metadata so it can refuse it. Ordinary programs omit it.
 | P2-6 | The exact retained closure proves safety of the pinned graph and model. | Capture reads the original /1 bytes twice, including the sites erased by SpockIR. Crossing checks the ordinary source checker, CP2 admission, inventory and layout, the ordered helper bodies, continuation exclusion, IR closure, machine comparison and finite certificate, positional projection and source closure. The theorem original_safe names the original graph and mc. The count measures supplied rows. Closure proves containment. |
 | P2-7 | Existing #608 refusals survive for safe and violating programs. | The original capture, CLI order matrix, legacy collector controls and standalone Lean refusals use the existing guards. The private kernel also rejects a shortened cover, duplicate rows and reversed invocation metadata. |
 
-The capture feature is private. Only the test parent adds VRAI_P2_TERMINAL
+With the capture-only feature, only the test parent adds VRAI_P2_TERMINAL
 to the cleared child environment. Both paths apply the transformation
 after normal loading. This keeps the shared loader and ordinary strict
 capture unchanged. A lowering refusal prevents the test parent from
-submitting a packet. The installed checker never receives a P2 claim.
+submitting a packet. The capture-only installation has no checker.
 
 The trusted boundary includes the Rust observer, exporter, JSON decoders,
 quotation and custody of the printed digest. The kernel proves facts about
 the quoted program and the pinned source graph. It does not verify the Rust
-binary or a general compiler simulation. The pinned B1 classifier, its
-issuer and the public driver remain unchanged.
+binary or a general compiler simulation. P1 owns the shared driver in this branch. The private B1-specific
+files remain frozen and its former driver hooks are inactive.
+
+## CP4 installed safety and independent violation
+
+* P2-8. Start with a private copy of the P1 experimental-b0 installation
+  from `b3-install` under OUT/install. Use `just installed-build CARGO_GUARD TARGET OUT`
+  to build the experimental CLI against that seal. Keep OUT private.
+  `just installed-run OUT mc` emits source-bearing diagnostic logs, checks
+  the ordinary result against the terminal execution and replays the exact
+  packet. Only the sealed recording selection for the pinned enabled
+  handshake requests expansion. The mandatory inventory and both #608
+  checks still apply. The issuing theorem is P1's Run.verified.
+* P2-9. Run `just installed-run OUT b0_bad` on the independent B0 fixture.
+  Require the two-state daylight violation at occurrence and slot 2.
+  Both runs check the reply against a fresh compilation and inventory
+  the compiled theorem with InstalledAudit. Recording uses production
+  translation. The B0 source theorem excludes those dependencies.
+  Use the existing `cross` recipe on OUT/terminal with the mc report's
+  packet digest for the separate CP3 source and helper proof. Its expected
+  identity is copied from the packet. Rust independently reconstructs
+  that identity and the ordinary comparison supplies the original IR.
+* P2-10. `just installed-controls OUT` checks unaffected issuers, refusals,
+  faults and order. Run `just installed-tests CARGO_GUARD OUT` for /3.
+  The legacy substitution and blocked-trace suites require the original
+  legacy profile. Use a checker-free installation for the CP3 capture test.
+
+The #602 private release builder pins the former shared staging script.
+It intentionally refuses this integrated checkout. Use its frozen revision
+for B1 release tests. This integration grants no new release authority.
+
+These results concern the pinned experimental profiles. They do not carry
+a human signature or establish a general terminal-call translation theorem.
 
 ## Guarded Ops packet
 
