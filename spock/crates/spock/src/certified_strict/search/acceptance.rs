@@ -52,7 +52,11 @@ impl Captured {
                     text("source build, installed objects and Lean kernel")
                         .map_err(failure)?,
                     text("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr").map_err(failure)?,
-                    text("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json").map_err(failure)?,
+                    text(match self.contract() {
+                        #[cfg(feature = "experimental-handshake-installed")]
+                        Some(Contract::Handshake) => "Lean IssuerAudit rendering after statement, axiom and dependency checks",
+                        _ => "Lean compiled #eval rendering of F0029.RustSearch.response into verified.json",
+                    }).map_err(failure)?,
                     text("plain Surface checker and modeled engine priority").map_err(failure)?,
                 ]
                 .into_iter()

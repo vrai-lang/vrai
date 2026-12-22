@@ -171,9 +171,13 @@ impl Captured {
             sha256(&self.output.stdout).map_err(failure)?,
             exit
         ]))?;
+        // #621 binds the exact /1 capture. The parent and /3 reply bind its provider.
+        let contract = self.contract();
+        #[cfg(feature = "experimental-handshake-installed")]
+        let contract = contract.filter(|c| *c != Contract::Handshake);
         Ok(Packet {
-            contract: self.contract(),
-            schema: if self.contract().is_some() {
+            contract,
+            schema: if contract.is_some() {
                 "vrai.rust-search/3"
             } else if matches!(kind, Kind::Deadlock) {
                 "vrai.rust-search/2"

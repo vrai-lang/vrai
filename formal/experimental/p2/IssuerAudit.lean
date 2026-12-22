@@ -57,15 +57,19 @@ run_cmd do
   let pending ← IO.ofExcept (policy.getObjValAs? (List String) "pending")
   let active ← IO.ofExcept (policy.getObjValAs? (List String) "active")
   let tag ← IO.ofExcept (policy.getObjValAs? String "contract")
-  unless tag == contract && pendingOnly pending active && headline info.type do
-    throwError "expected one unconditional draft endpoint"
+  let signed := Json.mkObj [("contract", .str contract), ("pending", .arr #[]),
+    ("active", toJson [(``verified).toString]),
+    ("signedAt", .str "2f5d75c14e31ea2000416b03db0ea16d04d2193f")]
+  unless tag == contract && headline info.type &&
+      (pendingOnly pending active || policy == signed) do
+    throwError "expected the private draft or the signed handshake endpoint"
   let modules ← statementModules env info.type
   unless modules == allowed do throwError "statement drift: {modules}"
   let conditional := mkForall `h .default
     (mkConst ``B1.V1.Receiver.Terminal.Capture.Verified) info.type
   let extra ← statementModules env conditional
   unless !headline conditional && extra.contains "Crossing" && extra != allowed &&
-      !pendingOnly [] [] && !pendingOnly pending pending do
+      !pendingOnly [] [] && !pendingOnly [(``verified).toString] [(``verified).toString] do
     throwError "statement policy accepted a negative control"
   let axs ← collectAxioms ``verified
   unless axs.all (fun a => [``propext, ``Quot.sound, ``Classical.choice].contains a) do
@@ -73,7 +77,7 @@ run_cmd do
   logInfo m!"{modules.size} statement modules, policy controls passed"
   IO.FS.writeFile "statement.json" (toJson modules).compress
   B0.V1.Inventory.requireClean ``verified "issuance"
-
-#eval IO.FS.writeFile "verified.json"
-  ((response capture.1 capture.2).setObjVal! "contract" (.str contract)).compress
+  -- A later independent #eval still runs after an earlier command fails.
+  IO.FS.writeFile "verified.json"
+    ((response capture.1 capture.2).setObjVal! "contract" (.str contract)).compress
 end F0029.RustSearch.Run

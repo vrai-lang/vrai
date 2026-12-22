@@ -133,7 +133,7 @@ P2-7 and their interaction with the CP2 terminal representation.
 
 ## Private structural issuer (draft #577)
 
-The pending `vrai.handshake-source/1` endpoint covers only the pinned
+The `vrai.handshake-source/1` endpoint covers only the pinned
 `two_phase_handshake.spock` model `mc`. Both terminal arms must call the
 original zero-argument helpers at their exact source and receiver spans.
 The existing terminal admission, ordinary source check, IR cover proof and
@@ -153,7 +153,7 @@ The private provider changes only the import in the staged RustSearchVerify
 template. IssuerAudit checks the endpoint shape, its 17-module statement
 allowlist and the pending-only policy. It separately checks axioms and the
 full proof and import closures for legacy translation dependencies.
-The allowlist is a draft for human review. No installed route consumes
+No installed route consumes
 `prototype.json`, even after a successful audit.
 
 1. Use the checker-free `just install` and `just capture` recipes above for
@@ -165,4 +165,33 @@ The allowlist is a draft for human review. No installed route consumes
    a moved call site, the original binds and a recording envelope must fail
    independently of the selector.
 
-Stop before installation pending independent review and Josh's #577 signature.
+The private prototype ends here. Its pending policy stays separate.
+
+## Installed handshake sign-off (#577)
+
+Josh Vera signed off on the statement boundary of `vrai.handshake-source/1`
+at `2f5d75c14e31ea2000416b03db0ea16d04d2193f` (#621) only. The scope is the
+pinned `two_phase_handshake.spock` model `mc`, the exact 17 statement modules,
+zero transitive translation constants and imports, and only `propext`,
+`Classical.choice` and `Quot.sound`. Any change to that statement needs new
+human review. This signature does not cover the installed implementation.
+
+The opt-in `experimental-handshake-installed` build selects the structural
+provider for this graph and model before recording preflight. It preserves
+the exact /1 packet and requires the handshake tag on the /3 claim.
+The installed provider checks the active policy against #621 and runs
+`Run.verified` in a fresh directory. A failed policy or dependency audit
+cannot emit `verified.json`. There is no recording retry.
+
+Use absolute paths from this directory with a fresh OUT and the pinned
+provider LIB and Lean toolchain used for the private prototype.
+
+1. `just handshake-stage BASE LIB LANE OUT` extends a sealed B0 source
+   installation BASE. The signed commit must be available locally for the
+   source comparison.
+2. `just handshake-build CARGO_GUARD TARGET OUT` installs the CLI from the
+   guard's debug target directory with the new checker seal.
+3. `just handshake-test OUT/install OUT/e2e LIB LANE LEAN` checks two fresh
+   receipts, replays their packets and runs selector, gate and policy controls.
+4. `just handshake-strict CARGO_GUARD OUT` checks Rust custody and refusals.
+   `just installed-controls OUT` checks the unaffected providers and #608.

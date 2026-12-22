@@ -358,13 +358,18 @@ impl Frozen {
         if let Some(checker) = &frozen.checker {
             frozen.provider = checker.select(&frozen)?;
         }
-        // Only the pinned, deadlock-enabled recording route can request terminal expansion.
+        // Keep P2's recording experiment separate from the signed handshake installation.
+        #[cfg(feature = "experimental-handshake-installed")]
+        let terminal = super::checker::Contract::Handshake;
+        #[cfg(all(
+            feature = "experimental-p2-installed",
+            not(feature = "experimental-handshake-installed")
+        ))]
+        let terminal = super::checker::Contract::Recording;
         // Never inherit this marker from the caller or retry after a lowering failure.
         #[cfg(feature = "experimental-p2-installed")]
-        if matches!(
-            frozen.provider,
-            Some(crate::certified_strict::search::checker::Contract::Recording)
-        ) && frozen.inputs.program.model.deadlock
+        if frozen.provider == Some(terminal)
+            && frozen.inputs.program.model.deadlock
             && crate::certified_strict::search::reviewed_closure(
                 &frozen.selection.model,
                 frozen.graph_digest(&frozen.selection.entry)?.as_str(),

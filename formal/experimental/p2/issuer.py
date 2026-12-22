@@ -1,6 +1,5 @@
 """Private, pending-only handshake issuer. No installed selector or recording provider."""
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -8,29 +7,10 @@ import sys
 from typing import BinaryIO
 
 import ops
+from handshake import CONTRACT, select
 
 HERE = Path(__file__).resolve().parent
 F = HERE.parent / "f0029"
-CONTRACT = "vrai.handshake-source/1"
-# Rust's executed IR digest includes both terminal calls and their receiver sites.
-IR = "d3e00833dc43c689036d0ec0b96984a438018b06babd581a1c005af89898391d"
-
-
-def select(packet: bytes, expected: bytes, digest: str, contract: str) -> str:
-    if contract != CONTRACT:
-        raise ValueError("no fallback provider")
-    ops.build.checked(packet, digest, "parent packet")
-    data = json.loads(packet)
-    if data["schema"] != "vrai.rust-search/1" or "contract" in data:
-        raise ValueError("expected checker-free packet")
-    parent = json.loads(expected)
-    if data["requested"] != parent or data["observed"] != parent:
-        raise ValueError("crossed invocation")
-    if (parent["entry"], parent["model"]) != (ops.SPEC.name, "mc"):
-        raise ValueError("outside handshake scope")
-    encoded = json.dumps(data["program"], sort_keys=True, separators=(",", ":")).encode()
-    ops.build.checked(encoded, IR, "terminal program")
-    return parent["run"]
 
 
 def source(module: str) -> bytes:

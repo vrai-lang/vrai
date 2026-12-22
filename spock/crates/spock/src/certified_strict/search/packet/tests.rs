@@ -529,3 +529,48 @@ fn p2_terminal_capture() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(feature = "experimental-handshake-installed")]
+#[test]
+#[ignore = "requires a sealed handshake installation"]
+fn handshake_refuses_crossed_inputs_without_recording_retry() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/two_phase_handshake.spock")
+        .canonicalize()?;
+    let run = capture(Path::new(&directory), &source, "mc")?;
+    assert_eq!(run.contract(), Some(Contract::Handshake));
+    let checker = run.frozen.checker.as_ref().context("missing handshake checker")?;
+    // Bypass the first custody check to exercise the sealed provider independently.
+    let refuse = |packet: Packet<'_>, reason: &str| -> Result<()> {
+        let staged =
+            Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&packet)? };
+        fs::write(staged.directory.path().join("rust-run.json"), &staged.bytes)?;
+        assert!(staged.check(&run).is_err());
+        let digest = sha256(&staged.bytes).map_err(failure)?;
+        let err = checker.verify(&run, &staged, digest).err().context("forged input accepted")?;
+        assert!(err.to_string().contains(reason), "{err:#}");
+        assert!(!staged.directory.path().join("claim.json").exists());
+        Ok(())
+    };
+    let mut crossed = run.packet()?;
+    crossed.requested.run = crate::certified_strict::nonce().map_err(failure)?;
+    refuse(crossed, "crossed invocation")?;
+
+    let mut changed = run.frozen.inputs.program.clone();
+    changed.terminal_calls[0].call.lo += 1;
+    let mut site = run.packet()?;
+    site.program = &changed;
+    refuse(site, "terminal program mismatch")?;
+
+    let original = crate::certified_strict::Local::load(&run.frozen.selection).map_err(failure)?;
+    assert!(has_continuation(&original.program));
+    let mut residual = run.packet()?;
+    residual.program = &original.program;
+    refuse(residual, "terminal program mismatch")?;
+
+    let mut recording = run.packet()?;
+    recording.schema = "vrai.rust-search/3";
+    recording.contract = Some(Contract::Recording);
+    refuse(recording, "expected checker-free packet")
+}
