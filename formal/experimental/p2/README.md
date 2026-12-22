@@ -130,3 +130,37 @@ elapsed times and guard peaks. No publishing or activation.
 Stop on a pin mismatch or first failed module. Retain diagnostics.
 Run the Cargo configurations sequentially. CP3 review covers P2-5 through
 P2-7 and their interaction with the CP2 terminal representation.
+
+## Quantified terminal reassessment (pre-driver)
+
+The experimental IR method `quantified_terminal_choice` accepts a single
+nonempty atom-type choice around ordered identity-returning calls. The
+receiver and key must be slots 0 and 1 in both frames. A leaf contains a
+guarded yield or a choice of at least two guarded yields, without more
+locals. Keep the quantifier outside the choice. Charge each occurrence
+against the existing limits on construction and validation. Keep the
+driver's `terminal_choice` entry point restricted to its original shape.
+Neither #608 check changes.
+
+| Case | Required observation |
+| --- | --- |
+| QT-1 | Every VM emission before deduplication agrees on site, action, key and successor, including JSON restoration. On unchanged three_rms, all 34 rows give 93 emissions. All prepared enables both decide alternatives for each key in commit then abort order. |
+| QT-2 | Equal results retain separate ordinals. A fault in either guard or either enabled update preserves the emitted prefix, first error and span. An independent three-way helper exercises a disabled middle arm and repeated calls. |
+| QT-3 | Reject computed keys, wrong slots, moved or missing metadata and reversed bodies. Changing only the captured branch ordinals must break the named replay even when the raw states still agree. |
+
+Run `just quantified MODULES LEAN OUT` here with absolute paths to
+the built Lean modules (including RustSearchQuotation and Pipeline.SymEval),
+Lean 4.37 and a fresh output directory. This only runs the VM tests and
+two Lean modules. No driver selection, issuance or installed run.
+
+In `F0029.Quantified`, `pair_exact` specializes `transfer` to two live
+guards. The general hypotheses include matching primitive reads, actual
+argument and action lookup, a valid result slot and retained site.
+`quantified` lifts pointwise equalities through ordered choices. Lean
+retains faults and suffixes in raw lists. The VM stops at the first fault.
+`QuantifiedRows` separately checks both raw action programs and both
+named traversals by kernel reduction against captured rows, including
+a simultaneous pair. It trusts the input loader, VM observation,
+site numbering, JSON decoding and quotation. It proves neither source
+authentication nor reachability completeness. Installed certification
+requires a separate decision and compiler-input binding.

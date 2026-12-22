@@ -1346,24 +1346,44 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if _id == self.p.model.next && !self.p.terminal_calls.is_empty() {
             // Compile the validated expansion itself. Restore only the naming
             // frame that the original tail bind supplied to Yield::Emit.
-            let Step::Any(arms) = body else {
-                return Err(Error::new("expected a terminal choice"));
-            };
-            let calls = &self.p.terminal_calls;
-            if arms.len() != calls.len() {
-                return Err(Error::new("terminal choice length changed"));
+            if let Step::OneOf { local, domain, then } = body {
+                let it = self.code.iters;
+                let split = self.splits.then(|| (it, self.has_choice(then)));
+                return self.each_bind(domain, scope, split, false, |c, scope, bind| {
+                    c.loops.push(it);
+                    scope.set_at(*local, bind, c.loops.len() as u32);
+                    let result = c.region(|c| c.terminal_arms(then, scope, Some(bind)));
+                    c.loops.pop();
+                    result
+                });
             }
-            for (arm, call) in arms.iter().zip(calls) {
-                self.region(|c| {
-                    c.actions.push(Frame { action: call.target, args: Vec::new(), names: true });
-                    let emitted = c.step(arm, scope, Yield::Emit);
-                    c.actions.pop();
-                    emitted
-                })?;
-            }
-            return Ok(());
+            return self.terminal_arms(body, scope, None);
         }
         self.step(body, scope, Yield::Emit)
+    }
+
+    #[cfg(feature = "experimental-terminal-actions")]
+    fn terminal_arms(&mut self, body: &Step, scope: &mut Scope, key: Option<Bind>) -> R<()> {
+        let Step::Any(arms) = body else {
+            return Err(Error::new("expected a terminal choice"));
+        };
+        let calls = &self.p.terminal_calls;
+        if arms.len() != calls.len() {
+            return Err(Error::new("terminal choice length changed"));
+        }
+        for (arm, call) in arms.iter().zip(calls) {
+            self.region(|c| {
+                c.actions.push(Frame {
+                    action: call.target,
+                    args: key.into_iter().collect(),
+                    names: true,
+                });
+                let emitted = c.step(arm, scope, Yield::Emit);
+                c.actions.pop();
+                emitted
+            })?;
+        }
+        Ok(())
     }
 
     /// The model's `log` action, `(self, line) -> State`: from the current state, with the

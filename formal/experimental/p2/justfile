@@ -117,3 +117,16 @@ installed-tests cargo_guard out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     mkdir "$VRAI_B3_SCRATCH"
     python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-installed certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture
+
+# Standalone pre-driver replay. Use an absolute fresh directory and built Lean modules.
+quantified modules lean out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    mkdir "{{out}}"
+    export VRAI_QUANTIFIED_ROWS="{{out}}"
+    (cd ../../../spock && cargo test --offline --locked -j 3 -p spock_engine --features experimental-terminal-actions --lib quantified_terminal -- --nocapture)
+    export LEAN_PATH="{{out}}:{{modules}}"
+    for name in Quantified QuantifiedRows; do
+        "{{lean}}" -j1 -M16384 -s65536 -DwarningAsError=true -o "{{out}}/$name.olean" "$name.lean"
+    done
