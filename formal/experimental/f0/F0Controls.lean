@@ -9,37 +9,57 @@ set_option maxHeartbeats 2500000
 
 -- Pin the obstruction to the program actually read, including its open
 -- source equations. A refusal or a timeout cannot satisfy this control.
-def Refuted (g : Surface.Graph) (failure : Program → Prop) :=
-  ∃ p c starts, read g = some p ∧ load g "probe" = .ready c starts ∧
+def Refuted (g : Surface.Graph) (failure : Program → Prop)
+    (candidate : Option (List Test) := none) :=
+  ∃ p c starts, read g "probe" candidate = some p ∧ load g "probe" = .ready c starts ∧
     Corresponds c starts p ∧ failure p ∧ ¬ Obligations p
 
 private theorem refute {g : Surface.Graph} {failure : Program → Prop}
-    (ok : (loaded g).isSome) (parsed : (read g).isSome)
+    {candidate : Option (List Test)}
+    (ok : (loaded g).isSome) (parsed : (read g "probe" candidate).isSome)
     (bridge : Corresponds ((loaded g).get ok).val.1
-      ((loaded g).get ok).val.2 ((read g).get parsed))
-    (bad : failure ((read g).get parsed))
-    (reject : ∀ p, failure p → ¬ Obligations p) : Refuted g failure :=
+      ((loaded g).get ok).val.2 ((read g "probe" candidate).get parsed))
+    (bad : failure ((read g "probe" candidate).get parsed))
+    (reject : ∀ p, failure p → ¬ Obligations p) : Refuted g failure candidate :=
   ⟨_,_,_, (Option.some_get parsed).symm, ((loaded g).get ok).property,
     bridge, bad, reject _ bad⟩
 
 def weakAtOne (p : Program) :=
-  invariant 1 p.tests ∧ 1 ≠ p.pivot ∧ p.no.value 1 = 3 ∧ ¬ invariant 3 p.tests
+  invariant 1 p.candidate ∧ (p.action.select 1).valid 1 ∧
+    (p.action.select 1).value 1 = 3 ∧ ¬ invariant 3 p.candidate
 
 def faultAtTwo (p : Program) :=
-  invariant 2 p.tests ∧ 2 = p.pivot ∧ ¬ defined (p.yes.value 2) ∧
-    Preserves p (· = p.pivot) p.yes
+  invariant 2 p.candidate ∧ ¬ (p.action.select 2).valid 2 ∧
+    (∀ x, invariant x p.candidate → (p.action.select x).valid x →
+      invariant ((p.action.select x).value x) p.candidate)
 
 private theorem weakReject (p : Program) (h : weakAtOne p) (o : Obligations p) : False :=
-  h.2.2.2 (h.2.2.1 ▸ o.noPreserved 1 h.1 h.2.1 (by rw [h.2.2.1]; exact ⟨by decide, by decide⟩))
+  h.2.2.2 (h.2.2.1 ▸ o.preserve 1 h.1 h.2.1)
 
 private theorem faultReject (p : Program) (h : faultAtTwo p) (o : Obligations p) : False :=
-  h.2.2.1 (o.yesDefined 2 h.1 h.2.1)
+  h.2.1 (o.arithmetic 2 h.1)
+
+-- The extra negative even prestate steps to zero. Closure succeeds, but
+-- this candidate fails to imply the requested lower bound at -2.
+def tooWide : List Test := [.bounds (-2) 2, .omit (-1), .omit 1]
+
+def missesLower (p : Program) :=
+  Closed p ∧ invariant (-2) p.candidate ∧ ¬ invariant (-2) p.requested
+
+theorem failed_implication :
+    Refuted (graph .direct .weak) missesLower (some tooWide) := by
+  apply refute (by decide +kernel) (by decide +kernel) (by check_bridge) _
+    (fun _ h o => h.2.2 (o.implies (-2) h.2.1))
+  normalize_program
+  constructor
+  · prove_closure
+  · solve_scalar
 
 -- Reuse the stronger graph's extracted arithmetic proof for the *weak*
 -- dynamics only. No predicate correspondence with that graph is assumed.
 private theorem excluded {c starts p} (d : Dynamics c starts p) (o : Obligations p)
-    (skip : ¬ invariant 1 p.tests) : ¬ Reachable c starts (row 1) := by
-  have all {v} (h : Reachable c starts v) : ∃ x, v = row x ∧ invariant x p.tests := by
+    (skip : ¬ invariant 1 p.candidate) : ¬ Reachable c starts (row 1) := by
+  have all {v} (h : Reachable c starts v) : ∃ x, v = row x ∧ invariant x p.candidate := by
     induction h with
     | start h =>
       rw [d.init, List.mem_singleton] at h
@@ -59,7 +79,7 @@ private theorem absent (s : Shape) (ok : (loaded (graph s .weak)).isSome)
     (d : Dynamics ((loaded (graph s .weak)).get ok).val.1
       ((loaded (graph s .weak)).get ok).val.2 ((read (graph s)).get parsed))
     (o : Obligations ((read (graph s)).get parsed))
-    (skip : ¬ invariant 1 ((read (graph s)).get parsed).tests) :
+    (skip : ¬ invariant 1 ((read (graph s)).get parsed).candidate) :
     ∃ c starts, load (graph s .weak) "probe" = .ready c starts ∧ ¬ Reachable c starts (row 1) :=
   ⟨_,_, ((loaded (graph s .weak)).get ok).property, excluded d o skip⟩
 
@@ -74,7 +94,9 @@ theorem weak_unresolved (s : Shape) :
   refine ⟨?_,?_,?_,?_⟩
   · cases s <;> apply refute (by decide +kernel) (by decide +kernel)
       (by check_bridge) _ weakReject <;>
-      normalize_program <;> simp [weakAtOne, invariant, Test.holds, Write.value]
+      normalize_program <;>
+      simp [weakAtOne, invariant, Test.holds, Action.select, Write.valid, Write.value,
+        defined, minI64, maxI64]
   · cases s <;> exact absent _ (by decide +kernel) (by decide +kernel)
       (by check_dynamics) (by discharge_scalar) (by intro h; exact h.2.2.1 rfl)
   all_goals cases s <;> decide +kernel
@@ -89,15 +111,16 @@ theorem overflow (s : Shape) :
   · cases s <;> apply refute (by decide +kernel) (by decide +kernel)
       (by check_bridge) _ faultReject <;>
       normalize_program <;>
-      simp [faultAtTwo, Preserves, invariant, Test.holds, Write.value, defined, maxI64] <;>
-      intros <;> omega
+      unfold faultAtTwo <;> refine ⟨?_, ?_, ?_⟩
+    all_goals first | solve_scalar | simp [invariant, Test.holds, Action.select, Write.valid,
+      Write.value, defined, maxI64]
   · constructor
     · cases s <;> decide +kernel
     apply checkViolation_sound
     cases s <;> decide +kernel
 
 theorem invalid_start :
-    Refuted (graph .direct .badStart) (fun p => ¬ invariant p.start p.tests) := by
+    Refuted (graph .direct .badStart) (fun p => ¬ invariant p.start p.candidate) := by
   apply refute (by decide +kernel) (by decide +kernel) (by check_bridge) _
     (fun _ h o => h o.initial)
   intro h

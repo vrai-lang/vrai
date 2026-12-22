@@ -9,17 +9,22 @@ inductive Test where
   | lower (n : Int)
   | upper (n : Int)
   | omit (n : Int)
+  | bounds (lo hi : Int)
 
 inductive Write where
   | put (n : Int)
   | inc (n : Int) (span : Span)
+  | wrap (n modulus : Int) (span : Span)
+
+inductive Action where
+  | single (write : Write)
+  | branch (pivot : Int) (yes no : Write)
 
 structure Program where
   start : Int
-  tests : List Test
-  pivot : Int
-  yes : Write
-  no : Write
+  candidate : List Test
+  requested : List Test
+  action : Action
 
 private def rhs : Expr → Option Expr
   | .mk (.struct _ [] [(field, some e)] none) _ =>
@@ -53,6 +58,10 @@ private def write (c : Ctx) (e : Expr) : Option Write := do
   let value ← rhs target
   match value with
   | .mk (.int n) _ => guard (inRange n); return .put n
+  | .mk (.binary .rem a (.mk (.int k) _)) _ =>
+    guard (k > 0 && inRange k)
+    let (.add,n) ← scalar a | none
+    return .wrap n k (exprSpan target)
   | _ =>
     let (.add,n) ← scalar value | none
     return .inc n (exprSpan target)
@@ -60,18 +69,32 @@ private def write (c : Ctx) (e : Expr) : Option Write := do
 def extract (c : Ctx) : Option Program := do
   let fr := c.frame
   let [field] := fr.state.fields | none
-  let .mk (.path ⟨[ty],_⟩ []) _ := field.ty | none
-  guard (fr.state.name.text == "State" && field.name.text == "x" && ty.text == "Int")
-  guard (fr.deadlock.enabled && fr.assumptions.isEmpty && !fr.requests.isEmpty)
+  guard (fr.state.name.text == "State" && field.name.text == "x")
+  guard (fr.assumptions.isEmpty && !fr.requests.isEmpty)
+  let generated ← match field.ty with
+    | .mk (.path ⟨[ty],_⟩ []) _ => do guard (ty.text == "Int"); pure []
+    | .mk (.range lo hi inc) _ => do
+      let .ok (a,b) := boundOf lo hi inc | none
+      pure [Test.bounds a b]
+    | _ => none
   let .mk (.int start) _ ← rhs (← tailExpr fr.init.body) | none
   guard (inRange start)
-  let .mk (.if_ cond t (some (.mk (.block e) _))) _ ← tailExpr fr.next.body | none
-  let (.eq,pivot) ← scalar cond | none
-  let tests ← fr.requests.mapM fun r => test r.2
-  return ⟨start, tests, pivot, ← write c (← tailExpr t), ← write c (← tailExpr e)⟩
+  let requests ← fr.requests.mapM fun r => test r.2
+  let slots := generated ++ requests
+  let next ← tailExpr fr.next.body
+  let action ← match next with
+    | .mk (.if_ cond t (some (.mk (.block e) _))) _ => do
+      let (.eq,pivot) ← scalar cond | none
+      pure (Action.branch pivot (← write c (← tailExpr t)) (← write c (← tailExpr e)))
+    | _ => do pure (Action.single (← write c next))
+  return ⟨start, slots, slots, action⟩
 
-def read (g : Graph) : Option Program := do
-  let p ← loaded g
-  extract p.val.1
+-- A separate, complete induction candidate replaces only the proof predicate.
+-- The frame and the ordered physical slots remain the source's.
+def read (g : Graph) (model : String := "probe") (candidate : Option (List Test) := none) :
+    Option Program := do
+  let loadedGraph ← loaded g model
+  let p ← extract loadedGraph.val.1
+  return {p with candidate := candidate.getD p.requested}
 
 end F0
