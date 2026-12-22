@@ -46,7 +46,7 @@ private theorem machineLiteral {i} (hi : Lex.fits i = true) (p depth δ ρ) :
     (Flat.raw (.mk (.int i) p)).evalIn depth δ ρ = .ok (.int i) := by
   have bounds := of_decide_eq_true hi
   simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
-    Raw.literal,bounds,ite_true] <;> rfl
+    Raw.literal,bounds] <;> rfl
 
 private theorem machinePair {i j} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
     (p q depth δ ρ) :

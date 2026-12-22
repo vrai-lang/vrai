@@ -51,16 +51,16 @@ private theorem derive
   induction n generalizing e v q with
   | zero => contradiction
   | succ n ih =>
-    rw [read] at ok
+    unfold read at ok
     try dsimp only at ok
     split at ok
-    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,decide_eq_true_eq,Option.pure_def,Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,⟨kx,ky⟩,eq⟩ := ok
+    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
       cases eq
       have ax := ih hx
       have right := ih hy
-      change x.kind = .int at kx
-      change y.kind = .int at ky
+      have kx := eq_of_beq kx
+      have ky := eq_of_beq ky
       rw [kx] at ax
       rw [ky] at right
       intro d hd w nw
@@ -68,13 +68,13 @@ private theorem derive
       refine ⟨.rem ta tb,?_,remResult pa pb⟩
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
-    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,decide_eq_true_eq,Option.pure_def,Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,⟨kx,ky⟩,eq⟩ := ok
+    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
       cases eq
       have ax := ih hx
       have right := ih hy
-      change x.kind = .flag at kx
-      change y.kind = .flag at ky
+      have kx := eq_of_beq kx
+      have ky := eq_of_beq ky
       rw [kx] at ax
       rw [ky] at right
       intro d hd w nw
@@ -83,12 +83,12 @@ private theorem derive
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
     · split at ok <;> try contradiction
-      simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,decide_eq_true_eq,Option.pure_def,
+      simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,_,⟨kx,hi,hj⟩,eq⟩ := ok
+      obtain ⟨⟨x,u⟩,hx,_,kx,_,hi,_,hj,eq⟩ := ok
       cases eq
       have ax := ih hx
-      change x.kind = .int at kx
+      have kx := eq_of_beq kx
       rw [kx] at ax
       intro d hd w nw
       simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,

@@ -10,14 +10,17 @@ abbrev Reading := Lex.Value × Size
 def binary (k : Lex.Kind) (x y : Option Reading) : Option Reading := do
   let a ← x
   let b ← y
-  guard (decide (a.1.kind = k ∧ b.1.kind = k))
+  guard (a.1.kind == k)
+  guard (b.1.kind == k)
   return (⟨k,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
 
 def pairSize := node [leaf,leaf]
 
 def membership (x : Option Reading) (i j : Int) : Option Reading := do
   let a ← x
-  guard (decide (a.1.kind = .int ∧ Lex.fits i = true ∧ Lex.fits j = true))
+  guard (a.1.kind == .int)
+  guard (Lex.fits i)
+  guard (Lex.fits j)
   return (⟨.flag,a.1.uses⟩,node [a.2,pairSize])
 
 -- Reuse only prefix-independent B1 rules. Requiring a completed B1
@@ -35,7 +38,7 @@ theorem coreDerives {n e} (ok : core n e = true) : Derives e := by
   induction n generalizing e with
   | zero => contradiction
   | succ n ih =>
-    rw [core] at ok
+    unfold core at ok
     split at ok
     · exact Derives.flat (.int _ _)
     · exact Derives.project _ _ _
@@ -72,13 +75,13 @@ private theorem remainder (i j : Int) :
       (if j = 0 then .err else Raw.literal (i.tmod j)) := by
   unfold SourceSem.rem
   by_cases zero : j = 0
-  · rw [if_pos zero,if_pos zero]
+  · rw [ite_eq_left zero,ite_eq_left zero]
     exact .fault
-  rw [if_neg zero,if_neg zero]
+  rw [ite_eq_right zero,ite_eq_right zero]
   by_cases minus : j = -1
-  · rw [if_pos minus,minus,Int.tmod_neg,Int.tmod_one]
+  · rw [ite_eq_left minus,minus,Int.tmod_neg,Int.tmod_one]
     exact .ok (.int 0)
-  rw [if_neg minus]
+  rw [ite_eq_right minus]
   exact Flat.checked _
 
 theorem remResult (x : Result mode bs ctx l s ρ a .int u ta)
