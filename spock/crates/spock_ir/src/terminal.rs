@@ -127,6 +127,24 @@ impl Program {
         self.expand_terminal(true)
     }
 
+    /// Restore a serialized quantified expansion against this original compiler input.
+    /// Ordinary validation cannot distinguish a stripped expansion from plain IR,
+    /// or recover the exact argument span. Execute only the checked return value.
+    #[cfg(feature = "experimental-terminal-actions")]
+    pub fn restore_quantified_terminal(&self, mut restored: Self) -> Result<Self, Invalid> {
+        restored.validate()?;
+        let expected = self.quantified_terminal_choice()?;
+        // This derived cache is skipped by serde. Only trust its recomputed value.
+        restored.total_actions.clone_from(&expected.total_actions);
+        if restored != expected {
+            return Err(Invalid {
+                span: self.model.span,
+                message: "restored quantified expansion differs from original lowering".into(),
+            });
+        }
+        Ok(restored)
+    }
+
     #[cfg(feature = "experimental-terminal-actions")]
     fn expand_terminal(&self, quantified: bool) -> Result<Self, Invalid> {
         self.validate()?;

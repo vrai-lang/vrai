@@ -57,14 +57,38 @@ fn rows(p: &Program) -> Vec<Row> {
     rows
 }
 
+fn restore(original: &Program, candidate: &Program) -> Result<Program, spock_ir::Invalid> {
+    let restored: Program =
+        serde_json::from_slice(&serde_json::to_vec(candidate).unwrap()).unwrap();
+    original.restore_quantified_terminal(restored)
+}
+
+#[test]
+fn restored_quantified_choice_requires_original_call_sites() {
+    let p = spock_types::load("input.spock", SOURCE, Some("three_rms")).unwrap();
+    let q = p.quantified_terminal_choice().unwrap();
+    let mut stripped = q.clone();
+    stripped.terminal_calls.clear();
+    let mut shifted = q.clone();
+    let site = &mut shifted.terminal_calls[1];
+    let arg = site.argument.as_mut().unwrap();
+    assert_eq!(&SOURCE[arg.lo as usize..arg.hi as usize], "rm");
+    arg.lo = site.receiver.hi + 1;
+    arg.hi = arg.lo + 2;
+    assert_eq!(&SOURCE[arg.lo as usize..arg.hi as usize], "de");
+    // Both are structurally valid in isolation. The original IR is essential.
+    stripped.validate().unwrap();
+    shifted.validate().unwrap();
+    let accepted = [restore(&p, &stripped).is_ok(), restore(&p, &shifted).is_ok()];
+    assert_eq!(accepted, [false, false], "accepted stripped calls or shifted argument");
+}
+
 fn paired(source: &str, model: &str) -> (Program, Program, Vec<Row>) {
     let p = spock_types::load("input.spock", source, Some(model)).unwrap();
     let before = rows(&p);
     let q = p.quantified_terminal_choice().expect("identity calls under a type choice");
-    let restored: Program = serde_json::from_slice(&serde_json::to_vec(&q).unwrap()).unwrap();
-    restored.validate().unwrap();
-    assert_eq!(restored.actions, q.actions);
-    assert_eq!(restored.terminal_calls, q.terminal_calls);
+    let restored = restore(&p, &q).unwrap();
+    assert_eq!(restored, q);
     assert_eq!(before, rows(&q));
     assert!(q.actions.iter().all(|a| !a.body.nodes().any(|s| matches!(s, Step::Bind { .. }))));
     assert_eq!(before, rows(&restored));

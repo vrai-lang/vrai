@@ -142,6 +142,12 @@ against the existing limits on construction and validation. Keep the
 driver's `terminal_choice` entry point restricted to its original shape.
 Neither #608 check changes.
 
+For a serialized quantified expansion, use the original program’s
+`restore_quantified_terminal` before execution. It compares the entire
+candidate to fresh lowering, rebuilding the cache omitted by serialization.
+Ordinary validation alone accepts plain IR with no site table and cannot
+determine whether an in-bounds span names the original argument.
+
 | Case | Required observation |
 | --- | --- |
 | QT-1 | Every VM emission before deduplication agrees on site, action, key and successor, including JSON restoration. On unchanged three_rms, all 34 rows give 93 emissions. All prepared enables both decide alternatives for each key in commit then abort order. |
