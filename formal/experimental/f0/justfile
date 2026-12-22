@@ -52,7 +52,7 @@ conservation out lane lean dump: (phase3 out lane lean dump)
             -o "$d/lib/$m.olean" "$m.lean"
     done
 
-# Keep the source refusal separate from diagnostics on the projected graph.
+# Validate source metadata independently of the existing source refusal.
 stock-ledger out lane lean dump: (conservation out lane lean dump)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -67,7 +67,7 @@ stock-ledger out lane lean dump: (conservation out lane lean dump)
     for name in invalid fault weak; do
         "{{dump}}" "$name.spock" > "$name.json"
     done
-    for m in Stock{Input,Diagnostic,Controls,Audit}; do
+    for m in SemFrameInductive StockInput ReaderControls Stock{Diagnostic,Controls,Audit}; do
         echo "$m"
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \

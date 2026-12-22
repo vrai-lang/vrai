@@ -1,3 +1,4 @@
+import SemFrameInductive
 import LedgerPilot
 
 namespace Stock
@@ -13,18 +14,22 @@ theorem source_gap : load original "conserved" = .gap (.frame "model entry") := 
 -- A load gap prevents issuance. It does not witness a reachable failure.
 theorem unavailable : ¬ Safe original "conserved" := by simp [Safe, source_gap]
 
-def annotation : ModelEntry → Bool
-  | .set k _ _ => k.text == "inductive"
-  | _ => false
+open InductiveFrame
 
--- Diagnostic only. Keep every other node, including its original source span.
-def diagnostic (g : Graph) : Graph :=
-  { g with files := g.files.map fun f =>
-    { f with ast := { items := f.ast.items.map fun
-      | .model m => .model (if m.name.text == "conserved" then
-          { m with entries := m.entries.filter (!annotation ·) } else m)
-      | x => x } } }
+structure Input (g : Graph) where
+  metadata : Metadata
+  accepted : InductiveFrame.read g "conserved" = .ok (some metadata)
+  ctx : Ctx
+  starts : List Val
+  ready : load (operational g "conserved" (some metadata)) "conserved" = .ready ctx starts
 
-theorem isolated : (F0.loaded (diagnostic original) "conserved").isSome := by decide +kernel
+def input (g : Graph) : Option (Input g) := do
+  match h : InductiveFrame.read g "conserved" with
+  | .ok (some a) =>
+    let p ← F0.loaded (operational g "conserved" (some a)) "conserved"
+    return ⟨a,h,p.val.1,p.val.2,p.property⟩
+  | _ => none
+
+theorem isolated : (input original).isSome := by decide +kernel
 
 end Stock

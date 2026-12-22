@@ -45,60 +45,99 @@ private def sumTotal (ctx : Ctx) (fn : FnItem) : Option Int := do
   guard (field "free" a && field "held" b)
   integer ctx rhs
 
-private def resolve (ctx : Ctx) (e : Expr) : Option FnItem := do
-  let (owner,name) ← pair e
-  guard (owner.text == ctx.frame.state.name.text)
-  let fn ← method? ctx .fn name.text
-  guard fn.params.isEmpty
-  return fn
+open InductiveFrame
 
--- Read the unique annotation from the unmodified input, including the bodies
--- of its predicates. No candidate is inferred from the requested properties.
-private def candidate (g : Graph) (ctx : Ctx) : Option Candidate := do
-  let .ok (_,items) := entryItems g | none
-  let .ok model := selectModel "conserved" items | none
-  let [.set _ (.mk (.seq (sum :: rest)) _) _] := model.entries.filter annotation | none
-  let total ← sumTotal ctx (← resolve ctx sum)
+private def candidate (ctx : Ctx) (refs : List Reference) : Option Candidate := do
+  let sum :: rest := refs | none
+  let total ← sumTotal ctx sum.fn
   match rest with
   | [] => return ⟨total,none,none⟩
-  | [e] =>
-    let fn ← resolve ctx e
+  | [ref] =>
+    let fn := ref.fn
     let .mk [] (.mk (.binary .and (.mk (.binary .ge a x) _)
       (.mk (.binary .ge b y) _)) _) _ := fn.body | none
     guard (field "free" a && field "held" b)
     return ⟨total,some (← integer ctx x),some (← integer ctx y)⟩
   | _ => none
 
-def readDiagnostic (g : Graph) : Option Program := do
-  let p ← F0.loaded (diagnostic g) "conserved"
-  let (ctx,starts) := p.val
+def program {g} (p : Input g) : Option Program := do
+  let ctx := p.ctx
+  let starts := p.starts
   let [.record "State" ["free","held"] (.cons (.int x) (.cons (.int y) .nil))] := starts | none
   let .mk [] (.mk (.any [] (.arms [r,c])) _) _ := ctx.frame.next.body | none
   let [(_,sum),(_,bound)] := ctx.frame.requests | none
   let .mk [] (.mk (.binary .le z rhs) _) _ := bound.body | none
   guard (field "held" z)
   return ⟨⟨x,y⟩, ← action ctx r, ← action ctx c, ← sumTotal ctx sum,
-    ← integer ctx rhs, ← candidate g ctx⟩
+    ← integer ctx rhs, ← candidate ctx p.metadata.refs⟩
 
-def Diagnostic (g : Graph) (test : Program → Prop) :=
-  ∃ p c starts, readDiagnostic g = some p ∧ load (diagnostic g) "conserved" = .ready c starts ∧
-    Corresponds c starts p ∧ test p
+-- Compare the actual ordered predicate evaluations with the candidate on
+-- arbitrary rows, retaining checked addition and short-circuit conjunction.
+def evaluations {g} (p : Input g) (s : Counts) :=
+  p.metadata.refs.map fun r => evalBlock budget p.ctx ⟨[],some (row s),[]⟩ r.fn.body
+
+def expected (i : Candidate) (s : Counts) : List (Res Val) :=
+  let sum : Res Val := do
+    let v ← add s.free s.held
+    pure (.bool (decide (v = Val.int i.total)))
+  match i.freeLower, i.heldLower with
+  | some x, some y => [sum, do
+      if ← boolOf (.ok (.bool (decide (s.free ≥ x)))) then
+        pure (.bool (← boolOf (.ok (.bool (decide (s.held ≥ y))))))
+      else pure (.bool false)]
+  | none,none => [sum]
+  | _,_ => [.gap (.frame "incomplete lower bounds")]
+
+def Evidence (g : Graph) (test : Program → Prop) :=
+  ∃ p : Input g, ∃ q, input g = some p ∧ program p = some q ∧
+    Corresponds p.ctx p.starts q ∧ (∀ s, evaluations p s = expected q.candidate s) ∧ test q
 
 theorem check {g : Graph} {test : Program → Prop}
-    (ok : (F0.loaded (diagnostic g) "conserved").isSome) (hit : (readDiagnostic g).isSome)
-    (d : Corresponds ((F0.loaded (diagnostic g) "conserved").get ok).val.1
-      ((F0.loaded (diagnostic g) "conserved").get ok).val.2 ((readDiagnostic g).get hit))
-    (h : test ((readDiagnostic g).get hit)) : Diagnostic g test :=
-  ⟨_,_,_, (Option.some_get hit).symm, ((F0.loaded (diagnostic g) "conserved").get ok).property,
-    d,h⟩
+    (ok : (input g).isSome) (hit : (program ((input g).get ok)).isSome)
+    (d : Corresponds ((input g).get ok).ctx ((input g).get ok).starts
+      ((program ((input g).get ok)).get hit))
+    (eq : ∀ s, evaluations ((input g).get ok) s =
+      expected ((program ((input g).get ok)).get hit).candidate s)
+    (h : test ((program ((input g).get ok)).get hit)) : Evidence g test :=
+  ⟨_,_,(Option.some_get ok).symm,(Option.some_get hit).symm,d,eq,h⟩
 
-#time theorem obligations : Diagnostic original Obligations := by
-  apply check isolated (by decide +kernel) (by ledger_bridge)
+#time theorem obligations : Evidence original Obligations := by
+  apply check isolated (by decide +kernel) (by ledger_bridge) (fun _ => rfl)
   normalize_program
   constructor
   case toClosed => ledger_closure
   case sumDefined => ledger_arithmetic
   case conservation => ledger_arithmetic
   case capacity => ledger_arithmetic
+
+-- Truth of both declarations is exactly the strengthening on valid rows.
+theorem declared_truth :
+    ∃ p : Input original, ∃ q, input original = some p ∧ program p = some q ∧
+      ∀ s : Counts, s.valid → (q.candidate.holds s ↔
+        evaluations p s = [.ok (.bool true), .ok (.bool true)]) := by
+  obtain ⟨p,q,hp,hq,_,ev,o⟩ := obligations
+  refine ⟨p,q,hp,hq,?_⟩
+  have shape : ∃ x y, q.candidate.freeLower = some x ∧ q.candidate.heldLower = some y := by
+    have ep := (Option.some_get isolated).trans hp
+    cases Option.some.inj ep
+    have hit : (program ((input original).get isolated)).isSome := by decide +kernel
+    cases Option.some.inj ((Option.some_get hit).trans hq)
+    exact ⟨_,_,rfl,rfl⟩
+  obtain ⟨x,y,hx,hy⟩ := shape
+  intro s valid
+  rw [ev,expected,hx,hy]
+  by_cases range : inRange (s.free + s.held) = true
+  · by_cases f : s.free ≥ x <;>
+      simp [Candidate.holds,valid,hx,hy,lower,add,checked,range,Bind.bind,Res.bind,
+        pure,boolOf,f,ge_iff_le]
+  · have no : ¬ q.candidate.holds s := by
+      intro h
+      apply range
+      simpa [inRange,F0.defined] using o.sumDefined s h
+    simp [no,add,checked,range,Bind.bind,Res.bind]
+
+theorem view_safe : ViewSafe original "conserved" := by
+  obtain ⟨p,q,_,_,d,_,o⟩ := obligations
+  exact ⟨_,p.accepted,establish p.ready d o⟩
 
 end Stock
