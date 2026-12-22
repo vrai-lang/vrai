@@ -31,3 +31,23 @@ phase3 out lane lean dump: (probe out lane lean dump)
     cd "$d/src"
     python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
         -DwarningAsError=true -o "$d/lib/FieldBoundary.olean" FieldBoundary.lean
+
+# Export each literal instance and mutation through the same parser.
+conservation out lane lean dump: (phase3 out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp conservation/*.lean conservation/ledger.spock "$d/src/"
+    cd "$d/src"
+    sed 's/free: 2,/free: 1000000,/; s/== 2 /== 1000000 /; s/<= 2 /<= 1000000 /' ledger.spock > million.spock
+    sed 's/self.free + 1/self.free + 0/' ledger.spock > lost.spock
+    sed 's/self.held - 1/self.held + 9223372036854775807/' ledger.spock > overflow.spock
+    for name in ledger million lost overflow; do
+        "{{dump}}" "$name.spock" > "$name.json"
+    done
+    for m in Ledger{Input,Bridge,Proof,Discharge,Pilot,Controls,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
