@@ -1,0 +1,57 @@
+# Check the real source graphs without compiling or touching an installation.
+pins:
+    cd ../../.. && just experimental-f0029-sources
+    python3 -IB controls.py
+
+# Hosted Linux only. Build from this checkout with no source overlays.
+installed: pins
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cd ../../..
+    rustup toolchain install 1.97 --profile minimal
+    elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
+    just -f formal/experimental/f0029/b3.just b3-integration "$work/b3"
+    just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$work/b3"
+
+audit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cd ../../..
+    elan toolchain install "$(cat formal/SpockIR/lean-toolchain)"
+    just spockir-bind-audit-input "$work/Audit.lean"
+    (cd formal/SpockIR && lake build SpockIR.BindOrder)
+    (cd formal/Discipline && lake build Discipline)
+    (cd formal/Pipeline && lake build Pipeline.Lowering.Verdict +Cert &&
+        LEAN_PATH="$PWD/../Discipline/.lake/build/lib/lean" lake env lean "$work/Audit.lean" | tee "$work/axioms")
+    python3 -IB ci/experimental/streaming-bind/controls.py "$work"
+
+replay ops:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ref={{quote(ops)}}
+    test "$(git -C "$ref" rev-parse HEAD)" = 141b63ede72566fbe50be6bc767dc971a2304ec2
+    # #598 changed the providers. Pin both trees and require the original CLI observations.
+    test "$(git -C "$ref" rev-parse HEAD:spock)" = 59a0b796993f5b984e4e1d4ee160ed3d5dcee66c
+    test "$(git rev-parse HEAD:spock)" = e7332553c154b04bc5d5d94562d31420daecfb8d
+    root=$(cd ../../.. && pwd -P)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    mkdir "$work"/{base,head}
+    git -C "$ref" archive HEAD formal docs/research/{nested-call-ordering,any-error} | tar -x -C "$work/base"
+    git -C "$root" archive HEAD formal | tar -x -C "$work/head"
+    git -C "$ref" archive HEAD formal/SpockIR/NestedEvents.lean docs/research/{nested-call-ordering,any-error} | tar -x -C "$work/head"
+    rustup toolchain install 1.97 --profile minimal
+    elan toolchain install "$(cat "$root/formal/SpockIR/lean-toolchain")"
+    (cd "$root/spock" && cargo +1.97 build --release --locked -p spock-cli --bin spock --target-dir "$work/target")
+    binary="$work/target/release/spock"
+    suite="$work/head/docs/research/nested-call-ordering"
+    (cd "$suite" && echo "9c62f1923c37415cb1f47ca916a051e5f002d00e36399c34d01efe66f0d44aea  observed.tsv" | sha256sum -c - && just test && just rust "$binary")
+    (cd "$root" && just spockir-bind-order)
+    (cd "$root" && just spockir-bind-stress-inputs "$work/stress")
+    (cd "$work/base/formal/SpockIR" && lake build SpockIR)
+    (cd "$suite" && just compare "$binary" && python3 -B lean_compare.py export "$binary" "$work")
+    python3 -IB compare.py "$work"

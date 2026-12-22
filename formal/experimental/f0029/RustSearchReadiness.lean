@@ -5,22 +5,7 @@ import RustSearchQuote
    this module and renders the result from its own theorem's capture. -/
 namespace F0029.RustSearch
 
-open Lean (Json toJson)
-
-def response (p : Packet) (r : Result) : Json :=
-  let result := match r with
-    | .closure n => Json.mkObj [("kind", .str "closure"), ("entries", toJson n)]
-    | .deadlock n => Json.mkObj [("kind", .str "deadlock"), ("traceStates", toJson n)]
-    | .invariant name i slot n =>
-      Json.mkObj [("kind", .str "invariant"), ("name", .str name),
-        ("occurrence", toJson i), ("slot", toJson slot), ("traceStates", toJson n)]
-  Json.mkObj [("model", .str p.id.model), ("run", .str p.id.run), ("result", result)]
-
-def importGraph (env : Lean.Environment) : Json := Id.run do
-  let mut rows : Array (String × Array String) := #[]
-  for name in env.header.moduleNames, data in env.header.moduleData do
-    rows := rows.push (name.toString, data.imports.map fun i => i.module.toString)
-  return toJson rows
+open Lean (Json)
 
 set_option Elab.async false
 run_cmd do

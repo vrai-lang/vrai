@@ -27,9 +27,9 @@ MODELS = {
 }
 
 
-def invoke(directory: Path, model: str) -> dict:
+def invoke(directory: Path, model: str, source: Path | None = None) -> dict:
     args = [directory / "spock", "check", "--experimental-certified-run",
-            "--experimental-require-certification", MODELS[model][0], "--model", model]
+            "--experimental-require-certification", source or MODELS[model][0], "--model", model]
     child = subprocess.run(args, capture_output=True, timeout=1300)
     obj = CASES["parse"](child.stdout)
     require(child.returncode == obj["exit"], f"{model}: exit disagrees with report")
@@ -139,17 +139,33 @@ def captures(directory: Path, scratch: Path) -> None:
     substitutions(directory)
 
 
-def readiness(directory: Path, reports: Path | None = None, repeat: bool = False) -> None:
+def require_withheld(model: str, result: dict) -> None:
+    decision = result.get("order", {})
+    require(result["exit"] == 15 and result["verdict"] == "incomplete"
+            and result["evidence"] is None and "claim" not in result
+            and decision["status"] == "unsupported"
+            and decision["reason"] == "nested_action_continuation"
+            and "unsupported" in result["error"], f"{model}: expected #608 refusal")
+
+
+def readiness(directory: Path, reports: Path | None = None, repeat: bool = False,
+              *, integrated: bool = False) -> None:
     order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
-    models = ("three_rms",) if repeat else tuple(MODELS)
+    cases = MODELS.copy()
+    if integrated:
+        fixtures = order["FIXTURES"]
+        cases.update(b0_safe=(fixtures / "b0_safe.spock", 0, 2, ""),
+                     b0_bad=(fixtures / "b0_bad.spock", 12, 2, "Lamps::daylight"),
+                     continuation_free=(fixtures / "continuation_free.spock", 0, 2, ""))
+    models = ("three_rms",) if repeat else tuple(cases)
     runs = set()
     packets = set()
     seal = sha256((directory / "checker/manifest.json").read_bytes()).hexdigest()
     for model in models:
-        source, code, entries, invariant = MODELS[model]
+        source, code, entries, invariant = cases[model]
         ordinary, program = order["execute"](directory / "spock", source, model, code)
         start = monotonic()
-        result = invoke(directory, model)
+        result = invoke(directory, model, source)
         elapsed = monotonic() - start
         engine = result["engine"]
         require(engine and engine["exit"] == code and engine["report"]["model"] == model
@@ -161,16 +177,14 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
         require(decision["ir_sha256"] == sha256(CASES["encode"](program)).hexdigest()
                 and len(bytes.fromhex(packet)) == 32, f"{model}: wrong IR or packet identity")
         packets.add(packet)
+        if integrated and (model == "halt" or model not in MODELS):
+            check_issuer(result, model, packet, seal, code, entries, invariant)
         if model == "halt":
             require(decision["status"] == "eligible" and packet == result["claim"]["input"],
                     "issued claim does not bind the eligible packet")
-            check_deadlock(result, source, invariant, seal)
-        else:
-            require(result["exit"] == 15 and result["verdict"] == "incomplete"
-                    and result["evidence"] is None and "claim" not in result
-                    and decision["status"] == "unsupported"
-                    and decision["reason"] == "nested_action_continuation"
-                    and "unsupported" in result["error"], f"{model}: expected #608 refusal")
+            check_deadlock(result, source, invariant, seal, integrated)
+        elif model in MODELS:
+            require_withheld(model, result)
             if code == 0:
                 require(ordinary["outcome"]["kind"] == "ok" and ordinary["distinct"] == entries,
                         f"{model}: wrong cover")
@@ -197,7 +211,33 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
             "missing or repeated invocation or packet")
 
 
-def check_deadlock(result: dict, source: Path, invariant: str, seal: str) -> None:
+def check_issuer(result: dict, model: str, packet: str, seal: str, code: int,
+                 entries: int, invariant: str) -> None:
+    contract = {"halt": "vrai.deadlock/1", "continuation_free": "vrai.recording/1"}.get(
+        model, "vrai.b0-source/1")
+    require(result["exit"] == int(code != 0) and result["order"]["status"] == "eligible",
+            f"{model}: issuance failed: {result.get('error')}")
+    claim, evidence = result["claim"], result["evidence"]
+    identity, cert = evidence["identity"], evidence["certification"]
+    require(claim["schema"] == "vrai.rust-search-claim/3" and claim["contract"] == contract
+            and identity["certification"]["strategy"] == contract
+            and identity["tools"]["checker"] == seal and claim["model"] == model
+            and identity["invocation"] == claim["run"] == result["invocation"]
+            and cert["receipt"] == claim["input"] == packet, f"{model}: issuer or binding mismatch")
+    if code == 0:
+        require(cert["status"] == "safe" and cert["obligations"] == entries
+                and result["engine"]["report"]["distinct"] == entries
+                and claim["result"] == dict(kind="closure", entries=entries), "wrong cover")
+    elif code == 12:
+        keys = [row["key"] for row in evidence["claims"]]
+        require([key["name"] for key in keys] == ["Lamps::exclusive"] * 2 + [invariant]
+                and cert["status"] == "violation" and cert["key"] == keys[2]
+                and claim["result"] == dict(kind="invariant", name=invariant, occurrence=2,
+                                           slot=2, traceStates=entries), "wrong replay")
+
+
+def check_deadlock(result: dict, source: Path, invariant: str, seal: str,
+                   integrated: bool = False) -> None:
     model, code = "halt", 11
     require(result["exit"] == 1 and result["verdict"] == "certified_violation"
             and result["error"] is None, "expected installed mandatory violation")
@@ -212,7 +252,7 @@ def check_deadlock(result: dict, source: Path, invariant: str, seal: str) -> Non
     require("Lean compiled #eval rendering of F0029.RustSearch.response into verified.json"
             in assumptions, f"{model}: missing compiled rendering assumption")
     cert = evidence["certification"]
-    require(claim["schema"] == "vrai.rust-search-claim/2" and
+    require(claim["schema"] == f"vrai.rust-search-claim/{3 if integrated else 2}" and
             evidence["schema"] == "vrai.evidence-report/2" and
             identity["tools"]["checker"] == seal and
             identity["model"]["entry"] == source.name and
@@ -248,6 +288,8 @@ def check_deadlock(result: dict, source: Path, invariant: str, seal: str) -> Non
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[2] in ("--reports", "--repeat"):
         readiness(Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[2] == "--repeat")
+    elif sys.argv[2:] == ["--source"]:
+        readiness(Path(sys.argv[1]), integrated=True)
     elif sys.argv[2:] == ["--bound"]:
         order = runpy.run_path(str(Path(__file__).with_name("rust_search_order.py")))
         for model in ("one_proc", "two_procs", "mc", "three_rms"):

@@ -12,8 +12,10 @@ set_option maxHeartbeats 64000000
 
 def capture : Packet × Result := rustCapture%
 
-theorem verified : Established capture.1 capture.2 := by
-  have same : capture = (Kernel.capture.1,Kernel.capture.2.2) := by kernel_rfl
+-- The provider import fixes the contract before elaboration. The equality
+-- and proof below are identical for every provider.
+theorem verified : packetContract% capture.1 capture.2 := by
+  have same : capture = Kernel.proposedPacket := by kernel_rfl
   rw [same]
   exact Kernel.established
 

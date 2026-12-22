@@ -17,14 +17,15 @@ doing): `budgetErr` (`evalF` at budget `0`) and `typeBudgetErr`
 The proof is one induction on the budget (`monoAt`), on two orders:
 
 * `Le r r'` on results: `r` is a budget error, or `r = r'`;
-* `OLe xs ys` on outcome lists: `xs = ys`, or `xs` has a budget-error outcome and `ys` agrees
-  with `xs` before it. `collect` and `firstOk` map `OLe` to `Le`.
+* `OExt xs ys` preserves the prefix before a budget error (`OLe`) and every successful
+  outcome, even after that error. The prefix suffices for `collect` and `firstOk`. The
+  second part lifts individual runs of a callee to the top-level budget.
 
 Both are kept by every construct of the evaluator (`Le.bind`, `Le.forIn`, `Le.mapM`, ...) and
 of the denotation (`stepD_le`: a pointwise larger `Sem` gives a larger program).
 
-The corollary is `call_sem_ok`: the callee of a `bind` step of the top-level semantics is the
-callee's own top-level program, `actionProg` (`run_stepD_bind_actionProg`).
+`call_sem_yield` transports each successful event to a run of the callee's own
+top-level program. On clean exhaustion `call_sem_ok` gives both directions.
 -/
 
 namespace SpockIR
@@ -183,17 +184,38 @@ theorem OLe.firstOk {xs ys : Outs} (h : OLe xs ys) : Le (firstOk xs) (firstOk ys
     | some (.err _ _) :: _ => exact Or.inr rfl
     | some (.ok () _) :: _ => exact Or.inr rfl
 
+/-- A larger budget also preserves successful runs beyond the first budget fault. -/
+structure OExt (xs ys : Outs) : Prop where
+  order : OLe xs ys
+  success : ∀ v, some (.ok () v) ∈ xs → some (.ok () v) ∈ ys
+
+theorem OExt.refl (xs : Outs) : OExt xs xs := ⟨OLe.refl _, fun _ h => h⟩
+
+theorem OExt.trans {xs ys zs : Outs} (h : OExt xs ys) (h' : OExt ys zs) : OExt xs zs :=
+  ⟨h.order.trans h'.order, fun v hv => h'.success v (h.success v hv)⟩
+
+theorem OExt.budget {e : Err} (he : e.isBudget) (s : Val) (ys : Outs) :
+    OExt [some (.err e s)] ys :=
+  ⟨Or.inr ⟨[], e, s, [], ys, he, rfl, rfl⟩, by simp⟩
+
+theorem OExt.flatMap {α : Type} {f g : α → Outs} (h : ∀ x, OExt (f x) (g x)) (l : List α) :
+    OExt (l.flatMap f) (l.flatMap g) := by
+  refine ⟨OLe.flatMap (fun x => (h x).order) l, ?_⟩
+  intro v hv
+  obtain ⟨x, hx, hv⟩ := List.mem_flatMap.mp hv
+  exact List.mem_flatMap.mpr ⟨x, hx, (h x).success v hv⟩
+
 /-! ### Programs -/
 
 /-- The order of outcome lists, on programs, from every state. -/
-def PLe (p q : Prog) : Prop := ∀ s, OLe (Act.eval 0 p s) (Act.eval 0 q s)
+def PLe (p q : Prog) : Prop := ∀ s, OExt (Act.eval 0 p s) (Act.eval 0 q s)
 
-theorem PLe.refl (p : Prog) : PLe p p := fun _ => Or.inl rfl
+theorem PLe.refl (p : Prog) : PLe p p := fun _ => OExt.refl _
 
 theorem PLe.lift {α : Type} {m m' : M α} {k k' : α → Prog} (hm : Le m m')
     (h : ∀ a, PLe (k a) (k' a)) : PLe (Prog.lift m k) (Prog.lift m' k') := by
   rcases hm with ⟨e, he, rfl⟩ | rfl
-  · exact fun s => Or.inr ⟨[], e, s, [], _, he, rfl, rfl⟩
+  · exact fun s => OExt.budget he s _
   · cases m with
     | error e => exact PLe.refl _
     | ok a => exact h a
@@ -201,13 +223,36 @@ theorem PLe.lift {α : Type} {m m' : M α} {k k' : α → Prog} (hm : Le m m')
 theorem PLe.oneOf {α : Type} {xs : List α} {k k' : α → Prog} (h : ∀ a, PLe (k a) (k' a)) :
     PLe (Prog.oneOf xs k) (Prog.oneOf xs k') := by
   intro s
-  show OLe ((Act.eval 0 (Act.pick (.list xs)) s).flatMap (Act.evalK fun a s' => Act.eval 0 (k a) s'))
-    ((Act.eval 0 (Act.pick (.list xs)) s).flatMap (Act.evalK fun a s' => Act.eval 0 (k' a) s'))
-  refine OLe.flatMap (fun o => ?_) _
-  match o with
-  | none => exact Or.inl rfl
-  | some (.err _ _) => exact Or.inl rfl
-  | some (.ok a s') => exact h a s'
+  rw [Prog.eval_oneOf, Prog.eval_oneOf]
+  exact OExt.flatMap (fun a => h a s) xs
+
+/-- First grow the continuations on the old inputs, then grow the input stream.
+The changed suffix may begin only at a forwarded budget fault. -/
+theorem PLe.forward {xs ys : Outs} {k k' : Val → Prog} (hx : OExt xs ys)
+    (hk : ∀ v, PLe (k v) (k' v)) : PLe (Prog.forward xs k) (Prog.forward ys k') := by
+  have hc : PLe (Prog.forward xs k) (Prog.forward xs k') := by
+    apply PLe.oneOf
+    rintro (_ | (⟨_, v⟩ | ⟨e, _⟩))
+    · exact PLe.refl _
+    · exact hk v
+    · exact PLe.refl _
+  intro s
+  refine (hc s).trans ?_
+  rw [Prog.forward, Prog.forward, Prog.eval_oneOf, Prog.eval_oneOf]
+  constructor
+  · rcases hx.order with rfl | ⟨p, e, t, rest, rest', he, rfl, rfl⟩
+    · exact OLe.refl _
+    · simp only [List.flatMap_append, List.flatMap_cons]
+      exact Or.inr ⟨_, e, s, rest.flatMap (fun x => Act.eval 0 (Prog.resume k' x) s),
+        _, he, rfl, rfl⟩
+  · intro w hw
+    obtain ⟨o, ho, hw⟩ := List.mem_flatMap.mp hw
+    rcases o with _ | (⟨_, v⟩ | ⟨e, _⟩)
+    · change some (.ok () w) ∈ ([some (.err _ _)] : Outs) at hw
+      simp at hw
+    · exact List.mem_flatMap.mpr ⟨_, hx.success v ho, hw⟩
+    · change some (.ok () w) ∈ ([some (.err _ _)] : Outs) at hw
+      simp at hw
 
 theorem PLe.or {p p' q q' : Prog} (hp : PLe p p') (hq : PLe q q') :
     PLe (Prog.or p q) (Prog.or p' q') :=
@@ -218,7 +263,7 @@ structure SemLe (S S' : Sem) : Prop where
   eval : ∀ env e, Le (S.eval env e) (S'.eval env e)
   evals : ∀ env es, Le (S.evals env es) (S'.evals env es)
   domain : ∀ env d, Le (S.domain env d) (S'.domain env d)
-  call : ∀ a vals, Le (S.call a vals) (S'.call a vals)
+  call : ∀ a vals, OExt (S.call a vals) (S'.call a vals)
 
 mutual
 theorem stepD_le {S S' : Sem} (h : SemLe S S') :
@@ -233,8 +278,8 @@ theorem stepD_le {S S' : Sem} (h : SemLe S S') :
       · exact stepD_le h env f
       · exact stepD_le h env t
   | env, .match_ _ arms => PLe.lift (h.eval _ _) fun v => armsD_le h env v arms
-  | _, .bind _ _ _ k => PLe.lift (h.evals _ _) fun _ => PLe.lift (h.call _ _) fun _ =>
-      PLe.oneOf fun _ => stepD_le h _ k
+  | _, .bind _ _ _ k => PLe.lift (h.evals _ _) fun _ =>
+      PLe.forward (h.call _ _) fun _ => stepD_le h _ k
   | _, .random _ _ _ => PLe.lift (h.domain _ _) fun _ =>
       PLe.lift (Le.mapM (fun _ => h.eval _ _) _) fun _ => PLe.refl _
 
@@ -289,11 +334,11 @@ structure MonoAt (n : Nat) : Prop where
     Le (quantF n c fuel env ex bs body) (quantF (n + 1) c fuel env ex bs body)
   combos : ∀ c fuel env bs f f', (∀ env, Le (f env) (f' env)) →
     Le (combosF n c fuel env bs f) (combosF (n + 1) c fuel env bs f')
-  outs : ∀ c fuel a args, OLe (outsF n c fuel a args) (outsF (n + 1) c fuel a args)
+  outs : ∀ c fuel a args, OExt (outsF n c fuel a args) (outsF (n + 1) c fuel a args)
 
 theorem semAt_le {n : Nat} (ih : MonoAt n) (c : Ctx) (fuel : Nat) :
     SemLe (semAt n c fuel) (semAt (n + 1) c fuel) :=
-  ⟨ih.eval c fuel, ih.evals c fuel, ih.domain c fuel, fun a vals => (ih.outs c fuel a vals).collect⟩
+  ⟨ih.eval c fuel, ih.evals c fuel, ih.domain c fuel, ih.outs c fuel⟩
 
 theorem monoAt_zero : MonoAt 0 := by
   refine ⟨fun _ _ _ _ => ?_, fun _ _ _ _ => ?_, fun _ _ _ _ => ?_, fun _ _ _ _ _ _ => ?_,
@@ -303,7 +348,7 @@ theorem monoAt_zero : MonoAt 0 := by
   · rw [domainF]; exact Le.budget _ (Or.inl rfl)
   · rw [quantF]; exact Le.budget _ (Or.inl rfl)
   · rw [combosF]; exact Le.budget _ (Or.inl rfl)
-  · rw [outsF]; exact Or.inr ⟨[], budgetErr, default, [], _, Or.inl rfl, rfl, rfl⟩
+  · rw [outsF]; exact OExt.budget (Or.inl rfl) default _
 
 theorem monoAt_succ {n : Nat} (ih : MonoAt n) : MonoAt (n + 1) := by
   have ihE := ih.eval
@@ -311,7 +356,7 @@ theorem monoAt_succ {n : Nat} (ih : MonoAt n) : MonoAt (n + 1) := by
   have ihD := ih.domain
   have ihQ := ih.quant
   have ihF : ∀ c fuel a args, Le (firstOk (outsF n c fuel a args))
-      (firstOk (outsF (n + 1) c fuel a args)) := fun c fuel a args => (ih.outs c fuel a args).firstOk
+      (firstOk (outsF (n + 1) c fuel a args)) := fun c fuel a args => (ih.outs c fuel a args).order.firstOk
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro c fuel env e
     cases e with
@@ -389,11 +434,15 @@ theorem combosF_le (bs : List (LocalId × Domain)) {f f' : Env → M (List Val)}
     (fun k => (monoAt k).combos c fuel env bs f f fun _ => Le.refl _) h).trans
     (combosF_congr m c fuel env bs hf)
 
-theorem outsF_le (a : ActionId) (args : List Val) :
-    OLe (outsF n c fuel a args) (outsF m c fuel a args) := by
+theorem outsF_ext (a : ActionId) (args : List Val) :
+    OExt (outsF n c fuel a args) (outsF m c fuel a args) := by
   induction h with
-  | refl => exact OLe.refl _
+  | refl => exact OExt.refl _
   | step _ ih => exact ih.trans ((monoAt _).outs c fuel a args)
+
+theorem outsF_le (a : ActionId) (args : List Val) :
+    OLe (outsF n c fuel a args) (outsF m c fuel a args) :=
+  (outsF_ext h c fuel a args).order
 
 /-- **Budget monotonicity of `evalF`**: a result that is not a budget error is the result at
 every larger budget. -/
@@ -468,11 +517,18 @@ theorem domainF_not_mono_budgetErr (fuel : Nat) (env : Env) :
 
 /-! ### A `bind` step's callee is the callee's top-level program -/
 
-/-- The successors a `bind` step of the top-level semantics sees are the good runs of the
-callee's own top-level program, `actionProg`: the call is read one budget down, and a list of
-successors is not a budget error. -/
+/-- Every yield is a run of the top-level callee, even if collection would fail.
+The call is read one budget down, so prefix agreement alone would not suffice. -/
+theorem call_sem_yield {c : Ctx} {fuel : Nat} {a : ActionId} {vals : List Val} {v : Val}
+    (h : some (.ok () v) ∈ (sem c fuel).call a vals) :
+    (actionProg c fuel a vals).Run default (.ok () v) := by
+  have hv := (outsF_ext (Nat.le_succ (budget - 1)) c fuel a vals).success v h
+  rw [outsF_succ] at hv
+  exact (mem_outs_iff (img_actionD _ _ _ _) _).mp hv
+
+/-- On clean collection the converse holds too. -/
 theorem call_sem_ok {c : Ctx} {fuel : Nat} {a : ActionId} {vals succs : List Val}
-    (h : (sem c fuel).call a vals = .ok succs) :
+    (h : collect ((sem c fuel).call a vals) = .ok succs) :
     ∀ s, s ∈ succs ↔ (actionProg c fuel a vals).Run default (.ok () s) := by
   have h1 : collect (outsF (budget - 1) c fuel a vals) = .ok succs := h
   have h2 := collect_outsF_mono (Nat.le_succ (budget - 1)) c fuel h1 not_budget_ok
@@ -484,7 +540,7 @@ continuation from a state in which a run of `actionProg` of the callee ends well
 theorem run_stepD_bind_actionProg {c : Ctx} {fuel : Nat} {env : Env} {s : Val}
     {o : Out Val Err Unit} {l : LocalId} {a : ActionId} {args : List Expr} {k : Step}
     {vals succs : List Val} (hv : (sem c fuel).evals env args = .ok vals)
-    (hc : (sem c fuel).call a vals = .ok succs) :
+    (hc : collect ((sem c fuel).call a vals) = .ok succs) :
     (stepD (sem c fuel) env (.bind l a args k)).Run s o ↔
       ∃ s', (actionProg c fuel a vals).Run default (.ok () s') ∧
         (stepD (sem c fuel) (env.put l s') k).Run s o := by
@@ -517,7 +573,7 @@ theorem enabled_actionProg {c : Ctx} {fuel : Nat} {env : Env} {a : ActionId} {ar
 /-- An error a `bind` step's callee returns, other than a budget error, is the error of a
 failing run of the callee's own program. -/
 theorem call_sem_error {c : Ctx} {fuel : Nat} {a : ActionId} {vals : List Val} {e : Err}
-    (h : (sem c fuel).call a vals = .error e) (hb : ¬ e.isBudget) :
+    (h : collect ((sem c fuel).call a vals) = .error e) (hb : ¬ e.isBudget) :
     ∃ s, (actionProg c fuel a vals).Run default (.err e s) := by
   have h1 : collect (outsF (budget - 1) c fuel a vals) = .error e := h
   have h2 := collect_outsF_mono (Nat.le_succ (budget - 1)) c fuel h1

@@ -1,7 +1,7 @@
 //! Assemble source evidence only after an accepted process and complete custody checks.
 use crate::certified_strict::search::{
     Captured,
-    checker::{Answer, Claim},
+    checker::{Answer, Claim, Contract},
     failure,
 };
 use crate::certified_strict::{engine_observations, text};
@@ -39,7 +39,9 @@ impl Captured {
             },
             certification: Some(CertificationSetup {
                 toolchain: pin("build.txt")?,
-                strategy: text(if matches!(self.observed.report.outcome, Outcome::Deadlock { .. }) {
+                strategy: text(if let Some(contract) = self.contract() {
+                    contract.id()
+                } else if matches!(self.observed.report.outcome, Outcome::Deadlock { .. }) {
                     "F0029 Rust search mandatory deadlock replay"
                 } else {
                     "F0029 Rust search closure or named replay"
@@ -103,7 +105,8 @@ impl Captured {
                         && *trace_states == trace.len()
                         && key.occurrence == *occurrence
                         && matches!(&key.origin, Origin::Setting { position, .. } if position == occurrence)
-                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1)),
+                        && matches!(slot.checked_sub(*occurrence), Some(0 | 1))
+                        && (reply.contract != Some(Contract::Source) || slot == occurrence),
                     "replay does not identify this request and trace"
                 );
                 let claim = CandidateClaim::Violation {
@@ -182,6 +185,7 @@ impl Captured {
             _ => bail!("checked conclusion contradicts the engine"),
         };
         ensure!(self.check_order(&reply.input)?, crate::certified_strict::order::UNSUPPORTED);
+        ensure!(reply.contract == self.contract(), "wrong accepted contract");
         let identity = self.identity()?;
         let scope = CertifiedScope::SourceModel;
         let expected = Expected { identity: &identity, inventory, scope };

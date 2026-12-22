@@ -174,11 +174,11 @@ theorem ctorBlock_fwd : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (L
     rcases ctorBlock_cases h with ⟨rfl, rfl⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
     · exact ⟨[], .nil, hs⟩
     · cases hs with
-      | bind hv hcall hmem hrest =>
-        rename_i vals succs y
+      | bind hv hmem hrest =>
+        rename_i vals y
         rw [evals_nil'] at hv; cases hv
         obtain ⟨ys, hys, hst⟩ := ctorBlock_fwd n' k hk hrest
-        exact ⟨y :: ys, .cons ⟨a, L.ctorAt_some hcc, (call_sem_ok hcall _).1 hmem⟩ hys, hst⟩
+        exact ⟨y :: ys, .cons ⟨a, L.ctorAt_some hcc, call_sem_yield hmem⟩ hys, hst⟩
 
 /-- The IR runs of the constructor row, backward. -/
 theorem ctorBlock_bwd : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (LocalId × Nat)}
@@ -194,13 +194,13 @@ theorem ctorBlock_bwd : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (L
         rename_i y ys
         obtain ⟨a', ha', hrun⟩ := hy
         rw [L.ctorAt_some hcc] at ha'; cases ha'
-        cases hcall : (sem c fuel).call a [] with
-        | error e => exact Or.inl ⟨e, .bindCallErr evals_nil' hcall⟩
+        cases hcall : collect ((sem c fuel).call a []) with
+        | error e => exact Or.inl ⟨e, bind_collect_error evals_nil' hcall⟩
         | ok succs =>
           have hmem : y ∈ succs := (call_sem_ok hcall _).2 hrun
           rcases ctorBlock_bwd n' k hk hys hr with ⟨e, he⟩ | hst
-          · exact Or.inl ⟨e, .bind evals_nil' hcall hmem he⟩
-          · exact Or.inr (.bind evals_nil' hcall hmem hst)
+          · exact Or.inl ⟨e, bind_collected evals_nil' hcall hmem he⟩
+          · exact Or.inr (bind_collected evals_nil' hcall hmem hst)
 
 /-- A nodup list of numbers below `n` of length `n` holds each. -/
 theorem mem_of_nodup_lt {l : List Nat} {n : Nat} (hn : l.Nodup) (hs : ∀ x ∈ l, x < n)
@@ -514,10 +514,10 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     rw [hct] at hC; cases hC
     subst ha
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs t₀
+    | bind hv hmem hrest =>
+    rename_i vals t₀
     cases evals_nil hv
-    refine ⟨t₀, ⟨fun _ => (call_sem_ok hcall _).1 hmem, fun hm' => (by rw [hsg] at hm'; cases hm')⟩,
+    refine ⟨t₀, ⟨fun _ => call_sem_yield hmem, fun hm' => (by rw [hsg] at hm'; cases hm')⟩,
       fun {env} hE => ?_⟩
     obtain ⟨log, o, hk, hg⟩ :=
       tr_fwd ob H htr (hE.inv hsg hD l (Wrap.hnd.apply (encEnv real))) hrest
@@ -758,8 +758,8 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     rw [hct] at hC; cases hC
     subst ha
     have hv : (sem c fuel).evals real [] = .ok [] := by rw [sem_evals]; simp only [evalsF]; rfl
-    cases hcall : (sem c fuel).call L.ctor0 [] with
-    | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+    cases hcall : collect ((sem c fuel).call L.ctor0 []) with
+    | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
     | ok succs =>
       have hmem : t₀ ∈ succs := (call_sem_ok hcall _).2 (hT.1 hsg)
       simp only [ITm.toTm] at hs
@@ -767,8 +767,8 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       · rw [obs2 hE.fr hE.fr, run_put] at ha
         cases Act.run_pure.1 ha
         rcases tr_bwd ob H htr (hE.inv hsg hD l _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
-        · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
-        · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+        · exact Or.inl ⟨e, bind_collected hv hcall hmem he⟩
+        · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
       · rw [obs2 hE.fr hE.fr, run_put] at ha
         cases Act.run_pure.1 ha
   | myLoc _ _ hs =>

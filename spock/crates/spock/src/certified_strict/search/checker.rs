@@ -1,5 +1,5 @@
 //! Installed verifier identity and one-shot process boundary for #585.
-use crate::certified_strict::search::{Captured, decode, failure, packet::Staged};
+use crate::certified_strict::search::{Captured, decode, failure, input::Frozen, packet::Staged};
 use crate::certified_strict::{search::deadline, sha256};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -28,6 +28,8 @@ struct Manifest {
     hashes: BTreeMap<PathBuf, Digest>,
     // Absent on closure-only installations. The compiled seal binds this opt-in.
     deadlock_replay: Option<Digest>,
+    #[serde(default)]
+    source_profile: bool,
 }
 
 pub(super) struct Checker {
@@ -35,6 +37,7 @@ pub(super) struct Checker {
     python: PathBuf,
     pub seal: Digest,
     pub deadlock_replay: bool,
+    source_profile: bool,
 }
 
 fn files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -67,6 +70,11 @@ impl Checker {
             manifest.python.is_absolute() && manifest.hashes.contains_key(&manifest.python),
             "missing interpreter pin"
         );
+        ensure!(
+            manifest.source_profile
+                == manifest.hashes.contains_key(Path::new("front/source/plan.json")),
+            "source profile disagrees with installed plan"
+        );
         let mut expected = BTreeSet::from([path]);
         for (name, hash) in manifest.hashes {
             let file = root.join(&name);
@@ -90,8 +98,48 @@ impl Checker {
             root,
             python: manifest.python,
             seal: digest,
+            source_profile: manifest.source_profile,
             deadlock_replay: manifest.deadlock_replay.is_some(),
         }))
+    }
+
+    fn command(&self, work: &Path) -> Command {
+        let mut command = Command::new(&self.python);
+        command
+            .current_dir(work)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .args(["-I", "-B"])
+            .arg(self.root.join("rust_search_check.py"));
+        command
+    }
+
+    // The sealed selector sees only retained source. A refusal has no alternate provider.
+    pub fn select(&self, frozen: &Frozen) -> Result<Option<Contract>> {
+        if !self.source_profile {
+            return Ok(None);
+        }
+        let work = tempfile::tempdir()?;
+        let input = serde_json::json!({
+            "graph": frozen.inputs.graph,
+            "model": frozen.selection.model,
+        });
+        fs::write(work.path().join("source.json"), serde_json::to_vec(&input)?)?;
+        let output = deadline::output(
+            self.command(work.path()).arg("--preflight"),
+            Instant::now() + Duration::from_secs(1200),
+        )
+        .map_err(failure)?;
+        ensure!(
+            output.status.success(),
+            "source selection failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        match output.stdout.as_slice() {
+            b"source\n" if !frozen.inputs.program.model.deadlock => Ok(Some(Contract::Source)),
+            b"recording\n" => Ok(Some(Contract::Recording)),
+            _ => anyhow::bail!("unsupported source selection"),
+        }
     }
 
     pub fn verify(
@@ -103,13 +151,7 @@ impl Checker {
         let work = stage.directory.path();
         let reply = work.join("claim.json");
         ensure!(fs::read_dir(work)?.count() == 1 && !reply.try_exists()?, "unexpected prior reply");
-        let mut command = Command::new(&self.python);
-        command
-            .current_dir(work)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .args(["-I", "-B"])
-            .arg(self.root.join("rust_search_check.py"));
+        let mut command = self.command(work);
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
         let log = String::from_utf8_lossy(&output.stderr);
@@ -125,9 +167,27 @@ impl Checker {
             log.lines().last().and_then(|s| s.strip_prefix("claim-sha256 ")) == Some(hash.as_str()),
             "reply differs from checker process"
         );
-        let claim: Claim = serde_json::from_value(decode(&bytes)?)?;
+        let value = decode(&bytes)?;
+        ensure!(value.get("contract").is_some() == self.source_profile, "wrong contract presence");
+        let claim: Claim = serde_json::from_value(value)?;
+        let schema = match capture.contract() {
+            Some(expected) => {
+                ensure!(
+                    self.source_profile
+                        && claim.contract == Some(expected)
+                        && log.lines().rev().nth(1).and_then(|s| s.strip_prefix("contract "))
+                            == Some(expected.id()),
+                    "issuing contract differs from preflight or checker process"
+                );
+                "vrai.rust-search-claim/3"
+            }
+            None => {
+                ensure!(!self.source_profile, "missing preflight decision");
+                claim.result.schema()
+            }
+        };
         ensure!(
-            claim.schema == claim.result.schema()
+            claim.schema == schema
                 && claim.input == input
                 && claim.model == capture.frozen.selection.model
                 && claim.run == capture.frozen.run,
@@ -138,10 +198,32 @@ impl Checker {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, serde::Serialize)]
+pub(super) enum Contract {
+    #[serde(rename = "vrai.b0-source/1")]
+    Source,
+    #[serde(rename = "vrai.recording/1")]
+    Recording,
+    #[serde(rename = "vrai.deadlock/1")]
+    Deadlock,
+}
+
+impl Contract {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Source => "vrai.b0-source/1",
+            Self::Deadlock => "vrai.deadlock/1",
+            Self::Recording => "vrai.recording/1",
+        }
+    }
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Claim {
     schema: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract: Option<Contract>,
     pub input: Digest,
     run: String,
     model: String,

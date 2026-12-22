@@ -3,10 +3,10 @@ import SpockIR.Den
 /-!
 # A big-step semantics of steps, independent of `Act`, and its agreement with `stepD`
 
-`Steps S env st r` is an inductive relation, one or two rules per construct, that says `r` is
+`Steps S env st r` is an inductive relation that says `r` is
 an outcome of step `st` in environment `env`: `.ok s`, a successor, or `.error e`. It mentions
-no program, no outcome list and no budget; `S` gives the meaning of the expressions in the
-step, as in `stepD`.
+no program or budget. `S` supplies expression results and callee events. The relation
+uses event membership, leaving observation order to `eval_stepD_bind`.
 
 `run_stepD_iff`: the outcomes of the runs of `stepD S env st`, from any start state, are
 exactly the outcomes `Steps` derives. So `stepD` is a denotation of this relation in `Act`,
@@ -42,13 +42,15 @@ inductive Steps (S : Sem) : Env → Step → M Val → Prop where
   | matchNone {env s arms v} : S.eval env s = .ok v → findArm v env arms = none →
       Steps S env (.match_ s arms) (.error (.undefined "no arm of the match matches"))
   | matchErr {env s arms er} : S.eval env s = .error er → Steps S env (.match_ s arms) (.error er)
-  | bind {env l a args k vals succs s' r} : S.evals env args = .ok vals →
-      S.call a vals = .ok succs → s' ∈ succs → Steps S (env.put l s') k r →
+  | bind {env l a args k vals s' r} : S.evals env args = .ok vals →
+      some (.ok () s') ∈ S.call a vals → Steps S (env.put l s') k r →
       Steps S env (.bind l a args k) r
   | bindArgsErr {env l a args k er} : S.evals env args = .error er →
       Steps S env (.bind l a args k) (.error er)
-  | bindCallErr {env l a args k vals er} : S.evals env args = .ok vals →
-      S.call a vals = .error er → Steps S env (.bind l a args k) (.error er)
+  | bindCallErr {env l a args k vals er t} : S.evals env args = .ok vals →
+      some (.err er t) ∈ S.call a vals → Steps S env (.bind l a args k) (.error er)
+  | bindUnlisted {env l a args k vals} : S.evals env args = .ok vals →
+      none ∈ S.call a vals → Steps S env (.bind l a args k) (.error unlistedErr)
   | random {env l d o xs vs v} : S.domain env d = .ok xs →
       xs.mapM (fun x => S.eval (env.put l x) o) = .ok vs → v ∈ vs →
       Steps S env (.random l d o) (.ok v)
@@ -177,16 +179,21 @@ theorem res_stepD (S : Sem) (s₀ : Val) : ∀ (env : Env) (st : Step) (r : M Va
       | matchNone hv hf => exact Or.inl ⟨_, hv, (res_armsD S s₀ env _ arms _).2 (Or.inr ⟨hf, rfl⟩)⟩
       | matchErr he => exact Or.inr ⟨_, he, rfl⟩
   | env, .bind l a args k, r => by
-    simp only [stepD, res_lift, res_oneOf]
+    simp only [stepD, res_lift, Prog.forward, res_oneOf]
     constructor
-    · rintro (⟨vals, hv, (⟨succs, hc, s', hs, h⟩ | ⟨er, he, rfl⟩)⟩ | ⟨er, he, rfl⟩)
-      · exact .bind hv hc hs ((res_stepD S s₀ _ k r).1 h)
-      · exact .bindCallErr hv he
+    · rintro (⟨vals, hv, o, ho, h⟩ | ⟨er, he, rfl⟩)
+      · rcases o with _ | (⟨_, v⟩ | ⟨e, t⟩)
+        · have hr : r = .error unlistedErr := res_fail.mp h
+          subst r; exact .bindUnlisted hv ho
+        · exact .bind hv ho ((res_stepD S s₀ _ k r).1 h)
+        · have hr : r = .error e := res_fail.mp h
+          subst r; exact .bindCallErr hv ho
       · exact .bindArgsErr he
     · intro h; cases h with
-      | bind hv hc hs h => exact Or.inl ⟨_, hv, Or.inl ⟨_, hc, _, hs, (res_stepD S s₀ _ k r).2 h⟩⟩
+      | bind hv hs h => exact Or.inl ⟨_, hv, _, hs, (res_stepD S s₀ _ k r).2 h⟩
       | bindArgsErr he => exact Or.inr ⟨_, he, rfl⟩
-      | bindCallErr hv he => exact Or.inl ⟨_, hv, Or.inr ⟨_, he, rfl⟩⟩
+      | bindCallErr hv he => exact Or.inl ⟨_, hv, _, he, res_fail.mpr rfl⟩
+      | bindUnlisted hv he => exact Or.inl ⟨_, hv, _, he, res_fail.mpr rfl⟩
   | env, .random l d o, r => by
     simp only [stepD, res_lift, res_oneOf, res_set]
     constructor

@@ -81,6 +81,7 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 64000000
 
 def capture : Packet × Model × Result := rustComponents%
+def proposedPacket : Packet × Result := (capture.1,capture.2.2)
 
 /-- Reuse the same preflight for both forms of evidence. -/
 theorem fromInputs {p : Packet} {M : Model} {r : Result}

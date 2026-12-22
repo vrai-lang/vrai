@@ -283,6 +283,17 @@ def main() -> None:
         import_cases(work)
         conclusion_cases(work)
         process_cases(work)
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        STAGE["source_profile"](work, STAGE["sources"](work, work))
+        for item in ("src/RustSearchPacket.lean", "front/source/plan.json",
+                     "front/source/B0V1Preflight.lean", "front/record/RustRecordingEstablished.lean"):
+            path = work / item
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            with rejected(f"changed {item}", "reviewed consumer sources differ"):
+                STAGE["reviewed"](work, STAGE["SOURCE_PIN"])
+            path.write_bytes(original)
 
 
 if __name__ == "__main__":
