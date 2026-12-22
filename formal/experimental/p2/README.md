@@ -130,3 +130,39 @@ elapsed times and guard peaks. No publishing or activation.
 Stop on a pin mismatch or first failed module. Retain diagnostics.
 Run the Cargo configurations sequentially. CP3 review covers P2-5 through
 P2-7 and their interaction with the CP2 terminal representation.
+
+## Private structural issuer (draft #577)
+
+The pending `vrai.handshake-source/1` endpoint covers only the pinned
+`two_phase_handshake.spock` model `mc`. Both terminal arms must call the
+original zero-argument helpers at their exact source and receiver spans.
+The existing terminal admission, ordinary source check, IR cover proof and
+#608 continuation check remain mandatory. The selector pins the executed IR,
+including the two call sites. Any mismatch stops the run without fallback.
+
+Read `IssuerStatement.lean` for the unconditional guarantee. The same
+parent identity, wire, typed packet and sites must survive re-reading.
+The result is a four-entry closure with deadlock checking enabled, the
+written `State::inv` request, source safety and a four-row source closure
+containing every reachable source state. There is no general terminal
+translation, trace, liveness or other-model guarantee. The Rust capture,
+inventory export, decoding and quotation, file custody, SHA-256 checks and
+response rendering remain trusted.
+
+The private provider changes only the import in the staged RustSearchVerify
+template. IssuerAudit checks the endpoint shape, its 17-module statement
+allowlist and the pending-only policy. It separately checks axioms and the
+full proof and import closures for legacy translation dependencies.
+The allowlist is a draft for human review. No installed route consumes
+`prototype.json`, even after a successful audit.
+
+1. Use the checker-free `just install` and `just capture` recipes above for
+   two fresh runs. Retain each packet digest from its Rust transcript.
+2. For each capture run `just issuer EXPORTER LIB LANE LEAN OUT/terminal WORK PACKET_SHA256`
+   with a new private work directory. Keep the two work directories separate.
+3. Run `just issuer-controls LIB LANE LEAN FIRST_WORK SECOND_WORK OUT` with a
+   fresh output directory. The original gate must pass. A second invocation,
+   a moved call site, the original binds and a recording envelope must fail
+   independently of the selector.
+
+Stop before installation pending independent review and Josh's #577 signature.

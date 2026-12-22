@@ -117,3 +117,10 @@ installed-tests cargo_guard out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     mkdir "$VRAI_B3_SCRATCH"
     python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-installed certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture
+
+# Private only. Supply the packet SHA-256 printed by the checker-free capture test.
+issuer exporter lib lane lean folder work digest:
+    python3 -B issuer.py "{{exporter}}" "{{lib}}" "{{lane}}" "{{lean}}" "{{folder}}" "{{work}}" "{{digest}}" vrai.handshake-source/1
+
+issuer-controls lib lane lean first second out:
+    python3 -B issuer_controls.py "{{lib}}" "{{lane}}" "{{lean}}" "{{first}}" "{{second}}" "{{out}}"
