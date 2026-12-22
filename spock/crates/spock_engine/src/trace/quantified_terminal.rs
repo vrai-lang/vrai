@@ -83,8 +83,8 @@ fn restored_quantified_choice_requires_original_call_sites() {
     assert_eq!(accepted, [false, false], "accepted stripped calls or shifted argument");
 }
 
-fn paired(source: &str, model: &str) -> (Program, Program, Vec<Row>) {
-    let p = spock_types::load("input.spock", source, Some(model)).unwrap();
+fn paired(path: &str, source: &str, model: &str) -> (Program, Program, Vec<Row>) {
+    let p = spock_types::load(path, source, Some(model)).unwrap();
     let before = rows(&p);
     let q = p.quantified_terminal_choice().expect("identity calls under a type choice");
     let restored = restore(&p, &q).unwrap();
@@ -98,7 +98,7 @@ fn paired(source: &str, model: &str) -> (Program, Program, Vec<Row>) {
 
 #[test]
 fn every_reachable_row_and_both_enabled_decisions() {
-    let (p, q, graph) = paired(SOURCE, "three_rms");
+    let (p, q, graph) = paired("tcommit.spock", SOURCE, "three_rms");
     assert_eq!(graph.len(), 34);
     assert_eq!(graph.iter().map(|r| r.edges.len()).sum::<usize>(), 93);
     // One init yield precedes the next sites. Number all syntactic leaves,
@@ -171,7 +171,7 @@ fn every_reachable_row_and_both_enabled_decisions() {
 fn duplicates_and_first_fault_are_observable() {
     let ready = SOURCE.replace("rm -> Working", "rm -> Prepared");
     let duplicate = ready.replace("rm, Aborted", "rm, Committed");
-    let (_, _, graph) = paired(&duplicate, "three_rms");
+    let (_, _, graph) = paired("duplicate.spock", &duplicate, "three_rms");
     assert_eq!(graph[0].edges.len(), 6);
     for pair in graph[0].edges.chunks_exact(2) {
         assert_eq!(pair[0].fields, pair[1].fields);
@@ -184,7 +184,7 @@ fn duplicates_and_first_fault_are_observable() {
         (1, "rm, Aborted)", "rm, if 1 / 0 == 0 { Aborted } else { Working })"),
     ] {
         let source = ready.replace(expr, replacement);
-        let (_, _, graph) = paired(&source, "three_rms");
+        let (_, _, graph) = paired("fault.spock", &source, "three_rms");
         assert_eq!(graph[0].edges.len(), prefix);
         let (msg, span, _) = graph[0].fault.as_ref().expect("division fault");
         assert!(msg.contains("zero"), "{msg}");
@@ -247,7 +247,7 @@ fn independent_three_way_helper_preserves_disabled_middle_site() {
             deadlock = false;
         }
     "#;
-    let (_, q, graph) = paired(src, "small");
+    let (_, q, graph) = paired("counter.spock", src, "small");
     assert_eq!(graph.len(), 2);
     assert_ne!(q.terminal_calls[0].call, q.terminal_calls[1].call);
     assert_eq!(graph[0].edges.len(), 8);

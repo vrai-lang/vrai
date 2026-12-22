@@ -6,6 +6,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 F = HERE.parent / "f0029"
@@ -44,8 +45,10 @@ def validate(out: Path, model: str) -> tuple[dict, bytes]:
     require(report["order"]["packet_sha256"] == digest and raw["schema"] == "vrai.rust-search/3"
             and raw["requested"] == raw["observed"] and raw["requested"]["run"] == report["invocation"]
             and raw["contract"] == report["claim"]["contract"], "wrong packet binding")
-    source = READY["MODELS"]["mc"][0] if model == "mc" else ORDER["FIXTURES"] / "b0_bad.spock"
-    code = 0 if model == "mc" else 12
+    if model == "b0_bad":
+        source, code, count, invariant = ORDER["FIXTURES"] / "b0_bad.spock", 12, 2, "Lamps::daylight"
+    else:
+        source, code, count, invariant = READY["MODELS"][model]
     normal, original = ORDER["execute"](install / "spock", source, model, code)
     program = raw["program"]
     require(normal == ORDER["stable"](report["engine"]["report"]) and raw["exit"] == code
@@ -65,7 +68,28 @@ def validate(out: Path, model: str) -> tuple[dict, bytes]:
                 and [r["obligation"] for r in evidence["mandatory"]] == raw["mandatory"]
                 and all(r["certified"]["status"] == "established" for r in evidence["mandatory"]),
                 "wrong certified inventory")
-    READY["check_issuer"](report, model, digest, seal, code, 4 if model == "mc" else 2, "Lamps::daylight")
+    elif model == "three_rms":
+        # Compare all source positions and helper bodies against the independent
+        # differential capture, including the filenames erased by semantic decoding.
+        src, expanded, rows = json.loads((out / "quantified/rows.json").read_bytes())
+        encode = READY["CASES"]["encode"]
+        require(original == src and program == expanded and binds(src) == 2
+                and len(program["terminal_calls"]) == 2 and not program["model"]["deadlock"]
+                and raw["requested"]["entry"] == source.name
+                and raw["requested"]["graph"] == "49bdc2f8876f9ad784aefeae79dec51afaf32e825cf4b2f372488c120ec14bff",
+                "quantified source or expansion mismatch")
+        require(len(rows) == len(raw["cover"]) == count
+                and len({encode(s) for s, _ in rows}) == count
+                and {encode(s) for s, _ in rows} == set(map(encode, raw["cover"]))
+                and sum(len(edges) for _, edges in rows) == normal["generated"] - 1 == 93,
+                "quantified closure differs from ordered replay")
+        evidence = report["evidence"]
+        require([r["key"]["name"] for r in evidence["claims"]] == [invariant]
+                and raw["mandatory"] == ["initialization", "type_checks"]
+                and [r["obligation"] for r in evidence["mandatory"]] == raw["mandatory"]
+                and all(r["certified"]["status"] == "established" for r in evidence["mandatory"]),
+                "wrong quantified inventory")
+    READY["check_issuer"](report, model, digest, seal, code, count, invariant)
     require(report["verdict"] == ("certified" if code == 0 else "certified_violation")
             and report["evidence"]["certification"]["scope"] == "source_model", "wrong verdict or scope")
     return original, packet
@@ -90,6 +114,21 @@ def audit(out: Path, model: str) -> None:
     subprocess.run([lean, "-j1", "-M16384", "-DwarningAsError=true", "InstalledAudit.lean"],
                    env={"LEAN_PATH": f"{work}:{checker / 'modules'}"}, cwd=work, check=True)
     print(model, digest, result)
+
+
+def quantified_refusals(out: Path) -> None:
+    cli = out / "install/spock"
+    source = READY["MODELS"]["three_rms"][0]
+    with TemporaryDirectory() as tmp:
+        altered = Path(tmp).resolve() / source.name
+        altered.write_bytes(source.read_bytes() + b"\n")
+        program = ORDER["check"](cli, altered, "three_rms", 0, False)
+        require(binds(program) == 2, "altered graph lost its continuations")
+    ORDER["enabled_through_bind"](cli)
+    for fixture, model, code in (("continuation", "bounded", 0),
+                                 ("continuation", "stationary", 12),
+                                 ("continuation_identity", "test", 12)):
+        ORDER["check"](cli, ORDER["FIXTURES"] / (fixture + ".spock"), model, code, False)
 
 
 def controls(out: Path) -> None:
@@ -119,5 +158,7 @@ if __name__ == "__main__":
     directory = Path(sys.argv[1]).resolve()
     if sys.argv[2] == "controls":
         controls(directory)
+    elif sys.argv[2] == "quantified-refusals":
+        quantified_refusals(directory)
     else:
         audit(directory, sys.argv[2])

@@ -170,3 +170,34 @@ a simultaneous pair. It trusts the input loader, VM observation,
 site numbering, JSON decoding and quotation. It proves neither source
 authentication nor reachability completeness. Installed certification
 requires a separate decision and compiler-input binding.
+
+## Quantified terminal calls, installed CP2
+
+The experimental `experimental-quantified-installed` CLI opts into one
+additional recording input. The generic family provider consumes the
+expanded program through the existing /3 path. No new verdict rule is
+needed. The graph pin limits selection. It does not establish safety.
+
+| Case | Required observation |
+| --- | --- |
+| QT-4 | After recording preflight, select only unchanged tcommit.spock, three_rms, deadlock off, matching graph. Reproduce the complete program from the original, snapshot and child compiler inputs. Preserve both site records and eliminate both binds. |
+| QT-5 | Compare the full original and expanded programs to QT-1, match all 34 cover states and 93 next emissions (94 generated including initialization). Replay the exact issued packet, check the receipt and audit Run.verified for State::consistent, initialization and type checks. |
+| QT-6 | Reject crossed calls or issuer, changed argument, missing sites, shortened cover and residual binds. A byte-only graph edit preserves the engine result and yields strict exit 15 without a claim. |
+| QT-7 | Kernel reduction must rename both alternatives under a choice. Alias.renameList computes structurally and renameList_eq_map proves the list semantics used by eval_renameA. |
+
+Use fresh absolute directories OUT and RAW. Here, run `just quantified-stage OUT`,
+`just quantified-build OUT`, then `just quantified MODULES LEAN OUT/quantified`
+with MODULES at OUT/install/checker/modules and LEAN named by
+OUT/install/checker/tools. Run `just installed-run OUT three_rms`,
+`just quantified-tests OUT` and `just quantified-refusals OUT`. The same
+installation accepts the existing mc and b0_bad installed-run controls.
+Use `just quantified-build RAW unsealed`, `just order RAW` and
+`just quantified-legacy RAW` for the capture-only matrix and incompatible
+profiles. The original installed-controls recipe targets the earlier CLI
+that withholds three_rms.
+
+The recording proof uses production translation dependencies excluded by
+B0. The separate ordered VM replay and installed proof share inputs
+checked by the audit script. File custody, observation, decoding and tool
+identity remain trusted. No general continuation support, deadlock claim
+for three_rms, signed statement or release authority follows.
