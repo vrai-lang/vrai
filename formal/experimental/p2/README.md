@@ -1,4 +1,4 @@
-# F0029 experimental expression checkpoint for #602
+# F0029 experimental expression and terminal action checkpoints for #602
 
 The consumer is the strict B1 source compiler. This overlay leaves the
 419-object library, provider, selector and receipt contracts frozen.
@@ -39,16 +39,33 @@ Seed 1 over four steps gave the same cycle, but producer, consumer,
 producer, consumer became four next labels. This binary emitted no
 execution capture. The source comparison is diagnostic only.
 
-The ops-tail test isolates the IR change in memory on a fresh lowering.
-Keep it as a negative control. Do not ship plain inlining. A future
-design must preserve the helper identity and call span at each arm,
-for example through a reviewed terminal action invocation with no
-continuation. That changes the shared IR and needs separate agreement.
-Both parent Local::load and child suite::load converge at load_parsed.
-Any new representation must reach both before execution, survive IR
-validation and metadata recomputation, and agree with the actual compiler
-input emitted in spock_engine/src/search.rs. Never substitute a checker-only
-program. Retain every existing Bind refusal for both outcomes.
+## CP1 and CP2 review criteria
+
+| ID | Required observation | Author evidence pending independent review |
+|---|---|---|
+| P2-1 | The original two updates and predicate are admitted with checked scalar semantics. | ScalarControls and the generic ScalarCompile emission proof. |
+| P2-2 | The four declarations retain their order. Each terminal self call resolves uniquely and pays for its complete expansion. | Terminal.admit retains the ordered layout and a proof of the aggregate bound. TerminalControls checks the pinned graph, both call and receiver spans, one initial state, and the checked machine choice of the two parameterless helper bodies. |
+| P2-3 | The program supplied to the experimental VM has zero binds. Its four-state cycle, labels, source sites and first violation on a broken variant survive. | The terminal recipe compares original, expanded and serialized programs. Plain copying gives four next labels. Expanding with naming frames gives producer, consumer, producer, consumer. |
+| P2-4 | Nonidentity continuations, residual binds, stale targets and mismatched sites fail closed. A disabled engine rejects terminal metadata. | Both Cargo configurations and the Lean resolution controls. |
+
+The experimental Rust constructor accepts a root choice of direct self
+calls with a single self slot per helper. The result retains the declaration
+table and result-local spans. Each arm holds the expanded body. Its ordered
+invocation records the target and the call and receiver sites. The VM
+compiles that arm with the target's naming frame. The default build
+recognizes the metadata so it can refuse it. Ordinary programs omit it.
+
+The Rust checks establish internal consistency. Authenticating against
+the original graph still requires an independent source-to-execution
+comparison. The Lean expansion theorem covers parameterless machine
+calls. The Rust differential covers this fixture on the VM. Neither
+establishes a general source-to-Rust simulation.
+
+The next gate must bind this lowering at load_parsed in both parent and
+child to the exact compiler input captured in search.rs, including ordered
+targets and spans. Check the cover and kernel against that input. Keep
+every #608 Bind refusal for both outcomes. No installed path selects
+this experiment or issues a receipt for it.
 
 ## Guarded Ops packet
 
@@ -59,10 +76,10 @@ elapsed times and guard peaks. No publishing or activation.
 | Recipe | Inputs and acceptance |
 |---|---|
 | `just preflight EXPORTER` | Existing absolute surface_ast_dump path. Verify source, export digest and import order. No build. |
-| `just ops-tail CARGO_GUARD` | Fleet cargo_guard.py absolute path, one targeted spock_engine test. Require both validations, the original two binds, candidate zero binds, the four-state cycle and changed action IDs. |
-| `just ops-lean EXPORTER LIB LANE LEAN` | Absolute paths to inventory exporter, verified CP4 419-object library, fleet lane_lean.py and stock Lean 4.37.0 binary. Require four successful guarded modules, no warnings and only standard axioms for compile and original_admission. |
+| `just ops-tail CARGO_GUARD` | Fleet cargo_guard.py absolute path, two default tests for plain inlining and disabled-engine refusal. |
+| `just terminal CARGO_GUARD` | Same guard, four tests with experimental-terminal-actions enabled. |
+| `just ops-lean EXPORTER LIB LANE LEAN` | Absolute paths to inventory exporter, verified CP4 419-object library, fleet lane_lean.py and stock Lean 4.37.0 binary. Require six guarded modules, no warnings and only standard axioms for compile, original_admission, expand, original, loaded and expanded. |
 
 Stop on a pin mismatch or first failed module. Retain diagnostics.
-The two guarded jobs are independent. A successful packet still needs
-independent review before CP1 acceptance. CP2 must integrate the reader
-into action updates, predicate construction and aggregate cost proofs.
+Run the Cargo configurations sequentially. Independent review covers
+P2-1 through P2-4 together before acceptance.

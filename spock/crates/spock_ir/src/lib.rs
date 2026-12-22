@@ -34,6 +34,7 @@ mod probability;
 pub mod rational;
 pub mod sroa;
 mod subaction;
+pub mod terminal;
 mod trace;
 mod validate;
 mod value;
@@ -88,6 +89,10 @@ pub struct Program {
     pub consts: Vec<Const>,
     pub fns: Vec<Function>,
     pub actions: Vec<Action>,
+    /// Experimental terminal invocations, in root next-arm order. The
+    /// step tree stores their checked expansion for ordinary IR readers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_calls: Vec<terminal::Invocation>,
     /// The struct every state is a value of.
     pub state: TypeId,
     pub model: Model,

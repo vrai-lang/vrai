@@ -1,4 +1,4 @@
-"""Private CP1 source preflight and guarded Lean packet. No installation."""
+"""Private P2 source preflight and guarded Lean packet. No installation."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -13,7 +13,7 @@ import build  # noqa: E402
 SPEC = ROOT / "spock/specs/two_phase_handshake.spock"
 SOURCE = "d5bc8e8bb4c208e727e7c842fc221a67c79dbc59e85bf112aa00014d87770fce"
 GRAPH = "33ed9eb9017abe2867c527299e7d7fa956c4ae7f92b8104aa1c5bf367c981f24"
-MODULES = ("ScalarExtension", "ScalarPair", "ScalarCompile", "ScalarControls")
+MODULES = ("ScalarExtension", "ScalarPair", "ScalarCompile", "ScalarControls", "Terminal", "TerminalControls")
 
 
 def preflight(exporter: Path) -> bytes:
@@ -29,7 +29,7 @@ def preflight(exporter: Path) -> bytes:
             if line.startswith("import ") and line[7:] not in available:
                 raise ValueError(f"{name}: unresolved import {line}")
         available.add(name)
-    print(f"CP1 source {SOURCE}, graph {GRAPH}, {len(MODULES)} modules", flush=True)
+    print(f"P2 source {SOURCE}, graph {GRAPH}, {len(MODULES)} modules", flush=True)
     return graph
 
 

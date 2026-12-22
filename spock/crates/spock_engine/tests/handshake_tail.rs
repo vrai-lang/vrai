@@ -1,4 +1,4 @@
-//! F0029, #608. Negative control for plain tail inlining. Neither program
+//! F0029, #608. Compare plain inlining and terminal invocations. No program
 //! enters a certificate provider. Keep the original bind-bearing input.
 use spock_engine::walk::Walk;
 use spock_engine::{Backend, Options, Outcome, Value, check_on, walk};
@@ -75,4 +75,91 @@ fn copying_tail_bodies_preserves_the_cycle_but_loses_action_identity() {
         ]
     );
     assert_eq!(cycle(&candidate), [original.model.next; 4]);
+}
+
+#[cfg(feature = "experimental-terminal-actions")]
+#[test]
+fn terminal_calls_keep_the_cycle_action_ids_and_source_sites() {
+    let original = spock_types::load("two_phase_handshake.spock", SOURCE, Some("mc")).unwrap();
+    let terminal = original.terminal_choice().unwrap();
+    assert_eq!(bind_count(&terminal), 0);
+    assert_eq!(cycle(&terminal), cycle(&original));
+    assert_eq!(terminal.files, original.files);
+    assert_eq!(terminal.fns, original.fns);
+    assert_eq!(terminal.total_actions, terminal.compute_total_actions());
+    assert_eq!(terminal.terminal_calls.len(), 2);
+    for (site, name) in terminal.terminal_calls.iter().zip(["producer_step", "consumer_step"]) {
+        let call = &SOURCE[site.call.lo as usize..site.call.hi as usize];
+        assert_eq!(call, format!("self.{name}()"));
+        assert_eq!(&SOURCE[site.receiver.lo as usize..site.receiver.hi as usize], "self");
+        assert_eq!(terminal.actions[site.target.index()], original.actions[site.target.index()]);
+    }
+    let mut restored: Program =
+        serde_json::from_slice(&serde_json::to_vec(&terminal).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(cycle(&restored), cycle(&original));
+    let mut forged = restored.clone();
+    forged.terminal_calls[0].receiver.hi -= 1;
+    assert!(forged.validate().is_err());
+    forged = restored.clone();
+    forged.terminal_calls[0].target = forged.terminal_calls[1].target;
+    assert!(forged.validate().is_err());
+    restored.terminal_calls.swap(0, 1);
+    assert!(restored.validate().is_err());
+    assert_eq!(bind_count(&original), 2);
+}
+
+#[cfg(feature = "experimental-terminal-actions")]
+#[test]
+fn terminal_lowering_rejects_nonidentity_and_nested_binds() {
+    let p = spock_types::load("two_phase_handshake.spock", SOURCE, Some("mc")).unwrap();
+    let next = p.model.next.index();
+    let mut changed = p.clone();
+    let Step::Any(arms) = &mut changed.actions[next].body else { panic!("expected choice") };
+    let Step::Bind { then, .. } = &mut arms[0] else { panic!("expected bind") };
+    let Step::Yield(out) = then.as_mut() else { panic!("expected yield") };
+    out.kind = ExprKind::Local(LocalId(0));
+    changed.validate().unwrap();
+    assert!(changed.terminal_choice().is_err());
+    let mut nested = p.clone();
+    let mut other = p.actions[next].clone();
+    other.name = "State::other".into();
+    nested.actions.push(other);
+    nested.validate().unwrap();
+    assert!(nested.terminal_choice().is_err());
+}
+
+#[cfg(not(feature = "experimental-terminal-actions"))]
+#[test]
+fn disabled_engine_refuses_terminal_metadata_instead_of_discarding_it() {
+    let p = spock_types::load("two_phase_handshake.spock", SOURCE, Some("mc")).unwrap();
+    let mut candidate = inline_fixture(&p);
+    let Step::Any(arms) = &p.actions[p.model.next.index()].body else { panic!("choice") };
+    for arm in arms {
+        let Step::Bind { action, args, then, .. } = arm else { panic!("bind") };
+        let Step::Yield(out) = then.as_ref() else { panic!("yield") };
+        candidate.terminal_calls.push(spock_ir::terminal::Invocation {
+            target: *action,
+            call: out.span,
+            receiver: args[0].span,
+        });
+    }
+    let restored: Program =
+        serde_json::from_slice(&serde_json::to_vec(&candidate).unwrap()).unwrap();
+    assert_eq!(restored.terminal_calls, candidate.terminal_calls);
+    let outcome = check_on(&restored, &Options::default(), Backend::Vm).outcome;
+    assert!(matches!(outcome, Outcome::Error { .. }), "{outcome:?}");
+}
+
+#[cfg(feature = "experimental-terminal-actions")]
+#[test]
+fn terminal_calls_keep_the_first_invariant_violation_and_its_trace() {
+    let broken = SOURCE.replace("self.p in {0, 1}", "self.p in {0, 0}");
+    let original = spock_types::load("broken.spock", &broken, Some("mc")).unwrap();
+    let terminal = original.terminal_choice().unwrap();
+    let options = Options { workers: 1, ..Options::default() };
+    let violation = check_on(&original, &options, Backend::Vm).outcome;
+    assert!(matches!(&violation, Outcome::InvariantViolated { trace, .. }
+        if trace.len() == 2 && trace[1].action == Some(terminal.terminal_calls[0].target)));
+    assert_eq!(check_on(&terminal, &options, Backend::Vm).outcome, violation);
 }

@@ -31,7 +31,8 @@ impl Program {
     pub fn validate(&self) -> Result {
         let v = Validator { program: self };
         v.tables()?;
-        v.model()
+        v.model()?;
+        self.validate_terminal_calls()
     }
 }
 

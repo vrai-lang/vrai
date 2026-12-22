@@ -8,3 +8,6 @@ ops-lean exporter lib lane lean:
 
 ops-tail cargo_guard:
     python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock_engine --test handshake_tail
+
+terminal cargo_guard:
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock_engine --features experimental-terminal-actions --test handshake_tail
