@@ -1,0 +1,24 @@
+# Absolute paths. Use the D1 tree at e14e88923 and a fresh output directory.
+audit d1 runner packets merged out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dep={{quote(d1)}}/formal/experimental/b0dep
+    packets={{quote(packets)}}
+    merged={{quote(merged)}}
+    out={{quote(out)}}
+    pins="$PWD/packets.sha256"
+    (cd "$packets" && shasum -a 256 -c "$pins")
+    mkdir "$out"
+    cp "$dep/b0-legacy.list" "$out/"
+    for model in b0_safe b0_bad; do
+        config="$out/$model.conf"
+        cp b0-v1-source.conf "$config"
+        printf '\ninventory %s/%s.inventory\n' "$PWD" "$model" >> "$config"
+        python3 -B "$dep/dep_audit.py" audit {{quote(runner)}} \
+            "$packets/$model:$merged" "$config" "$out/$model"
+        cmp "$model.inventory" "$out/$model/inventory.txt"
+        echo "$model exit 0, inventory identical"
+    done
+
+unit d1:
+    python3 -B {{quote(d1)}}/formal/experimental/b0dep/dep_audit_test.py -v

@@ -33,9 +33,9 @@ including withheld results and repeated invariant requests.
 
 `B0V1Reading` is a downstream statement for review. The source branch
 projects only closure and named invariant results. A blocked path has no
-B0 summary. The integrated statement and alias-aware dependency inventories
-need fresh #577 human review. The signature on `cd26ecc94` covers only
-that revision.
+B0 summary. Josh Vera's [fresh #577 sign-off](../formal/experimental/b0dep/b0-v1-source/README.md)
+covers the integrated statement and alias-aware inventories at `fbe4a8f26`
+only. The signature on `cd26ecc94` remains specific to that revision.
 
 ### Elaboration
 
