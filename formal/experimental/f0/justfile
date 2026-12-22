@@ -67,7 +67,7 @@ stock-ledger out lane lean dump: (conservation out lane lean dump)
     for name in invalid fault weak; do
         "{{dump}}" "$name.spock" > "$name.json"
     done
-    for m in SemFrameInductive StockInput ReaderControls Stock{Diagnostic,Controls,Audit}; do
+    for m in SemFrameInductive StockInput ReaderControls Stock{Diagnostic,Controls} InheritedFrame Lost{Unit,Controls} StockAudit; do
         echo "$m"
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \

@@ -6,7 +6,7 @@ directory, lane guard, Lean binary and AST dumper as `conservation`. It exports
 the unchanged `spock/examples/stock_ledger.spock` from the repository root.
 The parser export remains an input to Lean.
 
-## Two statements about the same input
+## Two statements about conserved
 
 * `Stock.source_gap` and `Stock.unavailable` preserve the CP2 refusal.
   `SourceSem.load` rejects the setting at line 39 before initialization.
@@ -35,6 +35,29 @@ on valid rows the strengthening holds exactly when both declared predicates
 evaluate successfully to true. The existing symbolic step bridge covers
 the action calls and local credit binding.
 
+## Checked replay for lost_unit
+
+`InheritedFrame` accepts one uniquely resolved parent and literal Bool or
+checked Int overrides of existing bindings. Each override replaces its parent
+slot, matching the bounded case of the [Rust resolver](../../../../spock/crates/spock_types/src/lower.rs#L943-L979).
+The child may also carry one opaque `expect` setting. Other child entries,
+ambiguous or cyclic inheritance, deeper chains and invalid overrides are
+refused. The inherited strengthening passes through the same metadata reader.
+No assumption of inductiveness is needed to check a violation.
+
+`Stock.LostUnit.lost_unit` proves `ViewViolation` on the unchanged export.
+It connects the projection to `SourceSem.checkViolation_sound` on the
+operational graph. The supplied witness reserves one unit, then cancels
+without credit, moving from (2, 0) through (1, 1) to (1, 0). Replay checks
+both edges, the clean prefix and the first failure. Slot 0 is conservation.
+The capacity predicate still holds. `replay_independent` proves the same
+violation with the expectation removed or replaced by any expression.
+The original loader still refuses the model base.
+
+`LostControls` tests six inheritance errors, seven binding and metadata errors,
+a skipped step and a wrong slot. With a true override the witness fails and
+the proof for conserved also establishes safety of the projected child.
+
 ## Controls and isolation
 
 `ReaderControls` mutates the quoted AST to exercise malformed entries,
@@ -50,5 +73,4 @@ also exports three source mutations.
 `StockAudit` checks theorem dependencies. Recheck both signed packets with
 the [D1 unit and audit recipes](../../b0dep/b0-v1-source/README.md).
 The certification driver would need separate admission and trust review before
-using this proof strategy. Inheritance, overrides and `lost_unit` replay remain
-outside this experiment.
+using this proof strategy.
