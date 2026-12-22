@@ -201,3 +201,34 @@ B0. The separate ordered VM replay and installed proof share inputs
 checked by the audit script. File custody, observation, decoding and tool
 identity remain trusted. No general continuation support, deadlock claim
 for three_rms, signed statement or release authority follows.
+
+## Isolated structural replay of a quantified cover
+
+Use `just structural COLD OUT LEAN PACKET_SHA256` here. COLD contains the
+installed CP2 three_rms and mc audits and the quantified rows from the
+same build. Supply the independently retained three_rms packet digest,
+the Lean binary used by that installation and a fresh output path.
+The recipe reuses hash-checked shared objects, omits Pipeline.Surface.Tr
+and Pipeline.Surface.Verify, and compiles the existing RustSearchVerify
+template with a private provider import. It copies only the generic
+recursion proofs from FamilyRecursion and RustSearchEdges. The ordinary
+source checker must reproduce the proposed reference graph.
+
+| Gate | Evidence |
+| --- | --- |
+| CP1 | MapRows.layout compares the state field, atom domain and nullary variant declarations in order. Every row and target has a total ordered map with in-range tags. |
+| CP2 | MapCorrespondence checks initialization, predicates and raw successor lists against SourceSem and both IR programs. QuantifiedRows retains named sites, keys and both simultaneous alternatives. |
+| CP3 | MapClosure.structural derives checkSafe from positional projection, ordered steps, disabled deadlock and closure on projected targets. Only the closure test discards duplicates. The result includes ordinary checker acceptance, engine scope and slot agreement. |
+| CP4 | Run.verified re-reads the packet. Run.source_safe projects SourceSem.Safe. MapAudit checks the compiled roots for standard axioms and zero legacy constants and imports. |
+
+MapControls rejects a duplicate map key with unchanged arity and shows
+that deleting one simultaneous yield preserves the cover and schema but
+contradicts ordered correspondence. The final gate must also fail its
+kernel equality when given the valid handshake packet after the provider
+has compiled. See OUT/cross/refusal.log and OUT/verified-{constants,imports}.json.
+
+This checks the encountered rows of a pinned finite instance. The source
+graph, VM observation, site numbering, decoding, quotation and byte custody
+remain trust boundaries. The recording tag describes the input's origin.
+The structural result is private and produces no new receipt. Driver
+selection and the #577 contract remain unchanged.

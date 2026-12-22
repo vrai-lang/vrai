@@ -187,3 +187,7 @@ quantified-legacy out:
     cd ../../../spock
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{out}}/target}"
     cargo +1.97 test --offline --locked -j 3 -p spock-cli --bin spock --features experimental-quantified-installed certified_strict::search:: -- --include-ignored --skip crossed_issuers --skip quantified_packet_binds --test-threads=1 --nocapture
+
+# Non-issuing. Use the reviewed CP2 capture and an empty output location.
+structural cold out lean digest:
+    python3 -IB structural/replay.py "{{cold}}" "{{out}}" "{{lean}}" "{{digest}}"
