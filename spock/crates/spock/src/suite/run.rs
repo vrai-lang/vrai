@@ -311,6 +311,21 @@ fn explicit(
     cache: Option<&spock_check::Session<'_>>,
     gpu: bool,
 ) -> CaseRun {
+    // Only the private P2 test parent requests this lowering. The ordinary
+    // strict launcher clears the environment and never sends this marker.
+    #[cfg(feature = "experimental-p2-capture")]
+    let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
+        && std::env::var_os("VRAI_P2_TERMINAL").is_some()
+        && !gpu
+        && cache.is_none()
+    {
+        match loaded.program.terminal_choice() {
+            Ok(program) => Loaded { program, ..loaded },
+            Err(_) => loaded,
+        }
+    } else {
+        loaded
+    };
     if let Some(message) = view_refusal(&loaded.program) {
         let problem = FileProblem {
             message: message.to_owned(),

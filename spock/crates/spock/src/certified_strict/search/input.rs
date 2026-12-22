@@ -147,6 +147,11 @@ impl Inputs {
         let local = Local::load(s).map_err(failure)?;
         let mut program = local.program;
         program.files = local.names.files.clone();
+        // Repeat independently on the original and frozen source at every recheck.
+        #[cfg(all(test, feature = "experimental-p2-capture"))]
+        if env.contains_key("VRAI_P2_TERMINAL") {
+            program = program.terminal_choice()?;
+        }
         program.validate()?;
         ensure!(program.total_actions == program.compute_total_actions(), "derived actions differ");
         let m = &program.model;

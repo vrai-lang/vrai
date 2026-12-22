@@ -11,3 +11,62 @@ ops-tail cargo_guard:
 
 terminal cargo_guard:
     python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock_engine --features experimental-terminal-actions --test handshake_tail
+
+# Non-issuing installation. Copy each binary before releasing it to the next stage.
+install cargo_guard target out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset VRAI_CAPTURE VRAI_B3_SEAL VRAI_P2_TERMINAL
+    mkdir -m 700 "{{out}}/install"
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "{{target}}/examples/surface_ast_dump" "{{out}}/install/"
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock-cli --bin spock --features experimental-p2-capture
+    cp "{{target}}/spock" "{{out}}/install/"
+    git rev-parse HEAD > "{{out}}/install/build.txt"
+
+capture cargo_guard out:
+    VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}" python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-capture p2_terminal_capture -- --ignored --nocapture
+
+cross exporter lib lane lean folder digest:
+    python3 -B ops.py "{{exporter}}" --verify "{{lib}}" "{{lane}}" "{{lean}}" --capture "{{folder}}" "{{digest}}"
+
+order out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir "{{out}}/b0"
+    for model in b0_safe b0_bad; do
+        git show "07ae57dfc5d76d524bf985696cddca3f0656eeab:spock/crates/spock/tests/fixtures/$model.spock" > "{{out}}/b0/$model.spock"
+    done
+    git show d7835e706d3358e66556e932c00558eaa9448982:formal/experimental/semantics/fixtures/write_read.spock > "{{out}}/write_read.spock"
+    python3 -IB ../f0029/rust_search_order.py "{{out}}/install" --b0 "{{out}}/b0" --read-back "{{out}}/write_read.spock" --observations "{{out}}/orders.json"
+
+strict-controls cargo_guard out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/controls"
+    mkdir "$VRAI_B3_SCRATCH"
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-capture certified_strict::search:: -- --include-ignored --test-threads=1 --nocapture
+
+legacy-controls cargo_guard target out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset VRAI_CAPTURE VRAI_B3_SEAL VRAI_P2_TERMINAL
+    mkdir "{{out}}/legacy"
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock_types --example ast_dump --features experimental-certified-run
+    cp "{{target}}/examples/ast_dump" "{{out}}/legacy/"
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock-cli --bin spock --features experimental-certified-run
+    cp "{{target}}/spock" "{{out}}/install/build.txt" "{{out}}/legacy/"
+    python3 -IB ../f0029/rust_order_legacy.py "{{out}}/legacy" "{{out}}"
+
+# Separate foundation library, never on the P2 proof search path.
+order-lean modules lane lean out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir "{{out}}/CertifiedRun"
+    cp ../certified/CertifiedRun/{Cover,Request,Proof,Driver}.lean "{{out}}/CertifiedRun/"
+    cp ../f0029/RustSearchOrderControls.lean "{{out}}/"
+    cd "{{out}}"
+    for name in Cover Request Proof Driver; do
+        python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true -o "CertifiedRun/$name.olean" "CertifiedRun/$name.lean"
+    done
+    python3 -B "{{lane}}" --lean-path "$PWD:{{modules}}" "{{lean}}" -j1 -M16384 -DwarningAsError=true RustSearchOrderControls.lean
