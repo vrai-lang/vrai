@@ -522,6 +522,12 @@ pub(crate) fn compile_with_options(
     tiered: bool,
 ) -> R<Compiled> {
     let CompileOptions { arms, gates, ops, por, exhaustive_from, observation } = opts;
+    if !program.terminal_calls.is_empty() {
+        if !cfg!(feature = "experimental-terminal-actions") {
+            return Err(Error::new("experimental terminal actions are disabled"));
+        }
+        program.validate().map_err(|e| Error::new(e.message).at(e.span))?;
+    }
     let model = &program.model;
     for def in &program.types {
         if matches!(def.kind, TypeDefKind::Abstract) {
@@ -1327,12 +1333,37 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
         self.actions.push(Frame { action: id, args: Vec::new(), names: true });
         let body = self.body(id);
-        self.step(&body, &mut scope, Yield::Emit)?;
+        self.entry_body(id, &body, &mut scope)?;
         self.actions.pop();
         self.emit(Inst::Ret);
         self.end_cur_memo(memo)?;
         self.check_size()?;
         Ok(Entry { at, result: 0 })
+    }
+
+    fn entry_body(&mut self, _id: ActionId, body: &Step, scope: &mut Scope) -> R<()> {
+        #[cfg(feature = "experimental-terminal-actions")]
+        if _id == self.p.model.next && !self.p.terminal_calls.is_empty() {
+            // Compile the validated expansion itself. Restore only the naming
+            // frame that the original tail bind supplied to Yield::Emit.
+            let Step::Any(arms) = body else {
+                return Err(Error::new("expected a terminal choice"));
+            };
+            let calls = &self.p.terminal_calls;
+            if arms.len() != calls.len() {
+                return Err(Error::new("terminal choice length changed"));
+            }
+            for (arm, call) in arms.iter().zip(calls) {
+                self.region(|c| {
+                    c.actions.push(Frame { action: call.target, args: Vec::new(), names: true });
+                    let emitted = c.step(arm, scope, Yield::Emit);
+                    c.actions.pop();
+                    emitted
+                })?;
+            }
+            return Ok(());
+        }
+        self.step(body, scope, Yield::Emit)
     }
 
     /// The model's `log` action, `(self, line) -> State`: from the current state, with the
