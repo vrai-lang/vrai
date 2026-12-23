@@ -1,18 +1,15 @@
-import V11Cert
+import V11Replay
 
 /-!
-# Reading the Rust engine's states
+# Checking a trace in spans
 
-Two untrusted readers. `engineStates` reads the tagged values of `spock check --certificate`.
-`rustTrace%` reads a counterexample of `spock check --json`, whose values carry no tags, under
-the state type of the model. Both only propose values of `V`. A trace becomes a violation
-only when the kernel has recomputed every step, every earlier check and the failure at the end.
-Nothing here searches.
+A trace comes from the Rust engine by way of `V11Hint`, which writes it as a certificate and
+notes where each step goes. This module has only the check. A trace becomes a violation when the
+kernel has recomputed every step, every earlier check and the failure at the end.
 -/
 
 namespace F0.V11
-open Lean Elab Term
-open SourceSem (Failure Res)
+open SourceSem (Failure)
 
 /-! ## The check
 
@@ -39,6 +36,9 @@ def StepAt (p : Program) (tr : List V) (k : Nat) : Prop :=
 
 /-- The `n` steps from position `i` hold. -/
 def Span (p : Program) (tr : List V) (i n : Nat) : Prop := ∀ k, k < n → StepAt p tr (i + k)
+
+/-- A trace of one state has no steps. -/
+theorem Span.none {p tr i} : Span p tr i 0 := fun _ h => absurd h (Nat.not_lt_zero _)
 
 theorem Span.join {p tr i n k} (a : Span p tr i n) (b : Span p tr (i + n) k) :
     Span p tr i (n + k) := by
@@ -129,147 +129,5 @@ theorem replayed {g m scope p f} {tr : List V} {n : Nat} (bound : Bound g m scop
     split at k
     · rename_i e; rw [e, of_decide_eq_true k]
     · cases k
-
-/-! ## Tagged values -/
-
-partial def V.ofEngine (j : Json) : Except String V := do
-  let .obj fields := j | throw "engine value"
-  let [(tag, x)] := fields.toList | throw "engine value"
-  let all := fun (j : Json) => do (← j.getArr?).toList.mapM V.ofEngine
-  match tag, x with
-  | "Bool", .bool b => pure (.bool b)
-  | "Int", .num ⟨z, 0⟩ => pure (.int z)
-  | "Atom", .arr #[_, i] => pure (.con (← fromJson? i) [])
-  | "Ctor", .arr #[_, i, vs] => pure (.con (← fromJson? i) (← all vs))
-  | "Struct", .arr #[_, vs] => pure (.con 0 (← all vs))
-  | "Tuple", vs => pure (.con 0 (← all vs))
-  | "Set", vs => pure (.list (← all vs))
-  | "Seq", vs => pure (.list (← all vs))
-  | "Map", .arr rows => .list <$> rows.toList.mapM fun
-    | .arr #[k, v] => do pure (.con 0 [← V.ofEngine k, ← V.ofEngine v])
-    | _ => throw "map entry"
-  | _, _ => throw s!"engine value {tag}"
-
-def engineStates (j : Json) : Except String (List V) := do
-  (← (← (← j.getObjVal? "certificate").getObjVal? "nodes").getArr?).toList.mapM V.ofEngine
-
-/-! ## Untagged values -/
-
-private def ofRes' {α} : SourceSem.Res α → Except String α
-  | .ok a => pure a
-  | _ => throw "source items"
-
-private def ofM {α} : M α → Except String α
-  | .ok a => pure a
-  | .error _ => throw "types"
-
-/-- The declarations of a model with its constants, as the loader sees them, and the name of the
-state type. A wrong answer here gives a wrong trace, which the kernel rejects. -/
-def stateEnv (g : Surface.Graph) (m : String) : Except String (Env × String × List Surface.ModelEntry) := do
-  let plan ← Loading.prepare g m
-  let (_, items) ← ofRes' (SourceSem.entryItems plan.view.graph)
-  let model ← ofRes' (SourceSem.selectModel m items)
-  let es := model.entries.filter fun | .refines .. => false | _ => true
-  let gs ← ofM (givens items es)
-  let env : Env := {
-    decls := ← ofM (declsOf items es)
-    aliases := aliasesOf items
-    waiting := gs.map (·.name)
-    funcs := callablesOf false items
-    acts := callablesOf true items }
-  let .ok env := constants gs.length { env with disordered := disorderedDecls env } gs | throw "constants"
-  let some (e, _) := SourceSem.setting es "init" | throw "init"
-  let some (o, _) := SourceSem.pair e | throw "init"
-  pure (env, o.text, es)
-
-/-- Read a value under its type, by the names the engine prints: a struct is an object, a
-constructor is its name or an object from its name to its payload, a map is a list of pairs. -/
-partial def V.ofTrace (env : Env) (t : Ty) (j : Json) : Except String V := do
-  let sorted := fun (vs : List V) => (vs.toArray.qsort fun v w => v.cmp w == .lt).toList
-  let fields := fun (fs : List (String × Ty)) (j : Json) => fs.mapM fun (x, t) => do
-    V.ofTrace env t (← j.getObjVal? x)
-  match t, j with
-  | .bool, .bool b => pure (.bool b)
-  | .int, .num ⟨z, 0⟩ | .nat, .num ⟨z, 0⟩ | .range _ _, .num ⟨z, 0⟩ | .bits _ _, .num ⟨z, 0⟩ =>
-    pure (.int z)
-  | .tuple ts, .arr vs => do
-    unless ts.length == vs.size do throw "tuple"
-    .con 0 <$> (ts.zip vs.toList).mapM fun (t, v) => V.ofTrace env t v
-  | .set t, .arr vs => do pure (.list (sorted (← vs.toList.mapM (V.ofTrace env t))))
-  | .seq t, .arr vs => do pure (.list (← vs.toList.mapM (V.ofTrace env t)))
-  | .map k v, .arr rows => do
-    pure (.list (sorted (← rows.toList.mapM (V.ofTrace env (.tuple [k, v])))))
-  | .opt _, .str "None" => pure (.con 0 [])
-  | .opt t, j => do pure (.con 1 [← V.ofTrace env t (← j.getObjVal? "Some")])
-  | .data i, j =>
-    let some (_, d) := nth env.decls i | throw "declaration"
-    let .ok sig := signature env i | throw "signature"
-    match d with
-    | .struct _ => .con 0 <$> fields (sig.headD []) j
-    | .atoms xs => named_ xs sig j
-    | .variant cs => named_ (cs.map (·.name.text)) sig j
-  | _, _ => throw s!"value {j.compress}"
-where
-  named_ (names : List String) (sig : List (List (String × Ty))) (j : Json) : Except String V := do
-    let (name, body) ← match j with
-      | .str x => pure (x, Json.null)
-      | .obj o => match o.toList with | [(x, b)] => pure (x, b) | _ => throw "constructor"
-      | _ => throw "constructor"
-    let some i := names.idxOf? name | throw s!"constructor {name}"
-    match sig[i]?.getD [] with
-    | [] => pure (.con i [])
-    | [("", t)] => pure (.con i [← V.ofTrace env t body])
-    | fs =>
-      if fs.all (·.1 == "") then
-        match ← V.ofTrace env (.tuple (fs.map (·.2))) body with
-        | .con _ vs => pure (.con i vs)
-        | _ => throw "payload"
-      else
-        .con i <$> fs.mapM fun (x, t) => do V.ofTrace env t (← body.getObjVal? x)
-
-/-- The engine names the invariant that fails. The slot is its place in the model, after the
-range check if there is one. -/
-def failureNamed (p : Program) (es : List Surface.ModelEntry) (j : Json) : Except String Failure := do
-  match ← j.getObjValAs? String "kind" with
-  | "deadlock" => pure .deadlock
-  | "invariant" => do
-    let name ← j.getObjValAs? String "name"
-    let .ok xs := listAt es "invariants" | throw "invariants"
-    let names := xs.filterMap fun e => (SourceSem.pair e).map fun (o, f) => s!"{o.text}::{f.text}"
-    let some i := names.idxOf? name | throw s!"invariant {name}"
-    pure (.predicateFalse (i + if p.bounded then 1 else 0))
-  | k => throw s!"outcome {k} is not a safety violation"
-
-/-- A trace as the engine reports it, first state first, and the failure it reports. -/
-def rustReport (graph model report : String) : IO (List V × Failure) := do
-  let g ← graphFile graph
-  let read : Except String (List V × Failure) := do
-    let .ok p := F0.V11.read g model | throw "the model does not load"
-    let (env, owner, es) ← stateEnv g model
-    let some d := declAt env owner | throw "state type"
-    let j ← Json.parse (← (pure report : Except String String))
-    let rows ← (← j.getObjVal? "trace").getArr?
-    let states ← rows.toList.mapM fun r => do V.ofTrace env (.data d) (← r.getObjVal? "state")
-    pure (states.reverse, ← failureNamed p es (← j.getObjVal? "outcome"))
-  match read with
-  | .ok r => pure r
-  | .error e => throw (.userError s!"trace: {e}")
-
-/-- `rustTrace% "graph.json" "model" "report.json"`: the states, last first. -/
-elab "rustTrace% " graph:str model:str report:str : term => do
-  return toExpr (← rustReport graph.getString model.getString (← IO.FS.readFile report.getString)).1
-
-elab "rustFailure% " graph:str model:str report:str : term => do
-  return toExpr (← rustReport graph.getString model.getString (← IO.FS.readFile report.getString)).2
-
-/-- `places% "graph.json" "model" "report.json" i n`: where each of the `n` steps from position
-`i` goes. A step that the model does not allow gets a place that the kernel will refuse. -/
-elab "places% " graph:str model:str report:str i:num n:num : term => do
-  let p := (← contextFile graph.getString model.getString).base
-  let (tr, _) ← rustReport graph.getString model.getString (← IO.FS.readFile report.getString)
-  let tr := (tr.drop i.getNat).take (n.getNat + 1)
-  return toExpr <| (tr.zip tr.tail).map fun (w, v) => match p.look v with
-    | .ok (ws, _) => (ws.findIdx? (w.same ·)).getD ws.length
-    | _ => 0
 
 end F0.V11

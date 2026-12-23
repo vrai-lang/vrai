@@ -22,6 +22,9 @@ JOBS = prove.JOBS
 BUILD, OUT, LEAN, DUMP, SPOCK = (Path(x).resolve() for x in sys.argv[1:6])
 SAFE = ("spock/specs/tcommit.spock", "three_rms")
 TRACE = ("spock/specs/stale_shrink.spock", "patient_too_short")
+HERE = Path(__file__).resolve().parent
+CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
+STARTS = HERE / "controls/starts.spock"
 ROWS = ("spock/specs/real_time_hour_clock.spock", "mc")
 
 
@@ -51,6 +54,32 @@ def hint(cwd: Path, *args: str) -> str:
     if code:
         raise SystemExit(said)
     return said
+
+
+def claim(model: str, slots: str, outcome: str) -> str:
+    return f'Claim graph "{model}" (.Full) [{slots}] (pendingOf graph "{model}") ({outcome})'
+
+
+def own(name: str, source: Path) -> Path:
+    """A directory with the graph of a control file that is not in the corpus."""
+    cwd = OUT / name
+    cwd.mkdir()
+    at = source.relative_to(HERE.parent)
+    (cwd / "graph.json").write_bytes(subprocess.check_output([DUMP, at], cwd=HERE.parent, timeout=90))
+    return cwd
+
+
+def tabled(cwd: Path, source: Path, model: str) -> dict[str, str]:
+    """Write `<model>.json` and `<model>_slots.json`. Returns the printed lines."""
+    for old in ("engine.json", "cert.json", "slots_.json"):
+        (cwd / old).unlink(missing_ok=True)
+    why = engine["states"](SPOCK, source, model, cwd)
+    assert not why, why
+    said = hint(cwd, "table", "graph.json", model, "engine.json")
+    hint(cwd, "slots", "graph.json", model, "0", "0", "1")
+    (cwd / "cert.json").rename(cwd / f"{model}.json")
+    (cwd / "slots_.json").rename(cwd / f"{model}_slots.json")
+    return dict(line.split("\t", 1) for line in said.splitlines())
 
 
 def subject(model: str, scope: str) -> str:
@@ -118,7 +147,7 @@ def safe(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
     target = next(i for i, s in enumerate(states) if s != states[at] and first == seat(len(states), i))
     lacking = states[:target] + [states[at]] + states[target + 1:]
     tampered = states[:target] + [change(states[target])] + states[target + 1:]
-    must(cwd, "Data", f"import V11Slice\nimport CanonicalQuote\n{FAST}{subject(SAFE[1], '-')}\n"
+    must(cwd, "Data", f"import V11Slice\n{prove.BASE}{FAST}{subject(SAFE[1], '-')}\n"
          'table "cert.json"\ndef all : Tree := tree% "cert.json"\n')
     whole = 'cover program all all (slots% "whole.json")'
     missing = stated("lacking", lacking)
@@ -222,42 +251,43 @@ def change(v: object) -> object:
 def trace(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
     cwd = setup("trace", TRACE, graphs)
     engine["report"](SPOCK, ROOT / TRACE[0], TRACE[1], cwd)
-    report = json.loads((cwd / "report.json").read_text())
-    steps = len(report["trace"]) - 1
-    at = f'"graph.json" "{TRACE[1]}"'
+    hint(cwd, "trace", "graph.json", TRACE[1], "report.json")
+    good = json.loads((cwd / "cert.json").read_text())  # last state first
+    places = json.loads((cwd / "places.json").read_text())
+    steps = len(good["states"]) - 1
 
     def told(name: str, edit: object) -> str:
-        new = copy.deepcopy(report)
-        edit(new)
+        new = copy.deepcopy(good)
+        edit(new["states"])
         write(cwd / f"{name}.json", new)
-        return f'(rustTrace% {at} "{name}.json")'
+        return f'(trace% "{name}.json")'
 
-    def bump(r: dict[str, object]) -> None:
-        r["trace"][4]["state"]["now"] += 1
+    def bump(s: list[object]) -> None:
+        s[4] = change(s[4])
 
-    def exchange(r: dict[str, object]) -> None:
-        r["trace"][3], r["trace"][4] = r["trace"][4], r["trace"][3]
-    must(cwd, "Data", f"import V11Span\nimport CanonicalQuote\n{HEADER}{subject(TRACE[1], '-')}\n"
-         f'def trace : List V := rustTrace% {at} "report.json"\n'
-         f'def failure : SourceSem.Failure := rustFailure% {at} "report.json"\n'
-         f'def places : List Nat := places% {at} "report.json" 0 {steps}\n'
+    def exchange(s: list[object]) -> None:
+        s[3], s[4] = s[4], s[3]
+    must(cwd, "Data", f"import V11Span\nimport V11Cert\n{prove.BASE}{HEADER}{subject(TRACE[1], '-')}\n"
+         'def trace : List V := trace% "cert.json"\n'
+         'def failure : SourceSem.Failure := failure% "cert.json"\n'
+         f"def places : List Nat := {places}\n"
          "/-- Does any place at all make every step hold? -/\n"
          "def possible (tr : List V) : Bool := (tr.zip tr.tail).all fun (w, v) =>\n"
          "  (List.range 64).any fun n => advances program v w n\n"
          "theorem bound : Bound graph model scope program := ⟨kernel_rfl%, kernel_rfl%⟩\n"
          "theorem low : Span program trace 0 4 := span (ns := places.take 4) kernel_rfl%\n"
-         f"theorem high : Span program trace 5 {steps - 5} := span (ns := places.drop 5) kernel_rfl%\n")
+         f"theorem high : Span program trace 5 {steps - 5} := span (ns := places.drop 5) kernel_rfl%\n"
+         f"theorem all : Span program trace 0 {steps} := span (ns := places) kernel_rfl%\n"
+         "theorem broken : Violation graph model scope trace failure :=\n"
+         f"  replayed (n := {steps}) bound all kernel_rfl% kernel_rfl%\n")
     found = checks(cwd, "Traces", HEADER, [
         ("the engine's trace", "follows program trace places", True),
         ("its start and its failure", "ends program trace failure", True),
-        ("a wrong place", f"follows program trace ({9} :: places.tail)", False),
+        ("a wrong place", "follows program trace (9 :: places.tail)", False),
         ("a place missing leaves a shorter span", f"Nat.beq (places.drop 1).length {steps}", False),
-        ("a trace without its last state",
-         f"ends program {told('headless', lambda r: r['trace'].pop())} failure", False),
-        ("a trace without its first state",
-         f"ends program {told('rootless', lambda r: r['trace'].pop(0))} failure", False),
-        ("a trace without a middle state",
-         f"possible {told('gapped', lambda r: r['trace'].pop(4))}", False),
+        ("a trace without its last state", f"ends program {told('headless', lambda s: s.pop(0))} failure", False),
+        ("a trace without its first state", f"ends program {told('rootless', lambda s: s.pop())} failure", False),
+        ("a trace without a middle state", f"possible {told('gapped', lambda s: s.pop(4))}", False),
         ("the same test on the engine's trace", "possible trace", True),
         ("a field changed in one state", f"possible {told('bumped', bump)}", False),
         ("two states exchanged", f"possible {told('exchanged', exchange)}", False),
@@ -266,28 +296,183 @@ def trace(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
         ("an empty trace", "ends program [] failure", False),
         ("fewer steps than the trace has", f"Nat.beq trace.length ({steps - 1} + 1)", False),
     ])
-
-    def renamed(name: str, edit: object) -> str:
-        told(name, edit)
-        return f'"{name}.json"'
-    unnamed = renamed("unnamed", lambda r: r["outcome"].update(name="State::other"))
-    passing = renamed("passing", lambda r: r.update(outcome={"kind": "ok"}))
-    fieldless = renamed("fieldless", lambda r: r["trace"][2]["state"].pop("now"))
-    claim = "theorem result : Violation graph model scope trace failure :=\n  replayed "
+    report = json.loads((cwd / "report.json").read_text())
+    report["trace"][2]["state"].pop("now")
+    write(cwd / "fieldless.json", report)
+    code, said = lean(cwd, "--run", "Run.lean", "trace", "graph.json", TRACE[1], "fieldless.json")
+    if code == 0:
+        raise SystemExit(f"a report whose state lacks a field:\n{said}")
+    found.append(("rejected", "a report whose state lacks a field"))
+    head = f"theorem result : {claim(TRACE[1], '', '.violation trace failure')} :=\n  "
+    proof = "claim (coverage := scope) kernel_rfl% (violationC_of_violation broken)\n"
+    must(cwd, "Claimed", f"import Data\n{HEADER}{head}{proof}")
+    found.append(("accepted", "the claim"))
     return found + rejected(cwd, HEADER, [
-        ("spans with a gap", "import Data\n", f"theorem all : Span program trace 0 {steps} :=\n"
+        ("spans with a gap", "import Data\n", f"theorem whole : Span program trace 0 {steps} :=\n"
          f"  Span.join (n := 4) (k := {steps - 4}) low high\n", "ype mismatch"),
         ("a span offered as the whole trace", "import Data\n",
-         claim + "(n := 4) bound low kernel_rfl% kernel_rfl%\n", "(kernel)"),
+         "theorem r : Violation graph model scope trace failure :=\n"
+         "  replayed (n := 4) bound low kernel_rfl% kernel_rfl%\n", "(kernel)"),
         ("a span claimed longer than its places", "import Data\n",
-         f"theorem all : Span program trace 0 {steps} := span (ns := places.take 4) kernel_rfl%\n",
+         f"theorem whole : Span program trace 0 {steps} := span (ns := places.take 4) kernel_rfl%\n",
          "ype mismatch"),
-        ("a report of an unknown invariant", "import Data\n",
-         f"def f : SourceSem.Failure := rustFailure% {at} {unnamed}\n", "invariant State::other"),
-        ("a report without a violation", "import Data\n",
-         f"def f : SourceSem.Failure := rustFailure% {at} {passing}\n", "outcome ok"),
-        ("a report whose state lacks a field", "import Data\n",
-         f"def t : List V := rustTrace% {at} {fieldless}\n", "trace:"),
+        ("a trace offered as safety", "import Data\n",
+         f"theorem result : {claim(TRACE[1], '', '.safe')} :=\n  {proof}", "ype mismatch"),
+        ("a claim of another failure", "import Data\n",
+         f"theorem result : {claim(TRACE[1], '', '.violation trace .deadlock')} :=\n  {proof}",
+         "ype mismatch"),
+        ("a claim with a constraint that the source lacks", "import Data\n",
+         f"theorem result : {claim(TRACE[1], '("constraints", 3)', '.violation trace failure')} :=\n"
+         f"  {proof}", "(kernel)"),
+    ])
+
+
+def constrained(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """Constraints hide nothing: slot 0 is a claim that the kernel checks."""
+    cwd = own("constrained", CONSTRAINED)
+    lines = tabled(cwd, CONSTRAINED, "cut_off")
+    name, at = lines["constraints"].split("@")
+    good = json.loads((cwd / "cut_off_slots.json").read_text())
+    slots = good["slots"]
+    out = next(i for i, s in enumerate(slots) if s == [0])  # its only successor is excluded
+    kept = next(i for i, s in enumerate(slots) if 0 not in s)
+
+    def slotted(name: str, i: int, new: list[int]) -> str:
+        edited = copy.deepcopy(good)
+        edited["slots"][i] = new
+        write(cwd / f"{name}.json", edited)
+        return f'cover cutOff all all (slots% "{name}.json")'
+    must(cwd, "Data", f"import V11Slice\n{prove.BASE}{HEADER}open F0.V11.FastC F0.V11.Fast\n"
+         'def graph : Surface.Graph := inputGraph% "graph.json"\n' + "".join(
+             f'def {n} : Context := ⟨program% "graph.json" "{m}", filters% "graph.json" "{m}"⟩\n'
+             for n, m in (("cutOff", "cut_off"), ("hiddenStart", "hidden_start"),
+                          ("hiddenSuccessor", "hidden_successor"), ("unsatisfiable", "unsatisfiable"),
+                          ("masked", "masked_deadlock"))) + """
+def all : Tree := tree% "cut_off.json"
+def at' (n : Int) : V := .con 0 [.int n]
+def only (n : Int) : Tree := .node .leaf (at' n) .leaf
+def excludes (c : Context) (v : V) : Bool :=
+  match c.base.admits c.filters v with | .ok false => true | _ => false
+/-- The same model without its invariants. There, slot 0 would pass. -/
+def lax : Context := { hiddenSuccessor with base := { hiddenSuccessor.base with invariants := [] } }
+/-- The same model with a constraint list that admits everything. -/
+def open' : Context := { cutOff with filters := [] }
+theorem bound : BoundC graph "cut_off" .full cutOff := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem first : FastC.starts cutOff all (starts% "starts.json") = true := kernel_rfl%
+theorem body : FastC.Covered cutOff all all := covered (s := slots% "cut_off_slots.json") kernel_rfl%
+theorem proof : SafeC graph "cut_off" .full := FastC.safe bound first body
+""")
+    header = HEADER + "open F0.V11.FastC F0.V11.Fast\n"
+    bad = ".node .leaf [0] .leaf"
+    found = checks(cwd, "Slots", header, [
+        ("the unchanged slots, one of them 0", 'cover cutOff all all (slots% "cut_off_slots.json")', True),
+        ("slot 0 for an admitted state", slotted("admitted", kept, [0]), False),
+        ("a slot of the table for an excluded state", slotted("inside", out, [1]), False),
+        ("a slot past the table for an excluded state", slotted("past", out, [10 ** 6]), False),
+        ("no slot for an excluded state", slotted("silent", out, []), False),
+        ("the constraint excludes the bad successor", "excludes hiddenSuccessor (at' 9)", True),
+        ("slot 0 for an excluded successor that breaks an invariant",
+         f"cover hiddenSuccessor (only 0) (only 0) ({bad})", False),
+        ("the same slot without the invariant", f"cover lax (only 0) (only 0) ({bad})", True),
+        ("the constraint excludes the bad start", "excludes hiddenStart (at' 9)", True),
+        ("slot 0 for an excluded start that breaks an invariant",
+         "FastC.starts hiddenStart all [2, 0] || FastC.starts hiddenStart all [1, 0] || "
+         "FastC.starts hiddenStart all [3, 0]", False),
+        ("no start that the constraints admit", "FastC.starts unsatisfiable all [0]", False),
+        ("that start is outside, so only the count fails",
+         "lands unsatisfiable all unsatisfiable.base.starts [0]", True),
+        ("no constraint at all", 'FastC.starts open\' all (starts% "starts.json")', False),
+        ("an excluded state in the table", f"cover cutOff (only 3) (only 3) ({bad})", False),
+        ("a deadlock at the edge of the constraint",
+         "cover masked (only 2) (only 2) (.node .leaf [] .leaf)", False),
+    ])
+    good_claim = f"  claim (coverage := .full) kernel_rfl% proof\n"
+    must(cwd, "Claimed", f"import Data\n{HEADER}theorem result : "
+         f"{claim('cut_off', f'(\"{name}\", {at})', '.safe')} :=\n{good_claim}")
+    found.append(("accepted", "the claim, which names the constraint"))
+
+    def claimed(label: str, slots: str) -> tuple[str, str, str, str]:
+        return (label, "import Data\n", f"theorem result : {claim('cut_off', slots, '.safe')} :=\n{good_claim}",
+                "(kernel)")
+    return found + rejected(cwd, header, [
+        claimed("a claim with the constraints at another slot", f'("{name}", {int(at) + 1})'),
+        claimed("a claim that leaves the constraints out", ""),
+        claimed("a claim that names the constraints otherwise", f'("invariants", {at})'),
+        claimed("a claim that names the constraints twice", f'("{name}", {at}), ("{name}", {at})'),
+        ("a witness without the invariants that `outside` checks", "import Data\n",
+         'theorem b : BoundC graph "hidden_successor" .full lax := ⟨kernel_rfl%, kernel_rfl%⟩\n', "(kernel)"),
+        ("a witness without the constraints", "import Data\n",
+         "theorem b : BoundC graph \"cut_off\" .full open' := ⟨kernel_rfl%, kernel_rfl%⟩\n", "(kernel)"),
+        ("a witness for another model", "import Data\n",
+         'theorem b : BoundC graph "cut_off" .full masked := ⟨kernel_rfl%, kernel_rfl%⟩\n', "(kernel)"),
+        ("safety within constraints offered as plain safety", "import Data\n",
+         'theorem s : Safe graph "cut_off" .full := proof\n', "ype mismatch"),
+    ])
+
+
+def starts(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """Loading in pieces, and a trace without a step."""
+    cwd = own("starts", STARTS)
+    lines = hint(cwd, "pieces", "graph.json", "spread", "4").splitlines()
+    cuts = [tuple(map(int, x.split("\t")[1:])) for x in lines]
+    assert sum(n for _, n, _, _ in cuts) == 4 and sum(k for *_, k in cuts) == 3, cuts
+    engine["report"](SPOCK, STARTS, "at_once", cwd)
+    told = hint(cwd, "trace", "graph.json", "at_once", "report.json")
+    assert "trace\t1\t" in told, told
+    at = 'graph.json" "spread"'
+    header = HEADER + "open F0.V11.Loads\n"
+    must(cwd, "Data", f"""import V11Load
+import V11Span
+{prove.BASE}{header}
+def graph : Surface.Graph := inputGraph% "graph.json"
+def program : Program := program% "{at}
+def raw : List V := raw% "{at}
+def choice : Choice := choice% "{at}
+def lax : Program := {{ program with invariants := [] }}
+def cut : Choice := {{ choice with values := choice.values.take 3 }}
+theorem at_ : focus program.prog budget [] [] (.call (initPlace% "{at}) []) = some choice := kernel_rfl%
+theorem around : Around graph "spread" program (initPlace% "{at}) := fun _ => kernel_rfl%
+theorem p0 : Piece program.prog choice raw 0 2 0 1 := piece kernel_rfl%
+theorem p1 : Piece program.prog choice raw 2 1 1 1 := piece kernel_rfl%
+theorem p2 : Piece program.prog choice raw 3 1 2 1 := piece kernel_rfl%
+theorem j1 : Piece program.prog choice raw 0 3 0 2 := Piece.join (n := 2) (k := 1) p0 p1
+theorem j2 : Piece program.prog choice raw 0 4 0 3 := Piece.join (n := 3) (k := 2) j1 p2
+theorem bound : Bound graph "spread" .full program :=
+  Loads.bound (raw := raw) around (ran at_ j2 kernel_rfl% kernel_rfl%) kernel_rfl% kernel_rfl% kernel_rfl%
+def once : Program := program% "graph.json" "at_once"
+def trace : List V := trace% "cert.json"
+def failure : SourceSem.Failure := failure% "cert.json"
+theorem failing : Violation graph "at_once" .full trace failure :=
+  replayed (n := 0) (p := once) ⟨kernel_rfl%, kernel_rfl%⟩ Span.none kernel_rfl% kernel_rfl%
+theorem result : {claim("at_once", "", ".violation trace failure")} :=
+  claim (coverage := .full) kernel_rfl% (violationC_of_violation failing)
+""")
+    found = [("accepted", "initial states in three pieces"), ("accepted", "a violation without a step")]
+    imports = "import Data\n"
+    return found + rejected(cwd, header, [
+        ("a piece that says it gives no state", imports,
+         "theorem p : Piece program.prog choice raw 2 1 1 0 := piece kernel_rfl%\n", "(kernel)"),
+        ("a piece that puts its state elsewhere", imports,
+         "theorem p : Piece program.prog choice raw 2 1 0 1 := piece kernel_rfl%\n", "(kernel)"),
+        ("a guarded choice claimed to give a state", imports,
+         "theorem p : Piece program.prog choice raw 1 1 1 1 := piece kernel_rfl%\n", "(kernel)"),
+        ("pieces with a gap", imports,
+         "theorem p : Piece program.prog choice raw 0 3 0 2 := Piece.join (n := 2) (k := 1) p0 p2\n",
+         "ype mismatch"),
+        ("pieces that leave out the last choice", imports,
+         "theorem r : initial program.prog 0 = .done raw false := ran at_ j1 kernel_rfl% kernel_rfl%\n",
+         "(kernel)"),
+        ("a choice with fewer values", imports,
+         f"theorem c : focus program.prog budget [] [] (.call (initPlace% \"{at}) []) = some cut :=\n"
+         "  kernel_rfl%\n", "(kernel)"),
+        ("a program without its invariants", imports,
+         f"theorem a : Around graph \"spread\" lax (initPlace% \"{at}) := fun _ => kernel_rfl%\n", "(kernel)"),
+        ("another action in place of `init`", imports,
+         f"theorem a : Around graph \"spread\" program ((initPlace% \"{at}) + 1) := fun _ => kernel_rfl%\n",
+         "(kernel)"),
+        ("a start that does not fail", imports,
+         "theorem v : Violation graph \"spread\" .full [raw.head!] (.predicateFalse 0) :=\n"
+         "  replayed (n := 0) bound Span.none kernel_rfl% kernel_rfl%\n", "(kernel)"),
     ])
 
 
@@ -306,7 +491,7 @@ theorem reads : (F0.Canonical.read graph model).toOption.isSome = true := kernel
 def context : F0.Canonical.Context := (F0.Canonical.read graph model).toOption.get reads
 def layout : TupleProof.Timer.Layout := timerLayout% "graph.json" "{ROWS[1]}"
 """
-    must(cwd, "Data", f"import V11Induct\nimport CanonicalQuote\n{header}"
+    must(cwd, "Data", f"import V11Induct\n{prove.BASE}{header}"
          f"{subject(ROWS[1], 'properties@6')}{old}"
          "theorem bridge : TupleProof.Timer.Bridge layout context := by timer_kernel\n"
          'def steps : Steps context := timer bridge\nrows "cert.json"\n'
@@ -341,13 +526,16 @@ def audits(_: dict[str, bytes]) -> list[tuple[str, str]]:
     must(cwd, "Hinted", "import V11Hint\ntheorem root : True := trivial\n")
     must(cwd, "Used", "import V11Hint\ntheorem root : F0.V11.Hint.main = F0.V11.Hint.main := rfl\n")
     must(cwd, "Assumed", "axiom extra : False\ntheorem root : False := extra\n")
+    must(cwd, "Witnessed", "import V11Witness\ntheorem root : True := trivial\n")
     ask = '#eval auditFast `root [] "root"\n'
     must(cwd, "FineAudit", "import Fine\nimport V11FastAudit\n" + ask)
     return [("accepted", "a clean root")] + rejected(cwd, "", [
         ("a root that imports the hint writer", "import Hinted\nimport V11FastAudit\n", ask,
-         "imports the hint module V11Hint"),
+         "search or second reader under root"),
         ("a root that uses the hint writer", "import Used\nimport V11FastAudit\n", ask,
-         "uses the hint F0.V11.Hint.main"),
+         "search or second reader under root"),
+        ("a root that imports the trace reader", "import Witnessed\nimport V11FastAudit\n", ask,
+         "search or second reader under root"),
         ("a root with an axiom of its own", "import Assumed\nimport V11FastAudit\n", ask,
          "unexpected axiom extra"),
         ("a root that skips the checker", "import Fine\nimport V11FastAudit\n",
@@ -358,8 +546,8 @@ def audits(_: dict[str, bytes]) -> list[tuple[str, str]]:
 def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
-    with ThreadPoolExecutor(4) as pool:
-        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, trace, rows, audits)))
+    with ThreadPoolExecutor(6) as pool:
+        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, starts, trace, rows, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]
     (OUT / "controls.tsv").write_text("group\tresult\tcontrol\n" + "\n".join(lines) + "\n")
     print(*lines, sep="\n")

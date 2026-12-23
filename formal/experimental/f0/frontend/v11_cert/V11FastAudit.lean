@@ -3,7 +3,8 @@ import V11Audit
 /-!
 # Audit of a root of this lane
 
-Everything `V11Audit` asks, and in addition no dependence on the module that writes hints.
+Everything `V11Audit` asks, which rules out searches and the reader of engine traces, and in
+addition no dependence on the module that writes hints.
 -/
 
 open Lean F0029.B0.V1.Inventory
