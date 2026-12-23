@@ -1,8 +1,11 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,15 +26,22 @@ GROUPS = (
     ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
     ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
     ("../canonical", "Canonical CanonicalEngines CanonicalQuote"),
-    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
+    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundIndex Chunks BoundSearch BoundAudit"),
     ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
     ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
-                      "TupleEnum TupleEnumProof"),
+                      "TupleEnum TupleEnumProof TupleBatch TupleScatter TupleScatterProof "
+                      "TupleTimer TupleTimerProof TupleSymbolic"),
     ("../census/induction", "CanonicalInduction"),
-    (".", "Pilot"),
+    (".", "PilotData Pilot PilotSearch PilotAudit"),
 )
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
+
+
+# At most this many Lean processes at once, for the library and for slices.
+WORKERS = min(4, os.cpu_count() or 1)
+# Larger closures are replayed in slices of at most this many states.
+SLICE = 24
 
 
 class Refusal(Exception):
@@ -83,6 +93,29 @@ def inventory(lib: Path, lean: Path) -> dict:
             "sources": sources}
 
 
+def build(lean: Path, lib: Path) -> None:
+    for name, src in SOURCES.items():
+        shutil.copyfile(src, lib / (name + ".lean"))
+    # Lean itself rejects a missing import, so this scan only orders the work.
+    order = TopologicalSorter({name: {m.replace(".", "/") for m in re.findall(
+        r"^import (\S+)", (lib / (name + ".lean")).read_text(), re.M)} & SOURCES.keys() for name in SOURCES})
+    order.prepare()
+    with ThreadPoolExecutor(WORKERS) as pool:
+        running = {}
+        try:
+            while order.is_active():
+                for name in order.get_ready():
+                    running[pool.submit(compile_module, lean, lib, lib, name)] = name
+                for job in wait(running, return_when=FIRST_COMPLETED).done:
+                    name = running.pop(job)
+                    job.result()
+                    (lib / (name + ".log")).unlink()
+                    order.done(name)
+        finally:
+            for job in running:
+                job.cancel()
+
+
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -92,10 +125,7 @@ def library(lean: Path) -> Path:
             stage = Path(tmp) / "build"
             lib = stage / "lib"
             (lib / "Surface").mkdir(parents=True)
-            for name, src in SOURCES.items():
-                shutil.copyfile(src, lib / (name + ".lean"))
-                compile_module(lean, lib, lib, name)
-                (lib / (name + ".log")).unlink()
+            build(lean, lib)
             seal = inventory(lib, lean)
             (stage / "seal.json").write_text(json.dumps(seal))
             stage.rename(cache)
@@ -113,12 +143,41 @@ def stage(job: Path, request: dict) -> dict[str, bytes]:
         "limit": str(request["limit"]).encode(),
         "consent": b"yes" if request["consent"] else b"no",
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
-        "Verify.lean": (HERE / "Verify.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
     for name, data in inputs.items():
         (job / name).write_bytes(data)
     return inputs
+
+
+def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
+    """Compile Verify. The candidate only decides how to divide the kernel's work."""
+    def emit(name: str, text: str) -> None:
+        inputs[name + ".lean"] = text.encode()
+        (job / (name + ".lean")).write_bytes(inputs[name + ".lean"])
+
+    subject, slice_, verify = ((HERE / f"{n}.lean").read_text() for n in ("Subject", "Slice", "Verify"))
+    witness = json.loads((job / "candidate.json").read_bytes())
+    count = len(witness["states"]) if witness and witness["failure"] is None else 0
+    if count <= SLICE:
+        emit("Verify", subject + verify)
+    else:
+        width = min(SLICE, -(-count // 4))
+        parts = range(0, count, width)
+        emit("Subject", subject)
+        for i in parts:
+            emit(f"Slice{i}", slice_.replace("@first@", str(i)).replace("@width@", str(min(width, count - i))))
+        emit("Verify", "import Subject\n" + "".join(f"import Slice{i}\n" for i in parts) + verify)
+        compile_module(lean, lib, job, "Subject")
+        with ThreadPoolExecutor(WORKERS) as pool:
+            running = [pool.submit(compile_module, lean, lib, job, f"Slice{i}") for i in parts]
+            try:
+                for part in running:
+                    part.result()
+            finally:
+                for part in running:
+                    part.cancel()
+    compile_module(lean, lib, job, "Verify")
 
 
 def scope_at(job: Path) -> dict:
@@ -151,7 +210,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             return dict(status="refuted", engine="finite", scope=scope,
                         failure=witness["failure"], states=len(witness["states"]))
         engine = "finite"
-    elif packet["strategy"] in ("dispatch", "tuple", "map") and witness is None:
+    elif packet["strategy"] in ("dispatch", "tuple", "map", "scatter", "timer") and witness is None:
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
@@ -168,7 +227,7 @@ def check(request: dict) -> dict:
         inputs = stage(job, request)
         try:
             compile_module(lean, lib, job, "Propose")
-            compile_module(lean, lib, job, "Verify")
+            prove(lean, lib, job, inputs)
             return inspect_job(lean, lib, job, inputs)
         except subprocess.TimeoutExpired:
             scope = scope_at(job) if (job / "scope.json").exists() else None

@@ -68,3 +68,21 @@ This experiment changes no issuance path.
   `TupleAudit` checks transitive dependencies including all ten controls.
 * This extends only the induction pilot. The pending private proof contract
   has a separate integer-only binding. No atom receipt is issued.
+
+## Selection for the scatter and timer rules
+
+[TupleSymbolic](TupleSymbolic.lean) lets the
+[experimental CLI](../frontend/cli/README.md) choose the two
+[Wave 6 rules](../frontend/census/induction/README.md#wave-6-symbolic-rules).
+`Scatter.select` and `Timer.select` first compare a proposed layout with the
+source step and requests on a few sample rows, including rows outside the
+invariant. A lookalike model then goes to the finite engine. Agreement on
+samples is no evidence. The bridge still states every equation at arbitrary
+rows.
+
+`kernel_eq` closes an equation with `Eq.refl` and performs no evaluation in
+the elaborator. The kernel evaluates it while checking the enclosing
+theorem, so a false equation fails there. `tuple_kernel`, `scatter_kernel`
+and `timer_kernel` prove the same bridges as the original tactics this way.
+The original tactics remain for the census, whose controls match their
+error messages.
