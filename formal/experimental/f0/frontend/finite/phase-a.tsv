@@ -1,0 +1,16 @@
+id	entry	model	scope	excluded	outcome	detail	states	search_ms	replay_ms	audit_ms	proof_ms	controls_ms
+82	spock/specs/barrier.spock	six	projected	step_properties@3	safe	-	64	483	7555	1173	6780	416
+83	spock/specs/barriers.spock	six	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	unsupported	membership at 3153..3173	-	642	-	-	-	-
+163	spock/specs/history_ghost_map.spock	clean	projected	step_properties@5	safe	-	66	563	5339	1044	4682	245
+164	spock/specs/history_ghost_map.spock	stale	projected	step_properties@5,expect@6	safe	-	114	584	8976	1115	8355	268
+185	spock/specs/increment_abstract.spock	two_threads	full	-	safe	-	4	368	748	1054	241	173
+187	spock/specs/increment_racy.spock	two_threads	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	safe	-	13	521	1809	1126	939	516
+199	spock/specs/lock.spock	two_procs	full	-	safe	-	12	426	1749	1048	1147	299
+200	spock/specs/lock_hs.spock	two_procs	projected	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	unsupported	method at 2855..2880	-	804	-	-	-	-
+221	spock/specs/peterson.spock	two_procs	projected	refines@3:spock/specs/lock.spock#main:State::as_lock	safe	-	42	571	6789	1258	5499	952
+254	spock/specs/simple.spock	five	full	-	resource	Witness limit: state count	-	1542	-	-	-	-
+257	spock/specs/simple_regular.spock	eight	full	-	unsupported	method at 1862..1882	-	431	-	-	-	-
+285	spock/specs/voucher_transaction.spock	issue	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	unsupported	set element at 3926..3962	-	774	-	-	-	-
+286	spock/specs/voucher_transaction.spock	transfer	full	-	unsupported	set element at 3926..3962	-	718	-	-	-	-
+287	spock/specs/voucher_transaction.spock	redeem	full	-	unsupported	set element at 3926..3962	-	751	-	-	-	-
+288	spock/specs/voucher_transaction.spock	cancel	full	-	unsupported	set element at 3926..3962	-	739	-	-	-	-

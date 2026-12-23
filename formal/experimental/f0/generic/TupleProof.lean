@@ -158,9 +158,31 @@ private theorem clean {xs : Row} {ts : List Test} (ok : ∀ t ∈ ts, t.observe 
     simp only [List.map_cons,ok.1]
     exact ih ok.2 (i+1)
 
-theorem establish {g m c starts p} (ready : load g m = .ready c starts)
-    (d : Bridge c starts p) (o : Obligations p) : Safe g m := by
-  apply F0.safe ready (fun v => ∃ xs, v = p.layout.row xs ∧ p.inv xs)
+/-- The engine consumes an initialized context. Only the graph adapter
+    needs to know which loader produced it. -/
+def ContextSafe (c : Ctx) (starts : List Val) : Prop :=
+  ∀ v, Reachable c starts v → diagnose c v = .ok none
+
+theorem byInvariant {c : Ctx} {starts : List Val} (I : Val → Prop)
+    (initial : ∀ v ∈ starts, I v)
+    (preserve : ∀ v, I v → ∀ w, Follows c v w → I w)
+    (clean : ∀ v, I v → diagnose c v = .ok none) :
+    ContextSafe c starts := by
+  intro v reached
+  apply clean
+  induction reached with
+  | start h => exact initial _ h
+  | step _ edge ih => exact preserve _ ih _ edge
+
+theorem onGraph {g m c starts} (ready : load g m = .ready c starts)
+    (proof : ContextSafe c starts) : Safe g m := by
+  unfold Safe
+  rw [ready]
+  exact proof
+
+theorem establishContext {c starts p}
+    (d : Bridge c starts p) (o : Obligations p) : ContextSafe c starts := by
+  apply byInvariant (fun v => ∃ xs, v = p.layout.row xs ∧ p.inv xs)
   · intro v hv
     rw [d.init] at hv
     obtain ⟨xs,mem,rfl⟩ := List.mem_map.mp hv
@@ -174,5 +196,9 @@ theorem establish {g m c starts p} (ready : load g m = .ready c starts)
     have live := o.progress.use h.1 h
     simp [diagnose,transition d o h,(d.source.use h.1).2.1,gap,fault,bad,d.deadlock]
     exact live
+
+theorem establish {g m c starts p} (ready : load g m = .ready c starts)
+    (d : Bridge c starts p) (o : Obligations p) : Safe g m :=
+  onGraph ready (establishContext d o)
 
 end TupleProof

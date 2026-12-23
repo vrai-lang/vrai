@@ -1,0 +1,85 @@
+id	entry	model	scope	excluded	pending	claim	outcome	detail	states	search_ms	replay_ms	audit_ms	proof_ms	controls_ms
+15	spock/examples/generic_pipeline.spock	calibrated_batch	full	-	-	-	unsupported	expression at 773..807	-	365	-	-	-	-
+16	spock/examples/generic_pipeline.spock	unclipped_gain	projected	expect@4	-	-	unsupported	expression at 1006..1021	-	364	-	-	-	-
+17	spock/examples/lease_deadline.spock	two_changes	projected	properties@2	-	Safe	safe	-	4	348	535	831	127	89
+18	spock/examples/lease_deadline.spock	one_change	projected	properties@2,expect@3	-	Safe	safe	-	4	373	540	920	146	107
+19	spock/examples/museum_capacity.spock	ticketed_entry	projected	symmetry@6	-	-	unsupported	set difference at 613..630	-	413	-	-	-	-
+20	spock/examples/museum_capacity.spock	open_door	projected	symmetry@6,expect@7	-	-	unsupported	set difference at 613..630	-	404	-	-	-	-
+23	spock/examples/order_pipeline.spock	validated_orders	full	-	-	-	unsupported	field read at 1081..1100	-	409	-	-	-	-
+24	spock/examples/order_pipeline.spock	unchecked_discount	projected	expect@4	-	-	unsupported	field read at 1081..1100	-	374	-	-	-	-
+29	spock/examples/recovery_routes.spock	every_site_recoverable	projected	properties@2	-	Safe	safe	-	3	360	476	849	109	92
+30	spock/examples/recovery_routes.spock	can_wait_forever	projected	properties@2	-	Safe	safe	-	3	422	594	816	128	101
+31	spock/examples/recovery_routes.spock	recovery_not_inevitable	projected	properties@2,expect@3	-	Safe	safe	-	3	360	535	793	124	99
+36	spock/examples/retry_delivery.spock	fair_coin	projected	properties@3	-	-	unsupported	expression at 474..530	-	318	-	-	-	-
+37	spock/examples/retry_delivery.spock	scheduler_can_refuse	projected	properties@3,expect@4	-	-	unsupported	expression at 474..530	-	358	-	-	-	-
+44	spock/examples/signed_release.spock	reviewed_release	projected	properties@3	-	Safe	safe	-	4	370	545	787	135	96
+45	spock/examples/signed_release.spock	unsigned_release	projected	properties@3,expect@4	-	Safe	safe	-	4	368	554	805	150	120
+50	spock/examples/stock_ledger.spock	conserved	projected	inductive@6	-	Safe	safe	-	3	376	649	778	183	131
+51	spock/examples/stock_ledger.spock	lost_unit	projected	inductive@6,expect@8	-	Violation	violation	"{""predicateFalse"":{""slot"":0}}"	3	400	790	868	249	222
+63	spock/specs/ab_correctness.spock	two_data	projected	fairness@3	-	Safe	safe	-	20	365	1336	761	756	262
+77	spock/specs/allocator_implementation.spock	three_clients	projected	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	-	unsupported	binder type at 5312..5325	-	588	-	-	-	-
+80	spock/specs/asynch_interface.spock	three_data	full	-	-	Safe	safe	-	12	358	688	762	305	88
+82	spock/specs/barrier.spock	six	projected	step_properties@3	-	TableResult	safe	-	64	448	7090	775	6480	285
+83	spock/specs/barriers.spock	six	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	refines@6:spock/specs/barrier.spock#main:State::as_barrier	matchGap	refused	canonical match admission	-	591	1775	514	1154	-
+94	spock/specs/cat.spock	odd_boxes	projected	properties@4,fairness@5	-	-	unsupported	call at 991..1035	-	310	-	-	-	-
+95	spock/specs/cat.spock	even_boxes	projected	properties@4,fairness@5	-	-	unsupported	call at 991..1035	-	323	-	-	-	-
+99	spock/specs/channel.spock	three_data	full	-	-	-	unsupported	field read at 590..603	-	363	-	-	-	-
+111	spock/specs/ddmin.spock	ddmin_stateful	projected	step_properties@7,properties@8,fairness@9	-	-	unsupported	method at 4080..4093	-	508	-	-	-	-
+112	spock/specs/ddmin.spock	ddmin_dual_minimal	projected	step_properties@7,properties@8,fairness@9	-	-	unsupported	method at 4080..4093	-	515	-	-	-	-
+115	spock/specs/ddmin.spock	ddmin_protocol	projected	step_properties@7	-	-	resource	Witness limit: state count	-	2364	-	-	-	-
+116	spock/specs/ddmin.spock	ddmin_protocol_tight	projected	step_properties@7	-	-	resource	Witness maximum recursion depth has been reached	-	604	-	-	-	-
+117	spock/specs/ddmin.spock	ddmin_protocol_singleton	projected	step_properties@7	-	-	resource	Witness maximum recursion depth has been reached	-	504	-	-	-	-
+118	spock/specs/die_hard.spock	die_hard	full	-	-	Violation	violation	"{""predicateFalse"":{""slot"":1}}"	7	317	913	754	318	328
+121	spock/specs/dijkstra_mutex.spock	three	projected	properties@4,fairness@5	-	-	unsupported	set difference at 2866..2887	-	573	-	-	-	-
+122	spock/specs/dijkstra_mutex.spock	four	projected	fairness@4	-	-	unsupported	set difference at 2866..2887	-	599	-	-	-	-
+148	spock/specs/fair_recovery.spock	plant	full	-	-	Safe	safe	-	4	374	427	741	94	75
+149	spock/specs/fair_recovery.spock	ordinary	projected	properties@3	-	Safe	safe	-	4	320	487	758	104	81
+150	spock/specs/fair_recovery.spock	fair	projected	fairness@3,properties@4	-	Safe	safe	-	4	358	588	823	143	121
+151	spock/specs/fair_recovery.spock	unfair_parking	projected	fairness@3,properties@4,expect@5	-	Safe	safe	-	4	358	536	723	128	102
+163	spock/specs/history_ghost_map.spock	clean	projected	step_properties@5	-	TableResult	safe	-	66	480	4392	714	3843	220
+164	spock/specs/history_ghost_map.spock	stale	projected	step_properties@5,expect@6	-	TableResult	safe	-	114	492	8056	733	7511	225
+165	spock/specs/history_idioms.spock	clean	projected	step_properties@10	-	-	unsupported	method at 3223..3265	-	550	-	-	-	-
+170	spock/specs/history_idioms.spock	skip_step	projected	step_properties@10,expect@11	-	-	unsupported	method at 3223..3265	-	572	-	-	-	-
+173	spock/specs/history_idioms.spock	revise_ready_step	projected	step_properties@10	-	-	unsupported	method at 3223..3265	-	579	-	-	-	-
+176	spock/specs/history_idioms.spock	ship_held_step	projected	step_properties@10,expect@11	-	-	unsupported	method at 3223..3265	-	579	-	-	-	-
+179	spock/specs/history_idioms.spock	unhold_ship_step	projected	step_properties@10	-	-	unsupported	method at 3223..3265	-	635	-	-	-	-
+180	spock/specs/history_read_index.spock	flat	full	-	-	-	unsupported	method at 792..808	-	473	-	-	-	-
+181	spock/specs/hour_clock.spock	hc	full	-	-	Safe	safe	-	12	366	595	701	213	78
+182	spock/specs/hour_clock.spock	hc2	projected	step_properties@2	-	Safe	safe	-	12	355	597	760	217	86
+183	spock/specs/hour_clock.spock	live	projected	fairness@2,properties@3	-	Safe	safe	-	12	362	637	704	233	100
+185	spock/specs/increment_abstract.spock	two_threads	full	-	-	TableResult	safe	-	4	312	632	772	211	164
+187	spock/specs/increment_racy.spock	two_threads	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	TableResult	safe	-	13	462	1769	804	872	526
+199	spock/specs/lock.spock	two_procs	full	-	-	TableResult	safe	-	12	422	1650	766	1069	268
+200	spock/specs/lock_hs.spock	two_procs	projected	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	matchGap	refused	canonical match admission	-	601	2072	546	1339	-
+201	spock/specs/lost_update.spock	two_procs	full	-	-	Violation	violation	"{""predicateFalse"":{""slot"":0}}"	5	371	859	810	302	295
+202	spock/specs/lost_update.spock	one_proc	full	-	-	Safe	safe	-	3	368	676	856	212	161
+218	spock/specs/pcr_clean.spock	five	projected	step_properties@5	-	Safe	safe	-	63	478	4526	785	3804	394
+219	spock/specs/pcr_product.spock	five	projected	properties@9,fairness@10,refines@11:spock/specs/pcr_stages.spock#main:State::as_stages	refines@11:spock/specs/pcr_stages.spock#main:State::as_stages	-	resource	Replay timeout	305	1536	45114	-	-	-
+220	spock/specs/pcr_stages.spock	five	projected	fairness@6,properties@8,refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	Safe	safe	-	83	601	5977	857	4636	1023
+221	spock/specs/peterson.spock	two_procs	projected	refines@3:spock/specs/lock.spock#main:State::as_lock	refines@3:spock/specs/lock.spock#main:State::as_lock	TableResult	safe	-	42	544	5861	715	4856	688
+227	spock/specs/queens.spock	four	full	-	-	-	unsupported	expression at 1556..1631	-	391	-	-	-	-
+228	spock/specs/queens_pluscal.spock	four	projected	properties@5,fairness@6	-	-	unsupported	method at 1689..1709	-	370	-	-	-	-
+230	spock/specs/random_access_file.spock	small	full	-	-	-	unsupported	expression at 2396..2415	-	427	-	-	-	-
+234	spock/specs/real_time_hour_clock.spock	mc	projected	properties@6	-	-	resource	Replay timeout	216	745	45116	-	-	-
+235	spock/specs/recovery_choices.spock	recoverable	projected	properties@3	-	Safe	safe	-	4	431	577	728	135	112
+236	spock/specs/recovery_choices.spock	no_rollback	projected	properties@3,expect@5	-	Safe	safe	-	3	329	554	753	134	112
+237	spock/specs/recovery_choices.spock	may_retry_forever	projected	properties@3,expect@5	-	Safe	safe	-	4	316	515	747	136	109
+246	spock/specs/retrying_delivery.spock	retry	projected	properties@4	-	-	unsupported	expression at 472..592	-	372	-	-	-	-
+247	spock/specs/retrying_delivery.spock	may_park	projected	properties@4,expect@6	-	-	unsupported	expression at 472..592	-	374	-	-	-	-
+248	spock/specs/retrying_delivery.spock	may_lose	projected	properties@4,expect@6	-	-	unsupported	expression at 472..592	-	355	-	-	-	-
+250	spock/specs/scheduling_allocator.spock	three_clients	projected	fairness@4,properties@6	-	-	unsupported	binder type at 3000..3013	-	664	-	-	-	-
+251	spock/specs/scheduling_allocator.spock	refinement	projected	fairness@4,refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	-	unsupported	binder type at 3000..3013	-	662	-	-	-	-
+252	spock/specs/shipping_history.spock	signed_orders	projected	properties@3	-	Safe	safe	-	4	318	484	701	123	91
+253	spock/specs/shipping_history.spock	missing_signoff	projected	properties@3,expect@5	-	Safe	safe	-	4	318	581	738	148	115
+254	spock/specs/simple.spock	five	full	-	-	-	resource	Witness limit: state count	-	1349	-	-	-	-
+255	spock/specs/simple_allocator.spock	three_clients	projected	fairness@4,properties@6	-	-	unsupported	binder type at 1403..1416	-	458	-	-	-	-
+257	spock/specs/simple_regular.spock	eight	full	-	-	-	unsupported	method at 1862..1882	-	421	-	-	-	-
+273	spock/specs/tcommit.spock	three_rms	full	-	-	Safe	safe	-	34	512	6041	877	5493	215
+278	spock/specs/two_phase.spock	three_rms	full	-	-	-	unsupported	record type at 1196..1221	-	471	-	-	-	-
+279	spock/specs/two_phase_btm.spock	three_rms	projected	fairness@6	-	-	resource	Witness limit: state count	-	3944	-	-	-	-
+280	spock/specs/two_phase_handshake.spock	mc	full	-	-	Safe	safe	-	4	405	581	760	167	89
+284	spock/specs/voucher_life_cycle.spock	three_vouchers	full	-	-	Safe	safe	-	64	550	10144	1155	9239	557
+285	spock/specs/voucher_transaction.spock	issue	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	unsupported	expression at 3201..3220	-	982	-	-	-	-
+286	spock/specs/voucher_transaction.spock	transfer	full	-	-	-	unsupported	expression at 3201..3220	-	1051	-	-	-	-
+287	spock/specs/voucher_transaction.spock	redeem	full	-	-	-	unsupported	expression at 3201..3220	-	970	-	-	-	-
+288	spock/specs/voucher_transaction.spock	cancel	full	-	-	-	unsupported	expression at 3201..3220	-	984	-	-	-	-
