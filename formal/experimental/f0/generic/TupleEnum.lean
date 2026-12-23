@@ -133,19 +133,27 @@ private def replaceNext (g : Graph) (c : Ctx) (body : Block) : Graph :=
             if fn.name.text == c.frame.next.name.text then {fn with body} else fn } else i)
       | it => it⟩ } }
 
+-- Canonical dispatch has already rendered match arms as ordered tests.
+-- Preserve the exact fall-through chain for the symbolic Bridge equation.
+private def testsOf (c : Ctx) (l : Column) : Nat → Expr → Option Plan
+  | 0, _ => none
+  | n+1, e => do
+    if let .mk (.if_ (.mk (.binary .eq (.mk (.field (.mk .selfValue _) f) _) rhs) _)
+        (.mk [] a _) (some b)) _ := e then
+      guard (f.text == l.field)
+      let v ← literal c l rhs
+      let yes ← branch c l 32 ⟨[],none,[]⟩ a
+      let more ← testsOf c l n b
+      return ⟨l,(v,yes)::more.tests,more.otherwise⟩
+    return ⟨l,[],← branch c l 32 ⟨[],none,[]⟩ e⟩
+
 def extract (c : Ctx) : Option (Plan × Option Block) := do
   let l ← column c.frame
   guard (c.frame.requests.isEmpty && c.frame.methods.countP
     (·.name.text == c.frame.next.name.text) == 1)
   let .mk [] (.mk k _) s := c.frame.next.body | none
-  -- Direct comparisons need no elaboration.
-  if let .if_ (.mk (.binary .eq (.mk (.field (.mk .selfValue _) f) _) rhs) _)
-      (.mk [] a _) (some b) := k then
-    guard (f.text == l.field)
-    let v ← literal c l rhs
-    let yes ← branch c l 32 ⟨[],none,[]⟩ a
-    let no ← branch c l 32 ⟨[],none,[]⟩ b
-    return (⟨l,[(v,yes)],no⟩,none)
+  if let .if_ .. := k then
+    return (← testsOf c l 33 (.mk k s),none)
   let .match_ x arms := k | none
   let .mk (.field (.mk .selfValue _) f) _ := x | none
   guard (f.text == l.field)

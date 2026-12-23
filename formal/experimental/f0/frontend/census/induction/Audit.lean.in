@@ -1,0 +1,16 @@
+import B0V1Inventory
+import Lean.Util.CollectAxioms
+
+open Lean F0029.B0.V1.Inventory in
+run_cmd do
+  for root in [@roots@] do
+    let axs ← collectAxioms root
+    unless axs.all (fun a => [``propext,``Classical.choice,``Quot.sound].contains a) do
+      throwError "unexpected axiom {root} {axs}"
+    logInfo m!"AUDIT {root} {axs}"
+    requireClean root root.toString
+    let used ← constants (← getEnv) root
+    for n in [``TupleProof.onCanonical,``F0.Canonical.read] do
+      unless used.contains n do throwError "missing {n}"
+    for n in [``SourceSem.load,``F0.loaded,``SemSystemV2.lower] do
+      if used.contains n then throwError "secondary reader {n}"

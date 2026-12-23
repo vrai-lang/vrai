@@ -1,5 +1,4 @@
-import LoadingPlan
-import SemSystemV2
+import CanonicalEngines
 
 /- Unsigned design. No driver imports this module. -/
 namespace SourceDraft
@@ -85,9 +84,7 @@ def Verdict (c : Ctx) (xs : List Val) (ks : List Constraint) : Outcome → Prop
     (∀ w ∈ vs, diagnose c w = .ok none) ∧ diagnose c v = .ok (some f)
 
 structure Selection where
-  plan : F0.Loading.Plan
-  ctx : Ctx
-  starts : List Val
+  context : F0.Canonical.Context
   constraints : List Constraint
 
 -- Canonical positions are zero based. A refines list has one setting
@@ -103,51 +100,35 @@ abbrev Reader := Graph → String → Option Selection
 
 -- The current source profile rejects restricted settings in prepare.
 -- It never silently replaces nonempty constraints with an empty list.
-def v2 (g : Graph) (m : String) : Option Selection := do
-  let .ok p := F0.Loading.prepare g m | none
-  let d ← SemSystemV2.lower p.view.graph m
-  let .ready c xs := load d m | none
-  return ⟨p,c,xs,[]⟩
+def canonical (g : Graph) (m : String) : Option Selection :=
+  (F0.Canonical.read g m).toOption.map fun c => ⟨c,[]⟩
 
 /-- One statement schema. Only an independently pinned language reader
     may instantiate the first argument. Search strategy is absent. -/
 def Statement (reader : Reader) (g : Graph) (m : String) (scope : Scope)
     (constraints : List Setting) (pending : List F0.Loading.Pending) (out : Outcome) : Prop :=
-  ∃ s, reader g m = some s ∧ s.plan.source = g ∧
-    scope.omitted = omitted s.plan ∧ pending = s.plan.pending ∧
+  ∃ s, reader g m = some s ∧ s.context.plan.source = g ∧
+    scope.omitted = omitted s.context.plan ∧ pending = s.context.plan.pending ∧
     constraints = s.constraints.map Constraint.setting ∧
-    (scope = .Full → s.plan.view.graph = s.plan.canonical ∧ pending = []) ∧
-    s.starts ≠ [] ∧ checkAssumptions s.ctx s.ctx.frame.assumptions = none ∧
-    Verdict s.ctx s.starts s.constraints out
+    (scope = .Full → s.context.coverage = .full ∧
+      s.context.plan.view.graph = s.context.plan.canonical ∧ pending = []) ∧
+    s.context.starts ≠ [] ∧
+    checkAssumptions s.context.ctx s.context.ctx.frame.assumptions = none ∧
+    Verdict s.context.ctx s.context.starts s.constraints out
 
--- The only draft specialization. Reader substitution changes this head.
-abbrev Claim := Statement v2
+abbrev Claim := Statement canonical
 
 theorem recover_full {g m scope ks pending} (h : Claim g m scope ks pending .safe)
     (empty : scope.omitted = []) :
-    ∃ p, F0.Loading.prepare g m = .ok p ∧ pending = [] ∧ ks = [] ∧
-      SemSystemV2.Safe p.canonical m := by
+    pending = [] ∧ ks = [] ∧ F0.Canonical.Safe g m .full := by
   obtain ⟨s,e,_,_,_,hk,full,_,_,verdict⟩ := h
-  obtain ⟨same,nonePending⟩ := full ((full_iff _).mp empty)
-  unfold v2 at e
-  cases hp : F0.Loading.prepare g m with
-  | error err => simp [hp] at e
-  | ok p =>
-    cases hd : SemSystemV2.lower p.view.graph m with
-    | none => simp [hp,hd] at e
-    | some d =>
-      cases hl : load d m with
-      | gap gap => simp [hp,hd,hl] at e
-      | stop why => simp [hp,hd,hl] at e
-      | ready c xs =>
-        simp [hp,hd,hl] at e
-        subst s
-        refine ⟨p,rfl,nonePending,hk,?_⟩
-        change p.view.graph = p.canonical at same
-        rw [← same]
-        apply (SemSystemV2.safe_iff hd).mpr
-        unfold Safe
-        rw [hl]
-        exact verdict
+  obtain ⟨coverage,_,nonePending⟩ := full ((full_iff _).mp empty)
+  unfold canonical at e
+  cases hr : F0.Canonical.read g m with
+  | error err => simp [hr,Except.toOption] at e
+  | ok c =>
+    simp [hr,Except.toOption] at e
+    subst s
+    exact ⟨nonePending,hk,c,⟨hr,coverage⟩,verdict⟩
 
 end SourceDraft

@@ -11,11 +11,8 @@ set_option maxHeartbeats 8000000
 -- Full-scope benchmark, with no pending requests. The trace (if any)
 -- remains part of the conclusion, unlike a Boolean failure status.
 #time theorem verified : Claim subject model .Full [] [] (outcome witness) := by
-  let p := (F0.Loading.prepare subject model).toOption.get (by decide +kernel)
-  let d := (SemSystemV2.lower p.view.graph model).get (by decide +kernel)
-  let init := (F0.loaded d model).get (by decide +kernel)
-  refine fromGraph (g := subject) (m := model) (p := p) (d := d) (c := init.val.1) (xs := init.val.2) (scope := .Full) (pending := []) (out := outcome witness) rfl rfl (by decide +kernel) rfl (fun _ => ⟨rfl,rfl⟩)
-    rfl init.property ?_ rfl ?_
-  · exact List.cons_ne_nil _ _
-  · exact checkedGraph (g := subject) (m := model) (w := witness) (p := p.view) rfl (by decide +kernel)
+  let c := (F0.Canonical.read subject model).toOption.get (by decide +kernel)
+  have bound : F0.Canonical.Bound subject model .full c := ⟨rfl,by decide +kernel⟩
+  exact fromCanonical bound (by decide +kernel) rfl (fun _ => ⟨bound.2,rfl,rfl⟩)
+    (List.cons_ne_nil _ _) rfl (checkedGraph (w := witness) (by decide +kernel))
 end Job

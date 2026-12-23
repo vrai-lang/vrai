@@ -22,8 +22,9 @@ GROUPS = (
     ("../modules", "ModuleScope ModuleWalk ModuleResolve"),
     ("../models", "ModelCompose"),
     ("../census/integrated", "Integrated"),
-    ("../loading", "LoadingPlan"),
+    ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
     ("../semantics", "SemEvalMatch SemSystemV2"),
+    ("../canonical", "Canonical CanonicalEngines"),
     ("../finite", "FiniteCheck FiniteSearch"),
     (".", "SourceStatement SourceAdapters"),
 )
