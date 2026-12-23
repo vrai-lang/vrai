@@ -80,8 +80,7 @@ def main():
             if stage == "admitted":
                 job = f"Model{i}"
                 (OUT / f"{job}.json").write_bytes(source[entry] + b"\n")
-                template = "Dispatch.lean.in" if reason == "dispatch" else "Attempt.lean.in"
-                tmpl = (HERE / template).read_text()
+                tmpl = (HERE / "Attempt.lean.in").read_text()
                 (OUT / f"{job}.lean").write_text(tmpl.replace("@model@", m).replace("@job@", job))
                 log = check(job)
                 if log in ("unresolved","resource-limited"):

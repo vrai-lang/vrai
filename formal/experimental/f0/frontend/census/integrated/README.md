@@ -33,7 +33,7 @@ export. Seven successes use the existing integrated safety theorem.
 ## Scalar dispatch and the statement boundary
 
 The frozen source evaluator has no match case. For the other 16 successes
-[the theorem](Dispatch.lean.in) binds the integrated read to
+[the theorem](Attempt.lean.in) binds the integrated read to
 [Dispatch.Safety](../../../generic/TupleEnumProof.lean). This proves
 `SourceSem.Safe` on a graph with the selected match elaborated to ordered
 equality tests. There is no equivalence theorem for a raw match or Rust
@@ -109,12 +109,16 @@ integrated.tsv. Model*.log records tactic timing, Replay.log records
 the independent witness and Audit.log checks standard axioms and both
 legacy dependency closures. Timings are single observations.
 
-## Final run
+## Recorded run at 2029b356e
 
 All 50 audited roots used only propext, Classical.choice and Quot.sound.
 Both legacy dependency counts were zero for every root. The seven canonical
 proofs had 1126 imports each. Each dispatch proof had 6840 constants and
 1128 imports.
+
+The integrated [selector](Strategy.lean) now chooses the statement before
+proof search. A repeat run matched all 294 rows apart from timings, with
+1129 imports per safety proof and the same axiom and legacy checks.
 
 | Identity | Induction | Input | ms | Excluded entries | Replay ms |
 | --- | --- | --- | ---: | --- | ---: |

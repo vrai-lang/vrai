@@ -13,7 +13,7 @@ run out lane lean dump:
     cp "$d/src/stock.json" "$d/"
     (
         cd "$d"
-        for m in B0V1Inventory Frontend Admission Projection Compatibility AdmissionControls ModuleScope ModuleWalk ModuleResolve ModelCompose Integrated IntegrationControls Replay TupleEnum TupleEnumProof TupleEnumControls; do
+        for m in B0V1Inventory Frontend Admission Projection Compatibility AdmissionControls ModuleScope ModuleWalk ModuleResolve ModelCompose Integrated IntegrationControls Replay TupleEnum Strategy TupleEnumProof TupleEnumControls; do
             python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "lib/$m.olean" "$m.lean" | tee "$m.log"
         done
     )

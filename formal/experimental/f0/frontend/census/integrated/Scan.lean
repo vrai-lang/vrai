@@ -1,6 +1,5 @@
-import TupleEnum
+import Strategy
 import Integrated
-import MapRead
 import Surface.Json
 
 open SourceSem Surface Frontend
@@ -57,7 +56,7 @@ def classify (g : Graph) (m : String) : String × String × String :=
     | .gap .fuel => ("gap","fuel",note)
     | .stop _ => ("stop","load stop",note)
     | .ready c starts =>
-      if (TupleProof.read p.graph m none).isSome || (TupleProof.FiniteMap.readMap p.graph m).isSome
+      if Integrated.canonicalAvailable p.graph m
       then ("admitted","-",note)
       else if (TupleProof.Dispatch.read p.graph m).isSome then ("admitted","dispatch",note)
       else ("loaded","tuple: " ++ tupleGap c starts ++ " / map: " ++ mapGap c starts,note)
