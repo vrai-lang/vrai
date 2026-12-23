@@ -7,10 +7,9 @@ namespace Select
 open Lean
 open F0.V11 (Certificate)
 
-/-- The states that a search in Lean may visit, and that a replay with constraints may hold. -/
-def searchable : Nat := 4200
-/-- The states that a closure without constraints may hold. -/
-def replayable : Nat := 60000
+/-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
+    raises it. A larger model needs a proof that does not list its states. -/
+def replayable : Nat := 2000
 
 /-- Rough kernel seconds per millisecond of the interpreter. It only divides work. -/
 def rate : Float := 0.03
@@ -54,9 +53,11 @@ def slots (model : String) (depth first count : Nat) : IO Unit := do
   try discard <| F0.V11.Hint.writeSlots "graph.json" model depth first count
   catch e => refuse s!"no closure: {e}"
 
+/-- Every closure and every trace leaves through here, so the cap holds for all of them. -/
 def certify (scope : Report.Scope) (cert : Certificate) (ms : Nat) : IO Unit := do
-  write "cert.json" cert.toJson
   let n := cert.states.length
+  if cert.failure.isNone && n > replayable then refuse "limit: state count"
+  write "cert.json" cert.toJson
   let route := Report.route scope cert.failure n
   let finish := fun ms more => finish ⟨cert.model,"v1.1","replay",scope,cert.failure,n⟩ ms
     (("route",toJson route.name) :: more)
@@ -101,8 +102,8 @@ def engine (g : Surface.Graph) (model path : String) (c : F0.V11.Context) :
     sample is examined. A search tree must be in order. Slots work in any order. -/
 def reached (model : String) (scope : Report.Scope) (c : F0.V11.Context) (j : Json) :
     IO (Option (Certificate × Nat)) := do
-  let .ok states := F0.V11.engineStates j | return none
-  if states.isEmpty then return none
+  let .ok states := F0.V11.Hint.engineStates j | return none
+  if states.isEmpty || states.length > replayable then return none
   let states := if Report.route scope none states.length == .slots then states.toArray
     else states.toArray.qsort fun v w => v.cmp w == .lt
   return (← sample c.base states).map (⟨model,none,states.toList⟩, ·)
@@ -124,10 +125,9 @@ def propose : IO Unit := do
     let c ← match context with
       | .ok c => pure c
       | .error why => refuse s!"hint rejected: {F0.V11.Search.describe why}"
-    let most := if filters.isEmpty then replayable else searchable
     let read ← if (hint.getObjVal? "trace").isOk then engine g model "hint.json" c
       -- Without a search there is no time to go by. Two milliseconds a state is typical.
-      else pure ((certificate model most hint).map fun cert => (cert, 2 * cert.states.length))
+      else pure ((certificate model replayable hint).map fun cert => (cert, 2 * cert.states.length))
     match read with
     | .ok (cert,ms) => return ← try certify scope cert ms
         catch _ => refuse "hint rejected: no proof"
@@ -162,7 +162,7 @@ def propose : IO Unit := do
     -- The engine passed the budget, so a search would pass it as well.
     if (found.getObjVal? "large").isOk then return ← fallback "limit: state count"
   let start ← IO.monoMsNow
-  match F0.V11.Search.explore c (min limit searchable) with
+  match F0.V11.Search.explore c (min limit replayable) with
   | .closed vs => certify scope ⟨model,none,vs⟩ ((← IO.monoMsNow) - start)
   | .failed tr f _ => certify scope ⟨model,some f,tr⟩ 0
   | .gap why _ => fallback s!"unsupported: {F0.V11.Search.gapText why}"

@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-LIMIT = 300000
+LIMIT = 2000  # the most states that a closure may replay. The engine stops at one more.
 TOP = """struct State { on: Bool }
 impl State {
     action init() -> State { State { on: true } }

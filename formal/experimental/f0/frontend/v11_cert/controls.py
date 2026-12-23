@@ -25,6 +25,7 @@ TRACE = ("spock/specs/stale_shrink.spock", "patient_too_short")
 HERE = Path(__file__).resolve().parent
 CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
 STARTS = HERE / "controls/starts.spock"
+CAP = HERE / "controls/cap.spock"
 ROWS = ("spock/specs/real_time_hour_clock.spock", "mc")
 
 
@@ -476,6 +477,104 @@ theorem result : {claim("at_once", "", ".violation trace failure")} :=
     ])
 
 
+def around(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """`readC` apart from its run of `init`. The context at hand has no starts of its own."""
+    cwd = own("around", CONSTRAINED)
+    header = HEADER + "open F0.V11.Loads\n"
+    at = 'graph.json" "cut_off"'
+    place, asked = f'(initPlace% "{at})', f'(asked% "{at})'
+
+    def says(name: str, stub: str, model: str = "cut_off", i: str = place, fs: str = asked) -> str:
+        return (f'theorem {name} : AroundC graph "{model}" {stub} {i} :=\n'
+                f"  aroundC {fs} kernel_rfl% fun _ => kernel_rfl%\n")
+    must(cwd, "Data", f"""import V11Load
+{prove.BASE}{header}
+def graph : Surface.Graph := inputGraph% "graph.json"
+/-- The start is a placeholder that no run of `init` gives. -/
+def bare (c : Context) : Context := {{ c with base := {{ c.base with starts := [.int 7] }} }}
+def stub : Context := bare ⟨program% "{at}, filters% "{at}⟩
+def lax : Context := {{ stub with base := {{ stub.base with invariants := [] }} }}
+def unheld : Context := {{ stub with filters := [] }}
+def moved : Context :=
+  {{ stub with filters := stub.filters.map fun k => ⟨(k.setting.1, k.setting.2 + 1), k.pred⟩ }}
+def raw : List V := raw% "{at}
+{says("around", "stub")}theorem ran : initial stub.base.prog {place} = .done raw false := kernel_rfl%
+theorem bound : BoundC graph "cut_off" .full (startAt stub raw) := boundC around ran nofun kernel_rfl%
+/-- No run is evaluated here: `states` could be those of any run that goes through. -/
+theorem any_run (states : List V) (r : initial stub.base.prog {place} = .done states false)
+    (h : states ≠ []) : BoundC graph "cut_off" .full (startAt stub states) :=
+  boundC around r h kernel_rfl%
+""")
+    imports = "import Data\n"
+    # A model without constraints loads through `readC` as well.
+    free = own("around_free", STARTS)
+    spread = 'graph.json" "spread"'
+    must(free, "Data", f"""import V11Load
+{prove.BASE}{header}
+def graph : Surface.Graph := inputGraph% "graph.json"
+def program : Program := program% "{spread}
+def stub : Context := ⟨{{ program with starts := [] }}, []⟩
+def raw : List V := raw% "{spread}
+theorem around : AroundC graph "spread" stub (initPlace% "{spread}) :=
+  aroundC (asked% "{spread}) kernel_rfl% fun _ => kernel_rfl%
+theorem bound : BoundC graph "spread" .full (startAt stub raw) := boundC around kernel_rfl% nofun kernel_rfl%
+""")
+    return [("accepted", "a constrained load around any run of `init`"),
+            ("accepted", "the same for a model without constraints")] + rejected(cwd, header, [
+        ("a context without its invariants", imports, says("a", "lax"), "(kernel)"),
+        ("a context without its constraints", imports, says("a", "unheld"), "(kernel)"),
+        ("a context without its constraints that asks for none", imports, says("a", "unheld", fs="[]"), "(kernel)"),
+        ("constraints at another setting", imports, says("a", "moved"), "(kernel)"),
+        ("the context of another model", imports, says("a", "stub", model="masked_deadlock"), "(kernel)"),
+        ("another action in place of `init`", imports, says("a", "stub", i=f"({place} + 1)"), "(kernel)"),
+        ("a run that gives other states", imports,
+         f"theorem r : initial stub.base.prog {place} = .done (_root_.raw ++ _root_.raw) false := kernel_rfl%\n", "(kernel)"),
+        ("the placeholder offered as the real start", imports,
+         'theorem b : BoundC graph "cut_off" .full stub := bound\n', "ype mismatch"),
+        ("another scope", imports, 'theorem b : BoundC graph "cut_off" (.projected [("fairness", 1)] []) '
+         "(startAt stub raw) :=\n  boundC around ran nofun kernel_rfl%\n", "(kernel)"),
+        ("a run without states", imports,
+         f"theorem b (r : initial stub.base.prog {place} = .done [] false) : "
+         'BoundC graph "cut_off" .full (startAt stub []) :=\n  boundC around r (by decide) kernel_rfl%\n', "false"),
+    ])
+
+
+def cap(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """The cap is exact: 2,000 states are proved, and for 2,001 there is not even a table."""
+    assert prove.CAP == 2000
+    cwd = own("cap", CAP)
+    found = []
+    for model, checks_ in (("at_cap", 'cover subject.base all all slots && hits all subject.base.starts first'),
+                           ("held_at_cap", "FastC.cover subject all all slots && FastC.starts subject all first")):
+        lines = tabled(cwd, CAP, model)
+        assert lines["table"].split("\t")[0] == "2000", lines
+        source = f'"graph.json" "{model}"'
+        must(cwd, f"Closed_{model}", f"""import V11Slice
+{prove.BASE}{FAST}
+def subject : Context := ⟨program% {source}, filters% {source}⟩
+def all : Tree := tree% "{model}.json"
+def slots : Slots := slots% "{model}_slots.json"
+def first : List Nat := starts% "starts.json"
+theorem closed_ : ({checks_}) = true := kernel_rfl%
+""")
+        found.append(("accepted", f"{model}, a closure of 2000 states"))
+    for model in ("past_cap", "held_past_cap"):
+        for old in ("engine.json", "cert.json"):
+            (cwd / old).unlink(missing_ok=True)
+        why = engine["states"](SPOCK, CAP, model, cwd)
+        assert why == "stopped after 2001 distinct states" and not (cwd / "engine.json").exists(), why
+        found.append(("rejected", f"{model}, which the engine stops at 2001 states"))
+    # A state set from elsewhere passes no engine budget, so `capped` counts it again.
+    for count, refused in ((2000, False), (2001, True)):
+        write(cwd / "engine.json", {"certificate": {"nodes": [0] * count}})
+        try:
+            assert prove.capped(cwd / "engine.json") == count and not refused
+        except ValueError as e:
+            assert refused and str(e) == "2001 states, over the cap of 2000", e
+        found.append(("rejected" if refused else "accepted", f"a state set of {count} from elsewhere"))
+    return found
+
+
 def rows(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
     cwd = setup("rows", ROWS, graphs)
     why = engine["states"](SPOCK, ROOT / ROWS[0], ROWS[1], cwd)
@@ -547,7 +646,7 @@ def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
     with ThreadPoolExecutor(6) as pool:
-        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, starts, trace, rows, audits)))
+        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, starts, around, cap, trace, rows, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]
     (OUT / "controls.tsv").write_text("group\tresult\tcontrol\n" + "\n".join(lines) + "\n")
     print(*lines, sep="\n")

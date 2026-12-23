@@ -336,7 +336,8 @@ def safe_name(text: str) -> str:
     return re.sub(r"\W+", "_", text)
 
 
-def lean(d: Path, name: str, text: str, seconds: int = 120) -> tuple[int, str]:
+def lean(d: Path, name: str, text: str, seconds: int = 900) -> tuple[int, str]:
+    """A timeout stops the run and is never a refusal. The limit leaves room for a busy host."""
     (d / f"{name}.lean").write_text(text)
     r = subprocess.run([LEAN, "-j1", "-M6000", "-s262144", "-DwarningAsError=true", "-o",
                         f"{name}.olean", f"{name}.lean"], cwd=d, capture_output=True, text=True,

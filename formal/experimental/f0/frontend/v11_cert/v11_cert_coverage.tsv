@@ -23,8 +23,8 @@ spock/specs/voting.spock	three_ballots	states	safe	projected	refines@8:spock/spe
 spock/specs/vote_proof.spock	three_acceptors	-	deferred	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	-	6962	-	-	-	-	-	-	cut off to pivot to Wave 10, deferred to symbolic induction
 spock/specs/history_read_index.spock	flat	states	safe	full	-	-	1	10872	-	16	2949.0	2957.7	611.5	1	-
 spock/specs/stale_shrink.spock	patient	states	safe	full	-	-	1	16848	-	512	3872.8	3886.6	1207.6	1	-
-spock/specs/chameneos.spock	four	-	deferred	full	-	-	-	34534	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/stale_shrink.spock	patient_waits_twice	-	deferred	full	-	-	-	43348	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
+spock/specs/chameneos.spock	four	-	deferred	full	-	-	-	34534	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/stale_shrink.spock	patient_waits_twice	-	deferred	full	-	-	-	43348	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
 spock/specs/bcast_byz.spock	no_bcast	pieces	safe	projected	properties@7	-	45	45	-	4	1977.1	1984.9	1690.1	1	-
 spock/specs/braf.spock	braf	states	safe	projected	step_properties@8,symmetry@10,refines@9:spock/specs/random_access_file.spock#main:State::as_raf	-	1	6376	-	128	663.3	664.7	4206.4	1	-
 spock/specs/disruptor_spmc.spock	spmc	states	safe	projected	properties@9,fairness@10	constraints@8	1	8496	-	32	673.5	674.6	789.5	1	-
@@ -33,19 +33,19 @@ spock/specs/disruptor_mpmc.spock	mpmc_liveliness	states	safe	projected	propertie
 spock/specs/bcast_byz.spock	four	states	safe	projected	properties@7,fairness@8	-	64	14424	-	256	10902.6	10922.1	6332.5	1	-
 spock/specs/allocator_implementation.spock	three_clients	states	safe	projected	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	-	1	17701	-	128	4367.5	4377.4	3334.9	1	-
 spock/specs/ewd687a.spock	mc	states	safe	projected	properties@9,fairness@10	constraints@8	1	18028	-	128	7825.2	7835.0	6229.3	1	-
-spock/specs/readers_writers.spock	three	-	deferred	projected	fairness@4,properties@5	-	-	21527	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
+spock/specs/readers_writers.spock	three	-	deferred	projected	fairness@4,properties@5	-	-	21527	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
 spock/specs/nbacg_guer01.spock	three	states	safe	projected	properties@4,fairness@5	-	64	24922	-	128	2866.4	2879.0	2307.2	1	-
-spock/specs/yo_yo_pruning.spock	all_graphs	-	deferred	projected	properties@5,fairness@6	-	-	26731	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/binary_search.spock	five_values	-	deferred	projected	properties@6,fairness@7	-	-	27953	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/barriers.spock	six	-	deferred	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	-	-	29279	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/simplified_paxos.spock	four_replicas	-	deferred	projected	step_properties@8,fairness@9,symmetry@10	-	-	48514	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/elevator.spock	liveness_large	-	deferred	projected	properties@7,fairness@8	-	-	50653	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/acp_sb.spock	three_participants	-	deferred	projected	fairness@3	-	-	54944	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/acp_sb.spock	valid	-	deferred	projected	fairness@3,properties@5	-	-	54944	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/acp_sb.spock	decision_reached_no_fault	-	deferred	projected	fairness@3,properties@4	-	-	54944	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/acp_sb.spock	ac5	-	deferred	projected	fairness@3,properties@4	-	-	54944	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
+spock/specs/yo_yo_pruning.spock	all_graphs	-	deferred	projected	properties@5,fairness@6	-	-	26731	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/binary_search.spock	five_values	-	deferred	projected	properties@6,fairness@7	-	-	27953	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/barriers.spock	six	-	deferred	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	-	-	29279	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/simplified_paxos.spock	four_replicas	-	deferred	projected	step_properties@8,fairness@9,symmetry@10	-	-	48514	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/elevator.spock	liveness_large	-	deferred	projected	properties@7,fairness@8	-	-	50653	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	three_participants	-	deferred	projected	fairness@3	-	-	54944	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	valid	-	deferred	projected	fairness@3,properties@5	-	-	54944	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	decision_reached_no_fault	-	deferred	projected	fairness@3,properties@4	-	-	54944	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	ac5	-	deferred	projected	fairness@3,properties@4	-	-	54944	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
 spock/specs/dijkstra_mutex.spock	three	states	safe	projected	properties@4,fairness@5	-	3	90882	-	128	1905.4	1943.6	5308.1	1	-
-spock/specs/sailfish.spock	three_nodes	-	deferred	full	-	constraints@11	-	109604	-	-	-	-	-	-	constrained, over the cap of 20000, deferred to symbolic induction
-spock/specs/disruptor_mpmc.spock	mpmc	-	deferred	projected	fairness@9	constraints@8	-	112929	-	-	-	-	-	-	constrained, over the cap of 20000, deferred to symbolic induction
-spock/specs/slush.spock	small	-	deferred	full	-	-	-	274678	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
-spock/specs/simple_regular.spock	eight	-	deferred	full	-	-	-	277726	-	-	-	-	-	-	over the cap of 20000, deferred to symbolic induction
+spock/specs/sailfish.spock	three_nodes	-	deferred	full	-	constraints@11	-	109604	-	-	-	-	-	-	constrained, over the cap of 2000, deferred to symbolic induction
+spock/specs/disruptor_mpmc.spock	mpmc	-	deferred	projected	fairness@9	constraints@8	-	112929	-	-	-	-	-	-	constrained, over the cap of 2000, deferred to symbolic induction
+spock/specs/slush.spock	small	-	deferred	full	-	-	-	274678	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/simple_regular.spock	eight	-	deferred	full	-	-	-	277726	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction

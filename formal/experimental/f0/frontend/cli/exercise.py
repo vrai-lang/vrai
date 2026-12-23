@@ -27,6 +27,7 @@ FRAMES = "spock/examples/protocol_frames.spock"
 ORDERS = "spock/examples/order_pipeline.spock"
 ESCROW = "spock/examples/escrow_ghost.spock"
 HARDEST = "spock/specs/die_hardest.spock"
+CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
 CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "refuted")
@@ -363,7 +364,7 @@ class Exercise:
         for name, text, why in [
                 ("hint module imported", "import V11Hint\n" + verify, "second reader or search under"),
                 ("hint function used", "import V11Hint\n" + verify.replace(
-                    "  claim (coverage", "  have _ := F0.V11.Hint.number\n  claim (coverage"), "search 1/1")]:
+                    "  claim (coverage", "  have _ := F0.V11.Hint.number\n  claim (coverage"), "search 1/2")]:
             assert text != verify
             (job / "Verify.lean").write_text(text)
             inputs["Verify.lean"] = text.encode()
@@ -459,14 +460,58 @@ run_cmd do
         # A symmetry must not thin the set out, and a model with constraints gets none.
         assert "certificate" not in (self.exported(FRAMES, "bounded_telemetry") or {})
 
-    def exported(self, source: str, model: str) -> dict | None:
+    def cap(self) -> None:
+        """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
+        limit = "--experimental-source-limit"
+        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained")]:
+            for args in ((), (limit, "60000")):
+                assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
+        for model in ("past_cap", "held_past_cap"):
+            for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
+                assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
+        nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
+        assert len(nodes) == 2000
+        assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
+        # Past the binary, a request or a file can ask for any number of states.
+        graph = self.graph(CAPPED)
+        extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
+        assert extra not in nodes
+        for model in ("past_cap", "held_past_cap"):
+            for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
+                asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
+                assert asked["reason"] == "limit: state count", (model, asked)
+        job, _ = self.job("at-cap", CAPPED, "at_cap")
+        cert = json.loads((job / "cert.json").read_text())
+        zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(2001)]
+        assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
+        for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
+                                     ("held_at_cap", 2000, "verified-full-constrained"),
+                                     ("held_past_cap", 2001, "unverified")]:
+            file = self.home / f"cap-{model}.json"
+            file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
+            result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
+            assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
+        # The last gate, which every closure passes on its way to the kernel.
+        job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
+        shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
+        (job / "Over.lean").write_text("""import Select
+run_cmd do
+  let c ← F0.V11.certificate "over.json"
+  unless c.states.length == 2001 do throwError "length"
+  Select.certify ⟨[],[],[]⟩ c 0
+""")
+        self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
+        assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+
+    def exported(self, source: str, model: str, *args: str) -> dict | None:
         """What the binary sends to `check.py` as the engine's answer."""
         with tempfile.TemporaryDirectory(dir=self.home) as tmp:
             fake = Path(tmp) / "python3"
             fake.write_text(f"#!/bin/sh\ncat > '{tmp}/request'\n"
                             "echo '{\"status\":\"unverified\",\"reason\":\"captured\"}'\n")
             fake.chmod(0o755)
-            assert self.run(source, model, "unverified", CONSENT,
+            assert self.run(source, model, "unverified", CONSENT, *args,
                             PATH=tmp + os.pathsep + os.environ["PATH"])["reason"] == "captured"
             return json.loads((Path(tmp) / "request").read_text())["engine"]
 
@@ -646,7 +691,7 @@ def main(binary: Path, dump: Path) -> None:
         exercise = Exercise(binary, dump, Path(tmp))
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts,
-                  exercise.slots, exercise.spans, exercise.state_sets]
+                  exercise.slots, exercise.spans, exercise.state_sets, exercise.cap]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(g) for g in groups]:

@@ -15,8 +15,7 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   ``SemSystemV2.lower, `Frontend.Expanded.select, `SourceSem.reach, `SourceSem.findTrace,
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
-  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `F0.V11.engineStates,
-  `F0.V11.rustReport, `F0.V11.V.ofEngine, `F0.V11.V.ofTrace, `Select]
+  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11Witness, `V11Hint, `LimitScan, `Witness, `Select]

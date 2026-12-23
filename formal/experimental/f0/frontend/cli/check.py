@@ -30,14 +30,14 @@ GROUPS = (
     ("../canonical", "Canonical CanonicalAgreement CanonicalEngines CanonicalQuote"),
     ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
     ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
-    ("../v11", "V11Value V11Core V11Elab V11System V11Replay V11Constrain V11Agree V11Quote V11Cert V11Witness "
-               "V11Search V11Audit"),
+    ("../v11", "V11Value V11Core V11Elab V11Admit V11System V11Replay V11Constrain V11Agree V11Quote V11Cert "
+               "V11Witness V11Search V11Audit"),
     ("../statement_v11", "SourceStatementV11"),
     ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
                       "TupleEnum TupleEnumProof TupleBatch TupleScatter TupleScatterProof "
                       "TupleTimer TupleTimerProof TupleSymbolic"),
     ("../census/induction", "CanonicalInduction"),
-    ("../v11_cert", "V11Fast V11Slice V11Span V11Induct V11Hint"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Induct V11Hint"),
     (".", "Report PilotData Pilot Select Release"),
 )
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:

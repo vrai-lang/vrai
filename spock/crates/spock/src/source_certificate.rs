@@ -58,9 +58,14 @@ enum Semantics {
 
 /// The distinct states that the engine may visit while it looks for a counterexample.
 const HUNT: u64 = 1 << 17;
-/// The states that Lean may be asked to replay, unless the user sets another limit. Larger
-/// closures can be replayed too, but they cost hours of kernel time.
-const LIMIT: u32 = 20_000;
+/// The most states that Lean may be asked to replay. The user can lower it but not raise it. Larger
+/// models need a proof that does not list their states.
+const LIMIT: u32 = 2_000;
+
+/// The limit in force when the user asks for `asked`.
+fn closure_limit(asked: Option<u32>) -> u32 {
+    asked.map_or(LIMIT, |asked| asked.min(LIMIT))
+}
 
 /// What the engine says about state safety. It never decides a verdict, but it can withhold one.
 enum Answer {
@@ -81,6 +86,7 @@ enum Answer {
 /// is none. Everything else that the model asks for is dropped, so a failed property can't hide
 /// a failed invariant. One search answers both, unless a reduction is needed to finish it.
 fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
+    let limit = limit.min(LIMIT as usize);
     let mut program = program.clone();
     program.model.properties.clear();
     program.model.step_properties.clear();
@@ -219,7 +225,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
-    let limit = args.experimental_source_limit.unwrap_or(LIMIT);
+    let limit = closure_limit(args.experimental_source_limit);
     let answer = hunt(&program, limit as usize);
     let found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
@@ -363,6 +369,49 @@ mod tests {
         assert!(matches!(hunt(&plain, all - 1), Answer::Large { safe: true }));
         let constrained = program("find_highest", "mc");
         assert!(matches!(hunt(&constrained, LIMIT as usize), Answer::Safe));
+    }
+
+    /// A model that counts through `states` states and starts again.
+    fn counter(states: u32) -> spock_ir::Program {
+        let source = format!(
+            "struct State {{ n: Int }}
+impl State {{
+    action init() -> State {{ State {{ n: 0 }} }}
+    action next(self) -> State {{ State {{ n: (self.n + 1) % {states} }} }}
+    fn small(self) -> Bool {{ self.n < {states} }}
+}}
+model counter {{
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+}}
+"
+        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/counter.spock");
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        admit(Entry { path, source: &source, root: &root, files: &Disk }, "counter").unwrap()
+    }
+
+    #[test]
+    fn no_request_raises_the_limit() {
+        assert_eq!(LIMIT, 2_000);
+        for (asked, limit) in [
+            (None, LIMIT),
+            (Some(1), 1),
+            (Some(LIMIT), LIMIT),
+            (Some(LIMIT + 1), LIMIT),
+            (Some(u32::MAX), LIMIT),
+        ] {
+            assert_eq!(closure_limit(asked), limit, "{asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
+        for asked in [LIMIT as usize, usize::MAX] {
+            assert_eq!(states(hunt(&counter(LIMIT), asked)), LIMIT as usize);
+            assert!(matches!(hunt(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
+        }
     }
 
     #[test]

@@ -38,6 +38,15 @@ open F0.V11 SourceStatementV11
 """
 FAST = HEADER + "open F0.V11.Fast\n"
 BASE = "import SourceStatementV11\nimport CanonicalQuote\n"
+CAP = engine["LIMIT"]
+
+
+def capped(states: Path) -> int:
+    """The number of states in the engine's answer. More than CAP are never replayed."""
+    count = len(json.loads(states.read_text())["certificate"]["nodes"])
+    if count > CAP:
+        raise ValueError(f"{count} states, over the cap of {CAP}")
+    return count
 
 
 class Case:
@@ -205,6 +214,7 @@ def failure : SourceSem.Failure := failure% "cert.json"
         why = engine["states"](self.spock, ROOT / self.row["entry"], self.row["model"], self.dir)
         if why:
             raise RuntimeError(why)
+        capped(self.dir / "engine.json")
         lines = self.hint("table", verb, "graph.json", self.row["model"], "engine.json")
         found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
         if found["scope"][0] != self.scope:
@@ -363,10 +373,10 @@ def main() -> None:
     wanted = set(sys.argv[6:])
     rows = v11["table"](HERE / "models.tsv")
     ledger = {(r["entry"], r["model"]): r for r in v11["table"](FRONTEND / "v11/v11_coverage.tsv")}
-    chosen = [r for r in rows if r["method"] != "-" and
+    chosen = [r for r in rows if r["method"] not in ("-", "kept") and
               (not wanted or f"{Path(r['entry']).stem}::{r['model']}" in wanted)]
     if wanted and len(chosen) != len(wanted):
-        raise ValueError("unknown model")
+        raise ValueError(f"not in models.tsv, or not run because of the cap of {CAP} states")
     paths["out"].mkdir(parents=True)
     graphs = v11["export"](paths["dump"])
     tasks = v11["Tasks"](JOBS)

@@ -12,6 +12,10 @@ load everything else first. `focus` then follows `init` to its first choice and 
 choice ranges over. A `Piece` is the initial states that some of those values give. Pieces join
 only end to end and only in order, so together they are what the loader computes. `V11Hint`
 proposes where to cut.
+
+`AroundC` says the same of `readC`, with the scope and the constraints in force. It holds for every
+run of `init`, so its proof lists no initial state. `boundC` then takes the states of the real run,
+as a literal or as an unknown list.
 -/
 
 namespace F0.V11.Loads
@@ -56,7 +60,7 @@ def readR (r : Runs) (g : Surface.Graph) (m : String) : Except Refusal Program :
   let paths := g.files.map (·.path)
   if !(paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) then
     .error (.admission "graph identity") else
-  match F0.Loading.prepare g m with
+  match admit g m with
   | .error e => .error (.admission e)
   | .ok p => wrap (loadR r p m [])
 
@@ -65,22 +69,22 @@ theorem read_run {g m} : read g m = readR initial g m := by
   dsimp only
   split
   · rfl
-  · cases F0.Loading.prepare g m with
+  · cases admit g m with
     | error e => rfl
     | ok p =>
       simp only [load, load_run, Bind.bind, Pure.pure]
       cases loadR initial p m [] <;> rfl
 
-/-- What the loader makes of a run of `init`. -/
-def finish (p : Program) : Run → Load (Program × List Nat)
+/-- What the loader makes of a run of `init`. `more` are the predicates it was asked for. -/
+def finish (p : Program) (more : List Nat) : Run → Load (Program × List Nat)
   | .gap g => .gap g
   | .done _ true => .stop .initFault
   | .done [] false => .stop .emptyStart
-  | .done vs false => .ok ({ p with starts := compact vs }, [])
+  | .done vs false => .ok ({ p with starts := compact vs }, more)
 
 /-- The model loads as `p` does, whatever the run of its action `i` gives. -/
 def Around (g : Surface.Graph) (m : String) (p : Program) (i : Nat) : Prop :=
-  ∀ r, readR r g m = wrap (finish p (r p.prog i))
+  ∀ r, readR r g m = wrap (finish p [] (r p.prog i))
 
 /-- The parts of a load, put together. `raw` is what `init` gives, in order. -/
 theorem bound {g m scope i raw} {p : Program} (around : Around g m p i)
@@ -91,6 +95,76 @@ theorem bound {g m scope i raw} {p : Program} (around : Around g m p i)
   cases raw with
   | nil => cases some
   | cons v vs => simp only [finish, wrap, starts]
+
+/-! ## The same for `readC` -/
+
+/-- What `readC` makes of a load: each constraint with its function. -/
+def wrapC (fs : List Filter) : Load (Program × List Nat) → Except Refusal Context
+  | .ok (q, is) => match attach fs is with
+    | some ks => .ok ⟨q, ks⟩
+    | none => .error (.gap (.frame "constraint"))
+  | .gap w => .error (.gap w)
+  | .stop w => .error (.stop w)
+
+/-- `readC` with a variable run. -/
+def readCR (r : Runs) (g : Surface.Graph) (m : String) : Except Refusal Context :=
+  let paths := g.files.map (·.path)
+  if !(paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) then
+    .error (.admission "graph identity") else
+  match prepare g m with
+  | .error e => .error (.admission e)
+  | .ok (p, fs) => wrapC fs (loadR r p m (fs.map (·.name)))
+
+theorem readC_run {g m} : readC g m = readCR initial g m := by
+  unfold readC readCR
+  dsimp only
+  split
+  · rfl
+  · cases prepare g m with
+    | error e => rfl
+    | ok x =>
+      obtain ⟨p, fs⟩ := x
+      simp only [load_run]
+      cases loadR initial p m (fs.map (·.name)) <;> rfl
+
+/-- `c` with the starts that a run gives. The starts already in `c` are a placeholder. -/
+def startAt (c : Context) (raw : List V) : Context :=
+  { c with base := { c.base with starts := compact raw } }
+
+/-- What the constrained loader makes of any run of `init`. -/
+def finishC (c : Context) : Run → Except Refusal Context
+  | .gap w => .error (.gap w)
+  | .done _ true => .error (.stop .initFault)
+  | .done [] false => .error (.stop .emptyStart)
+  | .done vs false => .ok (startAt c vs)
+
+/-- `readC` loads the model as `c`, whatever the run of its action `i` gives. -/
+def AroundC (g : Surface.Graph) (m : String) (c : Context) (i : Nat) : Prop :=
+  ∀ r, readCR r g m = finishC c (r c.base.prog i)
+
+/-- `AroundC` from what the kernel can compute. With `r` a variable, both sides of `loads` stop
+at the same match on its run. `fs` are the constraints as the source names them. -/
+theorem aroundC {g m i} {c : Context} (fs : List Filter)
+    (kept : attach fs (c.filters.map (·.pred)) = some c.filters)
+    (loads : ∀ r, readCR r g m =
+      wrapC fs (finish c.base (c.filters.map (·.pred)) (r c.base.prog i))) :
+    AroundC g m c i := by
+  intro r
+  rw [loads]
+  cases r c.base.prog i with
+  | gap w => rfl
+  | done vs f => cases f <;> cases vs <;> simp only [finish, wrapC, finishC, startAt, kept]
+
+/-- The parts of a constrained load, put together. This never evaluates `compact raw`;
+`mem_compact` moves facts about `raw` to the starts. -/
+theorem boundC {g m scope i raw} {c : Context} (around : AroundC g m c i)
+    (ran : initial c.base.prog i = .done raw false) (some : raw ≠ [])
+    (same : c.base.scope = scope) : BoundC g m scope (startAt c raw) := by
+  refine ⟨?_, same⟩
+  rw [readC_run, around, ran]
+  cases raw with
+  | nil => exact absurd rfl some
+  | cons v vs => rfl
 
 /-! ## Following `init` to its first choice -/
 
@@ -224,11 +298,12 @@ theorem ran {p c i} {all : List V} {n k : Nat} (at_ : focus p budget [] [] (.cal
 /-! ## Terms for proof files -/
 
 deriving instance ToExpr for Choice
+deriving instance ToExpr for Filter
 
-/-- The place of `init` among the actions. `Around` checks it. -/
+/-- The place of `init` among the actions. `Around` and `AroundC` check it. -/
 def initOf (g : Surface.Graph) (m : String) : Option Nat :=
   -- The loader passes the place to its run, so a run can give it back.
-  match readR (fun _ i => .gap (.frame (toString i))) g m with
+  match readCR (fun _ i => .gap (.frame (toString i))) g m with
   | .error (.gap (.frame s)) => s.toNat?
   | _ => none
 
@@ -245,7 +320,7 @@ elab "initPlace% " path:str model:str : term => do
 /-- The first choice of `init`. `focus` checks it. -/
 elab "choice% " path:str model:str : term => do
   let g ← graphFile path.getString
-  let .ok p := read g model.getString | throwError "the model does not load"
+  let p := (← contextFile path.getString model.getString).base
   match choiceOf g model.getString p with
   | .ok (_, c) => pure (toExpr c)
   | .error e => throwError e
@@ -253,10 +328,16 @@ elab "choice% " path:str model:str : term => do
 /-- The states that `init` gives, in its order and with duplicates. -/
 elab "raw% " path:str model:str : term => do
   let g ← graphFile path.getString
-  let .ok p := read g model.getString | throwError "the model does not load"
+  let p := (← contextFile path.getString model.getString).base
   let some i := initOf g model.getString | throwError "no init"
   match initial p.prog i with
   | .done vs false => pure (toExpr vs)
   | _ => throwError "init does not run through"
+
+/-- The constraints of the model as the source names them. `aroundC` checks them. -/
+elab "asked% " path:str model:str : term => do
+  match prepare (← graphFile path.getString) model.getString with
+  | .ok (_, fs) => pure (toExpr fs)
+  | .error e => throwError e
 
 end F0.V11.Loads
