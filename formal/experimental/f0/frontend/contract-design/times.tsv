@@ -1,0 +1,7 @@
+model	run	imports_ms	proposal_ms	verify_ms	audit_ms	total_ms
+one_proc	cold	20425.58	457.44	1048.20	1142.89	23074.10
+one_proc	warm1	0.00	473.79	1232.92	1091.27	2797.98
+one_proc	warm2	0.00	364.67	874.62	1033.50	2272.78
+two_procs	cold	20308.44	362.28	1163.21	1039.07	22873.00
+two_procs	warm1	0.00	368.91	1032.47	1236.86	2638.24
+two_procs	warm2	0.00	458.45	1102.25	1111.11	2671.82

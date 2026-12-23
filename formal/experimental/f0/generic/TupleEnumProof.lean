@@ -64,12 +64,12 @@ private theorem raw {v : Val} {ws} (h : v ∈ dedup ws) : v ∈ ws := by
     rw [dedup,List.mem_cons] at h
     exact List.mem_cons.mpr (h.imp_right fun t => ih (List.mem_filter.mp t).1)
 
-theorem establish {g m c starts p} (loaded : load g m = .ready c starts)
-    (bridge : Bridge c p) (ok : p.check c starts) : Safe g m := by
+theorem establishContext {c starts p}
+    (bridge : Bridge c p) (ok : p.check c starts) : ContextSafe c starts := by
   simp only [Plan.check,Bool.and_eq_true,List.all_eq_true] at ok
   have closed := fun x (hx : p.col.scalar.valid x) =>
     select_ok hx ok.1.2 (List.all_eq_true.mpr ok.2)
-  apply F0.safe loaded (fun v => ∃ x, v = p.col.row x ∧ p.col.scalar.valid x)
+  apply byInvariant (fun v => ∃ x, v = p.col.row x ∧ p.col.scalar.valid x)
   · intro v hv
     have h := ok.1.1 v hv
     unfold valid at h
@@ -84,6 +84,10 @@ theorem establish {g m c starts p} (loaded : load g m = .ready c starts)
     obtain ⟨ws,e,live,_⟩ := closed x hx
     simp [diagnose,(bridge x).1,(bridge x).2,e,firstIndex]
     exact live
+
+theorem establish {g m c starts p} (loaded : load g m = .ready c starts)
+    (bridge : Bridge c p) (ok : p.check c starts) : Safe g m :=
+  onGraph loaded (establishContext bridge ok)
 
 def Safety (g : Graph) (m : String) : Prop :=
   ∃ i c starts, read g m = some i ∧ load i.graph m = .ready c starts ∧

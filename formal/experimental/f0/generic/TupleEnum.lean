@@ -133,8 +133,7 @@ private def replaceNext (g : Graph) (c : Ctx) (body : Block) : Graph :=
             if fn.name.text == c.frame.next.name.text then {fn with body} else fn } else i)
       | it => it⟩ } }
 
-def read (g : Graph) (m : String) : Option Input := do
-  let (c,_) := (← F0.loaded g m).val
+def extract (c : Ctx) : Option (Plan × Option Block) := do
   let l ← column c.frame
   guard (c.frame.requests.isEmpty && c.frame.methods.countP
     (·.name.text == c.frame.next.name.text) == 1)
@@ -146,11 +145,36 @@ def read (g : Graph) (m : String) : Option Input := do
     let v ← literal c l rhs
     let yes ← branch c l 32 ⟨[],none,[]⟩ a
     let no ← branch c l 32 ⟨[],none,[]⟩ b
-    return ⟨g,⟨l,[(v,yes)],no⟩⟩
+    return (⟨l,[(v,yes)],no⟩,none)
   let .match_ x arms := k | none
   let .mk (.field (.mk .selfValue _) f) _ := x | none
   guard (f.text == l.field)
   let tree ← casesOf c l x [] arms
-  return ⟨replaceNext g c (.mk [] tree.body s),⟨l,tree.tests,tree.otherwise⟩⟩
+  return (⟨l,tree.tests,tree.otherwise⟩,some (.mk [] tree.body s))
+
+-- The V2 adapter still verifies the exact graph equation. The engine
+-- proves the selected plan against the execution context via Bridge.
+def read (g : Graph) (m : String) : Option Input := do
+  let (c,_) := (← F0.loaded g m).val
+  let (plan,body) ← extract c
+  return ⟨body.elim g (replaceNext g c),plan⟩
 
 end TupleProof.Dispatch
+
+namespace TupleProof
+
+/-- Selection takes no graph or model identifier. A dispatch plan can
+    require lowering before the symbolic step equation will hold. -/
+inductive Extraction where
+  | tuple (program : Program)
+  | finiteMap (plan : FiniteMap.Plan)
+  | dispatch (plan : Dispatch.Plan) (body : Option Surface.Block)
+
+def selectContext (c : SourceSem.Ctx) (starts : List SourceSem.Val) : Option Extraction := do
+  guard (!starts.isEmpty)
+  if let some p := extract c starts none then return .tuple p
+  if let some p := FiniteMap.plan c starts then return .finiteMap p
+  let (p,b) ← Dispatch.extract c
+  return .dispatch p b
+
+end TupleProof

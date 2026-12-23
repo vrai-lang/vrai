@@ -56,10 +56,10 @@ def classify (g : Graph) (m : String) : String × String × String :=
     | .gap .fuel => ("gap","fuel",note)
     | .stop _ => ("stop","load stop",note)
     | .ready c starts =>
-      if Integrated.canonicalAvailable p.graph m
-      then ("admitted","-",note)
-      else if (TupleProof.Dispatch.read p.graph m).isSome then ("admitted","dispatch",note)
-      else ("loaded","tuple: " ++ tupleGap c starts ++ " / map: " ++ mapGap c starts,note)
+      match TupleProof.selectContext c starts with
+      | some (.tuple _) | some (.finiteMap _) => ("admitted","-",note)
+      | some (.dispatch ..) => ("admitted","dispatch",note)
+      | none => ("loaded","tuple: " ++ tupleGap c starts ++ " / map: " ++ mapGap c starts,note)
 
 #eval show IO Unit from do
   for line in (← IO.FS.lines "graphs") do

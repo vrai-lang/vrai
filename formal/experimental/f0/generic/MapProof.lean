@@ -187,11 +187,11 @@ private theorem raw {v : Val} {vs} (h : v ∈ dedup vs) : v ∈ vs := by
     rw [dedup,List.mem_cons] at h
     exact List.mem_cons.mpr (h.imp_right fun t => ih (List.mem_filter.mp t).1)
 
-theorem establish {g m c starts} (loaded : load g m = .ready c starts) (p : Plan)
+theorem establishContext {c starts} (p : Plan)
     (init : initial c starts = some (p.shape,p.starts))
     (off : c.frame.deadlock.enabled = false) (ok : p.shape.checked c = true)
-    (bridge : p.source c) (check : p.check = true) : Safe g m := by
-  apply F0.safe loaded p.holds
+    (bridge : p.source c) (check : p.check = true) : ContextSafe c starts := by
+  apply byInvariant p.holds
   · intro v hv
     obtain ⟨back,valid⟩ := initial_sound init
     rw [back] at hv
@@ -206,5 +206,11 @@ theorem establish {g m c starts} (loaded : load g m = .ready c starts) (p : Plan
     obtain ⟨ps,act⟩ := All.use bridge inv.1.1
     rw [diagnose,ps,predicate_eval,inv.2,act,run]
     simp [predOf,isGap,firstIndex,off]
+
+theorem establish {g m c starts} (loaded : load g m = .ready c starts) (p : Plan)
+    (init : initial c starts = some (p.shape,p.starts))
+    (off : c.frame.deadlock.enabled = false) (ok : p.shape.checked c = true)
+    (bridge : p.source c) (check : p.check = true) : Safe g m :=
+  onGraph loaded (establishContext p init off ok bridge check)
 
 end TupleProof.FiniteMap

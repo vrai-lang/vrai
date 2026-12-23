@@ -5,6 +5,11 @@ namespace Frontend.Integrated
 
 -- The scan and the theorem generator must prefer the same statement.
 def canonicalAvailable (g : Surface.Graph) (m : String) : Bool :=
-  (TupleProof.read g m none).isSome || (TupleProof.FiniteMap.readMap g m).isSome
+  match F0.loaded g m with
+  | none => false
+  | some pair =>
+    match TupleProof.selectContext pair.val.1 pair.val.2 with
+    | some (.tuple _) | some (.finiteMap _) => true
+    | _ => false
 
 end Frontend.Integrated

@@ -16,11 +16,12 @@ def diagnosis : Loaded → String
 
 -- Run all extraction strategies on the expanded context, even if the
 -- frozen graph reader cannot construct that context.
-def extract (g : Graph) (m : String) (c : Ctx) (xs : List Val) : String :=
-  if (TupleProof.extract c xs none).isSome then "tuple"
-  else if (TupleProof.FiniteMap.plan c xs).isSome then "map"
-  else if (TupleProof.Dispatch.read g m).isSome then "dispatch"
-  else "unsupported"
+def extract (c : Ctx) (xs : List Val) : String :=
+  match TupleProof.selectContext c xs with
+  | some (.tuple _) => "tuple"
+  | some (.finiteMap _) => "map"
+  | some (.dispatch ..) => "dispatch"
+  | none => "unsupported"
 
 def pending (r : F0.Loading.Pending) : String :=
   let path := fun (p : Path) => String.intercalate "::" (p.segments.map (·.text))
@@ -50,7 +51,7 @@ def pending (r : F0.Loading.Pending) : String :=
               | none => "match admission"
               | some d => diagnosis (load d m)
             (if old then "prior" else "new","-",notes,refs,xs.length+1,
-              extract p.view.graph m c (x::xs),v2)
+              extract c (x::xs),v2)
           | _ => ("gap",diagnosis l,notes,refs,0,"-","-")
       let join := fun (ss : List String) => if ss.isEmpty then "-" else String.intercalate "," ss
       IO.println s!"ROW\t{g.entry}\t{m}\t{stage}\t{why}\t{join notes}\t{join refs}\t{num}\t{engine}\t{v2}"
