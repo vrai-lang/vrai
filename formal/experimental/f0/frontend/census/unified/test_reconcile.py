@@ -31,11 +31,11 @@ class CanonicalAccounting(TestCase):
     def test_refinements_are_pending_even_on_a_table_proof(self):
         row, induction, job = self.inputs("specs/peterson", "two_procs")
         result = reconcile(row, induction, job)
-        self.assertEqual(result["table_result_outcome"], "projected safe")
+        self.assertEqual(result["table_result_outcome"], "-")
         self.assertIn("State::as_lock", result["pending_refinements"])
         self.assertEqual(result["distinct_graph_bound_outcome"], "safe")
-        for field in ("distinct_canonical_outcome", "finite_closure_outcome"):
-            self.assertEqual(result[field], "-")
+        self.assertEqual(result["finite_closure_outcome"], "projected safe")
+        self.assertEqual(result["distinct_canonical_outcome"], "safe")
         for bad in (None, dict(job, pending="-"), dict(job, excluded="-"), dict(job, scope="full"),
                     dict(job, outcome="failed"), dict(job, model="crossed"), dict(job, audit_ms="-")):
             with self.assertRaises(ValueError):
@@ -74,17 +74,25 @@ class CanonicalAccounting(TestCase):
         self.assertEqual(len(results), 294)
         self.assertEqual(Counter(r["overlap"] for r in results),
                          {"canonical+closure": 23, "two replays": 1, "-": 270})
+        self.assertEqual(Counter(r["safety_scope"] for r in results
+                                 if r["distinct_canonical_outcome"] != "-"),
+                         {"full": 12, "projected": 35})
         self.assertEqual(Counter(r["table_result_outcome"] for r in results),
-                         {"full safe": 2, "projected safe": 5, "-": 287})
+                         {"-": 294})
         self.assertEqual(Counter(r["distinct_canonical_outcome"] for r in results),
-                         {"safe": 28, "violation": 3, "-": 263})
+                         {"safe": 42, "violation": 5, "-": 247})
         self.assertEqual(Counter(r["distinct_graph_bound_outcome"] for r in results),
-                         {"safe": 35, "violation": 3, "-": 256})
+                         {"safe": 42, "violation": 5, "-": 247})
 
     def test_relabelled_table_witness_fails_closed(self):
         from reconcile import check_witness
         _, _, job = self.inputs("specs/lock", "two_procs")
         witness = dict(policy="expanded-match-table/1", failure=None,
                        states=list(range(int(job["states"]))), omitted=[])
-        with self.assertRaisesRegex(ValueError, "witness mismatch"):
+        with self.assertRaisesRegex(ValueError, "unknown witness"):
             check_witness(dict(job, claim="Safe"), witness)
+
+    def test_table_family_is_retired(self):
+        row, induction, job = self.inputs("specs/lock", "two_procs")
+        with self.assertRaisesRegex(ValueError, "invalid finite claim"):
+            reconcile(row, induction, dict(job, claim="TableResult"))

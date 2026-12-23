@@ -1,3 +1,4 @@
+import CanonicalRules
 import CanonicalControls
 import CanonicalPCR
 import CanonicalCompatibility
@@ -22,6 +23,10 @@ def audit (root : Name) : Inspect Unit := do
     if legacy n || legacy m then throwError "legacy dependency {n}"
     rows := rows.push (n.toString,m.toString)
   if edges.any (fun (m,_) => legacy m) then throwError "legacy import"
+  for n in [``SourceSem.search, ``SourceSem.explore, ``SourceSem.reach, ``SourceSem.findTrace] do
+    if nodes.contains n then throwError "search dependency {n}"
+  for (m,_) in edges do
+    if [`BoundSearch,`FiniteSearch,`ExpandedSearch].contains m then throwError "search import {m}"
   if root == ``F0.Canonical.read || root == ``F0.Canonical.PCR.verified then
     for forbidden in [``SourceSem.load, ``SourceSem.readFrame, ``SemSystemV2.lower,
         ``F0.Loading.read, ``SourceSem.explore, ``SourceSem.search] do

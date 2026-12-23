@@ -40,7 +40,7 @@ canonical-base out lean: (build out lean)
     cp ../loading/Loading{Plan,Frame,Bounds,Start}.lean ../canonical/Canonical{,Engines,Quote}.lean "$d/src/"
     cd "$d/src"
     export LEAN_PATH="$d/lib"
-    for m in Loading{Plan,Frame,Bounds,Start} Canonical{,Engines,Quote} Expanded{Match,System,Check,Search}; do
+    for m in Loading{Plan,Frame,Bounds,Start} Expanded{Match,System} CanonicalEval Canonical{,Engines,Quote} ExpandedCheck; do
         "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
     done
 
@@ -51,12 +51,8 @@ canonical out lean dump: (canonical-base out lean)
     (
         cd "$d/src"
         export LEAN_PATH="$d/lib"
-        for m in Bound{Check,Search,Audit}; do
+        for m in Bound{Check,Data,Search,Audit}; do
             "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
         done
     )
     python3 -B canonical_finite.py "$d" "{{lean}}" "{{dump}}"
-    just compose-tables "$d" "{{lean}}" "{{dump}}"
-
-compose-tables out lean dump:
-    python3 -B -c 'from canonical_finite import compose_tables; compose_tables()' "{{out}}" "{{lean}}" "{{dump}}"

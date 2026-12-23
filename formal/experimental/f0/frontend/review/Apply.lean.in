@@ -1,0 +1,19 @@
+import SourceFamily
+import Replay
+@imports@
+
+namespace Application
+open F0.Canonical SourceDraft
+set_option Elab.async false
+set_option maxRecDepth 65536
+set_option maxHeartbeats 24000000
+
+def context := (read Job.subject @model@).toOption.get (by decide +kernel)
+theorem bound : Bound Job.subject @model@ Job.scope context :=
+  ⟨rfl, by decide +kernel⟩
+
+theorem finite : Claim Job.subject @model@ @scope@ [] @pending@ @outcome@ :=
+  fromCanonical bound (by decide +kernel) rfl @full@ (List.cons_ne_nil _ _) rfl Job.verified
+
+@induction@
+end Application
