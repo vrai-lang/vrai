@@ -150,3 +150,7 @@ map-induction out lane lean dump: (finite-maps out lane lean dump)
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
             -o "$d/lib/$m.olean" "$m.lean"
     done
+
+# Unsigned #577 revision. Reuse the frozen policy and both roots from /1.
+proof-contract-v2 out lane lean dump: (map-induction out lane lean dump)
+    python3 -B contract-v2/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
