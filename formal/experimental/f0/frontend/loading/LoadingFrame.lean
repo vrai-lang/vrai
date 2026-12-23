@@ -15,15 +15,18 @@ def namedPayloads (items : List Item) : List StructItem :=
 
 /-- Canonicalize linked type names before narrowing constants or fields.
 Cycles and over-deep types are gaps, never a guess by suffix. -/
-def expand (aliases : List (String × TypeExpr)) : Nat → TypeExpr → Res TypeExpr
+def expandType (keepRanges : Bool) (aliases : List (String × TypeExpr)) : Nat → TypeExpr → Res TypeExpr
   | 0, _ => .gap .fuel
   | n+1, t@(.mk (.path ⟨[x],_⟩ []) _) => do
     match aliases.filter (·.1 == x.text) with
     | [] => pure t
-    | [(_,dest)] => expand aliases n dest
+    | [(_,dest@(.mk (.range ..) _))] => if keepRanges then pure t else pure dest
+    | [(_,dest)] => expandType keepRanges aliases n dest
     | _ => .gap (.frame "ambiguous alias")
-  | n+1, .mk (.path p args) s => do pure (.mk (.path p (← mapM' (expand aliases n) args)) s)
+  | n+1, .mk (.path p args) s => do pure (.mk (.path p (← mapM' (expandType keepRanges aliases n) args)) s)
   | _, t => .ok t
+
+abbrev expand := expandType false
 
 def recordAt (ds : List StructItem) (owner : String) (p : Path) : Option StructItem := do
   let [x] := p.segments | none
@@ -135,9 +138,9 @@ def frame (plan : Plan) (m : String) : Res Frame := do
     | some (j, .mk (.bool b) vs, _) => pure (.explicit j b vs)
     | some (_, e, _) => .gap (.construct "deadlock" (exprSpan e))
   let constTys := items.filterMap fun | .const c => some (c.name.text, c.ty) | _ => none
-  let constTys ← mapM' (fun (k,t) => do pure (k, ← expand aliases 64 t)) constTys
+  let constTys ← mapM' (fun (k,t) => do pure (k, ← expandType true aliases 64 t)) constTys
   let state := { state with fields := ← mapM' (fun (d : FieldDecl) => do
-    pure { d with ty := ← expand aliases 64 d.ty }) state.fields }
+    pure { d with ty := ← expandType true aliases 64 d.ty }) state.fields }
   pure { unit, domains, variants, ctors, aliases, consts, constTys, state, methods, functions, init, next,
          assumptions, requests, deadlock }
 
