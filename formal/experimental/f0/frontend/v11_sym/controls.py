@@ -1,0 +1,374 @@
+"""Controls: every rule of the symbolic checker, broken in turn.
+
+    python3 -B controls.py BUILD OUT LEAN DUMP
+
+OUT must not exist yet. The toy model is proved and audited first. Then:
+
+- An `accepted` or `false` control is a theorem `check = true` or `check = false`, by the kernel. Each
+  `false` differs from an accepted check, beside it here or in the toy proof, in the one thing it names.
+- A `source` control changes one place of `controls/relay.spock` and keeps the certificate. The kernel
+  proves which of the two checks is false, and that the other one still holds.
+- A `rejected` control passes only if Lean refuses the file with the expected message.
+"""
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import toy
+from toy import HEADER, HERE, LIMITS, SOURCE, Lean
+
+RULES = HEADER.replace("Relay", "Rules")
+LITERAL = "(.ite (bool true) (bool true) (bool false))"
+CONDS = "(.cond .leaf .leaf .leaf)"
+POSITIVE = "says .model 0 (.cell 0)"
+OLD, NEW = "(pair (.cell 0) (.cell 1))", "(pair (.cell 0) (.val (.int 5)))"
+CELLS = "[(.cell 0, .cell 0), (.cell 1, .val (.int 5))]"
+TOP = "[⟨top, [(-1, 0)]⟩, ⟨-top, [(1, 0)]⟩]"
+GUARD = "(.require (.call 0 [.var 0]) (.ret (.var 0)))"
+
+ONE_TWO = "(.lit (.list [.int 1, .int 2]))"
+EVAL = "(.case (.leaf ()))"
+ZERO = "(.lit (.int 0), none, bool true)"
+REST = "(.bind, none, .call 1 [.var 0])"
+MATCHES = "(.move (.split 0) [.match_ .leaf, .match_ .leaf, .match_ .leaf])"
+
+
+def parts(value: str, which: int) -> str:
+    """Function 0 of the model as a part of function 2, which is `0 && 1`."""
+    return ("Case.check T (fun x (_ : Unit) => Why.check T [] x .model 0 true (.cell 0) (.hyp 0)) 64 "
+            f"(ctx [ints] [] [testHyp .model 2 {value} (.cell 0)]) "
+            f"(.move (.part 0 0) [.move (.part 0 {which}) [.leaf ()]])")
+
+
+def total(ds: str, n: int, env: str, e: str, t: str, hyps: str = "[]") -> str:
+    return f"Total.check T 64 (ctx {ds} [] {hyps}) {n} {env} {e} {t}"
+
+
+def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str = "T [shown]") -> str:
+    return f"Why.check {tables} (ctx {ds} [] {hyps}) {goal} {reason}"
+
+
+def fault(e: str, facts: str) -> str:
+    return f"match sev model ⟨[.int], {facts}⟩ 64 [.cell 0] {e} with | .fault => true | _ => false"
+
+
+# Label, check, value.
+CHECKS = [
+    # Fuel.
+    ("literal ite at fuel 2", total("[]", 2, "[]", LITERAL, CONDS), True),
+    ("literal ite at fuel 1", total("[]", 1, "[]", LITERAL, CONDS), False),
+    ("literal ite at fuel 1, as a leaf", total("[]", 1, "[]", LITERAL, ".leaf"), False),
+    ("literal ite at fuel 1 is a gap",
+     f"match eval model 1 [] {LITERAL} with | .gap _ => true | _ => false", True),
+    ("a false condition recorded at its own fuel",
+     "Hyp.refuted T ⟨[], []⟩ ⟨.model, 1, [.val (.bool true)], .var 0, false⟩", True),
+    ("a false condition recorded as a negation at that fuel",
+     "Hyp.refuted T ⟨[], []⟩ ⟨.model, 1, [.val (.bool true)], .op .not [.var 0], true⟩", False),
+    # A guard with a call that faults unless an earlier part holds.
+    ("guarded call", total("[ints]", 64, "[.cell 0]", "(.call 2 [.var 0])", "guarded"), True),
+    ("the same call without its guard",
+     total("[ints]", 64, "[.cell 0]", "(.call 1 [.var 0])", "(each3 0)"), False),
+    ("the same call citing a guard that is not in scope",
+     total("[ints]", 64, "[.cell 0]", "(.call 1 [.var 0])",
+           "(.move (.split 0) [.move (.vacuous 0) [], .leaf, .leaf])"), False),
+    ("guarded call, a true hypothesis called false",
+     total("[ints]", 64, "[.cell 0]", "(.call 2 [.var 0])",
+           "(.call (.cond (each3 0) (.move (.split 0) [.move (.vacuous 0) [], .move (.vacuous 0) [], .leaf]) .leaf))"),
+     False),
+    ("guarded call with too little fuel",
+     total("[ints]", 4, "[.cell 0]", "(.call 2 [.var 0])", "guarded"), False),
+    ("not a Boolean", total("[ints]", 64, "[.cell 0]", "(.call 3 [.var 0])", ".leaf"), False),
+    # The other rules of totality.
+    ("a negation", total("[ints]", 64, "[.cell 0]", "(.op .not [.call 0 [.var 0]])", "(.flip (each3 0))"), True),
+    ("a negation that faults", total("[ints]", 64, "[.cell 0]", "(.op .not [.call 1 [.var 0]])",
+                                     "(.flip (each3 0))"), False),
+    ("a quantifier, element by element", total("[]", 64, "[]", f"(.all {ONE_TWO} (.call 1 [.var 0]))",
+                                               "(.each [.leaf, .leaf])"), True),
+    ("an existential, element by element", total("[]", 64, "[]", f"(.exists_ {ONE_TWO} (.call 1 [.var 0]))",
+                                                 "(.each [.leaf, .leaf])"), True),
+    ("a quantifier with an element left out", total("[]", 64, "[]", f"(.all {ONE_TWO} (.call 1 [.var 0]))",
+                                                    "(.each [.leaf])"), False),
+    ("a local", total("[ints]", 64, "[.cell 0]", "(.let_ (.var 0) (.call 0 [.var 0]))", "(.let_ (each3 0))"), True),
+    ("a local whose body faults",
+     total("[ints]", 64, "[.cell 0]", "(.let_ (.var 0) (.call 1 [.var 0]))", "(.let_ (each3 0))"), False),
+    ("a match", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{ZERO}, {REST}])", MATCHES), True),
+    ("a match whose arm faults", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{REST}])", MATCHES), False),
+    ("a match without the arm", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{ZERO}])", MATCHES), False),
+    # Consequences of a hypothesis.
+    ("the first part of a conjunction", parts("true", 0), True),
+    ("the second part, called the first", parts("true", 1), False),
+    ("a part of a conjunction that is false", parts("false", 0), False),
+    ("a case that the facts exclude",
+     "Case.check T (fun _ (_ : Unit) => false) 64 (ctx [.int] [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]) "
+     "(.move (.absurd [1, 1]) [])", True),
+    ("a case that the facts allow",
+     "Case.check T (fun _ (_ : Unit) => false) 64 (ctx [.int] [⟨0, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]) "
+     "(.move (.absurd [1, 1]) [])", False),
+    # Tables.
+    ("a hypothesis of the model for the model", why(f"[{POSITIVE}]", ".model 0 true (.cell 0)", "(.hyp 0)"), True),
+    ("a hypothesis of the hint for the hint",
+     why("[says .hint 0 (.cell 0)]", ".hint 0 true (.cell 0)", "(.hyp 0)"), True),
+    ("same index, model for hint", why(f"[{POSITIVE}]", ".hint 0 true (.cell 0)", "(.hyp 0)"), False),
+    ("same index, hint for model",
+     why("[says .hint 0 (.cell 0)]", ".model 0 true (.cell 0)", "(.hyp 0)"), False),
+    ("another function", why(f"[{POSITIVE}]", ".model 2 true (.cell 0)", "(.hyp 0)"), False),
+    ("another argument", why(f"[{POSITIVE}]", ".model 0 true (.cell 1)", "(.hyp 0)"), False),
+    ("the other Boolean", why(f"[{POSITIVE}]", ".model 0 false (.cell 0)", "(.hyp 0)"), False),
+    ("a place past the hypotheses", why(f"[{POSITIVE}]", ".model 0 true (.cell 0)", "(.hyp 1)"), False),
+    ("a guard with less fuel",
+     why("[⟨.model, 60, [.cell 0], .call 0 [.var 0], true⟩]", ".model 0 true (.cell 0)", "(.hyp 0)"), True),
+    ("a guard with more fuel than the goal",
+     why("[⟨.model, budget + 1, [.cell 0], .call 0 [.var 0], true⟩]", ".model 0 true (.cell 0)", "(.hyp 0)"), False),
+    # Hypotheses stay in their branch.
+    ("two guarded branches", f"runs (ctx [ints]) [.cell 0] (.arms [{GUARD}, {GUARD}]) (.arms [first, first])", True),
+    ("the guard of a sibling branch",
+     "runs (ctx [ints]) [.cell 0] forked (.arms [first, .done (.hyp 0)])", False),
+    ("a branch left out", f"runs (ctx [ints]) [.cell 0] (.arms [{GUARD}, {GUARD}]) (.arms [first])", False),
+    ("one certificate for each element",
+     f"runs (ctx []) [] (.any {ONE_TWO} (.ret (.var 0))) (.any [.done {EVAL}, .done {EVAL}])", True),
+    ("an element left out", f"runs (ctx []) [] (.any {ONE_TWO} (.ret (.var 0))) (.any [.done {EVAL}])", False),
+    ("a second action on the first one's state",
+     f"runs (ctx []) [] (.bind (.ret (int 1)) (.ret (.var 0))) (.done {EVAL})", True),
+    ("a second action on a state that breaks the goal",
+     f"runs (ctx []) [] (.bind (.ret (int 0)) (.ret (.var 0))) (.done {EVAL})", False),
+    ("a possible state called off", "runs (ctx [ints]) [.cell 0] (.ret (.var 0)) .off", False),
+    # Cells.
+    ("a fresh cell", "runs (ctx [ints]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
+     "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", True),
+    ("a fresh cell whose index is in use",
+     "runs (ctx [ints]) [.cell 1] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
+     "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", False),
+    ("a fresh cell whose index a hypothesis uses",
+     "runs (ctx [ints] [] [says .model 0 (.cell 1)]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
+     "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", False),
+    ("a bound on an integer cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 0)]⟩)).isSome", True),
+    ("a bound on a Boolean cell", "(Move.open T (ctx [bools]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
+    ("a bound on an unknown cell", "(Move.open T (ctx [.any]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
+    ("a bound on an undeclared cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 1)]⟩)).isSome", False),
+    ("a split of an undeclared cell", "(Move.open T (ctx [ints]) (.split 1)).isSome", False),
+    ("a split of all integers", "(Move.open T (ctx [.int]) (.split 0)).isSome", False),
+    ("a split with a case left out",
+     "Case.check T (fun _ _ => true) 64 (ctx [ints]) (.move (.split 0) [.leaf (), .leaf ()])", False),
+    ("one cell, one value", "Cube.fits ⟨[], []⟩ [.val (.int 1)] (pair (.cell 0) (.cell 0)) "
+     "(pair (.val (.int 1)) (.val (.int 1)))", True),
+    ("one cell, two values", "Cube.fits ⟨[], []⟩ [.val (.int 1)] (pair (.cell 0) (.cell 0)) "
+     "(pair (.val (.int 1)) (.val (.int 2)))", False),
+    ("cells that satisfy a cube", "Cube.seats ⟨[], []⟩ [.val (.int 2), .val (.int 3)] tied", True),
+    ("cells that break a linear fact", "Cube.seats ⟨[], []⟩ [.val (.int 4), .val (.int 3)] tied", False),
+    ("a cell without a value", "Cube.seats ⟨[], []⟩ [.val (.int 2)] tied", False),
+    ("a value outside the domain", "Cube.seats ⟨[], []⟩ [.val (.int 3)] ⟨[ints], []⟩", False),
+    # Linear facts and overflow.
+    ("facts without a solution", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [1, 1]", True),
+    ("the same with zero weights", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [0, 0]", False),
+    ("the same without one of the facts", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩]⟩ [1]", False),
+    ("facts with a solution", "Cube.refutes tied [1, 1, 1]", False),
+    ("(highest + 1) - 1 faults", fault("(sub (add (.var 0) (int 1)) (int 1))", TOP), True),
+    ("(highest - 1) + 1 does not", fault("(add (sub (.var 0) (int 1)) (int 1))", TOP), False),
+    ("a sum that fits, with a partial sum that does not",
+     fault("(.op .sum [.list [.var 0, int 1, int (-1)]])", TOP), True),
+    # Maps.
+    ("all maps", "runs (ctx []) [] (maps (many 2) (many 3)) (.maps (.done (.case (.leaf ()))))", True),
+    ("maps past the budget of a set",
+     "runs (ctx []) [] (maps (many 5) (many 6)) (.maps (.done (.case (.leaf ()))))", False),
+    # Frames.
+    ("a frame that reads what it shows", "Frame.decides fields shown", True),
+    ("a frame that hides what it reads", "Frame.decides fields (frame .any ints)", False),
+    ("a frame with a case left out",
+     "Frame.decides fields { shown with tree := .move (.split 0) [.leaf (), .leaf ()] }", False),
+    ("a conjunct that the step left alone",
+     why(f"[says .model 0 {OLD}]", f".model 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), True),
+    ("a conjunct that reads what changed",
+     why(f"[says .model 0 {OLD}]", ".model 0 true (pair (.val (.int 0)) (.cell 1))",
+         "(.same 0 0 [(.cell 0, .val (.int 0)), (.cell 1, .cell 1)])", tables="fields [shown]"), False),
+    ("a frame of the model for a predicate of the hint",
+     why(f"[says .hint 0 {OLD}]", f".hint 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
+    ("a hypothesis of the hint for a frame of the model",
+     why(f"[says .hint 0 {OLD}]", f".model 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
+]
+
+LIMIT = LIMITS["relay"]
+HINT, STEP = f"(hint {LIMIT})", f"(stepCert {LIMIT})"
+AFTER = "(.con 0 [phases (.val waiting) (.cell 1), .cell 2, .cell 3])"
+
+
+def start(cert: str = "startCert", pick: str = "pick", hint: str = HINT) -> str:
+    return f"startCheck context {hint} place [turnOnly] {cert} {pick}"
+
+
+def step(change: str = "", hint: str = HINT) -> str:
+    return f"stepCheck context {hint} " + (f"{{ {STEP} with {change} }}" if change else STEP)
+
+
+def of_source(state: str, i: int) -> str:
+    return (f"Why.check (tables context.base.prog {HINT}) [turnOnly] (source context {HINT}) .model 2 true "
+            f"{state} (.hyp {i})")
+
+
+# The same on the toy model.
+RELAY = [
+    ("a start that cites the invariant as a hypothesis", start("(.move (.vacuous 0) [])"), False),
+    ("a start that cites the source of a step",
+     start("(.maps (.fresh (.guard invTotal (.done (.leaf (.keep [yes] [.cell 0, .cell 1, .cell 2, .val (.int 0)] "
+           "[.hyp 1, .case (by2 2 ok ok)]))))))"), False),
+    ("a start that calls the facts absurd", start("(.move (.absurd []) [])"), False),
+    ("a path that the guard stops", start(pick="[.map [2, 2], .at 0]"), False),
+    ("a path with a key left out", start(pick="[.map [0], .at 0]"), False),
+    ("a path to no value", start(pick="[.map [0, 3], .at 0]"), False),
+    ("a path that is too short", start(pick="[.map [0, 0]]"), False),
+    ("a hint whose function 0 is false",
+     start(hint=f"{{ {HINT} with q := ⟨[.lit (.bool false)], [], []⟩ }}"), False),
+    ("the invariant of the source", of_source(f"{HINT}.shape", 1), True),
+    ("the invariant of the successor, from that of the source", of_source(AFTER, 1), False),
+    ("the invariant of the successor, as if assumed", of_source(AFTER, 3), False),
+    ("without the inductive invariant", step(hint=f"{{ {HINT} with preds := [(.hint, 0)] }}"), False),
+    ("without the facts", step(hint=f"{{ {HINT} with cube := {{ {HINT}.cube with facts := [] }} }}"), False),
+    ("a successor past the bound of the hint", step(f"run := stepRun {LIMIT + 1}"), False),
+    ("no reason for one invariant of the model", step("invs := [.case exclusive]"), False),
+    ("no frame", step("frames := []"), False),
+    ("a disabled branch as proof of a step", step("live := .leaf (.pick [.at 0])"), False),
+    ("`terminal`, which the model does not set", step("live := .leaf (.terminal yes)"), False),
+]
+
+GUARDED = "        require state.inv();\n"
+# Label, text, replacement, does the start check hold, does the step check.
+SOURCES = [
+    ("the guard of the start lets everything through", GUARDED, GUARDED.replace("()", "() || true"), False, True),
+    ("no start", GUARDED, GUARDED + "        require false;\n", False, True),
+    ("every start is excluded", "served: 0 }", "served: LIMIT + 1 }", False, True),
+    ("one start faults", "served: 0 }", "served: 0 / (turn - 1) }", False, True),
+    ("a start breaks the invariant", "served: 0 }", "served: -1 }", False, True),
+    ("a step without its guard", "require self.turn == p;", "", True, False),
+    ("a step that leaves the invariant", "self.served + 1", "self.served - 1", True, False),
+    ("an excluded state breaks an invariant", "    fn exclusive(self) -> Bool {\n        all",
+     "    fn exclusive(self) -> Bool {\n        self.served <= LIMIT && all", True, False),
+]
+
+
+# A critical process never leaves. The certificate says so, and only the deadlock is in its way.
+STUCK = ("        any p: Proc {\n", "        any p: Proc {\n            require self.pc[p] != Critical;\n")
+STAYS = step("""run := .any [
+  .move (.split 0) [.done (waits 1 (.val waiting) (.cell 1)),
+    .move (.split 2) [.done (enters 1 (.val critical) (.cell 1)), .off], .off],
+  .move (.split 1) [.done (waits 0 (.cell 0) (.val waiting)),
+    .move (.split 2) [.off, .done (enters 0 (.cell 0) (.val critical))], .off]]""")
+UNCHECKED = "{ context with base := { context.base with deadlock := false } }"
+ENDS = STAYS.replace("run := ", "live := .leaf (.terminal (.hyp 1)), run := ")
+
+
+def ending(f: int) -> str:
+    """The same with `terminal`. Function 2 is `inv`, which hypothesis 1 says of every state."""
+    return ENDS.replace("context", f"{{ context with base := {{ context.base with terminal := some {f} }} }}", 1)
+
+
+def theorems(rows: list[tuple[str, str, bool]]) -> str:
+    return "".join(f"theorem control{i} : ({term}) = {str(value).lower()} := kernel_rfl%\n"
+                   for i, (_, term, value) in enumerate(rows))
+
+
+def checked(lean: Lean, cwd: Path, name: str, imports: str, rows: list[tuple[str, str, bool]]) -> list[str]:
+    before = f"{imports}\n{RULES if name == 'Checks' else HEADER}\n"
+    code, said = lean.module(cwd, name, before + theorems(rows))
+    if code:
+        wrong = {int(n) - before.count("\n") - 1 for n in re.findall(rf"^{name}\.lean:(\d+):", said, re.M)}
+        raise SystemExit("\n".join(["not as expected:", *(rows[i][0] for i in sorted(wrong) if 0 <= i < len(rows)),
+                                    said[:2000]]))
+    return [f"{'accepted' if value else 'false'}\t{label}" for label, _, value in rows]
+
+
+def source(lean: Lean, out: Path, i: int) -> str:
+    label, old, new, starts, steps = SOURCES[i]
+    text = SOURCE.read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"{label}: the text to replace is not there once")
+    cwd = out / f"source{i}"
+    lean.graph(cwd, text.replace(old, new))
+    lean.must(cwd, "Data", toy.data("relay"))
+    lean.must(cwd, "Checks", f"import Data\n{HEADER}\n" + theorems([("", start(), starts), ("", step(), steps)]))
+    return f"source\t{label}: {'the step' if starts else 'the start'} is refused"
+
+
+def deadlock(lean: Lean, out: Path) -> str:
+    cwd = out / "deadlock"
+    text = SOURCE.read_text()
+    if text.count(STUCK[0]) != 1:
+        raise SystemExit("deadlock: the text to replace is not there once")
+    lean.graph(cwd, text.replace(*STUCK))
+    lean.must(cwd, "Data", toy.data("relay"))
+    lean.must(cwd, "Checks", f"import Data\n{HEADER}\n" + theorems([
+        ("", start(), True), ("", STAYS, False), ("", STAYS.replace("context", UNCHECKED, 1), True),
+        ("", ending(2), True), ("", ending(0), False)]))
+    return ("source\ta deadlock: the step is refused, unless the model does not check deadlock or its "
+            "`terminal` is proved")
+
+
+def rejected(lean: Lean, cwd: Path, name: str, label: str, text: str, message: str) -> str:
+    code, said = lean.module(cwd, name, text)
+    if code == 0 or message not in said:
+        raise SystemExit(f"{label}: expected {message!r}, got {code}\n{said[:2000]}")
+    return f"rejected\t{label}: {message}"
+
+
+def around(context: str, place: str = "place") -> str:
+    return (f"import Data\n{HEADER}\ntheorem bad : AroundC graph model {context} {place} :=\n"
+            "  aroundC asked kernel_rfl% fun _ => kernel_rfl%\n")
+
+
+def audits(lean: Lean, cwd: Path) -> list[str]:
+    head = f"import Proof\n{HEADER}\n"
+    lean.must(cwd, "SymHint", "")
+    lean.must(cwd, "ByStates", head + f"theorem bad : {toy.STATEMENT} := (fun _ => _root_.result) @F0.V11.closedC\n")
+    lean.must(cwd, "ByAxiom", head + f"axiom cheat : {toy.STATEMENT}\ntheorem bad : {toy.STATEMENT} := cheat\n")
+    lean.must(cwd, "ByHint", f"import SymHint\n{head}theorem bad : {toy.STATEMENT} := _root_.result\n")
+    lean.must(cwd, "BySearch", f"import V11Search\n{head}theorem bad : {toy.STATEMENT} := _root_.result\n")
+    lean.must(cwd, "ByNothing", head + f"theorem bad (h : {toy.STATEMENT}) : {toy.STATEMENT} := h\n")
+    says = {"ByStates": ("a proof that uses a state set", "uses the closure theorem"),
+            "ByAxiom": ("a proof by an axiom", "unexpected axiom"),
+            "ByHint": ("a proof that imports the certificate writer", "imports the hint module SymHint"),
+            "BySearch": ("a proof that imports a search", "search or second reader"),
+            "ByNothing": ("a proof that does not go through the symbolic theorem", "does not use")}
+    found = []
+    for name, (label, message) in says.items():
+        text = toy.audit("bad", name)
+        if name == "ByNothing":
+            text = "".join(x for x in text.splitlines(True) if not x.startswith("example : Claim"))
+        found.append(rejected(lean, cwd, f"Audit{name}", label, text, message))
+    base = "{ context with base := { context.base with %s } }"
+    wrong = "(kernel) application type mismatch"
+    for name, label, term in [
+            ("Deadlock", "a context that does not check deadlock", around(base % "deadlock := false")),
+            ("Invariant", "a context without an invariant", around(base % "invariants := [0]")),
+            ("Constraint", "a context without the constraint", around("{ context with filters := [] }")),
+            ("Next", "a context with another step", around(base % "next := 0")),
+            ("Init", "another action as the start", around("context", "(place + 1)"))]:
+        found.append(rejected(lean, cwd, f"Around{name}", label, term, wrong))
+    return found
+
+
+def main() -> None:
+    build, out, exe, dump = (Path(x).resolve() for x in sys.argv[1:5])
+    out.mkdir(parents=True)
+    lean = Lean(build, exe, dump)
+    toy.relay(lean, out)
+    lean.must(out, "Rules", (HERE / "controls/Rules.lean").read_text())
+    for model in LIMITS:
+        toy.prove(lean, out, model)
+    rules = out / "rules"
+    rules.mkdir()
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(checked, lean, rules, "Checks", "import Rules\nimport SourceStatementV11", CHECKS),
+                pool.submit(checked, lean, out / "relay", "Checked", "import Data", RELAY),
+                pool.submit(audits, lean, out / "relay")]
+        sources = [pool.submit(source, lean, out, i) for i in range(len(SOURCES))]
+        sources.append(pool.submit(deadlock, lean, out))
+    wrong = [str(e) for job in (*jobs, *sources) if (e := job.exception())]
+    if wrong:
+        raise SystemExit("\n\n".join(wrong))
+    lines = [line for job in jobs for line in job.result()] + [job.result() for job in sources]
+    (out / "controls.tsv").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print(len(lines), "controls passed")
+
+
+if __name__ == "__main__":
+    main()

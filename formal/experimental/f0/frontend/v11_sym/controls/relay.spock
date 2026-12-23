@@ -1,0 +1,84 @@
+// Processes pass one turn round a ring. The toy model for the symbolic proofs, and small variants of
+// it for `controls.py`. The count of turns grows without a bound, so a constraint cuts it.
+
+const N: Int;
+
+const LIMIT: Int;
+
+type Proc = 1..=N;
+
+type Pc = | Idle | Waiting | Critical
+
+struct State {
+    pc: Map<Proc, Pc>,
+    turn: Proc,
+    served: Int,
+}
+
+impl State {
+    // Every state that satisfies the invariant and has served no one.
+    action init() -> State {
+        let procs = 1..=N;
+        let pc = one_of(maps(procs, { label for label: Pc }));
+        let turn = one_of(procs);
+        let state = State { pc, turn, served: 0 };
+        require state.inv();
+        state
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            match self.pc[p] {
+                Idle => Self { ..self, pc: self.pc.update(p, Waiting) },
+                Waiting => {
+                    require self.turn == p;
+                    Self { ..self, pc: self.pc.update(p, Critical) }
+                },
+                Critical => Self {
+                    pc: self.pc.update(p, Idle),
+                    turn: if p == N { 1 } else { p + 1 },
+                    served: self.served + 1,
+                },
+            }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all i: Proc, j: Proc { i != j ==> !(self.pc[i] == Critical && self.pc[j] == Critical) }
+    }
+
+    fn counted(self) -> Bool {
+        self.served >= 0
+    }
+
+    // The inductive invariant.
+    fn inv(self) -> Bool {
+        self.counted() && all i: Proc { self.pc[i] == Critical ==> self.turn == i }
+    }
+
+    fn short(self) -> Bool {
+        self.served <= LIMIT
+    }
+}
+
+// Safe within its constraint. The number of its states grows with LIMIT, and its proof does not.
+model relay {
+    const N = 2;
+    const LIMIT = 1000000;
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive, State::counted];
+    constraints = [State::short];
+    deadlock = true;
+}
+
+// The same with few states, so that the engine can check it too.
+model relay_small {
+    const N = 2;
+    const LIMIT = 10;
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive, State::counted];
+    constraints = [State::short];
+    deadlock = true;
+}

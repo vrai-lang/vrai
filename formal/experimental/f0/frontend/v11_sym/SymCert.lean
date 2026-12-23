@@ -1,0 +1,491 @@
+import SymFrame
+
+/-!
+# Checking an action against a certificate
+
+`check` follows an action as `interp` does and accepts it only if no branch can fault or reach a
+gap, and every state it gives passes `goal`. The certificate says where to split, which branches
+there are and what a guard proves. It is untrusted: `check_sound` holds for every certificate.
+
+The hypotheses are an explicit part of the context. `check` hands them down a branch and never up
+or across, so a guard is in scope only for what comes after it.
+-/
+
+namespace F0.V11.Sym
+open SourceSem (Res Gap)
+
+/-- A run with no gap and no fault, all of whose states satisfy `Q`. -/
+def Good (r : Run) (Q : V → Prop) : Prop := ∃ ws, r = .done ws false ∧ ∀ w ∈ ws, Q w
+
+theorem Good.mono {r Q R} (h : Good r Q) (k : ∀ w, Q w → R w) : Good r R :=
+  let ⟨ws, e, q⟩ := h
+  ⟨ws, e, fun w m => k w (q w m)⟩
+
+theorem good_none {Q} : Good (.done [] false) Q := ⟨[], rfl, by simp⟩
+
+theorem good_join {a b Q} (h : Good a Q) (k : Good b Q) : Good (a.join b) Q := by
+  obtain ⟨vs, rfl, hv⟩ := h
+  obtain ⟨ws, rfl, hw⟩ := k
+  exact ⟨vs ++ ws, rfl, fun w m => (List.mem_append.mp m).elim (hv w) (hw w)⟩
+
+theorem good_runs {α} {f : α → Run} {Q} : ∀ {xs}, (∀ x ∈ xs, Good (f x) Q) → Good (runs f xs) Q
+  | [], _ => good_none
+  | x :: _, h => good_join (h x List.mem_cons_self)
+      (good_runs fun y m => h y (List.mem_cons_of_mem _ m))
+
+theorem good_bind {rn : Runner} {env b r Q} (h : Good r fun w => Good (rn (w :: env) b) Q) :
+    Good (rnBind rn env b r) Q := by
+  obtain ⟨ws, rfl, h⟩ := h
+  exact good_join good_none (good_runs h)
+
+/-! ## Certificates -/
+
+/-- `δ` is what a certificate says about a state that the action gives. -/
+inductive Cert (δ : Type) where
+  | move (m : Move) (kids : List (Cert δ))
+  /-- One for each branch of `arms`. -/
+  | arms (kids : List (Cert δ))
+  /-- One for each element of a domain whose length is known. -/
+  | any (kids : List (Cert δ))
+  /-- One new cell stands for every element of a domain that is known. -/
+  | fresh (kid : Cert δ)
+  /-- One new cell for each key stands for every map of `maps(keys, values)`. -/
+  | maps (kid : Cert δ)
+  /-- The guard gives a Boolean. Where it holds it is a hypothesis for the rest of the branch. -/
+  | guard (total : Total) (kid : Cert δ)
+  /-- A guard is false here, or no arm matches, so there is nothing to check. -/
+  | off
+  /-- The action ends here with a state. -/
+  | done (d : δ)
+
+/-- What is still to do with a result: an action for each, innermost first, with its fuel. -/
+abbrev Stack := List (Nat × List Sv × Act)
+
+def stackWf (c : Cube) : Stack → Bool
+  | [] => true
+  | (_, env, _) :: s => wfs c env && stackWf c s
+
+/-- Every term in use names declared cells only. New cells then cannot touch an old one. -/
+def Ctx.closed (x : Ctx) (s : Stack) (env : List Sv) : Bool :=
+  x.cube.wf && (wfs x.cube env && (stackWf x.cube s && x.hyps.all fun h => wfs x.cube h.env))
+
+def Ctx.add (x : Ctx) (ds : List Dom) : Ctx := { x with cube := x.cube.add ds }
+
+/-- The entries of a map from known keys to new cells, the first of which is `i`. -/
+def entries (i : Nat) : List V → List Sv
+  | [] => []
+  | k :: ks => .con 0 [.val k, .cell i] :: entries (i + 1) ks
+
+def values (c : Cube) (s : Sv) : Option (List V) :=
+  match s.elems c with
+  | some ss => knowns c ss
+  | none => none
+
+section
+variable {δ : Type} (T : Tables) (goal : Ctx → Sv → δ → Bool)
+
+/-- What the rest of the certificate is checked with: one step less of depth. -/
+abbrev Checker (δ : Type) := Ctx → Stack → Nat → List Sv → Act → Cert δ → Bool
+
+/-- `one_of(maps(keys, values))`, at the fuel `n` of its domain. The bound on the number of maps is
+that of `opMaps`, since a larger set is a gap there. -/
+def checkMaps (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (d : Core) (a : Act)
+    (kid : Cert δ) : Bool :=
+  match n, d with
+  | m + 1, .op .maps args => match sEvals (sev (T .model) x.cube m env) args with
+    | .ok [k, v] => match values x.cube k, values x.cube v with
+      | some ks, some vs => Nat.ble (vs.length ^ ks.length) budgetSet && (x.closed s env &&
+          rec (x.add (ks.map fun _ => .fin vs)) s n (.list (entries x.cube.doms.length ks) :: env) a kid)
+      | _, _ => false
+    | _ => false
+  | _, _ => false
+
+def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (d : Core) (a : Act) :
+    Cert δ → Bool
+  | .fresh kid => match (sev (T .model) x.cube n env d).bind fun r => match values x.cube r with
+      | some vs => .ok vs
+      | none => .need .stuck with
+    | .ok vs => x.closed s env && rec (x.add [.fin vs]) s n (.cell x.cube.doms.length :: env) a kid
+    | _ => false
+  | .maps kid => checkMaps T rec x s n env d a kid
+  | .any kids => match sElements x.cube (sev (T .model) x.cube n env d) with
+    | .ok ss => zipAll (fun e t => rec x s n (e :: env) a t) ss kids
+    | _ => false
+  | _ => false
+
+def Cert.isOff : Cert δ → Bool
+  | .off => true
+  | _ => false
+
+def checkAct (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (t : Cert δ) :
+    Act → Bool
+  | .ret e => match sev (T .model) x.cube n env e with
+    | .ok v => match s with
+      | [] => match t with
+        | .done d => goal x v d
+        | _ => false
+      | (m, env', b) :: s => rec x s m (v :: env') b t
+    | _ => false
+  | .require e a => match t with
+    | .guard total kid => total.check T deep x n env e &&
+        rec (x.assume ⟨.model, n, env, e, true⟩) s n env a kid
+    | t => match (sev (T .model) x.cube n env e).bind (Sv.truth x.cube) with
+      | .ok true => rec x s n env a t
+      | .ok false => t.isOff
+      | _ => false
+  | .let_ e a => match sev (T .model) x.cube n env e with
+    | .ok v => rec x s n (v :: env) a t
+    | _ => false
+  | .ite e a b => match (sev (T .model) x.cube n env e).bind (Sv.truth x.cube) with
+    | .ok true => rec x s n env a t
+    | .ok false => rec x s n env b t
+    | _ => false
+  | .any d a => checkAny T rec x s n env d a t
+  | .arms as => match t with
+    | .arms kids => zipAll (fun a t => rec x s n env a t) as kids
+    | _ => false
+  | .call f args => match sEvals (sev (T .model) x.cube n env) args, nth (T .model).acts f with
+    | .ok vs, some b => rec x s n (sFrame vs []) b t
+    | _, _ => false
+  | .bind a b => rec x ((n, env, b) :: s) n env a t
+  | .match_ part e arms => match sev (T .model) x.cube n env e with
+    | .ok v => match sSelect x.cube (sev (T .model) x.cube n) v env arms with
+      | .ok (some (env', b)) => rec x s n env' b t
+      | .ok none => part && t.isOff
+      | _ => false
+    | _ => false
+  | .unused => false
+
+/-- `n` is the fuel of the action, as in `interp`. The first argument bounds the depth of the
+certificate. -/
+def check : Nat → Ctx → Stack → Nat → List Sv → Act → Cert δ → Bool
+  | 0, _, _, _, _, _, _ => false
+  | k + 1, x, s, n, env, a, t => match t with
+    | .move m kids => match m.open T x with
+      | some xs => zipAll (fun y t => check k y s n env a t) xs kids
+      | none => false
+    | t => match n with
+      | 0 => false
+      | n + 1 => checkAct T goal (check k) x s n env t a
+end
+
+/-! ## Soundness -/
+
+/-- What becomes of a result: the rest of the stack runs on it, and `Q` holds at the end. -/
+def Post (T : Tables) (ρ : Nat → V) (Q : V → Prop) : Stack → V → Prop
+  | [], w => Q w
+  | (n, env, b) :: s, w => Good (run (T .model) n (w :: env.map (Sv.inst ρ)) b) (Post T ρ Q s)
+
+/-- An accepted state satisfies `Q`, on every assignment that the context allows. -/
+def GoalSound {δ} (T : Tables) (goal : Ctx → Sv → δ → Bool) (Q : V → Prop) : Prop :=
+  ∀ x s d ρ, x.Valid T ρ → goal x s d = true → Q (s.inst ρ)
+
+theorem post_same {T : Tables} {Q} {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {s}, stackWf c s = true →
+    Post T ρ' Q s = Post T ρ Q s
+  | [], _ => rfl
+  | (n, env, b) :: s, h => by
+    simp only [stackWf, Bool.and_eq_true] at h
+    funext w
+    simp only [Post, ← insts_map, same_insts same h.1, post_same same h.2]
+
+theorem valid_add {T : Tables} {x : Ctx} {s env ds ws ρ} (v : x.Valid T ρ)
+    (closed : x.closed s env = true) (fill : Fill ds ws) :
+    (x.add ds).Valid T (extend ρ x.cube.doms.length ws) := by
+  simp only [Ctx.closed, Bool.and_eq_true, List.all_eq_true] at closed
+  refine ⟨sat_add v.sat closed.1 fill, fun h m => ?_⟩
+  have := v.hyps h m
+  unfold Hyp.Holds at *
+  rwa [← insts_map, same_insts same_extend (closed.2.2.2 h m), insts_map]
+
+theorem values_sound {c : Cube} {ρ s vs} (sat : c.Sat ρ) (h : values c s = some vs) :
+    s.inst ρ = .list vs := by
+  unfold values at h
+  split at h
+  · rename_i e; rw [elems_sound sat e, knowns_sound sat h]
+  · cases h
+
+/-! ### Map products -/
+
+theorem mem_product : ∀ {xss : List (List V)} {ys}, ys ∈ product xss ↔
+    ys.length = xss.length ∧ ∀ i x xs, nth ys i = some x → nth xss i = some xs → x ∈ xs
+  | [], ys => by
+    simp only [product, List.mem_singleton]
+    constructor
+    · rintro rfl; exact ⟨rfl, by intro i x xs h; cases h⟩
+    · exact fun h => List.length_eq_zero_iff.mp h.1
+  | xs :: rest, ys => by
+    simp only [product, List.mem_flatMap, List.mem_map]
+    constructor
+    · rintro ⟨x, hx, zs, hz, rfl⟩
+      obtain ⟨len, each⟩ := mem_product.mp hz
+      refine ⟨by simp [len], fun i y us h k => ?_⟩
+      cases i with
+      | zero => cases h; cases k; exact hx
+      | succ i => exact each i y us h k
+    · rintro ⟨len, each⟩
+      cases ys with
+      | nil => cases len
+      | cons y ys =>
+        exact ⟨y, each 0 y xs rfl rfl, ys, mem_product.mpr
+          ⟨by simpa using len, fun i x us h k => each (i + 1) x us h k⟩, rfl⟩
+
+/-- The elements of `opMaps ks vs` are exactly the maps that give each key some value of `vs`. -/
+theorem maps_cells {ks vs ms m} (h : opMaps ks vs = .ok (.list ms)) :
+    m ∈ ms ↔ ∃ xs, xs.length = ks.length ∧ (∀ x ∈ xs, x ∈ vs) ∧ m = .list (List.zipWith pairOf ks xs) := by
+  unfold opMaps at h
+  split at h <;> cases h
+  simp only [List.mem_map]
+  have go : ∀ {ks : List V} {ys}, ys ∈ product (ks.map fun k => vs.map (pairOf k ·)) ↔
+      ∃ xs, xs.length = ks.length ∧ (∀ x ∈ xs, x ∈ vs) ∧ ys = List.zipWith pairOf ks xs := by
+    intro ks
+    induction ks with
+    | nil =>
+      intro ys
+      simp only [List.map_nil, product, List.mem_singleton]
+      constructor
+      · rintro rfl; exact ⟨[], rfl, by simp, rfl⟩
+      · rintro ⟨_, _, _, rfl⟩; rfl
+    | cons k ks ih =>
+      intro ys
+      simp only [List.map_cons, product, List.mem_flatMap, List.mem_map]
+      constructor
+      · rintro ⟨_, ⟨x, hx, rfl⟩, zs, hz, rfl⟩
+        obtain ⟨xs, len, all, rfl⟩ := ih.mp hz
+        exact ⟨x :: xs, by simp [len], by simpa using ⟨hx, all⟩, rfl⟩
+      · rintro ⟨xs, len, all, rfl⟩
+        cases xs with
+        | nil => cases len
+        | cons x xs =>
+          exact ⟨_, ⟨x, all x List.mem_cons_self, rfl⟩, _, ih.mpr ⟨xs, by simpa using len,
+            fun y m => all y (List.mem_cons_of_mem _ m), rfl⟩, rfl⟩
+  constructor
+  · rintro ⟨ys, hy, rfl⟩
+    obtain ⟨xs, len, all, rfl⟩ := go.mp hy
+    exact ⟨xs, len, all, rfl⟩
+  · rintro ⟨xs, len, all, rfl⟩
+    exact ⟨_, go.mpr ⟨xs, len, all, rfl⟩, rfl⟩
+
+theorem fill_maps {vs : List V} : ∀ {ks : List V} {xs : List V}, xs.length = ks.length →
+    (∀ x ∈ xs, x ∈ vs) → Fill (ks.map fun _ => .fin vs) xs
+  | [], [], _, _ => .nil
+  | [], _ :: _, h, _ => by cases h
+  | _ :: _, [], h, _ => by cases h
+  | _ :: ks, x :: xs, h, all => .cons (all x List.mem_cons_self)
+      (fill_maps (by simpa using h) fun y m => all y (List.mem_cons_of_mem _ m))
+
+theorem entries_inst {ρ : Nat → V} : ∀ {ks xs : List V} {i}, xs.length = ks.length →
+    (∀ j x, nth xs j = some x → ρ (i + j) = x) → insts ρ (entries i ks) = List.zipWith pairOf ks xs
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, h, _ => by cases h
+  | _ :: _, [], _, h, _ => by cases h
+  | k :: ks, x :: xs, i, h, at_ => by
+    have rest := entries_inst (ks := ks) (xs := xs) (i := i + 1) (by simpa using h) fun j y e => by
+      rw [Nat.add_right_comm]; exact at_ (j + 1) y e
+    simp only [entries, insts, Sv.inst, rest, List.zipWith_cons_cons, pairOf]
+    rw [show ρ i = x from at_ 0 x rfl]
+
+theorem extend_at {ρ : Nat → V} {n ws j x} (h : nth ws j = some x) : extend ρ n ws (n + j) = x := by
+  have : ¬ n + j < n := by omega
+  simp [extend, this, h]
+
+/-! ### The checker -/
+
+section
+variable {δ : Type} {T : Tables} {goal : Ctx → Sv → δ → Bool} {Q : V → Prop}
+
+/-- What `check_sound` says of the checker at one depth. -/
+def Checks (T : Tables) (Q : V → Prop) (rec : Checker δ) : Prop :=
+  ∀ {x s n env a t ρ}, x.Valid T ρ → rec x s n env a t = true →
+    Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s)
+
+theorem maps_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a kid ρ} (v : x.Valid T ρ)
+    (h : checkMaps T rec x s n env d a kid = true) :
+    Good (run (T .model) (n + 1) (env.map (Sv.inst ρ)) (.any d a)) (Post T ρ Q s) := by
+  unfold checkMaps at h
+  split at h <;> try contradiction
+  rename_i m args
+  split at h <;> try contradiction
+  rename_i k u r
+  split at h <;> try contradiction
+  rename_i ks vs hk hv
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨small, closed, h⟩ := h
+  have wf := closed
+  simp only [Ctx.closed, Bool.and_eq_true] at wf
+  have a' := evals_agrees (es := args)
+    fun e => sev_agrees (p := T .model) (n := m) (env := env) (e := e) v.sat
+  rw [r] at a'
+  have dom : eval (T .model) (m + 1) (env.map (Sv.inst ρ)) (.op .maps args) = opMaps ks vs := by
+    change (evals (eval (T .model) m _) args).bind (apply .maps) = _
+    rw [show evals _ _ = _ from a']
+    simp only [insts, values_sound v.sat hk, values_sound v.sat hv]
+    rfl
+  obtain ⟨ms, e⟩ : ∃ ms, opMaps ks vs = .ok (.list ms) := by
+    unfold opMaps; rw [small]; exact ⟨_, rfl⟩
+  change Good (Run.after (elements (eval (T .model) (m + 1) _ (.op .maps args))) _) _
+  rw [dom, e]
+  refine good_runs fun w hw => ?_
+  obtain ⟨xs, len, all, rfl⟩ := (maps_cells e).mp hw
+  have fill := fill_maps (ks := ks) len all
+  have := ih (valid_add v closed fill) h
+  rw [post_same same_extend wf.2.2.1] at this
+  rw [← insts_map] at this ⊢
+  simp only [insts, Sv.inst, same_insts same_extend wf.2.1,
+    entries_inst len fun j x => extend_at] at this
+  exact this
+
+theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} (v : x.Valid T ρ)
+    (h : checkAny T rec x s n env d a t = true) :
+    Good (run (T .model) (n + 1) (env.map (Sv.inst ρ)) (.any d a)) (Post T ρ Q s) := by
+  unfold checkAny at h
+  split at h
+  · rename_i kid
+    split at h <;> try contradiction
+    rename_i vs r
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨closed, h⟩ := h
+    have wf := closed
+    simp only [Ctx.closed, Bool.and_eq_true] at wf
+    cases k : sev (T .model) x.cube n env d with
+    | ok e =>
+      rw [k] at r
+      simp only [Sx.bind] at r
+      split at r <;> cases r
+      rename_i known_
+      change Good (Run.after (elements (eval (T .model) n _ d)) _) _
+      rw [sev_ok v.sat k, values_sound v.sat known_]
+      refine good_runs fun w hw => ?_
+      have := ih (valid_add v closed (.cons (d := .fin vs) hw .nil)) h
+      rw [post_same same_extend wf.2.2.1] at this
+      rw [← insts_map] at this ⊢
+      have new : extend ρ x.cube.doms.length [w] x.cube.doms.length = w :=
+        extend_at (j := 0) rfl
+      simp only [insts, Sv.inst, same_insts same_extend wf.2.1, new] at this
+      exact this
+    | fault => rw [k] at r; cases r
+    | need => rw [k] at r; cases r
+  · exact maps_sound ih v h
+  · split at h <;> try contradiction
+    rename_i ss r
+    have d' := elements_agrees v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := d) v.sat)
+    rw [r] at d'
+    change Good (Run.after (elements (eval (T .model) n _ d)) _) _
+    rw [show elements _ = _ from d']
+    refine good_runs fun w hw => ?_
+    rw [insts_map] at hw
+    obtain ⟨e, m, rfl⟩ := List.mem_map.mp hw
+    obtain ⟨t, h⟩ := zipAll_mem h e m
+    exact ih v h
+  · cases h
+
+theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T Q rec)
+    {x s n env t a ρ} (v : x.Valid T ρ) (h : checkAct T goal rec x s n env t a = true) :
+    Good (run (T .model) (n + 1) (env.map (Sv.inst ρ)) a) (Post T ρ Q s) := by
+  cases a with
+  | ret e =>
+    simp only [checkAct] at h
+    split at h <;> try contradiction
+    rename_i r k
+    change Good (Run.after (eval (T .model) n _ e) _) _
+    rw [sev_ok v.sat k]
+    refine ⟨[r.inst ρ], rfl, fun w m => ?_⟩
+    cases List.mem_singleton.mp m
+    split at h
+    · split at h
+      · exact sound _ _ _ _ v h
+      · cases h
+    · exact ih (env := r :: _) v h
+  | require e a =>
+    simp only [checkAct] at h
+    change Good (onBool (eval (T .model) n _ e) (fun _ => run (T .model) n _ a)
+      (fun _ => .done [] false) (.done [] true) .gap) _
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      obtain ⟨b, k⟩ := total_sound h.1 ρ v
+      rw [k]
+      cases b with
+      | true => exact ih (valid_assume (h := ⟨.model, n, env, e, true⟩) v k) h.2
+      | false => exact good_none
+    · have one := truth_cases v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := e) v.sat)
+      split at h <;> try contradiction
+      · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact ih v h
+      · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact good_none
+  | let_ e a =>
+    simp only [checkAct] at h
+    split at h <;> try contradiction
+    rename_i r k
+    change Good (Run.after (eval (T .model) n _ e) _) _
+    rw [sev_ok v.sat k]
+    exact ih (env := r :: env) v h
+  | ite e a b =>
+    simp only [checkAct] at h
+    change Good (onBool (eval (T .model) n _ e) (fun _ => run (T .model) n _ a)
+      (fun _ => run (T .model) n _ b) _ _) _
+    have one := truth_cases v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := e) v.sat)
+    split at h <;> try contradiction
+    · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact ih v h
+    · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact ih v h
+  | any d a =>
+    simp only [checkAct] at h
+    exact any_sound ih v h
+  | arms as =>
+    simp only [checkAct] at h
+    split at h <;> try contradiction
+    refine good_runs fun a m => ?_
+    obtain ⟨t, h⟩ := zipAll_mem h a m
+    exact ih v h
+  | call f args =>
+    simp only [checkAct] at h
+    split at h <;> try contradiction
+    rename_i vs b r found
+    have a' := evals_agrees (es := args)
+      fun e => sev_agrees (p := T .model) (n := n) (env := env) (e := e) v.sat
+    rw [r] at a'
+    change Good (Run.after (evals (eval (T .model) n _) args) _) _
+    rw [show evals _ _ = _ from a']
+    simp only [Run.after, found]
+    rw [show ([] : List V) = insts ρ [] from rfl, frame_insts, insts_map]
+    exact ih v h
+  | bind a b => exact good_bind (ih v h)
+  | match_ part e arms =>
+    simp only [checkAct] at h
+    split at h <;> try contradiction
+    rename_i r k
+    change Good (Run.after (eval (T .model) n _ e) fun v => Run.after
+      (select (eval (T .model) n) v _ arms) _) _
+    rw [sev_ok v.sat k]
+    have a' := select_agrees (β := Act) (f := eval (T .model) n) v.sat (mirror v.sat n).ev
+      (s := r) (env := env) (arms := arms)
+    change Good (Run.after (select (eval (T .model) n) _ _ arms) _) _
+    split at h <;> try contradiction
+    · rename_i env' b l
+      rw [show sSelect x.cube (sinterp (T .model) x.cube n).ev r env arms = _ from l] at a'
+      rw [← insts_map, show select _ _ _ _ = _ from a']
+      simp only [armOf, Option.map_some, Run.after]
+      rw [insts_map]
+      exact ih v h
+    · rename_i l
+      simp only [Bool.and_eq_true] at h
+      rw [show sSelect x.cube (sinterp (T .model) x.cube n).ev r env arms = _ from l] at a'
+      rw [← insts_map, show select _ _ _ _ = _ from a', h.1]
+      exact good_none
+  | unused => cases h
+
+/-- An accepted action neither faults nor reaches a gap, and every state it gives satisfies `Q`. -/
+theorem check_sound (sound : GoalSound T goal Q) : ∀ {k}, Checks T Q (check T goal k)
+  | 0, _, _, _, _, _, _, _, _, h => by cases h
+  | k + 1, x, s, n, env, a, t, ρ, v, h => by
+    unfold check at h
+    split at h
+    · split at h
+      · rename_i xs e
+        obtain ⟨y, m, v'⟩ := open_sound e v
+        obtain ⟨t, h⟩ := zipAll_mem h y m
+        exact check_sound sound (k := k) v' h
+      · cases h
+    · split at h
+      · cases h
+      · exact act_sound sound (check_sound sound (k := k)) v h
+end
+
+end F0.V11.Sym
