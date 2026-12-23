@@ -529,3 +529,151 @@ fn p2_terminal_capture() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(feature = "experimental-handshake-installed")]
+#[test]
+#[ignore = "requires a sealed handshake installation"]
+fn handshake_refuses_crossed_inputs_without_recording_retry() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/two_phase_handshake.spock")
+        .canonicalize()?;
+    let run = capture(Path::new(&directory), &source, "mc")?;
+    assert_eq!(run.contract(), Some(Contract::Handshake));
+    let checker = run.frozen.checker.as_ref().context("missing handshake checker")?;
+    // Bypass the first custody check to exercise the sealed provider independently.
+    let refuse = |packet: Packet<'_>, reason: &str| -> Result<()> {
+        let staged =
+            Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&packet)? };
+        fs::write(staged.directory.path().join("rust-run.json"), &staged.bytes)?;
+        assert!(staged.check(&run).is_err());
+        let digest = sha256(&staged.bytes).map_err(failure)?;
+        let err = checker.verify(&run, &staged, digest).err().context("forged input accepted")?;
+        assert!(err.to_string().contains(reason), "{err:#}");
+        assert!(!staged.directory.path().join("claim.json").exists());
+        Ok(())
+    };
+    let mut crossed = run.packet()?;
+    crossed.requested.run = crate::certified_strict::nonce().map_err(failure)?;
+    refuse(crossed, "crossed invocation")?;
+
+    let mut changed = run.frozen.inputs.program.clone();
+    changed.terminal_calls[0].call.lo += 1;
+    let mut site = run.packet()?;
+    site.program = &changed;
+    refuse(site, "terminal program mismatch")?;
+
+    let original = crate::certified_strict::Local::load(&run.frozen.selection).map_err(failure)?;
+    assert!(has_continuation(&original.program));
+    let mut residual = run.packet()?;
+    residual.program = &original.program;
+    refuse(residual, "terminal program mismatch")?;
+
+    let mut recording = run.packet()?;
+    recording.schema = "vrai.rust-search/3";
+    recording.contract = Some(Contract::Recording);
+    refuse(recording, "expected checker-free packet")
+}
+
+#[cfg(feature = "experimental-quantified-installed")]
+#[test]
+#[ignore = "just quantified-tests supplies the sealed /3 installation"]
+fn quantified_packet_binds_original_calls_and_residual_order() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../specs/tcommit.spock").canonicalize()?;
+    let run = capture(Path::new(&directory), &source, "three_rms")?;
+    let staged = run.stage()?;
+    assert!(run.check_order(&staged.check(&run)?)?);
+    assert_eq!(run.contract(), Some(Contract::Recording));
+    let packet = run.packet()?;
+    assert_eq!((packet.distinct, packet.cover.len()), (34, 34));
+    let original =
+        spock_types::load("tcommit.spock", &fs::read_to_string(&source)?, Some("three_rms"))
+            .expect("load original");
+    let restored: Program = serde_json::from_value(decode(&staged.bytes)?["program"].clone())?;
+    assert_eq!(&original.restore_quantified_terminal(restored)?, packet.program);
+    assert!(has_continuation(&original));
+    for label in ["crossed calls", "altered span", "stripped sites", "residual bind"] {
+        let mut wrong = packet.program.clone();
+        match label {
+            "crossed calls" => wrong.terminal_calls.swap(0, 1),
+            "altered span" => {
+                let arg = wrong.terminal_calls[1].argument.as_mut().context("missing argument")?;
+                arg.lo -= 1;
+                arg.hi -= 1;
+            }
+            "stripped sites" => wrong.terminal_calls.clear(),
+            _ => wrong = original.clone(),
+        }
+        let mut forged = run.packet()?;
+        forged.program = &wrong;
+        reject(&run, label, serde_json::to_value(forged)?, "staged packet differs")?;
+    }
+    let mut short = run.packet()?;
+    short.cover = &packet.cover[..33];
+    short.distinct = 33;
+    reject(&run, "short quantified cover", serde_json::to_value(short)?, "staged cover differs")?;
+    let mut crossed = run.packet()?;
+    crossed.contract = Some(Contract::Source);
+    reject(&run, "crossed issuer", serde_json::to_value(crossed)?, "staged packet differs")?;
+
+    // Same filename and executable model, different source bytes. Preserve
+    // the ordinary search and refuse the residual binds at both order checks.
+    let tmp = tempfile::tempdir()?;
+    let altered = tmp.path().join("tcommit.spock");
+    fs::write(&altered, format!("{}\n", fs::read_to_string(&source)?))?;
+    let other = capture(Path::new(&directory), &altered.canonicalize()?, "three_rms")?;
+    assert_eq!(other.observed.cover, run.observed.cover);
+    assert_eq!(other.frozen.inputs.program, original);
+    let raw = other.stage()?;
+    let digest = raw.check(&other)?;
+    assert!(!other.check_order(&digest)?);
+    let checker = other.frozen.checker.as_ref().context("missing checker")?;
+    let err = checker.verify(&other, &raw, digest).err().context("residual bind accepted")?;
+    assert!(err.to_string().contains("nested action continuation"), "{err:#}");
+    assert!(!raw.directory.path().join("claim.json").exists());
+    Ok(())
+}
+
+#[cfg(feature = "experimental-multi-issuer")]
+#[test]
+#[ignore = "requires a sealed multi-issuer installation"]
+fn reserved_issuers_reject_every_crossed_contract_and_packet() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut captures = Vec::new();
+    for (model, file, issuer) in [
+        ("b0_safe", "tests/fixtures/b0_safe.spock", Contract::Source),
+        ("mc", "../../specs/two_phase_handshake.spock", Contract::Handshake),
+        ("three_rms", "../../specs/tcommit.spock", Contract::Recording),
+        ("halt", "../../../formal/experimental/deadlock/halt.spock", Contract::Deadlock),
+    ] {
+        let run = capture(Path::new(&directory), &root.join(file).canonicalize()?, model)?;
+        assert_eq!(run.contract(), Some(issuer));
+        captures.push((issuer, run));
+    }
+    for (issuer, run) in &captures {
+        let original = run.stage()?;
+        let digest = original.check(run)?;
+        assert!(run.check_order(&digest)?);
+        for (other, peer) in &captures {
+            if issuer == other {
+                continue;
+            }
+            assert!(original.check(peer).is_err(), "{issuer:?} packet accepted by {other:?}");
+            assert!(peer.check_order(&digest).is_err(), "{other:?} accepted foreign digest");
+            let mut wrong = run.packet()?;
+            wrong.contract = Some(*other);
+            let changed =
+                Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&wrong)? };
+            fs::write(changed.directory.path().join("rust-run.json"), &changed.bytes)?;
+            let err = changed.check(run).expect_err("changed contract accepted");
+            assert!(err.to_string().contains("staged packet differs"), "{err:#}");
+            assert_eq!(run.contract(), Some(*issuer));
+            assert_eq!(original.check(run)?, digest);
+            println!("rejected crossed packet, digest and contract {issuer:?} -> {other:?}");
+        }
+    }
+    Ok(())
+}

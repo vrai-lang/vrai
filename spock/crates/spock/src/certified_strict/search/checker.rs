@@ -103,19 +103,30 @@ impl Checker {
         }))
     }
 
-    fn command(&self, work: &Path) -> Command {
+    fn command(&self, work: &Path, script: &str) -> Command {
         let mut command = Command::new(&self.python);
         command
             .current_dir(work)
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .args(["-I", "-B"])
-            .arg(self.root.join("rust_search_check.py"));
+            .arg(self.root.join(script));
         command
     }
 
     // The sealed selector sees only retained source. A refusal has no alternate provider.
     pub fn select(&self, frozen: &Frozen) -> Result<Option<Contract>> {
+        #[cfg(feature = "experimental-handshake-installed")]
+        if crate::certified_strict::search::reviewed_closure(
+            &frozen.selection.model,
+            frozen.graph_digest(&frozen.selection.entry)?.as_str(),
+        ) {
+            ensure!(
+                self.source_profile && frozen.inputs.program.model.deadlock,
+                "handshake source provider required"
+            );
+            return Ok(Some(Contract::Handshake));
+        }
         if !self.source_profile {
             return Ok(None);
         }
@@ -126,7 +137,7 @@ impl Checker {
         });
         fs::write(work.path().join("source.json"), serde_json::to_vec(&input)?)?;
         let output = deadline::output(
-            self.command(work.path()).arg("--preflight"),
+            self.command(work.path(), "rust_search_check.py").arg("--preflight"),
             Instant::now() + Duration::from_secs(1200),
         )
         .map_err(failure)?;
@@ -151,7 +162,19 @@ impl Checker {
         let work = stage.directory.path();
         let reply = work.join("claim.json");
         ensure!(fs::read_dir(work)?.count() == 1 && !reply.try_exists()?, "unexpected prior reply");
-        let mut command = self.command(work);
+        let mut command = self.command(work, "rust_search_check.py");
+        #[cfg(feature = "experimental-handshake-installed")]
+        if capture.contract() == Some(Contract::Handshake) {
+            command = self.command(work, "handshake/handshake.py");
+            command.arg(input.as_str()).arg(serde_json::to_string(&capture.observed.identity)?);
+        }
+        // Only the pinned quantified lowering needs P2's revised Alias module.
+        // Keep B0, handshake and deadlock on their original proof dependencies.
+        #[cfg(feature = "experimental-multi-issuer")]
+        if capture.frozen.env.get("VRAI_P2_TERMINAL").is_some_and(|mode| mode == "quantified") {
+            ensure!(capture.contract() == Some(Contract::Recording), "wrong quantified issuer");
+            command = self.command(work, "quantified/rust_search_check.py");
+        }
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
         let log = String::from_utf8_lossy(&output.stderr);
@@ -207,6 +230,9 @@ impl Checker {
 pub(super) enum Contract {
     #[serde(rename = "vrai.b0-source/1")]
     Source,
+    #[cfg(feature = "experimental-handshake-installed")]
+    #[serde(rename = "vrai.handshake-source/1")]
+    Handshake,
     #[serde(rename = "vrai.recording/1")]
     Recording,
     #[serde(rename = "vrai.deadlock/1")]
@@ -218,6 +244,8 @@ impl Contract {
         match self {
             Self::Source => "vrai.b0-source/1",
             Self::Deadlock => "vrai.deadlock/1",
+            #[cfg(feature = "experimental-handshake-installed")]
+            Self::Handshake => "vrai.handshake-source/1",
             Self::Recording => "vrai.recording/1",
         }
     }

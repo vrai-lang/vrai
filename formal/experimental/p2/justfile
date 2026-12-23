@@ -91,7 +91,10 @@ installed-run out model:
     out="{{out}}"
     model="{{model}}"
     case "$model" in
+        three_rms) source=../../../spock/specs/tcommit.spock; expected=0 ;;
         mc) source=../../../spock/specs/two_phase_handshake.spock; expected=0 ;;
+        halt) source=../deadlock/halt.spock; expected=1 ;;
+        b0_safe) source=../../../spock/crates/spock/tests/fixtures/b0_safe.spock; expected=0 ;;
         b0_bad) source=../../../spock/crates/spock/tests/fixtures/b0_bad.spock; expected=1 ;;
         *) exit 2 ;;
     esac
@@ -117,3 +120,114 @@ installed-tests cargo_guard out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     mkdir "$VRAI_B3_SCRATCH"
     python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features experimental-p2-installed certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture
+
+# Private only. Supply the packet SHA-256 printed by the checker-free capture test.
+issuer exporter lib lane lean folder work digest:
+    python3 -B issuer.py "{{exporter}}" "{{lib}}" "{{lane}}" "{{lean}}" "{{folder}}" "{{work}}" "{{digest}}" vrai.handshake-source/1
+
+issuer-controls lib lane lean first second out:
+    python3 -B issuer_controls.py "{{lib}}" "{{lane}}" "{{lean}}" "{{first}}" "{{second}}" "{{out}}"
+
+handshake-stage base lib lane out:
+    python3 -B handshake_stage.py "{{base}}" "{{lib}}" "{{lane}}" "{{out}}"
+
+multi-stage handshake quantified out:
+    python3 -IB multi_stage.py "{{handshake}}" "{{quantified}}" "{{out}}"
+
+multi-build cargo_guard target out:
+    test -f "{{out}}/install/checker/quantified/manifest.json"
+    just handshake-build "{{cargo_guard}}" "{{target}}" "{{out}}" experimental-multi-issuer
+
+handshake-build cargo_guard target out feature="experimental-handshake-installed":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    install="{{out}}/install"
+    test -f "$install/checker/handshake/handshake.py"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$install/seal")
+    python3 -B "{{cargo_guard}}" ../../../spock -- build --locked -p spock-cli --bin spock --features "{{feature}}"
+    cp "{{target}}/spock" "$install/spock"
+
+handshake-test install out lib lane lean:
+    python3 -B handshake_test.py "{{install}}" "{{out}}" "{{lib}}" "{{lane}}" "{{lean}}"
+
+handshake-strict cargo_guard out feature="experimental-handshake-installed":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/strict"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    mkdir "$VRAI_B3_SCRATCH"
+    python3 -B "{{cargo_guard}}" ../../../spock -- test --locked -p spock-cli --bin spock --features "{{feature}}" certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture
+
+# Standalone pre-driver replay. Use an absolute fresh directory and built Lean modules.
+quantified modules lean out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    mkdir "{{out}}"
+    export VRAI_QUANTIFIED_ROWS="{{out}}"
+    (cd ../../../spock && cargo test --offline --locked -j 3 -p spock_engine --features experimental-terminal-actions --lib quantified_terminal -- --nocapture)
+    export LEAN_PATH="{{out}}:{{modules}}"
+    for name in Quantified QuantifiedRows; do
+        "{{lean}}" -j1 -M16384 -s65536 -DwarningAsError=true -o "{{out}}/$name.olean" "$name.lean"
+    done
+
+# Use fresh absolute paths. The unsealed build exercises the ordinary #608 matrix.
+quantified-stage out:
+    python3 -IB ../f0029/rust_search_stage.py "{{out}}/install" --experimental-b0
+
+quantified-build out mode="sealed":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    unset VRAI_CAPTURE VRAI_P2_TERMINAL VRAI_B3_SEAL
+    install="{{out}}/install"
+    case "{{mode}}" in
+        sealed)
+            test -f "$install/checker/front/family/plan.json"
+            export VRAI_B3_SEAL
+            VRAI_B3_SEAL=$(cat "$install/seal")
+            [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]] ;;
+        unsealed) mkdir "$install" ;;
+        *) exit 2 ;;
+    esac
+    cd ../../../spock
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{out}}/target}"
+    cargo +1.97 build --locked --offline -j 4 -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cp "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$install/"
+    cargo +1.97 build --locked --offline -j 4 -p spock-cli --bin spock --features experimental-quantified-installed
+    cp "$CARGO_TARGET_DIR/debug/spock" "$install/"
+    rustc +1.97 -Vv > "$install/build.txt"
+    shasum -a 256 Cargo.lock >> "$install/build.txt"
+    if [[ "{{mode}}" == sealed ]]; then
+        cat "$install/checker/sources.sha256" "$install/seal" >> "$install/build.txt"
+    fi
+
+quantified-tests out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/strict"
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    mkdir "$VRAI_B3_SCRATCH"
+    cd ../../../spock
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{out}}/target}"
+    cargo +1.97 test --locked --offline -j 3 -p spock-cli --bin spock --features experimental-quantified-installed certified_strict::search:: -- --include-ignored --skip p2_terminal_capture --skip blocked_trace_is_bound_to_the_original_exit_11_and_policy --skip retained_engine_observation_rejects_resealed_substitutions --test-threads=1 --nocapture
+
+quantified-refusals out:
+    python3 -IB installed.py "{{out}}" quantified-refusals
+    python3 -IB ../deadlock/refusals.py "{{out}}/install"
+
+quantified-legacy out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset VRAI_B3_SEAL
+    export VRAI_B3_INSTALL="{{out}}/install" VRAI_B3_SCRATCH="{{out}}/controls"
+    mkdir "$VRAI_B3_SCRATCH"
+    cd ../../../spock
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-{{out}}/target}"
+    cargo +1.97 test --offline --locked -j 3 -p spock-cli --bin spock --features experimental-quantified-installed certified_strict::search:: -- --include-ignored --skip crossed_issuers --skip quantified_packet_binds --test-threads=1 --nocapture
+
+multi-audit out:
+    python3 -B multi_audit.py "{{out}}"

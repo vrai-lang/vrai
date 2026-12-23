@@ -213,7 +213,8 @@ def readiness(directory: Path, reports: Path | None = None, repeat: bool = False
 
 def check_issuer(result: dict, model: str, packet: str, seal: str, code: int,
                  entries: int, invariant: str) -> None:
-    contract = {"halt": "vrai.deadlock/1", "mc": "vrai.recording/1", "continuation_free": "vrai.recording/1"}.get(
+    contract = {"halt": "vrai.deadlock/1", "mc": "vrai.recording/1",
+                "three_rms": "vrai.recording/1", "continuation_free": "vrai.recording/1"}.get(
         model, "vrai.b0-source/1")
     require(result["exit"] == int(code != 0) and result["order"]["status"] == "eligible",
             f"{model}: issuance failed: {result.get('error')}")

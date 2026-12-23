@@ -546,17 +546,34 @@ fn naming_ids(program: &Program, include_outer: bool) -> Vec<ActionId> {
     let next_action = &program.actions[next_id.index()];
     let mut ids = Vec::new();
     let mut visiting = vec![(next_id, next_id, true)];
-    walk(
-        program,
-        &next_action.body,
-        next_id,
-        true,
-        // The compiler binds next's sole parameter to the current state by position.
-        &[LocalId(0)],
-        &mut visiting,
-        include_outer,
-        &mut ids,
-    );
+    if program.terminal_calls.is_empty() {
+        walk(
+            program,
+            &next_action.body,
+            next_id,
+            true,
+            // The compiler binds next's sole parameter to the current state by position.
+            &[LocalId(0)],
+            &mut visiting,
+            include_outer,
+            &mut ids,
+        );
+    } else {
+        for call in &program.terminal_calls {
+            if let Some(helper) = program.actions.get(call.target.index()) {
+                walk(
+                    program,
+                    &helper.body,
+                    call.target,
+                    true,
+                    &[LocalId(0)],
+                    &mut visiting,
+                    include_outer,
+                    &mut ids,
+                );
+            }
+        }
+    }
     ids.sort_unstable_by_key(|id| id.0);
     ids.dedup();
     ids
@@ -4583,3 +4600,6 @@ mod trace_regressions {
         assert_eq!(session.input_catalog(8).unwrap().len(), 1);
     }
 }
+
+#[cfg(all(test, feature = "experimental-terminal-actions"))]
+mod quantified_terminal;

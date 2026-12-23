@@ -130,3 +130,184 @@ elapsed times and guard peaks. No publishing or activation.
 Stop on a pin mismatch or first failed module. Retain diagnostics.
 Run the Cargo configurations sequentially. CP3 review covers P2-5 through
 P2-7 and their interaction with the CP2 terminal representation.
+
+## Private structural issuer (draft #577)
+
+The `vrai.handshake-source/1` endpoint covers only the pinned
+`two_phase_handshake.spock` model `mc`. Both terminal arms must call the
+original zero-argument helpers at their exact source and receiver spans.
+The existing terminal admission, ordinary source check, IR cover proof and
+#608 continuation check remain mandatory. The selector pins the executed IR,
+including the two call sites. Any mismatch stops the run without fallback.
+
+Read `IssuerStatement.lean` for the unconditional guarantee. The same
+parent identity, wire, typed packet and sites must survive re-reading.
+The result is a four-entry closure with deadlock checking enabled, the
+written `State::inv` request, source safety and a four-row source closure
+containing every reachable source state. There is no general terminal
+translation, trace, liveness or other-model guarantee. The Rust capture,
+inventory export, decoding and quotation, file custody, SHA-256 checks and
+response rendering remain trusted.
+
+The private provider changes only the import in the staged RustSearchVerify
+template. IssuerAudit checks the endpoint shape, its 17-module statement
+allowlist and the pending-only policy. It separately checks axioms and the
+full proof and import closures for legacy translation dependencies.
+No installed route consumes
+`prototype.json`, even after a successful audit.
+
+1. Use the checker-free `just install` and `just capture` recipes above for
+   two fresh runs. Retain each packet digest from its Rust transcript.
+2. For each capture run `just issuer EXPORTER LIB LANE LEAN OUT/terminal WORK PACKET_SHA256`
+   with a new private work directory. Keep the two work directories separate.
+3. Run `just issuer-controls LIB LANE LEAN FIRST_WORK SECOND_WORK OUT` with a
+   fresh output directory. The original gate must pass. A second invocation,
+   a moved call site, the original binds and a recording envelope must fail
+   independently of the selector.
+
+The private prototype ends here. Its pending policy stays separate.
+
+## Installed handshake sign-off (#577)
+
+Josh Vera signed off on the statement boundary of `vrai.handshake-source/1`
+at `2f5d75c14e31ea2000416b03db0ea16d04d2193f` (#621) only. The scope is the
+pinned `two_phase_handshake.spock` model `mc`, the exact 17 statement modules,
+zero transitive translation constants and imports, and only `propext`,
+`Classical.choice` and `Quot.sound`. Any change to that statement needs new
+human review. This signature does not cover the installed implementation.
+
+The opt-in `experimental-handshake-installed` build selects the structural
+provider for this graph and model before recording preflight. It preserves
+the exact /1 packet and requires the handshake tag on the /3 claim.
+The installed provider checks the active policy against #621 and runs
+`Run.verified` in a fresh directory. A failed policy or dependency audit
+cannot emit `verified.json`. There is no recording retry.
+
+Use absolute paths from this directory with a fresh OUT and the pinned
+provider LIB and Lean toolchain used for the private prototype.
+
+1. `just handshake-stage BASE LIB LANE OUT` extends a sealed B0 source
+   installation BASE. The signed commit must be available locally for the
+   source comparison.
+2. `just handshake-build CARGO_GUARD TARGET OUT` installs the CLI from the
+   guard's debug target directory with the new checker seal.
+3. `just handshake-test OUT/install OUT/e2e LIB LANE LEAN` checks two fresh
+   receipts, replays their packets and runs selector, gate and policy controls.
+4. `just handshake-strict CARGO_GUARD OUT` checks Rust custody and refusals.
+   `just installed-controls OUT` checks the unaffected providers and #608.
+
+## Quantified terminal reassessment (pre-driver)
+
+The experimental IR method `quantified_terminal_choice` accepts a single
+nonempty atom-type choice around ordered identity-returning calls. The
+receiver and key must be slots 0 and 1 in both frames. A leaf contains a
+guarded yield or a choice of at least two guarded yields, without more
+locals. Keep the quantifier outside the choice. Charge each occurrence
+against the existing limits on construction and validation. Keep the
+driver's `terminal_choice` entry point restricted to its original shape.
+Neither #608 check changes.
+
+For a serialized quantified expansion, use the original program’s
+`restore_quantified_terminal` before execution. It compares the entire
+candidate to fresh lowering, rebuilding the cache omitted by serialization.
+Ordinary validation alone accepts plain IR with no site table and cannot
+determine whether an in-bounds span names the original argument.
+
+| Case | Required observation |
+| --- | --- |
+| QT-1 | Every VM emission before deduplication agrees on site, action, key and successor, including JSON restoration. On unchanged three_rms, all 34 rows give 93 emissions. All prepared enables both decide alternatives for each key in commit then abort order. |
+| QT-2 | Equal results retain separate ordinals. A fault in either guard or either enabled update preserves the emitted prefix, first error and span. An independent three-way helper exercises a disabled middle arm and repeated calls. |
+| QT-3 | Reject computed keys, wrong slots, moved or missing metadata and reversed bodies. Changing only the captured branch ordinals must break the named replay even when the raw states still agree. |
+
+Run `just quantified MODULES LEAN OUT` here with absolute paths to
+the built Lean modules (including RustSearchQuotation and Pipeline.SymEval),
+Lean 4.37 and a fresh output directory. This only runs the VM tests and
+two Lean modules. No driver selection, issuance or installed run.
+
+In `F0029.Quantified`, `pair_exact` specializes `transfer` to two live
+guards. The general hypotheses include matching primitive reads, actual
+argument and action lookup, a valid result slot and retained site.
+`quantified` lifts pointwise equalities through ordered choices. Lean
+retains faults and suffixes in raw lists. The VM stops at the first fault.
+`QuantifiedRows` separately checks both raw action programs and both
+named traversals by kernel reduction against captured rows, including
+a simultaneous pair. It trusts the input loader, VM observation,
+site numbering, JSON decoding and quotation. It proves neither source
+authentication nor reachability completeness. Installed certification
+requires a separate decision and compiler-input binding.
+
+## Quantified terminal calls, installed CP2
+
+The experimental `experimental-quantified-installed` CLI opts into one
+additional recording input. The generic family provider consumes the
+expanded program through the existing /3 path. No new verdict rule is
+needed. The graph pin limits selection. It does not establish safety.
+
+| Case | Required observation |
+| --- | --- |
+| QT-4 | After recording preflight, select only unchanged tcommit.spock, three_rms, deadlock off, matching graph. Reproduce the complete program from the original, snapshot and child compiler inputs. Preserve both site records and eliminate both binds. |
+| QT-5 | Compare the full original and expanded programs to QT-1, match all 34 cover states and 93 next emissions (94 generated including initialization). Replay the exact issued packet, check the receipt and audit Run.verified for State::consistent, initialization and type checks. |
+| QT-6 | Reject crossed calls or issuer, changed argument, missing sites, shortened cover and residual binds. A byte-only graph edit preserves the engine result and yields strict exit 15 without a claim. |
+| QT-7 | Kernel reduction must rename both alternatives under a choice. Alias.renameList computes structurally and renameList_eq_map proves the list semantics used by eval_renameA. |
+
+Use fresh absolute directories OUT and RAW. Here, run `just quantified-stage OUT`,
+`just quantified-build OUT`, then `just quantified MODULES LEAN OUT/quantified`
+with MODULES at OUT/install/checker/modules and LEAN named by
+OUT/install/checker/tools. Run `just installed-run OUT three_rms`,
+`just quantified-tests OUT` and `just quantified-refusals OUT`. The same
+installation accepts the existing mc and b0_bad installed-run controls.
+Use `just quantified-build RAW unsealed`, `just order RAW` and
+`just quantified-legacy RAW` for the capture-only matrix and incompatible
+profiles. The original installed-controls recipe targets the earlier CLI
+that withholds three_rms.
+
+The recording proof uses production translation dependencies excluded by
+B0. The separate ordered VM replay and installed proof share inputs
+checked by the audit script. File custody, observation, decoding and tool
+identity remain trusted. No general continuation support, deadlock claim
+for three_rms, signed statement or release authority follows.
+
+## F0029 unified experimental installation
+
+`experimental-multi-issuer` combines the two installed terminal experiments.
+It is off by default. One CLI pins the complete checker tree and one parent
+observation determines each packet. The selection order is fixed.
+
+1. The reviewed handshake graph and model reserve the structural checker.
+   It receives the unchanged /1 packet and returns a /3 handshake claim.
+2. For other graphs, source preflight reserves B0 or recording. B0 uses the
+   original signed profile. A failed source proof ends the request.
+3. Only the pinned recording selection for `tcommit.spock`, `three_rms`
+   with deadlock disabled gets quantified lowering. The parent sets the
+   mode, repeats lowering on recheck and uses the quantified checker.
+4. A blocked recording run uses the existing deadlock contract and replay
+   policy. Unrelated recording cases keep their original provider.
+
+There is no retry with another issuer. The #608 check still rejects residual
+binds. The quantified profile has a different compiled `Pipeline.Lowering.Alias`
+and three downstream modules. Its checker runs with its own module path.
+Combining those objects into the B0 library would change signed dependencies.
+The zero-translation condition applies to the two structural proof closures.
+Recording and deadlock still use production translation.
+
+The prototype consumes the exact sealed installation directories from
+`f071d09d8` and the cold build at `98e70d1ed`. Their manifests pin local
+tools. Use absolute paths, a fresh private OUT and the original toolchain.
+
+1. Run `just multi-stage HANDSHAKE QUANTIFIED OUT`, then
+   `just multi-build CARGO_GUARD TARGET OUT` with the guard's debug directory.
+2. Run `just quantified MODULES LEAN OUT/quantified` using
+   OUT/install/checker/quantified/modules and the Lean executable named in
+   OUT/install/checker/quantified/tools.
+3. Run `just installed-run OUT MODEL` for each of `b0_safe`, `b0_bad`,
+   `three_rms` and `halt`. Use
+   `just handshake-test OUT/install OUT/handshake LIB LANE LEAN` for the
+   two structural handshake receipts and independent refusal controls.
+4. Run `just handshake-strict CARGO_GUARD OUT experimental-multi-issuer`,
+   `just quantified-refusals OUT` and `just multi-audit OUT`. The last
+   recipe checks one seal, six distinct receipts, the signed closure hashes
+   and the remaining continuation controls. Separately run the
+   [signed B0 audit](../b0dep/b0-v1-source/README.md) on its retained packets.
+
+No new statement approval, structural tcommit proof or default activation
+is implied by this integration.
