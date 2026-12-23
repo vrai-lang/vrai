@@ -297,6 +297,10 @@ SOURCES += [
                  "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
      "graph identity"),
+    ("a model with assumptions only", CONTROLS / "driven.spock", "steady",
+     "model steady {\n    init = State::zero;\n    next = State::up;\n    invariants = [State::small];\n"
+     "    deadlock = false;", "fn fits() -> Bool { 1 < 2 }\n\nmodel steady {\n    assumptions = [fits];",
+     "init"),
     ("a test inside a model", CONTROLS / "driven.spock", "steady", "invariants = [State::small];",
      "invariants = [State::small]; test = steady_run;", "unknown: test"),
     saturate("saturating arithmetic on an Int", "self.x.saturating_add(5) == 255 &&", "method"),
@@ -402,11 +406,43 @@ SOURCES += [
     unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),
 ]
 
+
+
+def queued(name: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "queued.spock", "steady", old, new, why
+
+
+TAKES = "require let (n, Black) = self.queue.head();"
+SOURCES += [
+    queued("a push of a constructor of another type", "self.queue.push((1, Black))", "self.queue.push((1, Grey))",
+           "element type"),
+    queued("a push with the components turned round", "self.queue.push((1, Black))", "self.queue.push((Black, 1))",
+           "modules: ambiguous constructor Black"),
+    queued("a push of three components", "self.queue.push((1, Black))", "self.queue.push((1, 1, Black))",
+           "modules: ambiguous constructor Black"),
+    queued("a shared constructor in an appended list", "self.queue.push((1, Black))", "self.queue ++ [(1, Black)]",
+           "modules: ambiguous constructor Black"),
+    queued("a shared constructor beside an index", TAKES, "require let (n, Black) = self.queue[0];",
+           "modules: ambiguous constructor Black"),
+    queued("a require let with the components turned round", TAKES, "require let (Black, n) = self.queue.head();",
+           "modules: ambiguous constructor Black"),
+    queued("a require let that takes another type apart", TAKES,
+           "require let (n, Grey) = self.queue.head();", "constructor of another type"),
+    queued("a require let that binds a name twice", TAKES, "require let (n, n) = self.queue.head();",
+           "modules: repeated binder"),
+    queued("a require let that reads its own name", TAKES, "require let (n, Black) = (n, self.queue.head().1);",
+           "modules: unresolved name n"),
+    queued("a require let of Some from no Option", "at }) = self.last;", "at }) = self.queue;",
+           "modules: expected Option"),
+    queued("a local that hides the queue", TAKES,
+           "let queue = 1;\n        require let (n, Black) = queue.head();", "modules: ambiguous constructor Black"),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
-                 ("own_rational", "halves"), ("driven", "steady"),
+                 ("queued", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -440,6 +476,7 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_rational", "too_big", "violation", ["false", 0]),
         ("own_rational", "not_one", "violation", ["false", 0]),
         ("driven", "climbs", "violation", ["false", 0]),
+        ("queued", "taken", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),

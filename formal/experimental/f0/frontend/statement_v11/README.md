@@ -42,6 +42,11 @@ Parsing and type checking of the source text are not part of a claim.
 `../contract-design/SourceStatement.lean`, which is pinned and unchanged. The
 rules for constraints are in `../v11/V11Constrain.lean`.
 
+`p1.json` lists every file under the statement with its digest: 8 of v1.1 and 29
+that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
+`../v11` compares the list with the sources and a build. It is unsigned and
+inactive.
+
 The statement imports no certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean` and `../v11/V11ConstrainCert.lean`, which nothing here
 may import. `just controls` in `../v11` tests that.

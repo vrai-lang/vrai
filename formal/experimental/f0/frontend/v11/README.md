@@ -92,14 +92,22 @@ as before, with the same words:
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine.
 
-A bare constructor is read by the type its position expects. If the linker does
-not know that type, the constructor must be the only one of its name and
-visible. So these still need a full path, or are refused:
+A bare constructor is read by the type its position expects. Unlike the v1.0
+linker, this one follows that type into a tuple, a `require let` and the
+argument of `push` on a sequence. That is what `tlcmc::graph_7` needs. A hint
+only picks among constructors of one name: the loader checks all types again,
+and refuses a constructor of another type.
 
-- a constructor in an argument of a constructor or method, as in
-  `self.queue.push((p, Rd { adr }))`. This stops `write_through_cache`;
-- a pattern of a `require let`, where even `Some(x)` is refused in a source of
-  several files. This stops `tlcmc::graph_7`.
+If the linker does not know the type, the constructor must be the only one of its
+name and visible. So these still need a full path, or are refused:
+
+- a constructor in a constructor, as in `Req(Rd { adr })`;
+- an element of a set or list, as in `{Rd { adr } for adr: Adr}`;
+- a pattern over the `elements()` of a sequence.
+
+Those three stop both `write_through_cache` models. The other two that the second
+linker does not bring in have another cause: `ewd998_chan::trace` sets `log`, and
+the `properties` of `internal_memory::live` have a form that is not read.
 
 One decision gives the program and the refinement targets, so both come from the
 same linker. `just links` runs the two linkers on the corpus. On the 156 models
@@ -267,6 +275,7 @@ just prove-some BUILD OUT LEAN DUMP SPOCK fifo::three_messages lock_hs::two_proc
 just differential v11_coverage.tsv SPOCK   # ledger against the Rust engine
 just edges BUILD OUT LEAN DUMP SPOCK       # small models against the engine
 just pins                                  # nothing pinned or frozen changed
+just p1 BUILD                              # the files a claim rests on, against p1.json
 just manifest OUT                          # hashes of a run
 ```
 
@@ -289,7 +298,7 @@ predicate. It also shows that no claim can leave out an empty list or
 `rankings`. Each is refuted by a theorem.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 262 small models of overflow, division signs,
+search and the Rust engine on 286 small models of overflow, division signs,
 `Nat` boundaries, shadowing, imports, guards, choice, deadlock, terminal states,
 constraints, omitted settings,
 strings, floats and the order of values.

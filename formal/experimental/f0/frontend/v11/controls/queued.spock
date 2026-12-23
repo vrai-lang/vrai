@@ -1,0 +1,56 @@
+// Where the second linker follows a type through a sequence and a tuple: what `push` takes, and what a
+// `require let` takes apart. `Black` is a constructor here and in parts.spock, so only the expected
+// type can tell which one is meant. The Rust engine and the v1.1 search must agree: see edges.py.
+
+use parts;
+
+type Shade = | Black | Grey
+
+struct State {
+    queue: Seq<(Int, parts::Color)>,
+    marks: Seq<(Shade, Int)>,
+    last: Option<parts::Token>,
+}
+
+impl State {
+    action init() -> State { State { queue: [], marks: [], last: None } }
+
+    action put(self) -> State {
+        require self.queue.len() < 2;
+        any {
+            Self { ..self, queue: self.queue.push((1, Black)), marks: self.marks.push((Black, 1)) },
+            Self { ..self, queue: self.queue.push((0, White)), marks: self.marks.push((Grey, 0)) },
+        }
+    }
+
+    action take(self) -> State {
+        require !self.queue.is_empty();
+        require let (n, Black) = self.queue.head();
+        Self { queue: self.queue.tail(), marks: self.marks.tail(), last: Some(Held { color: Black, at: n }) }
+    }
+
+    action skip(self) -> State {
+        require !self.marks.is_empty();
+        require let (Grey, _) = self.marks.head();
+        Self { ..self, queue: self.queue.tail(), marks: self.marks.tail() }
+    }
+
+    action forget(self) -> State {
+        require let Some(Held { color: Black, at }) = self.last;
+        require at == 1;
+        Self { ..self, last: None }
+    }
+
+    action next(self) -> State { any { self.put(), self.take(), self.skip(), self.forget() } }
+
+    fn matched(self) -> Bool {
+        self.queue.is_empty() || (self.queue.head().1 == Black) == (self.marks.head().0 == Black)
+    }
+
+    fn never_taken(self) -> Bool {
+        match self.last { Some(Held { color: Black, .. }) => false, _ => true }
+    }
+}
+
+model steady { init = State::init; next = State::next; invariants = [State::matched]; }
+model taken { init = State::init; next = State::next; invariants = [State::never_taken]; }

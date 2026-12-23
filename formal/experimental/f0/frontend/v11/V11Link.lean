@@ -14,6 +14,9 @@ Everything else is refused as before, with the pinned text. Most of this file re
 walk, because that walk calls its own pattern reader at every level. What needs no change is used
 as it is.
 
+A bare constructor is read by the type its position expects. The pinned walk does not know that type
+inside a tuple, after `require let`, or in what `push` takes. This one does.
+
 The engine finds a refinement's target among the specs only, so a model may have the name of a
 spec. No other two declarations may share one. A lookup here always says which of the two spaces it
 looks in, and never takes the first declaration of that spelling.
@@ -21,7 +24,7 @@ looks in, and never takes the first declaration of that spelling.
 
 namespace F0.V11.Link
 open Surface
-open F0.Modules (Check Edge Hint Kind Result Scope Symbol Types UnitInfo Walker distinct hasChar hint
+open F0.Modules (Check Edge Hint Kind Result Scope Symbol Types UnitInfo Walker distinct hasChar
   inherited key moduleParts require visit)
 
 /-! ## Names -/
@@ -161,6 +164,57 @@ def ctorPath (s : Scope) (p : Path) : Check Path := do
   if let some q ← s.bareCtor p then return q
   path s p [.ctor]
 
+/-! ## The type that a position expects
+
+A pinned hint has no tuples. Here a tuple type is a type of its own, named by how it is spelled, and
+its components are its fields. Equal spellings have equal components. A hint only picks among
+constructors of one name: the loader checks every type again, so a wrong one is refused there. -/
+
+def depth : Nat := 64
+
+def spell : Nat → TypeExpr → String
+  | 0, _ => "?"
+  | n + 1, .mk k _ => match k with
+    | .path ⟨[x], _⟩ ts => x.text ++ "[" ++ String.intercalate ";" (ts.map (spell n)) ++ "]"
+    | .tuple ts => "(" ++ String.intercalate ";" (ts.map (spell n)) ++ ")"
+    | _ => "?"
+
+def shape : Nat → TypeExpr → Hint
+  | 0, _ => .unknown
+  | n + 1, t => match t with
+    | .mk (.path ⟨[x], _⟩ []) _ => .named x.text
+    | .mk (.path ⟨[x], _⟩ [v]) _ | .mk (.path ⟨[x], _⟩ [_, v]) _ => .app x.text (shape n v)
+    | .mk (.tuple _) _ => .named (spell depth t)
+    | _ => .unknown
+
+/-- The pinned `hint`, with tuples. -/
+def hint (t : TypeExpr) : Hint := shape depth t
+
+/-- Where the type of a component is kept. No field and no payload has such a name. -/
+def part (i : Nat) : String := String.ofList (List.replicate (i + 1) '(')
+
+/-- The components of every tuple inside a type. -/
+def tuples : Nat → TypeExpr → List (String × String × Hint)
+  | 0, _ => []
+  | n + 1, .mk k pos => match k with
+    | .path _ ts => ts.flatMap (tuples n)
+    | .tuple ts =>
+      ts.zipIdx.map (fun (t, i) => (spell depth (.mk k pos), part i, hint t)) ++ ts.flatMap (tuples n)
+    | _ => []
+
+/-- The scope, once a type is written in it. -/
+def typed (s : Scope) (t : TypeExpr) : Scope :=
+  { s with types := { s.types with fields := tuples depth t ++ s.types.fields } }
+
+/-- The pinned `infer`, with the component of a tuple and the head of a sequence. -/
+def infer (s : Scope) : Expr → Hint
+  | .mk (.block (.mk [] tail _)) _ => infer s tail
+  | .mk (.field b x) _ => s.types.field (infer s b) x.text
+  | .mk (.index b _) _ => (infer s b).arg? "Map"
+  | .mk (.component b i _) _ => s.types.field (infer s b) (part i)
+  | .mk (.method r m []) _ => if m.text == "head" then (infer s r).arg? "Seq" else .unknown
+  | e => s.infer e
+
 /-! ## Patterns -/
 
 def isCtor (s : Scope) (x : String) : Bool := s.types.constructors.any (·.key == x)
@@ -197,13 +251,13 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .tuple ps =>
       let mut env := s
       let mut out := []
-      for q in ps do
+      for (q, i) in ps.zipIdx do
         if binding then
           match q with
           | .mk (.path ⟨[x],_⟩) _ => require (!isCtor s x.text) ("ambiguous name " ++ x.text)
           | .mk .wild _ | .mk (.tuple _) _ => pure ()
           | _ => throw "unsupported destructuring"
-        let (q, next) ← inside env .unknown q
+        let (q, next) ← inside env (s.types.field s.expected (part i)) q
         out := q :: out
         env := next
       return (.mk (.tuple out.reverse) span, env)
@@ -258,6 +312,10 @@ def destructure (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × S
 
 The pinned walk over the readers above. -/
 
+def params (w : Walker) (s : Scope) (xs : List Param) : Check (List Param × Scope) := do
+  let (ps, _) ← w.params s xs
+  return (ps, ps.foldl (fun env (.mk x t _) => (typed env t).bind x.text (hint t)) s)
+
 def binders (w : Walker) (s : Scope) (bs : List Binder) : Check (List Binder × Scope) := do
   let mut env := s
   let mut out := []
@@ -267,7 +325,8 @@ def binders (w : Walker) (s : Scope) (bs : List Binder) : Check (List Binder × 
       | .in_ e => Domain.in_ <$> w.expr env e
     let ty := match dom with
       | .type t => hint t
-      | .in_ e => (env.infer e).arg? "Set"
+      | .in_ e => (infer env e).arg? "Set"
+    if let .type t := dom then env := typed env t
     let (pat, next) ← destructure (env.expecting ty) p true
     env := next.expecting s.expected
     out := Binder.mk pat dom loc :: out
@@ -283,13 +342,15 @@ def visitBlock (w : Walker) (s : Scope) : Block → Check Block
       | .let_ p t e pos =>
         let ty ← t.mapM (w.ty env)
         let rhs ← w.expr (env.expecting ((ty.map hint).getD .unknown)) e
-        let (pat,next) ← destructure (env.expecting ((ty.map hint).getD (env.infer rhs))) p true
+        if let some t := ty then env := typed env t
+        let (pat,next) ← destructure (env.expecting ((ty.map hint).getD (infer env rhs))) p true
         out := Stmt.let_ pat ty rhs pos :: out
         env := next.expecting .unknown
       | .requireLet p e pos =>
-        let (pat,next) ← destructure env p false
-        out := Stmt.requireLet pat (← w.expr env e) pos :: out
-        env := next
+        let rhs ← w.expr env e
+        let (pat,next) ← destructure (env.expecting (infer env rhs)) p false
+        out := Stmt.requireLet pat rhs pos :: out
+        env := next.expecting .unknown
     return .mk out.reverse (← w.expr (env.expecting s.expected) tail) loc
 
 def visitType (w : Walker) (s : Scope) : TypeExpr → Check TypeExpr
@@ -311,7 +372,8 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ => return k
   | .selfValue => require (s.locals.contains "self") "unbound self"; return k
   | .path p => return .path (← valuePath s p)
-  | .tuple xs => return .tuple (← xs.mapM ev)
+  | .tuple xs => return .tuple (← xs.zipIdx.mapM fun (x, i) =>
+      w.expr (s.expecting (s.types.field s.expected (part i))) x)
   | .seq xs => return .seq (← xs.mapM ev)
   | .set xs => return .set (← xs.mapM (w.expr (s.expecting (s.expected.arg? "Set"))))
   | .map xs => return .map (← xs.mapM fun (a,b) => do pure (← ev a, ← ev b))
@@ -350,8 +412,11 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     let recv ← ev r
     if m.text == "update" then
       if let [.mk i key,.mk j value] := xs then
-        let ty := (s.infer recv).arg? "Map"
+        let ty := (infer s recv).arg? "Map"
         return .method recv m [.mk i (← ev key),.mk j (← w.expr (s.expecting ty) value)]
+    if m.text == "push" then
+      if let [.mk i value] := xs then
+        return .method recv m [.mk i (← w.expr (s.expecting ((infer s recv).arg? "Seq")) value)]
     return .method recv m (← args xs)
   | .field b i =>
     if let .mk .selfValue _ := b then
@@ -366,21 +431,21 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .binary op a b =>
     let lhs ← ev a
     let ty := match op with
-      | .eq | .ne => s.infer lhs
-      | .in_ => .app "Set" (s.infer lhs)
+      | .eq | .ne => infer s lhs
+      | .in_ => .app "Set" (infer s lhs)
       | _ => .unknown
     return .binary op lhs (← w.expr (s.expecting ty) b)
   | .range a b i => return .range (← ev a) (← ev b) i
   | .if_ c t f =>
     let other ← f.mapM (w.expr s)
     let branch := match s.expected, other with
-      | .unknown, some rhs => s.expecting (s.infer rhs)
+      | .unknown, some rhs => s.expecting (infer s rhs)
       | _, _ => s
     return .if_ (← ev c) (← w.block branch t) other
   | .match_ a arms =>
     let scrutinee ← ev a
     let ys ← arms.mapM fun | .mk p b pos => do
-      let (pat,env) ← destructure (s.expecting (s.infer scrutinee)) p false
+      let (pat,env) ← destructure (s.expecting (infer s scrutinee)) p false
       pure (Arm.mk pat (← w.expr (env.expecting s.expected) b) pos)
     return .match_ scrutinee ys
   | .block b => return .block (← w.block s b)
@@ -393,7 +458,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     | .arms xs => return .any binds (.arms (← xs.mapM (w.expr env)))
     | .block body => return .any binds (.block (← w.block env body))
   | .closure ps b =>
-    let (params,env) ← w.params s ps
+    let (params,env) ← params w s ps
     return .closure params (← w.expr env b)
   | .genericPath .. | .hole | .guardedMatch .. | .try_ _ | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
@@ -413,14 +478,20 @@ def walk := walker 256
 def collectTypes (all : List Scope) : Check Types := do
   let mut ts : Types := {}
   for s in all do
+    -- What a declared type says about `owner`'s field `name`, and about the tuples in it.
+    let field := fun (owner name : String) (t : TypeExpr) => do
+      let t ← walk.ty s t
+      pure ((owner, name, hint t) :: tuples depth t)
     let fields := fun (owner : String) (fs : List FieldDecl) =>
-      fs.mapM fun f => do pure (owner, f.name.text, hint (← walk.ty s f.ty))
+      List.flatten <$> fs.mapM fun f => field owner f.name.text f.ty
     for item in s.unit.file.ast.items do
       match item with
       | .type t =>
         let x ← s.rename t.name .ty
         match t.def_ with
-        | .alias ty => ts := { ts with aliases := (x.text,hint (← walk.ty s ty)) :: ts.aliases }
+        | .alias ty =>
+          let ty ← walk.ty s ty
+          ts := { ts with aliases := (x.text,hint ty) :: ts.aliases, fields := tuples depth ty ++ ts.fields }
         | .variant cs =>
           for c in cs do
             let id ← s.rename c.name .ctor
@@ -428,26 +499,28 @@ def collectTypes (all : List Scope) : Check Types := do
             | .none => pure ()
             | .named fs => ts := { ts with fields := (← fields id.text fs) ++ ts.fields }
             | .positional xs =>
-              let own ← xs.zipIdx.mapM fun (x, i) => do pure (id.text, slot i, hint (← walk.ty s x))
-              ts := { ts with fields := own ++ ts.fields }
+              let own ← xs.zipIdx.mapM fun (x, i) => field id.text (slot i) x
+              ts := { ts with fields := own.flatten ++ ts.fields }
         | .atoms => pure ()
       | .struct st =>
         let x ← s.rename st.name .ty
         ts := { ts with fields := (← fields x.text st.fields) ++ ts.fields }
       | .const c =>
         let x ← s.rename c.name .const
-        ts := { ts with consts := (x.text,hint (← walk.ty s c.ty)) :: ts.consts }
+        let ty ← walk.ty s c.ty
+        ts := { ts with consts := (x.text,hint ty) :: ts.consts, fields := tuples depth ty ++ ts.fields }
       | _ => pure ()
   let ctors := all.flatMap fun s => s.unit.symbols.filter (·.kind == .ctor)
   return { ts with constructors := ctors }
 
 def function (s : Scope) (f : FnItem) : Check FnItem := do
   require f.typeParams.isEmpty "generic function"
-  let (params,env) ← walk.params s f.params
+  let (params,env) ← params walk s f.params
   let env := if f.selfParam.isSome then env.bind "self" else env
   let name ← if s.receiver.isSome then pure f.name else s.rename f.name .fn
   let ret ← walk.ty s f.ret
-  return { f with name, params, ret, body := ← walk.block (env.expecting (hint ret)) f.body }
+  let body ← walk.block ((typed env ret).expecting (hint ret)) f.body
+  return { f with name, params, ret, body }
 
 def fieldDecls (s : Scope) (fs : List FieldDecl) : Check (List FieldDecl) :=
   fs.mapM fun f => do pure { f with ty := ← walk.ty s f.ty }
