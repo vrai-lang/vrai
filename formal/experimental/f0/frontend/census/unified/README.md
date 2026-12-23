@@ -1,111 +1,107 @@
 # Unified source safety census
 
-[The census](unified.tsv) covers 294 ordered identities in 166 unchanged
-files. The expanded loader initializes 84 models. The canonical union
-contains 27 safety proofs and three checked violations. The induction and
-finite engines agree on all 23 shared safety results. The supplied ledger
-trace and the finite search independently establish the same violation.
+[The census](unified.tsv) covers 294 model identities in 166 unchanged
+files. Of those files, 165 declare models and `effects/ring_spec.spock` declares none.
+Of 84 previously initialized models, the canonical reader returned
+82 contexts and refused two. **31 identities have canonical outcomes.**
+Seven additional identities have graph-bound bounded-key safety proofs
+under a different diagnostic relation. The two sets cover **38 distinct
+identities**. No context-only result enters either total.
 
 | Evidence | Full | Projected | Total |
 | --- | ---: | ---: | ---: |
 | Canonical induction | 5 | 18 | 23 |
-| Of which promoted scalar dispatch | 1 | 15 | 16 |
-| Finite closure | 7 | 20 | 27 |
-| Finite refutation | 2 | 1 | 3 |
-| Overlapping safety proofs | 5 | 18 | 23 |
-| Overlapping replays | 0 | 1 | 1 |
-| Distinct canonical verdicts | 9 | 21 | 30 |
+| Canonical finite closure | 7 | 21 | 28 |
+| Canonical violation | 2 | 1 | 3 |
+| Induction and closure overlap | 5 | 18 | 23 |
+| Distinct canonical outcomes | 9 | 22 | 31 |
+| Separate graph-bound TableResult safety | 2 | 5 | 7 |
+| Distinct graph-bound outcomes | 11 | 27 | 38 |
 
-Relative to ff7244b94, loads rose from 50 to 84 and canonical safety proofs
-from 10 to 27. The 16 previously elaborated induction proofs now have
-canonical V2 statements. Finite closure additionally proves
-`voucher_life_cycle::three_vouchers`. The other finite-only successes are
-`ab_correctness::two_data`, `lost_update::one_proc` and `pcr_clean::five`.
-The counterexamples are `die_hard::die_hard`, `lost_update::two_procs`
-and `stock_ledger::lost_unit`. Induction remains unresolved on the last one.
+All 23 induction proofs also have a canonical finite closure. There were
+zero disagreements. The three violations are `die_hard::die_hard`,
+`lost_update::two_procs` and `stock_ledger::lost_unit`. The earlier independent
+ledger replay corroborates the last trace. Induction remains unresolved on
+that model. The replay counts once.
 
-## What counts
+## What changed
 
-[Promotion](../integrated/Promote.lean) requires the exact graph equation
-between the dispatch extractor and `SemSystemV2.lower`. Each successful
-[theorem](../integrated/Attempt.lean.in) binds the integrated read of the
-quoted original export and proves `SemSystemV2.Safe` on that admission
-graph. The audit requires `SemSystemV2.safe_iff` in every proof closure.
-Direct tuple and map proofs discharge the identity lowering equation.
-The independent trace uses `SemSystemV2.violation_iff`. Finite jobs use
-the [V2 checker](../../finite/FiniteCheck.lean) with its own replay,
-corruption controls and dependency audit. The 16 dispatch proofs took
-916–1646 ms each. There are zero elaboration-only verdicts.
+The [induction engine](../induction/README.md) and the
+[finite checker](../../finite/BoundCheck.lean) both bind the original graph,
+model and coverage through [F0.Canonical.read](../../canonical/Canonical.lean).
+The five canonical finite-only successes are `ab_correctness::two_data`,
+`lost_update::one_proc`, `pcr_clean::five`, `voucher_life_cycle::three_vouchers`
+and `pcr_stages::five`. The last model raises the canonical count from 30
+to 31. Its 83-state closure now has a graph-bound proof. The earlier
+context-only observation supplies no evidence to this join. Fairness at 6,
+properties at 8 and the refinement at 9 to `pcr_clean::main` through
+`State::as_clean` remain outside its state-safety verdict.
 
-`full` means state safety or a mandatory failure on the canonical selection
-after linking and composition, without exclusions. `projected` includes
-metadata-only exclusions. The table records canonical positions, pending
-refinement targets and mappings. All 25 refinement requests on 22 models
-remain pending, including ten requests on nine loaded models. Among the
-84 loads, 32 exclude temporal requests, 18 exclude fairness and 15 exclude
-step properties. None of those requests receives a verdict. The expectation
-annotation never supplies evidence.
+For bounded table keys, the ordinary diagnostic returns a gap. The
+[bridge](../../finite/TableBridge.lean.in) proves the selected context is
+unchanged by match lowering. The conclusion still uses the range-aware
+diagnostic. Only `table_result_outcome` records these seven proofs. They
+contribute to `distinct_graph_bound_outcome` and never by themselves to
+`finite_closure_outcome` or `distinct_canonical_outcome`.
 
-Only `distinct_canonical_outcome` contributes to the union. A dash means no
-evidence in that column. The join rejects identity, scope, exclusion and
-coverage drift. A safety proof conflicting with a checked violation raises
-an error before publication. The 23 dual proofs and one dual replay each
-count once. Seven accounting controls include conflicting evidence in both
-directions, an unpromoted dispatch label and an unbound context verdict.
+| TableResult scope | Identities |
+| --- | --- |
+| Full | `increment_abstract::two_threads`, `lock::two_procs` |
+| Projected | `barrier::six`, `history_ghost_map::clean`, `history_ghost_map::stale`, `increment_racy::two_threads`, `peterson::two_procs` |
 
-## Where the engines stop
+## Scope and incomplete results
 
-The scan records 93 frontend refusals, 117 load gaps and 84 nonempty loads.
-It checks ordered start equality for the previous 50. Induction admits
-24 and refuses 60. Finite attempts yield 27 closures, three violations,
-48 unsupported canonical results and six resource limits.
+Full means state safety or a checked failure without exclusions. Projected
+includes metadata-only exclusions. The table preserves zero-based setting
+positions and pending targets and mappings. Of the 84 loads, 32 exclude
+temporal requests, 18 fairness and 15 step properties. All 25 refinement
+requests on 22 identities remain pending, including ten on nine loaded
+identities. Three proofs have pending refinements. There is no verdict on
+any excluded request and no inference from `expect`.
 
-[Expanded extraction](Expanded.lean) checks tuple and map plans on the
-loaded contexts and checks dispatch against the admission graph. All 34
-new loads refuse induction. Their `graph_load` diagnostics explain why the
-same 34 cannot currently yield canonical V2 graph proofs. Seven fail match
-admission. For the other 27 the frozen graph loader rejects record types
-(11), range bounds (11) or model entries (5). A successful initialization
-alone cannot establish a graph-level result.
+* The expanded loader left 117 gaps and 93 refusals. The canonical reader
+  additionally rejected `barriers::six` and `lock_hs::two_procs` at match
+  admission. Each refusal has a kernel-checked `matchGap` theorem.
+* Induction selected 24 of 82 contexts. Of the other 58, 52 have no
+  supported layout and six lack an extracted transition program.
+* Finite checking left 37 unsupported and seven resource-limited. Three
+  searches hit the state cap, two hit recursion limits and two replays
+  timed out. Candidate sizes on timeout are observations only.
 
-[Additional finite checks](LoadedFinite.lean) take the expanded starts
-and context only where the V2 methods are unchanged. They refuse rejected
-matches and use the source search, closure and trace operations. One
-kernel-checked 83-state closure for `pcr_stages::five` appears only in
-`context_only`. Its refinement remains pending. The context proof and
-truncated-closure control are audited separately. It contributes zero
-canonical results. The other new loads give 28 unsupported attempts and
-five resource limits. Two ddmin models hit recursion depth, one hit the
-state limit, and pcr_product and real_time_hour_clock exhausted the 45 s
-context budget. The prior two_phase_btm case hit the state limit.
+## Reproduction and audit
 
-## Reproduction and evidence
+Use absolute paths, Lean 4.37.0, the serial Lean guard and the surface AST
+exporter. From this directory, `just cold OUT LANE LEAN DUMP` builds the
+earlier cohort as `OUT/wave3.tsv` and runs both current engines.
+`just bound OUT LEAN DUMP` resumes from that cohort and the integrated
+build at `OUT/induction`. Use a fresh output location for each stage.
 
-Use `just cold OUT LANE LEAN DUMP` here with a fresh absolute output root,
-the serial Lean guard, Lean 4.37.0 and the surface AST exporter. To reuse a
-frozen map-induction build, run the [integrated recipe](../integrated/)
-in `OUT/induction` first, then `just finish OUT LANE LEAN DUMP`. The measured
-run reused the compiled integrated dependencies from ff7244b94 and ran the
-changed modules, scan, proofs, independently built finite engine, controls
-and audits directly. There is no driver activation or certificate issuance.
+For this run the earlier join was rebuilt from the saved scan and engine
+records and compared byte for byte with the previous census. The induction
+proofs and inventories from 07ba5cc0a were reused. The finite build,
+84 attempts and seven table bridges were run afresh. To repeat the join,
+use `just reconcile SOURCE INDUCTION FINITE DEST` with the expanded cohort,
+the two audited output directories and a fresh destination. The recipe
+runs the accounting tests and checks the audit logs and witness policies
+before opening the destination. A conflict, missing job, changed scope or
+failed audit stops publication.
 
-The source and export hashes and ordered identities are pinned. The final
-table is `OUT/unified.tsv`. Lean theorem times are in milliseconds. Finite
-search, replay and audit columns measure process times. Proof and control
-times are included in replay. Case numbers are zero-based corpus positions.
-The prior jobs use `finite/caseNN` under OUT with a 512 bound and 15/45/8 s
-search/replay/audit limits. New jobs use `expanded/caseNN` with the same
-bound, a combined 45 s context budget and 8 s audit budget. Their combined
-time is `context_ms`. Timings are single observations.
-
-All 173 audited roots used only propext, Classical.choice and Quot.sound
-with zero legacy constants and zero legacy imports.
-
-| Audit under OUT | Roots |
+| Audited theorem roots | Count |
 | --- | ---: |
-| `induction/Audit.log` | 50 |
-| `modules/src/KernelAudit.log` | 28 |
-| `induction/LoadingAudit.log` | 8 |
-| `finite/MatchAudit.log` | 25 |
-| `finite/case*/Audit.log` | 60 |
-| `expanded/case220/ContextAudit.log` | 2 |
+| Induction safety | 23 |
+| Finite verdicts, corruption controls and witness sizes | 114 |
+| Canonical match refusals | 2 |
+| Table composition | 7 |
+
+Of 146 roots, 108 used only `propext`, `Classical.choice` and `Quot.sound`.
+The 38 size proofs used no axioms. No legacy constants or imports appeared. This experiment
+does not activate a driver or issue certificates.
+
+The columns `stage`, `reason`, `starts`, `graph_load` and `finite_detail`
+preserve the earlier source and diagnostic inputs, including the 15 cases
+selected by the finite phase-a regression. Use `canonical_starts`,
+`induction_input`, `finite_claim` and `bound_detail` for current results.
+A dash denotes no evidence or an inapplicable field. Case IDs are zero-based.
+Timings are milliseconds. Lean proof and control times are included in the
+replay process time. Finite search uses a 512-state bound and 15/45/8 second
+search, replay and audit budgets. Separate table bridge times are excluded.

@@ -75,7 +75,7 @@ def publish(root):
             raise ValueError(("safety conflict", key(row)))
         if row["context_only"] == "context violation" and row["distinct_canonical_outcome"] == "safe":
             raise ValueError(("safety conflict", key(row)))
-    with (root / "unified.tsv").open("x") as dest:
+    with (root / "wave3.tsv").open("x") as dest:
         writer = csv.DictWriter(dest, list(joined[0]), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(joined)

@@ -13,6 +13,14 @@ finish out lane lean dump:
     python3 -B unify.py "{{out}}/finite" "{{lean}}" "{{dump}}"
     python3 -B expanded.py "{{out}}" "{{lean}}"
     python3 -B join.py "{{out}}"
+    just bound "{{out}}" "{{lean}}" "{{dump}}"
+
+# Rebuild both current engines on the checked expanded input cohort.
+bound out lean dump:
+    (cd ../induction && just build "{{out}}/symbolic" "{{out}}/induction" "{{lean}}")
+    (cd ../induction && just prove "{{out}}/symbolic" "{{lean}}")
+    (cd ../../finite && just canonical "{{out}}/bound" "{{lean}}" "{{dump}}")
+    just reconcile "{{out}}/wave3.tsv" "{{out}}/symbolic" "{{out}}/bound" "{{out}}/unified.tsv"
 
 loading out lane lean dump:
     #!/usr/bin/env bash
@@ -50,3 +58,10 @@ modules out lane lean dump:
     for m in Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
         python3 -B "{{lane}}" --lean-path "{{out}}/induction/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "{{out}}/induction/lib/$m.olean" "$m.lean" | tee "$m.log"
     done
+
+controls:
+    python3 -B -m unittest test_unify test_reconcile
+
+# Supply the expanded source ledger and the audited output directories.
+reconcile source induction finite dest: controls
+    python3 -B reconcile.py "{{source}}" "{{induction}}" "{{finite}}" "{{dest}}"
