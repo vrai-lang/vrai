@@ -1,4 +1,4 @@
-"""Fail unless every signed v1.0 input is byte-identical and no other path changed.
+"""Fail unless every pinned v1.0.1 input is byte-identical and no other path changed.
 
 usage: pins.py BASE_COMMIT
 """

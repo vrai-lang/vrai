@@ -16,7 +16,7 @@ def transition (c : Base) (v : Val) : Run :=
   match c.transition v with
   | .gap .fuel => .gap .fuel
   | .gap _ => match records c with
-    | .ok ds => Eval.body c.ctx ds (some v) c.ctx.frame.next.body
+    | .ok ds => Eval.body c.ctx ds (some v) c.ctx.frame.next
     | .gap g => .gap g
     | .fault => .gap (.frame "declarations")
   | r => r
@@ -49,7 +49,9 @@ def invariants (c : Base) (v : Val) : Res (Option Failure) :=
     | r => r
   | r => r
 
-/-- A constraint at a state, by the same three evaluators in the same order. -/
+/-- A constraint at a state, by the same three evaluators in the same order. The
+last one first checks the state it is given. The verdict on that state may come
+from an earlier evaluator, which does not. -/
 def holds (c : Base) (body : Block) (v : Val) : Res Bool :=
   let env : Env := ⟨[],some v,[]⟩
   let whole := Expr.mk (.block body) (blockSpan body)
@@ -59,7 +61,9 @@ def holds (c : Base) (body : Block) (v : Val) : Res Bool :=
     let ds ← records c
     match boolOf (Canonical.Eval.value c.ctx ds budget env whole) with
     | .gap .fuel => .gap .fuel
-    | .gap _ => boolOf (Eval.value c.ctx ds budget env whole)
+    | .gap _ => do
+      let _ ← Eval.conform c.ctx ds Eval.typeDepth (Eval.stateType c.ctx) v
+      boolOf (Eval.value c.ctx ds budget env whole)
     | r => r
   | r => r
 

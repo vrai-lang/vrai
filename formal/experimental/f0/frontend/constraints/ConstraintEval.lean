@@ -422,9 +422,10 @@ def value (ctx : Ctx) (ds : Records) : Nat → Env → Expr → Res Val
       | _ => .gap (.construct "quantifier" s)
     | _ => .gap (.construct "expression" s)
 
-/-- The step an expression takes when it calls an action on a state. -/
+/-- The step an expression takes when it calls an action on a state, with the
+type it returns. -/
 def actionCall (ctx : Ctx) (ds : Records) (ev : Expr → Res Val) (e : Expr) :
-    Option (Res (Env × Block)) :=
+    Option (Res (Env × Block × TypeExpr)) :=
   match e with
   | .mk (.method r m args) s =>
     if (method? ctx .action m.text).isNone then none else some (do
@@ -432,7 +433,7 @@ def actionCall (ctx : Ctx) (ds : Records) (ev : Expr → Res Val) (e : Expr) :
       let some f := stateMethod ctx .action recv m.text | .gap (.construct "action receiver" s)
       unless args.all (fun | .mk label _ => label.isNone) do .gap (.construct "argument label" s)
       let vs ← mapM' (fun a => ev (argValue a)) args
-      return (← bindArgs ctx ds ⟨[],some recv,[]⟩ f.params vs, f.body))
+      return (← bindArgs ctx ds ⟨[],some recv,[]⟩ f.params vs, f.body, f.ret))
   | _ => none
 
 /-- Every branch after a bound action, keeping a fault beside its successors. -/
@@ -446,6 +447,10 @@ def lift {α} (r : Res α) (f : α → Run) : Run :=
   | .ok a => f a
   | .fault => .done [] true
   | .gap g => .gap g
+
+/-- Results of a declared type. The type is checked even if there are none. -/
+def results (ctx : Ctx) (ds : Records) (t : TypeExpr) (r : Run) : Run :=
+  lift (bounded ctx ds typeDepth t) fun _ => andThen r fun v => Run.ofRes (cross ctx ds t v)
 
 def actionBlock (ctx : Ctx) (ds : Records) (ev : Env → Expr → Res Val) (rn : Env → Expr → Run)
     (env : Env) : List Stmt → Expr → Run
@@ -472,18 +477,23 @@ def action (ctx : Ctx) (ds : Records) : Nat → Env → Expr → Run
           | .arms arms => Run.concat (arms.map (action ctx ds n en))
           | .block b => block en b)
     | _ => match actionCall ctx ds (value ctx ds n env) e with
-      | some r => lift r fun (en,b) => block en b
+      | some r => lift r fun (en,b,t) => results ctx ds t (block en b)
       | none => Run.ofRes (value ctx ds n env e)
 
-def body (ctx : Ctx) (ds : Records) (self : Option Val) (b : Block) : Run :=
-  action ctx ds budget ⟨[],self,[]⟩ (.mk (.block b) (blockSpan b))
+/-- The whole of `init`, or of `next` on a state. -/
+def body (ctx : Ctx) (ds : Records) (self : Option Val) (f : FnItem) : Run :=
+  results ctx ds f.ret (action ctx ds budget ⟨[],self,[]⟩ (.mk (.block f.body) (blockSpan f.body)))
+
+/-- The type of a state, all of its fields included. -/
+def stateType (ctx : Ctx) : TypeExpr :=
+  let st := ctx.frame.state
+  .mk (.path ⟨[st.name],st.span⟩ []) st.span
 
 /-- Slot 0 when some field states a range, then every requested invariant. The
 shape of the whole state is checked even when no field states one. -/
 def slots (ctx : Ctx) (ds : Records) (v : Val) : List Pred :=
   let st := ctx.frame.state
-  let own := TypeExpr.mk (.path ⟨[st.name],st.span⟩ []) st.span
-  let first := match conform ctx ds typeDepth own v, mapM' (bounded ctx ds typeDepth) (st.fields.map (·.ty)) with
+  let first := match conform ctx ds typeDepth (stateType ctx) v, mapM' (bounded ctx ds typeDepth) (st.fields.map (·.ty)) with
     | .gap g, _ | _, .gap g => [.gap g]
     | .fault, _ | _, .fault => [.gap (.frame "state type")]
     | .ok b, .ok marks => if marks.any id then [.verdict (if b then .holds else .fails)] else []
@@ -507,7 +517,7 @@ def load (p : F0.Loading.Plan) (m : String) : Loaded :=
         (fun _ => checkAssumptions ctx f.assumptions) then return l
     if F0.Loading.largeProduct ctx 256 (.mk (.block f.init.body) f.init.span) then return refused
     let .ok ds := F0.Loading.declarations p ctx | return refused
-    return match body ctx ds none f.init.body with
+    return match body ctx ds none f.init with
       | .gap g => .gap g
       | .done _ true => .stop .initFault
       | .done [] false => .stop .emptyStart

@@ -73,12 +73,6 @@ def attach (c : Canonical.Context) (f : Filter) : Except String Constraint :=
   | [m] => .ok (.state ("constraints",f.position) (holds c m.body))
   | _ => .error "constraint method"
 
-/-- Every name a bare word can mean. RFD0001 picks a constructor by the expected
-type, and the signed `resolveName` takes the first of that name. A constrained
-model may not depend on the difference, so its names must be distinct. -/
-def names (f : SourceSem.Frame) : List String :=
-  f.consts.map (·.1) ++ f.variants.flatMap (·.2) ++ f.domains.flatMap (·.2)
-
 /-- Every declared constant has a type with rules here, nested types included. -/
 def constants (c : Canonical.Context) : Bool :=
   match records c with
@@ -107,7 +101,7 @@ def read (g : Graph) (m : String) : Except Canonical.Refusal Context :=
     | .ready ctx xs =>
       let c : Canonical.Context := ⟨p,m,ctx,xs⟩
       if !constants c then .error (.admission "constant type") else
-      if !decide (names ctx.frame).Nodup then .error (.admission "ambiguous name") else
+      if !decide (Canonical.names ctx.frame).Nodup then .error (.admission "ambiguous name") else
       match (f::fs).mapM (attach c) with
       | .error e => .error (.admission e)
       | .ok ks => .ok ⟨c,ks⟩

@@ -57,11 +57,13 @@ Differences from the engine, each on the side of no verdict:
   body, so it can fault where the engine stops first. A fault rules out safety
   and is never reported as a violation.
 * **Ambiguous names.** The engine picks a constructor by the expected type and
-  the signed `resolveName` takes the first of that name. A constrained model
-  with a repeated constructor, domain element or constant name is refused.
+  the frozen `resolveName` takes the first of that name. A model that repeats a
+  constructor, domain element, function or constant name is refused, by the same
+  `Canonical.names` check that the v1.0.1 reader makes.
 * **Types.** `Eval.bounded` lists the types with rules. The engine converts to
   `Nat` when it stores an element, and this evaluator does not, so a type that
-  mentions `Nat` at any depth is a gap here, even for an empty collection. A
+  mentions `Nat` at any depth is a gap here, even for an empty collection. This
+  holds for the state a constraint reads and for what an action returns. A
   constrained model with such a constant is refused. The v1.0 evaluators have
   their own `Nat` rules, and their answers stand.
 * **Floats** are kept only as integers of magnitude up to 2^24. Others are gaps.
@@ -75,7 +77,7 @@ The stock engine refuses ghost fields and struct patterns in `let`. The two
 * **Not compared across the corpus.** Nobody has run this evaluator against the
   canonical one on the unconstrained corpus models. The evidence for it is the
   controls, small fixtures checked against the engine, and the engine's state
-  counts. Two reviews found false `Safe` results from its rules: value order,
+  counts. Three reviews found false `Safe` results from its rules: value order,
   ambiguous constructors, and `Nat` in empty collections. The kernel and the
   audit had accepted claims of the first two kinds. The kernel checks a proof
   against these definitions. It cannot tell whether they match the engine.

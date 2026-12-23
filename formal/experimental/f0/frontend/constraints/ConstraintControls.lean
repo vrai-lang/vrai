@@ -182,6 +182,33 @@ theorem nat_result_no_safe : ¬ SafeC natSubject "result" .full := by
   exact unclean (v := plain 0) (by decide +kernel)
     (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
 
+def natConstraint := natModel "constraint_nat" (by decide +kernel)
+def natAction := natModel "action_result" (by decide +kernel)
+def natNoResult := natModel "action_no_result" (by decide +kernel)
+theorem natConstraintBound : Bound natSubject "constraint_nat" .full natConstraint := ⟨rfl,rfl⟩
+theorem natActionBound : Bound natSubject "action_result" .full natAction := ⟨rfl,rfl⟩
+theorem natNoResultBound : Bound natSubject "action_no_result" .full natNoResult := ⟨rfl,rfl⟩
+
+/-- The state itself is clean by the canonical rules, which know `Nat`. Only the
+constraint needs v1.1, and it must check the state as well. -/
+theorem constraint_nat_clean : natConstraint.base.diagnostic (held 0) = .ok none := by
+  decide +kernel
+
+theorem constraint_nat_no_safe : ¬ SafeC natSubject "constraint_nat" .full := by
+  rw [safeC_iff natConstraintBound]
+  exact no_start (by decide +kernel) (by decide +kernel)
+
+theorem action_result_no_safe : ¬ SafeC natSubject "action_result" .full := by
+  rw [safeC_iff natActionBound]
+  exact unclean (v := plain 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
+/-- The type of an action counts even where the action has no result. -/
+theorem action_no_result_no_safe : ¬ SafeC natSubject "action_no_result" .full := by
+  rw [safeC_iff natNoResultBound]
+  exact unclean (v := plain 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
 theorem nat_constant_refused :
     (match read (inputGraph% "nat_constant.json") "constant" with
       | .error (.admission e) => e == "constant type"

@@ -1,5 +1,6 @@
-// Each invariant below stores `x - 1` in an empty collection of `Nat`. The first
-// state has x = 0, so the engine reports that -1 is not a `Nat`.
+// Each model below stores `x - 1` in an empty collection of `Nat`, in an invariant,
+// a constraint or a step. The first state has x = 0, so the engine reports that -1
+// is not a `Nat`.
 
 struct Held {
     x: Int,
@@ -58,6 +59,32 @@ impl Plain {
         grows([], self.x - 1)
     }
 
+    action empty(self) -> Seq<Nat> {
+        []
+    }
+
+    action yields(self) -> Plain {
+        let l = self.empty();
+        require l.push(self.x - 1).len() == 1;
+        self.flip()
+    }
+
+    // The action with the `Nat` result has no result here.
+    action blocked(self) -> Seq<Nat> {
+        let l = self.empty();
+        require l.push(self.x - 1).len() == 2;
+        l
+    }
+
+    action skips(self) -> Plain {
+        let l = self.blocked();
+        self
+    }
+
+    action flip_or_skip(self) -> Plain {
+        any { self.flip(), self.skips() }
+    }
+
     fn returns(self) -> Bool {
         none().push(self.x - 1).len() == 1
     }
@@ -89,4 +116,25 @@ model result {
     next = Plain::flip;
     constraints = [Plain::always];
     invariants = [Plain::returns];
+}
+
+model constraint_nat {
+    init = Held::start;
+    next = Held::flip;
+    constraints = [Held::pushes];
+    invariants = [Held::always];
+}
+
+model action_result {
+    init = Plain::start;
+    next = Plain::yields;
+    constraints = [Plain::always];
+    invariants = [Plain::always];
+}
+
+model action_no_result {
+    init = Plain::start;
+    next = Plain::flip_or_skip;
+    constraints = [Plain::always];
+    invariants = [Plain::always];
 }
