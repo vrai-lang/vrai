@@ -113,3 +113,7 @@ generic-induction out lane lean dump: (parametric-stock out lane lean dump)
 # Census outputs are written only in the fresh build directory.
 induction-census out lane lean dump: (generic-induction out lane lean dump)
     python3 -B census/run.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Private fixture-only kernel gate. The output directory must be fresh.
+proof-contract out lane lean dump: (generic-induction out lane lean dump)
+    python3 -B contract/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
