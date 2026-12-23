@@ -1,0 +1,8 @@
+const START: Int;
+use base as b { const START = START; }
+
+model selected {
+    const START = 7;
+    spec = b::main;
+    deadlock = false;
+}
