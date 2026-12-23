@@ -1,0 +1,122 @@
+import Canonical
+
+/-!
+# Admission
+
+What v1.0 admits, `admit` admits with the same plan. It also admits a model for which v1.0 refuses
+only a setting that no safety claim reads:
+
+- an excluded setting with an empty list, as in `step_properties = []`;
+- `fairness` of any shape, which v1.0 reads in two shapes only;
+- `rankings`, which guide a liveness proof, and `hidden`, which only trace checking reads.
+
+Their values are not read, and each is listed among the omissions of the claim, an empty list too.
+`terminal` is no omission. It stays in the graph, and `loadWith` reads it like `deadlock`.
+Everything else passes the v1.0 linker, composition and validator, which are used unchanged.
+-/
+
+namespace F0.V11
+open Surface SourceSem Frontend Loading
+
+def sets (keys : List String) : ModelEntry → Bool
+  | .set k _ _ => keys.contains k.text
+  | _ => false
+
+def isTerminal : ModelEntry → Bool := sets ["terminal"]
+
+/-- A setting that the outcome does not cover. -/
+def omits (e : ModelEntry) : Bool := excluded e || sets ["rankings", "hidden"] e
+
+/-- An omitted setting whose value nothing reads. -/
+def unread : ModelEntry → Bool
+  | .set k (.mk (.seq []) s) t => omits (.set k (.mk (.seq []) s) t)
+  | e => sets ["fairness", "rankings", "hidden"] e
+
+/-- What the v1.0 validator still judges. -/
+def judged (e : ModelEntry) : Bool :=
+  !unread e && !isTerminal e && match e with | .refines .. => false | _ => true
+
+def parts (es : List ModelEntry) : Metadata :=
+  ⟨es.zipIdx.filter (!omits ·.1), es.zipIdx.filter (omits ·.1)⟩
+
+/-- `base` with only the settings among `es` that are read. -/
+def viewOf (base : Graph) (m : String) (es : List ModelEntry) : Graph :=
+  if es.any omits then replaceEntries base m (es.filter (!omits ·)) else base
+
+/-- The plan of a model with entries `es`, of which the loader reads those in `rest` from `base`.
+Every position is the canonical one. -/
+def planOf (g flat : Graph) (m : String) (items : List Item) (es : List ModelEntry)
+    (base : Graph) (rest : List ModelEntry) : Except String Plan := do
+  let refs := es.zipIdx.filterMap fun
+    | (.refines rs _, i) => some (rs, i)
+    | _ => none
+  let pending ← match refs with
+    | [] => pure []
+    | [(rs, i)] => do
+      if rs.isEmpty then throw "empty refinement"
+      let .ok r := Modules.resolve g m | throw "refinement link"
+      rs.mapM (obligation items r.specs (← endpoints items es) i)
+    | _ => throw "duplicate refinement setting"
+  validate items (rest.filter judged)
+  return ⟨g, flat, ⟨viewOf base m rest, parts es⟩, pending⟩
+
+/-- The linked and composed graph, its items, and the entries of model `m`. -/
+def canonical (g : Graph) (m : String) :
+    Except String (Graph × List Item × List ModelEntry) := do
+  let flat ← Integrated.models (← Integrated.modules g m) m
+  let .ok (_, items) := entryItems flat | throw "unit"
+  let .ok model := selectModel m items | throw "selection"
+  return (flat, items, model.entries)
+
+/-- Models without constraints, which the validator refuses. -/
+def admit (g : Graph) (m : String) : Except String Plan :=
+  match Loading.prepare g m with
+  | .ok p => .ok p
+  | .error _ => do
+    let (flat, items, es) ← canonical g m
+    planOf g flat m items es flat es
+
+theorem admit_prior {g m p} (h : Loading.prepare g m = .ok p) : admit g m = .ok p := by
+  simp only [admit, h]
+
+/-! ## What a plan says of its source -/
+
+theorem prior_source {g m p} (h : Loading.prepare g m = .ok p) : p.source = g := by
+  unfold Loading.prepare at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  repeat' first | contradiction | (cases h; rfl) | split at h
+
+/-- Nothing is lost between the entries and the omissions. -/
+theorem planOf_shape {g flat m items es base rest p} (h : planOf g flat m items es base rest = .ok p) :
+    p.source = g ∧ p.canonical = flat ∧ p.view = ⟨viewOf base m rest, parts es⟩ := by
+  unfold planOf at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  repeat' first | contradiction | (cases h; exact ⟨rfl, rfl, rfl⟩) | split at h
+
+theorem admit_source {g m p} (h : admit g m = .ok p) : p.source = g := by
+  unfold admit at h
+  split at h
+  · cases h
+    exact prior_source (by assumption)
+  · simp only [Bind.bind, Except.bind] at h
+    split at h <;> try contradiction
+    exact (planOf_shape h).1
+
+theorem parts_omits {es : List ModelEntry} (h : (parts es).excluded = []) :
+    es.any omits = false := by
+  simp only [parts, List.filter_eq_nil_iff] at h
+  rw [List.any_eq_false]
+  intro e he
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
+  exact h (e, i) (List.mk_mem_zipIdx_iff_getElem?.mpr hi)
+
+/-- With nothing omitted, the loader reads the graph as it stands. -/
+theorem viewOf_whole {base m es} (h : es.any omits = false) : viewOf base m es = base := by
+  simp [viewOf, h]
+
+/-- Each entry is either read or listed, never both and never neither. -/
+theorem accounted (es : List ModelEntry) (x : ModelEntry × Nat) :
+    x ∈ es.zipIdx ↔ x ∈ (parts es).checked ∨ x ∈ (parts es).excluded := by
+  cases h : omits x.1 <;> simp [parts, h]
+
+end F0.V11

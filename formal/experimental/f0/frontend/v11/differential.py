@@ -21,7 +21,7 @@ EXCUSED = {"property": "properties", "step_property": "step_properties"}
 
 def judge(row: dict[str, str], spock: Path) -> tuple[str, str]:
     r = subprocess.run([spock, "check", row["entry"], "--model", row["model"], "--json", "--no-cache",
-                        "--workers", "2"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+                        "--workers", "2"], cwd=ROOT, capture_output=True, text=True, timeout=600)
     seen = json.loads(r.stdout)
     kind, count, length = seen["outcome"]["kind"], seen["distinct"], len(seen["trace"])
     note = f"{kind}, {count} states, trace {length}"

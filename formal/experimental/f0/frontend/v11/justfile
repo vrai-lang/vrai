@@ -22,7 +22,7 @@ edges build out lean dump spock:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
 # Pinned v1.0 inputs, frozen semantics and signed inventories are byte-identical to the base,
-# and nothing changed outside v11/ and statement_v11/ but the retired constraints lane.
+# and nothing changed outside v11/ and statement_v11/.
 pins:
     python3 -B pins.py
 

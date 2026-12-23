@@ -1,0 +1,99 @@
+// Settings that no safety claim reads. Each is an omission of the claim, an empty one too.
+
+type Key;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action up(self) -> State {
+        require self.x < 3;
+        State { x: self.x + 1 }
+    }
+
+    action by(self, k: Key) -> State {
+        self.up()
+    }
+
+    action next(self) -> State {
+        any {
+            any k: Key { self.by(k) },
+            { require self.x == 3; self },
+        }
+    }
+
+    fn low(self) -> Bool {
+        self.x <= 3
+    }
+
+    fn top(self) -> Bool {
+        self.x == 3
+    }
+
+    fn left(self) -> Int {
+        3 - self.x
+    }
+
+    fn below_three(self) -> Bool {
+        self.x < 3
+    }
+
+    fn arrives() -> Temporal {
+        eventually(State::top)
+    }
+}
+
+model empties {
+    type Key = {a, b};
+    init = State::zero;
+    next = State::next;
+    invariants = [State::low];
+    inductive = [];
+    step_properties = [];
+    properties = [];
+    fairness = [];
+    symmetry = [];
+}
+
+// The v1.0 validator does not read fairness of this shape.
+model fair {
+    type Key = {a, b};
+    init = State::zero;
+    next = State::next;
+    invariants = [State::low];
+    fairness = [
+        all j: Key, k: Key {
+            weakly_fair(fn(s: State) { any { s.by(j), s.by(k) } })
+        },
+    ];
+}
+
+model ranked {
+    type Key = {a, b};
+    init = State::zero;
+    next = State::next;
+    invariants = [State::low];
+    properties = [State::arrives];
+    fairness = [weakly_fair(State::up)];
+    rankings = [ranking(State::arrives, [(State::left, State::up)])];
+}
+
+model unlogged {
+    type Key = {a, b};
+    init = State::zero;
+    next = State::next;
+    invariants = [State::low];
+    hidden = [State::up];
+    deadlock = false;
+}
+
+// Fairness does not hide a failure.
+model fair_bad {
+    ..fair;
+    invariants = [State::below_three];
+}

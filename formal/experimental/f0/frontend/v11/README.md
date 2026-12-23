@@ -6,27 +6,33 @@ state constraints, which was in `../constraints`. Here v1.0 means the current re
 shares. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
 certificate.
 
-The [ledger](v11_coverage.tsv) covers all 294 identities. **148 have a
-kernel-verified outcome, 44 of them Full**, up from 52 and 13 in v1.0. All 52
+The [ledger](v11_coverage.tsv) covers all 294 identities. **199 have a
+kernel-verified outcome, 48 of them Full**, up from 52 and 13 in v1.0. All 52
 v1.0 outcomes are unchanged, and each has a proof that the two versions agree.
 
 | Outcome | v1.0 Full | v1.0 Projected | v1.1 Full | v1.1 Projected |
 | --- | ---: | ---: | ---: | ---: |
-| Safe | 11 | 36 | 32 | 90 |
-| Violation | 2 | 3 | 12 | 14 |
-| Total | 13 | 39 | 44 | 104 |
+| Safe | 11 | 36 | 36 | 124 |
+| Violation | 2 | 3 | 12 | 27 |
+| Total | 13 | 39 | 48 | 151 |
 
-13 of them are for models with state constraints, and 4 rest on a trace that
+18 of them are for models with state constraints, and 5 rest on a trace that
 the Rust engine proposed and the kernel replayed.
 
-Of the other 146, 48 only load, 4 exhaust Lean's memory or stack while loading,
-and 94 are refused, two of those because reading them passed the time limit.
+Of the other 95, 50 only load, 6 exhaust Lean's memory or stack while loading,
+and 39 are refused, two of those because reading them passed the time limit.
 None of these has a verdict. `barriers::six` and the two `dijkstra_mutex`
 models only load: they have more states than the search visits.
 
-Every root is audited: 148 results, 148 claims, 52 agreements and 48 loads. No
-outcome disagrees with the Rust engine. It matches 120 outright. In 19 more it
-fails a property that the row's scope excludes, and in 5 it counts fewer states
+The time limits are wall time, and this run shared a busy machine. 8 of the 50
+that only load ran out of search time before they reached the state limit. Two modules,
+the `Proof` of `voting::three_ballots` and the `States` of
+`disruptor_spmc::spmc`, exceeded the 600 s proof limit. They were compiled again
+with the same command and no time limit, and took 126 s and 218 s of CPU time.
+
+Every root is audited: 199 results, 199 claims, 52 agreements and 50 loads. No
+outcome disagrees with the Rust engine. It matches 158 outright. In 31 more it
+fails a property that the row's scope excludes, and in 6 it counts fewer states
 because it reduces by symmetry. It refuses the last four: `escrow_ghost.spock`
 for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
 `let`. So those four have no engine reference.
@@ -38,20 +44,23 @@ for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
 2. `V11Core.lean` evaluates the core with fuel. A step is a list of
    successors, a fault, or a gap. `V11Value.lean` has the values and proves
    that their order is total, so sets and tables have one form each.
-3. `V11System.lean` defines plain safety. `Safe g m scope` says that no
+3. `V11Admit.lean` decides which models are read, and which settings a claim
+   must list as omitted. What v1.0 admits, it admits with the same plan
+   (`admit_prior`).
+4. `V11System.lean` defines plain safety. `Safe g m scope` says that no
    reachable state of model `m` in graph `g` fails. `Violation g m scope
    trace failure` says that this trace starts in an initial state and ends in
    this failure. `exclusive` proves that no model has both.
-4. `V11Constrain.lean` reads models with state constraints into the same
+5. `V11Constrain.lean` reads models with state constraints into the same
    program and defines `SafeC` and `ViolationC`. Without constraints they are
    `Safe` and `Violation` (`safe_plain`, `violation_plain`).
-5. `V11Replay.lean` checks certificates: a search tree of states that is
+6. `V11Replay.lean` checks certificates: a search tree of states that is
    closed under steps, or a trace. Its theorems turn a check that returns
    `true` into a claim.
-6. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
+7. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
    that both have the same starts, steps and failures on everything v1.0
    reaches.
-7. `../statement_v11/SourceStatementV11.lean` is the one statement about a
+8. `../statement_v11/SourceStatementV11.lean` is the one statement about a
    source. Every outcome in the ledger has a proof of its `Claim`.
 
 The search (`V11Search.lean`), the reader of engine traces
@@ -83,7 +92,37 @@ engine also reports an excluded state that breaks an invariant. Here such a
 model has neither verdict, which withholds a real counterexample. The search
 prints `hidden` for it.
 
-`step_constraints` and `terminal` are refused, so `tcp::two_peers` is too.
+`step_constraints` is refused, so `tcp::two_peers` is too.
+
+## Terminal states
+
+`terminal` names a predicate for states where stopping is no failure. It means
+what it means in the Rust engine:
+
+- It is asked last, and only of a state that has no successors and no other
+  failure. If it holds, that state is no deadlock.
+- An invariant that fails at a terminal state is still a violation
+  (`terminal_hides`).
+- It stops no step. A state where it holds keeps its successors, and they are
+  checked too (`terminal_steps`).
+- If the predicate faults, that is a violation, reported as a fault of the
+  slot after the last invariant.
+
+It is a part of the model, like `deadlock`, so it is no omission and does not
+make a claim Projected. As in Rust, `terminal` with `deadlock = false` is
+refused.
+
+## Settings that are not read
+
+v1.0 validates the shape of a setting even when no claim covers it. v1.1 does
+not read these at all, and lists each in the scope:
+
+- `fairness` and `rankings`, which only liveness uses, and `hidden`, which only
+  trace checking uses;
+- an empty list for any setting that the scope excludes, as in
+  `step_properties = []`.
+
+So a claim says nothing about them, not even that they are well formed.
 
 ## What v1.1 adds
 
@@ -101,6 +140,11 @@ prints `hidden` for it.
   comparisons. Both widths hold these exactly.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
+- `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
+- A source's own constructor `Ok`, or its own type alias `Char`. The built-in
+  meaning then goes away: a `Result` or `?` beside an own `Ok`, or a character
+  or string beside an own `Char`, is refused where the model reaches it. Rust
+  would decide by the expected type.
 - Ghost fields `#x`, and struct patterns that take them apart.
 - Refinement maps are elaborated at load, so a map without a meaning refuses
   the model. The refinement itself is still pending and stays in the scope.
@@ -116,14 +160,14 @@ Projected. The claim lists them beside the scope, in the ledger's
 `constraints` column.
 
 `loaded` is not a verdict. It says that the model has a meaning and this many
-initial states, and that the search passed 4200 states or its time limit.
+initial states, and that the search passed 9000 states or its time limit.
 `resource` says that Lean ran out of memory, stack or time.
 
 ## Limits
 
 - Sets built by a binder may have at most 4096 elements, and evaluation has
   fuel 1024. Past either, the result is a gap, which supports no claim.
-- Terminal restrictions and action constraints are refused.
+- Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
 - A float that is not a whole number up to 2^24, a float product, quotient or
@@ -136,8 +180,10 @@ initial states, and that the search passed 4200 states or its time limit.
   covers every graph.
 - That the evaluator means what the Rust engine does is tested, not proved.
 - v1.1 accepts a few programs that the Rust engine refuses, such as a struct
-  pattern in a `let`, ghost fields, or `let n: Nat = e?;` where `e` holds an `Int`.
-- A declaration may not take a built-in name, such as `one_of` or `Result`.
+  pattern in a `let`, ghost fields, `let n: Nat = e?;` where `e` holds an `Int`,
+  or a malformed `fairness`.
+- A declaration may not take a built-in name, such as `one_of` or `Result`,
+  except `Ok` and `Char` as described above.
 
 ## Checks
 
@@ -166,11 +212,15 @@ and the kernel then proves `Silent`: it has no `Safe` and no `Violation` in
 any scope. A changed certificate or engine trace must fail its check or be
 rejected by Lean. `V11Controls.lean` has the ways a constraint could hide a
 failure: an unsatisfiable one, a bad state it excludes, a masked deadlock, and
-evidence borrowed from another model. Each is refuted by a theorem.
+evidence borrowed from another model. It has the same for `terminal`: a bad
+terminal state, a certificate that stops at one, and a program without the
+predicate. It also shows that no claim can leave out an empty list or
+`rankings`. Each is refuted by a theorem.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 227 small models of overflow, division signs,
-`Nat` boundaries, shadowing, imports, guards, choice, deadlock, constraints,
+search and the Rust engine on 262 small models of overflow, division signs,
+`Nat` boundaries, shadowing, imports, guards, choice, deadlock, terminal states,
+constraints, omitted settings,
 strings, floats and the order of values.
 
 Earlier versions gave false `Safe` results that no corpus identity exposed.
