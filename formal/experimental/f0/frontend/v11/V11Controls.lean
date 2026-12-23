@@ -4,10 +4,11 @@ import CanonicalQuote
 import SourceStatementV11
 
 /-!
-# Ways a constraint or a witness could hide a failure
+# Ways a constraint, a terminal state, an omission or a witness could hide a failure
 
-Each is refuted for a model of `controls/constrained.spock` or `controls/nat.spock`, through the
-reader that the corpus uses. `controls.py` compiles this beside the exported graphs.
+Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock` or
+`omitted.spock`, through the reader that the corpus uses. `controls.py` compiles this beside the
+exported graphs.
 -/
 
 namespace F0.V11.Controls
@@ -17,6 +18,9 @@ set_option maxRecDepth 65536
 
 def subject : Surface.Graph := inputGraph% "constrained.json"
 def natural : Surface.Graph := inputGraph% "nat.json"
+
+def ending : Surface.Graph := inputGraph% "terminal.json"
+def omitting : Surface.Graph := inputGraph% "omitted.json"
 
 def at' (x : Int) : V := .con 0 [.int x]
 
@@ -174,5 +178,148 @@ theorem undescribed :
 theorem others_refuse :
     (read subject "good").toOption.isNone = true ∧
     (F0.Canonical.read subject "good").toOption.isNone = true := by decide +kernel
+
+/-! ## `terminal` excuses a deadlock and nothing else -/
+
+def ends : Program := program% "terminal.json" "ends"
+def badEnd : Program := program% "terminal.json" "bad_end"
+def badStart : Program := program% "terminal.json" "bad_start"
+def badBeyond : Program := program% "terminal.json" "bad_beyond"
+def stepsOn : Program := program% "terminal.json" "steps_on"
+def halfDone : Program := program% "terminal.json" "half_done"
+def faults : Program := program% "terminal.json" "faults"
+
+theorem endsBound : Bound ending "ends" .full ends := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem badEndBound : Bound ending "bad_end" .full badEnd := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem badStartBound : Bound ending "bad_start" .full badStart := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem badBeyondBound : Bound ending "bad_beyond" .full badBeyond := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem stepsOnBound : Bound ending "steps_on" .full stepsOn := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem halfDoneBound : Bound ending "half_done" .full halfDone := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem faultsBound : Bound ending "faults" .full faults := ⟨kernel_rfl%, kernel_rfl%⟩
+
+def covers (p : Program) (t : Tree) : Bool := p.starts.all t.has && clean p t t
+
+theorem ends_safe : Safe ending "ends" .full :=
+  safe endsBound (all := three) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+
+/-- The terminal state breaks the invariant, and that is still a violation. -/
+theorem bad_end_found :
+    Violation ending "bad_end" .full [at' 2, at' 1, at' 0] (.predicateFalse 0) :=
+  violation badEndBound kernel_rfl%
+
+theorem bad_end_no_safe : ¬ Safe ending "bad_end" .full := fun s => exclusive s bad_end_found
+
+theorem bad_start_no_safe : ¬ Safe ending "bad_start" .full := fun s =>
+  exclusive s (violation (tr := [at' 2]) (f := .predicateFalse 0) badStartBound kernel_rfl%)
+
+/-- `terminal` holds at 1, and the failure lies one step further. -/
+theorem bad_beyond_found :
+    Violation ending "bad_beyond" .full [at' 2, at' 1, at' 0] (.predicateFalse 0) :=
+  violation badBeyondBound kernel_rfl%
+
+/-- So a certificate may not stop at a terminal state that has successors. -/
+theorem steps_on_needs_all :
+    covers stepsOn three = true ∧
+    covers stepsOn (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) = false := by decide +kernel
+
+theorem half_done_no_safe : ¬ Safe ending "half_done" .full := fun s =>
+  exclusive s (violation (tr := [at' 1, at' 0]) (f := .deadlock) halfDoneBound kernel_rfl%)
+
+theorem terminal_fault_no_safe : ¬ Safe ending "faults" .full := fun s =>
+  exclusive s (violation (tr := [at' 2, at' 1, at' 0]) (f := .predicateFault 0) faultsBound
+    kernel_rfl%)
+
+def without (p : Program) : Program := { p with terminal := none }
+
+/-- A program that drops the predicate, or names another, is not the one of the source. -/
+theorem terminal_bound :
+    read ending "ends" ≠ .ok (without ends) ∧
+    read ending "ends" ≠ .ok { ends with terminal := some 0 } := by
+  constructor <;> intro h <;>
+    exact absurd (congrArg Program.terminal (Except.ok.inj (endsBound.1.symm.trans h))) (by decide +kernel)
+
+theorem terminal_needed :
+    covers (without ends) three = false ∧
+    broken (without ends) [at' 2, at' 1, at' 0] .deadlock = true ∧
+    broken ends [at' 2, at' 1, at' 0] .deadlock = false := by decide +kernel
+
+/-- It is a part of the model, so the claim is `Full` and may not list it as an omission. -/
+theorem ends_claim : Claim ending "ends" .Full [] (pendingOf ending "ends") .safe :=
+  claim (coverage := .full) kernel_rfl% (safeC_of_safe ends_safe)
+
+theorem terminal_no_omission {i rest ks pending out} :
+    ¬ Claim ending "ends" (.Projected ("terminal", i) rest) ks pending out := by
+  intro h
+  cases (claim_constraints h ends_claim).1
+
+/-! ## An omission is always named, an empty one too -/
+
+def empties : Program := program% "omitted.json" "empties"
+def fair : Program := program% "omitted.json" "fair"
+def ranked : Program := program% "omitted.json" "ranked"
+def unlogged : Program := program% "omitted.json" "unlogged"
+
+def nothing : F0.Canonical.Coverage := .projected
+  [("inductive", 4), ("step_properties", 5), ("properties", 6), ("fairness", 7), ("symmetry", 8)] []
+def ranks : F0.Canonical.Coverage :=
+  .projected [("properties", 4), ("fairness", 5), ("rankings", 6)] []
+
+theorem emptiesBound : Bound omitting "empties" nothing empties := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem fairBound : Bound omitting "fair" (.projected [("fairness", 4)] []) fair :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+theorem rankedBound : Bound omitting "ranked" ranks ranked := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem unloggedBound : Bound omitting "unlogged" (.projected [("hidden", 4)] []) unlogged :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+def four : Tree := .node three (at' 3) .leaf
+
+theorem empties_claim : Claim omitting "empties"
+    (.Projected ("inductive", 4) [("step_properties", 5), ("properties", 6), ("fairness", 7), ("symmetry", 8)])
+    [] (pendingOf omitting "empties") .safe :=
+  claim (coverage := nothing) kernel_rfl%
+    (safeC_of_safe (safe emptiesBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+theorem fair_claim : Claim omitting "fair" (.Projected ("fairness", 4) []) []
+    (pendingOf omitting "fair") .safe :=
+  claim (coverage := .projected [("fairness", 4)] []) kernel_rfl%
+    (safeC_of_safe (safe fairBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+theorem ranked_claim : Claim omitting "ranked"
+    (.Projected ("properties", 4) [("fairness", 5), ("rankings", 6)]) []
+    (pendingOf omitting "ranked") .safe :=
+  claim (coverage := ranks) kernel_rfl%
+    (safeC_of_safe (safe rankedBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+theorem unlogged_claim : Claim omitting "unlogged" (.Projected ("hidden", 4) []) []
+    (pendingOf omitting "unlogged") .safe :=
+  claim (coverage := .projected [("hidden", 4)] []) kernel_rfl%
+    (safeC_of_safe (safe unloggedBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+/-- No claim about these models calls itself complete. -/
+theorem never_full {ks pending out} :
+    ¬ Claim omitting "empties" .Full ks pending out ∧ ¬ Claim omitting "fair" .Full ks pending out ∧
+    ¬ Claim omitting "ranked" .Full ks pending out ∧ ¬ Claim omitting "unlogged" .Full ks pending out := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> intro h
+  · cases (claim_constraints h empties_claim).1
+  · cases (claim_constraints h fair_claim).1
+  · cases (claim_constraints h ranked_claim).1
+  · cases (claim_constraints h unlogged_claim).1
+
+/-- Nor may a claim leave out the rankings, or the last empty list. -/
+theorem all_named {ks pending out} :
+    ¬ Claim omitting "ranked" (.Projected ("properties", 4) [("fairness", 5)]) ks pending out ∧
+    ¬ Claim omitting "empties" (.Projected ("inductive", 4)
+        [("step_properties", 5), ("properties", 6), ("fairness", 7)]) ks pending out := by
+  constructor <;> intro h
+  · have := (claim_constraints h ranked_claim).1
+    simp at this
+  · have := (claim_constraints h empties_claim).1
+    simp at this
+
+/-- The v1.0 reader refuses each of these models. -/
+theorem prior_refuses :
+    ["empties", "fair", "ranked", "unlogged"].all
+      (fun m => (F0.Canonical.read omitting m).toOption.isNone) = true ∧
+    (F0.Canonical.read ending "ends").toOption.isNone = true := by decide +kernel
 
 end F0.V11.Controls

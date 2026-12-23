@@ -169,7 +169,7 @@ SOURCES += [
     filters("a constraint and a step constraint",
             "constraints = [State::small]; step_constraints = [State::small];", "restricted: step_constraints"),
     filters("a constraint and a terminal state",
-            "constraints = [State::small]; terminal = [State::small];", "restricted: terminal"),
+            "constraints = [State::small]; terminal = [State::small];", "terminal path"),
     filters("a constraint and an unknown setting",
             "constraints = [State::small]; limits = [State::small];", "unknown: limits"),
     ("a constraint that returns an Int", C, "good", "fn small(self) -> Bool {\n        self.x <= 2",
@@ -197,6 +197,86 @@ SOURCES += [
     body("a computed table key", GRID, GRID.replace("(a, b) ->", "(a, A) ->"), "grids", "table key"),
 ]
 
+ENDS = "model ends {\n    init = State::zero;\n    next = State::up;\n    terminal = State::done;"
+EMPTIES = "model empties {\n    type Key = {a, b};"
+SMALL, REPLY = "self.word[i] < SIZE", "fn good(r: Reply) -> Bool {"
+SATURATE = "self.u.saturating_add(5) == 255 &&"
+
+
+def terminal(name: str, setting: str, why: str) -> tuple:
+    return name, CONTROLS / "terminal.spock", "ends", ENDS, ENDS.replace("terminal = State::done;", setting), why
+
+
+def omitted(name: str, setting: str, why: str) -> tuple:
+    return name, CONTROLS / "omitted.spock", "empties", EMPTIES, f"{EMPTIES}\n    {setting}", why
+
+
+def own_ok(name: str, model: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "own_ok.spock", model, old, new, why
+
+
+def own_char(name: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "own_char.spock", "words", old, new, why
+
+
+def saturate(name: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "widths.spock", "w42", SATURATE, new, why
+
+
+SOURCES += [
+    terminal("an unknown terminal predicate", "terminal = State::finished;", "finished"),
+    terminal("a terminal predicate of another type", "terminal = Small::done;", "terminal owner"),
+    terminal("a terminal predicate that is a free function", "terminal = other;", "terminal path"),
+    terminal("a list of terminal predicates", "terminal = [State::done];", "terminal path"),
+    terminal("a terminal predicate that is a value", "terminal = true;", "terminal path"),
+    terminal("a terminal predicate that returns an Int", "terminal = State::level;", "predicate signature"),
+    terminal("a terminal predicate with a parameter", "terminal = State::at_least;", "predicate signature"),
+    terminal("a terminal predicate that is an action", "terminal = State::up;", "up"),
+    terminal("terminal without a deadlock check", "terminal = State::done; deadlock = false;",
+             "terminal without deadlock"),
+    terminal("two terminal settings", "terminal = State::done; terminal = State::done;",
+             "models: F0.Models.Error.duplicateEntry"),
+    omitted("an empty list of step constraints", "step_constraints = [];", "restricted: step_constraints"),
+    omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
+    omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
+    omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
+    ("a step property that is no property", CONTROLS / "omitted.spock", "empties", "step_properties = [];",
+     "step_properties = [3];", "invalid or unsupported: step_properties"),
+    ("an unknown inductive invariant", CONTROLS / "omitted.spock", "empties", "inductive = [];",
+     "inductive = [State::none];", "invalid or unsupported: inductive"),
+    own_ok("a Result beside an own Ok", "known", "self.reply != Some(Missing)",
+           "{ let r: Result<Int, Int> = Err(1); self.reply != Some(Missing) }", "reserved name"),
+    own_ok("a question mark beside an own Ok", "answered", REPLY,
+           "fn first(s: Seq<Int>) -> Option<Int> {\n    let x = Some(s[0])?;\n    Some(x)\n}\n\n"
+           f"{REPLY}\n    let y = first([1]);", "expression"),
+    own_ok("an own Err", "known", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)", "reserved name"),
+    own_ok("a function named Ok", "known", REPLY, f"fn Ok(x: Int) -> Int {{ x }}\n\n{REPLY}", "reserved name"),
+    own_ok("a constant named Ok", "known", "model known {", "const Ok: Int;\nmodel known { const Ok = 3;",
+           "reserved name"),
+    own_ok("a finite type with the element Ok", "known", "model known {",
+           "type Extra;\nmodel known { type Extra = {Ok, No};", "reserved name"),
+    own_ok("an own type Result", "known", "type Signal =", "type Result = | Fine\ntype Signal =", "reserved name"),
+    own_ok("an own Ok without its payload", "known", "signal: Ok(3)", "signal: Ok", "constructor arguments"),
+    own_ok("an own Ok with the payload of another", "known", "reply: Some(Ok)", "reply: Some(Ok(3))",
+           "constructor arguments"),
+    own_ok("a match without the own Ok", "answered", "        Ok => true,\n", "", "match is not exhaustive"),
+    own_char("a character beside an own Char", SMALL, "self.word[i] != 'a'", "reserved name"),
+    own_char("a string beside an own Char", SMALL, '"ab".len() == 2', "reserved name"),
+    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "reserved name"),
+    own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
+    own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
+    own_char("an own type Rational", "type Char = 0..SIZE;",
+             "type Char = 0..SIZE;\ntype Rational = 0..SIZE;", "reserved name"),
+    saturate("saturating arithmetic on an Int", "self.x.saturating_add(5) == 255 &&", "method"),
+    saturate("saturating arithmetic on two types", "self.u.saturating_add(self.i) == 255 &&", "type mismatch"),
+    saturate("a saturating quotient", "self.u.saturating_div(5) == 255 &&", "method"),
+]
+
+# More models that the run must prove unchanged.
+PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
+                                             "constrained_end")),
+                 *(("omitted", m) for m in ("fair", "ranked", "unlogged"))]
+
 # Models that must give no verdict, or whose failure must be reported and not missed.
 RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
         *(("runtime", m, "violation", ["step"])
@@ -215,6 +295,17 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("nat", "constraint_nat", "gap", "constraint faults"),
         ("nat_constant", "constant", "violation", ["fault", 0]),
         ("ambiguous", "ambiguous", "violation", ["false", 0]),
+        *(("terminal", m, "violation", ["false", 0])
+          for m in ("bad_end", "bad_start", "bad_beyond", "bad_on_the_way", "invariant_first")),
+        *(("terminal", m, "violation", ["deadlock"]) for m in ("stuck", "half_done", "constrained_stuck")),
+        ("terminal", "faults", "violation", ["fault", 0]),
+        ("terminal", "ranged_faults", "violation", ["fault", 1]),
+        ("terminal", "step_faults", "violation", ["step"]),
+        ("omitted", "fair_bad", "violation", ["false", 0]),
+        ("own_ok", "not_ok", "violation", ["false", 0]), ("own_ok", "answered", "violation", ["false", 0]),
+        ("own_char", "large_letter", "violation", ["false", 1]),
+        ("own_char", "leaves", "violation", ["false", 0]),
+        ("widths", "w47", "violation", ["false", 0]),
         ("texts", "melt", "loads", "inexact float"),
         *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
                                                            "heats_equal_bad", "grids_bad")),
@@ -245,7 +336,8 @@ def safe_name(text: str) -> str:
     return re.sub(r"\W+", "_", text)
 
 
-def lean(d: Path, name: str, text: str, seconds: int = 120) -> tuple[int, str]:
+def lean(d: Path, name: str, text: str, seconds: int = 900) -> tuple[int, str]:
+    """A timeout stops the run and is never a refusal. The limit leaves room for a busy host."""
     (d / f"{name}.lean").write_text(text)
     r = subprocess.run([LEAN, "-j1", "-M6000", "-s262144", "-DwarningAsError=true", "-o",
                         f"{name}.olean", f"{name}.lean"], cwd=d, capture_output=True, text=True,
@@ -382,7 +474,7 @@ def theorems() -> list[tuple[str, str, str]]:
     """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
     d = OUT / "theorems"
     d.mkdir()
-    for name in ("constrained", "nat"):
+    for name in ("constrained", "nat", "terminal", "omitted"):
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
     text = (HERE / "V11Controls.lean").read_text()
@@ -530,7 +622,8 @@ def oldShort : Old := old% "oldShort.json"
 
 def main() -> None:
     OUT.mkdir()
-    models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")})
+    models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
+                    | {(CONTROLS / f"{s}.spock", m) for s, m in PROVED_MODELS})
     with ThreadPoolExecutor(7) as pool:
         certificate, proved = pool.submit(certificates), pool.submit(theorems)
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]

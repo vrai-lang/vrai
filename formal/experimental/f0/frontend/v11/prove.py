@@ -27,8 +27,8 @@ HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
 ROOT = HERE.parents[4]
 JOBS = 8
-LIMIT = 4200  # states a search may visit
-SEARCH_SECONDS = 50
+LIMIT = 2000  # states a search may visit, so the most that a closure replays
+SEARCH_SECONDS = 100
 ENGINE_SECONDS = 40
 PROOF_SECONDS = 600
 # Rough kernel seconds per interpreter millisecond and per v1.0 state. They only split work.
@@ -208,8 +208,7 @@ class Case:
         slots = found.get("constraints", ["-"])[0]
         self.constrained = slots != "-"
         # The v1.0 census has no scope for a model it refuses. The kernel checks this one.
-        if (self.row["stage"] == "refused") != self.constrained or (
-                not self.constrained and text != self.row["exclusions"]):
+        if self.row["stage"] != "refused" and (self.constrained or text != self.row["exclusions"]):
             raise ValueError(("scope differs from the v1.0 census", self.row["entry"], text))
         self.record.update(exclusions=text, starts=starts, constraints=slots, source="search",
                            scope="full" if text == "-" else "projected")

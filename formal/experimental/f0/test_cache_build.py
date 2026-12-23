@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import tempfile
 import unittest
@@ -19,6 +20,30 @@ class CacheBuildUnitTests(unittest.TestCase):
             self.assertGreater(len(mods), 0, name)
             self.assertIn("Surface/Syntax", mods)
             self.assertIn("B0V1Inventory", mods)
+
+    def assert_closed(self, name: str, mods: dict[str, Path]) -> None:
+        """Every import that has a source in some group directory must be in the list itself."""
+        local = {("Surface/" if rel.endswith("/Surface") else "") + path.stem
+                 for groups in cb._GROUPS.values() for rel, _ in groups
+                 for path in (cb.F0_DIR / rel).glob("*.lean")}
+        missing = {f"{mod} imports {need}" for mod, src in mods.items()
+                   for need in cb.parse_local_imports(src.read_text(), local) if need not in mods}
+        self.assertEqual(missing, set(), name)
+
+    def test_layers_are_closed_under_imports(self) -> None:
+        for name in cb.LAYERS:
+            with self.subTest(name):
+                self.assert_closed(name, cb.resolve_layer(name))
+        lacking = cb.resolve_layer("cli")
+        del lacking["V11Admit"]
+        with self.assertRaisesRegex(AssertionError, "V11System imports V11Admit"):
+            self.assert_closed("cli without V11Admit", lacking)
+
+    def test_cli_library_is_closed_and_agrees_with_the_cli_layer(self) -> None:
+        sources = runpy.run_path(str(cb.F0_DIR / "frontend/cli/check.py"))["SOURCES"]
+        library = {name: path.resolve() for name, path in sources.items()}
+        self.assert_closed("check.py", library)
+        self.assertLessEqual(library.items(), cb.resolve_layer("cli").items())
 
     def test_parse_local_imports_filters_known(self) -> None:
         src = "import Surface.Syntax\nimport Lean.Elab.Command\nimport ScopeIdentity\n"

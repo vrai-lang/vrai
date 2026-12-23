@@ -1,0 +1,38 @@
+// A source with its own type `Char`. It has no characters or strings.
+
+const SIZE: Int;
+type Char = 0..SIZE;
+
+struct State {
+    word: Seq<Char>,
+    last: Char,
+}
+
+impl State {
+    action init() -> State {
+        State { word: [], last: 0 }
+    }
+
+    action next(self) -> State {
+        any c: Char {
+            require self.word.len() < 2;
+            Self { word: self.word.push(c), last: c }
+        }
+    }
+
+    action past(self) -> State {
+        Self { ..self, last: self.last + 1 }
+    }
+
+    fn in_range(self) -> Bool {
+        all i in 0..self.word.len() { self.word[i] < SIZE }
+    }
+
+    fn small(self) -> Bool {
+        self.last < 2
+    }
+}
+
+model words { const SIZE = 3; init = State::init; next = State::next; invariants = [State::in_range]; deadlock = false; }
+model large_letter { const SIZE = 3; init = State::init; next = State::next; invariants = [State::small]; deadlock = false; }
+model leaves { const SIZE = 3; init = State::init; next = State::past; }

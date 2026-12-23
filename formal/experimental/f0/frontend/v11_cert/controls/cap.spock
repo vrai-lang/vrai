@@ -1,0 +1,58 @@
+// Two sizes of one model, at the cap on replayed states and one state past it.
+
+const N: Int;
+
+struct State {
+    n: Int,
+    copy: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { n: 0, copy: 0 }
+    }
+
+    action count(self) -> State {
+        State { n: (self.n + 1) % N, copy: (self.n + 1) % N }
+    }
+
+    // Not inductive, so no symbolic rule can stand in for the closure.
+    fn small(self) -> Bool {
+        self.copy < N
+    }
+
+    fn within(self) -> Bool {
+        self.n < N
+    }
+}
+
+model at_cap {
+    const N = 2000;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+}
+
+model past_cap {
+    const N = 2001;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+}
+
+// The constraint admits every state. Constrained models take another route through the kernel.
+model held_at_cap {
+    const N = 2000;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+    constraints = [State::within];
+}
+
+model held_past_cap {
+    const N = 2001;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+    constraints = [State::within];
+}

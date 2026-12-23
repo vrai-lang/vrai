@@ -1,4 +1,6 @@
 import Report
+import V11Slice
+import V11Span
 
 namespace Job
 open F0.V11 SourceStatementV11

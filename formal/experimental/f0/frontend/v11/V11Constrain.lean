@@ -43,35 +43,23 @@ def resolve (items : List Item) (owner : String) (position : Nat) (e : Expr) :
       typeName? f.ret == some "Bool" do throw "constraint signature"
   return ⟨position, n.text⟩
 
-/-- `Loading.prepare` for the entries other than `constraints`: the same linker, composition,
-refinement requests and validator, with every entry at its canonical position. So `terminal`,
+/-- `admit` for all models. A constrained model goes through the same linker, composition,
+refinement requests and validator, with every entry at its canonical position. So
 `step_constraints` and unknown settings are still refused. -/
-def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) := do
-  let linked ← Integrated.modules g m
-  let flat ← Integrated.models linked m
-  let .ok (_, items) := entryItems flat | throw "unit"
-  let .ok model := selectModel m items | throw "selection"
-  let es := model.entries
-  match es.zipIdx.filter (isFilter ·.1) with
-  | [] => return (← Loading.prepare g m, [])
-  | [(.set _ (.mk (.seq xs) _) _, i)] =>
-    if xs.isEmpty then throw "empty constraints"
-    let owner ← endpoints items es
-    let filters ← xs.mapM (resolve items owner i)
-    let rest := es.filter (!isFilter ·)
-    let refs := es.zipIdx.filterMap fun
-      | (.refines rs _, i) => some (rs, i)
-      | _ => none
-    let pending ← match refs with
-      | [] => pure []
-      | [(rs, i)] => do
-        if rs.isEmpty then throw "empty refinement"
-        let .ok r := Modules.resolve g m | throw "refinement link"
-        rs.mapM (obligation items r.specs owner i)
-      | _ => throw "duplicate refinement setting"
-    validate items (rest.filter fun | .refines .. => false | _ => true)
-    return (⟨g, flat, ⟨(view (strip flat m) m rest).graph, partition es⟩, pending⟩, filters)
-  | _ => throw "constraints setting"
+def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) :=
+  match admit g m with
+  | .ok p => .ok (p, [])
+  | .error e => do
+    let (flat, items, es) ← canonical g m
+    match es.zipIdx.filter (isFilter ·.1) with
+    | [] => throw e
+    | [(.set _ (.mk (.seq xs) _) _, i)] =>
+      if xs.isEmpty then throw "empty constraints"
+      let owner ← endpoints items es
+      let filters ← xs.mapM (resolve items owner i)
+      let plan ← planOf g flat m items es (strip flat m) (es.filter (!isFilter ·))
+      return (plan, filters)
+    | _ => throw "constraints setting"
 
 /-- A constraint in force: where the source sets it, and its place in the function table. -/
 structure Constraint where
@@ -168,94 +156,51 @@ theorem loadWith_nil {plan m p is} (h : loadWith plan m [] = .ok (p, is)) : is =
 theorem attach_nil {fs is} : attach fs is = some [] → fs = [] ∧ is = [] := by
   cases fs <;> cases is <;> simp [attach]
 
-/-- What v1.0 admission accepts, `prepare` accepts with the same plan and no constraints. -/
-theorem prepare_plain {g m p} (h : Loading.prepare g m = .ok p) : prepare g m = .ok (p, []) := by
-  have whole := h
-  unfold Loading.prepare at h
-  unfold prepare
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢
-  split at h <;> try contradiction
-  rename_i linked hl
-  split at h <;> try contradiction
-  rename_i flat hf
-  split at h <;> try contradiction
-  rename_i u items hi
-  split at h <;> try contradiction
-  rename_i model hm
-  have none : ∀ e ∈ model.entries, isFilter e = false := by
-    intro e he
-    have checked : ∀ xs, Frontend.validate items xs = .ok () → e ∈ xs → isFilter e = false := by
-      intro xs ok mem
-      have := Frontend.no_restrictions ok e mem
-      cases e <;> simp_all [Frontend.restricted, isFilter]
-    cases kind : isFilter e with
-    | false => rfl
-    | true =>
-      exfalso
-      have keep : e ∈ model.entries.filter fun | .refines .. => false | _ => true := by
-        rw [List.mem_filter]
-        exact ⟨he, by cases e <;> simp_all [isFilter]⟩
-      split at h
-      · split at h <;> try contradiction
-        rename_i q hq
-        obtain ⟨_, items', x, hi', hx, ok, _⟩ := Frontend.exact_view hq
-        rw [hi] at hi'
-        cases hi'
-        rw [hm] at hx
-        cases hx
-        exact absurd (checked _ ok he) (by simp [kind])
-      · repeat' first | contradiction | split at h
-        all_goals exact absurd (checked _ (by assumption) keep) (by simp [kind])
-  have empty : model.entries.zipIdx.filter (isFilter ·.1) = [] := by
-    rw [List.filter_eq_nil_iff]
-    intro x hx
-    simp [none x.1 (List.fst_mem_of_mem_zipIdx hx)]
-  simp only [hi, hm, empty, whole]
-
-/-- Every plan keeps the source it was made from. -/
-theorem plan_source {g m p} (h : Loading.prepare g m = .ok p) : p.source = g := by
-  unfold Loading.prepare at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  repeat' first | contradiction | (cases h; rfl) | split at h
-
-theorem prepare_source {g m p fs} (h : prepare g m = .ok (p, fs)) : p.source = g := by
-  unfold prepare at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  repeat' first
-    | contradiction
-    | (cases h; rfl)
-    | (cases h; exact plan_source (by assumption))
-    | split at h
+/-- What `admit` accepts, `prepare` accepts with the same plan and no constraints. -/
+theorem prepare_plain {g m p} (h : admit g m = .ok p) : prepare g m = .ok (p, []) := by
+  simp only [prepare, h]
 
 theorem mapM_cons {α β} {f : α → Except String β} {x xs ys} (h : (x :: xs).mapM f = .ok ys) :
     ys ≠ [] := by
   simp only [List.mapM_cons, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   repeat' first | contradiction | (cases h; simp) | split at h
 
-theorem prepare_nil {g m p} (h : prepare g m = .ok (p, [])) : Loading.prepare g m = .ok p := by
+/-- A plan is that of `admit`, or it has constraints and the loader reads the rest. -/
+theorem prepare_cases {g m p fs} (h : prepare g m = .ok (p, fs)) :
+    admit g m = .ok p ∧ fs = [] ∨ fs ≠ [] ∧ p.source = g ∧
+      ∃ es, p.view = ⟨viewOf (strip p.canonical m) m (es.filter (!isFilter ·)), parts es⟩ := by
   unfold prepare at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  · split at h <;> try contradiction
+  split at h
+  · rename_i e
     cases h
-    assumption
-  · rename_i xs _ _ _ _
+    exact .inl ⟨e, rfl⟩
+  · simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    rename_i xs _ _ _ _
     cases xs with
     | nil => simp at h
     | cons x xs =>
       simp only [List.isEmpty_cons, Bool.false_eq_true, ite_false] at h
       split at h <;> try contradiction
       split at h <;> try contradiction
-      rename_i ks e
-      have := mapM_cons e
-      repeat' first
-        | contradiction
-        | (cases h; exact absurd rfl this)
-        | split at h
+      rename_i e
+      have some := mapM_cons e
+      split at h <;> try contradiction
+      rename_i k
+      cases h
+      obtain ⟨source, flat, view⟩ := planOf_shape k
+      exact .inr ⟨some, source, _, flat ▸ view⟩
+
+theorem prepare_source {g m p fs} (h : prepare g m = .ok (p, fs)) : p.source = g := by
+  rcases prepare_cases h with ⟨h, _⟩ | ⟨_, h, _⟩
+  · exact admit_source h
+  · exact h
+
+theorem prepare_nil {g m p} (h : prepare g m = .ok (p, [])) : admit g m = .ok p := by
+  rcases prepare_cases h with ⟨h, _⟩ | ⟨h, _⟩
+  · exact h
+  · exact absurd rfl h
 
 /-- `readC` finds no constraints exactly on what `read` accepts, and gives the same program. -/
 theorem read_plain {g m p} : readC g m = .ok ⟨p, []⟩ ↔ read g m = .ok p := by

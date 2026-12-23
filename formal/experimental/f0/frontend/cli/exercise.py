@@ -21,10 +21,13 @@ FAIR = "spock/specs/fair_recovery.spock"
 SIMPLE = "spock/specs/simple.spock"
 CLOCK = "spock/specs/real_time_hour_clock.spock"
 PHASES = "spock/specs/two_phase.spock"
+BARRIER = "spock/specs/barrier.spock"
+QUORUM = "spock/examples/quorum_rational.spock"
 FRAMES = "spock/examples/protocol_frames.spock"
 ORDERS = "spock/examples/order_pipeline.spock"
 ESCROW = "spock/examples/escrow_ghost.spock"
 HARDEST = "spock/specs/die_hardest.spock"
+CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
 CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "refuted")
@@ -304,8 +307,213 @@ class Exercise:
         job, inputs = self.job("engine-forged", HARDEST, model, engine=report)
         cert = json.loads((job / "cert.json").read_text())
         (job / "cert.json").write_text(json.dumps(dict(cert, states=cert["states"][:3] + cert["states"][4:])))
+        # In one piece, however slow the host was. `spans` divides it.
+        plan = json.loads((job / "plan.json").read_text())
+        (job / "plan.json").write_text(json.dumps(dict(plan, ms=0)))
         self.rejected("forged engine trace", "Verify failed", check.prove, self.lean, self.lib, job, inputs)
         assert "(kernel)" in (job / "Verify.log").read_text()
+
+    def recompiled(self, name: str, job: Path, module: str, old: str, new: str, why: str) -> None:
+        """Edit one module of a proved job. Lean must refuse it, for the reason given."""
+        file = job / f"{module}.lean"
+        text = file.read_text()
+        assert text.count(old) >= 1, (name, old)
+        file.write_text(text.replace(old, new, 1))
+        (job / f"{module}.olean").unlink()
+        self.rejected(name, f"{module} failed", check.compile_module, self.lean, self.lib, job, module)
+        log = (job / f"{module}.log").read_text()
+        assert why in log, (name, log[:2000])
+        file.write_text(text)
+        check.compile_module(self.lean, self.lib, job, module)
+
+    def slots(self) -> None:
+        """A closure by slot: every slot, slice and import that the proof rests on, broken in turn."""
+        job, inputs = self.job("slots", PHASES, "three_rms")
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["states"] > 256, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert inspect()["status"] in ("verified-full", "verified-projected")
+        (job / "audited.json").unlink()
+
+        # Wrong slots. The kernel, not a reader of the file, must refuse each.
+        hints = json.loads((job / "slots_01.json").read_text())
+        at = next(i for i, ns in enumerate(hints["slots"]) if len(set(ns)) > 1)
+        first, other = hints["slots"][at][0], next(n for n in hints["slots"][at] if n != hints["slots"][at][0])
+        for name, row in [("another slot", [other, *hints["slots"][at][1:]]), ("slot past the table", [
+                10 ** 6, *hints["slots"][at][1:]]), ("slot missing", hints["slots"][at][1:]),
+                ("slot too many", [*hints["slots"][at], first]), ("no slots", [])]:
+            rows = [*hints["slots"][:at], row, *hints["slots"][at + 1:]]
+            (job / "slots_01.json").write_text(json.dumps(dict(hints, slots=rows)))
+            (job / "Part01.olean").unlink(missing_ok=True)
+            self.rejected(name, "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
+            assert "(kernel)" in (job / "Part01.log").read_text(), (job / "Part01.log").read_text()
+        (job / "slots_01.json").write_text(json.dumps(hints))
+        check.compile_module(self.lean, self.lib, job, "Part01")
+
+        # Slices. Verify must have all of them, each in its own place.
+        self.recompiled("missing slice", job, "Verify", "import Part10\n", "", "c_10")
+        self.recompiled("repeated slice", job, "Verify", "Covered.node c_00 s_0 c_01",
+                        "Covered.node c_00 s_0 c_00", "mismatch")
+        self.recompiled("missing separator", job, "Verify", "Covered.node c_00 s_0 c_01",
+                        "Covered.node c_00 s_1 c_01", "mismatch")
+
+        # The module that writes hints may not be under the proof, used or not.
+        verify = (job / "Verify.lean").read_text()
+        for name, text, why in [
+                ("hint module imported", "import V11Hint\n" + verify, "second reader or search under"),
+                ("hint function used", "import V11Hint\n" + verify.replace(
+                    "  claim (coverage", "  have _ := F0.V11.Hint.number\n  claim (coverage"), "search 1/2")]:
+            assert text != verify
+            (job / "Verify.lean").write_text(text)
+            inputs["Verify.lean"] = text.encode()
+            check.compile_module(self.lean, self.lib, job, "Verify")
+            self.rejected(name, "Audit failed", inspect)
+            assert why in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+            assert not (job / "audited.json").exists()
+
+        # The same statement by the other theorem is no substitute, whatever the plan says.
+        job, inputs = self.job("slots-whole", PHASES, "three_rms")
+        (job / "plan.json").write_text(json.dumps(dict(plan, route="whole")))
+        check.prove(self.lean, self.lib, job, inputs)
+        self.rejected("other route", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+        assert "missing proof dependency F0.V11.Fast.safe" in (job / "Audit.log").read_text()
+
+    def spans(self) -> None:
+        """A trace in spans: they must cover every step, and each step must be one of the model."""
+        def divided(name: str) -> tuple[Path, dict]:
+            job, inputs = self.job(name, HARDEST, "five_three_three", engine=self.report(HARDEST, "five_three_three"))
+            plan = json.loads((job / "plan.json").read_text())
+            assert plan["route"] == "spans" and plan["states"] == 12, plan
+            (job / "plan.json").write_text(json.dumps(dict(plan, ms=3 * check.SPAN_SECONDS / check.KERNEL_RATE)))
+            return job, inputs
+
+        job, inputs = divided("spans")
+        check.prove(self.lean, self.lib, job, inputs)
+        assert len(list(job.glob("Part*.olean"))) == 3
+        result = check.inspect_job(self.lean, self.lib, job, inputs)
+        assert result["status"] == "refuted" and result["states"] == 12
+        self.recompiled("missing span", job, "Verify", "import Part1\n", "", "span1")
+        self.recompiled("repeated span", job, "Verify", "span0 span1", "span0 span0", "mismatch")
+        self.recompiled("short span", job, "Part1", "placesOf% 3 4", "placesOf% 3 3", "mismatch")
+        self.recompiled("other place", job, "Part1", "placesOf% 3 4", "[90, 90, 90, 90]", "(kernel)")
+        job, inputs = divided("spans-skipped")
+        cert = json.loads((job / "cert.json").read_text())
+        (job / "cert.json").write_text(json.dumps(dict(cert, states=cert["states"][:5] + cert["states"][6:] +
+                                                       cert["states"][-1:])))
+        try:
+            check.prove(self.lean, self.lib, job, inputs)
+        except check.Refusal as error:
+            assert re.fullmatch(r"(Part\d+|Verify) failed", str(error)), error
+            print("skipped step rejected:", error, flush=True)
+        else:
+            raise AssertionError("skipped step")
+
+    def state_sets(self) -> None:
+        """The engine's state set is only a proposal. Lean replays it, or searches as if it had none."""
+        engine = self.exported(PHASES, "three_rms")
+        nodes = engine["certificate"]["nodes"]
+        graph = self.graph(PHASES)
+        ask = lambda nodes: check.check(dict(  # noqa: E731
+            graph=graph, model="three_rms", consent=True, limit=100, engine=dict(certificate=dict(nodes=nodes))))
+        # The budget is below the closure, so only the engine's set can give a verdict.
+        assert len(nodes) > 256
+        assert ask([])["reason"] == "limit: state count"
+        assert ask(nodes)["status"] in ("verified-full", "verified-projected")
+        assert ask(nodes[::-1])["status"] in ("verified-full", "verified-projected")
+        # The same state with one other constructor, still well formed.
+        other = re.sub(r'("Atom": \[\d+, )(\d+)', lambda m: m[1] + ("0" if m[2] != "0" else "1"),
+                       json.dumps(nodes[-1]), count=1)
+        assert json.loads(other) != nodes[-1]
+        for name, changed in [("first state missing", nodes[1:]), ("last state missing", nodes[:-1]),
+                              ("one state twice", [*nodes[:-1], nodes[0]]), ("shapeless", [*nodes, 7]),
+                              ("altered", [*nodes[:-1], json.loads(other)])]:
+            assert ask(changed)["reason"] == "limit: state count", name
+            print("engine states,", name, "ignored", flush=True)
+        # A set in one slice gets its hints inside the proposal. A time estimate of zero forces that.
+        # It must end like a set whose hints are made elsewhere, or no search would follow.
+        job, _ = self.job("one-slice", BARRIER, "six")
+        cert = json.loads((job / "cert.json").read_text())
+        (job / "cert.json").write_text(json.dumps(dict(cert, states=cert["states"][1:])))
+        (job / "One.lean").write_text("import Select\nrun_cmd do\n  let c \u2190 F0.V11.certificate \"cert.json\"\n"
+                                      "  Select.certify \u27e8[],[],[]\u27e9 c 0\n")
+        self.rejected("incomplete set in one slice", "One failed", check.compile_module, self.lean, self.lib, job, "One")
+        assert (job / "refusal").exists() and check.UNPROVED.fullmatch((job / "refusal").read_text())
+        # A slow sample asks for the deepest split. The table has a name for each of its slices only
+        # while the tree above them holds more than one grain.
+        job, inputs = self.job("deepest", QUORUM, "supermajority_intersects")
+        (job / "Deep.lean").write_text("""import Select
+open F0.V11.Fast in
+run_cmd do
+  for n in List.range' 33 (Select.replayable - 32) do
+    let depth := Select.depthFor n (10 ^ 12)
+    unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
+      throwError "{n} states do not fill {depth} levels"
+  Select.certify \u27e8[],[],[]\u27e9 (\u2190 F0.V11.certificate "cert.json") (10 ^ 12)
+""")
+        check.compile_module(self.lean, self.lib, job, "Deep")
+        assert json.loads((job / "plan.json").read_text())["depth"] == 4
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        print("deepest split proved", flush=True)
+        # A symmetry must not thin the set out, and a model with constraints gets none.
+        assert "certificate" not in (self.exported(FRAMES, "bounded_telemetry") or {})
+
+    def cap(self) -> None:
+        """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
+        limit = "--experimental-source-limit"
+        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained")]:
+            for args in ((), (limit, "60000")):
+                assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
+        for model in ("past_cap", "held_past_cap"):
+            for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
+                assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
+        nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
+        assert len(nodes) == 2000
+        assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
+        # Past the binary, a request or a file can ask for any number of states.
+        graph = self.graph(CAPPED)
+        extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
+        assert extra not in nodes
+        for model in ("past_cap", "held_past_cap"):
+            for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
+                asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
+                assert asked["reason"] == "limit: state count", (model, asked)
+        job, _ = self.job("at-cap", CAPPED, "at_cap")
+        cert = json.loads((job / "cert.json").read_text())
+        zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(2001)]
+        assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
+        for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
+                                     ("held_at_cap", 2000, "verified-full-constrained"),
+                                     ("held_past_cap", 2001, "unverified")]:
+            file = self.home / f"cap-{model}.json"
+            file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
+            result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
+            assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
+        # The last gate, which every closure passes on its way to the kernel.
+        job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
+        shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
+        (job / "Over.lean").write_text("""import Select
+run_cmd do
+  let c ← F0.V11.certificate "over.json"
+  unless c.states.length == 2001 do throwError "length"
+  Select.certify ⟨[],[],[]⟩ c 0
+""")
+        self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
+        assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+
+    def exported(self, source: str, model: str, *args: str) -> dict | None:
+        """What the binary sends to `check.py` as the engine's answer."""
+        with tempfile.TemporaryDirectory(dir=self.home) as tmp:
+            fake = Path(tmp) / "python3"
+            fake.write_text(f"#!/bin/sh\ncat > '{tmp}/request'\n"
+                            "echo '{\"status\":\"unverified\",\"reason\":\"captured\"}'\n")
+            fake.chmod(0o755)
+            assert self.run(source, model, "unverified", CONSENT, *args,
+                            PATH=tmp + os.pathsep + os.environ["PATH"])["reason"] == "captured"
+            return json.loads((Path(tmp) / "request").read_text())["engine"]
 
     def symbolic(self) -> None:
         run, home = self.run, self.home
@@ -323,9 +531,9 @@ class Exercise:
         eight = self.mutate("eight.spock", SIMPLE, ("const N = 5;", "const N = 8;"))
         assert run(eight, "five", "verified-full", cwd=home)["engine"] == "induction"
 
-        # With 5001 states the ledger is past any budget of replay, so a rule takes over.
+        # With 70001 states the ledger is past any budget of replay, so a rule takes over.
         stock = self.mutate("stock.spock", "spock/examples/stock_ledger.spock",
-                            ("const STOCK = 2;", "const STOCK = 5000;"))
+                            ("const STOCK = 2;", "const STOCK = 70000;"))
         large = run(stock, "conserved", "verified-projected", CONSENT, cwd=home)
         assert large["engine"] == "induction" and large["semantics"] == "v1.0.1"
         small = run("spock/examples/stock_ledger.spock", "conserved", "verified-projected", CONSENT)
@@ -418,8 +626,8 @@ class Exercise:
             assert not (job / "audited.json").exists()
 
     def parts(self) -> None:
-        """A divided closure must cover every state."""
-        source, model = "spock/specs/barrier.spock", "six"
+        """A divided search tree must cover every state. Only constraints still need one this large."""
+        source, model = FRAMES, "bounded_telemetry"
 
         def divided(name: str, **edit: list) -> tuple[Path, dict]:
             job, inputs = self.job(name, source, model)
@@ -432,11 +640,11 @@ class Exercise:
         job, inputs = divided("divided")
         states = json.loads((job / "cert.json").read_bytes())["states"]
         check.prove(self.lean, self.lib, job, inputs)
-        assert len(list(job.glob("Part*.olean"))) == 4
-        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-projected"
+        assert len(list(job.glob("Part*.olean"))) == 2
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
         # Without its last part the same certificate has no conclusion.
         verify = (job / "Verify.lean").read_text()
-        (job / "Verify.lean").write_text(verify.replace("import Part11\n", ""))
+        (job / "Verify.lean").write_text(verify.replace("import Part1\n", ""))
         (job / "Verify.olean").unlink()
         self.rejected("missing part", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
         # A closure without its last state has an unmatched successor.
@@ -448,6 +656,23 @@ class Exercise:
             print("truncated closure rejected:", error, flush=True)
         else:
             raise AssertionError("truncated closure")
+
+    def cpu_budget(self) -> None:
+        """A process that computes for too long ends, long before its elapsed time is up."""
+        job = self.home / "jobs/spin"
+        job.mkdir()
+        (job / "Spin.lean").write_text("import Lean\npartial def spin (n : Nat) : IO Unit := spin (n + 1)\n"
+                                       "run_cmd spin 0\n")
+        budget, check.JOB_SECONDS = check.JOB_SECONDS, 3
+        try:
+            check.compile_module(self.lean, self.lib, job, "Spin")
+        except subprocess.TimeoutExpired as error:
+            assert error.timeout == 3, error
+            print("endless module stopped by its CPU budget", flush=True)
+        else:
+            raise AssertionError("endless module")
+        finally:
+            check.JOB_SECONDS = budget
 
     def cache(self) -> None:
         with (self.lib / "Canonical.olean").open("ab") as cached:
@@ -465,11 +690,13 @@ def main(binary: Path, dump: Path) -> None:
         os.environ["HOME"] = tmp
         exercise = Exercise(binary, dump, Path(tmp))
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
-                  exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts]
-        # Groups share only the sealed library. The drift control needs it idle.
+                  exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts,
+                  exercise.slots, exercise.spans, exercise.state_sets, exercise.cap]
+        # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(g) for g in groups]:
                 group.result()
+        exercise.cpu_budget()
         exercise.cache()
     print("all controls passed")
 

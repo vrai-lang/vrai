@@ -171,3 +171,9 @@ distinguishes rejection, unsupported syntax, budget exhaustion and
 disagreement. The observation theorem still requires a common environment
 and enclosing model constructor. Agreement across source edits that change
 that context and universal completeness remain open.
+
+## Shortcuts
+
+Deliberately deferred work. Each has an open issue labeled `shortcut`.
+
+- [#655](https://github.com/vrai-lang/vrai/issues/655): the experimental source check has not been measured on the corpus since a replayed closure was capped at 2,000 states.

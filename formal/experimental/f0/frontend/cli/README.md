@@ -1,8 +1,10 @@
 # Experimental unsigned source checks
 
 Use `just build` here for a checkout-local `spock` with the
-`experimental-source-certificate` Cargo feature. The default build omits
-the options. From the repository root, select one source and one model
+`experimental-source-certificate` Cargo feature, at
+`spock/target/gate/spock`. The build is optimized, because a debug build
+spends seconds on a large state set. The default build omits the options and
+the engine code behind them. From the repository root, select one source and one model
 with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
 This path bypasses suite grading and rejects other explicit check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
@@ -45,11 +47,18 @@ constraints.
 
 Then the engine looks for a counterexample to state safety among at most
 131,072 states. It ignores fairness and temporal properties, which no verdict
-covers. Its answer has two uses, and neither is evidence:
+covers. If it finds none and the model has at most 2,000 states, the same
+search hands over every reachable state. For that it leaves out the model's
+symmetry and view, which would thin the set. If the budget then runs out, a
+second search with both looks for a counterexample only. A model with
+constraints gets no state set.
 
-* A trace goes to Lean as a proposal. Lean reads its states, and the kernel
-  replays them. The engine's verdict is not read. A trace that cannot be
-  followed is dropped, and Lean searches as if there were none.
+The answer has two uses, and neither is evidence:
+
+* A trace or a state set goes to Lean as a proposal. The engine's verdict is
+  not read. The kernel recomputes every step of a trace, and every successor
+  of every state in a set. If a proposal does not prove, it is dropped, and
+  Lean searches as if there were none.
 * If the engine finds a violation and Lean proves safety, or the other way
   round, the result is unverified with the reason `engine disagrees: ...`.
   This happens for no model in the corpus.
@@ -61,7 +70,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 83 shared modules, up to four at a time, under
+The first invocation builds 91 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -71,36 +80,63 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 [Select](Select.lean), which is untrusted and picks one path:
 
 1. A supplied hint is replayed. Nothing is searched.
-2. A trace from the engine is followed, and replayed if it holds up.
-3. If the scatter or timer rule applies, a search of 16 states looks for a
-   short counterexample. Without one, the symbolic rule is used. Replay of
-   `simple::five` in v1.1 costs minutes of kernel time, the rule seconds.
-4. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
-5. If that search ends without a result, a tuple, map or dispatch rule is
-   used if one applies. It can prove a model with too many states to replay.
+2. A trace from the engine is replayed.
+3. If the scatter or timer rule applies, the symbolic rule is used. Replay of
+   `simple::five` in v1.1 costs minutes of kernel time, the rule seconds. A
+   rule that applies does not mean that the model is safe, so without a state
+   set from the engine a search of 16 states looks for a short counterexample.
+4. A state set from the engine is replayed. Lean does not search.
+5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
+   This is the way for models with constraints.
+6. If that ends without a result, or the engine found more states than the
+   limit, a tuple, map or dispatch rule is used if one applies. It can prove a
+   model with too many states to replay.
 
-The budget is 4200 states, like that of the v1.1 ledger.
-`--experimental-source-limit` can reduce it. Once a path is picked, a failed
-proof or audit ends the job. No other path is tried.
+A replayed closure has at most 2,000 states, with or without constraints, and a
+search in Lean stops there too. `--experimental-source-limit` can lower this but
+not raise it: a larger number has no effect. The binary, the search and
+`Select.certify`, which every closure passes, each apply the cap. It is a choice
+about cost, not about soundness. The kernel checks every state, at 0.02 to 0.5
+CPU seconds each. Larger models are left to symbolic induction in v1.1, which
+does not exist yet. A trace is no closure, and the cap does not apply to it.
+
+The kernel replays an outcome in one of three ways. The scope, the outcome and
+the number of states decide which, and the audit requires the theorem that
+belongs to it:
+
+| Outcome | Theorem | How |
+| --- | --- | --- |
+| Closure of more than 32 states | `F0.V11.Fast.safe` | [`V11Fast`](../v11_cert/README.md): a hint names the place of each successor in the table |
+| Trace of more than one state | `F0.V11.replayed` | [`V11Span`](../v11_cert/README.md): spans of consecutive steps, joined end to end |
+| Anything else, and every model with constraints | `closed_safe`, `closedC` or `broken_sound` | A search tree, or the trace in one piece |
+
+All three end in the same `SourceStatementV11.Claim`. The threshold of 32 is
+measured. Below it both ways cost the same. At 129 states slots took 22 CPU
+seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 * [Subject](Subject.lean) quotes the graph, model, scope and elaborated
   program with its constraints as literals. The kernel checks that they are
   what v1.1 reads.
-* `Verify` holds the final theorem. `check.py` writes it for a replay. A large
-  closure is split into at most 64 subtrees, and up to four are proved at a
-  time. `Verify` joins them. [Symbolic](Symbolic.lean) is the whole of `Verify`
-  for a symbolic rule. None of these files imports a search module or the
-  reader of engine traces.
+* `Verify` holds the final theorem. `check.py` writes it for a replay, and
+  divides large jobs into modules that are proved at the same time. A closure
+  by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
+  12 processes at once. A search tree becomes up to 64 subtrees, four at a
+  time, because each needs more memory. `Slots` modules write the hints for the
+  slices and are not imported. [Symbolic](Symbolic.lean) is the whole of
+  `Verify` for a symbolic rule. No proof imports a search, the module that
+  writes hints or the reader of engine traces.
 * [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
   restate the claim from them and check the theorem against it. It rebuilds
-  the result packet, and excludes legacy imports, search dependencies and
-  nonstandard axioms. A symbolic proof must also not depend on finite closure
+  the result packet, and excludes legacy imports, search and hint dependencies
+  and nonstandard axioms. A symbolic proof must also not depend on finite closure
   or replay. Only a successful audit with matching inputs and packet can
   release a conclusion.
 
-Library modules have a 45 second timeout and 4096 MiB each. The proposal, the
-proof modules and the audit have 120 seconds and 8192 MiB. The limits are per
-process, so a divided job can take minutes in total. `SPOCK_SOURCE_TIMEOUT_MS` can
+Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
+the proof modules and the audit have 120 seconds and 8192 MiB. CPU time keeps a
+busy host from changing a result. Twenty times as much elapsed time ends a
+process that hangs. The limits are per
+process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
 reduce the timeout for individual jobs.
 
 ## Hints
@@ -117,11 +153,10 @@ formats work, for models with and without constraints:
 ```
 
 `failure` is null for a closure, whose states may come in any order. A trace
-lists its last state first. A certificate has at most 4200 states and is not
-subject to the search budget. It is never believed: the kernel recomputes
+lists its last state first. A certificate has at most 2,000 states and is not
+subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
-`hint rejected: ...`, and no search replaces it. The Rust engine does not
-export closures.
+`hint rejected: ...`, and no search replaces it.
 
 ## Reproduce the corpus check
 
@@ -129,7 +164,7 @@ Run `just corpus BINARY OUT` here with an absolute path to a feature-enabled
 binary and a fresh output directory. The recipe needs Python 3.10 or newer,
 elan and the checkout toolchain. It builds its own caches. The optional
 third and fourth arguments set cold and remaining-corpus worker counts.
-Each worker can start four Lean processes. Use 1 for both on a small machine.
+Each worker can start twelve Lean processes. Use 1 for both on a small machine.
 
 * The [census](../census/unified/unified.tsv) supplies 294 unique file and
   model pairs. Every invocation explicitly consents to projections.
@@ -142,14 +177,19 @@ Each worker can start four Lean processes. Use 1 for both on a small machine.
   exit. The report uses nearest-rank p50 and p95.
 * The harness checks unsigned JSON and exit status and rejects diagnostics on
   stderr. Every conclusion must equal the one in the
-  [v1.1 ledger](../v11/v11_coverage.tsv): status, omitted settings, constraints, diagnosis and trace length.
+  [v1.1 ledger](../v11/v11_coverage.tsv) or the
+  [ledger of large models](../v11_cert/v11_cert_coverage.tsv): status, omitted
+  settings, constraints, diagnosis and trace length. A conclusion about a model
+  that neither ledger decides is reported as such.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.
 * The report then asks the ordinary check of the same binary about every
   conclusion and every `engine refused` row, and requires agreement. It also
   checks the 33 pinned v1.0.1 inputs. Only the harness reads the ledgers.
 
 The three JSONL files preserve raw results. [corpus.tsv](corpus.tsv) gives one
-row per identity. A dash for a scope column means that no scope was available.
+row per identity. A run may leave out models of the remaining corpus if
+`OUT/deferred.tsv` names them, with the columns `entry` and `model`. The report
+counts them as `not-run`, apart from every result. A dash for a scope column means that no scope was available.
 An empty list means that the scope was read.
 
 Run `just exercise BINARY DUMP` with absolute paths to that binary and
@@ -166,6 +206,25 @@ The CLI parses files directly.
   headless, empty or shapeless trace is ignored, and what the report calls the
   outcome changes nothing. A trace altered after the proposal is rejected by
   the kernel.
+* **Engine states.** With a budget below the closure, `two_phase::three_rms`
+  verifies from the engine's set in any order. A set with a missing, altered,
+  repeated or shapeless state is dropped, and so is an incomplete set that fits
+  in one slice. The engine exports all 599 states of
+  a model whose symmetry leaves fewer, and none for a model with constraints.
+* **Cap.** A model with 2,000 states verifies, with and without a constraint. With
+  2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
+  or the largest that the option takes. The same holds for a request sent
+  to `check.py` directly, for a hint, and for a certificate handed to
+  `Select.certify`.
+* **Slots and slices.** The kernel rejects a slot that names another state, one
+  past the table, a missing or extra slot and an empty list. `Verify` does not
+  compile without one of its slices, with a slice used twice or with another
+  separating state.
+* **Spans.** The same holds for a missing, repeated or shortened span, a step to
+  another place and a trace that skips a step.
+* **Hint module.** The audit refuses a proof that imports `V11Hint`, whether or
+  not it uses it. It also refuses a large closure that was proved without
+  slots, whatever the plan says.
 * **Constraints.** One small machine is refuted without its constraint and
   verified-full-constrained with it. If the constraint excludes a state that
   breaks the invariant, there is no verdict. The theorem is rejected as a
@@ -178,12 +237,13 @@ The CLI parses files directly.
   model, another policy and malformed files are all rejected.
 * **Evidence.** The audit rejects a changed diagnosis or state count, a
   removed trace, a changed rule or semantics, and a transplant of the
-  two-process theorem and evidence into the one-process job. A divided
-  closure is rejected without its last part or its last state.
+  two-process theorem and evidence into the one-process job. A divided search
+  tree is rejected without its last part or its last state.
 * **Sources.** A renamed file keeps its refutation. An unfamiliar model
   verifies. Changing the write in `lost_update` from +1 to +2 refutes slot 0
   in three states. Missing consent, unsupported floats, a one-state limit, a
-  1 ms timeout and a changed cached module return unverified.
+  1 ms timeout and a changed cached module return unverified. A module that
+  never ends is stopped by its CPU budget.
 * **Shared names.** Eight models use one bare name for two declarations. The
   default engine finds a violation in seven. The CLI refutes two of these,
   returns unverified for five and verifies the eighth. See
@@ -194,8 +254,8 @@ The CLI parses files directly.
 No control issues a receipt.
 
 Both symbolic targets verify under a state limit of 20, and a copy of `simple`
-with N = 8 verifies unchanged. `stock_ledger::conserved` with 5000 units has
-5001 states, and a symbolic rule verifies it. Mutants lose the conclusion:
+with N = 8 verifies unchanged. `stock_ledger::conserved` with 70,000 units has
+70,001 states, and a symbolic rule verifies it. Mutants lose the conclusion:
 
 | Mutant | CLI result | Symbolic rule forced |
 | --- | --- | --- |
@@ -209,54 +269,97 @@ harness.
 
 ## Measured results
 
-The CLI reaches 144 conclusions on the 294 identities, up from 117. The
-[ledger](../v11/v11_coverage.tsv) has 148 outcomes. The other four are those
-of `order_pipeline` and `escrow_ghost`, which the engine refuses. All 144
-equal the ledger, and the ordinary check by the same binary agrees with each:
-120 outright, 19 where it fails a setting that the result lists as omitted,
-and 5 where it counts fewer states because it reduces by symmetry.
+**These results are those of `7820a257d`, before the cap became 2,000 states and before
+v1.1 admitted more models.** The default limit was 20,000 then. The corpus was not
+run again. 20 of the 148 conclusions are closures of more than 2,000 states,
+which this version leaves unverified. The [merged ledger](../ledger/README.md)
+keeps them and marks them `kept`. What the CLI concludes about the models
+admitted since is not measured.
+
+The CLI reaches 148 conclusions on the 294 identities, up from 144. Six models
+were not run to the end, so 288 have a result. The run used the default limits.
+"The ledgers" below are those of Wave 8.
 
 | Result | Count |
 | --- | ---: |
 | verified-full | 27 |
 | verified-full-constrained | 3 |
-| verified-projected | 90 |
+| verified-projected | 94 |
 | refuted | 24 |
-| unverified | 150 |
+| unverified | 140 |
+| not-run | 6 |
 
-142 conclusions are v1.1 claims. `simple::five` and `real_time_hour_clock::mc`
+The four new conclusions are closures from the engine's state set:
+
+| Model | States | Minutes | In a ledger |
+| --- | ---: | ---: | --- |
+| `coffee_can::hundred_beans` | 5,150 | 6 | yes |
+| `braf::braf` | 6,376 | 64 | no |
+| `bcast_byz::four` | 14,424 | 82 | no |
+| `allocator_implementation::three_clients` | 17,701 | 41 | no |
+
+The two ledgers together have 156 outcomes. The CLI reaches 145 of them, and the
+three above that neither has. All 145 equal the ledgers. The ordinary check by
+the same binary agrees with all 148: 124 outright, 19 where it fails a setting
+that the result lists as omitted, and 5 where it counts fewer states because it
+reduces by symmetry. The other 11 outcomes of the ledgers are missing for
+three reasons:
+
+* Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
+* `chameneos::four` and `stale_shrink::patient_waits_twice` have more than
+  20,000 states, so the default limit stops them.
+* `history_read_index::flat`, `quicksort::three_values`, `stale_shrink::patient`,
+  `vote_proof::three_acceptors` and `voting::three_ballots` were not run to the
+  end. The sweep was stopped here, because large closures take from minutes to
+  more than an hour each. `v11_cert` proves all five, but whether the CLI does is not
+  measured.
+
+The sixth model that was not run to the end is `flash_with_mutex::mc`, with 8,096
+states. No ledger decides it. These six have the status `not-run` in
+[corpus.tsv](corpus.tsv), which is not a result of the CLI.
+
+146 conclusions are v1.1 claims. `simple::five` and `real_time_hour_clock::mc`
 use a symbolic rule and v1.0.1. Eleven conclusions are about models with
-constraints. In the ledger four counterexamples rest on an engine trace,
+constraints. In the v1.1 ledger four counterexamples rest on an engine trace,
 because the search alone passes its budget.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
 `order_pipeline::unchecked_discount`. No verdict flipped. The unverified
-identities comprise 89 unsupported sources, 51 state limits, 7 engine refusals,
-2 timeouts and 1 memory limit. The ledger has no outcome for the models that
+identities comprise 89 unsupported sources, 41 state limits, 7 engine refusals,
+2 timeouts and 1 memory limit. The ledgers have no outcome for the models that
 timed out or ran out of memory.
 
 ### Latency
 
+**All times here come from a busy host.** Other proof runs shared its 16 cores, and
+the one minute load average was mostly above 100 and at times above 300. Compare the two sides of a pair,
+not these times with those of another run or an earlier version of this file.
+
 The warm rows are a paired run. For each of the 47 reviewed models the CLI at
-9fdcb4cdd and this one ran back to back, one process tree at a time, with the
-order alternating.
+5e0f8e4c4 and this one ran back to back, one process tree at a time, with the
+order alternating. Both binaries have the optimized profile.
 
 | Warm, paired | p50 seconds | p95 seconds | Sum seconds |
 | --- | ---: | ---: | ---: |
-| 9fdcb4cdd | 2.120 | 6.691 | 142.1 |
-| This version | 1.947 | 4.861 | 112.8 |
+| 5e0f8e4c4 | 6.075 | 17.449 | 375.8 |
+| This version | 5.589 | 15.554 | 346.6 |
 
-One of the 47 is the model that the engine now refuses, in 14 ms. Without it
-the percentiles of this version are the same, and the older p50 is 1.983. The
-host was shared, with a one minute load average that fell from 41 to 16. The
-median speedup within a pair was 1.03: large closures gained, and many small
-models are 0.1 to 0.3 seconds slower. Neither symbolic target is among the 47.
-In the corpus run `simple::five` took 3.4 seconds and
-`real_time_hour_clock::mc` 3.1.
+The median speedup within a pair was 1.01, so the reviewed models, which are
+small, are about as fast as before. The load rose from 85 to 137 during the run. It was not
+repeated on a quiet host. Two larger models were paired the same way, once each,
+at a load of 143 to 165:
 
-Models near the state budget take minutes. `paxos::three_acceptors`, with 3,921
-states, was the slowest conclusion at 228 seconds, three models at a time.
+| Model | Version | Result | Seconds | CPU seconds |
+| --- | --- | --- | ---: | ---: |
+| `sliding_puzzles::klotski` | 5e0f8e4c4 | refuted | 53.3 | 23.2 |
+| | This version | refuted | 21.3 | 35.9 |
+| `paxos::three_acceptors` | 5e0f8e4c4 | unverified, timeout | 150.0 | 48.5 |
+| | This version | verified-projected | 371.8 | 774.8 |
 
-A cold run, which builds the library first, had a p50 of 45.3 seconds and a
-p95 of 56.3, two at a time beside other work. Cold and warm results were
+The trace took 2.5 times less elapsed time, but more CPU time, because it is
+divided among processes. The closure has no speedup to report. The older version
+limits elapsed time and gave up on the busy host.
+
+A cold run, which builds the library first, had a p50 of 308.5 seconds and a
+p95 of 427.0, with several models at a time beside other work. Cold and warm results were
 identical for all 47.

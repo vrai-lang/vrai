@@ -1,4 +1,6 @@
 import Pilot
+import V11Slice
+import V11Span
 import B0V1Inventory
 import Lean.Util.CollectAxioms
 
@@ -13,10 +15,10 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   ``SemSystemV2.lower, `Frontend.Expanded.select, `SourceSem.reach, `SourceSem.findTrace,
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
-  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `Select]
+  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
-  `V11Witness, `LimitScan, `Witness, `Select]
+  `V11Witness, `V11Hint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -77,10 +79,12 @@ def release (root : Name) : Inspect Unit := do
   let (packet,needs,excluded) : Report.Packet × List Name × List Name ← match ← field "semantics" with
     | "v1.1" => do
       let c ← F0.V11.certificate "cert.json"
-      let replay := match c.failure, filters with
-        | some _, _ => ``F0.V11.broken_sound
-        | none, [] => ``F0.V11.closed_safe
-        | none, _ => ``F0.V11.closedC
+      let replay := match Report.route scope c.failure c.states.length, c.failure, filters with
+        | .slots, _, _ => ``F0.V11.Fast.safe
+        | .spans, _, _ => ``F0.V11.replayed
+        | .whole, some _, _ => ``F0.V11.broken_sound
+        | .whole, none, [] => ``F0.V11.closed_safe
+        | .whole, none, _ => ``F0.V11.closedC
       pure (⟨model,"v1.1","replay",scope,c.failure,c.states.length⟩,
         [``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look, replay], [])
     | _ => do

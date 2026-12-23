@@ -1,4 +1,5 @@
 import V11Fast
+import V11FastC
 import V11Cert
 
 /-!
@@ -38,7 +39,7 @@ is covered and `s_01` the proof about its root alone. -/
 def piece (kind at_ : String) : Name := .mkSimple (kind ++ "_" ++ at_)
 
 /-- What the commands need to know about a kind of table: how to write one node, and which
-theorems turn a computed check into a proof. `V11Induct` has a second kind. -/
+theorems turn a computed check into a proof. `V11Induct` has a third kind. -/
 structure Kind where
   /-- The namespace of `Covered`, `Covered.node`, `covered` and `cover`. -/
   space : Name
@@ -62,6 +63,14 @@ def states : Kind where
   check := ``step
   sound := ``step_sound
   context := [mkConst `program]
+
+/-- The same table under constraints. The environment has `context` in place of `program`. -/
+def bounded : Kind := { states with
+  space := `F0.V11.FastC
+  claim := ``FastC.Stepped
+  check := ``FastC.step
+  sound := ``FastC.step_sound
+  context := [mkConst `context] }
 
 def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
   let define (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
@@ -165,6 +174,9 @@ def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
 /-- `slice "slots.json" "01"` proves `c_01 : Covered program t_ t_01`, and `s_` for the state
 that follows the slice. It reads `program`, `t_` and `t_01` from the environment. -/
 elab "slice " path:str at_:str : command => states.slice path.getString at_.getString
+
+/-- `slicec` is `slice` for a model with constraints. -/
+elab "slicec " path:str at_:str : command => bounded.slice path.getString at_.getString
 
 /-- The hints of a whole small table, as one term. -/
 elab "slots% " path:str : term => do

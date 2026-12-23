@@ -1,47 +1,56 @@
-"""Check that this lane left every pinned, frozen and foreign file as it was in the base commit."""
+"""Two separate checks. The first holds on any tree, the second is about one lane.
+
+    python3 -B pins.py                      signed and frozen files have their recorded digests
+    python3 -B pins.py BASE PATH [PATH ...]  since commit BASE, only files under these paths differ
+
+A merged tree changes the files of several lanes, so it must pass the first check and has no single
+owner to name in the second.
+"""
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
-BASE = "8931142b3a64cd3d0e874f35813067667cdd6c1b"
-FRONTEND = "formal/experimental/f0/frontend/"
-OWNED = (f"{FRONTEND}v11/", f"{FRONTEND}statement_v11/")
-# The first evaluator for constraints. v1.1 replaced it, so its files may only go away.
-RETIRED = (f"{FRONTEND}constraints/", f"{FRONTEND}contract-design/SourceConstraints.lean")
+PINS = "formal/experimental/f0/frontend/review/pins.json"
 SIGNED = "formal/experimental/b0dep/b0-v1-source/"
-FROZEN = ["formal/experimental/semantics/SemFrame.lean", "formal/experimental/semantics/SemEval.lean"]
+FROZEN = ("formal/experimental/semantics/SemFrame.lean", "formal/experimental/semantics/SemEval.lean")
 
 
-def digest(path: str) -> str:
-    return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
-
-
-def git(*args: str) -> bytes:
-    return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT)
-
-
-def main() -> None:
-    pins = json.loads((ROOT / "formal/experimental/f0/frontend/review/pins.json").read_text())
-    if len(pins["inputs"]) != 33 or len(pins["frozen"]) != 2:
+def protected(root: Path) -> dict[str, str]:
+    """Every protected file and its recorded digest. The frozen files are among the inputs."""
+    pins = json.loads((root / PINS).read_text())
+    if len(pins["inputs"]) != 33 or len(pins["frozen"]) != 2 or not set(FROZEN) <= pins["inputs"].keys():
         raise SystemExit("unexpected pin set")
-    signed = {SIGNED + name: want for name, want in pins["frozen"].items()}
-    for path, want in {**pins["inputs"], **signed}.items():
-        if digest(path) != want:
-            raise SystemExit(f"pinned file changed: {path}")
-    for path in FROZEN:
-        if (ROOT / path).read_bytes() != git("show", f"{BASE}:{path}"):
-            raise SystemExit(f"frozen file changed: {path}")
-    changed = git("diff", "--no-ext-diff", "--name-only", "--no-renames", BASE).decode().splitlines()
-    changed += git("ls-files", "--others", "--exclude-standard").decode().splitlines()
-    gone = {p for p in changed if p.startswith(RETIRED) and not (ROOT / p).exists()}
-    outside = [p for p in changed if not p.startswith(OWNED) and p not in gone]
+    return pins["inputs"] | {SIGNED + name: want for name, want in pins["frozen"].items()}
+
+
+def digests(root: Path = ROOT) -> None:
+    changed = [path for path, want in protected(root).items() if (root / path).is_symlink()
+               or not (root / path).is_file()
+               or hashlib.sha256((root / path).read_bytes()).hexdigest() != want]
+    if changed:
+        raise SystemExit(f"protected files changed: {changed}")
+    print("33/33 pinned inputs, SemFrame.lean and SemEval.lean among them, and 2/2 signed inventories unchanged")
+
+
+def owned(base: str, paths: list[str]) -> None:
+    def git(*args: str) -> list[str]:
+        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT, text=True).splitlines()
+
+    changed = set(git("diff", "--no-ext-diff", "--name-only", "--no-renames", base, "--")
+                  + git("ls-files", "--others", "--exclude-standard"))
+    outside = sorted(p for p in changed if not any(p == own or p.startswith(own.rstrip("/") + "/") for own in paths))
     if outside:
-        raise SystemExit(f"changes outside this lane: {outside}")
-    print(f"33 pinned inputs, 2 signed inventories, {len(FROZEN)} frozen files unchanged; "
-          f"{len(set(changed) - gone)} changed files, all in v11/ or statement_v11/, and {len(gone)} retired")
+        raise SystemExit(f"changes outside {paths}: {outside}")
+    print(f"{len(changed)} files differ from {base}, all under {paths}")
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 2:
+        raise SystemExit("name the paths that may differ")
+    if sys.argv[1:]:
+        owned(sys.argv[1], sys.argv[2:])
+    else:
+        digests()

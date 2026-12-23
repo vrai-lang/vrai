@@ -9,11 +9,14 @@ receipt or policy accepts it.
 
 * The reader accepts model `model` of the decoded graph `graph`.
 * `scope` is `Full`, or lists every setting that the outcome does not cover,
-  such as fairness, properties or `expect`. `Full` means that nothing but the
-  constraints was taken out of the model.
+  such as fairness, properties, `rankings` or `expect`, an empty list too.
+  `Full` means that nothing but the constraints was taken out of the model.
 * `constraints` lists the occurrences of the state constraints in force.
 * `pending` lists the refinement requests, which stay open.
 * `outcome` is `safe`, or `violation` with a trace and a failure.
+
+`terminal` and `deadlock = false` are neither omitted nor constraints. They are
+part of the model that the outcome is about, like its invariants.
 
 Parsing and type checking of the source text are not part of a claim.
 

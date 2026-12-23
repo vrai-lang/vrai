@@ -47,19 +47,23 @@ def closure(goals: list[str]) -> dict[str, list[str]]:
 
 
 def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
-    """Compile stale modules only. A module is stale if its text or an import changed."""
+    """Compile stale modules only. A module is stale if its text or an import changed since."""
     src, lib, logs = out / "src", out / "lib", out / "log"
     graph = closure(goals)
     done: dict[str, bool] = {}
     env = dict(os.environ, LEAN_PATH=str(lib))
     failed = threading.Event()
 
+    def compiled(module: str) -> int:
+        return (lib / (module.replace(".", "/") + ".olean")).stat().st_mtime_ns
+
     def compile_one(module: str) -> bool:
         rel = module.replace(".", "/")
         target, copy, log = lib / f"{rel}.olean", src / f"{rel}.lean", logs / f"{module}.log"
         text = locate(module).read_bytes()
         fresh = target.exists() and copy.exists() and copy.read_bytes() == text
-        if fresh and not any(done[m] for m in graph[module]):
+        # An earlier build may have stopped between an import and this module, so compare times too.
+        if fresh and not any(done[m] or compiled(m) > compiled(module) for m in graph[module]):
             return False
         for path in (target, copy, log):
             path.parent.mkdir(parents=True, exist_ok=True)

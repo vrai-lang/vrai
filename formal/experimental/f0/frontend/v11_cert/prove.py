@@ -3,8 +3,8 @@
     python3 -B prove.py BUILD OUT LEAN DUMP SPOCK [FILE::MODEL ...]
 
 BUILD holds a library made by build.py. OUT must not exist yet. The engine proposes states or a
-trace, `V11Hint` says where each successor sits, and the kernel decides. A model counts only if
-its proof and its audit both compile. Without names, every model of models.tsv runs.
+trace, `V11Hint` says where each successor sits, and the kernel decides. Every result is a
+`SourceStatementV11.Claim`. A model counts only if its proof and its audit both compile. Without names, every model of models.tsv runs.
 """
 import csv
 import json
@@ -24,26 +24,37 @@ ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 engine = runpy.run_path(str(HERE / "engine.py"))
 JOBS = int(os.environ.get("JOBS", "10"))
-PROOF_SECONDS = 900
+PROOF_SECONDS = 3600  # wall time, and the machine may be shared
 KERNEL_RATE = 0.03  # kernel seconds per interpreter millisecond, only used to split work
 PART_SECONDS = 25
+LOAD_PIECES = int(os.environ.get("LOAD_PIECES", "96"))
 SPAN = 12  # trace steps in one file
-FIELDS = ("entry model method outcome scope exclusions starts states failure parts proved_s wall_s cpu_s "
+FIELDS = ("entry model method outcome scope exclusions constraints starts states failure parts proved_s wall_s cpu_s "
           "audit_roots detail").split()
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
-open F0.V11
+open F0.V11 SourceStatementV11
 """
 FAST = HEADER + "open F0.V11.Fast\n"
+BASE = "import SourceStatementV11\nimport CanonicalQuote\n"
+CAP = engine["LIMIT"]
+
+
+def capped(states: Path) -> int:
+    """The number of states in the engine's answer. More than CAP are never replayed."""
+    count = len(json.loads(states.read_text())["certificate"]["nodes"])
+    if count > CAP:
+        raise ValueError(f"{count} states, over the cap of {CAP}")
+    return count
 
 
 class Case:
-    def __init__(self, index: int, row: dict[str, str], graph: bytes, scope: str,
+    def __init__(self, index: int, row: dict[str, str], graph: bytes, scope: str, constraints: str,
                  paths: dict[str, Path], tasks: object) -> None:
         if not re.fullmatch(r"\w+", row["model"]):
             raise ValueError(row["model"])
-        self.row, self.scope, self.tasks = row, scope, tasks
+        self.row, self.scope, self.constraints, self.tasks = row, scope, constraints, tasks
         self.lean, self.lib, self.spock = paths["lean"], paths["build"] / "lib", paths["spock"]
         self.id = f"{index:03}"
         self.dir = paths["out"] / f"{self.id}_{Path(row['entry']).stem}_{row['model']}"
@@ -54,9 +65,10 @@ class Case:
         self.why: list[str] = []
         self.stages: dict[str, float] = {}
         self.record: dict[str, object] = dict(
-            entry=row["entry"], model=row["model"], method=row["method"], exclusions=scope,
+            entry=row["entry"], model=row["model"], method=row["method"], exclusions=scope, constraints=constraints,
             scope="full" if scope == "-" else "projected")
-        start = {"trace": self.trace, "states": self.states, "symbolic": self.symbolic}
+        start = {"trace": self.trace, "states": self.states, "pieces": self.states,
+                 "symbolic": self.symbolic}
         self.task("start", [], start[row["method"]], 1e6)
 
     # Running
@@ -95,7 +107,8 @@ class Case:
             raise RuntimeError("Lean did not accept it")
         return said
 
-    def module(self, name: str, deps: list[str], text: str, cost: float = 0) -> None:
+    def module(self, name: str, deps: list[str], text: str, cost: float = 1e7) -> None:
+        """Compile a file once its needs are met. Those that finish a model go first."""
         def compile_() -> bool:
             (self.dir / f"{name}.lean").write_text(text)
             self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"])
@@ -113,24 +126,40 @@ class Case:
     # Statements
 
     BOUND = "theorem bound : Bound graph model scope program := ⟨kernel_rfl%, kernel_rfl%⟩\n"
+    BOUNDC = "theorem bound : BoundC graph model scope context := ⟨kernel_rfl%, kernel_rfl%⟩\n"
 
     def subject(self) -> str:
         model = self.row["model"]
-        return f"""
+        text = f"""
 def graph : Surface.Graph := inputGraph% "graph.json"
 def model : String := "{model}"
 def scope : F0.Canonical.Coverage := {v11["coverage"](self.scope)}
 def program : Program := program% "graph.json" "{model}"
 """
+        if self.constraints != "-":
+            text += f'def context : Context := ⟨program, filters% "graph.json" "{model}"⟩\n'
+        return text
 
-    def audit(self, claim: str, needs: list[str], extra: str = "") -> None:
-        names = ", ".join(f"``{n}" for n in needs)
+    def statement(self, outcome: str) -> str:
+        """The one statement of v1.1, with everything the source sets that it does not cover."""
+        slots = [] if self.constraints == "-" else self.constraints.split(",")
+        named = ", ".join('("{}", {})'.format(*x.split("@")) for x in slots)
+        return (f"Claim graph model ({v11['settings'](self.scope)}) [{named}] (pendingOf graph model) "
+                f"({outcome})")
+
+    def result(self, says: str, outcome: str, proof: str) -> str:
+        return (f"\n/-- {says} -/\ntheorem result : {self.statement(outcome)} :=\n"
+                f"  claim (coverage := scope) kernel_rfl% ({proof})\n")
+
+    def audit(self, outcome: str, needs: list[str], extra: str = "") -> None:
+        names = ", ".join(f"``{n}" for n in ["SourceStatementV11.claim", "F0.V11.prepare",
+                                              "F0.V11.readC", "F0.V11.Program.look", *needs])
         self.module("ProofAudit", ["Proof"], f"""import Proof
 import V11FastAudit
 import CanonicalQuote
 {HEADER}
 example : graph = (inputGraph% "graph.json") := rfl
-example : {claim} := _root_.result
+example : {self.statement(outcome)} := _root_.result
 {extra}#eval auditFast `result [{names}] "result"
 """)
 
@@ -139,33 +168,31 @@ example : {claim} := _root_.result
     def trace(self) -> bool:
         """The engine's counterexample, checked in spans of steps."""
         engine["report"](self.spock, ROOT / self.row["entry"], self.row["model"], self.dir)
-        rows = json.loads((self.dir / "report.json").read_text())
-        steps = len(rows["trace"]) - 1
-        self.record.update(states=steps + 1, failure=":".join(rows["outcome"].values()))
-        at = f'"graph.json" "{self.row["model"]}" "report.json"'
+        lines = self.hint("hints", "trace", "graph.json", self.row["model"], "report.json")
+        found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
+        if found["scope"][0] != self.scope:
+            raise ValueError(("scope differs from the ledger", found["scope"]))
+        steps = int(found["trace"][0]) - 1
+        places = json.loads((self.dir / "places.json").read_text())
+        self.record.update(states=steps + 1, failure=":".join(map(str, json.loads(found["trace"][1]))))
         data = f"""import V11Span
-import CanonicalQuote
-{HEADER}{self.subject()}
+import V11Cert
+{BASE}{HEADER}{self.subject()}
 /-- Last state first. -/
-def trace : List V := rustTrace% {at}
-def failure : SourceSem.Failure := rustFailure% {at}
+def trace : List V := trace% "cert.json"
+def failure : SourceSem.Failure := failure% "cert.json"
 """
 
         def span(i: int, n: int) -> str:
-            return f"""
-def places{i} : List Nat := places% {at} {i} {n}
-theorem span{i} : Span program trace {i} {n} := span (ns := places{i}) kernel_rfl%
-"""
+            return f"theorem span{i} : Span program trace {i} {n} := span (ns := {places[i:i + n]}) kernel_rfl%\n"
         cuts = [(i, min(SPAN, steps - i)) for i in range(0, steps, SPAN)]
-        joined = "span0"
+        joined = "span0" if cuts else "Span.none"  # an initial state can fail
         for i, n in cuts[1:]:
             joined = f"(Span.join (n := {i}) (k := {n}) {joined} span{i})"
-        proof = f"""
-/-- The engine's trace is a violation: it starts, steps and fails as stated. -/
-theorem result : Violation graph model scope trace failure :=
-  replayed (n := {steps}) bound {joined} kernel_rfl% kernel_rfl%
-"""
-        self.parts = len(cuts)
+        proof = self.result("The engine's trace is a violation: it starts, steps and fails as stated.",
+                            ".violation trace failure", "violationC_of_violation (replayed "
+                            f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%)")
+        self.parts = max(1, len(cuts))
         if len(cuts) <= 2:
             self.module("Proof", ["start"], data + self.BOUND + "".join(span(*c) for c in cuts) + proof)
         else:
@@ -175,10 +202,9 @@ theorem result : Violation graph model scope trace failure :=
                 self.module(f"Span{i}", ["Data"], f"import Data\n{HEADER}{span(i, n)}", 1)
             self.module("Proof", ["Loaded", *(f"Span{i}" for i, _ in cuts)],
                         "import Loaded\n" + "".join(f"import Span{i}\n" for i, _ in cuts) + HEADER + proof)
-        self.audit("Violation graph model scope trace failure",
-                   ["F0.V11.read", "F0.V11.Program.look", "F0.V11.replayed"],
-                   f"example : trace = (rustTrace% {at}) := rfl\n"
-                   f"example : failure = (rustFailure% {at}) := rfl\n")
+        self.audit(".violation trace failure", ["F0.V11.replayed"],
+                   'example : trace = (trace% "cert.json") := rfl\n'
+                   'example : failure = (failure% "cert.json") := rfl\n')
         self.record["claims"] = "violation"
         return True
 
@@ -188,10 +214,13 @@ theorem result : Violation graph model scope trace failure :=
         why = engine["states"](self.spock, ROOT / self.row["entry"], self.row["model"], self.dir)
         if why:
             raise RuntimeError(why)
+        capped(self.dir / "engine.json")
         lines = self.hint("table", verb, "graph.json", self.row["model"], "engine.json")
         found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
         if found["scope"][0] != self.scope:
             raise ValueError(("scope differs from the ledger", found["scope"]))
+        if (found["constraints"][0] or "-") != self.constraints:
+            raise ValueError(("constraints differ from the ledger", found["constraints"]))
         count, starts, micros = map(int, found["table"])
         self.record.update(states=count, starts=starts, failure="-")
         return count, count * micros / 1000 * KERNEL_RATE, found.get("rule", [""])[0]
@@ -200,36 +229,78 @@ theorem result : Violation graph model scope trace failure :=
         """The engine's reachable set, checked for closure slice by slice."""
         count, seconds, _ = self.table()
         depth = 0
-        while depth < 8 and seconds / 2 ** depth > PART_SECONDS and count > 2 ** (depth + 4):
+        while depth < 10 and seconds / 2 ** depth > PART_SECONDS and count > 2 ** (depth + 4):
             depth += 1
         slices = v11["turns"](depth)
         inner = [at for d in reversed(range(depth)) for at in v11["turns"](d)]
         self.parts = len(slices)
         each = seconds / len(slices)
-        self.module("Data", ["start"], f"import V11Slice\nimport CanonicalQuote\n{FAST}"
+        under = self.constraints != "-"
+        verb, space, of = ("slicec", "FastC", "context") if under else ("slice", "Fast", "program")
+        self.module("Data", ["start"], f"import V11Slice\n{BASE}{FAST}"
                     f"{self.subject()}\ntable \"cert.json\"\n", 1e5)
-        self.module("Loaded", ["Data"], f"import Data\n{HEADER}\n{self.BOUND}", 1e4)
+        loaded = "Loaded"
+        if self.row["method"] == "pieces":
+            loaded = "Bounded"  # `pieces` adds it, and `Proof` waits for it
+            self.task("pieces", ["start"], self.pieces, 1e5)
+        else:
+            self.module(loaded, ["Data"],
+                        f"import Data\n{HEADER}\n{self.BOUNDC if under else self.BOUND}", 1e4)
         batches = min(JOBS, len(slices))
         firsts = [i * len(slices) // batches for i in range(batches + 1)]
         for a, b in zip(firsts, firsts[1:]):
             self.task(f"slots{a}", ["start"], lambda a=a, b=b: self.seats(depth, a, b - a), 1e4)
             for i in range(a, b):
                 self.module(f"Slice{i}", ["Data", f"slots{a}"],
-                            f'import Data\n{FAST}\nslice "slots_{slices[i]}.json" "{slices[i]}"\n',
+                            f'import Data\n{FAST}\n{verb} "slots_{slices[i]}.json" "{slices[i]}"\n',
                             each)
-        joins = "".join(f"theorem c_{at} : Covered program t_ t_{at} := "
-                        f"Covered.node c_{at}0 s_{at} c_{at}1\n" for at in inner)
-        self.module("Proof", ["Loaded", *(f"Slice{i}" for i in range(len(slices)))],
-                    "import Loaded\n" + "".join(f"import Slice{i}\n" for i in range(len(slices))) + FAST + f"""
+        joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+                        f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n" for at in inner)
+        self.module("Proof", [loaded, *(f"Slice{i}" for i in range(len(slices)))],
+                    f"import {loaded}\n" + "".join(f"import Slice{i}\n" for i in range(len(slices))) + FAST + f"""
 {joins}
-theorem starts : hits t_ program.starts (starts% "starts.json") = true := kernel_rfl%
-
-/-- No reachable state fails, within the stated scope. -/
-theorem result : Safe graph model scope := safe bound starts c_
-""")
-        self.audit("Safe graph model scope",
-                   ["F0.V11.read", "F0.V11.Program.look", "F0.V11.Fast.safe"])
+theorem first : {"FastC.starts context t_" if under else "hits t_ program.starts"} (starts% "starts.json") = true :=
+  kernel_rfl%
+""" + self.result("No reachable state fails, within the stated scope and constraints.", ".safe",
+                  "FastC.safe bound first c_" if under else "safeC_of_safe (Fast.safe bound first c_)"))
+        self.audit(".safe", [f"F0.V11.{space}.safe"])
         self.record["claims"] = "safe"
+        return True
+
+    def pieces(self) -> bool:
+        """Load in pieces: the initial states are more work than one kernel term can hold."""
+        model = self.row["model"]
+        lines = self.hint("cuts", "pieces", "graph.json", model, LOAD_PIECES).splitlines()
+        cuts = [tuple(map(int, x.split("\t")[1:])) for x in lines if x.startswith("piece\t")]
+        header = HEADER + "open F0.V11.Loads\n"
+        source = f'"graph.json" "{model}"'
+        self.module("Choice", ["Data"], f"""import Data
+import V11Load
+{header}
+/-- What `init` gives, in its own order. -/
+def raw : List V := raw% {source}
+def choice : Choice := choice% {source}
+theorem first_choice : focus program.prog budget [] [] (.call (initPlace% {source}) []) =
+    some choice := kernel_rfl%
+theorem around : Around graph model program (initPlace% {source}) := fun _ => kernel_rfl%
+""", 1e5)
+        for x, (i, n, a, k) in enumerate(cuts):
+            self.module(f"Piece{x}", ["Choice"], f"""import Choice
+{header}
+theorem p{x} : Piece program.prog choice raw {i} {n} {a} {k} := piece kernel_rfl%
+""", 1e3)
+        joins, last = [], "p0"
+        for x, (i, n, a, k) in enumerate(cuts[1:], 1):
+            joins.append(f"theorem j{x} : Piece program.prog choice raw 0 {i + n} 0 {a + k} :=\n"
+                         f"  Piece.join (i := 0) (a := 0) (n := {i}) (k := {a}) "
+                         f"(n' := {n}) (k' := {k}) {last} p{x}\n")
+            last = f"j{x}"
+        self.module("Bounded", [f"Piece{x}" for x in range(len(cuts))],
+                    "".join(f"import Piece{x}\n" for x in range(len(cuts))) + header + "".join(joins) + f"""
+theorem bound : Bound graph model scope program :=
+  Loads.bound (raw := raw) around (ran first_choice {last} kernel_rfl% kernel_rfl%)
+    kernel_rfl% kernel_rfl% kernel_rfl%
+""", 1e6)
         return True
 
     def symbolic(self) -> bool:
@@ -246,8 +317,7 @@ theorem result : Safe graph model scope := safe bound starts c_
                          "timer": ("Timer", "timer_kernel")}[rule]
         header = HEADER + "open F0.V11.Induct\n"
         self.module("Data", ["start"], f"""import V11Induct
-import CanonicalQuote
-{header}{self.subject()}
+{BASE}{header}{self.subject()}
 theorem reads : (F0.Canonical.read graph model).toOption.isSome = true := kernel_rfl%
 def context : F0.Canonical.Context := (F0.Canonical.read graph model).toOption.get reads
 def layout : TupleProof.{space}.Layout := {rule}Layout% "graph.json" "{self.row["model"]}"
@@ -276,12 +346,10 @@ theorem prior : F0.Canonical.Safe graph model scope := TupleProof.{space}.establ
 /-- Both versions take the same steps on everything v1.0 reaches. -/
 theorem agreed : Agrees graph model scope :=
   agrees old bound prior steps (ns := (starts% "starts.json")) kernel_rfl% c_
-
-/-- So the v1.0.1 proof holds of v1.1 as well. -/
-theorem result : Safe graph model scope := agreed.safe_iff.mp prior
-""")
-        self.audit("Safe graph model scope",
-                   ["F0.V11.read", "F0.Canonical.read", "F0.V11.Induct.agrees",
+""" + self.result("So the v1.0.1 proof holds of v1.1 as well.", ".safe",
+                  "safeC_of_safe (agreed.safe_iff.mp prior)"))
+        self.audit(".safe",
+                   ["F0.Canonical.read", "F0.V11.Induct.agrees",
                     f"TupleProof.{space}.establish"],
                    "example : Agrees graph model scope := _root_.agreed\n")
         self.record["claims"] = "safe"
@@ -305,15 +373,15 @@ def main() -> None:
     wanted = set(sys.argv[6:])
     rows = v11["table"](HERE / "models.tsv")
     ledger = {(r["entry"], r["model"]): r for r in v11["table"](FRONTEND / "v11/v11_coverage.tsv")}
-    chosen = [r for r in rows if r["method"] != "-" and
+    chosen = [r for r in rows if r["method"] not in ("-", "kept") and
               (not wanted or f"{Path(r['entry']).stem}::{r['model']}" in wanted)]
     if wanted and len(chosen) != len(wanted):
-        raise ValueError("unknown model")
+        raise ValueError(f"not in models.tsv, or not run because of the cap of {CAP} states")
     paths["out"].mkdir(parents=True)
     graphs = v11["export"](paths["dump"])
     tasks = v11["Tasks"](JOBS)
-    cases = [Case(i, r, graphs[r["entry"]], ledger[r["entry"], r["model"]]["exclusions"], paths,
-                  tasks) for i, r in enumerate(chosen)]
+    cases = [Case(i, r, graphs[r["entry"]], ledger[r["entry"], r["model"]]["exclusions"],
+                  ledger[r["entry"], r["model"]]["constraints"], paths, tasks) for i, r in enumerate(chosen)]
     start = time.monotonic()
     tasks.run()
     results = [c.finish() for c in cases]

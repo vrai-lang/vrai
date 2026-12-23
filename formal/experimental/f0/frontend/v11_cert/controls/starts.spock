@@ -1,0 +1,41 @@
+// Small models about initial states, for `controls.py`.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    // The guard drops 2, so four choices give three states.
+    action spread() -> State {
+        any x in {1, 2, 3, 4} {
+            require x != 2;
+            State { x: x }
+        }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn small(self) -> Bool {
+        self.x < 9
+    }
+
+    fn one(self) -> Bool {
+        self.x == 1
+    }
+}
+
+// Holds.
+model spread {
+    init = State::spread;
+    next = State::stay;
+    invariants = [State::small];
+}
+
+// An initial state fails, so the trace has no step.
+model at_once {
+    init = State::spread;
+    next = State::stay;
+    invariants = [State::small, State::one];
+}
