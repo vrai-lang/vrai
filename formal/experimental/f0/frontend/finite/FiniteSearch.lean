@@ -21,18 +21,19 @@ def describe : Gap → String
 -- Evaluated by the elaborator. Only the literal witness crosses into replay.
 def propose (g : Surface.Graph) (m : String) (fuel : Nat) : Except String Witness := do
   let p ← Integrated.read g m
-  let .ready c _ := load p.graph m | throw "load drift"
-  let tr := findTrace p.graph m fuel
+  let some d := SemSystemV2.lower p.graph m | throw "unsupported: match admission"
+  let .ready c _ := load d m | throw "load drift"
+  let tr := findTrace d m fuel
   if let v :: _ := tr then
     match diagnose c v with
-    | .ok (some f) => return ⟨exclusions p, tr, some f⟩
+    | .ok (some f) => return ⟨policy, exclusions p, tr, some f⟩
     | .gap .fuel => throw "limit: evaluator fuel"
     | .gap gap => throw ("unsupported: " ++ describe gap)
     | _ => throw "diagnostic drift"
-  let states := (reach p.graph m fuel).eraseDups
+  let states := (reach d m fuel).eraseDups
   if states.length > fuel then throw "limit: state count"
-  unless checkSafe p.graph m states do throw "limit: incomplete exploration"
-  return ⟨exclusions p, states, none⟩
+  unless checkSafe d m states do throw "limit: incomplete exploration"
+  return ⟨policy, exclusions p, states, none⟩
 
 def input : IO Surface.Graph := do
   IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "graph.json") >>= Surface.decodeGraph)
