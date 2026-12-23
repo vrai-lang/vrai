@@ -3,15 +3,15 @@
 
 # Compile the v1.1 modules and everything they import, warnings as errors.
 build build lean:
-    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse CanonicalQuote
+    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse CanonicalQuote SourceStatementV11
 
 # Search, prove and audit all 294 identities. Writes OUT/v11_coverage.tsv.
-prove build out lean dump:
-    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+prove build out lean dump spock:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
 # The same for some models, named as file::model.
-prove-some build out lean dump +models:
-    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+prove-some build out lean dump spock +models:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}" {{models}}
 
 # Break every rule, certificate field and audit check in turn.
 controls build out lean dump:
@@ -21,7 +21,8 @@ controls build out lean dump:
 edges build out lean dump spock:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
-# Pinned v1.0 inputs, frozen semantics and signed inventories are byte-identical to the base.
+# Pinned v1.0 inputs, frozen semantics and signed inventories are byte-identical to the base,
+# and nothing changed outside v11/ and statement_v11/ but the retired constraints lane.
 pins:
     python3 -B pins.py
 

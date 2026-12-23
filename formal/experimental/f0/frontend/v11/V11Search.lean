@@ -1,4 +1,4 @@
-import V11Cert
+import V11Witness
 import Std.Data.TreeMap
 
 /-!
@@ -16,6 +16,8 @@ inductive Found where
   /-- Last state first. -/
   | failed (trace : List V) (failure : Failure) (seen : Nat)
   | gap (why : Gap) (at_ : V)
+  /-- The constraints exclude a state that breaks an invariant. Neither verdict holds. -/
+  | hidden (trace : List V)
   | large (seen : Nat)
 
 instance : Inhabited Found := ⟨.large 0⟩
@@ -27,22 +29,37 @@ partial def traceOf (seen : Seen) (v : V) : List V :=
   | some w => v :: traceOf seen w
   | none => [v]
 
-partial def bfs (p : Program) (limit : Nat) : List V → List V → Seen → Found
+/-- The new states among `ws` that the constraints admit, or why the search must stop. -/
+def sift (c : Context) (from_ : Option V) (seen : Seen) (next : List V) :
+    List V → Except Found (List V × Seen)
+  | [] => .ok (next, seen)
+  | w :: ws =>
+    if seen.contains w then sift c from_ seen next ws else
+    match c.base.admits c.filters w with
+    | .ok true => sift c from_ (seen.insert w from_) (w :: next) ws
+    | .ok false => if c.base.sound w then sift c from_ seen next ws
+      else .error (.hidden (w :: (from_.map (traceOf seen)).getD []))
+    | .fault => .error (.gap (.frame "constraint faults") w)
+    | .gap g => .error (.gap g w)
+
+partial def bfs (c : Context) (limit : Nat) : List V → List V → Seen → Found
   | [], [], seen => .closed seen.keys
-  | [], next, seen => bfs p limit next.reverse [] seen
+  | [], next, seen => bfs c limit next.reverse [] seen
   | v :: rest, next, seen =>
     if seen.size > limit then .large seen.size else
-    match p.look v with
+    match c.base.look v with
     | .gap g => .gap g v
     | .fault => .gap (.frame "look") v
     | .ok (_, some f) => .failed (traceOf seen v) f seen.size
-    | .ok (ws, none) =>
-      let (next, seen) := ws.foldl (fun (next, seen) w =>
-        if seen.contains w then (next, seen) else (w :: next, seen.insert w (some v))) (next, seen)
-      bfs p limit rest next seen
+    | .ok (ws, none) => match sift c (some v) seen next ws with
+      | .ok (next, seen) => bfs c limit rest next seen
+      | .error found => found
 
-def explore (p : Program) (limit : Nat) : Found :=
-  bfs p limit p.starts [] (p.starts.foldl (·.insert · none) ∅)
+def explore (c : Context) (limit : Nat) : Found :=
+  match sift c none ∅ [] c.base.starts with
+  | .ok ([], _) => .gap (.frame "no start satisfies the constraints") default
+  | .ok (next, seen) => bfs c limit next.reverse [] seen
+  | .error found => found
 
 /-- Every state v1.0 reaches, in the order of embeddings, past failures as well. -/
 partial def bfsOld (c : F0.Canonical.Context) (limit : Nat) :
@@ -82,23 +99,44 @@ def scopeText : F0.Canonical.Coverage → String
     String.intercalate "," (excluded.map (fun (k, i) => s!"{k}@{i}") ++
       pending.map fun (i, a, b) => s!"refines@{i}:{path a}:{path b}")
 
-/-- `search <graph> <model> <limit>` writes `cert.json`, and `old.json` when v1.0 also closes
-the model. It prints one tab-separated line and exits with 0 only if it wrote a certificate. -/
+/-- Check the engine's trace as a proof would. The failure is ours: the engine's is not read. -/
+def follow (c : Context) (tr : List V) : Found :=
+  match tr with
+  | [] => .gap (.frame "empty witness") default
+  | v :: _ => match c.base.diagnostic v with
+    | .ok (some f) => if brokenC c tr f then .failed tr f tr.length
+      else .gap (.frame "the witness is no trace of the model") v
+    | .ok none => .gap (.frame "the witness ends in a clean state") v
+    | .fault => .gap (.frame "look") v
+    | .gap g => .gap g v
+
+/-- `search <graph> <model> <limit> [witness]` writes `cert.json`, and `old.json` when v1.0 also closes
+the model. A witness is the engine's JSON report, and its trace replaces the search. It prints one tab-separated line and exits with 0 only if it wrote a certificate. -/
 def main (args : List String) : IO UInt32 := do
-  let [graph, model, limit] := args | throw (.userError "usage: graph model limit")
+  let (graph, model, limit, witness) ← match args with
+    | [g, m, l] => pure (g, m, l, none)
+    | [g, m, l, w] => pure (g, m, l, some w)
+    | _ => throw (.userError "usage: graph model limit [witness]")
   let g ← graphFile graph
   let limit := limit.toNat!
-  let p ← match F0.V11.read g model with
-    | .ok p => pure p
+  let c ← match readC g model with
+    | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
+  let p := c.base
+  let at_ := c.filters.map fun k => s!"{k.setting.1}@{k.setting.2}"
+  unless at_.isEmpty do IO.println s!"constraints\t{String.intercalate "," at_}"
   IO.println s!"scope\t{scopeText p.scope}\t{p.starts.length}"
-  if let .ok c := F0.Canonical.read g model then
+  -- The runner may stop a long search. It must still learn that the model loads.
+  (← IO.getStdout).flush
+  if let (none, .ok c) := (witness, F0.Canonical.read g model) then
     let start := c.starts.foldl (fun s v => s.insert (embed v) v) ∅
     if let some vs := bfsOld c limit c.starts start then
       IO.FS.writeFile "old.json" (Lean.Json.arr (vs.map valJson).toArray).compress
   let write := fun (c : Certificate) => IO.FS.writeFile "cert.json" (c.toJson.compress ++ "\n")
   let begin_ ← IO.monoMsNow
-  let found := explore p limit
+  let found ← match witness with
+    | none => pure (explore c limit)
+    | some path => do pure (follow c (← engineTrace g model path))
   match found with
   | .closed vs =>
     write ⟨model, none, vs⟩
@@ -106,6 +144,7 @@ def main (args : List String) : IO UInt32 := do
   | .failed tr f _ =>
     write ⟨model, some f, tr⟩
     IO.println s!"violation\t{tr.length}\t{(← IO.monoMsNow) - begin_}"; return 0
+  | .hidden tr => IO.println s!"hidden\t{tr.length}"; return 1
   | .gap g _ => IO.println s!"gap\t{gapText g}"; return 1
   | .large n => IO.println s!"large\t{n}"; return 1
 

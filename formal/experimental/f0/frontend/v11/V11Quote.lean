@@ -1,5 +1,4 @@
-import V11System
-import V11Replay
+import V11Constrain
 import SemQuote
 import Lean.Elab.Command
 
@@ -41,6 +40,9 @@ partial def Ty.quote : Ty → Expr
   | .int => mkConst ``Ty.int
   | .nat => mkConst ``Ty.nat
   | .rat => mkConst ``Ty.rat
+  | .char => mkConst ``Ty.char
+  | .text => mkConst ``Ty.text
+  | .float w => mkApp (mkConst ``Ty.float) (mkRawNatLit w)
   | .range a b => mkApp2 (mkConst ``Ty.range) (toExpr a) (toExpr b)
   | .bits s w => mkApp2 (mkConst ``Ty.bits) (toExpr s) (mkRawNatLit w)
   | .data i => mkApp (mkConst ``Ty.data) (mkRawNatLit i)
@@ -113,6 +115,8 @@ instance : ToExpr Act := ⟨Act.quote, act⟩
 
 deriving instance ToExpr for Prog
 deriving instance ToExpr for Program
+deriving instance ToExpr for Constraint
+deriving instance ToExpr for Context
 
 partial def Tree.quote : Tree → Expr
   | .leaf => mkConst ``Tree.leaf

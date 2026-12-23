@@ -117,7 +117,7 @@ model order_stop {
     invariants = [State::stops_first];
 }
 
-// Holds in the engine. Here it has no verdict of either kind.
+// Holds.
 model late_fault {
     init = State::zero;
     next = State::wrap;
