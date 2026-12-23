@@ -1,4 +1,4 @@
-import TupleDischarge
+import MapDischarge
 import SemQuote
 import Lean.Util.CollectAxioms
 

@@ -1,4 +1,4 @@
-# #557 finite maps, CP2 stop
+# #557 finite map induction
 
 Run the [finite-maps recipe](../justfile) with a fresh output directory,
 the lane guard, Lean 4.37.0 and the AST dumper. It builds the 54 existing
@@ -33,32 +33,50 @@ an extracted write changed to Aborted, and a synthetic Aborted/Working/Committed
 row rejected by the real predicate. No reachability claim follows from that row.
 [TupleMapAudit](TupleMapAudit.lean) checks 14 transitive axiom closures.
 
-## What remains
+## CP3–4 source induction
 
-The direct `prove_tuple` attempt on `three_rms` is **unsupported**.
-`boundary` checks that the ordinary reader rejects the map schema, the new
-prefix succeeds, and the existing request and action readers each fail
-independently for every layout. The prefix does not issue a safety theorem.
+Run the [map-induction recipe](../justfile) to build the CP2 probes and five
+additional modules. The [census](../census/README.md) uses the same strategy
+with fresh quoted inputs. The CP2 probe still tests the original integer
+and atom reader in isolation. Importing [MapDischarge](MapDischarge.lean)
+adds the map fallback to `prove_tuple`. The private contract keeps its
+original imports. The intended consumer is the certification driver's
+experimental safety strategy, pending reviewed map admission and statement
+binding. This pilot creates no receipt.
 
-1. Compile the pairwise `all` in `consistent` (lines 47–49), including
-   Boolean negation and indexed constructor equality. Check ordered,
-   short-circuit predicate evaluation against the source.
-2. Compose the quantified and nested choices and parameterized calls
-   (lines 25–45), including both `decide` stores, membership and the two
-   quantified helpers (lines 17–23). Preserve disabled branches, fault
-   behavior and raw step order before deduplication.
-3. Lift the map layout through the tuple induction bridge and discharge
-   consistency preservation per enabled store. Preparing introduces neither
-   conflicting value. Committing requires no Aborted cell and aborting
-   requires no Committed cell. This suggests the requested invariant alone
-   suffices. Deadlock checking is disabled in the model.
+[MapRead](MapRead.lean) handles one requested exclusion over ordered key
+pairs and requires deadlock checking to be off. A typed key choice wraps
+a choice of one-argument methods. Methods contain either a single guarded
+store or a choice of guarded stores. Local guards compare a cell with a
+constructor or test membership in a constant set. An optional helper
+requires every cell to differ from a constructor or equal one of two
+constructors. The reader resolves field names, binders, calls and literals
+from the source. Its output alone establishes no safety result.
 
-Estimated proof work for this fixture is nine ordered predicate pairs and
-nine guarded store instances (three keys times three arms). A direct
-preservation expansion gives 81 pair checks. Four pairs per store are
-untouched, leaving 45 checks involving the written key after reuse.
-These are structural estimates, not measured solver costs. The main
-uncertainty is kernel reduction of nested source choices and helper calls.
-The certification driver's experimental safety strategy would need a
-complete checked source bridge and reviewed map admission before use.
-The current census, private contract and driver remain unchanged.
+`Plan.source` checks the entire predicate list and raw source step on open
+tuple columns by definitional equality. This covers argument binding,
+short-circuit evaluation, disabled arms, faults, gaps, order and duplicates.
+[MapProof](MapProof.lean) proves that valid rows yield defined guards and
+fault-free runs. The proof uses `F0.safe` with the requested exclusion and
+the map representation invariant. It requires exact initialization and
+proves all emitted rows satisfy the invariant before deduplication.
+
+For each ordered pair mentioning the written key, `Arm.check` must exclude
+one side of the forbidden pair. The new constructor can exclude a value
+on the written key. A universal helper can exclude one on an unchanged
+key. This sufficient test may fail on safe models. The `unaffected` lemma
+transfers all other pairs from the old row.
+
+[MapPilot](MapPilot.lean) proves source safety for unchanged
+`tcommit.spock::three_rms` with no supplied strengthening. Its coverage
+theorem counts three keys times three stores times five affected pairs,
+giving 45 preservation checks. The other 36 follow from `unaffected`.
+No proof rule depends on the model, method names or number of managers.
+
+* Removing the second nested alternative leaves the smaller plan's checks
+  true but breaks raw step equality at the initial row.
+* Removing the universal guard on abort in a scratch export preserves
+  source agreement but fails preservation. The kernel checks a five-step
+  violation of slot zero and rejects that trace on the original graph.
+
+[MapAudit](MapAudit.lean) checks 11 additional transitive axiom closures.

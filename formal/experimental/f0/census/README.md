@@ -1,37 +1,33 @@
-# #557 tuple induction census with finite atoms
+# #557 tuple induction census with finite maps
 
-Baseline census revision `7e04d16b972303a3e300f09b6df1154d7a73ce4f`.
+Baseline census revision `d12c3588ddb78c2ca6d2b9e5f667711521a7fde0`.
 The [induction-census recipe](../justfile) takes a fresh absolute output
 directory under `/private/tmp`, the lane guard, stock Lean 4.37.0 and the
-`ast_dump` executable. It first rebuilds the 54 pilot modules, including all
-11 tuple successes, 10 controls and 102 audited roots. The census uses
+`ast_dump` executable. It first rebuilds the 62 pilot modules, including all
+12 tuple successes, 15 control groups and 127 audited roots. The census uses
 none of those theorems as answers.
 
 | Entry directory | Files | Identities | Safe | Unsupported | Unresolved | Resource-limited | Replayed violation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | spock/examples | 28 | 63 | 0 | 63 | 0 | 0 | 0 |
-| spock/specs | 138 | 231 | 3 | 228 | 0 | 0 | 0 |
-| Total | 166 | 294 | 3 | 291 | 0 | 0 | 0 |
+| spock/specs | 138 | 231 | 4 | 227 | 0 | 0 | 0 |
+| Total | 166 | 294 | 4 | 290 | 0 | 0 | 0 |
 
 All 166 source and export hashes and all 294 identities match the baseline.
-Only the asynchronous interface changed status.
+Only transaction commit changed status. All 290 remaining refusals match.
 
 | Identity | Baseline | Current proof time |
 | --- | --- | ---: |
-| `spock/specs/asynch_interface.spock::three_data` | Unsupported (atom field) | 2,356 ms |
-| `spock/specs/hour_clock.spock::hc` | Safe | 1,650 ms |
-| `spock/specs/two_phase_handshake.spock::mc` | Safe | 1,803 ms |
+| `spock/specs/asynch_interface.spock::three_data` | Safe | 2,335 ms |
+| `spock/specs/hour_clock.spock::hc` | Safe | 1,610 ms |
+| `spock/specs/tcommit.spock::three_rms` | Unsupported (map field) | 2,312 ms |
+| `spock/specs/two_phase_handshake.spock::mc` | Safe | 1,798 ms |
 
-All three source safety proofs used exactly `propext`, `Classical.choice`
-and `Quot.sound`. The interface checks the generated range slot across six
-starts and all three send choices. No loader outcomes changed. The tuple
-reader now diagnoses three maps and one sequence at the field type check.
-`die_hard` passes the range check and stops at a state-dependent local in
-arm 4 (zero-based).
-
-The separate pilot build timed `interface_safe` at 2,377 ms. Synthetic
-fixtures and scratch mutations are outside the corpus.
-See [the proof boundary and controls](../generic/README.md).
+All four source safety proofs used exactly `propext`, `Classical.choice`
+and `Quot.sound`. The separate pilot build timed the transaction commit
+proof at 2,252 ms, the omitted alternative at 432 ms and the weakened
+guard at 2,659 ms. Synthetic fixtures and scratch mutations are outside
+the corpus. See [finite map induction](../generic/finite-maps.md).
 
 ## Evidence and interpretation
 
@@ -42,7 +38,8 @@ See [the proof boundary and controls](../generic/README.md).
   against the exporter's model list. Imported declarations are not counted
   again. Parsing, exporting and the admission scan are outside the kernel.
 * [models.tsv](models.tsv) has one row per entry path and declared model.
-  [Census.lean](Census.lean) runs `TupleProof.read g m none` on every row.
+  [Census.lean](Census.lean) tries `TupleProof.read g m none` and
+  falls back to [readMap](../generic/MapRead.lean) on refusal.
   A failed read is diagnosed from `SourceSem.load`, then in the order of
   [tuple extraction](../generic/TupleRead.lean#L137-L181). Detail gives
   offending tags in source order, a byte span, a field, a count or a method.
@@ -52,7 +49,7 @@ See [the proof boundary and controls](../generic/README.md).
   with the requested slots, 4 million heartbeats, depth 8192, one thread and
   4096 MiB. The run requires both a successful exit and a transitive axiom
   audit. See `census/Census.log`, `census/Model80.{json,lean,log}` (interface),
-  `census/Model181.{json,lean,log}` (clock)
+  `census/Model181.{json,lean,log}` (clock), `census/Model273.{json,lean,log}` (commit)
   and `census/Model280.{json,lean,log}` (handshake)
   under the output directory. Times vary across runs.
 * Failed induction gives no counterexample. Only a separate checked replay
@@ -64,7 +61,7 @@ See [the proof boundary and controls](../generic/README.md).
 
 ## First refusals
 
-The loader stopped 285 identities. Nine reached extraction, where six
+The loader stopped 285 identities. Nine reached extraction, where five
 stopped. Each row contributes to exactly one count.
 
 | Loader gap | Count |
@@ -88,7 +85,7 @@ A later check can still fail. These remaining extensions were not tested.
 
 | Tuple change | Identities at that check | Further obstacles visible in source |
 | --- | ---: | --- |
-| Map fields | 3 | Both lost_update models and tcommit need indexed updates, constructors and parameterized actions. |
+| Mixed map layouts | 2 | Both lost_update models combine an integer with two maps and update fields simultaneously. |
 | Sequence field | 1 | generic_pipeline also uses higher-order operations. |
 | State-dependent local | 1 | die_hard also uses min and record shorthand. |
 | Match in next | 1 | fair_recovery::plant also needs nested choice, action arguments and a self branch. |

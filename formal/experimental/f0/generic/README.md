@@ -2,7 +2,8 @@
 
 Run the [generic-induction recipe](../justfile) with a fresh output directory,
 lane guard, Lean binary and AST dumper. It builds the previous pilots and then
-ten tuple modules. The intended consumer is the certification driver's
+ten tuple modules. The [finite map extension](finite-maps.md) adds a separate
+proof strategy for quantified pair exclusions. The intended consumer is the certification driver's
 experimental safety strategy. Integration would require checked input and
 certificate handling, automatic selection, and corpus evidence including
 distinguishable unsupported inputs, unresolved proofs and replayed violations.

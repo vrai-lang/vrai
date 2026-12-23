@@ -1,4 +1,4 @@
-import TupleRead
+import MapRead
 import Surface.Json
 
 open SourceSem Surface
@@ -29,7 +29,7 @@ private def explain (c : Ctx) (starts : List Val) : String × String := Id.run d
   | _ => return ("unknown", "extract")
 
 private def classify (g : Graph) (m : String) : String × String :=
-  if (TupleProof.read g m none).isSome then ("admitted", "") else
+  if (TupleProof.read g m none).isSome || (TupleProof.FiniteMap.readMap g m).isSome then ("admitted", "") else
   match load g m with
   | .gap (.frame why) => ("frame: " ++ why, "")
   | .gap (.name n) => ("name: " ++ n, "")

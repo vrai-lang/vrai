@@ -115,14 +115,14 @@ generic-induction out lane lean dump: (parametric-stock out lane lean dump)
     done
 
 # Census outputs are written only in the fresh build directory.
-induction-census out lane lean dump: (generic-induction out lane lean dump)
+induction-census out lane lean dump: (map-induction out lane lean dump)
     python3 -B census/run.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
 
 # Private fixture-only kernel gate. The output directory must be fresh.
 proof-contract out lane lean dump: (generic-induction out lane lean dump)
     python3 -B contract/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
 
-# CP2 feasibility only. Keep the census and private gate on the original reader.
+# CP2 feasibility probe with the original tuple reader.
 finite-maps out lane lean dump: (generic-induction out lane lean dump)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -130,6 +130,21 @@ finite-maps out lane lean dump: (generic-induction out lane lean dump)
     (cd ../../.. && "{{dump}}" spock/specs/tcommit.spock) > "$d/src/tcommit.json"
     cd "$d/src"
     for m in TupleMap{,Probe,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# CP3–4 add the map strategy only for this pilot and its census.
+map-induction out lane lean dump: (finite-maps out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    sed 's/ && self.not_committed()//' ../../../spock/specs/tcommit.spock > "$d/src/weak.spock"
+    cd "$d/src"
+    "{{dump}}" weak.spock > weak.json
+    for m in Map{Read,Proof,Discharge,Pilot,Audit}; do
         echo "$m"
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
