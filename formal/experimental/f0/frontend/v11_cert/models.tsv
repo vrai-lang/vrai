@@ -1,0 +1,27 @@
+entry	model	method	note
+spock/specs/stale_shrink.spock	patient_too_short	trace	10 states
+spock/specs/stale_shrink.spock	tie_break_cascade	trace	16 states
+spock/specs/die_hardest.spock	five_three_three	trace	12 states
+spock/specs/sliding_puzzles.spock	klotski	trace	117 states
+spock/specs/nbacc_ray97.spock	two	states	3016 states
+spock/specs/voucher_transaction.spock	transfer	states	about 4200 states
+spock/specs/voucher_transaction.spock	cancel	states	about 4200 states
+spock/specs/voucher_transaction.spock	redeem	states	about 4200 states
+spock/specs/voucher_transaction.spock	issue	states	4199 states
+spock/specs/paxos.spock	three_acceptors	states	3921 states
+spock/specs/ddmin.spock	ddmin_protocol	states	2243 states
+spock/specs/majority.spock	three_values	states	2733 states
+spock/specs/single_lane_bridge.spock	two_each_way	states	3605 states
+spock/specs/span_tree_test.spock	four_nodes	states	3984 states
+spock/specs/elevator.spock	safety_small	states	4122 states
+spock/specs/elevator.spock	liveness_medium	states	4122 states
+spock/specs/quicksort.spock	three_values	states	4548 states
+spock/specs/coffee_can.spock	hundred_beans	states	5150 states
+spock/specs/simple.spock	five	symbolic	723 states
+spock/specs/real_time_hour_clock.spock	mc	symbolic	216 states
+spock/specs/voting.spock	three_ballots	states	6752 states
+spock/specs/vote_proof.spock	three_acceptors	states	6962 states
+spock/specs/history_read_index.spock	flat	states	10872 states
+spock/specs/stale_shrink.spock	patient	states	16848 states
+spock/specs/chameneos.spock	four	states	34534 states
+spock/specs/stale_shrink.spock	patient_waits_twice	states	43348 states

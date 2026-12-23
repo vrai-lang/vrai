@@ -1,0 +1,14 @@
+"""Build this lane's library: the v1.1 builder with the modules here and the symbolic ones."""
+import runpy
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+F0 = HERE.parents[1]
+GOALS = ["V11Hint", "V11Slice", "V11Witness", "V11Induct", "V11FastAudit", "CanonicalQuote"]
+
+if __name__ == "__main__":
+    v11 = runpy.run_path(str(HERE.parent / "v11/build.py"))
+    v11["ROOTS"].insert(0, HERE)
+    v11["ROOTS"].append(F0 / "generic")
+    v11["build"](Path(sys.argv[1]), Path(sys.argv[2]), GOALS)
