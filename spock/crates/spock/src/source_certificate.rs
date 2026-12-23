@@ -54,8 +54,39 @@ enum Semantics {
     /// Symbolic rules only. They have no v1.1 counterpart yet.
     #[serde(rename = "v1.0.1")]
     Frozen,
-    #[serde(rename = "constrained-finite/1")]
-    Constrained,
+}
+
+/// The distinct states that the engine may visit while it looks for a counterexample.
+const HUNT: u64 = 1 << 17;
+
+/// What the engine says about state safety. It never decides a verdict, but it can withhold one.
+enum Answer {
+    Safe,
+    /// The states of a counterexample, as `spock check --json` writes them.
+    Unsafe(serde_json::Value),
+    /// The budget ran out, or something else ended the search.
+    Unknown,
+}
+
+/// Asks the engine for a counterexample to state safety. Everything else that the model asks for
+/// is dropped, so a failed property can't hide a failed invariant.
+fn hunt(program: &spock_ir::Program) -> Answer {
+    let mut program = program.clone();
+    program.model.properties.clear();
+    program.model.step_properties.clear();
+    program.model.fairness.clear();
+    let options =
+        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    let outcome = spock_engine::check(&program, &options).outcome;
+    match &outcome {
+        Outcome::Ok => Answer::Safe,
+        Outcome::InvariantViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => {
+            Answer::Unsafe(spock_report::json::trace_json(&program, trace))
+        }
+        _ => Answer::Unknown,
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -141,8 +172,13 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
+    let answer = hunt(&program);
+    let found = match &answer {
+        Answer::Unsafe(trace) => json!({"trace":trace}),
+        Answer::Safe | Answer::Unknown => serde_json::Value::Null,
+    };
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
-        "limit":args.experimental_source_limit.unwrap_or(2048),"hint":hint});
+        "limit":args.experimental_source_limit.unwrap_or(4200),"hint":hint,"engine":found});
     let mut child = Command::new("python3")
         .args([
             "-I",
@@ -194,7 +230,21 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
         }
         Disposition::Unverified { .. } => {}
     }
+    if let Some(why) = contradiction(&result, &answer) {
+        anyhow::bail!("engine disagrees: {why}");
+    }
     Ok(result)
+}
+
+/// Two readings of one model that contradict each other support no verdict.
+fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
+    match (result, answer) {
+        (Disposition::Unverified { .. }, _) | (_, Answer::Unknown) => None,
+        (Disposition::Refuted { .. }, Answer::Safe) => Some("it found no violation"),
+        (Disposition::Refuted { .. }, Answer::Unsafe(_)) => None,
+        (_, Answer::Unsafe(_)) => Some("it found a violation"),
+        (_, Answer::Safe) => None,
+    }
 }
 
 pub(super) fn run(args: &CheckArgs) -> ExitCode {
@@ -212,4 +262,51 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
         json!({"experimental":true,"unsigned":true,"model":args.suite.model,"result":result})
     );
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope() -> Scope {
+        Scope { omitted: vec![], constraints: vec![], pending: vec![] }
+    }
+
+    #[test]
+    fn a_verdict_never_contradicts_the_engine() {
+        let (engine, semantics) = (|| Engine::Finite, || Semantics::Current);
+        let safe = [
+            Disposition::VerifiedFull { engine: engine(), semantics: semantics() },
+            Disposition::VerifiedFullConstrained {
+                engine: engine(),
+                semantics: semantics(),
+                scope: scope(),
+            },
+            Disposition::VerifiedProjected {
+                engine: engine(),
+                semantics: semantics(),
+                scope: scope(),
+            },
+        ];
+        let refuted = Disposition::Refuted {
+            engine: engine(),
+            semantics: semantics(),
+            scope: scope(),
+            failure: json!("deadlock"),
+            states: 1,
+        };
+        let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
+        let unsafe_ = Answer::Unsafe(json!([]));
+        for result in &safe {
+            assert!(contradiction(result, &unsafe_).is_some());
+            assert!(contradiction(result, &Answer::Safe).is_none());
+            assert!(contradiction(result, &Answer::Unknown).is_none());
+        }
+        assert!(contradiction(&refuted, &Answer::Safe).is_some());
+        assert!(contradiction(&refuted, &unsafe_).is_none());
+        assert!(contradiction(&refuted, &Answer::Unknown).is_none());
+        for answer in [Answer::Safe, unsafe_, Answer::Unknown] {
+            assert!(contradiction(&unverified, &answer).is_none());
+        }
+    }
 }

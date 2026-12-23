@@ -24,6 +24,7 @@ PHASES = "spock/specs/two_phase.spock"
 FRAMES = "spock/examples/protocol_frames.spock"
 ORDERS = "spock/examples/order_pipeline.spock"
 ESCROW = "spock/examples/escrow_ghost.spock"
+HARDEST = "spock/specs/die_hardest.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
 CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "refuted")
@@ -31,9 +32,8 @@ CLOCK_SCOPE = dict(omitted=[["properties", 6]], constraints=[], pending=[])
 FRAMES_SCOPE = dict(omitted=[], constraints=[["constraints", 2]], pending=[])
 SLOT = {"predicateFalse": {"slot": 0}}
 # The shared gate for each kind of claim. Its counts must equal the CLI's.
-GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.read] "gate"'),
-         "v1.0.1": ("BoundAudit", "run_cmd auditBound ``Job.verified []"),
-         "constrained-finite/1": ("ConstraintAudit", "run_cmd auditConstrained ``Job.verified []")}
+GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "gate"'),
+         "v1.0.1": ("BoundAudit", "run_cmd auditBound ``Job.verified []")}
 # Mutations of simple::five. Weak drops the conjunct that carries the
 # induction. The other two change the transition.
 WEAK = ("all i: Proc { self.pc[i] in {B, Done} ==> self.x[i] == 1 }", "true")
@@ -88,14 +88,24 @@ class Exercise:
         (self.home / name).write_text(text)
         return name
 
-    def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
-            hint: dict | None = None) -> tuple[Path, dict]:
-        """Stage one job by hand, with its real proposal or with none."""
+    def graph(self, source: str, cwd: Path = ROOT) -> dict:
         graph = json.loads(subprocess.check_output([self.dump, source], cwd=cwd))
         graph["lowered"] = {}
+        return graph
+
+    def report(self, source: str, model: str) -> dict:
+        """What `spock check --json` prints, trace included."""
+        proc = subprocess.run([self.binary, "check", source, "--model", model, "--json", "--no-cache"],
+                              cwd=ROOT, stdout=subprocess.PIPE, timeout=60)
+        return json.loads(proc.stdout)
+
+    def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
+            engine: dict | None = None) -> tuple[Path, dict]:
+        """Stage one job by hand, with its real proposal or with none."""
+        graph = self.graph(source, cwd)
         job = self.home / "jobs" / name
         job.mkdir(parents=True)
-        inputs = check.stage(job, dict(graph=graph, model=model, consent=True, limit=2048, hint=hint))
+        inputs = check.stage(job, dict(graph=graph, model=model, consent=True, limit=4200, engine=engine))
         if propose:
             check.compile_module(self.lean, self.lib, job, "Propose")
         else:
@@ -168,9 +178,7 @@ class Exercise:
             refused = self.run(source, model, "unverified", CONSENT)
             assert refused["reason"].startswith("engine refused: ") and why in refused["reason"]
             # Non-vacuity: without the engine's gate the Lean side does reach a verdict.
-            graph = json.loads(subprocess.check_output([self.dump, source], cwd=ROOT))
-            graph["lowered"] = {}
-            behind = check.check(dict(graph=graph, model=model, consent=True, limit=2048, hint=None))
+            behind = check.check(dict(graph=self.graph(source), model=model, consent=True, limit=4200))
             assert behind["status"] in CLAIMS, behind
             print(model, "behind the gate:", behind["status"], flush=True)
 
@@ -179,7 +187,7 @@ class Exercise:
         run, home = self.run, self.home
         full = run(FRAMES, "bounded_telemetry", "verified-full-constrained")
         assert full == dict(status="verified-full-constrained", engine="finite",
-                            semantics="constrained-finite/1", scope=FRAMES_SCOPE)
+                            semantics="v1.1", scope=FRAMES_SCOPE)
         drift = run(FRAMES, "unchecked_drift", "refuted", CONSENT)
         assert drift["failure"] == SLOT and drift["states"] == 3
         assert drift["scope"] == dict(FRAMES_SCOPE, omitted=[["expect", 4]])
@@ -191,8 +199,13 @@ class Exercise:
             (home / f"{name}.spock").write_text(text.replace("deadlock = false;", line + "deadlock = false;"))
             result = run(f"{name}.spock", "counter", status, cwd=home)
             if name == "shut":
-                assert result["reason"] in ("no admitted start", "engine refused: no initial state "
-                                            "satisfies the constraints"), result
+                assert result["reason"] == "engine refused: no initial state satisfies the constraints"
+        # The constraint excludes a state that breaks the invariant. Neither verdict is honest.
+        text = COUNTER.format(step="self.credit + 1", bound="self.credit <= 8")
+        (home / "hidden.spock").write_text(text.replace("deadlock = false;",
+                                                        "constraints = [State::low];deadlock = false;"))
+        hidden = run("hidden.spock", "counter", "unverified", cwd=home)
+        assert hidden["reason"].startswith("hidden: "), hidden
         # A constrained theorem cannot be published as anything else.
         job, inputs = self.job("constrained", FRAMES, "bounded_telemetry")
         check.prove(self.lean, self.lib, job, inputs)
@@ -200,17 +213,18 @@ class Exercise:
         packet = (job / "packet.json").read_text()
         for name, old, new, why in [
                 ("dropped constraint", '[["constraints",2]]', "[]", "evidence drift"),
-                ("other semantics", '"constrained-finite/1"', '"v1.1"', "cert.json")]:
+                ("other semantics", '"v1.1"', '"v1.0.1"', "")]:
             assert packet.count(old) == 1
             (job / "packet.json").write_text(packet.replace(old, new))
             self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
             assert why in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        pending = "(SourceStatementV11.pendingOf Job.subject Job.model)"
         for name, claim in [
-                ("empty slot", "SourceDraft.ClaimC Job.subject Job.model .Full [] "
-                               "Job.context.base.plan.pending .safe"),
+                ("empty slot", f"SourceStatementV11.Claim Job.subject Job.model .Full [] {pending} .safe"),
+                ("other slot", "SourceStatementV11.Claim Job.subject Job.model .Full "
+                               f'[("constraints", 3)] {pending} .safe'),
                 ("v1.1 Full", "F0.V11.Safe Job.subject Job.model .full"),
-                ("v1.0.1 Full", "SourceDraft.Claim Job.subject Job.model .Full [] "
-                                "Job.context.base.plan.pending .safe")]:
+                ("v1.0.1 Full", f"SourceDraft.Claim Job.subject Job.model .Full [] {pending} .safe")]:
             (job / "Forged.lean").write_text(f"import Verify\nexample : {claim} := Job.verified\n")
             self.rejected(name, "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
             assert "type mismatch" in (job / "Forged.log").read_text().lower()
@@ -254,11 +268,44 @@ class Exercise:
                 ("syntax", "{", "EOF"), ("null", "null", "not an object")]:
             reason = hinted(name, data, "one_proc", "unverified")["reason"]
             assert reason.startswith("hint rejected: ") and why in reason, reason
-        refused = hinted("constrained", dict(safe, model="bounded_telemetry"), "bounded_telemetry",
-                         "unverified", FRAMES)
-        assert refused["reason"] == "hint rejected: the model has constraints"
+        # The certificate of a model with constraints, and the engine's own report, work the same way.
+        framed = json.loads((self.job("hint-frames", FRAMES, "bounded_telemetry")[0] / "cert.json").read_text())
+        hinted("framed", framed, "bounded_telemetry", "verified-full-constrained", FRAMES, *limit)
+        assert hinted("unframed", dict(framed, states=framed["states"][1:]), "bounded_telemetry",
+                      "unverified", FRAMES)["reason"] == "hint rejected: no proof"
+        report = self.report(LOST, "two_procs")
+        assert hinted("report", report, "two_procs", "refuted", LOST, *limit)["states"] == 5
+        for name, trace in [("cut report", report["trace"][:-1]), ("empty report", []),
+                            ("skipped report", report["trace"][:1] + report["trace"][2:])]:
+            assert hinted(name, dict(report, trace=trace), "two_procs", "unverified")["reason"].startswith(
+                "hint rejected: ")
         assert hinted("behind", dict(safe, model="validated_orders"), "validated_orders", "unverified",
                       ORDERS)["reason"].startswith("engine refused: ")
+
+    def engine_traces(self) -> None:
+        """The engine's trace is only a proposal. Lean replays it, or searches as if it had none."""
+        # The search alone gives up on this model.
+        graph, model = self.graph(HARDEST), "five_three_three"
+        ask = lambda engine, limit=300: check.check(  # noqa: E731
+            dict(graph=graph, model=model, consent=True, limit=limit, engine=engine))
+        assert ask(None)["reason"] == "limit: state count"
+        found = self.run(HARDEST, model, "refuted", "--experimental-source-limit", "300")
+        assert found["failure"] == SLOT and found["states"] == 12
+        report = self.report(HARDEST, model)
+        assert ask(report) == found
+        # The engine's verdict is not read. Only a real trace counts.
+        assert ask(dict(trace=report["trace"], outcome=dict(kind="ok"))) == found
+        steps = report["trace"]
+        for name, trace in [("cut", steps[:-1]), ("skipped", steps[:3] + steps[4:]), ("headless", steps[1:]),
+                            ("empty", []), ("shapeless", [dict(state=7)])]:
+            assert ask(dict(report, trace=trace))["reason"] == "limit: state count", name
+            print("engine trace", name, "ignored", flush=True)
+        # Skip the proposal's own check. The kernel must reject the same cut trace.
+        job, inputs = self.job("engine-forged", HARDEST, model, engine=report)
+        cert = json.loads((job / "cert.json").read_text())
+        (job / "cert.json").write_text(json.dumps(dict(cert, states=cert["states"][:3] + cert["states"][4:])))
+        self.rejected("forged engine trace", "Verify failed", check.prove, self.lean, self.lib, job, inputs)
+        assert "(kernel)" in (job / "Verify.log").read_text()
 
     def symbolic(self) -> None:
         run, home = self.run, self.home
@@ -418,7 +465,7 @@ def main(binary: Path, dump: Path) -> None:
         os.environ["HOME"] = tmp
         exercise = Exercise(binary, dump, Path(tmp))
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
-                  exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts]
+                  exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts]
         # Groups share only the sealed library. The drift control needs it idle.
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(g) for g in groups]:

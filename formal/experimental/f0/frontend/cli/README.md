@@ -26,11 +26,13 @@ discharged, and `expect` never supplies evidence.
 
 | Semantics | Statement | Used for |
 | --- | --- | --- |
-| `v1.1` | `F0.V11.Safe` or `Violation` | Everything else. See [v11](../v11/README.md) |
+| `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay, with or without `constraints` |
 | `v1.0.1` | `SourceDraft.Claim` | Symbolic rules, which v1.1 does not have yet |
-| `constrained-finite/1` | `SourceDraft.ClaimC` | Models with `constraints`. See [constraints](../constraints/README.md) |
 
-## No verdict without the engine
+Both name the omitted settings, the constraints and the open refinements, so
+the theorem itself says what the JSON says.
+
+## No verdict against the engine
 
 Lean accepts a few programs that the Rust engine refuses, such as a struct
 pattern in a `let` (`order_pipeline`) or ghost fields (`escrow_ghost`). A
@@ -38,17 +40,28 @@ verdict there would certify a model that `spock check` rejects. So the CLI
 first loads the model as the ordinary check does and lets the engine compile
 it, with a budget of one state. If the engine cannot check it, the result is
 unverified with the reason `engine refused: ...`, and Lean does not start.
-The engine's answer about the model is not used. Its reading of the model must
-also agree with Lean's on whether there are constraints.
+Its reading of the model must also agree with Lean's on whether there are
+constraints.
 
-This costs one v1.0.1 outcome. `order_pipeline::unchecked_discount` was
-refuted before, although the ordinary check always refused that file.
+Then the engine looks for a counterexample to state safety among at most
+131,072 states. It ignores fairness and temporal properties, which no verdict
+covers. Its answer has two uses, and neither is evidence:
+
+* A trace goes to Lean as a proposal. Lean reads its states, and the kernel
+  replays them. The engine's verdict is not read. A trace that cannot be
+  followed is dropped, and Lean searches as if there were none.
+* If the engine finds a violation and Lean proves safety, or the other way
+  round, the result is unverified with the reason `engine disagrees: ...`.
+  This happens for no model in the corpus.
+
+One v1.0.1 outcome is lost to the first rule. `order_pipeline::unchecked_discount`
+was refuted before, although the ordinary check always refused that file.
 
 ## How a job runs
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 90 shared modules, up to four at a time, under
+The first invocation builds 83 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -57,8 +70,8 @@ stale files assuming a trusted local account and manifest.
 Each job creates a fresh private directory. [Propose](Propose.lean) runs
 [Select](Select.lean), which is untrusted and picks one path:
 
-1. A model with constraints gets the search of `../constraints`.
-2. A supplied hint is replayed. Nothing is searched.
+1. A supplied hint is replayed. Nothing is searched.
+2. A trace from the engine is followed, and replayed if it holds up.
 3. If the scatter or timer rule applies, a search of 16 states looks for a
    short counterexample. Without one, the symbolic rule is used. Replay of
    `simple::five` in v1.1 costs minutes of kernel time, the rule seconds.
@@ -66,17 +79,18 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 5. If that search ends without a result, a tuple, map or dispatch rule is
    used if one applies. It can prove a model with too many states to replay.
 
-The budget is 2048 states. `--experimental-source-limit` can reduce it. Once a
-path is picked, a failed proof or audit ends the job. No other path is tried.
+The budget is 4200 states, like that of the v1.1 ledger.
+`--experimental-source-limit` can reduce it. Once a path is picked, a failed
+proof or audit ends the job. No other path is tried.
 
 * [Subject](Subject.lean) quotes the graph, model, scope and elaborated
-  program as literals and proves that the program is what v1.1 reads.
-  [Constrained](Constrained.lean) does the same for `../constraints`.
+  program with its constraints as literals. The kernel checks that they are
+  what v1.1 reads.
 * `Verify` holds the final theorem. `check.py` writes it for a replay. A large
-  closure is split into subtrees, or into groups of 16 constrained states, and
-  up to four are proved at a time. `Verify` joins them.
-  [Symbolic](Symbolic.lean) is the whole of `Verify` for a symbolic rule.
-  None of these files imports a search module.
+  closure is split into at most 64 subtrees, and up to four are proved at a
+  time. `Verify` joins them. [Symbolic](Symbolic.lean) is the whole of `Verify`
+  for a symbolic rule. None of these files imports a search module or the
+  reader of engine traces.
 * [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
   restate the claim from them and check the theorem against it. It rebuilds
   the result packet, and excludes legacy imports, search dependencies and
@@ -84,27 +98,30 @@ path is picked, a failed proof or audit ends the job. No other path is tried.
   or replay. Only a successful audit with matching inputs and packet can
   release a conclusion.
 
-Proposal, audit and library modules have a 45 second timeout and 4096 MiB
-each. Proof modules have 120 seconds and 8192 MiB. The limits are per process,
-so a divided job can take longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
+Library modules have a 45 second timeout and 4096 MiB each. The proposal, the
+proof modules and the audit have 120 seconds and 8192 MiB. The limits are per
+process, so a divided job can take minutes in total. `SPOCK_SOURCE_TIMEOUT_MS` can
 reduce the timeout for individual jobs.
 
 ## Hints
 
-`--experimental-source-hint FILE` supplies a v1.1 certificate from outside,
-such as a trace or a closure that the Rust engine found. The format is the one
-`Certificate.ofJson` reads in [V11Cert](../v11/V11Cert.lean):
+`--experimental-source-hint FILE` supplies a proposal from outside. Two
+formats work, for models with and without constraints:
+
+* A report of `spock check --json` with a trace. Only its states are read.
+* A v1.1 certificate, which is a trace or a closure. The format is the one
+  `Certificate.ofJson` reads in [V11Cert](../v11/V11Cert.lean):
 
 ```json
 {"policy": "canonical-v11/1", "model": "two_procs", "failure": ["false", 0], "states": []}
 ```
 
 `failure` is null for a closure, whose states may come in any order. A trace
-lists its last state first. A hint has at most 4096 states and is not subject
-to the search budget. It is never believed: the kernel recomputes every
-successor and predicate. A hint that does not check gives unverified with
+lists its last state first. A certificate has at most 4200 states and is not
+subject to the search budget. It is never believed: the kernel recomputes
+every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it. The Rust engine does not
-export this format yet, and a hint for a constrained model is refused.
+export closures.
 
 ## Reproduce the corpus check
 
@@ -125,8 +142,7 @@ Each worker can start four Lean processes. Use 1 for both on a small machine.
   exit. The report uses nearest-rank p50 and p95.
 * The harness checks unsigned JSON and exit status and rejects diagnostics on
   stderr. Every conclusion must equal the one in the
-  [v1.1](../v11/v11_coverage.tsv) or [constraints](../constraints/constraints.tsv)
-  ledger: status, omitted settings, constraints, diagnosis and trace length.
+  [v1.1 ledger](../v11/v11_coverage.tsv): status, omitted settings, constraints, diagnosis and trace length.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.
 * The report then asks the ordinary check of the same binary about every
   conclusion and every `engine refused` row, and requires agreement. It also
@@ -145,14 +161,21 @@ The CLI parses files directly.
 * **Engine.** All four models of `order_pipeline` and `escrow_ghost` return
   `engine refused`. The same graphs passed to Lean directly do get verdicts,
   so it is the engine's refusal that withholds them.
+* **Engine traces.** `die_hardest::five_three_three` is past a budget of 300
+  states without the engine's trace and refuted with it. A cut, skipped,
+  headless, empty or shapeless trace is ignored, and what the report calls the
+  outcome changes nothing. A trace altered after the proposal is rejected by
+  the kernel.
 * **Constraints.** One small machine is refuted without its constraint and
-  verified-full-constrained with it. Its theorem is rejected as a claim with
-  an empty constraint slot, as `F0.V11.Safe` and as the v1.0.1 claim. A
-  packet that drops the constraint or names other semantics is refused.
-* **Hints.** A correct closure, in any order, and a correct trace are accepted
-  under a search budget of one state. A missing or altered state, an unsafe
-  closure, a cut or skipped trace, a wrong diagnosis, another model, another
-  policy and malformed files are all rejected.
+  verified-full-constrained with it. If the constraint excludes a state that
+  breaks the invariant, there is no verdict. The theorem is rejected as a
+  claim with an empty or another constraint slot, as `F0.V11.Safe` and as the
+  v1.0.1 claim. A packet that drops the constraint or names other semantics
+  is refused.
+* **Hints.** A correct closure, in any order, a correct trace and an engine
+  report are accepted under a search budget of one state. A missing or altered
+  state, an unsafe closure, a cut or skipped trace, a wrong diagnosis, another
+  model, another policy and malformed files are all rejected.
 * **Evidence.** The audit rejects a changed diagnosis or state count, a
   removed trace, a changed rule or semantics, and a transplant of the
   two-process theorem and evidence into the one-process job. A divided
@@ -165,7 +188,7 @@ The CLI parses files directly.
   default engine finds a violation in seven. The CLI refutes two of these,
   returns unverified for five and verifies the eighth. See
   [shared names](../canonical/README.md#shared-names-v101).
-* **Gates.** On seven roots of all three semantics the counts of `Release`
+* **Gates.** On seven roots of both semantics the counts of `Release`
   equal those of the shared audit for that semantics.
 
 No control issues a receipt.
@@ -186,34 +209,31 @@ harness.
 
 ## Measured results
 
-The CLI reaches 117 conclusions on the 294 identities, up from 52. All 117
-equal the proof ledgers, and the ordinary check by the same binary agrees with
-each: 98 outright, 16 where it fails a setting that the result lists as
-omitted, and 3 where it counts fewer states because it reduces by symmetry.
+The CLI reaches 144 conclusions on the 294 identities, up from 117. The
+[ledger](../v11/v11_coverage.tsv) has 148 outcomes. The other four are those
+of `order_pipeline` and `escrow_ghost`, which the engine refuses. All 144
+equal the ledger, and the ordinary check by the same binary agrees with each:
+120 outright, 19 where it fails a setting that the result lists as omitted,
+and 5 where it counts fewer states because it reduces by symmetry.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 23 |
-| verified-full-constrained | 1 |
-| verified-projected | 74 |
-| refuted | 19 |
-| unverified | 177 |
+| verified-full | 27 |
+| verified-full-constrained | 3 |
+| verified-projected | 90 |
+| refuted | 24 |
+| unverified | 150 |
 
-Of the 52 earlier outcomes 51 are kept. The other is
-`order_pipeline::unchecked_discount`, which the engine refuses. No verdict
-flipped. The unverified identities comprise 89 unsupported sources, 60 state
-limits, 11 constructs without a meaning during the search, 9 timeouts, 7 engine
-refusals and 1 memory limit.
+142 conclusions are v1.1 claims. `simple::five` and `real_time_hour_clock::mc`
+use a symbolic rule and v1.0.1. Eleven conclusions are about models with
+constraints. In the ledger four counterexamples rest on an engine trace,
+because the search alone passes its budget.
 
-Eleven outcomes are in a ledger but not here:
-
-* Four belong to `order_pipeline` and `escrow_ghost`. The engine refuses them.
-* `fifo::three_messages` has 3,864 states, past the budget.
-* `find_highest::mc` needs more than 8 GiB or 120 seconds for its base check.
-* The search for five `replicated_log` models passed 45 seconds in this run,
-  with a one minute load average above 100 on 16 cores. `exec_fair` had
-  verified in 382 seconds on the same host at a lower load. Expect these five
-  to depend on the host.
+Of the 52 v1.0.1 outcomes 51 are kept. The other is
+`order_pipeline::unchecked_discount`. No verdict flipped. The unverified
+identities comprise 89 unsupported sources, 51 state limits, 7 engine refusals,
+2 timeouts and 1 memory limit. The ledger has no outcome for the models that
+timed out or ran out of memory.
 
 ### Latency
 
@@ -223,17 +243,20 @@ order alternating.
 
 | Warm, paired | p50 seconds | p95 seconds | Sum seconds |
 | --- | ---: | ---: | ---: |
-| 9fdcb4cdd | 3.331 | 11.715 | 236.3 |
-| This version | 2.962 | 7.961 | 175.4 |
+| 9fdcb4cdd | 2.120 | 6.691 | 142.1 |
+| This version | 1.947 | 4.861 | 112.8 |
 
-One of the 47 is the model that the engine now refuses, in 15 ms. Without it
-the percentiles of this version are the same. The host was shared, with a one
-minute load average from 62 to 76. The median speedup within a pair was
-1.08: large closures gained, and some small models that a dispatch rule used
-to prove are up to 1.8 times slower. Neither symbolic target is among the 47.
-In the corpus run `simple::five` took 3.8 seconds and
-`real_time_hour_clock::mc` 4.5.
+One of the 47 is the model that the engine now refuses, in 14 ms. Without it
+the percentiles of this version are the same, and the older p50 is 1.983. The
+host was shared, with a one minute load average that fell from 41 to 16. The
+median speedup within a pair was 1.03: large closures gained, and many small
+models are 0.1 to 0.3 seconds slower. Neither symbolic target is among the 47.
+In the corpus run `simple::five` took 3.4 seconds and
+`real_time_hour_clock::mc` 3.1.
 
-A cold run, which builds the library first, had a p50 of 61.7 seconds and a
-p95 of 81.8, two at a time under a higher load. The library grew from 70 to 90
-modules. Cold and warm results were identical for all 47.
+Models near the state budget take minutes. `paxos::three_acceptors`, with 3,921
+states, was the slowest conclusion at 228 seconds, three models at a time.
+
+A cold run, which builds the library first, had a p50 of 45.3 seconds and a
+p95 of 56.3, two at a time beside other work. Cold and warm results were
+identical for all 47.

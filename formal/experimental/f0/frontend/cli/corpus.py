@@ -37,7 +37,6 @@ ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
 CURRENT = ledger("v11/v11_coverage.tsv")
-CONSTRAINED = ledger("constraints/constraints.tsv")
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
         "refuted": 1, "unverified": 15}
 
@@ -48,7 +47,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
            "--experimental-source-certificate", "--experimental-allow-projection"]
     start = perf_counter_ns()
     proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
-                          capture_output=True, timeout=600)
+                          capture_output=True, timeout=1800)
     ms = (perf_counter_ns() - start) // 1_000_000
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
@@ -60,7 +59,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
         assert result["reason"] and set(result) == {"status", "scope", "reason"}
     else:
         assert (result["engine"], result["semantics"]) in (
-            ("finite", "v1.1"), ("finite", "constrained-finite/1"), ("induction", "v1.0.1"))
+            ("finite", "v1.1"), ("induction", "v1.0.1"))
     row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
@@ -95,23 +94,17 @@ def settings(text: str) -> tuple[list[list], list[list]]:
 
 
 def expected(key: Key) -> dict | None:
-    """What the proof ledgers conclude: status, omitted settings, constraints, failure, states."""
-    row, held = CURRENT[key], CONSTRAINED.get(key)
-    if row["outcome"] in ("safe", "violation"):
-        failure = None
-        if row["outcome"] == "violation":
-            kind, _, slot = row["failure"].partition(":")
-            assert kind == "false", row
-            failure = {"predicateFalse": {"slot": int(slot)}}
-        omitted, pending = settings(row["exclusions"])
-        found = dict(scope=row["scope"], omitted=omitted, constraints=[], pending=pending)
-    elif held and held["outcome"] != "none":
-        failure = json.loads(held["failure"]) if held["outcome"] == "Violation" else None
-        found = dict(scope=held["scope"].lower(), omitted=settings(held["omitted"])[0],
-                     constraints=settings(held["constraints"])[0], pending=[])
-        row = held
-    else:
+    """What the proof ledger concludes: status, omitted settings, constraints, failure, states."""
+    row = CURRENT[key]
+    if row["outcome"] not in ("safe", "violation"):
         return None
+    failure = None
+    if row["outcome"] == "violation":
+        kind, _, slot = row["failure"].partition(":")
+        assert kind == "false", row
+        failure = {"predicateFalse": {"slot": int(slot)}}
+    omitted, pending = settings(row["exclusions"])
+    found = dict(scope=row["scope"], omitted=omitted, constraints=settings(row["constraints"])[0], pending=pending)
     full = "verified-full-constrained" if found["constraints"] else "verified-full"
     status = "refuted" if failure else full if found["scope"] == "full" else "verified-projected"
     return dict(found, status=status, failure=failure, states=int(row["states"]))
@@ -122,11 +115,11 @@ def refused(result: dict) -> bool:
 
 
 def parity(key: Key, result: dict) -> None:
-    """A conclusion must be the ledgers' conclusion. An identity may lack one."""
+    """A conclusion must be the ledger's conclusion. An identity may lack one."""
     if result["status"] == "unverified":
         return
     want = expected(key)
-    assert want, ("conclusion unknown to the ledgers", key, result)
+    assert want, ("conclusion unknown to the ledger", key, result)
     assert result["status"] == want["status"], (key, want, result)
     if want["failure"]:
         assert (result["failure"], result["states"]) == (want["failure"], want["states"]), (key, result)
@@ -198,7 +191,7 @@ def report() -> None:
     with ThreadPoolExecutor(6) as pool:
         asked = claimed + [key for key, row in runs.items() if refused(row["result"])]
         print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
-    # Outcomes that a ledger has and the CLI does not.
+    # Outcomes that the ledger has and the CLI does not.
     for key in ALL:
         if expected(key) and key not in claimed:
             print("no conclusion", *key, expected(key)["status"], runs[key]["result"]["reason"])

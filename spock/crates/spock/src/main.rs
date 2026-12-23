@@ -195,11 +195,12 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Maximum finite proposal states (default 2048).
+    /// Maximum finite proposal states (default 4200).
     #[cfg(feature = "experimental-source-certificate")]
-    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=2048))]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=4200))]
     experimental_source_limit: Option<u32>,
-    /// Untrusted v1.1 certificate (JSON) for the kernel to replay instead of searching.
+    /// Untrusted v1.1 certificate, or a report of `spock check --json` with a trace, for the
+    /// kernel to replay instead of searching.
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, value_name = "FILE", requires = "experimental_source_certificate")]
     experimental_source_hint: Option<std::path::PathBuf>,

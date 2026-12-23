@@ -27,15 +27,15 @@ GROUPS = (
     ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
     ("../canonical", "Canonical CanonicalAgreement CanonicalEngines CanonicalQuote"),
     ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
-    ("../contract-design", "SourceStatement SourceFamily SourceAdapters SourceConstraints"),
-    ("../constraints", "ConstraintEval ConstraintStep ConstraintRead ConstraintSafe ConstraintCheck "
-                       "ConstraintData ConstraintSearch ConstraintAudit"),
-    ("../v11", "V11Value V11Core V11Elab V11System V11Replay V11Agree V11Quote V11Cert V11Search V11Audit"),
+    ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
+    ("../v11", "V11Value V11Core V11Elab V11System V11Replay V11Constrain V11Agree V11Quote V11Cert V11Witness "
+               "V11Search V11Audit"),
+    ("../statement_v11", "SourceStatementV11"),
     ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
                       "TupleEnum TupleEnumProof TupleBatch TupleScatter TupleScatterProof "
                       "TupleTimer TupleTimerProof TupleSymbolic"),
     ("../census/induction", "CanonicalInduction"),
-    (".", "Report Restrict PilotData Pilot Select Release"),
+    (".", "Report PilotData Pilot Select Release"),
 )
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
@@ -44,16 +44,16 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 # At most this many Lean processes at once, for the library and for slices.
 WORKERS = min(4, os.cpu_count() or 1)
 # Rough kernel seconds per millisecond of search, and the seconds one part
-# should take. They only divide the kernel's work.
+# should take. They only divide the kernel's work, into at most 2 ** DEPTH parts.
 KERNEL_RATE = 0.03
 PART_SECONDS = 2.5
-# Constrained groups that are worth proving in one process.
-FEW_GROUPS = 2
+DEPTH = 6
 HEAD = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
 set_option pp.maxSteps 300
 namespace Job
+open F0.V11 SourceStatementV11
 """
 
 
@@ -69,11 +69,10 @@ def compiler() -> Path:
 
 def compile_module(lean: Path, lib: Path, job: Path, name: str) -> None:
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
-    # Kernel replay needs more than the library, the search and the audit.
-    memory = 4096 if job == lib or name in ("Propose", "Audit") else 8192
+    # The library is checked in, so its needs are known. A model's are not.
+    memory = 4096 if job == lib else 8192
     cmd = [lean, "-j1", "-s65536", f"-M{memory}", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
-    # A kernel replay gets more time than a proposal, an audit or a library module.
-    timeout = 45 if job == lib or name in ("Propose", "Audit") else 120
+    timeout = 45 if job == lib else 120
     if job != lib:
         # The optional override can only reduce the per-phase budget.
         timeout = min(timeout, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", "120000"))) / 1000)
@@ -157,6 +156,7 @@ def stage(job: Path, request: dict) -> dict[str, bytes]:
         "limit": str(request["limit"]).encode(),
         "consent": b"yes" if request["consent"] else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
+        "engine.json": json.dumps(request.get("engine")).encode(),
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
@@ -170,55 +170,42 @@ def turns(depth: int) -> list[str]:
     return [format(i, f"0{depth}b") if depth else "" for i in range(2 ** depth)]
 
 
+BOUND = {False: "theorem bound : Bound subject model scope context.base := ⟨kernel_rfl%, kernel_rfl%⟩\n",
+         True: "theorem bound : BoundC subject model scope context := ⟨kernel_rfl%, kernel_rfl%⟩\n"}
+CLAIM = """theorem verified : Claim subject model scope% slots% (pendingOf subject model) ({outcome}) :=
+  claim (coverage := scope) kernel_rfl% ({proof})
+"""
+
+
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
-    while plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2):
+    while (plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2)
+           and depth < DEPTH):
         depth += 1
+    # A model with constraints must also admit each state, and may exclude only sound ones.
+    clean, node, check, good, first, proof = (
+        ("CleanC context", "CleanC.node", "Tree.every (goodC context t)", "goodC context", "startsC context t",
+         "safeC bound starts c") if plan["constrained"] else
+        ("Clean context.base", "Clean.node", "clean context.base t", "good context.base",
+         "context.base.starts.all t.has", "safeC_of_safe (safe bound starts c)"))
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
     data = "".join(f'def t{at} : Tree := subtree% "cert.json" "{at}"\n' for at in turns(depth))
     data += "".join(f'def v{at} : V := treeroot% "cert.json" "{at}"\n'
                     f"def t{at} : Tree := .node t{at}0 v{at} t{at}1\n" for at in inner)
-    data += "theorem starts : program.starts.all t.has = true := kernel_rfl%\n"
-    parts = {f"Part{at}": f"theorem c{at} : Clean program t t{at} := "
-                          f"(kernel_rfl% : clean program t t{at} = true)\n" for at in turns(depth)}
-    join = "".join(f"theorem c{at} : Clean program t t{at} := Clean.node c{at}0 "
-                   f"(kernel_rfl% : good program t v{at} = true) c{at}1\n" for at in inner)
-    return data, parts, join + "theorem verified : Safe subject model scope := safe bound starts c\n"
+    data += f"theorem starts : {first} = true := kernel_rfl%\n"
+    parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
+             for at in turns(depth)}
+    join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
+                   f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
+    return data, parts, join + CLAIM.format(outcome=".safe", proof=proof)
 
 
-TRACE = """def trace : List V := trace% "cert.json"
+def counterexample(plan: dict) -> str:
+    return """def trace : List V := trace% "cert.json"
 def failure : SourceSem.Failure := failure% "cert.json"
-theorem verified : Violation subject model scope trace failure := violation bound kernel_rfl%
-"""
-
-
-def constrained(plan: dict, witness: dict) -> tuple[dict[str, str], str]:
-    """The claim of ../constraints, with one theorem per group of states."""
-    parts, steps = {}, ""
-    if plan["safe"]:
-        groups = len(witness["states"])
-        parts["Base"] = ("theorem first : F0.Constrained.base subject model scope witness "
-                         "constrainedStarts% = true := by decide +kernel\n")
-        for k in range(groups):
-            parts[f"Part{k}"] = (f"theorem part{k} : group subject model witness.states {k} "
-                                 f"(constrainedHints% {k}) = true := by decide +kernel\n")
-            steps += (f"theorem upto{k + 1} : Upto subject model witness.states {k + 1} := "
-                      f"Upto.next {f'upto{k}' if k else 'Upto.zero'} part{k}\n")
-        result = f"SafeC subject model scope := closure first upto{groups} rfl"
-    else:
-        parts["Trace"] = ("theorem replay : F0.Constrained.trace subject model scope witness = true := "
-                          "by decide +kernel\n")
-        result = ("ViolationC subject model scope witness.states.flatten (witness.failure.getD .deadlock) := "
-                  "violation replay rfl")
-    full = "nofun" if plan["projected"] else "fun _ => ⟨rfl,rfl,rfl⟩"
-    return parts, f"""{steps}theorem result : {result}
-def context := (F0.Constrained.read subject model).toOption.get (by decide +kernel)
-theorem verified : SourceDraft.ClaimC subject model draftScope% filters% context.base.plan.pending
-    (Restrict.outcome witness) :=
-  SourceDraft.fromConstrained (c := context) (coverage := scope) ⟨rfl,rfl⟩ rfl rfl rfl rfl
-    ({full}) (List.cons_ne_nil _ _) rfl result
-"""
+""" + CLAIM.format(outcome=".violation trace failure", proof="violationC bound kernel_rfl%" if plan["constrained"]
+                   else "violationC_of_violation (violation bound kernel_rfl%)")
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -231,16 +218,11 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["semantics"] == "v1.0.1":
         emit("Verify", (HERE / "Symbolic.lean").read_text())
         return compile_module(lean, lib, job, "Verify")
-    if plan["semantics"] == "v1.1":
-        subject, space = (HERE / "Subject.lean").read_text(), "open F0.V11\n"
-        data, parts, join = closure(plan) if plan["safe"] else ("", {}, TRACE)
-        alone = len(parts) <= 1
-    else:
-        subject, space = (HERE / "Constrained.lean").read_text(), "open F0.Constrained SourceSem\n"
-        data, (parts, join) = "", constrained(plan, json.loads((job / "candidate.json").read_bytes()))
-        alone = len(parts) <= FEW_GROUPS + 1
-    wrap = lambda body: f"{HEAD}{space}{body}end Job\n"  # noqa: E731
-    if alone:
+    wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
+    data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
+    subject = (HERE / "Subject.lean").read_text()
+    data = BOUND[plan["constrained"]] + data
+    if len(parts) <= 1:
         emit("Verify", subject + wrap(data + "".join(parts.values()) + join))
         return compile_module(lean, lib, job, "Verify")
     emit("Subject", subject + wrap(data))
@@ -281,9 +263,9 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     projected, constrained = bool(scope["omitted"]), bool(scope["constraints"])
     if (scope["pending"] and not projected) or (projected and inputs["consent"] != b"yes"):
         raise Refusal("projection consent required")
-    if constrained != (packet["semantics"] == "constrained-finite/1"):
+    if constrained and packet["semantics"] != "v1.1":
         raise Refusal("hidden constraints")
-    if packet["strategy"] == "replay" and packet["states"] > 0:
+    if packet["semantics"] == "v1.1" and packet["strategy"] == "replay" and packet["states"] > 0:
         engine = "finite"
     elif packet["semantics"] == "v1.0.1" and packet["failure"] is None:
         engine = "induction"

@@ -1,11 +1,11 @@
 import V11Cert
 import CanonicalQuote
-import SourceStatement
+import SourceStatementV11
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
 namespace Report
 open Lean
-open SourceDraft (Setting)
+open SourceDraft (Setting omitted)
 
 deriving instance ToJson for SourceSem.Failure
 
@@ -26,16 +26,24 @@ structure Packet where
   states : Nat
   deriving ToJson
 
-def scope (p : F0.Loading.Plan) (constraints : List Setting) : Scope :=
-  ⟨SourceDraft.omitted p, constraints, p.pending.map fun r =>
+def scope (p : F0.Loading.Plan) (filters : List F0.V11.Filter) : Scope :=
+  ⟨omitted p, SourceStatementV11.slots filters, p.pending.map fun r =>
     (r.position, r.request.spec.segments.map (·.text), r.request.map.segments.map (·.text))⟩
 
 def input : IO Surface.Graph := F0.V11.graphFile "graph.json"
 def model : IO String := IO.FS.readFile "model"
 
+def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
+  IO.ofExcept (F0.V11.prepare (← input) (← model))
+
+/-! Literals for the statement, each read from the inputs of the job. -/
+
 elab "modelName%" : term => return toExpr (← model)
-elab "programOf%" : term => return toExpr (← F0.V11.programFile "graph.json" (← model))
-elab "coverageOf%" : term => do
-  return toExpr (F0.V11.coverageOf (← IO.ofExcept (F0.Loading.prepare (← input) (← model))))
+elab "contextOf%" : term => return toExpr (← F0.V11.contextFile "graph.json" (← model))
+elab "coverageOf%" : term => return toExpr (F0.V11.coverageOf (← plan).1)
+elab "slots%" : term => return toExpr (SourceStatementV11.slots (← plan).2)
+elab "scope%" : term => return match omitted (← plan).1 with
+  | [] => mkConst ``SourceDraft.Scope.Full
+  | x :: xs => mkApp2 (mkConst ``SourceDraft.Scope.Projected) (toExpr x) (toExpr xs)
 
 end Report
