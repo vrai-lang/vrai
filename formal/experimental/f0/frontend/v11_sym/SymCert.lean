@@ -629,17 +629,27 @@ theorem check_meet {h₁ h₂ h₃ : Holes}
         exact act_meet (r₁ := check T goal h₁ k) (r₂ := check T goal h₂ k) (r₃ := check T goal h₃ k)
           (check_meet m (k := k)) l r
 
-/-- Hole `i` is filled by the certificate at that place, which has no holes. Those from `a` up to `b` are
-checked, and any other is only looked up. -/
-def filled (T : Tables) (goal : Ctx → Sv → δ → Bool) (subs : List (Cert δ)) (a b : Nat) : Holes :=
+/-- Hole `i` is filled by the certificate at that place, whose own holes `inner` fills. Those from `a` up
+to `b` are checked, and any other is only looked up. -/
+def fill {α} (T : Tables) (goal : Ctx → Sv → δ → Bool) (inner : α → Cert δ × Holes) (subs : List α) (a b : Nat) :
+    Holes :=
   fun x s n env act i => match nth subs i with
-    | some t => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal noHoles deep x s n env act t
+    | some u => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal (inner u).2 deep x s n env act (inner u).1
     | none => false
 
-theorem filled_meet {subs : List (Cert δ)} {a b c x s n env act i}
-    (h₁ : filled T goal subs a b x s n env act i = true) (h₂ : filled T goal subs b c x s n env act i = true) :
-    filled T goal subs a c x s n env act i = true := by
-  unfold filled at *
+/-- The certificates for the holes of a certificate, each with those for its own holes. -/
+abbrev Subs (δ : Type) := List (Cert δ × List (Cert δ))
+
+/-- Two levels of holes: of the groups from `a` up to `b`, the parts from `p` up to `q` are checked. A piece
+of a run then needs the top, the top of its group and its own parts, and nothing else. -/
+def filled (T : Tables) (goal : Ctx → Sv → δ → Bool) (subs : Subs δ) (a b p q : Nat) : Holes :=
+  fill T goal (fun u => (u.1, fill T goal (fun t => (t, noHoles)) u.2 p q)) subs a b
+
+theorem fill_join {α} {inner : α → Cert δ × Holes} {subs : List α} {a b c x s n env act i}
+    (h₁ : fill T goal inner subs a b x s n env act i = true)
+    (h₂ : fill T goal inner subs b c x s n env act i = true) :
+    fill T goal inner subs a c x s n env act i = true := by
+  unfold fill at *
   split at h₁ <;> try contradiction
   rename_i e
   simp only [e, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff] at h₂ ⊢
@@ -651,25 +661,67 @@ theorem filled_meet {subs : List (Cert δ)} {a b c x s n env act i}
       omega
     · exact .inr h₂
   · exact .inr h₁
+
+/-- Two ranges of groups. -/
+theorem groups_join {subs : Subs δ} {a b c p q x s n env act i}
+    (h₁ : filled T goal subs a b p q x s n env act i = true)
+    (h₂ : filled T goal subs b c p q x s n env act i = true) :
+    filled T goal subs a c p q x s n env act i = true := fill_join h₁ h₂
+
+/-- Two ranges of parts of the same groups. -/
+theorem parts_join {subs : Subs δ} {a b p q r x s n env act i}
+    (h₁ : filled T goal subs a b p q x s n env act i = true)
+    (h₂ : filled T goal subs a b q r x s n env act i = true) :
+    filled T goal subs a b p r x s n env act i = true := by
+  unfold filled at *
+  rw [fill] at h₁ h₂ ⊢
+  split at h₁ <;> try contradiction
+  rename_i e
+  simp only [e, Bool.or_eq_true] at h₁ h₂ ⊢
+  rcases h₁ with h₁ | h₁
+  · exact .inl h₁
+  · rcases h₂ with h₂ | h₂
+    · exact .inl h₂
+    · exact .inr (check_meet fill_join h₁ h₂)
 end
 
 section
 variable {δ : Type} {T : Tables} {goal : Ctx → Sv → δ → Bool} {Q : V → Prop}
 
-/-- A certificate whose holes are filled by certificates without holes. -/
-theorem filled_sound (sound : GoalSound T goal Q) {subs a b} (whole : a = 0 ∧ subs.length ≤ b) {k} :
-    Checks T Q (check T goal (filled T goal subs a b) k) := by
-  refine check_sound sound fun {x s n env act i ρ} v h => ?_
-  unfold filled at h
+theorem fill_sound (sound : GoalSound T goal Q) {α} {inner : α → Cert δ × Holes} {subs : List α} {b}
+    (whole : subs.length ≤ b)
+    (holes : ∀ u ∈ subs, ∀ {x s n env a i ρ}, x.Valid T ρ → (inner u).2 x s n env a i = true →
+      Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s)) :
+    ∀ {x s n env a i ρ}, x.Valid T ρ → fill T goal inner subs 0 b x s n env a i = true →
+      Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s) := by
+  intro x s n env act i ρ v h
+  unfold fill at h
   split at h
-  · rename_i e
-    have below : i < subs.length := by
-      rw [nth_get] at e
-      exact (List.getElem?_eq_some_iff.mp e).1
-    rw [whole.1, Nat.ble_eq_true_of_le (Nat.zero_le i),
-      Nat.ble_eq_true_of_le (show i + 1 ≤ b from Nat.le_trans below whole.2)] at h
-    exact check_sound sound (hole := noHoles) (fun _ h => by cases h) v h
+  · rename_i u e
+    rw [nth_get] at e
+    have below : i < subs.length := (List.getElem?_eq_some_iff.mp e).1
+    rw [Nat.ble_eq_true_of_le (Nat.zero_le i),
+      Nat.ble_eq_true_of_le (show i + 1 ≤ b from Nat.le_trans below whole)] at h
+    exact check_sound sound (hole := (inner u).2) (holes u (List.mem_of_getElem? e)) v h
   · cases h
+
+/-- The most parts of a group. -/
+def longest (subs : Subs δ) : Nat := subs.foldr (fun u n => Nat.max u.2.length n) 0
+
+theorem longest_le {subs : Subs δ} : ∀ u ∈ subs, u.2.length ≤ longest subs := by
+  induction subs with
+  | nil => intro u m; cases m
+  | cons s ss ih =>
+    intro u m
+    cases m with
+    | head => exact Nat.le_max_left _ _
+    | tail _ m => exact Nat.le_trans (ih u m) (Nat.le_max_right _ _)
+
+/-- A certificate whose holes are all filled. -/
+theorem filled_sound (sound : GoalSound T goal Q) {subs : Subs δ} {k} :
+    Checks T Q (check T goal (filled T goal subs 0 subs.length 0 (longest subs)) k) :=
+  check_sound sound (fill_sound sound (Nat.le_refl _) fun u m =>
+    fill_sound sound (longest_le u m) (by intro _ _ _ _ _ _ _ _ _ _ h; cases h))
 end
 
 end F0.V11.Sym

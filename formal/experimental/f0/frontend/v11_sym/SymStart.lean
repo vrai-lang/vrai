@@ -474,26 +474,31 @@ def startRest (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (pick : L
       | none => false
     | none => false)
 
-/-- Every branch of action `i` enters the invariant. The certificates that fill holes `a` to `b` are
-checked, and `startRun_join` puts such pieces together. -/
+/-- Every branch of action `i` enters the invariant. Of the certificates that fill its holes,
+the parts from `p` to `q` of the groups from `a` to `b` are checked. -/
 def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
-    (subs : List (Cert Landing)) (a b : Nat) : Bool :=
+    (subs : Subs Landing) (a b p q : Nat) : Bool :=
   let T := tables c.base.prog h
-  check T (lands c h frames) (filled T (lands c h frames) subs a b) deep nothing [] budget [] (.call i []) cert
+  check T (lands c h frames) (filled T (lands c h frames) subs a b p q) deep nothing [] budget [] (.call i []) cert
 
 /-- Both. `subs` are the certificates for the holes of `cert`. -/
 def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
-    (pick : List Pick) (subs : List (Cert Landing) := []) : Bool :=
-  startRest c h i frames pick && startRun c h i frames cert subs 0 subs.length
+    (pick : List Pick) (subs : Subs Landing := []) : Bool :=
+  startRest c h i frames pick && startRun c h i frames cert subs 0 subs.length 0 (longest subs)
 
-theorem startRun_join {c h i frames cert subs a b d} (l : startRun c h i frames cert subs a b = true)
-    (r : startRun c h i frames cert subs b d = true) : startRun c h i frames cert subs a d = true :=
-  check_meet filled_meet l r
+theorem startRun_groups {c h i frames cert subs a b d p q} (l : startRun c h i frames cert subs a b p q = true)
+    (r : startRun c h i frames cert subs b d p q = true) : startRun c h i frames cert subs a d p q = true :=
+  check_meet groups_join l r
 
-theorem startCheck_of {c h i frames cert pick subs n} (rest : startRest c h i frames pick = true)
-    (run : startRun c h i frames cert subs 0 n = true) (len : Nat.beq subs.length n = true) :
-    startCheck c h i frames cert pick subs = true := by
-  cases Nat.eq_of_beq_eq_true len
+theorem startRun_parts {c h i frames cert subs a b p q r}
+    (l : startRun c h i frames cert subs a b p q = true) (m : startRun c h i frames cert subs a b q r = true) :
+    startRun c h i frames cert subs a b p r = true := check_meet parts_join l m
+
+theorem startCheck_of {c h i frames cert pick subs n m} (rest : startRest c h i frames pick = true)
+    (run : startRun c h i frames cert subs 0 n 0 m = true) (groups : Nat.beq subs.length n = true)
+    (parts : Nat.beq (longest subs) m = true) : startCheck c h i frames cert pick subs = true := by
+  cases Nat.eq_of_beq_eq_true groups
+  cases Nat.eq_of_beq_eq_true parts
   exact (Bool.and_eq_true _ _).mpr ⟨rest, run⟩
 
 theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
@@ -504,7 +509,7 @@ theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
   simp only [startCheck, startRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
   obtain ⟨⟨stepless, all, path⟩, cover⟩ := ok
   have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless all)
-    ⟨rfl, Nat.le_refl _⟩ (nothing_valid (ρ := fun _ => .bool false)) cover
+    (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran
   split at path <;> try contradiction

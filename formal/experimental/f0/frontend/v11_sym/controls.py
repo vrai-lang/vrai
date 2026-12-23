@@ -59,8 +59,8 @@ def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str
     return f"Why.check {tables} (ctx {ds} [] {hyps}) {goal} {reason}"
 
 
-def holes(subs: str, a: int, b: int, cert: str) -> str:
-    return f"runs (ctx []) [] {ONE} {cert} (fills {subs} {a} {b})"
+def holes(subs: str, ranges: str, cert: str) -> str:
+    return f"runs (ctx []) [] {ONE} {cert} (fills {subs} {ranges})"
 
 
 def fault(e: str, facts: str) -> str:
@@ -176,13 +176,18 @@ CHECKS = [
      f"runs (ctx []) [] (.bind (.ret (int 0)) (.ret (.var 0))) (.done {EVAL})", False),
     ("a possible state called off", "runs (ctx [ints]) [.cell 0] (.ret (.var 0)) .off", False),
     # Holes.
-    ("a hole and what fills it", holes(f"[.done {EVAL}]", 0, 1, "(.hole 0)"), True),
+    ("a hole and what fills it", holes(f"[(.done {EVAL}, [])]", "0 1", "(.hole 0)"), True),
     ("a hole that nothing fills", f"runs (ctx []) [] {ONE} (.hole 0)", False),
-    ("a hole past the last certificate", holes(f"[.done {EVAL}]", 0, 1, "(.hole 1)"), False),
-    ("a hole filled with a refused certificate", holes("[.off]", 0, 1, "(.hole 0)"), False),
-    ("a hole filled with a hole", holes(f"[.hole 1, .done {EVAL}]", 0, 2, "(.hole 0)"), False),
-    ("a hole of another piece", holes("[.off]", 1, 1, "(.hole 0)"), True),
-    ("a hole of another piece past the last certificate", holes("[.off]", 1, 1, "(.hole 1)"), False),
+    ("a hole past the last certificate", holes(f"[(.done {EVAL}, [])]", "0 1", "(.hole 1)"), False),
+    ("a hole filled with a refused certificate", holes("[(.off, [])]", "0 1", "(.hole 0)"), False),
+    ("a hole filled with a part of its group", holes(f"[(.hole 0, [.done {EVAL}])]", "0 1", "(.hole 0)"), True),
+    ("a hole filled with a refused part", holes("[(.hole 0, [.off])]", "0 1", "(.hole 0)"), False),
+    ("a hole filled with another group", holes(f"[(.hole 1, []), (.done {EVAL}, [])]", "0 2", "(.hole 0)"), False),
+    ("a hole in a part", holes(f"[(.hole 0, [.hole 1, .done {EVAL}])]", "0 1", "(.hole 0)"), False),
+    ("a hole of another piece", holes("[(.off, [])]", "1 1", "(.hole 0)"), True),
+    ("a part of another piece", holes("[(.hole 0, [.off])]", "0 1 1 9", "(.hole 0)"), True),
+    ("a hole of another piece past the last certificate", holes("[(.off, [])]", "1 1", "(.hole 1)"), False),
+    ("a part of another piece past the last one", holes("[(.hole 1, [.off])]", "0 1 1 9", "(.hole 0)"), False),
     # Cells.
     ("a fresh cell", "runs (ctx [ints]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
      "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", True),
@@ -256,12 +261,21 @@ def step(change: str = "", hint: str = HINT) -> str:
     return f"stepCheck context {hint} " + (f"{{ {STEP} with {change} }}" if change else STEP)
 
 
-def pieces(subs: str) -> str:
-    return f"run := .any [.hole 0, .hole 1], subs := [{subs}]"
+def pieces(*subs: str) -> str:
+    return f"run := .any [.hole 0, .hole 1], subs := [{', '.join(f'({x}, [])' for x in subs)}]"
 
 
-def piece(subs: str, a: int, b: int) -> str:
-    return f"F0.V11.Sym.stepRun context {HINT} {{ {STEP} with {pieces(subs)} }} {a} {b}"
+def parts(*subs: str) -> str:
+    return f"run := .hole 0, subs := [(.any [.hole 0, .hole 1], [{', '.join(subs)}])]"
+
+
+def halves(*subs: str) -> str:
+    """The source state by itself, by the sign of a cell on which nothing in it depends."""
+    return f"own := .move (.ask ⟨0, [(1, 3)]⟩) [.hole 0, .hole 1], ownSubs := [{', '.join(f'({x}, [])' for x in subs)}]"
+
+
+def piece(change: str, ranges: str) -> str:
+    return f"F0.V11.Sym.stepRun context {HINT} {{ {STEP} with {change} }} {ranges}"
 
 
 def of_source(state: str, i: int) -> str:
@@ -288,15 +302,24 @@ RELAY = [
     ("without the inductive invariant", step(hint=f"{{ {HINT} with preds := [(.hint, 0)] }}"), False),
     ("without the facts", step(hint=f"{{ {HINT} with cube := {{ {HINT}.cube with facts := [] }} }}"), False),
     ("a successor past the bound of the hint", step(f"run := stepRun {LIMIT + 1}"), False),
-    ("a step in two pieces", step(pieces(f"{FIRST}, {SECOND}")), True),
+    ("a step in two pieces", step(pieces(FIRST, SECOND)), True),
     ("a step without its second piece", step(pieces(FIRST)), False),
-    ("a step with its pieces exchanged", step(pieces(f"{SECOND}, {FIRST}")), False),
-    ("the first piece, beside a wrong one", piece(f"{FIRST}, {FIRST}", 0, 1), True),
-    ("the wrong one", piece(f"{FIRST}, {FIRST}", 1, 2), False),
-    ("no reason for one invariant of the model", step("invs := [.case exclusive]"), False),
+    ("a step with its pieces exchanged", step(pieces(SECOND, FIRST)), False),
+    ("the first piece, beside a wrong one", piece(pieces(FIRST, FIRST), "0 1 0 0"), True),
+    ("the wrong one", piece(pieces(FIRST, FIRST), "1 2 0 0"), False),
+    ("a step in two parts of a group", step(parts(FIRST, SECOND)), True),
+    ("a step without the second part", step(parts(FIRST)), False),
+    ("a step with its parts exchanged", step(parts(SECOND, FIRST)), False),
+    ("the first part, beside a wrong one", piece(parts(FIRST, FIRST), "0 1 0 1"), True),
+    ("the wrong part", piece(parts(FIRST, FIRST), "0 1 1 2"), False),
+    ("the source state in two pieces", step(halves("own", "own")), True),
+    ("the source state without its second piece", step(halves("own")), False),
+    ("the source state with a wrong second piece", step(halves("own", "own [.case exclusive]")), False),
+    ("a source state that cannot be", step("own := .off"), False),
+    ("no reason for one invariant of the model", step("own := own [.case exclusive]"), False),
     ("no frame", step("frames := []"), False),
-    ("a disabled branch as proof of a step", step("live := .leaf (.pick [.at 0])"), False),
-    ("`terminal`, which the model does not set", step("live := .leaf (.terminal yes)"), False),
+    ("a disabled branch as proof of a step", step("own := own (live := .leaf (.pick [.at 0]))"), False),
+    ("`terminal`, which the model does not set", step("own := own (live := .leaf (.terminal yes))"), False),
     ("a start under a step constraint", start().replace("context", STEPPED, 1), False),
     ("a step under a step constraint", step().replace("context", STEPPED, 1), False),
 ]
@@ -324,7 +347,7 @@ STAYS = step("""run := .any [
   .move (.split 1) [.done (waits 0 (.cell 0) (.val waiting)),
     .move (.split 2) [.off, .done (enters 0 (.cell 0) (.val critical))], .off]]""")
 UNCHECKED = "{ context with base := { context.base with deadlock := false } }"
-ENDS = STAYS.replace("run := ", "live := .leaf (.terminal (.hyp 1)), run := ")
+ENDS = STAYS.replace("run := ", "own := own (live := .leaf (.terminal (.hyp 1))), run := ")
 
 
 def ending(f: int) -> str:

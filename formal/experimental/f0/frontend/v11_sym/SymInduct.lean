@@ -114,55 +114,85 @@ inductive Live where
   /-- `terminal` holds. -/
   | terminal (w : Why)
 
-structure StepCert where
-  frames : List Frame
-  /-- Items 1, 4 and 5. -/
-  run : Cert Landing
-  /-- What fills the holes of `run`. -/
-  subs : List (Cert Landing) := []
+/-- What the source state owes by itself, in one of its cases. -/
+structure Own where
   /-- Item 2. -/
   range : Case Unit
   invs : List Why
   /-- Item 3. It is not read if the model does not check deadlock. -/
   live : Case Live
 
+structure StepCert where
+  frames : List Frame
+  /-- Items 1, 4 and 5. -/
+  run : Cert Landing
+  /-- What fills the holes of `run`. -/
+  subs : Subs Landing := []
+  /-- Items 2 and 3, for the action that returns the source state. -/
+  own : Cert (Case Own)
+  ownSubs : Subs (Case Own) := []
+
 /-- An arbitrary state of the invariant. The hypotheses are the constraints and then the predicates
 of the hint, all on that state. -/
 def source (c : Context) (h : Hint) : Ctx :=
   ⟨h.cube, (limits c ++ h.preds).map fun a => testHyp a.1 a.2 true h.shape⟩
 
-def alive (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) : Live → Bool
-  | .pick ps => (follow c.base.prog x.cube deep [] budget [h.shape] (.call c.base.next [.var 0]) ps).isSome
+def alive (c : Context) (h : Hint) (frames : List Frame) (s : Sv) (x : Ctx) : Live → Bool
+  | .pick ps => (follow c.base.prog x.cube deep [] budget [s] (.call c.base.next [.var 0]) ps).isSome
   | .terminal w => match c.base.terminal with
-    | some f => w.check (tables c.base.prog h) frames x .model f true h.shape
+    | some f => w.check (tables c.base.prog h) frames x .model f true s
     | none => false
 
-/-- The source state by itself: items 2 and 3, and the frames. -/
-def stepRest (c : Context) (h : Hint) (t : StepCert) : Bool :=
+def owns (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Case Own) : Bool :=
   let T := tables c.base.prog h
-  let x := source c h
-  c.steps.isEmpty && (t.frames.all (Frame.decides T) &&
-    (inRange T c.base x h.shape t.range &&
-      (allTrue T t.frames x h.shape (native c.base.invariants) t.invs &&
-        (!c.base.deadlock || Case.check T (alive c h t.frames) deep x t.live))))
+  Case.check T (fun x o => inRange T c.base x s o.range && (allTrue T frames x s (native c.base.invariants) o.invs &&
+    (!c.base.deadlock || Case.check T (alive c h frames s) deep x o.live))) deep x t
 
-/-- Its successors. The certificates that fill holes `a` to `b` are checked, and `stepRun_join` puts such
-pieces together. -/
-def stepRun (c : Context) (h : Hint) (t : StepCert) (a b : Nat) : Bool :=
+/-- What the certificates may rest on. -/
+def stepRest (c : Context) (h : Hint) (t : StepCert) : Bool :=
+  c.steps.isEmpty && t.frames.all (Frame.decides (tables c.base.prog h))
+
+/-- The source state by itself, in pieces like the step. -/
+def stepOwn (c : Context) (h : Hint) (t : StepCert) (a b p q : Nat) : Bool :=
   let T := tables c.base.prog h
-  check T (lands c h t.frames) (filled T (lands c h t.frames) t.subs a b) deep (source c h) [] budget [h.shape]
+  check T (owns c h t.frames) (filled T (owns c h t.frames) t.ownSubs a b p q) deep (source c h) [] budget [h.shape]
+    (.ret (.var 0)) t.own
+
+theorem stepOwn_groups {c h t a b d p q} (l : stepOwn c h t a b p q = true) (r : stepOwn c h t b d p q = true) :
+    stepOwn c h t a d p q = true := check_meet groups_join l r
+
+theorem stepOwn_parts {c h t a b p q r} (l : stepOwn c h t a b p q = true) (m : stepOwn c h t a b q r = true) :
+    stepOwn c h t a b p r = true := check_meet parts_join l m
+
+/-- Its successors. Of the certificates that fill the holes, the parts from `p` to `q` of the groups
+from `a` to `b` are checked. -/
+def stepRun (c : Context) (h : Hint) (t : StepCert) (a b p q : Nat) : Bool :=
+  let T := tables c.base.prog h
+  check T (lands c h t.frames) (filled T (lands c h t.frames) t.subs a b p q) deep (source c h) [] budget [h.shape]
     (.call c.base.next [.var 0]) t.run
 
-theorem stepRun_join {c h t a b d} (l : stepRun c h t a b = true) (r : stepRun c h t b d = true) :
-    stepRun c h t a d = true := check_meet filled_meet l r
+theorem stepRun_groups {c h t a b d p q} (l : stepRun c h t a b p q = true) (r : stepRun c h t b d p q = true) :
+    stepRun c h t a d p q = true := check_meet groups_join l r
+
+theorem stepRun_parts {c h t a b p q r} (l : stepRun c h t a b p q = true) (m : stepRun c h t a b q r = true) :
+    stepRun c h t a b p r = true := check_meet parts_join l m
 
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  stepRest c h t && stepRun c h t 0 t.subs.length
+  stepRest c h t && (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) &&
+    stepRun c h t 0 t.subs.length 0 (longest t.subs))
 
-theorem stepCheck_of {c h t n} (rest : stepRest c h t = true) (run : stepRun c h t 0 n = true)
-    (len : Nat.beq t.subs.length n = true) : stepCheck c h t = true := by
-  cases Nat.eq_of_beq_eq_true len
-  exact (Bool.and_eq_true _ _).mpr ⟨rest, run⟩
+theorem stepCheck_of {c h t n m n' m'} (rest : stepRest c h t = true)
+    (own : stepOwn c h t 0 n' 0 m' = true) (run : stepRun c h t 0 n 0 m = true)
+    (sizes : (Nat.beq t.ownSubs.length n' && (Nat.beq (longest t.ownSubs) m' &&
+      (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m))) = true) : stepCheck c h t = true := by
+  simp only [Bool.and_eq_true] at sizes
+  obtain ⟨a, b, d, e⟩ := sizes
+  cases Nat.eq_of_beq_eq_true a
+  cases Nat.eq_of_beq_eq_true b
+  cases Nat.eq_of_beq_eq_true d
+  cases Nat.eq_of_beq_eq_true e
+  simp only [stepCheck, Bool.and_eq_true]
+  exact ⟨rest, own, run⟩
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
@@ -187,39 +217,58 @@ theorem transition_var {p : Program} {v} :
   rw [show budget = 1022 + 2 from rfl]
   rfl
 
+/-- If the step runs through, the state has no failure. -/
+def Stands (c : Context) (v : V) : Prop :=
+  ∀ ws, c.base.transition v = .done ws false → c.base.look v = .ok (ws, none)
+
+theorem owns_sound {c : Context} {h : Hint} {frames}
+    (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
+    GoalSound (tables c.base.prog h) (owns c h frames) (Stands c) := by
+  intro x s t ρ v ok
+  refine case_sound (P := Stands c (s.inst ρ)) (fun y o v ok => ?_) v ok
+  simp only [Bool.and_eq_true] at ok
+  obtain ⟨range, invs, live⟩ := ok
+  intro ws step
+  refine look_ok step (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
+    (of_native (allTrue_sound all v invs))) ?_
+  cases d : c.base.deadlock with
+  | false => exact .inl rfl
+  | true =>
+    simp only [d, Bool.not_true, Bool.false_or] at live
+    refine .inr (case_sound (fun y l v ok => ?_) v live)
+    cases l with
+    | pick ps =>
+      obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp ok
+      obtain ⟨w, m, _⟩ := follow_sound (p := c.base.prog) v.sat f ws false (transition_var.symm.trans step)
+      exact .inl (List.ne_nil_of_mem m)
+    | terminal w =>
+      simp only [alive] at ok
+      split at ok
+      · rename_i f e
+        have holds := why_sound all v ok
+        unfold Tests at holds
+        exact .inr ⟨f, e, holds⟩
+      · cases ok
+
+theorem returned {p : Prog} {v} : run p budget [v] (.ret (.var 0)) = .done [v] false := by
+  rw [show budget = 1022 + 2 from rfl]
+  rfl
+
 theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v}
     (inside : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
     ∃ ws, c.base.look v = .ok (ws, none) ∧
       ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
   obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
   simp only [stepCheck, stepRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨⟨stepless, all, range, invs, live⟩, body⟩ := ok
+  obtain ⟨⟨stepless, all⟩, own, body⟩ := ok
   have valid := source_valid sat inside preds
   obtain ⟨ws, ran, each⟩ := filled_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all)
-    ⟨rfl, Nat.le_refl _⟩ valid body
+    valid body
   have step : c.base.transition (h.shape.inst ρ) = .done ws false :=
     (transition_var (p := c.base) (v := h.shape.inst ρ)).trans ran
-  refine ⟨ws, look_ok step ?_ ?_, each⟩
-  · exact slots_hold (T := tables c.base.prog h) rfl (inRange_sound valid range)
-      (of_native (allTrue_sound all valid invs))
-  · cases d : c.base.deadlock with
-    | false => exact .inl rfl
-    | true =>
-      simp only [d, Bool.not_true, Bool.false_or] at live
-      refine .inr (case_sound (fun y l v ok => ?_) valid live)
-      cases l with
-      | pick ps =>
-        obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp ok
-        obtain ⟨w, m, _⟩ := follow_sound (p := c.base.prog) v.sat f ws false ran
-        exact .inl (List.ne_nil_of_mem m)
-      | terminal w =>
-        simp only [alive] at ok
-        split at ok
-        · rename_i f e
-          have holds := why_sound all v ok
-          unfold Tests at holds
-          exact .inr ⟨f, e, holds⟩
-        · cases ok
+  obtain ⟨vs, one, stands⟩ := filled_sound (owns_sound all) valid own
+  cases returned.symm.trans one
+  exact ⟨ws, stands _ (List.mem_singleton.mpr rfl) ws step, each⟩
 
 /-! ## The theorem -/
 

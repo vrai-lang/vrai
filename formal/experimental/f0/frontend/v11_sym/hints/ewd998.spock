@@ -1,0 +1,29 @@
+impl State {
+    // Follows from `inv`, `type_ok`, `qb` and the constraint. Stated for each number by itself, it shows
+    // without a case that no sum overflows.
+    fn ranged(self) -> Bool {
+        all i: Node { self.counter[i] >= 0 - (N - 1) * 3 }
+            && self.token.q >= 0 - (N - 1) * (N - 1) * 3
+            && self.token.q <= (N - 1) * 3
+    }
+}
+
+model hint_small {
+    ..small;
+    invariants = [State::state_constraint, State::type_ok, State::ranged, State::qb, State::inv];
+}
+
+model hint_four {
+    ..four;
+    invariants = [State::state_constraint, State::type_ok, State::ranged, State::qb, State::inv];
+}
+
+model hint_five {
+    ..five;
+    invariants = [State::ring_constraint, State::type_ok, State::ranged, State::qb, State::inv];
+}
+
+model hint_six {
+    ..six;
+    invariants = [State::ring_constraint, State::type_ok, State::ranged, State::qb, State::inv];
+}

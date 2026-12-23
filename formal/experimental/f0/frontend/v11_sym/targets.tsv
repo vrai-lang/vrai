@@ -1,8 +1,13 @@
-entry	adds	model	exclusions	constraints	states	hint	options
-spock/specs/acp_sb.spock	-	three_participants	fairness@3	-	54944	-	-
-spock/specs/acp_sb.spock	-	decision_reached_no_fault	fairness@3,properties@4	-	54944	-	-
-spock/specs/acp_sb.spock	-	ac5	fairness@3,properties@4	-	54944	-	-
-spock/examples/stock_ledger.spock	models/stock_ledger.spock	large	-	-	70001	hints/stock_ledger.spock::hint	-
-spock/specs/chameneos.spock	-	four	-	-	34534	hints/chameneos.spock::hint	span=2
-spock/specs/simple.spock	models/simple.spock	eight	-	-	-	-	-
-spock/specs/simple_regular.spock	-	eight	-	-	277726	-	-
+entry	adds	model	exclusions	constraints	states	hint	options	each
+spock/specs/acp_sb.spock	-	three_participants	fairness@3	-	54944	-	-	8
+spock/specs/acp_sb.spock	-	decision_reached_no_fault	fairness@3,properties@4	-	54944	-	-	8
+spock/specs/acp_sb.spock	-	ac5	fairness@3,properties@4	-	54944	-	-	8
+spock/examples/stock_ledger.spock	models/stock_ledger.spock	large	-	-	70001	hints/stock_ledger.spock::hint	-	8
+spock/specs/chameneos.spock	-	four	-	-	34534	hints/chameneos.spock::hint	span=2	8
+spock/specs/simple.spock	models/simple.spock	eight	-	-	-	-	-	8
+spock/specs/simple_regular.spock	-	eight	-	-	277726	-	-	8
+spock/specs/ewd998.spock	-	small	fairness@5,inductive@8	constraints@9	1520618	hints/ewd998.spock::hint_small	piece=600	1
+spock/specs/ewd998.spock	-	small_live	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1520618	hints/ewd998.spock::hint_small	piece=600	1
+spock/specs/ewd998.spock	-	four	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	hints/ewd998.spock::hint_four	piece=600	1
+spock/specs/ewd998.spock	-	five	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	hints/ewd998.spock::hint_five	piece=600	1
+spock/specs/ewd998.spock	-	six	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	hints/ewd998.spock::hint_six	piece=600	1

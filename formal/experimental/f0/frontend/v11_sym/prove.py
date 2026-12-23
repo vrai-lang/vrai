@@ -13,11 +13,14 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
@@ -27,7 +30,7 @@ v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
 MEMORY = 2000  # MB for each process that checks a proof
 SECONDS = 1800
-PER_MODULE = 8  # theorems, each a piece of a run
+JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
           "peak_mb cert_kb audit_roots detail").split()
 HEADER = """set_option Elab.async false
@@ -48,6 +51,7 @@ class Model:
         self.dir.mkdir()
         self.cpu, self.peak = 0.0, 0.0
         self.modules: list[str] = []
+        self.lock = threading.Lock()
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
             states=row["states"], scope="full" if row["exclusions"] == "-" else "projected", outcome="-",
@@ -58,10 +62,11 @@ class Model:
         entry, cwd = self.row["entry"], ROOT
         if adds:
             cwd = self.dir / name
-            cwd.mkdir()
-            text = "\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds)])
-            entry = Path(entry).name
-            (cwd / entry).write_text(text)
+            place = cwd / entry
+            place.parent.mkdir(parents=True)
+            for other in (ROOT / entry).parent.glob("*.spock"):  # it may use another module
+                shutil.copy(other, place.parent)
+            place.write_text("\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds)]))
             name += ".json"
         done = subprocess.run([self.paths["dump"], entry], cwd=cwd, capture_output=True, timeout=90)
         if done.returncode:
@@ -86,10 +91,11 @@ class Model:
             lean.returncode = os.waitstatus_to_exitcode(status)
         seconds = usage.ru_utime + usage.ru_stime
         peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
-        self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak)
+        with self.lock:
+            self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak)
+            with (self.dir / "stages.tsv").open("a") as f:
+                f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
         said = (self.dir / f"{name}.log").read_text(errors="replace")
-        with (self.dir / "stages.tsv").open("a") as f:
-            f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
         if lean.returncode:
             raise RuntimeError(f"{name}: {lean.returncode} {said.strip()[-600:]}")
         return said
@@ -98,18 +104,26 @@ class Model:
         (self.dir / f"{name}.lean").write_text(text)
         return self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"], MEMORY)
 
-    def pieces(self, name: str, claim: str, parts: list[list[int]]) -> str:
-        """Prove a run piece by piece, a few in each module. Returns the term for the whole run."""
-        lemma, term = "startRun_join" if name == "Start" else "stepRun_join", ""
-        for i in range(0, len(parts), PER_MODULE):
-            module = f"{name}{i // PER_MODULE}"
-            text = "".join(f"theorem {name.lower()}{a} : {claim} {a} {b} = true := kernel_rfl%\n"
-                           for a, b in parts[i:i + PER_MODULE])
-            self.module(module, f"import Data\n{HEADER}\n{text}")
-            self.modules.append(module)
-        for a, _ in parts:
-            term = f"({lemma} {term} {name.lower()}{a})" if term else f"{name.lower()}{a}"
-        return term
+    def pieces(self, name: str, claim: str, ranges: list[Any]) -> str:
+        """Prove a run piece by piece. Returns the term for the whole run."""
+        join, name = {"Start": "startRun", "Step": "stepRun", "Own": "stepOwn"}[name], name.lower()
+        theorems, whole = [], ""
+        for a, (b, parts) in ranges:
+            group = ""
+            for p, q in parts:
+                piece = f"{name}{len(theorems)}"
+                theorems.append(f"theorem {piece} : {claim} {a} {b} {p} {q} = true := kernel_rfl%\n")
+                group = f"({join}_parts {group} {piece})" if group else piece
+            whole = f"({join}_groups {whole} {group})" if whole else group
+        # Lean counts the memory that earlier theorems used, so a heavy piece needs a process of its own.
+        each = int(self.row["each"])
+        texts = {f"{name.capitalize()}{i // each}": "".join(theorems[i:i + each])
+                 for i in range(0, len(theorems), each)}
+        with ThreadPoolExecutor(JOBS) as pool:
+            list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), texts.items()))
+        self.modules += texts
+        self.record["parts"] = int(self.record.get("parts", 0)) + len(theorems)
+        return whole
 
     def statement(self) -> str:
         slots = [] if self.row["constraints"] == "-" else self.row["constraints"].split(",")
@@ -154,7 +168,7 @@ def asked : List Filter := asked% {at}
 def hint : Hint := sym% "cert.json" "hint"
 def startFrames : List Frame := sym% "cert.json" "startFrames"
 def start : Cert Landing := sym% "cert.json" "start"
-def startSubs : List (Cert Landing) := sym% "cert.json" "startSubs"
+def startSubs : Subs Landing := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
 def step : StepCert := sym% "cert.json" "step"
 """)
@@ -166,18 +180,18 @@ theorem same_scope : context.base.scope = scope := kernel_rfl%
         cert = json.loads((self.dir / "cert.json").read_text())
         start = self.pieces("Start", "startRun context hint place startFrames start startSubs", cert["startParts"])
         step = self.pieces("Step", "stepRun context hint step", cert["stepParts"])
+        own = self.pieces("Own", "stepOwn context hint step", cert["ownParts"])
         self.module("Rest", f"""import Data
 {HEADER}
 theorem start_rest : startRest context hint place startFrames pick = true := kernel_rfl%
 theorem step_rest : stepRest context hint step = true := kernel_rfl%
 """)
-        self.record["parts"] = len(cert["startParts"]) + len(cert["stepParts"])
         self.module("Proof", f"""import Loaded
 import Rest
 {"".join(f"import {m}{chr(10)}" for m in self.modules)}{HEADER}
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
-  startCheck_of start_rest {start} kernel_rfl%
-theorem steps : stepCheck context hint step = true := stepCheck_of step_rest {step} kernel_rfl%
+  startCheck_of start_rest {start} kernel_rfl% kernel_rfl%
+theorem steps : stepCheck context hint step = true := stepCheck_of step_rest {own} {step} kernel_rfl%
 
 /-- No reachable state fails, within the stated scope and constraints. -/
 theorem result : {self.statement()} :=

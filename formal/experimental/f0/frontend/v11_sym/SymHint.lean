@@ -87,8 +87,9 @@ instance : Enc Land := ⟨fun
   | .drop b l r is => at_ 1 [enc b, enc l, enc r, enc is]⟩
 instance : Enc Pick := ⟨fun | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is]⟩
 instance : Enc Live := ⟨fun | .pick ps => at_ 0 [enc ps] | .terminal w => at_ 1 [enc w]⟩
+instance : Enc Own := ⟨fun o => at_ 0 [enc o.range, enc o.invs, enc o.live]⟩
 instance : Enc StepCert := ⟨fun t =>
-  at_ 0 [enc t.frames, enc t.run, enc t.subs, enc t.range, enc t.invs, enc t.live]⟩
+  at_ 0 [enc t.frames, enc t.run, enc t.subs, enc t.own, enc t.ownSubs]⟩
 
 instance : Enc Arith := ⟨fun o => at_ (match o with
   | .add => 0 | .sub => 1 | .mul => 2 | .div => 3 | .rem => 4 | .intRem => 5) []⟩
@@ -399,7 +400,10 @@ structure Job where
   /-- A domain with more elements than this gets a new cell. -/
   fresh : Nat
   log : Bool
+  /-- A landing with more weight than this is split into cases first. -/
+  piece : Nat
 
+instance : Inhabited Own := ⟨⟨.leaf (), [], .leaf (.pick [])⟩⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
 instance {δ} : Inhabited (Cert δ) := ⟨.off⟩
 instance : Inhabited Total := ⟨.leaf⟩
@@ -648,6 +652,61 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   if j.log then (← IO.getStderr).putStrLn "  not in 200 cases"
   return (← total tb (some true) x budget [s] (.call f [.var 0])).map .parts
 
+/-! ## Weight
+
+About how much work the kernel has with a certificate. The numbers are rough. -/
+
+partial def Case.weight {α} (leaf : α → Nat) : Case α → Nat
+  | .leaf a => leaf a
+  | .move _ kids => 3 + (kids.map (Case.weight leaf)).sum
+
+partial def Total.weight : Total → Nat
+  | .leaf => 3
+  | .move _ kids | .each kids => 3 + (kids.map Total.weight).sum
+  | .flip a | .let_ a | .call a | .match_ a => 1 + Total.weight a
+  | .cond a b c => 1 + Total.weight a + Total.weight b + Total.weight c
+  | .know _ a b => 1 + Total.weight a + Total.weight b
+
+def Why.weight : Why → Nat
+  | .case t => Case.weight (fun _ => 3) t
+  | .parts t => Total.weight t
+  | .hyp _ => 2
+  | .same .. => 10
+
+def Land.weight : Land → Nat
+  | .keep ls _ ps => 10 + (ls.map Why.weight).sum + (ps.map Why.weight).sum
+  | .drop b l r is => 10 + ((l :: b ++ is).map Why.weight).sum + Case.weight (fun _ => 3) r
+
+/-- The questions that a certificate asks, those on the way to more cases more often. -/
+partial def Case.asks {α} (leaf : α → List Move) : Case α → List Move
+  | .leaf a => leaf a
+  | .move m kids => (if kids.length > 1 then [m] else []) ++ kids.flatMap (Case.asks leaf)
+
+partial def Total.asks : Total → List Move
+  | .leaf => []
+  | .move m kids => (if kids.length > 1 then [m] else []) ++ kids.flatMap Total.asks
+  | .each kids => kids.flatMap Total.asks
+  | .flip a | .let_ a | .call a | .match_ a => Total.asks a
+  | .cond a b c => Total.asks a ++ Total.asks b ++ Total.asks c
+  | .know _ a b => Total.asks a ++ Total.asks b
+
+def Why.asks : Why → List Move
+  | .case t => Case.asks (fun _ => []) t
+  | .parts t => Total.asks t
+  | _ => []
+
+/-- The question asked most often. -/
+def often (ms : List Move) : Option Move :=
+  let keys := ms.filterMap fun m => match m with
+    | .split _ | .ask _ => some ((enc m).compress, m)
+    | _ => none
+  let most := keys.foldl (init := (none : Option (Nat × Move))) fun best (k, m) =>
+    let n := (keys.filter (·.1 == k)).length
+    match best with
+    | some (o, _) => if n > o then some (n, m) else best
+    | none => some (n, m)
+  most.map (·.2)
+
 /-! ## Landing -/
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -676,6 +735,16 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
       | some d => pure (.move d [])
       | none => landing y s
     pure (.move m kids)
+  -- Reasons that are too much for one theorem are looked for again in each case of a question.
+  let light : List Why → Land → Make Landing := fun ws l => do
+    if (ws.map Why.weight).sum ≤ j.piece then return .leaf l
+    let some m := often (ws.flatMap Why.asks) | return .leaf l
+    let ys := m.cases T x
+    if ys.length < 2 then return .leaf l
+    .move m <$> ys.mapM fun y => do
+      match ← dead y with
+      | some d => pure (.move d [])
+      | none => landing y s
   let closed : String → Make Landing := fun what => do
     match ← close x with
     | some t => pure (Case.into t)
@@ -697,7 +766,7 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
       let invs ← p.invariants.mapM fun f => do
         let some w ← whyTrue x .model f s none none | stop s!"invariant {f} outside the constraints" x
         pure w
-      return .leaf (.drop (List.replicate held ok) ok range invs)
+      return ← light invs (.drop (List.replicate held ok) ok range invs)
   match fitting x.cube j.h.shape s (Array.replicate j.h.cube.doms.length none) with
   | .need w => branch w "shape"
   | .fault => closed "the state does not fit the skeleton"
@@ -727,7 +796,7 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
       let some w ← whyTrue x tb f s (some cells) (some place)
         | stop s!"predicate {place} is lost: {j.labels[place]?.getD ""}" x
       pure w
-    pure (.leaf (.keep (List.replicate held (.case (.leaf ()))) cells preds))
+    light preds (.keep (List.replicate held (.case (.leaf ()))) cells preds)
 
 /-! ## Actions -/
 
@@ -908,47 +977,65 @@ partial def living (x : Ctx) : Make (Case Live) := do
     | some d => pure (.move d [])
     | none => living y
 
+def Live.weight : Live → Nat
+  | .pick ps => 10 + ps.length
+  | .terminal w => 10 + Why.weight w
+
+def Live.asks : Live → List Move
+  | .pick _ => []
+  | .terminal w => Why.asks w
+
+def Own.weight (o : Own) : Nat :=
+  Case.weight (fun _ => 3) o.range + (o.invs.map Why.weight).sum + Case.weight Live.weight o.live
+
+/-- What the state of the hint owes by itself, in cases if that is too much for one theorem. -/
+partial def owning (x : Ctx) : Make (Case Own) := do
+  let j ← job
+  let p := j.c.base
+  let s := j.h.shape
+  let range ← if p.bounded then
+      let some t ← casesUpTo j.limit (fun c => sWithin p.prog.defs c typeDepth p.state s) x
+        | stop "the range check" x
+      pure t
+    else pure (.leaf ())
+  let invs ← p.invariants.mapM fun f => do
+    let some w ← whyTrue x .model f s none none | stop s!"invariant {f} does not follow" x
+    pure w
+  let live ← if p.deadlock then living x else pure (.leaf (.pick []))
+  let own : Own := ⟨range, invs, live⟩
+  if Own.weight own ≤ j.piece then return .leaf own
+  let some m := often (Case.asks (fun _ => []) range ++ invs.flatMap Why.asks ++ Case.asks Live.asks live)
+    | return .leaf own
+  let ys := m.cases j.T x
+  if ys.length < 2 then return .leaf own
+  .move m <$> ys.mapM fun y => do
+    match ← dead y with
+    | some d => pure (.move d [])
+    | none => owning y
+
 /-! ## Pieces
 
-The kernel forgets what it has computed after each theorem, so a large certificate is cut into pieces
-of about the same work. The numbers are rough. -/
+The memory of the kernel grows with the certificate that it checks, so a large one is cut into pieces of
+about the same weight, for as many processes as it takes. -/
 
-partial def Case.weight {α} (leaf : α → Nat) : Case α → Nat
-  | .leaf a => leaf a
-  | .move _ kids => 3 + (kids.map (Case.weight leaf)).sum
+section
+variable {α : Type} (leaf : α → Nat)
 
-partial def Total.weight : Total → Nat
-  | .leaf => 3
-  | .move _ kids | .each kids => 3 + (kids.map Total.weight).sum
-  | .flip a | .let_ a | .call a | .match_ a => 1 + Total.weight a
-  | .cond a b c => 1 + Total.weight a + Total.weight b + Total.weight c
-  | .know _ a b => 1 + Total.weight a + Total.weight b
-
-def Why.weight : Why → Nat
-  | .case t => Case.weight (fun _ => 3) t
-  | .parts t => Total.weight t
-  | .hyp _ => 2
-  | .same .. => 10
-
-def Land.weight : Land → Nat
-  | .keep ls _ ps => 10 + (ls.map Why.weight).sum + (ps.map Why.weight).sum
-  | .drop b l r is => 10 + ((l :: b ++ is).map Why.weight).sum + Case.weight (fun _ => 3) r
-
-partial def Cert.weight : Cert Landing → Nat
+partial def Cert.weight : Cert (Case α) → Nat
   | .move _ kids | .arms kids | .any kids => 3 + (kids.map Cert.weight).sum
   | .fresh k | .maps k => 3 + Cert.weight k
   | .guard t k => 3 + Total.weight t + Cert.weight k
   | .off => 1
-  | .done d => Case.weight Land.weight d
+  | .done d => Case.weight leaf d
   | .hole _ => 1
 
 /-- Put parts of at most this weight behind holes. -/
-partial def cut (most : Nat) (t : Cert Landing) : StateM (Array (Cert Landing)) (Cert Landing) := do
+partial def cut (most : Nat) (t : Cert (Case α)) : StateM (Array (Cert (Case α))) (Cert (Case α)) := do
   let behind := do
     modify (·.push t)
     pure (.hole ((← get).size - 1))
-  if Cert.weight t ≤ most then
-    if Cert.weight t ≤ 10 then pure t else behind
+  if Cert.weight leaf t ≤ most then
+    if Cert.weight leaf t ≤ 10 then pure t else behind
   else match t with
     | .move m kids => .move m <$> kids.mapM (cut most)
     | .arms kids => .arms <$> kids.mapM (cut most)
@@ -956,18 +1043,36 @@ partial def cut (most : Nat) (t : Cert Landing) : StateM (Array (Cert Landing)) 
     | .fresh k => .fresh <$> cut most k
     | .maps k => .maps <$> cut most k
     | .guard t k => .guard t <$> cut most k
+    | .done (.move m kids) => .move m <$> kids.mapM (cut most ∘ .done)
     | _ => behind
 
-/-- The certificate with holes, what fills them, and which of these to check together. -/
-def inPieces (most : Nat) (t : Cert Landing) : Cert Landing × List (Cert Landing) × List (Nat × Nat) :=
-  if Cert.weight t ≤ most then (t, [], [(0, 0)]) else
-  let (top, subs) := (cut most t).run #[]
-  let ends := subs.toList.zipIdx.foldl (init := ([] : List (Nat × Nat × Nat))) fun ps (s, i) =>
-    let w := Cert.weight s
-    match ps with
-    | (a, b, n) :: rest => if n + w ≤ most then (a, b + 1, n + w) :: rest else (i, i + 1, w) :: ps
+/-- Neighbours that together weigh at most this much, as ranges. -/
+def bunches (most : Nat) (weights : List Nat) : List (Nat × Nat) :=
+  let ranges := weights.zipIdx.foldl (init := ([] : List (Nat × Nat × Nat))) fun rs (w, i) => match rs with
+    | (a, b, n) :: rest => if n + w ≤ most then (a, b + 1, n + w) :: rest else (i, i + 1, w) :: rs
     | [] => [(i, i + 1, w)]
-  (top, subs.toList, (ends.map fun (a, b, _) => (a, b)).reverse)
+  (ranges.map fun (a, b, _) => (a, b)).reverse
+
+/-- The certificate with holes, what fills them, and what to check together: ranges of groups, each with
+the ranges of its parts. Every piece checks the top again, and the top of its group. Groups as heavy as
+the mean of a piece and the whole keep both small. -/
+def inPieces (most : Nat) (t : Cert (Case α)) :
+    Cert (Case α) × Subs (Case α) × List (Nat × Nat × List (Nat × Nat)) :=
+  let all := Cert.weight leaf t
+  if all ≤ most then (t, [], [(0, 0, [(0, 0)])]) else
+  let (top, groups) := (cut leaf (all * most).toFloat.sqrt.toUInt64.toNat t).run #[]
+  let subs : Subs (Case α) := groups.toList.map fun g =>
+    if Cert.weight leaf g ≤ most then (g, []) else
+      let (g, parts) := (cut leaf most g).run #[]
+      (g, parts.toList)
+  let longest := F0.V11.Sym.longest subs
+  let ranges := (bunches most (groups.toList.map (Cert.weight leaf))).map fun (a, b) =>
+    let parts := if b == a + 1 then ((subs[a]?.map (·.2)).getD []) else []
+    let rs := bunches most (parts.map (Cert.weight leaf))
+    (a, b, if rs.isEmpty then [(0, longest)] else
+      rs.zipIdx.map fun ((p, q), i) => (p, if i + 1 == rs.length then longest else q))
+  (top, subs, ranges)
+end
 
 /-! ## All of it -/
 
@@ -1058,7 +1163,7 @@ def main (args : List String) : IO UInt32 := do
   let start_ := fun (_ : Unit) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0 : Job }
+           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   let first ← start_ ()
   let start ← (acting nothing [] budget [] (.call init [])).run first
@@ -1069,25 +1174,16 @@ def main (args : List String) : IO UInt32 := do
     throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
   let run ← (acting x [] budget [h.shape] (.call c.base.next [.var 0])).run second
   IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
-  let p := c.base
-  let range ← if p.bounded then do
-      let some t ← (casesUpTo opts.limit (fun c => sWithin p.prog.defs c typeDepth p.state h.shape) x).run second
-        | throw (.userError "the range check")
-      pure t
-    else pure (.leaf ())
-  let invs ← p.invariants.mapM fun f => do
-    let some w ← (whyTrue x .model f h.shape none none).run second
-      | throw (.userError s!"invariant {f} does not follow")
-    pure w
-  let live ← if p.deadlock then (living x).run second else pure (.leaf (.pick []))
+  let own ← (owning x).run second
   let frames ← second.frames.get
-  let (run, subs, stepParts) := inPieces opts.piece run
-  let (start, startSubs, startParts) := inPieces opts.piece start
-  let step : StepCert := ⟨frames.toList, run, subs, range, invs, live⟩
+  let (run, subs, stepParts) := inPieces Land.weight opts.piece run
+  let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (.done own)
+  let (start, startSubs, startParts) := inPieces Land.weight opts.piece start
+  let step : StepCert := ⟨frames.toList, run, subs, own, ownSubs⟩
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"
   let j := Json.mkObj [("model", model), ("hint", enc h), ("startFrames", enc (← first.frames.get).toList),
     ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts), ("pick", enc pick),
-    ("step", enc step), ("stepParts", enc stepParts)]
+    ("step", enc step), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
 

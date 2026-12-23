@@ -48,8 +48,8 @@ def positive : Ctx → Sv → Why → Bool := fun x s w => w.check T [] x .model
 def runs (x : Ctx) (env : List Sv) (a : Act) (t : Cert Why) (hole : Holes := noHoles) : Bool :=
   check T positive hole 64 x [] 64 env a t
 
-/-- Holes filled by `subs`. Those from `a` up to `b` are checked. -/
-def fills (subs : List (Cert Why)) (a b : Nat) : Holes := filled T positive subs a b
+/-- Holes filled by `subs`. Of the groups from `a` up to `b`, the parts from `p` up to `q` are checked. -/
+def fills (subs : Subs Why) (a b : Nat) (p : Nat := 0) (q : Nat := 9) : Holes := filled T positive subs a b p q
 
 /-- Two branches. Only the first has a guard. -/
 def forked : Act := .arms [.require (.call 0 [.var 0]) (.ret (.var 0)), .ret (.var 0)]

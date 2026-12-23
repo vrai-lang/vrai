@@ -96,11 +96,13 @@ def live : Case Live := .move (.split 2) [
   .move (.split 0) [.leaf (.pick [.at 0]), .leaf (.pick [.at 0]), .leaf (.pick [.at 0])],
   .move (.split 1) [.leaf (.pick [.at 1]), .leaf (.pick [.at 1]), .leaf (.pick [.at 1])]]
 
+/-- The source state by itself. -/
+def own (invs : List Why := [.case exclusive, yes]) (live : Case Live := live) : Cert (Case Own) :=
+  .done (.leaf ⟨by2 2 ok ok, invs, live⟩)
+
 def stepCert (limit : Int) : StepCert where
   frames := [turnOnly]
   run := stepRun limit
-  range := by2 2 ok ok
-  invs := [.case exclusive, yes]
-  live := live
+  own := own
 
 end Relay
