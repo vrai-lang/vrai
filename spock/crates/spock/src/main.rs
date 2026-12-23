@@ -195,10 +195,14 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Maximum finite proposal states (default 512).
+    /// Maximum finite proposal states (default 2048).
     #[cfg(feature = "experimental-source-certificate")]
-    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=512))]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=2048))]
     experimental_source_limit: Option<u32>,
+    /// Untrusted v1.1 certificate (JSON) for the kernel to replay instead of searching.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "FILE", requires = "experimental_source_certificate")]
+    experimental_source_hint: Option<std::path::PathBuf>,
     #[command(flatten)]
     suite: suite::SuiteArgs,
     /// Experimental: check one local file and model, then certify the actual result with Lean.

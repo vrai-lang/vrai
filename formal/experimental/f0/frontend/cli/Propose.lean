@@ -1,3 +1,3 @@
-import PilotSearch
+import Select
 
-run_cmd Pilot.propose
+run_cmd Select.propose

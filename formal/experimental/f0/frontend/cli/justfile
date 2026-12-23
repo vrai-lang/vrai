@@ -1,10 +1,11 @@
+# Attack every phase. Absolute paths to a feature-enabled binary and surface_ast_dump.
 exercise binary dump:
     python3 -B exercise.py "{{binary}}" "{{dump}}"
 
 build:
     cd ../../../../../spock && cargo build -p spock-cli --features experimental-source-certificate
 
-# Absolute path to a feature-enabled binary, fresh output directory.
+# All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
 corpus binary out cold_workers="4" other_workers="4":
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(cold_workers)}} cold
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} 1 warm
