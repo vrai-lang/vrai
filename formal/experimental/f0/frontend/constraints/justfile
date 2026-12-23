@@ -1,0 +1,41 @@
+# Absolute paths: a fresh output directory, stock Lean 4.37.0 and surface_ast_dump.
+
+# Compile the canonical library, then the constrained modules on top of it.
+build out lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    just --justfile ../finite/justfile --working-directory ../finite bound-modules "$d" "{{lean}}"
+    cp ../contract-design/Source{Statement,Family,Constraints}.lean ../canonical/CanonicalAgreement.lean Constraint*.lean ControlsAudit.lean "$d/src/"
+    cp ConstraintSearch.lean "$d/lib/"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in SourceStatement SourceFamily CanonicalAgreement Constraint{Eval,Step,Read,Safe,Check,Data,Search,Audit} SourceConstraints; do
+        "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
+    done
+
+# Search, prove and audit the corpus models, then compare with the ledger.
+corpus out lean dump:
+    python3 -B run.py "{{out}}" "{{lean}}" "{{dump}}" "{{out}}/corpus"
+    python3 -B ledger.py "{{out}}/corpus/constraints.tsv"
+
+# Refute each way a constraint or a witness could hide a failure.
+controls out lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    mkdir "$d/controls"
+    (cd ../../../../.. && "{{dump}}" formal/experimental/f0/frontend/constraints/controls.spock) > "$d/controls/graph.json"
+    (cd ../../../../.. && "{{dump}}" formal/experimental/f0/frontend/constraints/ambiguous.spock) > "$d/controls/ambiguous.json"
+    cp "$d"/src/{ConstraintControls,ControlsAudit}.lean "$d/controls/"
+    cd "$d/controls"
+    export LEAN_PATH="$d/controls:$d/lib"
+    for m in ConstraintControls ControlsAudit; do
+        "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "$m.olean" "$m.lean" | tee "$m.log"
+    done
+
+# Check the signed v1.0 inputs and the changed paths against the base commit.
+pins base="7be0019b5782e1c2a4cc48945c28ee3b0333d94e":
+    python3 -B pins.py {{base}}
+
+all out lean dump: pins (build out lean) (controls out lean dump) (corpus out lean dump)

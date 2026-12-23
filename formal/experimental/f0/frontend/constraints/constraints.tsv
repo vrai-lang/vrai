@@ -1,0 +1,38 @@
+entry	model	scope	omitted	constraints	outcome	failure	reason	states	groups	roots	seconds
+spock/examples/escrow_ghost.spock	conserved_escrow	Full	-	constraints@2	Safe	-	-	15	1	2	7
+spock/examples/escrow_ghost.spock	leaked_fee	Projected	expect@4	constraints@2	Violation	"{""predicateFalse"":{""slot"":0}}"	-	3	1	2	6
+spock/examples/protocol_frames.spock	bounded_telemetry	Full	-	constraints@2	Safe	-	-	8	1	2	5
+spock/examples/protocol_frames.spock	unchecked_drift	Projected	expect@4	constraints@2	Violation	"{""predicateFalse"":{""slot"":0}}"	-	3	1	2	5
+spock/specs/alternating_bit.spock	two_data	-	-	-	none	-	refused: modules: unsupported destructuring	-	-	-	-
+spock/specs/async_termination_detection.spock	four	-	-	-	none	-	unsupported: expression at 408..423	-	-	-	-
+spock/specs/boulanger.spock	three_procs	-	-	-	none	-	unsupported: expression at 1907..1914	-	-	-	-
+spock/specs/checkpoint_coordination.spock	failure	-	-	-	none	-	unsupported: frame match admission	-	-	-	-
+spock/specs/checkpoint_coordination.spock	three	-	-	-	none	-	unsupported: frame match admission	-	-	-	-
+spock/specs/crdt.spock	mc	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc	-	-	-	none	-	unsupported: method at 1128..1156	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	-	-	-	none	-	unsupported: method at 1128..1156	-	-	-	-
+spock/specs/disruptor_spmc.spock	spmc	-	-	-	none	-	unsupported: method at 1006..1029	-	-	-	-
+spock/specs/ewd687a.spock	mc	-	-	-	none	-	unsupported: set difference at 594..620	-	-	-	-
+spock/specs/ewd998.spock	five	-	-	-	none	-	refused: unknown: rankings	-	-	-	-
+spock/specs/ewd998.spock	four	-	-	-	none	-	refused: unknown: rankings	-	-	-	-
+spock/specs/ewd998.spock	six	-	-	-	none	-	refused: unknown: rankings	-	-	-	-
+spock/specs/ewd998.spock	small	-	-	-	none	-	unsupported: expression at 408..423	-	-	-	-
+spock/specs/ewd998.spock	small_live	-	-	-	none	-	refused: unknown: rankings	-	-	-	-
+spock/specs/ewd998_chan.spock	three	-	-	-	none	-	refused: modules: nested pattern	-	-	-	-
+spock/specs/ewd998_pcal.spock	three	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/fifo.spock	three_messages	Full	-	constraints@4	Safe	-	-	3864	242	2	236
+spock/specs/find_highest.spock	mc	Full	-	constraints@6	Safe	-	-	742	47	2	191
+spock/specs/huang.spock	five	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/inner_sequential.spock	mc	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/inner_serial.spock	mc	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/lamport_mutex.spock	three_procs	-	-	-	none	-	unsupported: expression at 2550..3522	-	-	-	-
+spock/specs/replicated_log.spock	effectively_false_a	Projected	fairness@4,properties@7	constraints@6	Safe	-	-	1363	86	2	289
+spock/specs/replicated_log.spock	effectively_false_b	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/replicated_log.spock	exec_fair	Projected	fairness@4,properties@7	constraints@6	Safe	-	-	1363	86	2	349
+spock/specs/replicated_log.spock	insufficiently_fair_a	Projected	fairness@4,properties@7	constraints@6	Safe	-	-	1363	86	2	190
+spock/specs/replicated_log.spock	insufficiently_fair_b	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_c	Projected	fairness@4,properties@7	constraints@6	Safe	-	-	1363	86	2	247
+spock/specs/replicated_log.spock	mc	-	-	-	none	-	refused: invalid or unsupported: fairness	-	-	-	-
+spock/specs/replicated_log.spock	stuttering	Projected	properties@6	constraints@5	Safe	-	-	1363	86	2	397
+spock/specs/sailfish.spock	three_nodes	-	-	-	none	-	unsupported: set difference at 981..1010	-	-	-	-
+spock/specs/tcp.spock	two_peers	-	-	-	none	-	refused: restricted: step_constraints	-	-	-	-
