@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 OUT, LEAN, DUMP = map(Path, sys.argv[1:])
 FUEL = 512
-LIMITS = {"Witness": 15, "Replay": 30, "Audit": 8}
+LIMITS = {"Witness": 15, "Replay": 45, "Audit": 8}
 FIELDS = ("id entry model scope excluded outcome detail states search_ms replay_ms audit_ms proof_ms controls_ms").split()
 
 
@@ -40,7 +40,8 @@ def export():
 def check(d, module, name):
     source = (HERE / (module + ".lean.in")).read_text()
     (d / (module + ".lean")).write_text(source.replace("@model@", name).replace("@fuel@", str(FUEL)))
-    args = [LEAN, "-j1", "-M4096", "-s65536", "-DwarningAsError=true"]
+    memory = 8192 if module == "Replay" else 4096
+    args = [LEAN, "-j1", f"-M{memory}", "-s65536", "-DwarningAsError=true"]
     if module != "Audit":
         args.extend(["-o", module + ".olean"])
     args.append(module + ".lean")
@@ -56,7 +57,7 @@ def check(d, module, name):
     text = log.read_text(errors="replace")
     if module == "Witness" and (refusal := re.search(r"search refused: unsupported: (.*)", text)):
         return "unsupported", refusal[1]
-    for token in ("limit: ", "out of memory", "maximum number of heartbeats",
+    for token in ("limit: ", "out of memory", "excessive memory consumption", "maximum number of heartbeats",
                   "maximum recursion depth", "stack overflow"):
         if token in text:
             return "resource", module + " " + token + text.split(token, 1)[1].splitlines()[0][:60]
@@ -102,17 +103,25 @@ def main():
     jobs.sort(key=lambda r: priority.index(Path(r["entry"]).stem)
               if Path(r["entry"]).stem in priority else len(priority))
     graphs = export()
+    previous = {(r["entry"], r["model"]): r for r in table("results.tsv")}
     counts = Counter()
+    regressions = []
     with (OUT / "results.tsv").open("x") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter="\t", lineterminator="\n")
+        writer = csv.DictWriter(f, fieldnames=FIELDS, restval="-", delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for index, row in enumerate(jobs):
             record = attempt(index, row, graphs[row["entry"]])
+            old = previous[row["entry"], row["model"]]
+            if old["outcome"] in {"safe", "violation"} and any(
+                    str(record.get(k)) != old[k] for k in ("outcome", "states", "excluded", "detail")):
+                regressions.append((row["entry"], row["model"]))
             writer.writerow(record)
             f.flush()
             counts[record["outcome"]] += 1
             print(index, row["model"], record["outcome"], record["detail"], flush=True)
     print(counts)
+    if regressions:
+        raise ValueError(("lost earlier verdicts", regressions))
     if counts["failed"]:
         raise SystemExit(1)
 

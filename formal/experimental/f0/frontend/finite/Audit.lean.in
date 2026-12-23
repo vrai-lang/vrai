@@ -13,8 +13,11 @@ run_cmd do
         throwError "unexpected axiom {ax}"
     logInfo m!"{root}: {axioms}"
     requireClean root root.toString
-  let used ← constants (← getEnv) ``Job.verified
-  unless used.contains ``SourceSem.checkSafe_sound && used.contains ``SourceSem.checkViolation_sound &&
-      used.contains ``Frontend.pipeline do throwError "missing proof dependency"
-  for n in [``SourceSem.reach, ``SourceSem.findTrace, ``Frontend.Finite.propose] do
-    if used.contains n then throwError "search dependency {n}"
+    let used ← constants (← getEnv) root
+    for n in [``SourceSem.reach, ``SourceSem.findTrace, ``SourceSem.search, ``SourceSem.explore,
+        ``Frontend.Finite.propose] do
+      if used.contains n then throwError "search dependency {n}"
+    if root == ``Job.verified then
+      for n in [``SourceSem.checkSafe_sound, ``SourceSem.checkViolation_sound, ``Frontend.pipeline,
+          ``SemSystemV2.safe_iff, ``SemSystemV2.violation_iff, ``SemEvalMatch.plan] do
+        unless used.contains n do throwError "missing proof dependency {n}"
