@@ -177,7 +177,7 @@ def stateEnv (g : Surface.Graph) (m : String) : Except String (Env × String × 
     waiting := gs.map (·.name)
     funcs := callablesOf false items
     acts := callablesOf true items }
-  let .ok env := constants gs.length { env with rationals := rationalDecls env } gs | throw "constants"
+  let .ok env := constants gs.length { env with disordered := disorderedDecls env } gs | throw "constants"
   let some (e, _) := SourceSem.setting es "init" | throw "init"
   let some (o, _) := SourceSem.pair e | throw "init"
   pure (env, o.text, es)
@@ -265,7 +265,7 @@ elab "rustFailure% " graph:str model:str report:str : term => do
 /-- `places% "graph.json" "model" "report.json" i n`: where each of the `n` steps from position
 `i` goes. A step that the model does not allow gets a place that the kernel will refuse. -/
 elab "places% " graph:str model:str report:str i:num n:num : term => do
-  let p ← programFile graph.getString model.getString
+  let p := (← contextFile graph.getString model.getString).base
   let (tr, _) ← rustReport graph.getString model.getString (← IO.FS.readFile report.getString)
   let tr := (tr.drop i.getNat).take (n.getNat + 1)
   return toExpr <| (tr.zip tr.tail).map fun (w, v) => match p.look v with

@@ -1,13 +1,14 @@
 # v1.1 proofs from the Rust engine's states and traces
 
-`v11/` proves a model by searching it inside Lean, and its search stops at 1,700 states. Here
+`v11/` proves a model by searching it inside Lean, and its search stops at 4,200 states. Here
 the Rust engine searches and Lean only checks. The statements are those of `v11/`: `Safe` and
 `Violation` of `V11System`, about the corpus source, with the scope as part of the claim. This
 directory changes nothing in `v11/`. Everything here is experimental.
 
-26 models of `v11_cert_coverage.tsv` are proved and audited: 22 `Safe` and 4 `Violation`. 24 of
-them had no outcome in `v11/`, which reached 117. Together the two ledgers hold 141 of 294
-outcomes, 44 of them full (`just count`).
+26 models of `v11_cert_coverage.tsv` are proved and audited: 22 `Safe` and 4 `Violation`. 18 of
+them have the same outcome in the ledger of `v11/`, which holds 148. The other 8 are new, 4 of
+them full. So the two ledgers together hold 156 of 294 outcomes, 48 of them full, and each model
+counts once (`just count`).
 
 | Method | Models | Largest | Cost |
 |---|---|---|---|
@@ -15,7 +16,8 @@ outcomes, 44 of them full (`just count`).
 | engine states | 20 safe, 8 full and 12 projected | `patient_waits_twice`, 43,348 states | 100 to 3,392 CPU seconds |
 | v1.0.1 symbolic proof | `simple::five` (full), `real_time_hour_clock::mc` | 723 states | 8.5 and 7.7 s wall, each run alone |
 
-The last two were safe in `v11/` already, at 372 and 61 seconds of Lean time.
+The search in `v11/` proves the last two as well, at 372 and 61 seconds of Lean time before the
+lanes were joined.
 
 ## What is trusted
 
@@ -28,7 +30,7 @@ the loader, every successor and every predicate from the source graph.
 | reachable states | `spock check --certificate` | the starts are in the table, and each state is clean and steps into it |
 | slots of successors | `V11Hint`, one lookup for each successor | the state at the slot equals the successor |
 | counterexample | `spock check --json` | it starts, each step is a step, all but the last state are clean, the last fails as named |
-| places of trace steps | `V11Witness` | the successor at the place equals the next state |
+| places of trace steps | `V11Span` | the successor at the place equals the next state |
 | rows and layout | `V11Induct`, `V11Hint` | the bridge equations of v1.0.1, and agreement at each row |
 
 The engine writes a state set only for a model that refines another one. `engine.py` therefore
@@ -44,12 +46,15 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   joins them. Only `Covered.node` builds a larger claim, from two neighbours and the state between
   them, so a gap, an overlap or a wrong order does not typecheck. Each kernel theorem covers at
   most seven states, which keeps memory under 1 GB a process.
-- `V11Witness`: reads the engine's tagged states and its untagged traces, and checks a trace in
+- `V11Span`: reads the engine's tagged states and its untagged traces, and checks a trace in
   spans of consecutive steps that join only end to end. `replayed` concludes `Violation`.
 - `V11Induct`: `Induct.inductionSafe` proves `Safe` from any invariant of v1.1 values.
   `Induct.agrees` carries a v1.0.1 symbolic proof over through `V11Agree`.
 - `V11Hint`: untrusted. Sorts the engine's states and finds slots. It explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.
+
+`v11/V11Witness.lean` is another trace reader, which the search in `v11/` uses. No proof here may
+import it, and the audit of `v11/` refuses a root that does.
 
 ## The symbolic bridge
 
@@ -84,11 +89,18 @@ shared a run with up to 13 more, so their wall times are mostly waiting and only
 what they cost. Wall times also depend on the rest of the machine: at a load of 120 on 16 cores
 `klotski` took 6.7 s and `simple::five` 18.0 s.
 
+All 26 rows were measured before `v11/` learned state constraints, characters, strings and floats.
+Eleven were proved again after that, with the same outcome, scope and states: the 8 new ones,
+`tie_break_cascade` and the two symbolic ones. The other 15 were not run again here. `v11/` proves
+those itself, with the same outcomes.
+
 ## Limits
 
-- The 33 other models that `v11/` only loads have no outcome here either, 7 of them full. They
-  were not attempted. Most have over ten thousand states, and the export stops at 60,000. A few
-  are smaller, such as `braf` with 6,376, and should be within reach.
+- The 44 other models that `v11/` loads without an outcome have none here either, 10 of them
+  full. They were not attempted. Most have over ten thousand states, and the export stops at
+  60,000. A few are smaller, such as `braf` with 6,376, and should be within reach.
+- Models with state constraints take no part. `Bound` loads through `read`, which refuses them;
+  `v11/` proves them through `readC`.
 - The cost is evaluation, about 0.02 to 0.5 CPU seconds a state. Slots remove the lookup and do
   not make the evaluator faster.
 - A trace needs an invariant or deadlock report. Step faults and faulting predicates are refused.

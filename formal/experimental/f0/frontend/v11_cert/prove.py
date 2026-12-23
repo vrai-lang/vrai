@@ -143,7 +143,7 @@ example : {claim} := _root_.result
         steps = len(rows["trace"]) - 1
         self.record.update(states=steps + 1, failure=":".join(rows["outcome"].values()))
         at = f'"graph.json" "{self.row["model"]}" "report.json"'
-        data = f"""import V11Witness
+        data = f"""import V11Span
 import CanonicalQuote
 {HEADER}{self.subject()}
 /-- Last state first. -/

@@ -237,7 +237,7 @@ def trace(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
 
     def exchange(r: dict[str, object]) -> None:
         r["trace"][3], r["trace"][4] = r["trace"][4], r["trace"][3]
-    must(cwd, "Data", f"import V11Witness\nimport CanonicalQuote\n{HEADER}{subject(TRACE[1], '-')}\n"
+    must(cwd, "Data", f"import V11Span\nimport CanonicalQuote\n{HEADER}{subject(TRACE[1], '-')}\n"
          f'def trace : List V := rustTrace% {at} "report.json"\n'
          f'def failure : SourceSem.Failure := rustFailure% {at} "report.json"\n'
          f'def places : List Nat := places% {at} "report.json" 0 {steps}\n'
