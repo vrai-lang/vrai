@@ -1,0 +1,118 @@
+import ScalarExtension
+
+namespace B1.V1.Receiver.Extension
+open Surface F0029 Strict
+
+def pair (i j : Int) (p q r : Span) : Expr :=
+  .mk (.set [.mk (.int i) p,.mk (.int j) q]) r
+
+def pairTerm (i j : Int) (p q : Span) : Machine.Term :=
+  .insert (Flat.raw (.mk (.int i) p)) (.singleton (Flat.raw (.mk (.int j) q)))
+
+private theorem canon (i j : Int) :
+    ∃ vs, SourceSem.canon [.int i,.int j] = some vs ∧
+      ∀ z : Int, (SourceSem.Val.int z ∈ vs ↔ z = i ∨ z = j) := by
+  by_cases eq : i = j
+  · subst j
+    exact ⟨[.int i],by simp [SourceSem.canon,SourceSem.insert],by simp⟩
+  by_cases lt : i < j
+  · exact ⟨[.int i,.int j],by
+      simp [SourceSem.canon,SourceSem.insert,SourceSem.before,SourceSem.scalarKey,eq,lt],
+      by simp⟩
+  · exact ⟨[.int j,.int i],by
+      simp [SourceSem.canon,SourceSem.insert,SourceSem.before,SourceSem.scalarKey,eq,lt],
+      by simp [or_comm]⟩
+
+private theorem literal {i} (hi : Lex.fits i = true) (ctx s n p) :
+    SourceSem.eval (n+1) ctx s (.mk (.int i) p) = .ok (.int i) := by
+  have ok : SourceSem.inRange i = true := by
+    have bounds := of_decide_eq_true hi
+    simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+  rw [SourceSem.eval]
+  simp only [SourceSem.support,ok,ite_true]
+
+private theorem sourcePair {i j vs} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
+    (hc : SourceSem.canon [.int i,.int j] = some vs) (ctx s n p q r) :
+    SourceSem.eval (n+2) ctx s (pair i j p q r) =
+      .ok (.set (.ofList vs)) := by
+  rw [pair,SourceSem.eval]
+  simp only [SourceSem.support,SourceSem.mapM',literal hi,literal hj]
+  change (match SourceSem.canon [.int i,.int j] with
+    | some c => SourceSem.Res.ok (SourceSem.Val.set (.ofList c))
+    | none => .gap (.construct "set element" r)) = _
+  rw [hc]
+
+private theorem machineLiteral {i} (hi : Lex.fits i = true) (p depth δ ρ) :
+    (Flat.raw (.mk (.int i) p)).evalIn depth δ ρ = .ok (.int i) := by
+  have bounds := of_decide_eq_true hi
+  simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
+    Raw.literal,bounds] <;> rfl
+
+private theorem machinePair {i j} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
+    (p q depth δ ρ) :
+    (pairTerm i j p q).evalIn depth δ ρ =
+      .ok (.set (TypedTLA.canonSet [.int i,.int j])) := by
+  rw [pairTerm,Machine.Term.evalIn,machineLiteral hi,Machine.Term.evalIn,machineLiteral hj]
+
+private theorem pairEvidence (i j p q) {Φ Γ} :
+    Nonempty (Machine.ValueIn Φ Γ (pairTerm i j p q) (.set .int)) := by
+  have lit (z : Int) (sp : Span) :
+      Machine.ValueIn Φ Γ (Flat.raw (.mk (.int z) sp)) .int :=
+    .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
+  exact ⟨.insert (lit i p) (.singleton (lit j q))⟩
+
+private theorem restored (xs : List SourceSem.Val) :
+    (SourceSem.Vals.ofList xs).toList = xs := by
+  induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
+
+theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+    (x : Result mode bs ctx l s ρ a .int u ta)
+    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
+      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
+  have fuel {n} (h : 2 * (node [u,pairSize]).expanded ≤ n+1) :
+      2 * u.expanded ≤ n ∧ 2 ≤ n := by
+    simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+      List.foldr_nil] at h
+    omega
+  have supported (n) : SourceSem.support ctx s (n+2)
+      (.mk (.binary .in_ a (pair i j p q r)) sp) = none := by rfl
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intro n hn
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by have := (fuel hn).2; omega⟩
+    exact supported k
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
+    cases Option.some.inj ht
+    obtain ⟨ys⟩ := pairEvidence i j p q (Γ := Γ) (Φ := Φ)
+    exact ⟨.bool,rfl,⟨.member ev ys⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
+      change 2 * (1 + _) ≤ n at hn; omega⟩
+    obtain ⟨room,depthOK⟩ := fuel hn
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+    have run := x.run xs _ room depth δ
+    obtain ⟨vs,hc,mem⟩ := canon i j
+    rw [SourceSem.eval,supported,Machine.Term.evalIn,machinePair hi hj]
+    simp only [sourcePair hi hj hc]
+    generalize SourceSem.eval (k+2) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
+    cases run with
+    | fault => exact .fault
+    | ok same =>
+      cases same with
+      | int z =>
+        have agree : decide (SourceSem.Val.int z ∈ (SourceSem.Vals.ofList vs).toList) =
+            decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]) := by
+          simp [restored,mem,TypedTLA.mem_canonSet]
+        change Related .flag (.ok (.bool (decide (SourceSem.Val.int z ∈
+          (SourceSem.Vals.ofList vs).toList)))) (.ok (.bool
+          (decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]))))
+        rw [agree]
+        exact .ok (.flag _)
+
+end B1.V1.Receiver.Extension
