@@ -1,16 +1,16 @@
-# Unsigned language profile, Wave 5 CP2
+# Unsigned language profile, Wave 5 CP4
 
 Proposed D1 and #577 review material for the experimental source checker.
 No approved statement, installed issuer, active headline or signature.
 The review unit is one semantic revision across models. Proof production,
 checking and source custody still apply to each job. Any change to these
-pins requires a fresh comparison and human review, including P1's next
-reader. No B0 approval transfers.
+pins requires a fresh comparison and human review, including changes to the
+canonical evaluator. No B0 approval transfers.
 
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
-then inspect [Canonical.lean](../canonical/Canonical.lean) and the 26 project
+then inspect [Canonical.lean](../canonical/Canonical.lean) and the 29 project
 modules in [statement.modules](statement.modules). The proposed exact
 application is
 
@@ -41,6 +41,39 @@ proof construction. Only the six-argument conclusion is proposed for jobs.
 `recover_full` extracts full canonical safety when no setting was omitted.
 `SourceAdapters` and model witnesses are benchmark inputs outside this packet.
 
+## Wave 5 evidence
+
+The [cohort ledger](outcomes.tsv) covers 47 graph/model pairs from
+[P1's unified census](../census/unified/unified.tsv) at
+`5e0029a0652f2b384cd84100bc3ab0bafc4a2e01`. The final columns give the
+constant/import counts of each application. All 23 symbolic proofs overlap
+finite closures. Repeated proofs contribute one outcome per pair.
+
+| Scope | Safe | Violation |
+|---|---:|---:|
+| Full | 10 | 2 |
+| Projected | 32 | 3 |
+
+`increment_racy`, `pcr_stages` and `peterson` still have pending refinements.
+Their application terms retain the complete canonical request lists.
+The coverage equations bind the positions, targets and methods. Other
+applications use literal empty lists. The graph hashes, canonical scope,
+state counts and final diagnoses are compared with the census. A failure
+slot comes from the replayed witness, never the model's expectation.
+
+The statement uses `Context.Safe` and `Context.Violation`. Read
+`Context.transition`, `edges`, `Reached`, `path`, and `diagnostic` together
+with [CanonicalEval](../semantics/CanonicalEval.lean). A completed original
+source step is preserved. Only selected construct gaps retry with the
+expanded evaluator. Diagnosis can retry construct gaps. A remaining gap
+cannot witness a clean state or a final failure. Symbolic proofs enter via
+[CanonicalInduction](../census/induction/CanonicalInduction.lean) and
+`preserveSafe`. No change to the generic tuple adapter is required.
+
+This ledger is regression evidence, outside the review unit. There are
+zero model-specific signatures. Adding another application of an unchanged
+profile does not add a statement to its allowlist.
+
 ## Review procedure
 
 Use `just packet OUT D1 RUNNER LEGACY` in this directory with absolute paths,
@@ -51,27 +84,37 @@ reference tree containing all 707 modules in its `b0-legacy.list`.
 Run `just controls OUT D1` after success. The independent application
 fixtures use [measure and projection](../contract-design/README.md).
 After measurement, use `just restrictions MEASURE` here with that measurement
-directory. The local recipes do not install anything.
+directory. Use `just cohort JOBS OUT P1` with a fresh JOBS and a trusted
+P1 evidence directory containing SHA256SUMS and the finite and induction
+builds. The recipe recompiles each Replay and applicable Proof module
+against OUT/lib and P1's supporting libraries. It checks the shared claim
+in Apply and walks each proof with P1's auditBound in ApplicationAudit.
+Treat the retained supporting objects, generator inputs and manifests as
+trusted local build inputs. Never run this recipe on untrusted Lean code.
+The local recipes do not install anything.
 
-| CP2 scenario | Expected behavior | Evidence |
+| CP4 scenario | Expected behavior | Evidence |
 |---|---|---|
 | S1 | Full closure for one process, exact failure trace for two | `measure`, lost_update |
 | S2 | Projected induction, reject Full and shifted setting | `projection`, fair_recovery |
 | S3 | Reject filters, bad binding and dirty replay | `restrictions` on both graphs, `Refusals`, `refuse_constraints` |
 | S4 | Detect policy and dependency corruption | `packet`, `controls` |
+| S5 | 47 distinct claims, including the three pending lists and 23 overlaps | `cohort` |
+| S6 | Kernel reduces ordered omissions with multiple settings and repeated refinement positions | `Refusals`, cases 20 and 220 |
 
 1. Compare [pins.json](pins.json) with OUT/proposal.json, including SHA-256
    for the compiled inputs' source files, audit sources, external tools,
    frozen inventories, statement printout and complete D1 inventory.
    The recipe generates an **unsigned candidate** in OUT only. A mismatch
    fails. The tracked pins are proposed review inputs with no authority.
-2. Read OUT/statements.tsv alongside the actual definitions. D1 prints the
+2. Read [statements.tsv](statements.tsv) and the [project import closures](imports.json)
+   alongside the actual definitions. D1 prints the
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. CP2 has 1,964 kernel
-   and 32 compiled-only project constants, 4,940 root/import pairs, 820
-   generated exemptions, 32 implemented-by and 32 compiled unsafe entries.
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. CP4 has 2,073 kernel
+   and 33 compiled-only project constants, 4,961 root/import pairs, 898
+   generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against
    the reference. Name-free 64-bit hashes are a copy detector with collision
    and rewrite limits, never a semantic equivalence proof.
@@ -84,8 +127,9 @@ directory. The local recipes do not install anything.
    and diagnosis controls. [Inspect.lean](Inspect.lean) tests the application
    shape, a proof-side premise, an empty review queue and a premature
    headline. This queue is distinct from model refinement requests.
-   Controls also remove a required module, add a proof module and corrupt
-   inventory, reference, configuration and module-list copies.
+   Controls remove Canonical and CanonicalEval separately, add a proof
+   module, insert a premise into the statement report and corrupt inventory,
+   reference, configuration and module-list copies.
 
 ## Open trust and activation boundaries
 
@@ -101,4 +145,4 @@ a closed, premise-free application against independently bound graph,
 model, scope, requests and literal outcome, audit argument dependencies
 as well as the family, and reject any unauthorized projection or policy
 drift before issuing anything. No #577 sign-off or #520 integration is
-claimed. Stop here for CP4 semantic integration and renewed audit.
+claimed. Human review of this exact revision remains pending.

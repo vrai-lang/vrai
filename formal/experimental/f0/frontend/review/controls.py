@@ -15,6 +15,7 @@ def controls(out: Path, tools: Path) -> None:
         policy = (out / "statement.modules").read_text()
         for change, expected in (
             (policy.replace("Canonical\n", ""), "in Canonical"),
+            (policy.replace("CanonicalEval\n", ""), "in CanonicalEval"),
             (policy + "CanonicalEngines\n", "proof-side statement allowlist"),
         ):
             (job / "statement.modules").write_text(change)
@@ -33,6 +34,20 @@ def controls(out: Path, tools: Path) -> None:
             (job / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out / name, job / name)
         packet.freeze(job, tools)
+        # Change the printed Claim type without touching the inventory.
+        report = job / "d1/run/report.txt"
+        marker = "statement\tSourceDraft.Claim\t"
+        report.write_text(report.read_text().replace(marker, marker + "True → ", 1))
+        try:
+            packet.freeze(job, tools)
+        except ValueError as error:
+            if "unsigned profile changed" not in str(error):
+                raise
+            print("Rejected conditional statement drift")
+        else:
+            raise ValueError("accepted a changed Claim type")
+        shutil.copyfile(out / "d1/run/report.txt", report)
+
         for names in (("candidate.inventory", "d1/inventory.txt"), ("d1/run/legacy.txt",),
                       ("profile.conf",), ("b0-legacy.list",)):
             for name in names:

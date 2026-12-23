@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "contract-design"))
-import bench
+import bench  # noqa: E402 - load the sibling contract-design benchmark.
 
 LEAN = Path.home() / ".elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
 
@@ -70,6 +70,13 @@ def freeze(out: Path, tools: Path) -> None:
             len(statements) != 7 or inventory.read_bytes() != (out / "candidate.inventory").read_bytes()):
         raise ValueError("invalid D1 report")
     (out / "statements.tsv").write_text("\n".join(sorted(statements)) + "\n")
+    # Present all transitive project imports beside the seven statement types.
+    # D1's full inventory also includes every core import.
+    groups = {}
+    for row in rows:
+        if row[0] == "import" and row[2].split(".")[0] not in {"Init", "Std", "Lean"}:
+            groups.setdefault(row[1], []).append(row[2])
+    write(out / "imports.json", groups)
     sources = json.loads((out / "sources.json").read_text())
     for src, expected in sources.items():
         if digest(bench.ROOT / src) != expected:
@@ -78,7 +85,7 @@ def freeze(out: Path, tools: Path) -> None:
         "status": "unsigned, inactive",
         "inputs": sources,
         "audit": {name: digest(out / name) for name in (
-            "statements.tsv", "statement.modules", "Inspect.lean", "Refusals.lean",
+            "statements.tsv", "imports.json", "statement.modules", "Inspect.lean", "Refusals.lean",
             "profile.conf", "b0-legacy.list", "d1/inventory.txt")},
         "tools": {name: digest(tools / name) for name in ("dep_audit.py", "DepAudit.lean")},
         "frozen": {name: digest(HERE / "../../../b0dep/b0-v1-source" / name)
@@ -90,6 +97,9 @@ def freeze(out: Path, tools: Path) -> None:
     write(out / "proposal.json", pins)
     if pins != json.loads((HERE / "pins.json").read_text()):
         raise ValueError("unsigned profile changed, inspect proposal.json")
+    for name in ("statements.tsv", "imports.json"):
+        if digest(out / name) != digest(HERE / name):
+            raise ValueError(f"stale review copy: {name}")
     print("Unsigned proposal matches pins, no activation")
 
 

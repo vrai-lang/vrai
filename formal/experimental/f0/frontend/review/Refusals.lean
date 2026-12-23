@@ -33,19 +33,24 @@ theorem emptyTrace {f} : ¬ Claim g m s ks p (.violation [] f) := by
   exact h
 
 theorem replay {v vs f} (r : read g m = .ok c) (h : Claim g m s ks p (.violation (v::vs) f)) :
-    IsTrace c.ctx c.starts (v::vs) ∧ (∀ w ∈ vs, diagnose c.ctx w = .ok none) ∧
-    diagnose c.ctx v = .ok (some f) := by
+    c.path (v::vs) ∧ (∀ w ∈ vs, c.diagnostic w = .ok none) ∧
+    c.diagnostic v = .ok (some f) := by
   obtain ⟨_,e,_,_,_,_,_,_,_,proof⟩ := h
   rw [r] at e
   cases e
   exact proof
 
 theorem dirtyPrefix {v vs f w} (r : read g m = .ok c) (mem : w ∈ vs)
-    (bad : diagnose c.ctx w ≠ .ok none) : ¬ Claim g m s ks p (.violation (v::vs) f) :=
+    (bad : c.diagnostic w ≠ .ok none) : ¬ Claim g m s ks p (.violation (v::vs) f) :=
   fun h => bad ((replay r h).2.1 w mem)
 
 theorem changedDiagnosis {v vs f} (r : read g m = .ok c)
-    (bad : diagnose c.ctx v ≠ .ok (some f)) : ¬ Claim g m s ks p (.violation (v::vs) f) :=
+    (bad : c.diagnostic v ≠ .ok (some f)) : ¬ Claim g m s ks p (.violation (v::vs) f) :=
   fun h => bad (replay r h).2.2
 
 end SourceDraft.Controls
+
+-- Preserve a multi-setting projection even when one slot has two requests.
+example : SourceDraft.orderedOmissions [("symmetry",6), ("expect",8)]
+    [("refines",7), ("refines",7)] =
+    [("symmetry",6), ("refines",7), ("expect",8)] := by decide +kernel

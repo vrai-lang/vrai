@@ -14,3 +14,7 @@ restrictions measure:
         d={{quote(measure)}}/"$model"
         LEAN_PATH="$d/cold:$d/lib" "$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" -j1 -s65536 -M4096 -DwarningAsError=true Restrictions.lean
     done
+
+# Rebuild the applications from the integrated finite and induction evidence.
+cohort out packet evidence:
+    python3 -B cohort.py "{{out}}" "{{packet}}" "{{evidence}}"

@@ -9,7 +9,7 @@ in the number of models. Proof size and checking time can grow.
 SourceDraft.Claim graph model scope [] pending outcome
 ```
 
-See the [unsigned CP2 packet](../review/README.md). Pin the declaration,
+See the [unsigned CP4 packet](../review/README.md). Pin the declaration,
 reader, semantics and audited import closure once per language profile.
 A job binds the original decoded graph and selected name,
 then recomputes the selection in Lean. Never accept a caller-supplied
@@ -30,7 +30,8 @@ separate binding at installation.
   Empty initialization, false or faulting assumptions and semantic gaps
   produce no claim. A violation needs a nonempty legal trace, clean prefix
   and exact final diagnosis. Lean stores the final state first.
-* `SafeC []` reduces definitionally to ordinary reachable safety. Today's
+* `SafeC []` reduces definitionally to the earlier reachable safety predicate.
+  CP4 uses canonical reachability directly. Today's
   reader refuses constraints. `refuse_constraints` rules out any nonempty
   slot independently. The reserved nonempty case requires a
   surviving start, checks invariants even at filtered boundaries, checks
@@ -64,7 +65,8 @@ directory, stock Lean 4.37.0 and the surface AST dumper. The harness checks
 the corpus source and graph hashes for `spock/specs/lost_update.spock`.
 `times.tsv` records wall milliseconds from serial single-threaded Lean
 processes. The original cold run built 34 project modules per model.
-The CP2 split adds one shared module, `SourceFamily`.
+The CP2 split added `SourceFamily`. CP4 also includes `ExpandedMatch`,
+`ExpandedSystem` and `CanonicalEval`.
 Warm runs reuse those imports only. Each run regenerates the candidate,
 checks the theorem and audits its compiled dependencies in separate fresh
 processes. OS caches and the Lean distribution remain available. Totals

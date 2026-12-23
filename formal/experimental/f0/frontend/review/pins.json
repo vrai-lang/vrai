@@ -1,22 +1,23 @@
 {
   "audit": {
-    "Inspect.lean": "33a0500a8ad7502422b3bcfd0a2d82dca9e81e6a44a6d8f6b467221fbf321e04",
-    "Refusals.lean": "2bdc1ebbc48b04ea1593c47d6c15e902eb8cf25c53ebef4d07428e8778495d3d",
+    "Inspect.lean": "28ab32df22089340b5c7c56ba2dd5e14d515e5b2097217568fcc6b3b9298025d",
+    "Refusals.lean": "49494ff66263cea755f3ddf83faa2209a96d4474d920f08eef6efa9a6c2f4e38",
     "b0-legacy.list": "f73a7f1e1642e2d0300533dbe37b4469339402eb72f3a699c947ce07ffb9237c",
-    "d1/inventory.txt": "f7de09a8e909cf8a0167409767f7b28b5eee133b947955006c5fe40fbe7c2d84",
+    "d1/inventory.txt": "e7ea0e449e27d701b96d124e1c4f90dc1932fd604f1ff7202b3ab746a1b7d739",
+    "imports.json": "9bd98e5e40acc22ce025b0a2e35d7eba7f5ab426c3e4cd62e20342452c089d76",
     "profile.conf": "c5512d934a7822d7b752bdf5d90560679f589d6d41c24144fa29353041cc637a",
-    "statement.modules": "91e6eed58a71f4b318ea3b60c6edf3f109e947bdaef9b88533c842dbac5c9fb1",
-    "statements.tsv": "e468a3c9ea7bee88ae18dab71ed86210757a50f9babfcc66355aed046f37b9a3"
+    "statement.modules": "caceb1b61f92caa3c14b1fdc745d8206088355b1b956f32ad14151a443895c96",
+    "statements.tsv": "4f7f1b48df8c19ef7359d2faf7bbab7d4904202ec9c172658a8e462e5ffce09f"
   },
   "counts": {
     "axiom": 1,
-    "const": 1996,
-    "exempt": 820,
-    "import": 4940,
-    "module": 25,
+    "const": 2106,
+    "exempt": 898,
+    "import": 4961,
+    "module": 26,
     "root": 7,
     "toolchain": 1,
-    "trust": 64
+    "trust": 66
   },
   "frozen": {
     "b0_bad.inventory": "6170233ace0559ffc18c5b681395483e2b8aec9143170b1884c41bce0eccb5fe",
@@ -30,11 +31,11 @@
     "formal/experimental/f0/frontend/admission/Compatibility.lean": "a0aad2b5453d8a65f1b21a9399c133b68cd0ce5f51ff34d0f6d6699fe750263d",
     "formal/experimental/f0/frontend/admission/Frontend.lean": "2de487b784bdda51f3178d53cedd2998e04be2850545d139ea1d14c51894568d",
     "formal/experimental/f0/frontend/admission/Projection.lean": "505375a014a097e5f4ab3bcf4fe2fb18bbe5d10a617edccb79a906ffc1b20900",
-    "formal/experimental/f0/frontend/canonical/Canonical.lean": "ff2c840872d9b9fae80184b2c8a574305e4fbdd3410eb0923c22931b54427f63",
-    "formal/experimental/f0/frontend/canonical/CanonicalEngines.lean": "1205e4a45f25b342cb5e0cebb737c59fc8c79cd83652156a0664fa4e1c6a51d4",
+    "formal/experimental/f0/frontend/canonical/Canonical.lean": "28c0939d9e478449247fe14b307003ee7dd81cfb514dc6b44ab48e0295d67e8d",
+    "formal/experimental/f0/frontend/canonical/CanonicalEngines.lean": "404ae3172f9de0996ade10bd87418e9feb0222822ff8d41c0e1cc49a8711dc1f",
     "formal/experimental/f0/frontend/census/integrated/Integrated.lean": "35e174617c5e569e093f146626354be86900023e1cc668f6993d3b9a2a3ae849",
-    "formal/experimental/f0/frontend/contract-design/SourceFamily.lean": "7f7fc703aabd3bded8a97f56205cf495435add57ae51d9cde3216bdd7636580e",
-    "formal/experimental/f0/frontend/contract-design/SourceStatement.lean": "851e75b4eae3482efc40ff76c74d2b92967241fdb81f6bb73cad91a6d6cb3651",
+    "formal/experimental/f0/frontend/contract-design/SourceFamily.lean": "3aa0756f18587d47942d1533b216cc54693924345c1e74eab4832adbf042c93d",
+    "formal/experimental/f0/frontend/contract-design/SourceStatement.lean": "0ddf72bd8537205a9c3bfdf42b2a8880a5278b5dd75d7ae0b89613e0c797cb39",
     "formal/experimental/f0/frontend/loading/LoadingBounds.lean": "f8a4163b7eca181a510fc36a15d08b24044fb33008ee2b7fb569f1653c2c9c41",
     "formal/experimental/f0/frontend/loading/LoadingFrame.lean": "e6db61fe6eddadd0521b567f562f5bc07de04dded8d089376c5e13ec6fcc6f51",
     "formal/experimental/f0/frontend/loading/LoadingPlan.lean": "aeee90ea93f20936717c9d96fd09ed1492ba5d097cd36887e37ba05f16de92c5",
@@ -43,6 +44,9 @@
     "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e",
     "formal/experimental/f0/frontend/modules/ModuleScope.lean": "74534c45bb3c51484c186099e5a232886b3bc497d6b4e39dd60c667e0f14d80a",
     "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "b2a01efa3951dc6120b34d018c2bb6d6680d1c8fc51c6d2c1b5b3cc09c50563e",
+    "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": "c1df1e506a059e8686317785d50c56571fb29300bd27aa1e586c806662276655",
+    "formal/experimental/f0/frontend/semantics/ExpandedMatch.lean": "6b36abe693b0289c2ae2dec957effae7691916bd0a358078dbab6991d8ea48f0",
+    "formal/experimental/f0/frontend/semantics/ExpandedSystem.lean": "5fd3c93e2e575400b6acc885b7d5c53f1c444dcf06b3fdb9a9483ded96e51164",
     "formal/experimental/f0/frontend/semantics/SemEvalMatch.lean": "4faf60c779352976b4772a4509c5bbeb9ae1d7e39e23a80cbb9876270bc145be",
     "formal/experimental/f0/frontend/semantics/SemSystemV2.lean": "36b19ad46dd8b5bd1a0f72636a03c530b9ccfa2af1ad2ecc0ffa3b984c032ff4",
     "formal/experimental/f0029/B0V1Inventory.lean": "46dcf61e03bd3d4ba63346d35d65aa8fa8f5a9029e6d89e39846a7a2a6c5271e",
@@ -59,9 +63,9 @@
     [
       "SourceDraft.Claim",
       [
-        5521,
+        5531,
         [
-          704,
+          707,
           [
             "propext",
             "Classical.choice",
@@ -73,9 +77,9 @@
     [
       "SourceDraft.byInduction",
       [
-        5570,
+        5583,
         [
-          707,
+          710,
           [
             "propext",
             "Classical.choice",
@@ -87,9 +91,9 @@
     [
       "SourceDraft.byClosure",
       [
-        5675,
+        5687,
         [
-          707,
+          710,
           [
             "propext",
             "Classical.choice",
@@ -101,9 +105,9 @@
     [
       "SourceDraft.byViolation",
       [
-        5679,
+        5692,
         [
-          707,
+          710,
           [
             "propext",
             "Classical.choice",
@@ -115,9 +119,9 @@
     [
       "SourceDraft.fromCanonical",
       [
-        5567,
+        5580,
         [
-          707,
+          710,
           [
             "propext",
             "Classical.choice",
@@ -129,9 +133,9 @@
     [
       "SourceDraft.recover_full",
       [
-        5526,
+        5536,
         [
-          704,
+          707,
           [
             "propext",
             "Classical.choice",
@@ -143,9 +147,9 @@
     [
       "SourceDraft.refuse_constraints",
       [
-        5522,
+        5532,
         [
-          704,
+          707,
           [
             "propext",
             "Classical.choice",

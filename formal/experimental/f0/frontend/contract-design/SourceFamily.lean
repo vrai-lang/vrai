@@ -36,8 +36,8 @@ variable {g m scope pending c coverage}
 include bound metadata requests full nonempty assumptions
 
 theorem byInduction (I : Val → Prop) (initial : ∀ v ∈ c.starts, I v)
-    (preserve : ∀ v, I v → ∀ w, Follows c.ctx v w → I w)
-    (clean : ∀ v, I v → diagnose c.ctx v = .ok none) :
+    (preserve : ∀ v, I v → ∀ w, w ∈ c.edges v → I w)
+    (clean : ∀ v, I v → c.diagnostic v = .ok none) :
     Claim g m scope [] pending .safe :=
   fromCanonical bound metadata requests full nonempty assumptions
     (inductionSafe bound I initial preserve clean)

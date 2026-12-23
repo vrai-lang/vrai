@@ -83,14 +83,22 @@ def Verdict (c : Ctx) (xs : List Val) (ks : List Constraint) : Outcome → Prop
     IsTrace c xs (v::vs) ∧ (ks = [] ∨ allowed ks (v::vs)) ∧
     (∀ w ∈ vs, diagnose c w = .ok none) ∧ diagnose c v = .ok (some f)
 
+-- List.mergeSort gets stuck on Classical.choice during kernel replay.
+-- Preserve ties in the original order and count each refines slot once.
+private def insertSetting (x : Setting) : List Setting → List Setting
+  | [] => [x]
+  | y :: ys => if x.2 ≤ y.2 then x :: y :: ys else y :: insertSetting x ys
+
+def orderedOmissions (settings refs : List Setting) : List Setting :=
+  (settings ++ refs.eraseDups).foldr insertSetting []
+
 -- Canonical positions are zero based. A refines list has one setting
 -- occurrence and can carry several independent obligations.
 def omitted (p : F0.Loading.Plan) : List Setting :=
   let settings := p.view.metadata.excluded.map fun
     | (.set k .., i) => (k.text,i)
     | (_, i) => ("?",i)
-  let refs := (p.pending.map fun r => ("refines",r.position)).eraseDups
-  (settings ++ refs).mergeSort (fun a b => a.2 ≤ b.2)
+  orderedOmissions settings (p.pending.map fun r => ("refines",r.position))
 
 -- The only profile under review. Nonempty filter slots cannot be inhabited.
 -- Both conclusions use the resolved frame, occurrences and starts of this read.

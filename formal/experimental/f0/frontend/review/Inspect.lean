@@ -41,8 +41,9 @@ run_cmd do
     let used ← constants env root
     let edges ← imports env root
     for n in [claim, ``F0.Canonical.read, ``F0.Loading.loadPlanWith,
-        ``SourceSem.checkAssumptions, ``SourceSem.Reachable,
-        ``SourceSem.diagnose, ``SourceSem.IsTrace] do
+        ``SourceSem.checkAssumptions, ``F0.Canonical.Reached,
+        ``F0.Canonical.Context.diagnostic, ``F0.Canonical.Context.path,
+        ``F0.Canonical.Context.edges, ``F0.Canonical.Eval.stepWith, ``F0.Canonical.Eval.diagnostic] do
       unless used.contains n do throwError "missing {n} in {root}"
     for n in [``SourceSem.load,``F0.loaded,``SemSystemV2.lower,``SourceSem.reach,
         ``SourceSem.search,``SourceSem.explore,``SourceSem.findTrace,
