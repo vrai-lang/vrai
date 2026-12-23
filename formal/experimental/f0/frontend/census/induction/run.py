@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "canonical"))
 from jobs import coverage, rows
 
-HEADER = """import TupleCanonical
+HEADER = """import CanonicalInduction
 import CanonicalQuote
 set_option Elab.async false
 set_option maxRecDepth 65536
@@ -74,7 +74,7 @@ def context := (F0.Canonical.read {args}).toOption.get (by decide +kernel)
 theorem bound : F0.Canonical.Bound {args} {scope} context := by
   exact ⟨rfl, by decide +kernel⟩
 #time theorem safe : F0.Canonical.Safe {args} {scope} := by
-  apply TupleProof.onCanonical bound
+  apply TupleProof.liftCanonical bound
   canonical_{selection} context
 end {job}
 """)

@@ -13,8 +13,6 @@ FIELDS = [*run.FIELDS[:5], "pending", "claim", *run.FIELDS[5:]]
 
 
 def statement(witness):
-    if witness["policy"] == "expanded-match-table/1":
-        return "TableResult", "TableResult subject model scope witness", "table"
     if witness["policy"] != "canonical-finite/1":
         raise ValueError("unknown finite policy")
     if witness["failure"] is None:
@@ -69,36 +67,14 @@ def attempt(index, row, graph):
     return record
 
 
-def compose_tables():
-    """Require Phase A match elaboration to preserve the entire selected context."""
-    rows = run.table(run.OUT / "canonical.tsv")
-    if len(rows) != 84:
-        raise ValueError("incomplete canonical ledger")
-    # This postcondition runs after search and replay. Protect the exact
-    # graph-bound conclusions, including the former context-only PCR row.
-    reference = run.table("canonical.tsv")
-    for old, row in zip(reference, rows, strict=True):
-        if (old["entry"], old["model"]) != (row["entry"], row["model"]):
-            raise ValueError(("selection drift", row["id"]))
-        if old["claim"] != "-" and any(old[k] != row[k] for k in FIELDS[:10]):
-            raise ValueError(("claim drift", row["id"]))
-        if row["claim"] != "TableResult":
-            continue
-        d = run.OUT / f"case{int(row['id']):02}"
-        for module in ("TableBridge", "TableAudit"):
-            if error := run.check(d, module, row["model"]):
-                raise ValueError((d, module, error))
-        print("composed", row["entry"], row["model"], flush=True)
-
-
 def main():
     rows = run.table("../census/unified/unified.tsv")
     jobs = [(i, r) for i, r in enumerate(rows) if int(r["starts"])]
     if len(rows) != 294 or len(jobs) != 84 or len({(r["entry"], r["model"]) for _, r in jobs}) != 84:
         raise ValueError("canonical cohort drift")
     graphs = run.export()
-    previous = {(r["entry"], r["model"]): r for path in ("match.tsv", "phase-a.tsv")
-                for r in run.table(path) if r["outcome"] in ("safe", "violation")}
+    previous = {(r["entry"], r["model"]): r
+                for r in run.table("canonical.tsv") if r["outcome"] in ("safe", "violation")}
     counts = Counter()
     with (run.OUT / "canonical.tsv").open("x") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS, restval="-", delimiter="\t", lineterminator="\n")

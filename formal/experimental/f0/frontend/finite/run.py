@@ -42,7 +42,7 @@ def check(d, module, name, template="", replacements=None):
     for key, value in (replacements or {}).items():
         source = source.replace(f"@{key}@", value)
     (d / (module + ".lean")).write_text(source.replace("@model@", name).replace("@fuel@", str(FUEL)))
-    stage = {"Start": "Replay", "StartAudit": "Audit", "TableBridge": "Replay", "TableAudit": "Audit"}
+    stage = {"Start": "Replay", "StartAudit": "Audit"}
     limit = LIMITS[stage.get(module, module)]
     memory = 8192 if module == "Replay" else 4096
     args = [LEAN, "-j1", f"-M{memory}", "-s65536", "-DwarningAsError=true"]

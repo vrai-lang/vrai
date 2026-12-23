@@ -5,10 +5,10 @@ build out integrated lean:
     d={{quote(out)}}
     mkdir "$d"
     cp -R "{{integrated}}/lib" "$d/"
-    cp "{{integrated}}/"{graphs,mode.json,flags.json} ../../../generic/TupleEnumControls.lean ../../loading/Loading{Plan,Frame,Bounds,Start}.lean ../../canonical/Canonical{,Engines,Quote}.lean ../../../generic/Tuple{Enum,EnumProof,Canonical}.lean CanonicalSelect.lean "$d/"
+    cp "{{integrated}}/"{graphs,mode.json,flags.json} ../../../generic/TupleEnumControls.lean ../../loading/Loading{Plan,Frame,Bounds,Start}.lean ../../canonical/Canonical{,Engines,Quote}.lean ../../semantics/{ExpandedMatch,ExpandedSystem,CanonicalEval}.lean ../../../generic/Tuple{Enum,EnumProof}.lean CanonicalInduction.lean CanonicalSelect.lean "$d/"
     cd "$d"
     export LEAN_PATH="$d/lib"
-    for m in Loading{Plan,Frame,Bounds,Start} Canonical{,Engines,Quote} Tuple{Enum,EnumProof,EnumControls,Canonical} CanonicalSelect; do
+    for m in Loading{Plan,Frame,Bounds,Start} ExpandedMatch ExpandedSystem CanonicalEval Canonical{,Engines,Quote} Tuple{Enum,EnumProof,EnumControls} CanonicalInduction CanonicalSelect; do
         echo "$m"
         "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "lib/$m.olean" "$m.lean" | tee "$m.log"
     done

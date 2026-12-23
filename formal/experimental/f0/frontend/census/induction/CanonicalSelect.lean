@@ -1,4 +1,4 @@
-import TupleCanonical
+import CanonicalInduction
 import Surface.Json
 
 open TupleProof F0.Canonical
