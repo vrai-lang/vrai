@@ -37,19 +37,20 @@ def export():
     return graphs
 
 
-def check(d, module, name):
-    source = (HERE / (module + ".lean.in")).read_text()
+def check(d, module, name, template=""):
+    source = (HERE / (template + module + ".lean.in")).read_text()
     (d / (module + ".lean")).write_text(source.replace("@model@", name).replace("@fuel@", str(FUEL)))
+    limit = LIMITS[{"Start": "Replay", "StartAudit": "Audit"}.get(module, module)]
     memory = 8192 if module == "Replay" else 4096
     args = [LEAN, "-j1", f"-M{memory}", "-s65536", "-DwarningAsError=true"]
-    if module != "Audit":
+    if not module.endswith("Audit"):
         args.extend(["-o", module + ".olean"])
     args.append(module + ".lean")
     log = d / (module + ".log")
     with log.open("wb") as f:
         try:
             result = subprocess.run(args, cwd=d, env=dict(os.environ, LEAN_PATH=f"{d}:{OUT}/lib"),
-                                    stdout=f, stderr=subprocess.STDOUT, timeout=LIMITS[module])
+                                    stdout=f, stderr=subprocess.STDOUT, timeout=limit)
         except subprocess.TimeoutExpired:
             return "resource", module + " timeout"
     if result.returncode == 0:
@@ -64,7 +65,7 @@ def check(d, module, name):
     return "failed", module + " exit " + str(result.returncode)
 
 
-def attempt(index, row, graph):
+def attempt(index, row, graph, template=""):
     d = OUT / f"case{index:02}"
     d.mkdir()
     (d / "graph.json").write_bytes(graph)
@@ -75,7 +76,7 @@ def attempt(index, row, graph):
     record["scope"] = "full" if row["excluded"] == "-" else "projected"
     for module, field in zip(LIMITS, ("search_ms", "replay_ms", "audit_ms"), strict=True):
         start = time.monotonic()
-        error = check(d, module, model)
+        error = check(d, module, model, template)
         record[field] = round(1000 * (time.monotonic() - start))
         if error:
             record["outcome"], record["detail"] = error
@@ -83,7 +84,8 @@ def attempt(index, row, graph):
         if module == "Witness":
             witness = json.loads((d / "candidate.json").read_text())
             omitted = ",".join(f"{k}@{i}" for k, i in witness["omitted"]) or "-"
-            if omitted != row["excluded"]:
+            positions = ",".join(x.split(":", 1)[0] for x in row["excluded"].split(","))
+            if omitted != (positions if template == "Expanded" else row["excluded"]):
                 raise ValueError((d, omitted, row))
             record["states"] = len(witness["states"])
     times = re.findall(r"^time: (\d+)ms$", (d / "Replay.log").read_text(), re.M)
@@ -103,7 +105,7 @@ def main():
     jobs.sort(key=lambda r: priority.index(Path(r["entry"]).stem)
               if Path(r["entry"]).stem in priority else len(priority))
     graphs = export()
-    previous = {(r["entry"], r["model"]): r for r in table("results.tsv")}
+    previous = {(r["entry"], r["model"]): r for r in table("match.tsv")}
     counts = Counter()
     regressions = []
     with (OUT / "results.tsv").open("x") as f:

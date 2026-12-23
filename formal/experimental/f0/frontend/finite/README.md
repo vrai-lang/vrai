@@ -102,3 +102,50 @@ These and 25 shared roots passed the legacy and search checks. The only
 axioms were propext, Classical.choice and Quot.sound. Replay rejected 30
 changed policies, 27 incomplete closures, three truncated traces and three
 wrong predicate slots. The shared roots include 13 semantic controls.
+
+## Wave 4 Phase A
+
+Use `just phase-a OUT LEAN DUMP` in this directory with a fresh absolute
+output directory. The separate `just census` regression checks the 50
+original loads against the 30 verdicts in [match.tsv](match.tsv).
+Both reuse the same 166 source and export pins. The state, time, memory
+and heartbeat limits above are unchanged. A separate start test gets the
+replay wall limit with 4096 MiB and its audit gets the audit wall limit.
+
+[Phase A](phase-a.tsv) selects every Wave 3 row whose first gap was
+match admission (7) or a bounded table key (8, including increment_abstract).
+The table records context checks only. The [semantics](../semantics/README.md)
+describe the additional supported cases. On each row, `Start.ready` checks
+successful selection, a passing or absent generated predicate and a
+nonempty fault-free first step from every start. It also rejects an empty
+closure and an altered policy. This test alone gives no safety verdict.
+
+The search uses the expanded diagnosis and frozen successors. Each
+successful job independently checks closure or trace and policy in Lean.
+An empty or truncated closure, changed policy, truncated trace and wrong
+failure slot are tested as applicable. Witnesses carry excluded setting
+positions and one position per pending refinement. The full targets and
+mappings remain in the plan computed from the graph. Neither expectations
+nor the baseline outcomes select a verdict. A projected result leaves
+all recorded exclusions open, including the step property in both
+history_ghost_map cases. No refinement, fairness or temporal claim follows.
+
+The new results are experimental and intended for the canonical frontend
+consumer. There is no driver activation, contract change or issuance.
+
+### Phase A results at the Wave 3 base
+
+All 15 initial-step tests passed. Seven context closures passed replay
+(two full and five projected). Seven reached later gaps. These were range
+membership in barriers, a method on a linked receiver in lock_hs,
+is_empty in simple_regular and set union over payload constructors in all
+four voucher transactions. The remaining simple selection exceeded the
+512-state limit. No target produced a checked violation. In particular,
+the stale history model's step-property expectation is outside this check.
+
+Each of the 15 start roots used 5,539 constants and 1,126 imports.
+Each of the seven verified roots used 5,585 constants and 1,127 imports.
+Each rejection root used 5,541 constants and 1,127 imports. The shared
+audit also covers expanded soundness, conditional diagnosis compatibility
+and 18 semantic controls. All roots exclude legacy translation and search
+dependencies and use only propext, Classical.choice and Quot.sound.
