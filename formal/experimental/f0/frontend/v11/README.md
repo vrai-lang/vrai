@@ -3,7 +3,7 @@
 A second, wider semantics for surface graphs, beside v1.0. It is experimental
 and unsigned. It is the only v1.1 evaluator: it replaced the separate one for
 state constraints, which was in `../constraints`. Here v1.0 means the current reader, v1.0.1, whose linker v1.1
-shares. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
+asks first. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
 certificate.
 
 The [ledger](v11_coverage.tsv) covers all 294 identities. **199 have a
@@ -44,27 +44,30 @@ for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
 2. `V11Core.lean` evaluates the core with fuel. A step is a list of
    successors, a fault, or a gap. `V11Value.lean` has the values and proves
    that their order is total, so sets and tables have one form each.
-3. `V11Admit.lean` decides which models are read, and which settings a claim
+3. `V11Link.lean` joins the files of a source. The v1.0 linker decides whenever
+   it can (`link_prior`), and a [second one](#the-second-linker) reads what it
+   refuses.
+4. `V11Admit.lean` decides which models are read, and which settings a claim
    must list as omitted. What v1.0 admits, it admits with the same plan
    (`admit_prior`).
-4. `V11System.lean` defines plain safety. `Safe g m scope` says that no
+5. `V11System.lean` defines plain safety. `Safe g m scope` says that no
    reachable state of model `m` in graph `g` fails. `Violation g m scope
    trace failure` says that this trace starts in an initial state and ends in
    this failure. `exclusive` proves that no model has both.
-5. `V11Constrain.lean` reads models with constraints into the same program and
+6. `V11Constrain.lean` reads models with constraints into the same program and
    defines `SafeC` and `ViolationC`. Without constraints they are `Safe` and
    `Violation` (`safe_plain`, `violation_plain`). It has meaning only.
-6. `V11Replay.lean` checks certificates: a search tree of states that is
+7. `V11Replay.lean` checks certificates: a search tree of states that is
    closed under steps, or a trace. Its theorems turn a check that returns
    `true` into a claim. `V11ConstrainCert.lean` does the same for models with
    constraints. No statement imports either file.
-7. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
+8. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
    that both have the same starts, steps and failures on everything v1.0
    reaches.
-8. `../statement_v11/SourceStatementV11.lean` is the one statement about a
+9. `../statement_v11/SourceStatementV11.lean` is the one statement about a
    source. Every outcome in the ledger has a proof of its `Claim`. Of the files
-   here it imports `V11Value`, `V11Core`, `V11Elab`, `V11Admit`, `V11System` and
-   `V11Constrain`, and `controls` fails if that list grows.
+   here it imports `V11Value`, `V11Core`, `V11Elab`, `V11Link`, `V11Admit`,
+   `V11System` and `V11Constrain`, and `controls` fails if that list grows.
 
 The search (`V11Search.lean`), the reader of engine traces
 (`V11Witness.lean`), the certificate reader (`V11Cert.lean`), the
@@ -75,6 +78,35 @@ A model that is too large to search can still have a counterexample. `prove`
 then asks the Rust engine for a trace, and the kernel replays it step by step.
 The ledger's `source` column says `engine trace` for these. Nothing else in
 the engine's report is used.
+
+## The second linker
+
+The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
+reads the graph again. It accepts three things more, and refuses everything else
+as before, with the same words:
+
+- a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
+  in the engine;
+- a pattern inside a pattern, under named fields, `Some` or a positional
+  constructor;
+- one name for a spec and a model of the same file. A refinement and a `spec`
+  setting mean the spec, as in the engine.
+
+A bare constructor is read by the type its position expects. If the linker does
+not know that type, the constructor must be the only one of its name and
+visible. So these still need a full path, or are refused:
+
+- a constructor in an argument of a constructor or method, as in
+  `self.queue.push((p, Rd { adr }))`. This stops `write_through_cache`;
+- a pattern of a `require let`, where even `Some(x)` is refused in a source of
+  several files. This stops `tlcmc::graph_7`.
+
+One decision gives the program and the refinement targets, so both come from the
+same linker. `just links` runs the two linkers on the corpus. On the 156 models
+where the v1.0 linker gives a result, the second gives the same one, with the
+same refinement requests. Another 125 models are single files that v1.0 does not
+link at all. The second linker reads 27 of those, and keeps every declaration as
+it is written.
 
 ## State constraints
 
@@ -221,6 +253,7 @@ the repository.
 ```sh
 just build BUILD LEAN                      # the modules, warnings as errors
 just controls BUILD OUT LEAN DUMP          # negative controls
+just links BUILD OUT LEAN DUMP             # the two linkers on the corpus
 just prove BUILD OUT LEAN DUMP SPOCK       # all 294 identities, 8 jobs
 just prove-some BUILD OUT LEAN DUMP SPOCK fifo::three_messages lock_hs::two_procs
 just differential v11_coverage.tsv SPOCK   # ledger against the Rust engine

@@ -272,10 +272,70 @@ SOURCES += [
     saturate("a saturating quotient", "self.u.saturating_div(5) == 255 &&", "method"),
 ]
 
+CALM = "model calm { spec = before;"
+BOTH = "fn both(self) -> Bool {"
+
+
+def linked(name: str, old: str, new: str, why: str, model: str = "live") -> tuple:
+    return name, CONTROLS / "linked.spock", model, old, new, why
+
+
+def unseen(name: str, body: str, why: str) -> tuple:
+    """One more function in the file. The linker reads it, though no model does."""
+    return linked(name, BOTH, f"fn more(self) -> Bool {{ {body} }}\n    {BOTH}", why)
+
+
+SOURCES += [
+    linked("two specs of one name", "spec before {", "spec live {", "modules: duplicate declaration"),
+    linked("two models of one name", "model filled {", "model live {", "graph identity"),
+    linked("a function with the name of a model", "model filled {",
+           "fn filled(x: Int) -> Int { x }\nmodel filled {", "modules: duplicate declaration"),
+    linked("a function with the name of a spec", "spec before {",
+           "fn before(x: Int) -> Int { x }\nspec before {", "modules: duplicate declaration"),
+    linked("a type with the name of a model", "type Shade =", "type calm = | On\ntype Shade =",
+           "modules: duplicate declaration"),
+    linked("two imports of one name", "{limit, calm}", "{limit, live as limit, calm}", "modules: ambiguous import"),
+    linked("an import with the name of a module", "{limit, calm}", "{limit, calm as parts}",
+           "modules: ambiguous import"),
+    linked("a model is imported", "{limit, calm}", "{limit, calm, alone}", "modules: private model"),
+    linked("an unknown import", "{limit, calm}", "{limit, calm, loud}", "modules: unresolved import name"),
+    linked("an item that no model reads", "type Shade =", "test driven { model = live; }\ntype Shade =",
+           "modules: unsupported declaration"),
+    linked("a refinement of an unknown spec", "refines = [parts::live", "refines = [parts::loud",
+           "modules: unresolved name loud"),
+    linked("a refinement of an imported model", "refines = [parts::live", "refines = [parts::alone",
+           "modules: unresolved name alone"),
+    linked("a refinement of a model", "refines = [parts::live", "refines = [filled",
+           "modules: wrong declaration kind filled"),
+    linked("a refinement of a spec of another state", "refines = [parts::live", "refines = [before", "map signature"),
+    linked("a model that runs a model", CALM, "model calm { spec = filled;", "modules: expected spec", "calm"),
+    linked("an inner constructor of another type", "Held { color: Black, .. } => true",
+           "Held { color: Grey, .. } => true", "constructor of another type"),
+    linked("an inner constructor that no type has", "Held { color: Black, .. } => true",
+           "Held { color: Red, .. } => true", "modules: unresolved name Red"),
+    linked("an inner pattern for an unknown field", "Held { color: Black, .. } => true",
+           "Held { hue: Black, .. } => true", "modules: unknown pattern field"),
+    linked("an inner pattern leaves one case out", "Held { color: White, at } => at > 0,\n", "",
+           "match is not exhaustive"),
+    unseen("a shared constructor in a tuple", "match (Shade::Grey, 0) { (Black, _) => true, _ => false }",
+           "modules: ambiguous constructor Black"),
+    unseen("a name bound twice in a tuple", "let (a, a) = self.pair; a > 0", "modules: repeated binder"),
+    unseen("a name bound twice at two depths",
+           "match self.box { Full(Held { at, .. }, at) => true, _ => false }", "modules: repeated binder"),
+    unseen("a local spelled like a constructor", "let (Black, b) = self.pair; b > 0", "modules: ambiguous name Black"),
+    unseen("a let that may not match", "let (0, b) = self.pair; b > 0", "modules: unsupported destructuring"),
+    unseen("a let that takes a constructor apart", "let Full(a, b) = self.box; true",
+           "modules: unsupported destructuring"),
+    unseen("None in a tuple", "match self.pair { (None, _) => true, _ => false }", "modules: expected Option"),
+    unseen("a local outside its arm", "match self.pair { (a, 1) => true, (_, b) => a > 0 }",
+           "modules: unresolved name a"),
+    unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
-                 *(("omitted", m) for m in ("fair", "ranked", "unlogged"))]
+                 *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before")]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
@@ -306,6 +366,8 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_char", "large_letter", "violation", ["false", 1]),
         ("own_char", "leaves", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
+        ("linked", "theirs", "violation", ["deadlock"]),
         ("texts", "melt", "loads", "inexact float"),
         *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
                                                            "heats_equal_bad", "grids_bad")),
@@ -350,7 +412,8 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    for path in [CONTROLS / "labels.spock"] if source.parent == CONTROLS else SPECS.glob("*.spock"):
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)
     data = subprocess.run([DUMP, f"spock/specs/{source.name}"], cwd=d / "src",
@@ -474,7 +537,7 @@ def theorems() -> list[tuple[str, str, str]]:
     """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
     d = OUT / "theorems"
     d.mkdir()
-    for name in ("constrained", "nat", "terminal", "omitted", "stepped"):
+    for name in ("constrained", "nat", "terminal", "omitted", "stepped", "linked"):
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
     text = (HERE / "V11Controls.lean").read_text()
@@ -490,7 +553,7 @@ def theorems() -> list[tuple[str, str, str]]:
 
 
 # The modules of this directory that give a claim its meaning. None of them checks a certificate.
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Admit", "V11System", "V11Constrain"]
+MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain"]
 
 
 def statement() -> list[tuple[str, str, str]]:
@@ -510,8 +573,37 @@ run_cmd
   if (← getEnv).contains `F0.V11.Tree then throwError "the statement knows certificates"
 """)
 
+    def lookups(name: str, root: str) -> tuple[int, str]:
+        """The pinned walk finds a name by its spelling. `root` must not reach that part of it."""
+        return lean(d, name, f"""import V11Link
+import Lean.Elab.Command
+open Lean
+run_cmd
+  let env ← getEnv
+  let pinned := ["resolve", "scopes", "scope", "edge", "pattern", "walk", "walker", "collectTypes", "Scope.symbol",
+    "Scope.path", "Scope.typePath", "Scope.valuePath", "Scope.setting", "Scope.function", "Scope.fields",
+    "Scope.ctor", "Walker.binders", "Walker.visitBlock", "Walker.visitType", "Walker.kind"].map fun s =>
+      s.splitOn "." |>.foldl Name.str `F0.Modules
+  for n in pinned do unless env.contains n do throwError "no {{n}}"
+  let mut todo := [``{root}]
+  let mut seen : NameSet := {{}}
+  while !todo.isEmpty do
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    if pinned.contains n then throwError "looks names up by {{n}}"
+    if let some c := env.find? n then
+      todo := c.getUsedConstantsAsSet.toList.filter (fun n => [`F0, `Frontend].any (·.isPrefixOf n)) ++ todo
+""")
+
     code, out = check("Statement")
     rows = [("the statement rests on no proof checker", "ok" if code == 0 else "FAILED", line(out, "rests on"))]
+    code, out = lookups("Lookups", "F0.V11.Link.resolve")
+    rows.append(("the fallback linker keeps to its own lookups", "ok" if code == 0 else "FAILED", line(out, "looks")))
+    code, out = lookups("PinnedLookups", "F0.V11.Link.link")
+    rows.append(("the pinned linker does not", "ok" if code and "looks names up by" in out else "FAILED",
+                 line(out, "looks")))
     for module in ("V11Replay", "V11ConstrainCert", "V11Search"):
         code, out = check(f"With{module}", f"import {module}\n")
         seen = "the statement rests on" in out and module in out

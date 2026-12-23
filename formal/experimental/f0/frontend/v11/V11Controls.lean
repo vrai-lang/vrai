@@ -6,8 +6,8 @@ import SourceStatementV11
 /-!
 # Ways a constraint, a terminal state, an omission or a witness could hide a failure
 
-Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock` or
-`omitted.spock`, through the reader that the corpus uses. Step constraints are the exception: the
+Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock`,
+`omitted.spock` or `linked.spock`, through the reader that the corpus uses. Step constraints are the exception: the
 reader refuses them, so those of `stepped.spock` go through the loader alone. `controls.py` compiles this beside the
 exported graphs.
 -/
@@ -256,6 +256,67 @@ theorem order_kept :
     mixed.filters.map (·.source.setting) = [("constraints", 1), ("constraints", 3)] ∧
     mixed.steps.map (·.source.setting) = [("step_constraints", 0), ("step_constraints", 2)] := by
   decide +kernel
+
+/-! ## The fallback linker -/
+
+def linking : Surface.Graph := inputGraph% "linked.json"
+
+/-- The same files with every declaration in the opposite order. -/
+def turned : Surface.Graph :=
+  { linking with files := linking.files.map fun f => { f with ast := ⟨f.ast.items.reverse⟩ },
+                 models := linking.models.reverse }
+
+/-- `parts.spock` imports itself. -/
+def looped : Surface.Graph :=
+  { linking with files := linking.files.map fun f =>
+    if f.path == linking.entry then f else { f with ast := ⟨f.ast.items ++
+      linking.files.flatMap (·.ast.items.filter fun
+        | .use u => (u.imports matches .path)
+        | _ => false)⟩ } }
+
+def linkError (g : Surface.Graph) (m : String) : Option String :=
+  match Link.link g m with | .ok _ => none | .error e => some e
+
+/-- The step of the linked model, and the file and step of each refinement target. -/
+def steps (g : Surface.Graph) (m : String) : Option (List String × List (List String)) := do
+  let next := fun (es : List Surface.ModelEntry) => es.flatMap fun
+    | .set k (.mk (.path p) _) _ => if k.text == "next" then p.segments.map (·.text) else []
+    | _ => []
+  let (plan, _) ← (prepare g m).toOption
+  let .ok (_, items) := SourceSem.entryItems plan.canonical | none
+  let .ok model := SourceSem.selectModel m items | none
+  return (next model.entries, plan.pending.map (next ·.target.entries))
+
+/-- The pinned linker does not decide these, so the theorems below are about the fallback. -/
+theorem only_fallback : ["live", "before", "calm", "theirs", "filled"].all (fun m =>
+    (Frontend.Integrated.modules linking m).toOption.isNone && (linkError linking m).isNone) = true := kernel_rfl%
+
+/-- A model and a refinement take the spec of a name, never the model, whichever comes first. -/
+theorem spec_not_model :
+    steps linking "live" = some (["State", "turn"], [["controls/parts.spock#State", "next"]]) ∧
+    steps linking "before" = some (["State", "turn"], []) ∧
+    steps linking "calm" = some (["State", "next"], []) ∧
+    steps linking "theirs" = some (["controls/parts.spock#State", "never"], []) :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+theorem order_free :
+    ["live", "before", "calm", "theirs", "filled"].map (steps turned) =
+      ["live", "before", "calm", "theirs", "filled"].map (steps linking) := kernel_rfl%
+
+theorem links_refused :
+    linkError looped "live" = some "modules: cyclic import" ∧
+    linkError { linking with models := ["live"] } "live" = some "modules: model index" ∧
+    linkError linking "loud" = some "modules: unknown model" ∧
+    linkError { linking with files := linking.files.take 1 } "live" = some "modules: unresolved import" :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+/-- A refinement whose target the linker did not keep is refused, never dropped. -/
+theorem target_lost : (match canonical linking "live" with
+    | .ok (.fallback r, flat, items, es) =>
+      match planOf linking (.fallback { r with specs := [] }) flat "live" items es flat es with
+      | .error e => e
+      | .ok _ => "admitted"
+    | _ => "not linked") = "target spec" := kernel_rfl%
 
 /-! ## The claim names what it does not cover -/
 

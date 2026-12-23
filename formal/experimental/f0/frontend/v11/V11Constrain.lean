@@ -65,14 +65,14 @@ def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) :=
   match admit g m with
   | .ok p => .ok (p, [])
   | .error e => do
-    let (flat, items, es) ← canonical g m
+    let (linked, flat, items, es) ← canonical g m
     match es.zipIdx.filter (isFilter ·.1) with
     | [] => throw e
     | [(.set _ (.mk (.seq xs) _) _, i)] =>
       if xs.isEmpty then throw "empty constraints"
       let owner ← endpoints items es
       let filters ← xs.mapM (resolve items owner i)
-      let plan ← planOf g flat m items es (strip flat m) (es.filter (!isFilter ·))
+      let plan ← planOf g linked flat m items es (strip flat m) (es.filter (!isFilter ·))
       return (plan, filters)
     | _ => throw "constraints setting"
 
