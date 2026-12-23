@@ -1,0 +1,13 @@
+# Build the unsigned proposal in the fresh directory OUT and compare it with the checked-in pins.
+packet out:
+    python3 -B packet.py {{quote(out)}}
+
+# Break each promise of a built packet in turn. DUMP is an absolute path to surface_ast_dump.
+controls out dump:
+    python3 -B controls.py {{quote(out)}} {{quote(dump)}}
+
+# Two builds from clean directories give the same packet.
+reproduce first second:
+    python3 -B packet.py {{quote(first)}}
+    python3 -B packet.py {{quote(second)}}
+    cmp {{quote(first)}}/SHA256SUMS {{quote(second)}}/SHA256SUMS
