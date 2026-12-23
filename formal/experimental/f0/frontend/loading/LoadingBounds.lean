@@ -24,12 +24,15 @@ def endpoint (ctx : Ctx) : Nat → Expr → Res Int
 
 def specialize (ctx : Ctx) : Nat → TypeExpr → Res TypeExpr
   | 0, _ => .gap .fuel
-  | _+1, .mk (.range a b inc) s => do
+  | _+1, t@(.mk (.range a b inc) s) => do
     let lo := Expr.mk (.int (← endpoint ctx 64 a)) (exprSpan a)
     let hi := Expr.mk (.int (← endpoint ctx 64 b)) (exprSpan b)
     let (l,h) ← boundOf lo hi inc
     if h < l then .gap (.construct "empty range" s) else
-    pure (.mk (.range lo hi inc) s)
+    -- Preserve the exact syntax of bounds already understood by SemEval.
+    match boundOf a b inc with
+    | .ok _ => pure t
+    | _ => pure (.mk (.range lo hi inc) s)
   | n+1, .mk (.path p args) s => do pure (.mk (.path p (← mapM' (specialize ctx n) args)) s)
   | n+1, .mk (.tuple xs) s => do pure (.mk (.tuple (← mapM' (specialize ctx n) xs)) s)
   | n+1, .mk (.fnType xs t) s => do

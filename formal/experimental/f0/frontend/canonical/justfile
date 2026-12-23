@@ -1,0 +1,30 @@
+# Use absolute paths and a fresh output directory.
+check out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    (cd ../modules && just build "$d" {{quote(lane)}} {{quote(lean)}} {{quote(dump)}})
+    cp ../../../semantics/Sem{Quote,Check}.lean ../../../f0029/B0V1Inventory.lean \
+        ../modules/Module{Scope,Walk,Resolve}.lean ../admission/{Frontend,Admission,Projection,Compatibility}.lean \
+        ../models/ModelCompose.lean ../census/integrated/Integrated.lean ../semantics/Sem{EvalMatch,SystemV2}.lean \
+        ../loading/Loading*.lean Canonical*.lean "$d/src/"
+    mv "$d/src/graphs" "$d/src/subset"
+    mv "$d/src/corpus" "$d/src/graphs"
+    (cd ../loading && python3 -B fixtures.py {{quote(dump)}} "$d/src")
+    batches=$(python3 -B jobs.py "$d/src")
+    python3 -B audits.py "$d/src"
+    (
+        cd "$d/src"
+        for m in SemQuote SemCheck B0V1Inventory Module{Scope,Walk,Resolve} Frontend Admission Projection \
+            Compatibility ModelCompose Integrated SemEvalMatch SemSystemV2 Loading{Plan,Frame,Bounds,Start,Controls,Scan,Audit} \
+            Canonical Canonical{Engines,Compatibility,Quote,Scan,Controls,PCR,Audit} InspectCore $batches; do
+            echo "$m"
+            python3 -B {{quote(lane)}} --lean-path "$d/lib" {{quote(lean)}} -j1 -M6000 -s65536 \
+                -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+        done
+        for batch in $batches; do
+            python3 -B {{quote(lane)}} --lean-path "$d/lib" {{quote(lean)}} -j1 -M6000 -s65536 \
+                -DwarningAsError=true "Inspect$batch.lean" | tee "Inspect$batch.log"
+        done
+    )
+    python3 -B report.py "$d/src"
