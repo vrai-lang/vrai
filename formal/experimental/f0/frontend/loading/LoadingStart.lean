@@ -80,7 +80,9 @@ def checkedStarts (ctx : Ctx) (ds : List StructItem) : Loaded :=
     | .gap g => .gap g
     | .fault => .stop .initFault
 
-private def loadPlan (p : Plan) (m : String) : Loaded :=
+/-- Elaborate once with resolved declarations and checked constant bounds,
+before assumptions or initialization. Rejection never retries another reader. -/
+def loadPlanWith (elaborate : Ctx → Option Ctx) (p : Plan) (m : String) : Loaded :=
   match frame p m with
   | .gap g => .gap g
   | .fault => .gap (.frame "frame")
@@ -91,9 +93,10 @@ private def loadPlan (p : Plan) (m : String) : Loaded :=
       match bounds raw with
       | .fault => .gap (.frame "bound arithmetic")
       | .gap g => .gap g
-      | .ok ctx =>
+      | .ok resolved => Id.run do
+        let some ctx := elaborate resolved | return .gap (.frame "match admission")
         let f := ctx.frame
-        match ((checkBounds (boundTypes f)).orElse (fun _ => checkConstBounds f ctx (constOrder f.consts))).orElse
+        return match ((checkBounds (boundTypes f)).orElse (fun _ => checkConstBounds f ctx (constOrder f.consts))).orElse
             (fun _ => checkAssumptions ctx f.assumptions) with
         | some l => l
         | none =>
@@ -106,6 +109,6 @@ private def loadPlan (p : Plan) (m : String) : Loaded :=
 /-- An initialized model always travels with all outstanding requests. -/
 def read (g : Graph) (m : String) : Except String (Plan × Loaded) := do
   let p ← prepare g m
-  return (p, loadPlan p m)
+  return (p, loadPlanWith some p m)
 
 end F0.Loading
