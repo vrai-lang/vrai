@@ -19,7 +19,7 @@ def hours : List Row := (List.range 12).map fun i => [Int.ofNat (i+1)]
 theorem clock_input :
     (match read clock "hc" with
      | some p => match p.requested, p.candidate with
-       | [.bounds 0 1 12], [.bounds 0 1 12] => decide (p.starts = hours)
+       | [.generated [.range 1 12]], [.generated [.range 1 12]] => decide (p.starts = hours)
        | _, _ => false
      | none => false) = true ∧
     (read clock "hc2").isNone ∧ (read clock "live").isNone := by
@@ -30,7 +30,7 @@ theorem start_limit :
     (match load pulse "pulse" with
      | .ready c _ =>
        let rows := fun n => (List.range n).map fun i =>
-         Layout.row ⟨"Pulse",["level","previous"]⟩ [0,Int.ofNat i]
+         Layout.row ⟨"Pulse",["level","previous"],[.int,.int]⟩ [0,Int.ofNat i]
        (extract c [] none).isNone && (extract c (rows 32) none).isSome &&
          (extract c (rows 33) none).isNone
      | _ => false) = true := by decide +kernel

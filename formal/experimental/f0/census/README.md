@@ -1,36 +1,37 @@
-# #557 tuple induction census with multiple starts
+# #557 tuple induction census with finite atoms
 
-Baseline census revision `650f6e9801c4c8a73b6294aea5d5930d51bd1536`.
+Baseline census revision `7e04d16b972303a3e300f09b6df1154d7a73ce4f`.
 The [induction-census recipe](../justfile) takes a fresh absolute output
 directory under `/private/tmp`, the lane guard, stock Lean 4.37.0 and the
-`ast_dump` executable. It first rebuilds the 53 pilot modules, including all
-ten tuple successes, six controls and 96 audited roots. The census uses
+`ast_dump` executable. It first rebuilds the 54 pilot modules, including all
+11 tuple successes, 10 controls and 102 audited roots. The census uses
 none of those theorems as answers.
 
 | Entry directory | Files | Identities | Safe | Unsupported | Unresolved | Resource-limited | Replayed violation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | spock/examples | 28 | 63 | 0 | 63 | 0 | 0 | 0 |
-| spock/specs | 138 | 231 | 2 | 229 | 0 | 0 | 0 |
-| Total | 166 | 294 | 2 | 292 | 0 | 0 | 0 |
+| spock/specs | 138 | 231 | 3 | 228 | 0 | 0 | 0 |
+| Total | 166 | 294 | 3 | 291 | 0 | 0 | 0 |
 
-The corpus and exported graph hashes match the baseline. Two families
-passed separate kernel proofs, up from one. Only the clock changed status.
+All 166 source and export hashes and all 294 identities match the baseline.
+Only the asynchronous interface changed status.
 
 | Identity | Baseline | Current proof time |
 | --- | --- | ---: |
-| `spock/specs/hour_clock.spock::hc` | Unsupported (12 starts) | 963 ms |
-| `spock/specs/two_phase_handshake.spock::mc` | Safe | 1,379 ms |
+| `spock/specs/asynch_interface.spock::three_data` | Unsupported (atom field) | 2,356 ms |
+| `spock/specs/hour_clock.spock::hc` | Safe | 1,650 ms |
+| `spock/specs/two_phase_handshake.spock::mc` | Safe | 1,803 ms |
 
-Both census proofs used exactly `propext`, `Classical.choice` and `Quot.sound`.
-These are source safety theorems for the quoted graphs. The clock checks the
-generated range invariant across all 12 starts. Its `hc2` and `live` siblings
-still stop on model entries. The only changed refusal is
-`asynch_interface::three_data`, which now reaches the atom field `val`
-after passing the six-start check. No loader outcomes changed.
+All three source safety proofs used exactly `propext`, `Classical.choice`
+and `Quot.sound`. The interface checks the generated range slot across six
+starts and all three send choices. No loader outcomes changed. The tuple
+reader now diagnoses three maps and one sequence at the field type check.
+`die_hard` passes the range check and stops at a state-dependent local in
+arm 4 (zero-based).
 
-The separate pilot build timed `clock_safe` at 973 ms and `pulse_safe` at
-559 ms. The synthetic pulse fixture and scratch mutations are outside the
-corpus. See [the proof boundary and controls](../generic/README.md).
+The separate pilot build timed `interface_safe` at 2,377 ms. Synthetic
+fixtures and scratch mutations are outside the corpus.
+See [the proof boundary and controls](../generic/README.md).
 
 ## Evidence and interpretation
 
@@ -43,14 +44,15 @@ corpus. See [the proof boundary and controls](../generic/README.md).
 * [models.tsv](models.tsv) has one row per entry path and declared model.
   [Census.lean](Census.lean) runs `TupleProof.read g m none` on every row.
   A failed read is diagnosed from `SourceSem.load`, then in the order of
-  [tuple extraction](../generic/TupleRead.lean#L103-L132). Detail gives
+  [tuple extraction](../generic/TupleRead.lean#L137-L181). Detail gives
   offending tags in source order, a byte span, a field, a count or a method.
   Unknown diagnostics and missing identities fail the run.
 * Each admission gets a separate [Lean job](Attempt.lean.in) importing the
   tuple tactic and quoting the unmodified export. It runs `prove_tuple`
   with the requested slots, 4 million heartbeats, depth 8192, one thread and
   4096 MiB. The run requires both a successful exit and a transitive axiom
-  audit. See `census/Census.log`, `census/Model181.{json,lean,log}` (clock)
+  audit. See `census/Census.log`, `census/Model80.{json,lean,log}` (interface),
+  `census/Model181.{json,lean,log}` (clock)
   and `census/Model280.{json,lean,log}` (handshake)
   under the output directory. Times vary across runs.
 * Failed induction gives no counterexample. Only a separate checked replay
@@ -62,7 +64,7 @@ corpus. See [the proof boundary and controls](../generic/README.md).
 
 ## First refusals
 
-The loader stopped 285 identities. Nine reached extraction, where seven
+The loader stopped 285 identities. Nine reached extraction, where six
 stopped. Each row contributes to exactly one count.
 
 | Loader gap | Count |
@@ -82,14 +84,13 @@ stopped. Each row contributes to exactly one count.
 ## Ranked opportunities
 
 These are upper bounds on additional coverage from clearing a first check.
-A later check can still fail. No grammar changes were tried.
+A later check can still fail. These remaining extensions were not tested.
 
 | Tuple change | Identities at that check | Further obstacles visible in source |
 | --- | ---: | --- |
 | Map fields | 3 | Both lost_update models and tcommit need indexed updates, constructors and parameterized actions. |
-| Atom fields | 1 | asynch_interface also needs bounded fields and quantified actions. |
 | Sequence field | 1 | generic_pipeline also uses higher-order operations. |
-| Range slots on tuples | 1 | die_hard also uses state-dependent locals and min. |
+| State-dependent local | 1 | die_hard also uses min and record shorthand. |
 | Match in next | 1 | fair_recovery::plant also needs nested choice, action arguments and a self branch. |
 
 For the two coarse frame checks, the first unsupported declaration is

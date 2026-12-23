@@ -16,12 +16,13 @@ theorem All.use {n f} (h : All n f) {xs : Row} (len : xs.length = n) : f xs := b
   | cons x xs ih => exact ih (f := fun ys => f (x :: ys)) (h x)
 
 def Update.stores (l : Layout) (c : Ctx) (xs : Row) (u : Update) :=
-  u.emit l c xs (fun w => .ok (.int (w.value xs))) = .done [l.row (u.result l xs)] false
+  u.emit l c xs (fun w => .ok (w.output xs)) = .done [l.row (u.result l xs)] false
 
 def Rule.stores (l : Layout) (c : Ctx) (xs : Row) (r : Rule) :=
-  r.yes.stores l c xs ∧ ∀ u ∈ r.no.toList, u.stores l c xs
+  (∀ u ∈ r.yes.items, u.stores l c xs) ∧ ∀ u ∈ r.no.items, u.stores l c xs
 
 structure Bridge (c : Ctx) (starts : List Val) (p : Program) : Prop where
+  fields : schema c.frame = some p.layout
   init : starts = p.starts.map p.layout.row
   deadlock : c.frame.deadlock.enabled = p.deadlock
   source : All p.layout.names.length fun xs =>
@@ -31,16 +32,16 @@ structure Bridge (c : Ctx) (starts : List Val) (p : Program) : Prop where
 
 def Program.inv (p : Program) (xs : Row) :=
   xs.length = p.layout.names.length ∧ (∀ z ∈ xs, F0.defined z) ∧
-  ∀ t ∈ p.candidate, t.observe xs = .verdict .holds
+  validAtoms p.layout.kinds xs ∧ ∀ t ∈ p.candidate, t.observe xs = .verdict .holds
 
 def Rule.outputs (l : Layout) (xs : Row) (r : Rule) : List Row :=
-  (r.choose xs).toList.map fun u => u.result l xs
+  (r.choose xs).items.map fun u => u.result l xs
 
 def Program.outputs (p : Program) (xs : Row) :=
   p.actions.rules.flatMap (Rule.outputs p.layout xs)
 
 def Program.defined (p : Program) (xs : Row) :=
-  ∀ r ∈ p.actions.rules, ∀ u ∈ (r.choose xs).toList, ∀ f ∈ u.fields, f.2.valid xs
+  ∀ r ∈ p.actions.rules, ∀ u ∈ (r.choose xs).items, ∀ f ∈ u.fields, f.2.valid xs
 
 structure Obligations (p : Program) : Prop where
   initial : ∀ xs ∈ p.starts, p.inv xs
@@ -56,18 +57,18 @@ private theorem checked_ok {x} (h : F0.defined x) : checked x = .ok (.int x) := 
   simp [checked,r]
 
 theorem Write.correct {w : Write} {xs} (h : w.valid xs) :
-    w.eval xs = .ok (.int (w.value xs)) := by
+    w.eval xs = .ok (w.output xs) := by
   induction w with
   | branch g a b ha hb =>
     cases e : g.test xs
     · simp only [Write.valid,e,Bool.false_eq_true,ite_false] at h
-      rw [Write.eval,Write.value,e]
+      rw [Write.eval,Write.output,e]
       exact hb h
     · simp only [Write.valid,e,ite_true] at h
-      rw [Write.eval,Write.value,e]
+      rw [Write.eval,Write.output,e]
       exact ha h
-  | put | copy => rfl
-  | shift => exact checked_ok h
+  | atom | put | copy => rfl
+  | reflect | shift => exact checked_ok h
   | wrap i d k =>
     obtain ⟨sum,lo,pos⟩ : F0.defined (atI xs i + d) ∧ 0 ≤ atI xs i + d ∧ 0 < k := h.2
     rw [Write.eval,add,checked_ok sum]
@@ -78,31 +79,42 @@ theorem Write.correct {w : Write} {xs} (h : w.valid xs) :
 private theorem written {xs} {fs : List (String × Write)}
     (ok : ∀ f ∈ fs, f.2.valid xs) :
     mapM' (fun (k,w) => do pure (k,← w.eval xs)) fs =
-    mapM' (fun (k,w) => do pure (k,← (Res.ok (.int (w.value xs) : Val)))) fs := by
+    mapM' (fun (k,w) => do pure (k,← (Res.ok (w.output xs)))) fs := by
   induction fs with
   | nil => rfl
   | cons f fs ih =>
     simp only [List.forall_mem_cons] at ok
     simp only [mapM',Write.correct ok.1,ih ok.2]
 
-private theorem one {l c xs r} (store : Rule.stores l c xs r)
-    (ok : ∀ u ∈ (r.choose xs).toList, ∀ f ∈ u.fields, f.2.valid xs) :
-    r.run l c xs = .done ((r.outputs l xs).map l.row) false := by
+private theorem batch_correct {l c xs b} (store : ∀ u ∈ Batch.items b, u.stores l c xs)
+    (ok : ∀ u ∈ b.items, ∀ f ∈ u.fields, f.2.valid xs) :
+    b.run l c xs = .done ((b.items.map fun u => u.result l xs).map l.row) false := by
   have enabled {u : Update} (s : u.stores l c xs) (h : ∀ f ∈ u.fields, f.2.valid xs) :
-      execute l c xs (some u) = .done [l.row (u.result l xs)] false := by
+      u.emit l c xs (Write.eval xs) = .done [l.row (u.result l xs)] false := by
     unfold Update.stores Update.emit at s
-    rw [execute,Update.emit,written h]
+    rw [Update.emit,written h]
     exact s
+  cases b with
+  | one u => exact enabled (store u (by simp [Batch.items])) (ok u (by simp [Batch.items]))
+  | many us =>
+    simp only [Batch.run,Batch.items] at *
+    induction us with
+    | nil => rfl
+    | cons u us ih =>
+      simp only [List.forall_mem_cons] at store ok
+      simp only [List.map_cons,Run.concat,enabled store.1 ok.1,ih store.2 ok.2]
+      rfl
+
+private theorem one {l c xs r} (store : Rule.stores l c xs r)
+    (ok : ∀ u ∈ (r.choose xs).items, ∀ f ∈ u.fields, f.2.valid xs) :
+    r.run l c xs = .done ((r.outputs l xs).map l.row) false := by
   unfold Rule.outputs Rule.run
   unfold Rule.choose at *
   cases h : r.guard.test xs
-  · cases e : r.no with
-    | none => rfl
-    | some u =>
-      simp only [h,e,Bool.false_eq_true,ite_false,Option.toList_some,List.forall_mem_singleton] at ok
-      exact enabled (store.2 u (by simp [e])) ok
-  · simp only [h,ite_true,Option.toList_some,List.forall_mem_singleton] at ok
-    exact enabled store.1 ok
+  · simp only [h,Bool.false_eq_true,ite_false] at ok
+    exact batch_correct store.2 ok
+  · simp only [h,ite_true] at ok
+    exact batch_correct store.1 ok
 
 theorem transition {p c starts} (d : Bridge c starts p) (o : Obligations p)
     {xs} (h : p.inv xs) :

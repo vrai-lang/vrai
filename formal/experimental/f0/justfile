@@ -94,16 +94,20 @@ generic-induction out lane lean dump: (parametric-stock out lane lean dump)
     set -euo pipefail
     d="{{out}}"
     cp generic/*.lean "$d/src/"
+    (cd ../../.. && "{{dump}}" spock/specs/asynch_interface.spock) > "$d/src/interface.json"
+    src=../../../spock/specs/asynch_interface.spock
+    sed 's/require self.rdy == self.ack/require self.rdy != self.ack/' "$src" > "$d/src/stuck.spock"
+    sed 's/ack: 0[.][.]=1/ack: 0..=0/' "$src" > "$d/src/tight.spock"
     (cd ../../.. && "{{dump}}" spock/specs/hour_clock.spock) > "$d/src/clock.json"
     (cd ../../.. && "{{dump}}" formal/experimental/f0/generic/pulse.spock) > "$d/src/pulse.json"
     sed '/State { hr: if/s/else { 1 }/else { 0 }/' ../../../spock/specs/hour_clock.spock > "$d/src/wrap.spock"
     sed 's/self.level == 9223372036854775807/self.level == 1/' generic/pulse.spock > "$d/src/spike.spock"
     sed 's/(self.p + 1) % 2/self.p + 2/' ../../../spock/specs/two_phase_handshake.spock > "$d/src/broken.spock"
     cd "$d/src"
-    for name in broken wrap spike; do
+    for name in broken wrap spike stuck tight; do
         "{{dump}}" "$name.spock" > "$name.json"
     done
-    for m in Tuple{IR,Read,Proof,Discharge,Pilot,Handshake,Clock,Controls,Audit}; do
+    for m in Tuple{IR,Read,Proof,Discharge,Pilot,Handshake,Clock,Atoms,Controls,Audit}; do
         echo "$m"
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \

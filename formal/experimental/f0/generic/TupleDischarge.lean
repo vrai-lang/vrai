@@ -9,16 +9,23 @@ theorem fromRead (g : Surface.Graph) (m : String) (i : Option (List Test))
       ((read g m i).get hit)) (o : Obligations ((read g m i).get hit)) : Safe g m :=
   establish ((F0.loaded g m).get ready).property d o
 
+private theorem int_choice (b : Bool) (a c : Int) :
+    (if b then Val.int a else Val.int c) = Val.int (if b then a else c) := by
+  cases b <;> rfl
+
 macro "tuple_bridge" : tactic =>
   `(tactic| (
     normalize_program
-    refine ⟨rfl,rfl,?_⟩
+    refine ⟨rfl,rfl,rfl,?_⟩
     simp only [List.length_cons,List.length_nil,All]
     intros
     refine ⟨rfl,rfl,?_⟩
     simp only [Actions.rules,List.forall_mem_cons,List.not_mem_nil,Rule.stores,
-      Option.toList_some,Option.toList_none,false_implies,forall_const,implies_true,and_true]
-    repeat' first | rfl | constructor | trivial))
+      Batch.items,false_implies,forall_const,implies_true,and_true]
+    repeat' first | rfl | constructor | trivial
+    all_goals
+      simp only [Update.stores,Update.emit,mapM',Write.output,int_choice]
+      rfl))
 
 private theorem both_ok (a b : Res Val) :
     both a b = .ok (.bool true) ↔ a = .ok (.bool true) ∧ b = .ok (.bool true) := by
@@ -53,8 +60,8 @@ private theorem sum_ok (a b k : Int) :
 
 macro "tuple_simp" : tactic =>
   `(tactic| simp [All,Program.inv,Program.defined,Program.outputs,Actions.rules,Rule.outputs,
-    Rule.choose,Guard.test,Operand.value,Update.result,Write.valid,Write.value,atI,
-    Test.observe,Test.eval,pred_ok,both_ok,sum_ok,F0.defined,minI64,maxI64,
+    Rule.choose,Batch.items,Guard.test,Operand.value,Update.result,Write.valid,Write.value,atI,
+    validAtoms,checks,Test.observe,Test.eval,pred_ok,both_ok,sum_ok,F0.defined,minI64,maxI64,
     Int.negSucc_eq,Int.ofNat_eq_natCast,ne_eq] at *)
 
 macro "tuple_arith" : tactic =>
@@ -63,7 +70,7 @@ macro "tuple_arith" : tactic =>
       Actions.rules,List.flatMap_cons,List.flatMap_nil,List.forall_mem_cons,Rule.outputs,Rule.choose]
     repeat' (intro x; guard_hyp x : Int)
     repeat' split at *
-    all_goals try simp only [Option.toList_some,Option.toList_none,List.map_cons,List.map_nil,
+    all_goals try simp only [Batch.items,List.map_cons,List.map_nil,
       List.cons_append,List.nil_append,List.forall_mem_cons]
     all_goals tuple_simp
     all_goals omega))

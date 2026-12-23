@@ -1,3 +1,4 @@
+import TupleAtoms
 import TuplePilot
 import TupleControls
 import Lean.Elab.Command
@@ -9,7 +10,8 @@ run_cmd do
   for root in [``All.use, ``Write.correct, ``transition, ``establish, ``fromRead,
       ``direct, ``methods, ``directStrong, ``methodsStrong, ``corpus, ``small, ``million,
       ``handshake, ``overflow, ``noninductive, ``reachable,
-      ``clock_safe, ``pulse_safe, ``clock_input, ``start_limit, ``wrong_wrap, ``omitted, ``selected_overflow] do
+      ``clock_safe, ``pulse_safe, ``clock_input, ``start_limit, ``wrong_wrap, ``omitted, ``selected_overflow,
+      ``interface_safe, ``interface_input, ``omitted_member, ``invalid_atom, ``broken_guard, ``wrong_bound] do
     let axioms ← collectAxioms root
     logInfo m!"{root}: {axioms}"
     for ax in axioms do

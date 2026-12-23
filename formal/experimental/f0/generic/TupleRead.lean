@@ -4,7 +4,11 @@ namespace TupleProof
 open Surface SourceSem
 
 private def column (l : Layout) : Expr → Option Nat
-  | .mk (.field (.mk .selfValue _) f) _ => l.names.idxOf? f.text
+  | .mk (.field (.mk .selfValue _) f) _ => do
+    let i ← l.names.idxOf? f.text
+    match ← l.kinds[i]? with
+    | .atom .. => none
+    | _ => some i
   | _ => none
 
 private def integer (c : Ctx) (e : Expr) (env : Env := ⟨[],none,[]⟩) : Option Int := do
@@ -45,7 +49,9 @@ private def leaf (l : Layout) (c : Ctx) (env : Env) (e : Expr) : Option Write :=
   | .mk (.binary .rem (.mk (.binary .add a d) _) k) _ =>
     return .wrap (← column l a) (← integer c d env) (← integer c k env)
   | .mk (.binary .add a d) _ => return .shift (← column l a) (← integer c d env)
-  | .mk (.binary .sub a d) _ => return .shift (← column l a) (-(← integer c d env))
+  | .mk (.binary .sub a d) _ =>
+    if let some i := column l a then return .shift i (-(← integer c d env))
+    return .reflect (← integer c a env) (← column l d)
   | _ =>
     if let some i := column l e then return .copy i
     return .put (← integer c e env)
@@ -64,7 +70,13 @@ private def block (c : Ctx) : Expr → Option Block
     return f.body
   | e => some (.mk [] e (exprSpan e))
 
-private def update (l : Layout) (c : Ctx) (ss : List Stmt) (tail : Expr) : Option Update := do
+def domainMembers (fr : Frame) (name : String) : Option (List String) := do
+  let [(_,labels)] := fr.domains.filter (·.1 == name) | none
+  guard (!labels.isEmpty && labels.length ≤ 32 && labels.eraseDups == labels)
+  return labels
+
+private def update (l : Layout) (c : Ctx) (ss : List Stmt) (tail : Expr)
+    (bound : Option (String × String × Nat) := none) : Option Update := do
   let empty : Env := ⟨[],none,[]⟩
   let env ← match ss with
     | [] => some empty
@@ -78,8 +90,17 @@ private def update (l : Layout) (c : Ctx) (ss : List Stmt) (tail : Expr) : Optio
     | some (.mk .selfValue _) => some true
     | _ => none
   let fields ← fs.mapM fun (k,v) => do
-    guard (l.names.contains k.text)
-    pure (k.text, ← write l c env (← v))
+    let i ← l.names.idxOf? k.text
+    match ← l.kinds[i]? with
+    | .atom d labels =>
+      let some (binder,domain,index) := bound | none
+      let name ← match v with
+        | none => some k.text
+        | some (.mk (.path ⟨[x],_⟩) _) => some x.text
+        | _ => none
+      guard (name == binder && d == domain && index < labels.length)
+      pure (k.text, Write.atom d index)
+    | _ => pure (k.text, ← write l c env (← v))
   let names := fields.map Prod.fst
   guard (names.eraseDups.length == names.length && (spread || names.length == l.names.length))
   let columns := l.names.zipIdx.map fun (name,i) => (fields.lookup name).getD (.copy i)
@@ -89,38 +110,66 @@ private def plain (l : Layout) (c : Ctx) (e : Expr) : Option Update := do
   let .mk ss tail _ ← block c e
   update l c ss tail
 
-private def rule (l : Layout) (c : Ctx) (e : Expr) : Option Rule := do
+-- Expand the binder domain once in canonical ordinal order. The open step
+-- equation checks the entire batch before deduplication, including its order.
+private def batch (l : Layout) (c : Ctx) (ss : List Stmt) (tail : Expr) : Option Batch := do
+  match ss,tail with
+  | [], .mk (.any [.mk pat (.type t) _] (.block (.mk [] body _))) _ =>
+    let binder ← patternName pat
+    let d ← typeName? t
+    let labels ← domainMembers c.frame d
+    let us ← (List.range labels.length).mapM fun i =>
+      update l c [] body (some (binder,d,i))
+    return .many us
+  | _, _ => return .one (← update l c ss tail)
+
+def rule (l : Layout) (c : Ctx) (e : Expr) : Option Rule := do
   let .mk ss tail _ ← block c e
   match ss,tail with
-  | .require g _ :: rest,_ => return ⟨← condition l c g,← update l c rest tail,none⟩
+  | .require g _ :: rest,_ => return ⟨← condition l c g,← batch l c rest tail,.many []⟩
   | [],.mk (.if_ g (.mk [] t _) (some (.mk (.block (.mk [] f _)) _))) _ =>
-    return ⟨← condition l c g,← plain l c t,some (← plain l c f)⟩
-  | _,_ => return ⟨.always,← update l c ss tail,none⟩
+    return ⟨← condition l c g,.one (← plain l c t),.one (← plain l c f)⟩
+  | _,_ => return ⟨.always,← batch l c ss tail,.many []⟩
 
 -- Bound the proof input after source loading and deduplication. Never truncate it.
 def maxStarts : Nat := 32
 
+def schema (fr : Frame) : Option Layout := do
+  let names := fr.state.fields.map (·.name.text)
+  guard (!names.isEmpty && names.eraseDups == names)
+  let kinds ← fr.state.fields.mapM fun f => do
+    match f.ty with
+    | .mk (.range lo hi inc) _ =>
+      let .ok (a,b) := boundOf lo hi inc | none
+      return Kind.range a b
+    | t =>
+      let name ← typeName? t
+      if name == "Int" then return Kind.int
+      return Kind.atom name (← domainMembers fr name)
+  return ⟨fr.state.name.text,names,kinds⟩
+
+def encodeStarts (l : Layout) (starts : List Val) : Option (List Row) := do
+  guard (!starts.isEmpty && starts.length ≤ maxStarts)
+  starts.mapM fun v => do
+    let .record owner names vs := v | none
+    guard (owner == l.owner && names == l.names && vs.toList.length == l.kinds.length)
+    (l.kinds.zip vs.toList).mapM fun (k,x) => k.encode x
+
+def generatedSlots (l : Layout) : List Test :=
+  if l.kinds.any (fun | .range .. => true | _ => false) then [.generated l.kinds] else []
+
+def requests (l : Layout) (c : Ctx) : Option (List Test) :=
+  c.frame.requests.mapM fun (_,fn) => do
+    let .mk [] e _ := fn.body | none
+    test l c 32 e
+
 def extract (c : Ctx) (starts : List Val) (candidate : Option (List Test)) :
     Option Program := do
   let fr := c.frame
-  let l : Layout := ⟨fr.state.name.text,fr.state.fields.map (·.name.text)⟩
-  guard (!l.names.isEmpty && l.names.eraseDups.length == l.names.length)
-  guard (!starts.isEmpty && starts.length ≤ maxStarts)
-  let rows ← starts.mapM fun v => do
-    let .record owner names vs := v | none
-    guard (owner == l.owner && names == l.names && vs.toList.length == names.length)
-    vs.toList.mapM fun | .int z => some z | _ => none
-  let generated ← match fr.state.fields with
-    | [f] => match f.ty with
-      | .mk (.range lo hi inc) _ => do
-        let .ok (a,b) := boundOf lo hi inc | none
-        pure [Test.bounds 0 a b]
-      | _ => do guard (typeName? f.ty == some "Int"); pure []
-    | fs => do guard (fs.all fun f => typeName? f.ty == some "Int"); pure []
-  let requests ← fr.requests.mapM fun (_,fn) => do
-    let .mk [] e _ := fn.body | none
-    test l c 32 e
-  let slots := generated ++ requests
+  let l ← schema fr
+  let rows ← encodeStarts l starts
+  let generated := generatedSlots l
+  let slots := generated ++ (← requests l c)
   let .mk [] e _ := fr.next.body | none
   let actions ← match e with
     | .mk (.any [] (.arms arms)) _ => (arms.mapM (rule l c)).map Actions.any

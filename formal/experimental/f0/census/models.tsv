@@ -14,7 +14,7 @@ spock/examples/fee_split_rational.spock	rounding_dust	unsupported	frame: model e
 spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	unsupported	construct: expression	376..379	-	-	-
 spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	unsupported	frame: model entry	expect	-	-	-
 spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	unsupported	frame: model entry	expect	-	-	-
-spock/examples/generic_pipeline.spock	calibrated_batch	unsupported	initial sequence	readings	-	-	-
+spock/examples/generic_pipeline.spock	calibrated_batch	unsupported	field type: Seq	readings	-	-	-
 spock/examples/generic_pipeline.spock	unclipped_gain	unsupported	frame: model entry	expect	-	-	-
 spock/examples/lease_deadline.spock	two_changes	unsupported	frame: model entry	properties	-	-	-
 spock/examples/lease_deadline.spock	one_change	unsupported	frame: model base	-	-	-	-
@@ -79,7 +79,7 @@ spock/specs/acp_sb.spock	ac5	unsupported	frame: declaration	Spec	-	-	-
 spock/specs/allocator_implementation.spock	three_clients	unsupported	frame: one entry unit, no imports	-	-	-	-
 spock/specs/alternating_bit.spock	two_data	unsupported	frame: one entry unit, no imports	-	-	-	-
 spock/specs/async_termination_detection.spock	four	unsupported	frame: declaration	Spec	-	-	-
-spock/specs/asynch_interface.spock	three_data	unsupported	initial atom	val	-	-	-
+spock/specs/asynch_interface.spock	three_data	proved safe	admitted	-	Model80	2356	[propext, Classical.choice, Quot.sound]
 spock/specs/bakery.spock	two_procs	unsupported	construct: range bounds	573..574	-	-	-
 spock/specs/barrier.spock	six	unsupported	frame: declaration	Spec	-	-	-
 spock/specs/barriers.spock	six	unsupported	frame: one entry unit, no imports	-	-	-	-
@@ -117,7 +117,7 @@ spock/specs/ddmin.spock	ddmin_unbounded	unsupported	frame: model entry	inductive
 spock/specs/ddmin.spock	ddmin_protocol	unsupported	frame: model entry	step_properties	-	-	-
 spock/specs/ddmin.spock	ddmin_protocol_tight	unsupported	frame: model base	-	-	-	-
 spock/specs/ddmin.spock	ddmin_protocol_singleton	unsupported	frame: model base	-	-	-	-
-spock/specs/die_hard.spock	die_hard	unsupported	tuple range	big	-	-	-
+spock/specs/die_hard.spock	die_hard	unsupported	non-closed local	arm 4	-	-	-
 spock/specs/die_harder.spock	three_and_five	unsupported	construct: expression	1979..1997	-	-	-
 spock/specs/die_hardest.spock	five_three_three	unsupported	construct: expression	2942..2960	-	-	-
 spock/specs/dijkstra_mutex.spock	three	unsupported	frame: model entry	properties,fairness	-	-	-
@@ -180,7 +180,7 @@ spock/specs/history_idioms.spock	unhold_ship_native	unsupported	frame: model bas
 spock/specs/history_idioms.spock	unhold_ship_ghost	unsupported	frame: model base	-	-	-	-
 spock/specs/history_idioms.spock	unhold_ship_step	unsupported	frame: model base	-	-	-	-
 spock/specs/history_read_index.spock	flat	unsupported	construct: record type	903..942	-	-	-
-spock/specs/hour_clock.spock	hc	proved safe	admitted	-	Model181	963	[propext, Classical.choice, Quot.sound]
+spock/specs/hour_clock.spock	hc	proved safe	admitted	-	Model181	1650	[propext, Classical.choice, Quot.sound]
 spock/specs/hour_clock.spock	hc2	unsupported	frame: model entry	step_properties	-	-	-
 spock/specs/hour_clock.spock	live	unsupported	frame: model entry	fairness,properties	-	-	-
 spock/specs/huang.spock	five	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
@@ -200,8 +200,8 @@ spock/specs/least_circular_substring.spock	small	unsupported	construct: constant
 spock/specs/least_circular_substring.spock	medium	unsupported	construct: constant value on the declaration	654..674	-	-	-
 spock/specs/lock.spock	two_procs	unsupported	frame: declaration	Spec	-	-	-
 spock/specs/lock_hs.spock	two_procs	unsupported	frame: one entry unit, no imports	-	-	-	-
-spock/specs/lost_update.spock	two_procs	unsupported	initial map	pc	-	-	-
-spock/specs/lost_update.spock	one_proc	unsupported	initial map	pc	-	-	-
+spock/specs/lost_update.spock	two_procs	unsupported	field type: Map	pc	-	-	-
+spock/specs/lost_update.spock	one_proc	unsupported	field type: Map	pc	-	-	-
 spock/specs/majority.spock	three_values	unsupported	frame: model entry	fairness	-	-	-
 spock/specs/mc_reachability.spock	graph_7	unsupported	frame: declaration	Spec	-	-	-
 spock/specs/missionaries_and_cannibals.spock	three_each	unsupported	construct: expression	971..1019	-	-	-
@@ -272,14 +272,14 @@ spock/specs/stale_shrink.spock	patient_waits_twice	unsupported	construct: consta
 spock/specs/stones.spock	forty_pounds	unsupported	frame: init	-	-	-	-
 spock/specs/sums_even.spock	mc	unsupported	frame: init	-	-	-	-
 spock/specs/sync_termination_detection.spock	seven	unsupported	frame: declaration	Spec	-	-	-
-spock/specs/tcommit.spock	three_rms	unsupported	initial map	rm_state	-	-	-
+spock/specs/tcommit.spock	three_rms	unsupported	field type: Map	rm_state	-	-	-
 spock/specs/tcp.spock	two_peers	unsupported	frame: model entry	properties,constraints,step_constraints,fairness	-	-	-
 spock/specs/tlcmc.spock	graph_7	unsupported	frame: one entry unit, no imports	-	-	-	-
 spock/specs/token_ring.spock	six	unsupported	frame: model entry	fairness,properties	-	-	-
 spock/specs/transitive_closure.spock	up_to_three	unsupported	frame: init	-	-	-	-
 spock/specs/two_phase.spock	three_rms	unsupported	construct: record type	772..790	-	-	-
 spock/specs/two_phase_btm.spock	three_rms	unsupported	frame: model entry	fairness	-	-	-
-spock/specs/two_phase_handshake.spock	mc	proved safe	admitted	-	Model280	1379	[propext, Classical.choice, Quot.sound]
+spock/specs/two_phase_handshake.spock	mc	proved safe	admitted	-	Model280	1803	[propext, Classical.choice, Quot.sound]
 spock/specs/vote_proof.spock	three_acceptors	unsupported	frame: one entry unit, no imports	-	-	-	-
 spock/specs/voting.spock	three_acceptors	unsupported	frame: one entry unit, no imports	-	-	-	-
 spock/specs/voting.spock	three_ballots	unsupported	frame: one entry unit, no imports	-	-	-	-

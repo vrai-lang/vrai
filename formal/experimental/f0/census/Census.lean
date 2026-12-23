@@ -6,31 +6,27 @@ open SourceSem Surface
 -- Diagnostics only, after the actual reader has returned none. Stop on
 -- unrecognized shapes so a new refusal cannot silently inherit a label.
 private def explain (c : Ctx) (starts : List Val) : String × String := Id.run do
-  let l := c.frame.state.fields.map (·.name.text)
-  if l.isEmpty || l.eraseDups.length != l.length then return ("layout", "")
+  let some l := TupleProof.schema c.frame | do
+    for f in c.frame.state.fields do
+      match f.ty with
+      | .mk (.path ⟨[name],_⟩ (_ :: _)) _ => return ("field type: " ++ name.text, f.name.text)
+      | _ => pure ()
+    return ("unknown", "layout")
   if starts.isEmpty || starts.length > TupleProof.maxStarts then
     return ("initial record count", toString starts.length)
-  for v in starts do
-    let .record owner names vs := v | return ("initial layout", "")
-    if owner != c.frame.state.name.text || names != l || vs.toList.length != l.length then
-      return ("initial layout", "")
-    for (name,x) in l.zip vs.toList do
-      match x with
-      | .int _ => pure ()
-      | .map .. => return ("initial map", name)
-      | .seq .. => return ("initial sequence", name)
-      | .atom .. => return ("initial atom", name)
-      | _ => return ("unknown", name)
-  let fs := c.frame.state.fields
-  if fs.length > 1 then
-    for f in fs do
-      if typeName? f.ty != some "Int" then
-        let .mk (.range ..) _ := f.ty | return ("unknown", f.name.text)
-        return ("tuple range", f.name.text)
-  if fs.all (fun f => typeName? f.ty == some "Int") && c.frame.requests.isEmpty then
-    let .mk [] (.mk (.match_ ..) _) _ := c.frame.next.body | return ("unknown", "next")
-    return ("next match", c.frame.next.name.text)
-  return ("unknown", "extract")
+  if (TupleProof.encodeStarts l starts).isNone then return ("unknown", "initial value")
+  if (TupleProof.requests l c).isNone then return ("unknown", "predicate")
+  let .mk [] (.mk k _) _ := c.frame.next.body | return ("unknown", "next block")
+  match k with
+  | .match_ .. => return ("next match", c.frame.next.name.text)
+  | .any [] (.arms arms) =>
+    for (a,i) in arms.zipIdx do
+      if (TupleProof.rule l c a).isNone then
+        let .mk (.block (.mk [.let_ _ none e _] _ _)) _ := a | return ("unknown", "arm")
+        let .ok _ := eval budget c ⟨[],none,[]⟩ e | return ("non-closed local", s!"arm {i}")
+        return ("unknown", "local")
+    return ("unknown", "actions")
+  | _ => return ("unknown", "extract")
 
 private def classify (g : Graph) (m : String) : String × String :=
   if (TupleProof.read g m none).isSome then ("admitted", "") else

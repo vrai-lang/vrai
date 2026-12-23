@@ -31,7 +31,7 @@ private theorem escapes {xs ys} (p : Program) (h : escape xs ys p) (o : Obligati
 macro "tuple_witness" : tactic =>
   `(tactic| (normalize_program
              simp only [fault, escape, Program.defined, Program.outputs, Actions.rules, Rule.outputs,
-               List.flatMap_cons,List.flatMap_nil,List.forall_mem_cons,Rule.choose,Guard.test,
+               List.flatMap_cons,List.flatMap_nil,List.forall_mem_cons,Rule.choose,Batch.items,Guard.test,
                Operand.value,atI,List.getElem?_cons_zero,List.getElem?_cons_succ,Option.getD_some]
              tuple_simp
              all_goals omega))
@@ -54,7 +54,7 @@ theorem noninductive :
   · decide +kernel
 
 def broken : Surface.Graph := fixture% "broken.json"
-def state (p : Int) := Layout.row ⟨"State",["p","c","x"]⟩ [p,0,0]
+def state (p : Int) := Layout.row ⟨"State",["p","c","x"],[.int,.int,.int]⟩ [p,0,0]
 
 theorem reachable :
     Refuted broken "mc" (escape [0,0,0] [2,0,0]) ∧
@@ -66,8 +66,8 @@ theorem reachable :
 
 def wrap : Surface.Graph := fixture% "wrap.json"
 def spike : Surface.Graph := fixture% "spike.json"
-def hour (n : Int) := Layout.row ⟨"State",["hr"]⟩ [n]
-def sample (n : Int) := Layout.row ⟨"Pulse",["level","previous"]⟩ [n,0]
+def hour (n : Int) := Layout.row ⟨"State",["hr"],[.range 1 12]⟩ [n]
+def sample (n : Int) := Layout.row ⟨"Pulse",["level","previous"],[.int,.int]⟩ [n,0]
 
 theorem wrong_wrap :
     Refuted wrap "hc" (escape [12] [0]) ∧
@@ -101,7 +101,7 @@ theorem selected_overflow :
   normalize_program
   unfold spikeFault
   simp only [Program.defined, Actions.rules, List.forall_mem_cons, Rule.choose, Guard.test,
-    ite_true, Option.toList_some]
+    ite_true, Batch.items]
   tuple_simp
 
 end TupleProof
