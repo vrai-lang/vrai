@@ -148,10 +148,6 @@ def owns (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : 
   Case.check T (fun x o => inRange T c.base x s o.range && (allTrue T frames x s (native c.base.invariants) o.invs &&
     (!c.base.deadlock || Case.check T (alive c h frames s) deep x o.live))) deep x t
 
-/-- What the certificates may rest on. -/
-def stepRest (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  c.steps.isEmpty && t.frames.all (Frame.decides (tables c.base.prog h))
-
 /-- The source state by itself, in pieces like the step. -/
 def stepOwn (c : Context) (h : Hint) (t : StepCert) (a b p q : Nat) : Bool :=
   let T := tables c.base.prog h
@@ -178,21 +174,23 @@ theorem stepRun_parts {c h t a b p q r} (l : stepRun c h t a b p q = true) (m : 
     stepRun c h t a b p r = true := check_meet parts_join l m
 
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  stepRest c h t && (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) &&
-    stepRun c h t 0 t.subs.length 0 (longest t.subs))
+  c.steps.isEmpty && (decided (tables c.base.prog h) t.frames 0 t.frames.length &&
+    (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs)))
 
-theorem stepCheck_of {c h t n m n' m'} (rest : stepRest c h t = true)
+theorem stepCheck_of {c h t k n m n' m'} (all : decided (tables c.base.prog h) t.frames 0 k = true)
     (own : stepOwn c h t 0 n' 0 m' = true) (run : stepRun c h t 0 n 0 m = true)
-    (sizes : (Nat.beq t.ownSubs.length n' && (Nat.beq (longest t.ownSubs) m' &&
-      (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m))) = true) : stepCheck c h t = true := by
+    (sizes : (c.steps.isEmpty && (Nat.beq t.frames.length k && (Nat.beq t.ownSubs.length n' &&
+      (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m))))) = true) :
+    stepCheck c h t = true := by
   simp only [Bool.and_eq_true] at sizes
-  obtain ⟨a, b, d, e⟩ := sizes
+  obtain ⟨stepless, f, a, b, d, e⟩ := sizes
+  cases Nat.eq_of_beq_eq_true f
   cases Nat.eq_of_beq_eq_true a
   cases Nat.eq_of_beq_eq_true b
   cases Nat.eq_of_beq_eq_true d
   cases Nat.eq_of_beq_eq_true e
   simp only [stepCheck, Bool.and_eq_true]
-  exact ⟨rest, own, run⟩
+  exact ⟨stepless, all, own, run⟩
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
@@ -259,8 +257,9 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
     ∃ ws, c.base.look v = .ok (ws, none) ∧
       ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
   obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
-  simp only [stepCheck, stepRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨⟨stepless, all⟩, own, body⟩ := ok
+  simp only [stepCheck, Bool.and_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨stepless, all, own, body⟩ := ok
+  have all := decided_all all
   have valid := source_valid sat inside preds
   obtain ⟨ws, ran, each⟩ := filled_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all)
     valid body
@@ -287,6 +286,16 @@ theorem enters_starts {c : Context} {I raw f w} (h : Enters c I f w) :
   unfold Enters
   rw [lets_starts]
   exact h
+
+/-- The starts by themselves, bound to the source: there is one, and each of them enters the invariant or is
+excluded. None of them is listed. -/
+theorem begun {g m scope i} {c : Context} (h : Hint) {frames cert pick subs}
+    (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
+    (starts : startCheck c h i frames cert pick subs = true) :
+    ∃ raw, BoundC g m scope (Loads.startAt c raw) ∧ raw ≠ [] ∧
+      ∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v :=
+  let ⟨raw, ran, nonempty, initial, _⟩ := init_sound starts
+  ⟨raw, Loads.boundC around ran nonempty same, nonempty, initial⟩
 
 /-- The model is safe within its constraints and the stated scope. `h`, `frames`, `cert`, `pick` and
 `t` are untrusted. The starts of `c` are a placeholder. -/

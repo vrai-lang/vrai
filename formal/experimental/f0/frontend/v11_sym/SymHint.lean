@@ -1181,7 +1181,10 @@ def main (args : List String) : IO UInt32 := do
   let (start, startSubs, startParts) := inPieces Land.weight opts.piece start
   let step : StepCert := ⟨frames.toList, run, subs, own, ownSubs⟩
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"
-  let j := Json.mkObj [("model", model), ("hint", enc h), ("startFrames", enc (← first.frames.get).toList),
+  let framed := fun (rs : List Frame) => bunches opts.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
+  let startFrames := (← first.frames.get).toList
+  let j := Json.mkObj [("model", model), ("hint", enc h), ("startFrames", enc startFrames),
+    ("startFrameParts", enc (framed startFrames)), ("frameParts", enc (framed frames.toList)),
     ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts), ("pick", enc pick),
     ("step", enc step), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
   IO.FS.writeFile out (j.compress ++ "\n")

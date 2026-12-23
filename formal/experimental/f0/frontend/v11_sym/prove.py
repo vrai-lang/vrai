@@ -41,6 +41,14 @@ open F0.V11 F0.V11.Sym F0.V11.Loads SourceStatementV11
 """
 
 
+def joined(lemma: str, names: list[str]) -> str:
+    """One proof from neighbours, joined from the left."""
+    whole = names[0]
+    for name in names[1:]:
+        whole = f"({lemma} {whole} {name})"
+    return whole
+
+
 class Model:
     """One row of targets.tsv in a directory of its own."""
 
@@ -106,30 +114,35 @@ class Model:
         (self.dir / f"{name}.lean").write_text(text)
         return self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"], MEMORY)
 
-    def pieces(self, name: str, claim: str, ranges: list[Any]) -> str:
-        """Prove a run piece by piece. Returns the term for the whole run."""
-        join, name = {"Start": "startRun", "Step": "stepRun", "Own": "stepOwn"}[name], name.lower()
-        theorems, whole = [], ""
-        for a, (b, parts) in ranges:
-            group = ""
-            for p, q in parts:
-                piece = f"{name}{len(theorems)}"
-                theorems.append(f"theorem {piece} : {claim} {a} {b} {p} {q} = true := kernel_rfl%\n")
-                group = f"({join}_parts {group} {piece})" if group else piece
-            whole = f"({join}_groups {whole} {group})" if whole else group
+    def theorems(self, name: str, claims: list[str]) -> list[str]:
+        """Prove that each of these is true, a few in each module. Returns the names."""
+        texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
         # Lean counts the memory that earlier theorems used, so a heavy piece needs a process of its own.
         each = int(self.row["each"])
-        texts = {f"{name.capitalize()}{i // each}": "".join(theorems[i:i + each])
-                 for i in range(0, len(theorems), each)}
-        chosen, before = list(texts.items()), self.cpu
-        if SAMPLE and len(chosen) > SAMPLE:
-            chosen = [chosen[(2 * i + 1) * len(chosen) // (2 * SAMPLE)] for i in range(SAMPLE)]
+        modules = [(f"{name.capitalize()}{i // each}", "".join(texts[i:i + each])) for i in range(0, len(texts), each)]
+        chosen, before = modules, self.cpu
+        if SAMPLE and len(modules) > SAMPLE:
+            chosen = [modules[(2 * i + 1) * len(modules) // (2 * SAMPLE)] for i in range(SAMPLE)]
         with ThreadPoolExecutor(JOBS) as pool:
             list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), chosen))
-        self.projected += (self.cpu - before) * (len(texts) / len(chosen) - 1)
-        self.modules += texts
-        self.record["parts"] = int(self.record.get("parts", 0)) + len(theorems)
-        return whole
+        if chosen:
+            self.projected += (self.cpu - before) * (len(modules) / len(chosen) - 1)
+        self.modules += (m for m, _ in modules)
+        self.record["parts"] = int(self.record.get("parts", 0)) + len(claims)
+        return [f"{name}{i}" for i in range(len(claims))]
+
+    def pieces(self, name: str, run: str, args: str, ranges: list[Any]) -> str:
+        """Prove a run piece by piece: ranges of groups, each with ranges of parts. Returns the term for all."""
+        names = iter(self.theorems(name, [f"{run} {args} {a} {b} {p} {q}" for a, (b, parts) in ranges for p, q in parts]))
+        return joined(f"{run}_groups", [joined(f"{run}_parts", [next(names) for _ in parts]) for _, (_, parts) in ranges])
+
+    def frames(self, name: str, frames: str, ranges: list[Any]) -> str:
+        """Prove that frames are what they say."""
+        names = self.theorems(name, [f"decided (tables context.base.prog hint) {frames} {a} {b}" for a, b in ranges])
+        return joined("decided_join", names) if names else "kernel_rfl%"
+
+    def imports(self) -> str:
+        return "".join(f"import {m}\n" for m in self.modules)
 
     def statement(self) -> str:
         slots = [] if self.row["constraints"] == "-" else self.row["constraints"].split(",")
@@ -184,23 +197,29 @@ theorem around : AroundC graph model context place := aroundC asked kernel_rfl% 
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 """)
         cert = json.loads((self.dir / "cert.json").read_text())
-        start = self.pieces("Start", "startRun context hint place startFrames start startSubs", cert["startParts"])
-        step = self.pieces("Step", "stepRun context hint step", cert["stepParts"])
-        own = self.pieces("Own", "stepOwn context hint step", cert["ownParts"])
+        frames = self.frames("startframe", "startFrames", cert["startFrameParts"])
+        run = self.pieces("start", "startRun", "context hint place startFrames start startSubs", cert["startParts"])
+        self.module("Begun", f"""import Loaded
+{self.imports()}{HEADER}
+theorem first_start : startRest context place pick = true := kernel_rfl%
+theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
+  startCheck_of first_start (k := {len(cert["startFrames"])}) {frames} {run} kernel_rfl%
+
+/-- The starts, bound to the source and not listed. -/
+theorem begun : ∃ raw, BoundC graph model scope (startAt context raw) ∧ raw ≠ [] ∧
+    ∀ v ∈ raw, Enters context (hint.Inv (tables context.base.prog hint)) none v :=
+  Sym.begun hint around same_scope starts
+""" if not SAMPLE else "")
+        self.modules = ["Begun"]
+        frames = self.frames("frame", "step.frames", cert["frameParts"])
+        own = self.pieces("own", "stepOwn", "context hint step", cert["ownParts"])
+        run = self.pieces("step", "stepRun", "context hint step", cert["stepParts"])
         if SAMPLE:
             self.record.update(outcome="sampled", detail=f"projected {self.cpu + self.projected:.0f} CPU s")
             return
-        self.module("Rest", f"""import Data
-{HEADER}
-theorem start_rest : startRest context hint place startFrames pick = true := kernel_rfl%
-theorem step_rest : stepRest context hint step = true := kernel_rfl%
-""")
-        self.module("Proof", f"""import Loaded
-import Rest
-{"".join(f"import {m}{chr(10)}" for m in self.modules)}{HEADER}
-theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
-  startCheck_of start_rest {start} kernel_rfl% kernel_rfl%
-theorem steps : stepCheck context hint step = true := stepCheck_of step_rest {own} {step} kernel_rfl%
+        self.module("Proof", f"""{self.imports()}{HEADER}
+theorem steps : stepCheck context hint step = true :=
+  stepCheck_of (k := {len(cert["step"][1])}) {frames} {own} {run} kernel_rfl%
 
 /-- No reachable state fails, within the stated scope and constraints. -/
 theorem result : {self.statement()} :=

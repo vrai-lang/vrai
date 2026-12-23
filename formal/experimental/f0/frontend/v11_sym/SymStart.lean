@@ -466,13 +466,45 @@ theorem nothing_valid {T ρ} : nothing.Valid T ρ :=
   ⟨⟨fun _ _ h => (by cases h), fun _ m => (by cases m)⟩, fun _ m => (by cases m)⟩
 
 /-- The path `pick` ends in a state that the constraints admit. None of them judges a step. -/
-def startRest (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (pick : List Pick) : Bool :=
-  c.steps.isEmpty && (frames.all (Frame.decides (tables c.base.prog h)) &&
+def startRest (c : Context) (i : Nat) (pick : List Pick) : Bool :=
+  c.steps.isEmpty &&
     match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
     | some s => match s.known nothing.cube with
       | some v => holds (c.lets none v)
       | none => false
-    | none => false)
+    | none => false
+
+/-- The frames from `a` up to `b` are what they say. -/
+def decided (T : Tables) : List Frame → Nat → Nat → Bool
+  | [], _, _ => true
+  | _ :: _, _, 0 => true
+  | r :: rs, 0, b + 1 => r.decides T && decided T rs 0 b
+  | _ :: rs, a + 1, b + 1 => decided T rs a b
+
+theorem decided_none {T : Tables} {rs a} : decided T rs a 0 = true := by cases rs <;> cases a <;> rfl
+
+theorem decided_join {T : Tables} : ∀ {rs a b d}, decided T rs a b = true → decided T rs b d = true →
+    decided T rs a d = true
+  | [], _, _, _, _, _ => rfl
+  | _ :: _, _, _, 0, _, _ => decided_none
+  | _ :: _, 0, 0, _ + 1, _, r => r
+  | _ :: _, 0, _ + 1, _ + 1, l, r => by
+    simp only [decided, Bool.and_eq_true] at *
+    exact ⟨l.1, decided_join l.2 r⟩
+  | _ :: _, _ + 1, 0, _ + 1, _, r => by
+    simp only [decided, Bool.and_eq_true] at *
+    exact decided_join decided_none r.2
+  | _ :: _, _ + 1, _ + 1, _ + 1, l, r => by
+    simp only [decided] at *
+    exact decided_join l r
+
+theorem decided_all {T : Tables} : ∀ {rs}, decided T rs 0 rs.length = true → ∀ r ∈ rs, Frame.decides T r = true
+  | [], _, _, m => by cases m
+  | _ :: _, h, _, m => by
+    simp only [List.length_cons, decided, Bool.and_eq_true] at h
+    cases m with
+    | head => exact h.1
+    | tail _ m => exact decided_all h.2 _ m
 
 /-- Every branch of action `i` enters the invariant. Of the certificates that fill its holes,
 the parts from `p` to `q` of the groups from `a` to `b` are checked. -/
@@ -484,7 +516,8 @@ def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Ce
 /-- Both. `subs` are the certificates for the holes of `cert`. -/
 def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
     (pick : List Pick) (subs : Subs Landing := []) : Bool :=
-  startRest c h i frames pick && startRun c h i frames cert subs 0 subs.length 0 (longest subs)
+  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length &&
+    startRun c h i frames cert subs 0 subs.length 0 (longest subs))
 
 theorem startRun_groups {c h i frames cert subs a b d p q} (l : startRun c h i frames cert subs a b p q = true)
     (r : startRun c h i frames cert subs b d p q = true) : startRun c h i frames cert subs a d p q = true :=
@@ -494,21 +527,26 @@ theorem startRun_parts {c h i frames cert subs a b p q r}
     (l : startRun c h i frames cert subs a b p q = true) (m : startRun c h i frames cert subs a b q r = true) :
     startRun c h i frames cert subs a b p r = true := check_meet parts_join l m
 
-theorem startCheck_of {c h i frames cert pick subs n m} (rest : startRest c h i frames pick = true)
-    (run : startRun c h i frames cert subs 0 n 0 m = true) (groups : Nat.beq subs.length n = true)
-    (parts : Nat.beq (longest subs) m = true) : startCheck c h i frames cert pick subs = true := by
-  cases Nat.eq_of_beq_eq_true groups
-  cases Nat.eq_of_beq_eq_true parts
-  exact (Bool.and_eq_true _ _).mpr ⟨rest, run⟩
+theorem startCheck_of {c h i frames cert pick subs n m k} (rest : startRest c i pick = true)
+    (all : decided (tables c.base.prog h) frames 0 k = true) (run : startRun c h i frames cert subs 0 n 0 m = true)
+    (sizes : (Nat.beq frames.length k && (Nat.beq subs.length n && Nat.beq (longest subs) m)) = true) :
+    startCheck c h i frames cert pick subs = true := by
+  simp only [Bool.and_eq_true] at sizes
+  obtain ⟨a, b, d⟩ := sizes
+  cases Nat.eq_of_beq_eq_true a
+  cases Nat.eq_of_beq_eq_true b
+  cases Nat.eq_of_beq_eq_true d
+  simp only [startCheck, Bool.and_eq_true]
+  exact ⟨rest, all, run⟩
 
 theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
     (ok : startCheck c h i frames cert pick subs = true) :
     ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
       (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
       ∃ v ∈ raw, c.lets none v = .ok true := by
-  simp only [startCheck, startRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨⟨stepless, all, path⟩, cover⟩ := ok
-  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless all)
+  simp only [startCheck, startRest, Bool.and_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨⟨stepless, path⟩, all, cover⟩ := ok
+  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless (decided_all all))
     (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran
