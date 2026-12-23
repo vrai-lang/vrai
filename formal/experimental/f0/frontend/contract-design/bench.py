@@ -26,7 +26,7 @@ GROUPS = (
     ("../semantics", "SemEvalMatch SemSystemV2"),
     ("../canonical", "Canonical CanonicalEngines"),
     ("../finite", "FiniteCheck FiniteSearch"),
-    (".", "SourceStatement SourceAdapters"),
+    (".", "SourceStatement SourceFamily SourceAdapters"),
 )
 
 

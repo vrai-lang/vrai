@@ -1,0 +1,163 @@
+{
+  "audit": {
+    "Inspect.lean": "33a0500a8ad7502422b3bcfd0a2d82dca9e81e6a44a6d8f6b467221fbf321e04",
+    "Refusals.lean": "2bdc1ebbc48b04ea1593c47d6c15e902eb8cf25c53ebef4d07428e8778495d3d",
+    "b0-legacy.list": "f73a7f1e1642e2d0300533dbe37b4469339402eb72f3a699c947ce07ffb9237c",
+    "d1/inventory.txt": "f7de09a8e909cf8a0167409767f7b28b5eee133b947955006c5fe40fbe7c2d84",
+    "profile.conf": "c5512d934a7822d7b752bdf5d90560679f589d6d41c24144fa29353041cc637a",
+    "statement.modules": "91e6eed58a71f4b318ea3b60c6edf3f109e947bdaef9b88533c842dbac5c9fb1",
+    "statements.tsv": "e468a3c9ea7bee88ae18dab71ed86210757a50f9babfcc66355aed046f37b9a3"
+  },
+  "counts": {
+    "axiom": 1,
+    "const": 1996,
+    "exempt": 820,
+    "import": 4940,
+    "module": 25,
+    "root": 7,
+    "toolchain": 1,
+    "trust": 64
+  },
+  "frozen": {
+    "b0_bad.inventory": "6170233ace0559ffc18c5b681395483e2b8aec9143170b1884c41bce0eccb5fe",
+    "b0_safe.inventory": "4ddec181b92d40403410a5993917c8cf1bb1fb15a56d95899e67c0164d778d1e"
+  },
+  "inputs": {
+    "formal/Surface/Surface/Syntax.lean": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
+    "formal/experimental/f0/F0Graph.lean": "779723814842716ffc7db284564b1e78916311295bed11f7a631e5b4b8c5b5b0",
+    "formal/experimental/f0/F0Input.lean": "5f71f224d579e17e9faac16436e71b21dd94a16f3c298615564ba2c912aba33c",
+    "formal/experimental/f0/frontend/admission/Admission.lean": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
+    "formal/experimental/f0/frontend/admission/Compatibility.lean": "a0aad2b5453d8a65f1b21a9399c133b68cd0ce5f51ff34d0f6d6699fe750263d",
+    "formal/experimental/f0/frontend/admission/Frontend.lean": "2de487b784bdda51f3178d53cedd2998e04be2850545d139ea1d14c51894568d",
+    "formal/experimental/f0/frontend/admission/Projection.lean": "505375a014a097e5f4ab3bcf4fe2fb18bbe5d10a617edccb79a906ffc1b20900",
+    "formal/experimental/f0/frontend/canonical/Canonical.lean": "ff2c840872d9b9fae80184b2c8a574305e4fbdd3410eb0923c22931b54427f63",
+    "formal/experimental/f0/frontend/canonical/CanonicalEngines.lean": "1205e4a45f25b342cb5e0cebb737c59fc8c79cd83652156a0664fa4e1c6a51d4",
+    "formal/experimental/f0/frontend/census/integrated/Integrated.lean": "35e174617c5e569e093f146626354be86900023e1cc668f6993d3b9a2a3ae849",
+    "formal/experimental/f0/frontend/contract-design/SourceFamily.lean": "7f7fc703aabd3bded8a97f56205cf495435add57ae51d9cde3216bdd7636580e",
+    "formal/experimental/f0/frontend/contract-design/SourceStatement.lean": "851e75b4eae3482efc40ff76c74d2b92967241fdb81f6bb73cad91a6d6cb3651",
+    "formal/experimental/f0/frontend/loading/LoadingBounds.lean": "f8a4163b7eca181a510fc36a15d08b24044fb33008ee2b7fb569f1653c2c9c41",
+    "formal/experimental/f0/frontend/loading/LoadingFrame.lean": "e6db61fe6eddadd0521b567f562f5bc07de04dded8d089376c5e13ec6fcc6f51",
+    "formal/experimental/f0/frontend/loading/LoadingPlan.lean": "aeee90ea93f20936717c9d96fd09ed1492ba5d097cd36887e37ba05f16de92c5",
+    "formal/experimental/f0/frontend/loading/LoadingStart.lean": "e00cc1a90e5bf875254dc43d89c321fc376f010d457b567a63cb9f3668fd03ea",
+    "formal/experimental/f0/frontend/models/ModelCompose.lean": "d227945b910e8b647e8eb8cd8af14b0fd072b9f61af488c65871abde94d607d1",
+    "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e",
+    "formal/experimental/f0/frontend/modules/ModuleScope.lean": "74534c45bb3c51484c186099e5a232886b3bc497d6b4e39dd60c667e0f14d80a",
+    "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "b2a01efa3951dc6120b34d018c2bb6d6680d1c8fc51c6d2c1b5b3cc09c50563e",
+    "formal/experimental/f0/frontend/semantics/SemEvalMatch.lean": "4faf60c779352976b4772a4509c5bbeb9ae1d7e39e23a80cbb9876270bc145be",
+    "formal/experimental/f0/frontend/semantics/SemSystemV2.lean": "36b19ad46dd8b5bd1a0f72636a03c530b9ccfa2af1ad2ecc0ffa3b984c032ff4",
+    "formal/experimental/f0029/B0V1Inventory.lean": "46dcf61e03bd3d4ba63346d35d65aa8fa8f5a9029e6d89e39846a7a2a6c5271e",
+    "formal/experimental/scope/ScopeIdentity.lean": "122bb768df97e7b51bc60e604d62bb7e410a91faee6c5ee3aa1d1529b845d2f9",
+    "formal/experimental/semantics/SemCheck.lean": "d9ca95877417054d97faf8cb49ae6036ec41d654449b3bc9ef9f3e8e444c48ad",
+    "formal/experimental/semantics/SemEval.lean": "20929e11fc0281e0ac16989eac67bffa4ba09477e78f728820232d945e9a9c53",
+    "formal/experimental/semantics/SemFrame.lean": "b064de492d3a77cc9a0562bf928148c9af2365a5a7325100c765c52cb1461694",
+    "formal/experimental/semantics/SemObservation.lean": "a8d268a2b04d8d6e41aebaeb8c1193caf49d6c9f7b2c56859abb49128c89c005",
+    "formal/experimental/semantics/SemSystem.lean": "3a9eebc5820a89141923b16fbe8bcb071f79cbe8371cead7c658af7012801bd6",
+    "formal/experimental/semantics/SemValue.lean": "e932f4ed3edf3878816280dd6b15cced66ea77a170f7c796951d2f7470a2c2fe"
+  },
+  "legacy": "4d360adbc5900478d72a7f1d7673bf699404be401d9808103448cd3a6e73a3cd",
+  "roots": [
+    [
+      "SourceDraft.Claim",
+      [
+        5521,
+        [
+          704,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byInduction",
+      [
+        5570,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byClosure",
+      [
+        5675,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byViolation",
+      [
+        5679,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.fromCanonical",
+      [
+        5567,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.recover_full",
+      [
+        5526,
+        [
+          704,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.refuse_constraints",
+      [
+        5522,
+        [
+          704,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ]
+  ],
+  "status": "unsigned, inactive",
+  "tools": {
+    "DepAudit.lean": "ef7ae3971341fe41affd3e9229429844bfd2da785e92b29ee34271d8e6970dfb",
+    "dep_audit.py": "1bf0cce8f0f2cd882108610a250ae5b34de0e7d9ae840868e56c757d6f7d15ec"
+  }
+}

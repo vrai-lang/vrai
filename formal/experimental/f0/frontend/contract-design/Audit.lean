@@ -15,7 +15,7 @@ run_cmd do
     logInfo m!"AUDIT {root} {axs}"
     if root != ``SourceDraft.Claim then requireClean root root.toString
   let used ← constants (← getEnv) ``Job.verified
-  for n in [``SourceDraft.Claim, ``SourceDraft.canonical, ``SourceDraft.fromCanonical,
+  for n in [``SourceDraft.Claim, ``F0.Canonical.read, ``SourceDraft.fromCanonical,
       ``F0.Canonical.finiteSafe, ``F0.Canonical.finiteViolation] do
     unless used.contains n do throwError "missing dependency {n}"
   for n in [``SourceSem.load,``F0.loaded,``SemSystemV2.lower,``Frontend.Finite.propose,``SourceSem.reach,``SourceSem.findTrace,

@@ -1,0 +1,16 @@
+# D1 is the external b0dep source directory. LEGACY contains the compiled reference.
+packet out d1 runner legacy:
+    python3 -B packet.py "{{out}}" "{{d1}}" "{{runner}}" "{{legacy}}"
+
+controls out d1:
+    python3 -B controls.py "{{out}}" "{{d1}}"
+    python3 -B "{{d1}}/dep_audit_test.py" -v
+
+# Full positive fixtures must compile before corrupting the source graph.
+restrictions measure:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for model in one_proc two_procs; do
+        d={{quote(measure)}}/"$model"
+        LEAN_PATH="$d/cold:$d/lib" "$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" -j1 -s65536 -M4096 -DwarningAsError=true Restrictions.lean
+    done

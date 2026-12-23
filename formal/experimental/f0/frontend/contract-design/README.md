@@ -6,11 +6,12 @@ in the number of models. Proof size and checking time can grow.
 `SourceStatement.lean` defines the proposed statement family
 
 ```lean
-SourceDraft.Claim graph model scope constraints pending outcome
+SourceDraft.Claim graph model scope [] pending outcome
 ```
 
-Pin the declaration, reader, semantics and audited import closure once per
-language profile. A job binds the original decoded graph and selected name,
+See the [unsigned CP2 packet](../review/README.md). Pin the declaration,
+reader, semantics and audited import closure once per language profile.
+A job binds the original decoded graph and selected name,
 then recomputes the selection in Lean. Never accept a caller-supplied
 `Reader`, a swapped graph, or an existential over readers. The draft pins
 `F0.Canonical.read`. The context provides the source plan, resolved frame,
@@ -30,7 +31,8 @@ separate binding at installation.
   produce no claim. A violation needs a nonempty legal trace, clean prefix
   and exact final diagnosis. Lean stores the final state first.
 * `SafeC []` reduces definitionally to ordinary reachable safety. Today's
-  reader refuses constraints. The reserved nonempty case requires a
+  reader refuses constraints. `refuse_constraints` rules out any nonempty
+  slot independently. The reserved nonempty case requires a
   surviving start, checks invariants even at filtered boundaries, checks
   state filters before step filters and uses raw successors for deadlock.
   A filter evaluation error cannot establish safety. A boundary-only
@@ -55,13 +57,14 @@ whole request successful on partial evidence. Refusal, exhausted resources,
 unresolved proof and policy failure must leave no receipt. The benchmark
 checks locally generated modules only. It does not implement this gate.
 
-## Local measurements
+## Historical Wave 4 measurements
 
 Use `just measure OUT LEAN DUMP` here with absolute paths, a fresh output
 directory, stock Lean 4.37.0 and the surface AST dumper. The harness checks
 the corpus source and graph hashes for `spock/specs/lost_update.spock`.
 `times.tsv` records wall milliseconds from serial single-threaded Lean
-processes. Cold builds 34 project modules in a fresh directory per model.
+processes. The original cold run built 34 project modules per model.
+The CP2 split adds one shared module, `SourceFamily`.
 Warm runs reuse those imports only. Each run regenerates the candidate,
 checks the theorem and audits its compiled dependencies in separate fresh
 processes. OS caches and the Lean distribution remain available. Totals

@@ -1,4 +1,4 @@
-import CanonicalEngines
+import Canonical
 
 /- Unsigned design. No driver imports this module. -/
 namespace SourceDraft
@@ -83,10 +83,6 @@ def Verdict (c : Ctx) (xs : List Val) (ks : List Constraint) : Outcome → Prop
     IsTrace c xs (v::vs) ∧ (ks = [] ∨ allowed ks (v::vs)) ∧
     (∀ w ∈ vs, diagnose c w = .ok none) ∧ diagnose c v = .ok (some f)
 
-structure Selection where
-  context : F0.Canonical.Context
-  constraints : List Constraint
-
 -- Canonical positions are zero based. A refines list has one setting
 -- occurrence and can carry several independent obligations.
 def omitted (p : F0.Loading.Plan) : List Setting :=
@@ -96,39 +92,28 @@ def omitted (p : F0.Loading.Plan) : List Setting :=
   let refs := (p.pending.map fun r => ("refines",r.position)).eraseDups
   (settings ++ refs).mergeSort (fun a b => a.2 ≤ b.2)
 
-abbrev Reader := Graph → String → Option Selection
+-- The only profile under review. Nonempty filter slots cannot be inhabited.
+-- Both conclusions use the resolved frame, occurrences and starts of this read.
+def Claim (g : Graph) (m : String) (scope : Scope) (constraints : List Setting)
+    (pending : List F0.Loading.Pending) (out : Outcome) : Prop :=
+  ∃ c, F0.Canonical.read g m = .ok c ∧ c.plan.source = g ∧
+    scope.omitted = omitted c.plan ∧ pending = c.plan.pending ∧ constraints = [] ∧
+    (scope = .Full → c.coverage = .full ∧ c.plan.view.graph = c.plan.canonical ∧ pending = []) ∧
+    c.starts ≠ [] ∧ checkAssumptions c.ctx c.ctx.frame.assumptions = none ∧
+    match out with
+    | .safe => c.Safe
+    | .violation tr f => c.Violation tr f
 
--- The current source profile rejects restricted settings in prepare.
--- It never silently replaces nonempty constraints with an empty list.
-def canonical (g : Graph) (m : String) : Option Selection :=
-  (F0.Canonical.read g m).toOption.map fun c => ⟨c,[]⟩
-
-/-- One statement schema. Only an independently pinned language reader
-    may instantiate the first argument. Search strategy is absent. -/
-def Statement (reader : Reader) (g : Graph) (m : String) (scope : Scope)
-    (constraints : List Setting) (pending : List F0.Loading.Pending) (out : Outcome) : Prop :=
-  ∃ s, reader g m = some s ∧ s.context.plan.source = g ∧
-    scope.omitted = omitted s.context.plan ∧ pending = s.context.plan.pending ∧
-    constraints = s.constraints.map Constraint.setting ∧
-    (scope = .Full → s.context.coverage = .full ∧
-      s.context.plan.view.graph = s.context.plan.canonical ∧ pending = []) ∧
-    s.context.starts ≠ [] ∧
-    checkAssumptions s.context.ctx s.context.ctx.frame.assumptions = none ∧
-    Verdict s.context.ctx s.context.starts s.constraints out
-
-abbrev Claim := Statement canonical
+theorem refuse_constraints {g m scope k ks pending out} :
+    ¬ Claim g m scope (k :: ks) pending out := by
+  rintro ⟨_,_,_,_,_,eq,_⟩
+  cases eq
 
 theorem recover_full {g m scope ks pending} (h : Claim g m scope ks pending .safe)
     (empty : scope.omitted = []) :
     pending = [] ∧ ks = [] ∧ F0.Canonical.Safe g m .full := by
-  obtain ⟨s,e,_,_,_,hk,full,_,_,verdict⟩ := h
+  obtain ⟨c,e,_,_,_,hk,full,_,_,verdict⟩ := h
   obtain ⟨coverage,_,nonePending⟩ := full ((full_iff _).mp empty)
-  unfold canonical at e
-  cases hr : F0.Canonical.read g m with
-  | error err => simp [hr,Except.toOption] at e
-  | ok c =>
-    simp [hr,Except.toOption] at e
-    subst s
-    exact ⟨nonePending,hk,c,⟨hr,coverage⟩,verdict⟩
+  exact ⟨nonePending,hk,c,⟨e,coverage⟩,verdict⟩
 
 end SourceDraft
