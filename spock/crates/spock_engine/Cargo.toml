@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+experimental-terminal-actions = ["spock_ir/experimental-terminal-actions"]
 keep-bridge = []
 experimental-history-goals = ["spock_types/experimental-ghost-carriers"]
 experimental-certified-run = ["dep:serde_json"]
