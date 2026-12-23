@@ -59,6 +59,28 @@ from the repository root, then builds serially with one worker. SemCheck
 is imported only by the trace controls. F0Audit fails on any dependency
 outside propext, Classical.choice and Quot.sound for the audited roots.
 
+## Shared `.olean` cache and guarded build helper
+
+`cache_build.py` (invoked through this directory's `justfile`) eliminates repeated
+cold builds of shared F0 Lean layers across worktrees without weakening integrity:
+
+* `just cache-layers` lists the shared module layers (`base`, `f0-core`, `frontend`,
+  `canonical`, `finite`, `induction`, `v11`, `v11-cert`, `cli`).
+* `just cache-build <out> [layer] [workers] [--extra Mod=Path ...]` stages a fresh
+  output directory, reuses cached `.olean` files keyed by
+  `(lean_sha256, flags, module, source_sha256, transitive dep keys)` from
+  `$VRAI_F0_OLEAN_CACHE` (default `~/.cache/vrai-f0-olean`), builds uncached modules
+  in parallel topological order, and writes `SHA256SUMS` + `seal.json`.
+* `just cache-build-guarded <out> <lane_lean.py> [layer] [workers]` runs every
+  cache-miss Lean compilation through `lane_lean.py` while still reusing and
+  populating verified `.olean` entries.
+* `just cache-verify <out>` verifies `SHA256SUMS`, `seal.json`, exact file sets,
+  and symlink absence fail-closed.
+* `just cache-audit <out/lib> <Module> <Theorem> [--expect ...] [--ban ...] [--ban-import ...]`
+  runs a fail-closed `B0V1Inventory.requireClean`, axiom, and dependency check.
+* `just cache-test` runs unit tests, cold-vs-warm reuse, partial invalidation,
+  and fail-closed tamper/audit negative controls.
+
 ## Phase 2 local measurement
 
 The unchanged case0081.spock and exported JSON had SHA-256 digests
