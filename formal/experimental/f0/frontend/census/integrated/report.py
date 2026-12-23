@@ -38,7 +38,7 @@ for row in rows:
             row["safety_scope"] = "unprojected"
         else:
             row["safety_scope"] = "metadata excluded"
-        row["proof_input"] = "dispatch" if row["reason"] == "dispatch" else "canonical"
+        row["proof_input"] = "v2-dispatch" if row["reason"] == "dispatch" else "canonical"
     if (row["entry"], row["model"]) == ("spock/examples/stock_ledger.spock", "lost_unit"):
         if row["induction"] != "unresolved" or (out / "stock.json").read_bytes() != (
                 out / (row["job"] + ".json")).read_bytes():

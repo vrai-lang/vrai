@@ -1,6 +1,7 @@
 """Accounting controls using the reviewed input and finite replay records."""
 from unittest import TestCase
 
+from join import merge
 from unify import FINITE, HERE, combine, key, read
 
 
@@ -8,11 +9,14 @@ class Consistency(TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = {key(r): r for r in read(HERE.parent / "integrated/integrated.tsv")}
-        cls.jobs = {key(r): r for r in read(FINITE / "results.tsv")}
+        cls.jobs = {key(r): r for r in read(FINITE / "match.tsv")}
 
     def pair(self, path, model):
         identity = ("spock/" + path + ".spock", model)
-        return self.rows[identity], self.jobs[identity]
+        row = self.rows[identity]
+        if row["proof_input"] == "dispatch":
+            row = dict(row, proof_input="v2-dispatch")
+        return row, self.jobs[identity]
 
     def test_conflicting_refutation_blocks_both_proof_kinds(self):
         for name, model in [("hour_clock", "hc"), ("fair_recovery", "plant")]:
@@ -47,7 +51,24 @@ class Consistency(TestCase):
         self.assertEqual(result["overlap"], "canonical+closure")
         self.assertEqual(result["distinct_canonical_outcome"], "safe")
 
-    def test_elaboration_alone_does_not_count_as_canonical(self):
-        result = combine(*self.pair("specs/fair_recovery", "plant"))
-        self.assertEqual(result["induction_outcome"], "elaboration-only")
+    def test_requires_v2_tag_for_promotion(self):
+        row, job = self.pair("specs/fair_recovery", "plant")
+        with self.assertRaises(ValueError):
+            combine(dict(row, proof_input="dispatch"), job)
+        result = combine(row, dict(job, outcome="unsupported"))
+        self.assertEqual(result["induction_outcome"], "canonical")
+        self.assertEqual(result["distinct_canonical_outcome"], "safe")
+
+    def test_context_evidence_preserves_pending_refinement(self):
+        row = self.rows["spock/specs/pcr_stages.spock", "five"]
+        pending = "refines@4:target:State::map"
+        source = dict(row, phase="new", excluded="-", pending=pending, starts="1",
+                      extraction="unsupported", v2="frame: model entry", why="-")
+        job = dict(row, outcome="context safe", ms="100")
+        result = merge(row, source, job)
+        self.assertEqual(result["exclusions"], pending)
+        self.assertEqual(result["safety_scope"], "projected")
+        self.assertEqual(result["context_only"], "context safe")
         self.assertEqual(result["distinct_canonical_outcome"], "-")
+        with self.assertRaises(ValueError):
+            merge(row, source, dict(job, outcome="safe"))

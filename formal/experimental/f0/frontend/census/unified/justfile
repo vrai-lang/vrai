@@ -8,8 +8,31 @@ cold out lane lean dump:
 finish out lane lean dump:
     just modules "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
     (cd ../../finite && just build "{{out}}/finite" "{{lean}}")
+    just loading "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
     python3 -B -m unittest test_unify
     python3 -B unify.py "{{out}}/finite" "{{lean}}" "{{dump}}"
+    python3 -B expanded.py "{{out}}" "{{lean}}"
+    python3 -B join.py "{{out}}"
+
+loading out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}/induction"
+    cp ../../loading/Loading*.lean Expanded.lean "$d/"
+    cp "{{out}}/modules/src/"{barriers,channel}.json "$d/"
+    (cd ../../loading && python3 -B fixtures.py "{{dump}}" "$d")
+    (
+        cd "$d"
+        for m in Loading{Plan,Frame,Bounds,Start,Controls,Audit} Expanded; do
+            python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+        done
+    )
+    lib="{{out}}/finite/lib"
+    cp ../../loading/Loading{Plan,Frame,Bounds,Start}.lean LoadedFinite.lean "{{out}}/finite/src/"
+    cd "{{out}}/finite/src"
+    for m in Loading{Plan,Frame,Bounds,Start} LoadedFinite; do
+        LEAN_PATH="$lib" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$lib/$m.olean" "$m.lean"
+    done
 
 # Exercise the resolver theorems against the exact integrated library.
 modules out lane lean dump:

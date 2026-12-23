@@ -2,7 +2,6 @@
 import csv
 import runpy
 import sys
-from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +26,9 @@ def combine(row, finite):
     scope = "full" if exclusions == "-" else "projected"
     induction = row["induction"]
     if induction == "proved":
-        induction = {"canonical": "canonical", "dispatch": "elaboration-only"}[row["proof_input"]]
+        if row["proof_input"] not in ("canonical", "v2-dispatch"):
+            raise ValueError(("missing V2 promotion", key(row)))
+        induction = "canonical"
     elif induction == "-":
         induction = "unsupported" if loaded else "not loaded"
     elif induction not in ("resource-limited", "unresolved"):
@@ -41,8 +42,8 @@ def combine(row, finite):
         if outcome not in ("safe", "violation", "resource", "unsupported"):
             raise ValueError(("finite failure", f))
 
-    # Even a conflict involving an elaborated proof blocks publication.
-    proved = induction in ("canonical", "elaboration-only")
+    # Every successful induction job now carries a checked V2 equation.
+    proved = induction == "canonical"
     if (proved or outcome == "safe") and (trace or outcome == "violation"):
         raise ValueError(("safety conflict", key(row), induction, trace, outcome))
     overlap = "-"
@@ -62,7 +63,8 @@ def combine(row, finite):
                 safety_scope=scope if loaded else "-",
                 temporal_request=("excluded" if "properties" in settings else "none")
                 if loaded else "unassessed",
-                induction_outcome=induction, independent_replay="violation" if trace else "-",
+                induction_outcome=induction, induction_input=row["proof_input"],
+                independent_replay="violation" if trace else "-",
                 finite_attempt=outcome,
                 finite_closure_outcome=scope + " safe" if outcome == "safe" else "-",
                 finite_refutation_outcome=scope + " violation" if outcome == "violation" else "-",
@@ -88,7 +90,7 @@ def run():
     if list(graphs.values()) != (induction / "graphs").read_bytes().splitlines():
         raise ValueError("different exported graphs")
 
-    joined = []
+    previous = {key(r): r for r in read(FINITE / "match.tsv")}
     with (out / "results.tsv").open("x") as log:
         writer = csv.DictWriter(log, engine["FIELDS"], delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -99,16 +101,11 @@ def run():
                 writer.writerow(job)
                 log.flush()
                 print(index, *key(row), job["outcome"], flush=True)
-            joined.append(combine(row, job))
-
-    # No unified table until every pair has passed consistency checks.
-    with (out.parent / "unified.tsv").open("x") as dest:
-        writer = csv.DictWriter(dest, list(joined[0]), delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(joined)
-    for field in ("stage", "induction_outcome", "finite_attempt", "finite_closure_outcome",
-                  "finite_refutation_outcome", "overlap", "distinct_canonical_outcome"):
-        print(field, Counter(r[field] for r in joined))
+                combine(row, job)
+                old = previous[key(row)]
+                if old["outcome"] in ("safe", "violation") and any(
+                        str(job.get(k)) != old[k] for k in ("outcome", "detail", "excluded", "states")):
+                    raise ValueError(("lost verified finite outcome", key(row)))
 
 
 if __name__ == "__main__":

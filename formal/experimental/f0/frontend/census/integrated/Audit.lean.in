@@ -1,3 +1,4 @@
+import Promote
 import TupleEnumControls
 import IntegrationControls
 import Replay
@@ -25,3 +26,6 @@ run_cmd do
         throwError "unexpected axiom {ax}"
     logInfo m!"AUDIT {root} {axs}"
     requireClean root root.toString
+    if root.toString.endsWith ".censusSafe" then
+      let used ← constants (← getEnv) root
+      unless used.contains ``SemSystemV2.safe_iff do throwError "missing V2 bridge {root}"

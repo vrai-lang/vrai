@@ -1,5 +1,10 @@
 # Integrated safety census with scalar dispatch
 
+The [unified census](../unified/) supersedes this historical measurement.
+The current integrated recipe proves V2 safety through [Promote](Promote.lean)
+and audits the correspondence dependency for each success. The historical
+table below describes the pre-correspondence run.
+
 The [adapter](Integrated.lean) feeds the exact selection through
 `Frontend.pipeline`. Multi-file graphs and units with imports or Spec
 declarations use the module resolver. For single units without those

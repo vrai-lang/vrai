@@ -1,6 +1,6 @@
 import Integrated
 import Strategy
-import TupleEnumProof
+import Promote
 import SemQuote
 
 set_option Elab.async false
@@ -19,14 +19,16 @@ elab "attempt " name:ident : command => do
     | throwError "invalid census graph"
   let .ok p := read g "@model@" | throwError "failed integrated read"
   if canonicalAvailable p.graph "@model@" then
-    Lean.Elab.Command.elabCommand (← `(#time theorem $name : Safe subject "@model@" := by
-      apply establish _ _ (by decide +kernel)
+    Lean.Elab.Command.elabCommand (← `(#time theorem $name : ∃ p, read subject "@model@" = .ok p ∧
+        SemSystemV2.Safe p.graph "@model@" := by
+      apply establishV2 _ _ (by decide +kernel) rfl
       prove_tuple))
   else
     Lean.Elab.Command.elabCommand (← `(#time theorem $name : ∃ p, read subject "@model@" = .ok p ∧
-        TupleProof.Dispatch.Safety p.graph "@model@" := by
+        SemSystemV2.Safe p.graph "@model@" := by
       let p := (read subject "@model@").toOption.get (by decide +kernel)
       refine ⟨p,rfl,?_⟩
+      apply TupleProof.Dispatch.promote (by decide +kernel) (by rfl)
       prove_dispatch))
 
 attempt censusSafe
