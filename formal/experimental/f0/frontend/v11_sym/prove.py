@@ -30,6 +30,7 @@ v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
 MEMORY = 2000  # MB for each process that checks a proof
 SECONDS = 1800
+SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
           "peak_mb cert_kb audit_roots detail").split()
@@ -51,6 +52,7 @@ class Model:
         self.dir.mkdir()
         self.cpu, self.peak = 0.0, 0.0
         self.modules: list[str] = []
+        self.projected = 0.0
         self.lock = threading.Lock()
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
@@ -119,8 +121,12 @@ class Model:
         each = int(self.row["each"])
         texts = {f"{name.capitalize()}{i // each}": "".join(theorems[i:i + each])
                  for i in range(0, len(theorems), each)}
+        chosen, before = list(texts.items()), self.cpu
+        if SAMPLE and len(chosen) > SAMPLE:
+            chosen = [chosen[(2 * i + 1) * len(chosen) // (2 * SAMPLE)] for i in range(SAMPLE)]
         with ThreadPoolExecutor(JOBS) as pool:
-            list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), texts.items()))
+            list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), chosen))
+        self.projected += (self.cpu - before) * (len(texts) / len(chosen) - 1)
         self.modules += texts
         self.record["parts"] = int(self.record.get("parts", 0)) + len(theorems)
         return whole
@@ -181,6 +187,9 @@ theorem same_scope : context.base.scope = scope := kernel_rfl%
         start = self.pieces("Start", "startRun context hint place startFrames start startSubs", cert["startParts"])
         step = self.pieces("Step", "stepRun context hint step", cert["stepParts"])
         own = self.pieces("Own", "stepOwn context hint step", cert["ownParts"])
+        if SAMPLE:
+            self.record.update(outcome="sampled", detail=f"projected {self.cpu + self.projected:.0f} CPU s")
+            return
         self.module("Rest", f"""import Data
 {HEADER}
 theorem start_rest : startRest context hint place startFrames pick = true := kernel_rfl%
