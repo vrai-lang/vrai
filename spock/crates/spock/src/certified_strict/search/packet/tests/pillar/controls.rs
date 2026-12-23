@@ -1,4 +1,5 @@
 //! Host-only probes. The two guards run as siblings. No verifier runs under cargo.
+mod scalar;
 use super::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -25,12 +26,21 @@ impl Host {
         provider: Option<Issuer>,
         packet: &[u8],
         fault: bool,
+        scalar: Option<(&Identity, scalar::Challenge)>,
     ) -> Result<(Status, Vec<u8>)> {
         let directory = self.root.join(self.next.to_string());
         self.next += 1;
         fs::create_dir(&directory)?;
         fs::write(directory.join("packet.json"), packet)?;
-        let job = serde_json::to_vec(&json!({"provider": provider, "fault": fault}))?;
+        let expected = scalar.map(|(identity, _)| serde_json::to_vec(identity)).transpose()?;
+        if let Some(identity) = &expected {
+            fs::write(directory.join("expected.json"), identity)?;
+        }
+        let mut job = json!({"provider": provider, "fault": fault});
+        if let Some((_, challenge)) = scalar {
+            job["challenge"] = serde_json::to_value(challenge)?;
+        }
+        let job = serde_json::to_vec(&job)?;
         fs::write(directory.join("job"), job)?;
         fs::rename(directory.join("job"), directory.join("ready"))?;
         let done = directory.join("done");
@@ -42,24 +52,46 @@ impl Host {
         }
         ensure!(fs::read(directory.join("packet.json"))? == packet, "changed in transit");
         ensure!(!directory.join("claim.json").try_exists()?, "attempted issuance");
-        let status: Status = serde_json::from_slice(&fs::read(done)?)?;
+        let read = |file: &str| -> Result<Vec<u8>> {
+            let path = directory.join(file);
+            ensure!(path.symlink_metadata()?.is_file(), "indirect process file");
+            Ok(fs::read(path)?)
+        };
+        let status: Status = serde_json::from_slice(&read("done")?)?;
+        if let Some(identity) = expected {
+            ensure!(read("expected.json")? == identity, "wrong parent identity");
+            ensure!(
+                read("input")? == sha256(packet).map_err(failure)?.as_str().as_bytes(),
+                "input digest changed"
+            );
+            if status.exit == 0 {
+                ensure!(read("checked.packet")? == packet, "wrong quoted bytes");
+            }
+        }
         ensure!(status.provider == provider, "unexpected process");
-        let bytes = fs::read(directory.join("response"))?;
+        let bytes = read("response")?;
+        if scalar.is_some() && status.exit == 0 {
+            ensure!(read("proposal.json")? == bytes, "proposal changed");
+        }
         ensure!(sha256(&bytes).map_err(failure)? == status.digest, "host bytes differ");
         Ok((status, bytes))
     }
 
     fn classify(&mut self, retained: Source<'_>) -> Result<Decision> {
         self.selectors += 1;
-        let (status, bytes) = self.exchange(None, &serde_json::to_vec(&retained)?, false)?;
+        let (status, bytes) = self.exchange(None, &serde_json::to_vec(&retained)?, false, None)?;
         ensure!(!status.budget, "packet limit 128 > 127");
         ensure!(status.exit == 0, "preflight failed");
+        decode(&bytes)?;
+        if option_env!("PILLAR_B1_SEAL").is_some() {
+            return scalar::decision(&bytes);
+        }
         Ok(serde_json::from_slice(&bytes)?)
     }
 
     fn attempt(&mut self, issuer: Issuer, packet: &[u8], fault: bool) -> Result<Process> {
         self.attempts.push(issuer);
-        let (status, bytes) = self.exchange(Some(issuer), packet, fault)?;
+        let (status, bytes) = self.exchange(Some(issuer), packet, fault, None)?;
         Ok(Process {
             issuer: status.provider.context("missing provider")?,
             exit: status.exit,
@@ -72,7 +104,7 @@ impl Host {
 fn crossed(issuer: Issuer) -> Issuer {
     match issuer {
         Issuer::Source => Issuer::Recording,
-        Issuer::Recording | Issuer::Blocked => Issuer::Source,
+        Issuer::Recording | Issuer::Blocked | Issuer::Scalar => Issuer::Source,
     }
 }
 
@@ -191,6 +223,7 @@ fn once(host: &mut Host, f: Frozen) -> Result<Captured> {
     f.prepare(|source| host.classify(source))?;
     f.prepare(|_| panic!("selector invoked twice"))?;
     f.recheck()?;
+    f.validate_binding()?;
     let parent = Captured::search(f)?;
     parent.frozen.checked_ticket()?;
     assert_eq!(host.selectors, before + 1);

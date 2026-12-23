@@ -460,3 +460,72 @@ fn crossed_issuers() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(feature = "experimental-p2-capture")]
+#[test]
+#[ignore = "formal/experimental/p2 supplies a fresh, checker-free installation"]
+fn p2_terminal_capture() -> Result<()> {
+    let directory = std::env::var("VRAI_B3_INSTALL")?;
+    let scratch = std::env::var("VRAI_B3_SCRATCH")?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/two_phase_handshake.spock")
+        .canonicalize()?;
+    // Keep the ordinary strict capture as a live #608 negative control.
+    let baseline = capture(Path::new(&directory), &source, "mc")?;
+    let original = baseline.stage()?;
+    assert!(!baseline.check_order(&original.check(&baseline)?)?);
+    let mut parent = baseline.frozen;
+    ensure!(parent.checker.is_none(), "P2 is capture only");
+    parent.run = crate::certified_strict::nonce().map_err(failure)?;
+    parent.env.insert("VRAI_CAPTURE".into(), parent.run.clone());
+    parent.env.insert("VRAI_P2_TERMINAL".into(), "1".into());
+    parent.inputs.program = parent.inputs.program.terminal_choice()?;
+    parent.recheck()?;
+    let run = Captured::search(parent)?;
+    let staged = run.stage()?;
+    let input = staged.check(&run)?;
+    assert!(run.check_order(&input)?);
+    let packet = run.packet()?;
+    assert_eq!(packet.exit, 0);
+    assert_eq!(packet.distinct, 4);
+    assert_eq!(packet.cover.len(), 4);
+    assert_eq!(packet.cover, baseline.observed.cover);
+    assert_eq!(packet.program.terminal_calls.len(), 2);
+    assert!(!has_continuation(packet.program));
+    assert_eq!(packet.program.total_actions, packet.program.compute_total_actions());
+    let mut wrong = packet.program.clone();
+    wrong.terminal_calls.swap(0, 1);
+    let mut forged = run.packet()?;
+    forged.program = &wrong;
+    reject(
+        &run,
+        "reassigned terminal calls",
+        serde_json::to_value(forged)?,
+        "staged packet differs",
+    )?;
+    let mut short = run.packet()?;
+    short.cover = &packet.cover[..3];
+    short.distinct = 3;
+    reject(
+        &run,
+        "missing terminal successor",
+        serde_json::to_value(short)?,
+        "staged cover differs",
+    )?;
+    run.frozen.recheck()?;
+    assert_eq!(input, staged.check(&run)?);
+    let folder = Path::new(&scratch).join("terminal");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("expected.json"), serde_json::to_vec(&packet.requested)?)?;
+    fs::write(folder.join("input"), input.as_str())?;
+    fs::write(folder.join("stderr"), &run.output.stderr)?;
+    fs::write(folder.join("stdout"), &run.output.stdout)?;
+    fs::write(folder.join("original.json"), &original.bytes)?;
+    fs::write(folder.join("rust-run.json"), &staged.bytes)?;
+    println!(
+        "P2 rows=4 binds=0 calls=2 packet={} ir={}",
+        input.as_str(),
+        run.observed.executed_ir.as_str()
+    );
+    Ok(())
+}

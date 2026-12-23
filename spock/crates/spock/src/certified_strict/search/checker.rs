@@ -155,6 +155,11 @@ impl Checker {
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
         let log = String::from_utf8_lossy(&output.stderr);
+        #[cfg(feature = "experimental-p2-installed")]
+        if std::env::var_os("VRAI_P2_AUDIT").is_some() {
+            eprintln!("{log}");
+            eprintln!("p2-packet {}", std::str::from_utf8(&fs::read(work.join("rust-run.json"))?)?);
+        }
         ensure!(
             output.status.success() && output.stdout == b"certified\n",
             "B1/B2 verifier {:?}: {log}",
