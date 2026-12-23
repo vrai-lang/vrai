@@ -15,8 +15,12 @@ run_cmd do
       ``Controls.late_fault_no_violation] do
     auditConstrained root [``Controls.subject]
   auditConstrained ``Controls.ambiguous_refused [``F0.Constrained.read]
+  auditConstrained ``Controls.nat_constant_refused [``F0.Constrained.read]
+  for root in [``Controls.nat_field_no_safe, ``Controls.nat_binding_no_safe,
+      ``Controls.nat_parameter_no_safe, ``Controls.nat_result_no_safe] do
+    auditConstrained root [``Controls.natSubject]
   for root in [``unconstrained, ``reduction, ``filtered_nil, ``nil_filtered, ``hidden_start,
-      ``hidden_successor, ``no_start, ``failing, ``exclusive, ``closure, ``violation,
+      ``hidden_successor, ``no_start, ``unclean, ``failing, ``exclusive, ``closure, ``violation,
       ``SourceDraft.claim_plain, ``SourceDraft.claim_constraints, ``SourceDraft.recover_fullC,
       ``SourceDraft.reserved] do
     auditConstrained root []

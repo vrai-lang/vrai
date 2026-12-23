@@ -110,9 +110,37 @@ def every {α} (f : α → Res Bool) : List α → Res Bool
     let b ← every f xs
     return a && b
 
+/-- Whether a type holds a range at any depth, so that slot 0 exists. Only the
+types listed here have rules. `Nat` and every other one is a gap, wherever it is
+nested. The engine converts to `Nat` when it stores an element, and nothing here
+does. -/
+def bounded (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Res Bool
+  | 0, _ => .gap .fuel
+  | _+1, .mk (.range lo hi inc) _ => do let _ ← boundOf lo hi inc; return true
+  | n+1, .mk (.path p args) s => do
+    let unknown : Res (List TypeExpr) := .gap (.construct "declared type" s)
+    let inner ← match p.segments.map (·.text), args with
+      | [x], [] => match F0.Loading.recordAt ds ctx.frame.state.name.text p,
+          Ident.lookup x ctx.frame.ctors, Ident.lookup x ctx.frame.domains,
+          Ident.lookup x ctx.frame.aliases with
+        | some st, _, _, _ => pure (st.fields.map (·.ty))
+        | none, some cs, _, _ => pure (cs.flatMap fun c => match c.payload with
+          | .none => []
+          | .positional ts => ts
+          | .named fs => fs.map (·.ty))
+        | none, none, some _, _ => pure []
+        | none, none, none, some t => pure [t]
+        | none, none, none, none =>
+          if ["Bool","Int","Char","String","f32","f64"].contains x then pure [] else unknown
+      | ["Set"], [t] | ["Seq"], [t] => pure [t]
+      | ["Map"], [k,t] => pure [k,t]
+      | _, _ => unknown
+    return (← mapM' (bounded ctx ds n) inner).any id
+  | _+1, .mk _ s => .gap (.construct "declared type" s)
+
 /-- Check the whole shape of a value. False means only that some integer is
 outside its range. Unlike a shape error this is a fact about a state. -/
-def conform (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Val → Res Bool
+def shape (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Val → Res Bool
   | 0, _, _ => .gap .fuel
   | _+1, .mk (.range lo hi inc) _, v => do
     let (a,b) ← boundOf lo hi inc
@@ -126,7 +154,7 @@ def conform (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Val → Res Bool
         | .record name ns vs =>
           if name == st.name.text && ns == st.fields.map (·.name.text) &&
               vs.toList.length == ns.length then
-            every (fun (d,w) => conform ctx ds n d.ty w) (st.fields.zip vs.toList)
+            every (fun (d,w) => shape ctx ds n d.ty w) (st.fields.zip vs.toList)
           else .gap (.frame "record identity")
         | _ => .gap (.frame "value shape")
       | none =>
@@ -139,13 +167,13 @@ def conform (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Val → Res Bool
             | some ⟨_,.none,_⟩, [] => .ok true
             | some ⟨_,.positional ts,_⟩, ws =>
               if ts.length ≠ ws.length then .gap (.frame "payload arity") else
-              every (fun (t,w) => conform ctx ds n t w) (ts.zip ws)
+              every (fun (t,w) => shape ctx ds n t w) (ts.zip ws)
             | _, _ => .gap (.frame "payload")
           | _ => .gap (.frame "value shape")
         | none, some ls, _ => match v with
           | .atom d i => if d = x ∧ i < ls.length then .ok true else .gap (.frame "value shape")
           | _ => .gap (.frame "value shape")
-        | none, none, some t => conform ctx ds n t v
+        | none, none, some t => shape ctx ds n t v
         | none, none, none => match x, v with
           | "Bool", .bool _ | "Int", .int _ => .ok true
           | "Char", .ctor "#Char" _ .nil => .ok true
@@ -153,19 +181,25 @@ def conform (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Val → Res Bool
           | "f32", .ctor "#float" 0 _ | "f64", .ctor "#float" 0 _ => .ok true
           | _, _ => .gap (.construct "declared type" s)
     | ["Set"], [t] => match v with
-      | .set xs => every (conform ctx ds n t) xs.toList
+      | .set xs => every (shape ctx ds n t) xs.toList
       | _ => .gap (.frame "value shape")
     | ["Seq"], [t] => match v with
-      | .seq xs => every (conform ctx ds n t) xs.toList
+      | .seq xs => every (shape ctx ds n t) xs.toList
       | _ => .gap (.frame "value shape")
     | ["Map"], [k,t] => match v with
       | .map ks xs => do
-        let a ← every (conform ctx ds n k) ks.toList
-        let b ← every (conform ctx ds n t) xs.toList
+        let a ← every (shape ctx ds n k) ks.toList
+        let b ← every (shape ctx ds n t) xs.toList
         return a && b
       | _ => .gap (.frame "value shape")
     | _, _ => .gap (.construct "declared type" s)
   | _, .mk _ s, _ => .gap (.construct "declared type" s)
+
+/-- The type must be supported all the way down before its value is looked at.
+An empty collection would otherwise say nothing about its elements. -/
+def conform (ctx : Ctx) (ds : Records) (n : Nat) (t : TypeExpr) (v : Val) : Res Bool := do
+  let _ ← bounded ctx ds n t
+  shape ctx ds n t v
 
 def typeDepth := 32
 
@@ -443,25 +477,6 @@ def action (ctx : Ctx) (ds : Records) : Nat → Env → Expr → Run
 
 def body (ctx : Ctx) (ds : Records) (self : Option Val) (b : Block) : Run :=
   action ctx ds budget ⟨[],self,[]⟩ (.mk (.block b) (blockSpan b))
-
-/-- Whether a type holds a range at any depth, so that slot 0 exists. -/
-def bounded (ctx : Ctx) (ds : Records) : Nat → TypeExpr → Res Bool
-  | 0, _ => .gap .fuel
-  | _+1, .mk (.range lo hi inc) _ => do let _ ← boundOf lo hi inc; return true
-  | n+1, .mk (.path p args) _ => do
-    let inner ← match p.segments.map (·.text), args with
-      | [x], [] => match F0.Loading.recordAt ds ctx.frame.state.name.text p,
-          Ident.lookup x ctx.frame.ctors, Ident.lookup x ctx.frame.aliases with
-        | some st, _, _ => pure (st.fields.map (·.ty))
-        | none, some cs, _ => pure (cs.flatMap fun c => match c.payload with
-          | .none => []
-          | .positional ts => ts
-          | .named fs => fs.map (·.ty))
-        | none, none, some t => pure [t]
-        | none, none, none => pure []
-      | _, ts => pure ts
-    return (← mapM' (bounded ctx ds n) inner).any id
-  | _+1, .mk _ s => .gap (.construct "declared type" s)
 
 /-- Slot 0 when some field states a range, then every requested invariant. The
 shape of the whole state is checked even when no field states one. -/

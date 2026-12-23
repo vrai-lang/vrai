@@ -79,6 +79,15 @@ model may not depend on the difference, so its names must be distinct. -/
 def names (f : SourceSem.Frame) : List String :=
   f.consts.map (·.1) ++ f.variants.flatMap (·.2) ++ f.domains.flatMap (·.2)
 
+/-- Every declared constant has a type with rules here, nested types included. -/
+def constants (c : Canonical.Context) : Bool :=
+  match records c with
+  | .ok ds => c.ctx.frame.constTys.all fun (_,t) =>
+    match Eval.bounded c.ctx ds Eval.typeDepth t with
+    | .ok _ => true
+    | _ => false
+  | _ => false
+
 structure Context where
   base : Canonical.Context
   filters : List Constraint
@@ -97,6 +106,7 @@ def read (g : Graph) (m : String) : Except Canonical.Refusal Context :=
     | .ready _ [] => .error (.stop .emptyStart)
     | .ready ctx xs =>
       let c : Canonical.Context := ⟨p,m,ctx,xs⟩
+      if !constants c then .error (.admission "constant type") else
       if !decide (names ctx.frame).Nodup then .error (.admission "ambiguous name") else
       match (f::fs).mapM (attach c) with
       | .error e => .error (.admission e)

@@ -37,7 +37,7 @@ Theorems in `ConstraintSafe.lean` and `SourceConstraints.lean`:
 | `claim_plain` | `ClaimC` with an empty slot is the v1.0 `Claim` |
 | `filtered_nil`, `nil_filtered` | The nonempty rule with nothing to filter agrees too |
 | `reserved` | `SafeC` is the draft's reserved `SafeC` where the frozen semantics answers at every raw reachable state. No model in the cohort meets that premise |
-| `hidden_start`, `hidden_successor`, `no_start`, `failing` | Each failure above rules out `SafeC` |
+| `hidden_start`, `hidden_successor`, `no_start`, `unclean`, `failing` | Each failure above rules out `SafeC` |
 | `exclusive` | No model has both verdicts |
 
 ## The v1.1 evaluator
@@ -59,6 +59,11 @@ Differences from the engine, each on the side of no verdict:
 * **Ambiguous names.** The engine picks a constructor by the expected type and
   the signed `resolveName` takes the first of that name. A constrained model
   with a repeated constructor, domain element or constant name is refused.
+* **Types.** `Eval.bounded` lists the types with rules. The engine converts to
+  `Nat` when it stores an element, and this evaluator does not, so a type that
+  mentions `Nat` at any depth is a gap here, even for an empty collection. A
+  constrained model with such a constant is refused. The v1.0 evaluators have
+  their own `Nat` rules, and their answers stand.
 * **Floats** are kept only as integers of magnitude up to 2^24. Others are gaps.
 * `step_constraints` and an empty list of constraints are refused.
 
@@ -70,8 +75,9 @@ The stock engine refuses ghost fields and struct patterns in `let`. The two
 * **Not compared across the corpus.** Nobody has run this evaluator against the
   canonical one on the unconstrained corpus models. The evidence for it is the
   controls, small fixtures checked against the engine, and the engine's state
-  counts. An early review found two false `Safe` claims that the kernel and the
-  audit had accepted, both from evaluation rules. The kernel checks a proof
+  counts. Two reviews found false `Safe` results from its rules: value order,
+  ambiguous constructors, and `Nat` in empty collections. The kernel and the
+  audit had accepted claims of the first two kinds. The kernel checks a proof
   against these definitions. It cannot tell whether they match the engine.
 * **State count.** A closure costs seconds of kernel time per group. Of the 35
   models v1.0 refused for their constraints, seven could be `Full`. Three of
@@ -85,8 +91,8 @@ An untrusted search writes the states and hints. Lean then proves the initial
 states, each group of 16 states and the final claim in separate processes. The
 last one repeats the statement and the source graph, and audits both roots for
 standard axioms, legacy constants and imports, and any dependency on a search.
-`ConstraintControls.lean` holds the negative controls for `controls.spock` and
-`ambiguous.spock`.
+`ConstraintControls.lean` holds the negative controls for the `.spock` files
+here.
 
 ```
 just all OUT LEAN DUMP   # pins, build, controls, corpus, ledger comparison

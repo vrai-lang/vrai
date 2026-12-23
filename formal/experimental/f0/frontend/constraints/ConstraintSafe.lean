@@ -128,6 +128,7 @@ theorem read_plain {g m c} : read g m = .ok ⟨c,[]⟩ ↔ Canonical.read g m = 
     · split at h <;> try contradiction
       split at h <;> try contradiction
       split at h <;> try contradiction
+      split at h <;> try contradiction
       rename_i ks e
       cases h
       exact absurd rfl (attach_some e)
@@ -217,16 +218,19 @@ theorem no_start {c : Context} (some : c.filters ≠ [])
   · obtain ⟨v,hv,ok⟩ := h.1
     exact out v hv ok
 
-/-- Any failure at an admitted state, a raw deadlock included, rules out safety. -/
-theorem failing {c : Context} {v f} (some : c.filters ≠ []) (inside : Within c.base c.filters v)
-    (bad : diagnostic c.base v = .ok (.some f)) : ¬ c.SafeC := by
+/-- An admitted state that is not clean rules out safety, a gap included. -/
+theorem unclean {c : Context} {v} (some : c.filters ≠ []) (inside : Within c.base c.filters v)
+    (bad : diagnostic c.base v ≠ .ok none) : ¬ c.SafeC := by
   intro h
   unfold Context.SafeC at h
   split at h
   · contradiction
-  · have := (h.2.2 v inside).1
-    rw [bad] at this
-    cases this
+  · exact bad (h.2.2 v inside).1
+
+/-- Any failure at an admitted state, a raw deadlock included, rules out safety. -/
+theorem failing {c : Context} {v f} (some : c.filters ≠ []) (inside : Within c.base c.filters v)
+    (bad : diagnostic c.base v = .ok (.some f)) : ¬ c.SafeC :=
+  unclean some inside (by rw [bad]; nofun)
 
 /-- C1 at a successor: an excluded one must satisfy the invariants as well. -/
 theorem hidden_successor {c : Context} {v w} (some : c.filters ≠ [])

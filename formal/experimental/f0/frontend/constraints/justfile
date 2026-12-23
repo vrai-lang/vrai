@@ -26,7 +26,9 @@ controls out lean dump:
     d={{quote(out)}}
     mkdir "$d/controls"
     (cd ../../../../.. && "{{dump}}" formal/experimental/f0/frontend/constraints/controls.spock) > "$d/controls/graph.json"
-    (cd ../../../../.. && "{{dump}}" formal/experimental/f0/frontend/constraints/ambiguous.spock) > "$d/controls/ambiguous.json"
+    for f in ambiguous nat nat_constant; do
+        (cd ../../../../.. && "{{dump}}" "formal/experimental/f0/frontend/constraints/$f.spock") > "$d/controls/$f.json"
+    done
     cp "$d"/src/{ConstraintControls,ControlsAudit}.lean "$d/controls/"
     cd "$d/controls"
     export LEAN_PATH="$d/controls:$d/lib"

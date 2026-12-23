@@ -1,0 +1,92 @@
+// Each invariant below stores `x - 1` in an empty collection of `Nat`. The first
+// state has x = 0, so the engine reports that -1 is not a `Nat`.
+
+struct Held {
+    x: Int,
+    l: Seq<Nat>,
+}
+
+impl Held {
+    action start() -> Held {
+        Held { x: 0, l: [] }
+    }
+
+    action flip(self) -> Held {
+        Held { ..self, x: 1 - self.x }
+    }
+
+    fn always(self) -> Bool {
+        self.x <= 2
+    }
+
+    fn pushes(self) -> Bool {
+        self.l.push(self.x - 1).len() == 1
+    }
+}
+
+struct Plain {
+    x: Int,
+}
+
+fn grows(l: Seq<Nat>, x: Int) -> Bool {
+    l.push(x).len() == 1
+}
+
+fn none() -> Seq<Nat> {
+    []
+}
+
+impl Plain {
+    action start() -> Plain {
+        Plain { x: 0 }
+    }
+
+    action flip(self) -> Plain {
+        Plain { x: 1 - self.x }
+    }
+
+    fn always(self) -> Bool {
+        self.x <= 2
+    }
+
+    fn binds(self) -> Bool {
+        let l: Seq<Nat> = [];
+        l.push(self.x - 1).len() == 1
+    }
+
+    fn passes(self) -> Bool {
+        grows([], self.x - 1)
+    }
+
+    fn returns(self) -> Bool {
+        none().push(self.x - 1).len() == 1
+    }
+}
+
+model field {
+    init = Held::start;
+    next = Held::flip;
+    constraints = [Held::always];
+    invariants = [Held::pushes];
+}
+
+model binding {
+    init = Plain::start;
+    next = Plain::flip;
+    constraints = [Plain::always];
+    invariants = [Plain::binds];
+}
+
+model parameter {
+    init = Plain::start;
+    next = Plain::flip;
+    constraints = [Plain::always];
+    invariants = [Plain::passes];
+}
+
+model result {
+    init = Plain::start;
+    next = Plain::flip;
+    constraints = [Plain::always];
+    invariants = [Plain::returns];
+}

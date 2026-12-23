@@ -3,8 +3,8 @@ import ConstraintData
 
 /-! Ways a constraint or a witness could hide a failure. Each is refuted for
 the source in `controls.spock`, through the reader the corpus models use.
-Compile beside `graph.json` and `ambiguous.json`, the exported syntax of that
-file and of `ambiguous.spock`. -/
+Compile beside `graph.json`, the exported syntax of that file, and those of
+`ambiguous.spock`, `nat.spock` and `nat_constant.spock`. -/
 
 namespace F0.Constrained.Controls
 open SourceSem
@@ -138,6 +138,53 @@ theorem late_fault_no_violation (tr n) :
 theorem ambiguous_refused :
     (match read (inputGraph% "ambiguous.json") "ambiguous" with
       | .error (.admission e) => e == "ambiguous name"
+      | _ => false) = true := by decide +kernel
+
+/-! ### An empty collection does not hide the type of its elements
+
+The engine stores `x - 1` as a `Nat` and faults at x = 0. Nothing here converts
+it, so each of these models would be safe if `Seq<Nat>` had rules. -/
+
+def natSubject : Surface.Graph := inputGraph% "nat.json"
+
+def natModel (m : String) (ok : (read natSubject m).toOption.isSome = true) : Context :=
+  (read natSubject m).toOption.get ok
+
+def natField := natModel "field" (by decide +kernel)
+def natBinding := natModel "binding" (by decide +kernel)
+def natParameter := natModel "parameter" (by decide +kernel)
+def natResult := natModel "result" (by decide +kernel)
+theorem natFieldBound : Bound natSubject "field" .full natField := ⟨rfl,rfl⟩
+theorem natBindingBound : Bound natSubject "binding" .full natBinding := ⟨rfl,rfl⟩
+theorem natParameterBound : Bound natSubject "parameter" .full natParameter := ⟨rfl,rfl⟩
+theorem natResultBound : Bound natSubject "result" .full natResult := ⟨rfl,rfl⟩
+
+def held (x : Int) : Val := .record "Held" ["x","l"] (.ofList [.int x,.seq .nil])
+def plain (x : Int) : Val := .record "Plain" ["x"] (.ofList [.int x])
+
+theorem nat_field_no_safe : ¬ SafeC natSubject "field" .full := by
+  rw [safeC_iff natFieldBound]
+  exact unclean (v := held 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
+theorem nat_binding_no_safe : ¬ SafeC natSubject "binding" .full := by
+  rw [safeC_iff natBindingBound]
+  exact unclean (v := plain 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
+theorem nat_parameter_no_safe : ¬ SafeC natSubject "parameter" .full := by
+  rw [safeC_iff natParameterBound]
+  exact unclean (v := plain 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
+theorem nat_result_no_safe : ¬ SafeC natSubject "result" .full := by
+  rw [safeC_iff natResultBound]
+  exact unclean (v := plain 0) (by decide +kernel)
+    (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+
+theorem nat_constant_refused :
+    (match read (inputGraph% "nat_constant.json") "constant" with
+      | .error (.admission e) => e == "constant type"
       | _ => false) = true := by decide +kernel
 
 /-! ### Altered evidence is refused -/
