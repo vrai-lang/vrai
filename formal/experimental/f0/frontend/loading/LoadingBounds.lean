@@ -55,19 +55,25 @@ def bounds (ctx : Ctx) : Res Ctx := do
     pure (k,cs)) f.ctors
   pure { ctx with frame := { f with aliases, constTys, state, ctors } }
 
--- The frozen interpreter materializes binder products before evaluating
--- guards. Refuse oversized direct range products without truncating them.
+-- Check each prefix before the frozen interpreter materializes it.
+-- An unknown factor cannot be treated as one: domain can evaluate more
+-- expressions than endpoint, including division.
+private def overBudget (ctx : Ctx) : Nat → List Binder → Bool
+  | _, [] => false
+  | acc, .mk _ (.in_ (.mk (.range a z inc) _)) _ :: rest =>
+    match endpoint ctx 64 a, endpoint ctx 64 z with
+    | .ok l, .ok h =>
+      let cost := acc * (h - l + (if inc then 1 else 0)).toNat
+      decide (cost > 4096) || overBudget ctx cost rest
+    | _, _ => true
+  | acc, _ :: rest => overBudget ctx acc rest
+
 def largeProduct (ctx : Ctx) : Nat → Expr → Bool
   | 0, _ => true
   | n+1, .mk k _ =>
-    let cost := match k with
-      | .any bs _ => bs.foldl (fun acc b => match b with
-        | .mk _ (.in_ (.mk (.range a z inc) _)) _ =>
-          match endpoint ctx 64 a, endpoint ctx 64 z with
-          | .ok l, .ok h => acc * (h - l + (if inc then 1 else 0)).toNat
-          | _, _ => acc
-        | _ => acc) 1
-      | _ => 1
-    decide (cost > 4096) || (children k).any (largeProduct ctx n)
+    let exceeds := match k with
+      | .any bs _ => overBudget ctx 1 bs
+      | _ => false
+    exceeds || (children k).any (largeProduct ctx n)
 
 end F0.Loading
