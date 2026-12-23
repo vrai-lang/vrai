@@ -7,6 +7,13 @@ applies before issuing either kind of Rust search receipt. A checked cover
 or replay cannot authorize an executed action bind while Rust and the IR
 evaluator may observe its continuation in different orders.
 
+The [experimental P2 installation](../formal/experimental/p2/README.md)
+selects terminal expansion for the pinned handshake on the recording route.
+Both parent and child lower the original helper calls. The parent compares
+the full executed program and rechecks source and snapshot before release.
+The resulting four-row packet uses the existing recording theorem. Normal
+execution retains the two binds and remains ineligible for issuance.
+
 ### Experimental integrated issuance (#605)
 
 In `formal/experimental/f0029/b3.just`, `b3-install OUT experimental-b0`
