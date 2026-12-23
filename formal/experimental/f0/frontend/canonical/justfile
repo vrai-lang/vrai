@@ -11,13 +11,14 @@ check out lane lean dump:
     mv "$d/src/graphs" "$d/src/subset"
     mv "$d/src/corpus" "$d/src/graphs"
     (cd ../loading && python3 -B fixtures.py {{quote(dump)}} "$d/src")
+    python3 -B names.py {{quote(dump)}} "$d/src"
     batches=$(python3 -B jobs.py "$d/src")
     python3 -B audits.py "$d/src"
     (
         cd "$d/src"
         for m in SemQuote SemCheck B0V1Inventory Module{Scope,Walk,Resolve} Frontend Admission Projection \
             Compatibility ModelCompose Integrated SemEvalMatch SemSystemV2 Loading{Plan,Frame,Bounds,Start,Controls,Scan,Audit} \
-            ExpandedMatch ExpandedSystem CanonicalEval Canonical Canonical{Engines,Agreement,Compatibility,Quote,Scan,Controls,Rules,PCR,Audit} InspectCore $batches; do
+            ExpandedMatch ExpandedSystem CanonicalEval Canonical Canonical{Engines,Agreement,Compatibility,Quote,Scan,Controls,Names,Rules,PCR,Audit} InspectCore $batches; do
             echo "$m"
             python3 -B {{quote(lane)}} --lean-path "$d/lib" {{quote(lean)}} -j1 -M6000 -s65536 \
                 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"

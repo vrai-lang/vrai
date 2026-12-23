@@ -12,6 +12,9 @@ from time import perf_counter
 
 import check
 
+sys.path.insert(0, str(check.HERE.parent / "canonical"))
+import names  # noqa: E402 - share the canonical reader's controls.
+
 ROOT = check.HERE.parents[4]
 LOST = "spock/specs/lost_update.spock"
 FAIR = "spock/specs/fair_recovery.spock"
@@ -195,6 +198,21 @@ model unfamiliar_credit {
                 assert "error: (kernel) application type mismatch" in log and term in argument, log
                 assert not (job / "Verify.olean").exists()
 
+    def shared_names(self) -> None:
+        """A name shared by two declarations gets the engine's verdict or none."""
+        names.write(self.home)
+        for name in names.sources():
+            source = f"names/{name}.spock"
+            engine = subprocess.run([self.binary, "check", source, "--model", "shared"], cwd=self.home,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            unsafe = b"invariant State::inv is violated" in engine.stdout
+            assert unsafe == (name in names.UNSAFE) == (engine.returncode != 0), engine.stdout
+            if name in names.REFUSED:
+                refused = self.run(source, "shared", "unverified", CONSENT, cwd=self.home)
+                assert refused["reason"] == "unsupported source"
+            else:
+                self.run(source, "shared", "refuted" if unsafe else "verified-full", cwd=self.home)
+
     def boundary(self) -> None:
         jobs = {}
         for source, model in [(LOST, "one_proc"), (LOST, "two_procs"), (FAIR, "unfair_parking"),
@@ -269,7 +287,8 @@ def main(binary: Path, dump: Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["HOME"] = tmp
         exercise = Exercise(binary, dump, Path(tmp))
-        groups = [exercise.outcomes, exercise.sources, exercise.symbolic, exercise.boundary, exercise.slices]
+        groups = [exercise.outcomes, exercise.sources, exercise.symbolic, exercise.shared_names,
+                  exercise.boundary, exercise.slices]
         # Groups share only the sealed library. The drift control needs it idle.
         with ThreadPoolExecutor(3) as pool:
             for group in [pool.submit(g) for g in groups]:

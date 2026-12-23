@@ -25,6 +25,21 @@ def Scope.expectedCtor (s : Scope) (p : Path) : Option Path := do
   let sym ← s.types.constructors.find? fun a => a.owner == some owner && a.key == x.text
   return ⟨[{ x with text := sym.target }],p.span⟩
 
+/-- The engine picks a bare constructor by the type its position expects. The
+hints follow that type only in part, so a name shared by several types needs
+a hint. Without one the visible constructor may belong to the wrong type. A
+rival declaration of that name is refused, since the engine may prefer it. -/
+def Scope.bareCtor (s : Scope) (p : Path) (rivals : List Kind := [.const,.fn]) :
+    Check (Option Path) := do
+  let [x] := p.segments | return none
+  let ctors := s.types.constructors.filter (·.key == x.text)
+  if ctors.isEmpty then return none
+  require (!s.visible.any fun a => a.key == x.text && rivals.contains a.kind)
+    ("ambiguous name " ++ x.text)
+  if let some q := s.expectedCtor p then return some q
+  require (ctors.length == 1) ("ambiguous constructor " ++ x.text)
+  return none
+
 def Scope.typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
     if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
@@ -34,14 +49,14 @@ def Scope.typePath (s : Scope) (p : Path) : Check Path := do
 def Scope.valuePath (s : Scope) (p : Path) : Check Path := do
   if let [x] := p.segments then
     if s.locals.contains x.text then return p
-    if let some q := s.expectedCtor p then return q
+    if let some q ← s.bareCtor p then return q
     if ["maps","always","leads_to","ranking","weakly_fair","strongly_fair","eventually",
         "enabled","steps_to","Some","None","one_of"].contains x.text &&
         !s.visible.any (·.key == x.text) then return p
   s.path p [.const,.ctor,.fn,.spec]
 
 private def ctorPath (s : Scope) (p : Path) : Check Path := do
-  if let some q := s.expectedCtor p then return q
+  if let some q ← s.bareCtor p then return q
   s.path p [.ctor]
 
 def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope) := do
@@ -53,8 +68,7 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
       if !binding && x.text == "None" then
         let .app "Option" _ := s.expected | throw "expected Option"
         return (p,s)
-      if binding || ((s.expectedCtor q).isNone &&
-          !s.visible.any (fun a => a.key == x.text && a.kind == .ctor) &&
+      if binding || (!s.types.constructors.any (·.key == x.text) &&
           x.text.toList.head?.any Char.isLower) then
         return (p, s.bind x.text s.expected)
     return (.mk (.path (← ctorPath s q)) span,s)
@@ -164,7 +178,7 @@ def Walker.kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .struct p ts fields base =>
     let path ← match p.segments with
       | [x] => if x.text == "Self" then s.typePath p else
-          if (s.expectedCtor p).isSome then ctorPath s p else s.path p [.ty,.ctor]
+          if let some q ← s.bareCtor p [.ty] then pure q else s.path p [.ty,.ctor]
       | _ => s.path p [.ty,.ctor]
     let owner := match path.segments.getLast? with
       | some x => if x.text == "Self" then (s.receiver.map Hint.named).getD .unknown else .named x.text

@@ -42,11 +42,11 @@ def verify(out: Path) -> None:
     loaded = [r for r in baseline if int(r["starts"])]
     for old, (entry, model, result) in zip(loaded, scan, strict=True):
         key = (entry, model)
-        expected = "match admission" if key in REFUSED else "ready"
+        expected = REFUSED.get(key, "ready")
         if key != (old["entry"], old["model"]) or result != expected:
             raise ValueError(f"canonical drift {key} {result}")
     counts = Counter(r[4] for r in jobs)
-    if counts != {"compatible": 50, "initialized": 32, "refused": 2}:
+    if counts != {"compatible": 49, "initialized": 32, "refused": 3}:
         raise ValueError(counts)
     audited = 0
     for batch, expected_roots in names(out).items():

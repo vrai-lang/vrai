@@ -28,10 +28,13 @@ multiple instantiations of a parameterized file, traits, tests, generic
 declarations and unsupported patterns. Constructor lookup uses an expected
 variant owner when available, including through type aliases, fields, map
 values, function returns, model constants and patterns. Importing a module
-does not open every constructor it defines. The reader handles single
-`Some` binders and named field shorthand. General nested patterns and
-type checking of arbitrary receiver expressions remain outside this slice.
-The loader still decides which expression shapes it can evaluate.
+does not open every constructor it defines. If several types in the graph
+have a constructor of that name, a bare use without an expected owner is
+refused. See [shared names](../canonical/README.md#shared-names-v101). The
+reader handles single `Some` binders and named field shorthand. General
+nested patterns and type checking of arbitrary receiver expressions remain
+outside this slice. The loader still decides which expression shapes it can
+evaluate.
 
 ## Reproduction
 

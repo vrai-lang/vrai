@@ -1,4 +1,4 @@
-# Unsigned language profile, Wave 5 CP4
+# Unsigned language profile v1.0.1, Wave 5 CP4
 
 Proposed D1 and #577 review material for the experimental source checker.
 No approved statement, installed issuer, active headline or signature.
@@ -6,6 +6,22 @@ The review unit is one semantic revision across models. Proof production,
 checking and source custody still apply to each job. Any change to these
 pins requires a fresh comparison and human review, including changes to the
 canonical evaluator. No B0 approval transfers.
+
+## What v1.0.1 changes
+
+Do not sign the v1.0 pins. Under them the kernel accepted `Safe` for models
+in which the engine finds a violation, because a bare constructor shared by
+two types could resolve to the wrong one. The reader now refuses these
+models. See [shared names](../canonical/README.md#shared-names-v101).
+
+* Two source pins changed, [Canonical.lean](../canonical/Canonical.lean) and
+  [ModuleWalk.lean](../modules/ModuleWalk.lean). The D1 inventory hash and
+  the constant counts follow from them.
+* The seven printed statements, their imports and the axioms did not change.
+  Neither did D1's root row for `SourceDraft.Claim`, although `Claim` now
+  admits fewer sources. Read the source pins, not only the root rows.
+* The 47 ledger outcomes hold. The ledger's constant and import counts, and
+  the `cohort` evidence, come from v1.0 and were not regenerated.
 
 ## Statement to read
 
@@ -112,7 +128,7 @@ The local recipes do not install anything.
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. CP4 has 2,073 kernel
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. v1.0.1 has 2,075 kernel
    and 33 compiled-only project constants, 4,961 root/import pairs, 898
    generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against

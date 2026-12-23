@@ -52,6 +52,14 @@ inductive Refusal where
   | gap (why : Gap)
   | stop (why : LoadStop)
 
+/-- Every declaration a bare word in a body can mean. The engine picks a
+constructor by the expected type. The frozen `resolveName` and `ctorCall?`
+take the first match, so they agree only when these names are distinct.
+Linked names carry their file, and the linker settles the bare ones. -/
+def names (f : SourceSem.Frame) : List String :=
+  f.consts.map (·.1) ++ f.functions.map (·.name.text) ++ f.variants.flatMap (·.2) ++
+    f.domains.flatMap (·.2)
+
 /-- The sole engine entry point. Contexts carry the original graph, canonical
 selection, effective settings and pending requests through their plan. -/
 def read (g : Graph) (m : String) : Except Refusal Context :=
@@ -65,7 +73,8 @@ def read (g : Graph) (m : String) : Except Refusal Context :=
     | .gap e => .error (.gap e)
     | .stop e => .error (.stop e)
     | .ready _ [] => .error (.stop .emptyStart)
-    | .ready ctx xs => .ok ⟨p,m,ctx,xs⟩
+    | .ready ctx xs =>
+      if (names ctx.frame).Nodup then .ok ⟨p,m,ctx,xs⟩ else .error (.admission "ambiguous name")
 
 /-- Only previously unsupported constructs can extend a step. Keep
 completed steps (including branch faults), and never retry a fuel gap. -/
@@ -176,11 +185,25 @@ theorem identity {g m scope c} (h : Bound g m scope c) :
   split at eq <;> try contradiction
   rename_i p hp
   split at eq <;> try contradiction
+  split at eq <;> try contradiction
   cases eq
   refine ⟨?_, rfl⟩
   unfold Loading.prepare at hp
   simp only [bind, Except.bind, pure, Except.pure] at hp
   repeat' first | contradiction | (cases hp; rfl) | split at hp
+
+/-- An admitted frame never declares one name twice. -/
+theorem unambiguous {g m scope c} (h : Bound g m scope c) : (names c.ctx.frame).Nodup := by
+  have eq := h.1
+  unfold read at eq
+  dsimp only at eq
+  split at eq <;> try contradiction
+  split at eq <;> try contradiction
+  split at eq <;> try contradiction
+  split at eq <;> try contradiction
+  rename_i distinct
+  cases eq
+  exact distinct
 
 def accepts (g : Graph) (m : String) (scope : Coverage) (count : Nat) : Bool :=
   match read g m with
