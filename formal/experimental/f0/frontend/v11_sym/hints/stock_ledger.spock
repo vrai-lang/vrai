@@ -1,0 +1,4 @@
+model hint {
+    ..large;
+    invariants = [State::conservation, State::nonnegative];
+}

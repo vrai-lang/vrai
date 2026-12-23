@@ -581,7 +581,8 @@ def srnStep (p : Prog) (c : Cube) (I : Sinterp) (env : List Sv) : Act → Srun
 
 def sinterp (p : Prog) (c : Cube) : Nat → Sinterp
   | 0 => ⟨fun _ _ => .need .stuck, fun _ _ => .need .stuck⟩
-  | n + 1 => ⟨sevStep p c (sinterp p c n), srnStep p c (sinterp p c n)⟩
+  -- Written out, so that compiled code makes a level only when it gets there.
+  | n + 1 => ⟨fun env e => sevStep p c (sinterp p c n) env e, fun env a => srnStep p c (sinterp p c n) env a⟩
 
 def sev (p : Prog) (c : Cube) (n : Nat) : List Sv → Core → Sr := (sinterp p c n).ev
 

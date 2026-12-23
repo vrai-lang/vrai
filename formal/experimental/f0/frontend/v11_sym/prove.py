@@ -1,14 +1,15 @@
 """Prove v1.1 models safe by symbolic induction, without listing a state.
 
-    python3 -B prove.py BUILD OUT LEAN DUMP [FILE::MODEL ...]
+    python3 -B prove.py BUILD OUT LEAN DUMP WRITER [FILE::MODEL ...]
 
-BUILD holds a library made by build.py. OUT must not exist yet. `SymHint` proposes the skeleton, the
+BUILD holds a library made by build.py, and WRITER is the program made by native.py. OUT must not exist yet. `SymHint` proposes the skeleton, the
 predicates and the case analysis, and the kernel decides. Every result is a
 `SourceStatementV11.Claim`. A model counts only if its proof and its audit both compile. Without names,
 every model of targets.tsv runs, one after the other.
 """
 import csv
 import hashlib
+import json
 import os
 import re
 import runpy
@@ -26,7 +27,8 @@ v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
 MEMORY = 2000  # MB for each process that checks a proof
 SECONDS = 1800
-FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates hint_s kernel_s cpu_s "
+PER_MODULE = 8  # theorems, each a piece of a run
+FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
           "peak_mb cert_kb audit_roots detail").split()
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
@@ -45,27 +47,37 @@ class Model:
         self.dir = paths["out"] / f"{Path(row['entry']).stem}_{row['model']}"
         self.dir.mkdir()
         self.cpu, self.peak = 0.0, 0.0
+        self.modules: list[str] = []
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
             states=row["states"], scope="full" if row["exclusions"] == "-" else "projected", outcome="-",
             audit_roots=0, detail="-")
 
-    def graph(self, entry: str, name: str) -> None:
-        done = subprocess.run([self.paths["dump"], entry], cwd=ROOT, capture_output=True, timeout=90)
+    def graph(self, name: str, *adds: str) -> None:
+        """The graph of the entry, with the text of these files of this lane after it."""
+        entry, cwd = self.row["entry"], ROOT
+        if adds:
+            cwd = self.dir / name
+            cwd.mkdir()
+            text = "\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds)])
+            entry = Path(entry).name
+            (cwd / entry).write_text(text)
+            name += ".json"
+        done = subprocess.run([self.paths["dump"], entry], cwd=cwd, capture_output=True, timeout=90)
         if done.returncode:
             raise RuntimeError(f"{entry}: {done.stderr.decode()[:300]}")
-        pin = PINS.get(entry)
-        found = (hashlib.sha256((ROOT / entry).read_bytes()).hexdigest(),
+        pin = None if adds else PINS.get(entry)
+        found = (hashlib.sha256((cwd / entry).read_bytes()).hexdigest(),
                  hashlib.sha256(done.stdout.splitlines()[0]).hexdigest())
         if pin and found != (pin["source_sha256"], pin["graph_sha256"]):
             raise ValueError(f"hash drift: {entry}")
         (self.dir / name).write_bytes(done.stdout)
 
-    def run(self, name: str, command: list[object], memory: int) -> str:
-        """Run Lean, or a program, and record its CPU time and its peak memory."""
+    def run(self, name: str, command: list[object], memory: int | None) -> str:
+        """Run Lean, or without a memory limit the certificate writer, and record CPU time and peak memory."""
+        program = [self.paths["writer"]] if memory is None else [self.paths["lean"], "-j1", f"-M{memory}", "-s262144"]
         with (self.dir / f"{name}.log").open("wb") as log:
-            lean = subprocess.Popen([self.paths["lean"], "-j1", f"-M{memory}", "-s262144", *command], cwd=self.dir,
-                                    stdout=log, stderr=subprocess.STDOUT,
+            lean = subprocess.Popen([*program, *command], cwd=self.dir, stdout=log, stderr=subprocess.STDOUT,
                                     env=dict(os.environ, LEAN_PATH=f"{self.dir}:{self.paths['build'] / 'lib'}"))
             limit = threading.Timer(SECONDS, lean.kill)
             limit.start()
@@ -86,6 +98,19 @@ class Model:
         (self.dir / f"{name}.lean").write_text(text)
         return self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"], MEMORY)
 
+    def pieces(self, name: str, claim: str, parts: list[list[int]]) -> str:
+        """Prove a run piece by piece, a few in each module. Returns the term for the whole run."""
+        lemma, term = "startRun_join" if name == "Start" else "stepRun_join", ""
+        for i in range(0, len(parts), PER_MODULE):
+            module = f"{name}{i // PER_MODULE}"
+            text = "".join(f"theorem {name.lower()}{a} : {claim} {a} {b} = true := kernel_rfl%\n"
+                           for a, b in parts[i:i + PER_MODULE])
+            self.module(module, f"import Data\n{HEADER}\n{text}")
+            self.modules.append(module)
+        for a, _ in parts:
+            term = f"({lemma} {term} {name.lower()}{a})" if term else f"{name.lower()}{a}"
+        return term
+
     def statement(self) -> str:
         slots = [] if self.row["constraints"] == "-" else self.row["constraints"].split(",")
         named = ", ".join('("{}", {})'.format(*x.split("@")) for x in slots)
@@ -94,17 +119,16 @@ class Model:
 
     def hint(self) -> None:
         """Write the certificate. This process is untrusted, and no proof depends on how it ran."""
-        self.graph(self.row["entry"], "graph.json")
+        adds = [] if self.row["adds"] == "-" else [self.row["adds"]]
+        self.graph("graph" if adds else "graph.json", *adds)
         source, model = "graph.json", self.row["model"]
         if self.row["hint"] != "-":
             path, model = self.row["hint"].split("::")
-            source = "hint_graph.json"
-            self.graph(str((HERE / path).relative_to(ROOT)), source)
-        (self.dir / "Run.lean").write_text("import SymHint\ndef main := F0.V11.Sym.Make.main\n")
+            source = "hint.json"
+            self.graph("hint", *adds, path)
         options = [] if self.row["options"] == "-" else self.row["options"].split()
         before = self.cpu
-        said = self.run("hint", ["--run", "Run.lean", "graph.json", self.row["model"], source, model, "cert.json",
-                                 *options], 12000)
+        said = self.run("hint", ["graph.json", self.row["model"], source, model, "cert.json", *options], None)
         sizes = next(x.split("\t") for x in said.splitlines() if x.startswith("cells\t"))
         self.record.update(zip(sizes[::2], sizes[1::2]), hint_s=f"{self.cpu - before:.1f}",
                            cert_kb=(self.dir / "cert.json").stat().st_size // 1000)
@@ -130,6 +154,7 @@ def asked : List Filter := asked% {at}
 def hint : Hint := sym% "cert.json" "hint"
 def startFrames : List Frame := sym% "cert.json" "startFrames"
 def start : Cert Landing := sym% "cert.json" "start"
+def startSubs : List (Cert Landing) := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
 def step : StepCert := sym% "cert.json" "step"
 """)
@@ -138,18 +163,22 @@ def step : StepCert := sym% "cert.json" "step"
 theorem around : AroundC graph model context place := aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 """)
-        self.module("Start", f"""import Data
+        cert = json.loads((self.dir / "cert.json").read_text())
+        start = self.pieces("Start", "startRun context hint place startFrames start startSubs", cert["startParts"])
+        step = self.pieces("Step", "stepRun context hint step", cert["stepParts"])
+        self.module("Rest", f"""import Data
 {HEADER}
-theorem starts : startCheck context hint place startFrames start pick = true := kernel_rfl%
+theorem start_rest : startRest context hint place startFrames pick = true := kernel_rfl%
+theorem step_rest : stepRest context hint step = true := kernel_rfl%
 """)
-        self.module("Step", f"""import Data
-{HEADER}
-theorem steps : stepCheck context hint step = true := kernel_rfl%
-""")
+        self.record["parts"] = len(cert["startParts"]) + len(cert["stepParts"])
         self.module("Proof", f"""import Loaded
-import Start
-import Step
-{HEADER}
+import Rest
+{"".join(f"import {m}{chr(10)}" for m in self.modules)}{HEADER}
+theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
+  startCheck_of start_rest {start} kernel_rfl%
+theorem steps : stepCheck context hint step = true := stepCheck_of step_rest {step} kernel_rfl%
+
 /-- No reachable state fails, within the stated scope and constraints. -/
 theorem result : {self.statement()} :=
   claim (coverage := scope) kernel_rfl% (Sym.safe hint around same_scope starts steps)
@@ -177,9 +206,9 @@ example : {self.statement()} := _root_.result
 
 
 def main() -> None:
-    names = ("build", "out", "lean", "dump")
-    paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:5], strict=True)}
-    wanted = set(sys.argv[5:])
+    names = ("build", "out", "lean", "dump", "writer")
+    paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:6], strict=True)}
+    wanted = set(sys.argv[6:])
     rows = v11["table"](HERE / "targets.tsv")
     chosen = [r for r in rows if not wanted or f"{Path(r['entry']).stem}::{r['model']}" in wanted]
     if wanted and len(chosen) != len(wanted):

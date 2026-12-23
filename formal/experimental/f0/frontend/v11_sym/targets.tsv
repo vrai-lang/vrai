@@ -1,4 +1,8 @@
-entry	model	exclusions	constraints	states	hint	options
-spock/specs/acp_sb.spock	three_participants	fairness@3	-	54944	-	-
-spock/specs/acp_sb.spock	decision_reached_no_fault	fairness@3,properties@4	-	54944	-	-
-spock/specs/acp_sb.spock	ac5	fairness@3,properties@4	-	54944	-	-
+entry	adds	model	exclusions	constraints	states	hint	options
+spock/specs/acp_sb.spock	-	three_participants	fairness@3	-	54944	-	-
+spock/specs/acp_sb.spock	-	decision_reached_no_fault	fairness@3,properties@4	-	54944	-	-
+spock/specs/acp_sb.spock	-	ac5	fairness@3,properties@4	-	54944	-	-
+spock/examples/stock_ledger.spock	models/stock_ledger.spock	large	-	-	70001	hints/stock_ledger.spock::hint	-
+spock/specs/chameneos.spock	-	four	-	-	34534	hints/chameneos.spock::hint	span=2
+spock/specs/simple.spock	models/simple.spock	eight	-	-	-	-	-
+spock/specs/simple_regular.spock	-	eight	-	-	277726	-	-

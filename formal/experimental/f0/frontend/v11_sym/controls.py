@@ -33,6 +33,7 @@ BOTH = "(.call 2 [.var 0])"
 POSITIVES = "(.move (.split 0) [.move (.vacuous HYP) [], .leaf, .leaf])"
 KNOWN = f"(.call (.know true {POSITIVES.replace('HYP', '0')} {POSITIVES.replace('HYP', '1')}))"
 EVAL = "(.case (.leaf ()))"
+ONE = "(.ret (int 1))"
 ZERO = "(.lit (.int 0), none, bool true)"
 REST = "(.bind, none, .call 1 [.var 0])"
 MATCHES = "(.move (.split 0) [.match_ .leaf, .match_ .leaf, .match_ .leaf])"
@@ -56,6 +57,10 @@ def wanted(want: str, e: str, t: str, hyps: str = "[]") -> str:
 
 def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str = "T [shown]") -> str:
     return f"Why.check {tables} (ctx {ds} [] {hyps}) {goal} {reason}"
+
+
+def holes(subs: str, a: int, b: int, cert: str) -> str:
+    return f"runs (ctx []) [] {ONE} {cert} (fills {subs} {a} {b})"
 
 
 def fault(e: str, facts: str) -> str:
@@ -170,6 +175,14 @@ CHECKS = [
     ("a second action on a state that breaks the goal",
      f"runs (ctx []) [] (.bind (.ret (int 0)) (.ret (.var 0))) (.done {EVAL})", False),
     ("a possible state called off", "runs (ctx [ints]) [.cell 0] (.ret (.var 0)) .off", False),
+    # Holes.
+    ("a hole and what fills it", holes(f"[.done {EVAL}]", 0, 1, "(.hole 0)"), True),
+    ("a hole that nothing fills", f"runs (ctx []) [] {ONE} (.hole 0)", False),
+    ("a hole past the last certificate", holes(f"[.done {EVAL}]", 0, 1, "(.hole 1)"), False),
+    ("a hole filled with a refused certificate", holes("[.off]", 0, 1, "(.hole 0)"), False),
+    ("a hole filled with a hole", holes(f"[.hole 1, .done {EVAL}]", 0, 2, "(.hole 0)"), False),
+    ("a hole of another piece", holes("[.off]", 1, 1, "(.hole 0)"), True),
+    ("a hole of another piece past the last certificate", holes("[.off]", 1, 1, "(.hole 1)"), False),
     # Cells.
     ("a fresh cell", "runs (ctx [ints]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
      "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", True),
@@ -226,6 +239,7 @@ CHECKS = [
 
 LIMIT = LIMITS["relay"]
 HINT, STEP = f"(hint {LIMIT})", f"(stepCert {LIMIT})"
+FIRST, SECOND = f"firstSteps {LIMIT}", f"secondSteps {LIMIT}"
 AFTER = "(.con 0 [phases (.val waiting) (.cell 1), .cell 2, .cell 3])"
 
 
@@ -240,6 +254,14 @@ def start(cert: str = "startCert", pick: str = "pick", hint: str = HINT) -> str:
 
 def step(change: str = "", hint: str = HINT) -> str:
     return f"stepCheck context {hint} " + (f"{{ {STEP} with {change} }}" if change else STEP)
+
+
+def pieces(subs: str) -> str:
+    return f"run := .any [.hole 0, .hole 1], subs := [{subs}]"
+
+
+def piece(subs: str, a: int, b: int) -> str:
+    return f"F0.V11.Sym.stepRun context {HINT} {{ {STEP} with {pieces(subs)} }} {a} {b}"
 
 
 def of_source(state: str, i: int) -> str:
@@ -266,6 +288,11 @@ RELAY = [
     ("without the inductive invariant", step(hint=f"{{ {HINT} with preds := [(.hint, 0)] }}"), False),
     ("without the facts", step(hint=f"{{ {HINT} with cube := {{ {HINT}.cube with facts := [] }} }}"), False),
     ("a successor past the bound of the hint", step(f"run := stepRun {LIMIT + 1}"), False),
+    ("a step in two pieces", step(pieces(f"{FIRST}, {SECOND}")), True),
+    ("a step without its second piece", step(pieces(FIRST)), False),
+    ("a step with its pieces exchanged", step(pieces(f"{SECOND}, {FIRST}")), False),
+    ("the first piece, beside a wrong one", piece(f"{FIRST}, {FIRST}", 0, 1), True),
+    ("the wrong one", piece(f"{FIRST}, {FIRST}", 1, 2), False),
     ("no reason for one invariant of the model", step("invs := [.case exclusive]"), False),
     ("no frame", step("frames := []"), False),
     ("a disabled branch as proof of a step", step("live := .leaf (.pick [.at 0])"), False),

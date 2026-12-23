@@ -74,15 +74,19 @@ def leaves (limit : Int) (o : Nat) (a b : Sv) (turn : Int) : Landing :=
     .leaf (.keep [yes] [a, b, .val (.int turn), .lin 1 [(1, 3)]] [.case (by3 o ok ok ok), yes]),
     .leaf (.drop [] yes ok [.case (by3 o ok ok ok), yes])]
 
-def stepRun (limit : Int) : Cert Landing := .any [
+def firstSteps (limit : Int) : Cert Landing :=
   .move (.split 0) [
     .done (waits 1 (.val waiting) (.cell 1)),
     .move (.split 2) [.done (enters 1 (.val critical) (.cell 1)), .off],
-    .done (leaves limit 1 (.val idle) (.cell 1) 2)],
+    .done (leaves limit 1 (.val idle) (.cell 1) 2)]
+
+def secondSteps (limit : Int) : Cert Landing :=
   .move (.split 1) [
     .done (waits 0 (.cell 0) (.val waiting)),
     .move (.split 2) [.off, .done (enters 0 (.cell 0) (.val critical))],
-    .done (leaves limit 0 (.cell 0) (.val idle) 1)]]
+    .done (leaves limit 0 (.cell 0) (.val idle) 1)]
+
+def stepRun (limit : Int) : Cert Landing := .any [firstSteps limit, secondSteps limit]
 
 def exclusive : Case Unit := by3 0 (by3 1 ok ok ok) (by3 1 ok ok ok)
   (by3 1 ok ok (by2 2 (never 1) (never 1)))

@@ -45,7 +45,11 @@ def guarded : Total := .call (.cond (each3 0)
 /-- A goal for actions: the state satisfies function 0 of the model, for the given reason. -/
 def positive : Ctx → Sv → Why → Bool := fun x s w => w.check T [] x .model 0 true s
 
-def runs (x : Ctx) (env : List Sv) (a : Act) (t : Cert Why) : Bool := check T positive 64 x [] 64 env a t
+def runs (x : Ctx) (env : List Sv) (a : Act) (t : Cert Why) (hole : Holes := noHoles) : Bool :=
+  check T positive hole 64 x [] 64 env a t
+
+/-- Holes filled by `subs`. Those from `a` up to `b` are checked. -/
+def fills (subs : List (Cert Why)) (a b : Nat) : Holes := filled T positive subs a b
 
 /-- Two branches. Only the first has a guard. -/
 def forked : Act := .arms [.require (.call 0 [.var 0]) (.ret (.var 0)), .ret (.var 0)]

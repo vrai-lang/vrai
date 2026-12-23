@@ -57,6 +57,8 @@ inductive Cert (δ : Type) where
   | off
   /-- The action ends here with a state. -/
   | done (d : δ)
+  /-- Another certificate goes on here. `Holes` says whether it is accepted. -/
+  | hole (i : Nat)
 
 /-- What is still to do with a result: an action for each, innermost first, with its fuel. -/
 abbrev Stack := List (Nat × List Sv × Act)
@@ -156,17 +158,24 @@ def checkAct (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
     | _ => false
   | .unused => false
 
-/-- `n` is the fuel of the action, as in `interp`. The first argument bounds the depth of the
+/-- Judges a hole by its number and by what is left to check there. -/
+abbrev Holes := Ctx → Stack → Nat → List Sv → Act → Nat → Bool
+
+/-- A certificate without holes. -/
+def noHoles : Holes := fun _ _ _ _ _ _ => false
+
+/-- `n` is the fuel of the action, as in `interp`. The first number bounds the depth of the
 certificate. -/
-def check : Nat → Ctx → Stack → Nat → List Sv → Act → Cert δ → Bool
+def check (hole : Holes) : Nat → Ctx → Stack → Nat → List Sv → Act → Cert δ → Bool
   | 0, _, _, _, _, _, _ => false
   | k + 1, x, s, n, env, a, t => match t with
     | .move m kids => match m.open T x with
-      | some xs => zipAll (fun y t => check k y s n env a t) xs kids
+      | some xs => zipAll (fun y t => check hole k y s n env a t) xs kids
       | none => false
+    | .hole i => hole x s n env a i
     | t => match n with
       | 0 => false
-      | n + 1 => checkAct T goal (check k) x s n env t a
+      | n + 1 => checkAct T goal (check hole k) x s n env t a
 end
 
 /-! ## Soundness -/
@@ -472,7 +481,10 @@ theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T
   | unused => cases h
 
 /-- An accepted action neither faults nor reaches a gap, and every state it gives satisfies `Q`. -/
-theorem check_sound (sound : GoalSound T goal Q) : ∀ {k}, Checks T Q (check T goal k)
+theorem check_sound (sound : GoalSound T goal Q) {hole : Holes}
+    (holes : ∀ {x s n env a i ρ}, x.Valid T ρ → hole x s n env a i = true →
+      Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s)) :
+    ∀ {k}, Checks T Q (check T goal hole k)
   | 0, _, _, _, _, _, _, _, _, h => by cases h
   | k + 1, x, s, n, env, a, t, ρ, v, h => by
     unfold check at h
@@ -481,11 +493,183 @@ theorem check_sound (sound : GoalSound T goal Q) : ∀ {k}, Checks T Q (check T 
       · rename_i xs e
         obtain ⟨y, m, v'⟩ := open_sound e v
         obtain ⟨t, h⟩ := zipAll_mem h y m
-        exact check_sound sound (k := k) v' h
+        exact check_sound sound holes (k := k) v' h
       · cases h
+    · exact holes v h
     · split at h
       · cases h
-      · exact act_sound sound (check_sound sound (k := k)) v h
+      · exact act_sound sound (check_sound sound holes (k := k)) v h
+end
+
+/-! ## A certificate in pieces -/
+
+section
+variable {δ : Type} {T : Tables} {goal : Ctx → Sv → δ → Bool}
+
+/-- What the first two checkers accept, the third does. -/
+def Meets (r₁ r₂ r₃ : Checker δ) : Prop :=
+  ∀ {x s n env a t}, r₁ x s n env a t = true → r₂ x s n env a t = true → r₃ x s n env a t = true
+
+theorem zipAll_meet {α β} {f g h : α → β → Bool} (m : ∀ {a b}, f a b = true → g a b = true → h a b = true) :
+    ∀ {as bs}, zipAll f as bs = true → zipAll g as bs = true → zipAll h as bs = true
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => by cases h
+  | _ :: _, [], h, _ => by cases h
+  | _ :: _, _ :: _, h₁, h₂ => by
+    simp only [zipAll, Bool.and_eq_true] at *
+    exact ⟨m h₁.1 h₂.1, zipAll_meet m h₁.2 h₂.2⟩
+
+theorem maps_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n env d a kid}
+    (h₁ : checkMaps T r₁ x s n env d a kid = true) (h₂ : checkMaps T r₂ x s n env d a kid = true) :
+    checkMaps T r₃ x s n env d a kid = true := by
+  unfold checkMaps at *
+  split at h₁ <;> try contradiction
+  split at h₁ <;> try contradiction
+  rename_i e
+  simp only [e] at h₂ ⊢
+  split at h₁ <;> try contradiction
+  rename_i e₁ e₂
+  simp only [e₁, e₂, Bool.and_eq_true] at h₁ h₂ ⊢
+  exact ⟨h₁.1, h₁.2.1, m h₁.2.2 h₂.2.2⟩
+
+theorem any_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n env d a t}
+    (h₁ : checkAny T r₁ x s n env d a t = true) (h₂ : checkAny T r₂ x s n env d a t = true) :
+    checkAny T r₃ x s n env d a t = true := by
+  unfold checkAny at *
+  split at h₁
+  · dsimp only at h₂ ⊢
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e, Bool.and_eq_true] at h₁ h₂ ⊢
+    exact ⟨h₁.1, m h₁.2 h₂.2⟩
+  · exact maps_meet m h₁ h₂
+  · dsimp only at h₂ ⊢
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e] at h₂ ⊢
+    exact zipAll_meet m h₁ h₂
+  · cases h₁
+
+theorem act_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n env t a}
+    (h₁ : checkAct T goal r₁ x s n env t a = true) (h₂ : checkAct T goal r₂ x s n env t a = true) :
+    checkAct T goal r₃ x s n env t a = true := by
+  cases a with
+  | ret e =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e] at h₂ ⊢
+    cases s with
+    | nil => exact h₁
+    | cons f s => exact m h₁ h₂
+  | require e a =>
+    cases t
+    case guard =>
+      simp only [checkAct, Bool.and_eq_true] at *
+      exact ⟨h₁.1, m h₁.2 h₂.2⟩
+    all_goals
+      simp only [checkAct] at *
+      cases e : (sev (T .model) x.cube n env e).bind (Sv.truth x.cube) with
+      | ok b => simp only [e] at h₁ h₂ ⊢; cases b <;> first | exact h₁ | exact m h₁ h₂
+      | _ => simp only [e] at h₁; cases h₁
+  | let_ e a =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e] at h₂ ⊢
+    exact m h₁ h₂
+  | ite e a b =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    all_goals
+      rename_i e
+      simp only [e] at h₂ ⊢
+      exact m h₁ h₂
+  | any d a => exact any_meet (r₁ := r₁) (r₂ := r₂) (r₃ := r₃) m h₁ h₂
+  | arms as =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    exact zipAll_meet m h₁ h₂
+  | call f args =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    rename_i e₁ e₂
+    simp only [e₁, e₂] at h₂ ⊢
+    exact m h₁ h₂
+  | bind a b => exact m (t := t) h₁ h₂
+  | match_ part e arms =>
+    simp only [checkAct] at *
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e] at h₂ ⊢
+    split at h₁ <;> try contradiction
+    · rename_i e; simp only [e] at h₂ ⊢; exact m h₁ h₂
+    · exact h₁
+  | unused => cases h₁
+
+/-- The same certificate, checked twice with different holes left open. -/
+theorem check_meet {h₁ h₂ h₃ : Holes}
+    (m : ∀ {x s n env a i}, h₁ x s n env a i = true → h₂ x s n env a i = true → h₃ x s n env a i = true) :
+    ∀ {k}, Meets (check T goal h₁ k) (check T goal h₂ k) (check T goal h₃ k)
+  | 0, _, _, _, _, _, _, h, _ => by cases h
+  | k + 1, x, s, n, env, a, t, l, r => by
+    unfold check at *
+    cases t
+    case move =>
+      dsimp only at *
+      split at l <;> try contradiction
+      rename_i e
+      simp only [e] at r ⊢
+      exact zipAll_meet (check_meet m (k := k)) l r
+    case hole => exact m l r
+    all_goals
+      cases n with
+      | zero => cases l
+      | succ n =>
+        exact act_meet (r₁ := check T goal h₁ k) (r₂ := check T goal h₂ k) (r₃ := check T goal h₃ k)
+          (check_meet m (k := k)) l r
+
+/-- Hole `i` is filled by the certificate at that place, which has no holes. Those from `a` up to `b` are
+checked, and any other is only looked up. -/
+def filled (T : Tables) (goal : Ctx → Sv → δ → Bool) (subs : List (Cert δ)) (a b : Nat) : Holes :=
+  fun x s n env act i => match nth subs i with
+    | some t => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal noHoles deep x s n env act t
+    | none => false
+
+theorem filled_meet {subs : List (Cert δ)} {a b c x s n env act i}
+    (h₁ : filled T goal subs a b x s n env act i = true) (h₂ : filled T goal subs b c x s n env act i = true) :
+    filled T goal subs a c x s n env act i = true := by
+  unfold filled at *
+  split at h₁ <;> try contradiction
+  rename_i e
+  simp only [e, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff] at h₂ ⊢
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff] at h₁
+  rcases h₁ with h₁ | h₁
+  · rcases h₂ with h₂ | h₂
+    · simp only [← Bool.not_eq_true, Nat.ble_eq] at h₁ h₂ ⊢
+      refine .inl ?_
+      omega
+    · exact .inr h₂
+  · exact .inr h₁
+end
+
+section
+variable {δ : Type} {T : Tables} {goal : Ctx → Sv → δ → Bool} {Q : V → Prop}
+
+/-- A certificate whose holes are filled by certificates without holes. -/
+theorem filled_sound (sound : GoalSound T goal Q) {subs a b} (whole : a = 0 ∧ subs.length ≤ b) {k} :
+    Checks T Q (check T goal (filled T goal subs a b) k) := by
+  refine check_sound sound fun {x s n env act i ρ} v h => ?_
+  unfold filled at h
+  split at h
+  · rename_i e
+    have below : i < subs.length := by
+      rw [nth_get] at e
+      exact (List.getElem?_eq_some_iff.mp e).1
+    rw [whole.1, Nat.ble_eq_true_of_le (Nat.zero_le i),
+      Nat.ble_eq_true_of_le (show i + 1 ≤ b from Nat.le_trans below whole.2)] at h
+    exact check_sound sound (hole := noHoles) (fun _ h => by cases h) v h
+  · cases h
 end
 
 end F0.V11.Sym

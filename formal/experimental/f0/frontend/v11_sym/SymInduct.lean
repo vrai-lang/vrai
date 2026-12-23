@@ -118,6 +118,8 @@ structure StepCert where
   frames : List Frame
   /-- Items 1, 4 and 5. -/
   run : Cert Landing
+  /-- What fills the holes of `run`. -/
+  subs : List (Cert Landing) := []
   /-- Item 2. -/
   range : Case Unit
   invs : List Why
@@ -135,14 +137,32 @@ def alive (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) : Live → Bo
     | some f => w.check (tables c.base.prog h) frames x .model f true h.shape
     | none => false
 
-def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
+/-- The source state by itself: items 2 and 3, and the frames. -/
+def stepRest (c : Context) (h : Hint) (t : StepCert) : Bool :=
   let T := tables c.base.prog h
   let x := source c h
   c.steps.isEmpty && (t.frames.all (Frame.decides T) &&
-    (check T (lands c h t.frames) deep x [] budget [h.shape] (.call c.base.next [.var 0]) t.run &&
-      (inRange T c.base x h.shape t.range &&
-        (allTrue T t.frames x h.shape (native c.base.invariants) t.invs &&
-          (!c.base.deadlock || Case.check T (alive c h t.frames) deep x t.live)))))
+    (inRange T c.base x h.shape t.range &&
+      (allTrue T t.frames x h.shape (native c.base.invariants) t.invs &&
+        (!c.base.deadlock || Case.check T (alive c h t.frames) deep x t.live))))
+
+/-- Its successors. The certificates that fill holes `a` to `b` are checked, and `stepRun_join` puts such
+pieces together. -/
+def stepRun (c : Context) (h : Hint) (t : StepCert) (a b : Nat) : Bool :=
+  let T := tables c.base.prog h
+  check T (lands c h t.frames) (filled T (lands c h t.frames) t.subs a b) deep (source c h) [] budget [h.shape]
+    (.call c.base.next [.var 0]) t.run
+
+theorem stepRun_join {c h t a b d} (l : stepRun c h t a b = true) (r : stepRun c h t b d = true) :
+    stepRun c h t a d = true := check_meet filled_meet l r
+
+def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
+  stepRest c h t && stepRun c h t 0 t.subs.length
+
+theorem stepCheck_of {c h t n} (rest : stepRest c h t = true) (run : stepRun c h t 0 n = true)
+    (len : Nat.beq t.subs.length n = true) : stepCheck c h t = true := by
+  cases Nat.eq_of_beq_eq_true len
+  exact (Bool.and_eq_true _ _).mpr ⟨rest, run⟩
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
@@ -172,10 +192,11 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
     ∃ ws, c.base.look v = .ok (ws, none) ∧
       ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
   obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
-  simp only [stepCheck, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨stepless, all, body, range, invs, live⟩ := ok
+  simp only [stepCheck, stepRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨⟨stepless, all, range, invs, live⟩, body⟩ := ok
   have valid := source_valid sat inside preds
-  obtain ⟨ws, ran, each⟩ := check_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all) valid body
+  obtain ⟨ws, ran, each⟩ := filled_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all)
+    ⟨rfl, Nat.le_refl _⟩ valid body
   have step : c.base.transition (h.shape.inst ρ) = .done ws false :=
     (transition_var (p := c.base) (v := h.shape.inst ρ)).trans ran
   refine ⟨ws, look_ok step ?_ ?_, each⟩
@@ -220,9 +241,9 @@ theorem enters_starts {c : Context} {I raw f w} (h : Enters c I f w) :
 
 /-- The model is safe within its constraints and the stated scope. `h`, `frames`, `cert`, `pick` and
 `t` are untrusted. The starts of `c` are a placeholder. -/
-theorem safe {g m scope i} {c : Context} (h : Hint) {frames cert pick t}
+theorem safe {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
     (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
-    (starts : startCheck c h i frames cert pick = true) (body : stepCheck c h t = true) :
+    (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true) :
     SafeC g m scope := by
   obtain ⟨raw, ran, some, initial, v, m, ok⟩ := init_sound starts
   refine ⟨_, Loads.boundC around ran some same, inductionC (h.Inv (tables c.base.prog h))

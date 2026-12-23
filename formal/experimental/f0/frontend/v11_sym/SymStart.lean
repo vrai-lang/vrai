@@ -465,28 +465,46 @@ def nothing : Ctx := ⟨⟨[], []⟩, []⟩
 theorem nothing_valid {T ρ} : nothing.Valid T ρ :=
   ⟨⟨fun _ _ h => (by cases h), fun _ m => (by cases m)⟩, fun _ m => (by cases m)⟩
 
-/-- Every branch of action `i` enters the invariant, and the path `pick` ends in a state that the
-constraints admit. None of them judges a step. -/
-def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
-    (pick : List Pick) : Bool :=
-  let T := tables c.base.prog h
-  c.steps.isEmpty && (frames.all (Frame.decides T) &&
-    (check T (lands c h frames) deep nothing [] budget [] (.call i []) cert &&
-      match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
-      | some s => match s.known nothing.cube with
-        | some v => holds (c.lets none v)
-        | none => false
-      | none => false))
+/-- The path `pick` ends in a state that the constraints admit. None of them judges a step. -/
+def startRest (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (pick : List Pick) : Bool :=
+  c.steps.isEmpty && (frames.all (Frame.decides (tables c.base.prog h)) &&
+    match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
+    | some s => match s.known nothing.cube with
+      | some v => holds (c.lets none v)
+      | none => false
+    | none => false)
 
-theorem init_sound {c : Context} {h : Hint} {i frames cert pick}
-    (ok : startCheck c h i frames cert pick = true) :
+/-- Every branch of action `i` enters the invariant. The certificates that fill holes `a` to `b` are
+checked, and `startRun_join` puts such pieces together. -/
+def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
+    (subs : List (Cert Landing)) (a b : Nat) : Bool :=
+  let T := tables c.base.prog h
+  check T (lands c h frames) (filled T (lands c h frames) subs a b) deep nothing [] budget [] (.call i []) cert
+
+/-- Both. `subs` are the certificates for the holes of `cert`. -/
+def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
+    (pick : List Pick) (subs : List (Cert Landing) := []) : Bool :=
+  startRest c h i frames pick && startRun c h i frames cert subs 0 subs.length
+
+theorem startRun_join {c h i frames cert subs a b d} (l : startRun c h i frames cert subs a b = true)
+    (r : startRun c h i frames cert subs b d = true) : startRun c h i frames cert subs a d = true :=
+  check_meet filled_meet l r
+
+theorem startCheck_of {c h i frames cert pick subs n} (rest : startRest c h i frames pick = true)
+    (run : startRun c h i frames cert subs 0 n = true) (len : Nat.beq subs.length n = true) :
+    startCheck c h i frames cert pick subs = true := by
+  cases Nat.eq_of_beq_eq_true len
+  exact (Bool.and_eq_true _ _).mpr ⟨rest, run⟩
+
+theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
+    (ok : startCheck c h i frames cert pick subs = true) :
     ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
       (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
       ∃ v ∈ raw, c.lets none v = .ok true := by
-  simp only [startCheck, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨stepless, all, cover, path⟩ := ok
-  have good := check_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless all)
-    (nothing_valid (ρ := fun _ => .bool false)) cover
+  simp only [startCheck, startRest, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨⟨stepless, all, path⟩, cover⟩ := ok
+  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless all)
+    ⟨rfl, Nat.le_refl _⟩ (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran
   split at path <;> try contradiction

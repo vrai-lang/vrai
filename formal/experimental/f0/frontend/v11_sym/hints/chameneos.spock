@@ -1,0 +1,20 @@
+impl State {
+    // Every meeting adds one to the counts of two chameneos.
+    fn counted(self) -> Bool {
+        self.total_met(1..=M) == 2 * self.num_meetings
+    }
+
+    fn bounded(self) -> Bool {
+        self.num_meetings <= N && all id: Id { self.chameneoses[id].1 <= self.num_meetings }
+    }
+
+    // A chameneos waits only for a meeting that may still take place.
+    fn waiting(self) -> Bool {
+        self.meeting_place != None ==> self.num_meetings < N
+    }
+}
+
+model hint {
+    ..four;
+    invariants = [State::counted, State::bounded, State::waiting];
+}
