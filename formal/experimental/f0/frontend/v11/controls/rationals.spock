@@ -1,0 +1,10 @@
+// The least box is 1/3. v1.1 orders the pairs (1, 2) and (1, 3), so it refuses this set.
+
+struct Box { r: Rational }
+struct R { boxes: Set<Box> }
+impl R {
+    action init() -> R { R { boxes: {Box { r: Rational::new(1, 2) }, Box { r: Rational::new(1, 3) }} } }
+    action still(self) -> R { self }
+    fn least(self) -> Bool { (choose b in self.boxes { true }).r == Rational::new(1, 2) }
+}
+model least { init = R::init; next = R::still; invariants = [R::least]; }

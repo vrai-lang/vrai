@@ -1,0 +1,30 @@
+// Names that this file shares with the file it imports. A bare `Cs` is read by the expected type,
+// and refused where the linker does not track that type: see controls.py.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+use labels;
+
+type Pc = | Cs | Idle
+
+struct State { mine: Pc, other: labels::Pc }
+
+fn copy(pc: labels::Pc) -> labels::Pc { pc }
+
+impl State {
+    action start() -> State { State { mine: Cs, other: labels::Pc::Cs } }
+    action stay(self) -> State { self }
+    fn get(self) -> labels::Pc { self.other }
+
+    fn differs(self) -> Bool { self.other != Cs }
+    fn holds(self) -> Bool { self.other == Cs && self.mine == Cs }
+    fn chosen(self) -> Bool { match self.other { Cs => false, Out => true } }
+    fn method(self) -> Bool { self.get() != labels::Pc::Out }
+    fn call(self) -> Bool { copy(self.other) != labels::Pc::Out }
+    fn bound(self) -> Bool { all Cs in {self.other} { Cs == labels::Pc::Out } }
+}
+
+model differs { init = State::start; next = State::stay; invariants = [State::differs]; }
+model holds { init = State::start; next = State::stay; invariants = [State::holds]; }
+model chosen { init = State::start; next = State::stay; invariants = [State::chosen]; }
+model untracked { init = State::start; next = State::stay; invariants = [State::method, State::call]; }
+model binder { init = State::start; next = State::stay; invariants = [State::bound]; }
