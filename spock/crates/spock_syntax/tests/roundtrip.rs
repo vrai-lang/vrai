@@ -10,25 +10,8 @@
 mod generate;
 // Use the same independent AST printer for all comparisons. The normal round
 // trip must preserve even legacy syntax. Only the formatter migrates pipes.
-#[path = "roundtrip"]
-mod original {
-    const FLATTEN: bool = false;
-    const MIGRATE: bool = false;
-    pub mod unparse;
-}
-#[path = "roundtrip"]
-mod migrated {
-    const FLATTEN: bool = true;
-    const MIGRATE: bool = true;
-    pub mod unparse;
-}
-#[path = "roundtrip"]
-mod formatted {
-    const FLATTEN: bool = true;
-    const MIGRATE: bool = false;
-    pub mod unparse;
-}
-use original::unparse;
+#[path = "roundtrip/unparse.rs"]
+mod unparse;
 
 use spock_syntax::{format, parse};
 use std::{
@@ -63,7 +46,7 @@ impl Tally {
         let Ok(tree) = parse(source) else { return };
         self.parsed += 1;
         let before = tree.shape();
-        match unparse::file(&tree) {
+        match unparse::ORIGINAL.file(&tree) {
             Err(unparse::Unprintable(why)) => self.unprintable.push(format!("{name}: {why}")),
             Ok(printed) => match parse(&printed) {
                 Err(e) => self.mismatches.push(format!(
@@ -131,10 +114,9 @@ impl Tally {
 // Canonicalize both trees independently of fmt: a comment can keep a
 // redundant choice intact. Compare the full print, including every arm.
 fn formatter_matches(tree: &spock_syntax::ast::File, formatted: &spock_syntax::ast::File) -> bool {
-    match (migrated::unparse::file(tree), formatted::unparse::file(formatted)) {
+    match (unparse::MIGRATED.file(tree), unparse::FORMATTED.file(formatted)) {
         (Ok(expected), Ok(actual)) => actual == expected,
-        (Err(migrated::unparse::Unprintable(reason)), _)
-        | (_, Err(formatted::unparse::Unprintable(reason))) => {
+        (Err(unparse::Unprintable(reason)), _) | (_, Err(unparse::Unprintable(reason))) => {
             eprintln!("could not print canonical tree: {reason}");
             false
         }
@@ -424,7 +406,7 @@ fn generated_trees_round_trip() {
         let mut unprintable = std::collections::BTreeMap::<String, usize>::new();
         for i in 0..count {
             let tree = generate::Gen { rng: &mut rng }.file();
-            let source = match unparse::file(&tree) {
+            let source = match unparse::ORIGINAL.file(&tree) {
                 Ok(source) => source,
                 Err(unparse::Unprintable(why)) => {
                     *unprintable.entry(why).or_default() += 1;
