@@ -149,8 +149,8 @@ impl Inputs {
         program.files = local.names.files.clone();
         // Reproduce the selected lowering on both snapshot and original at every recheck.
         #[cfg(feature = "experimental-p2-capture")]
-        if env.contains_key("VRAI_P2_TERMINAL") {
-            program = program.terminal_choice()?;
+        if let Some(mode) = env.get("VRAI_P2_TERMINAL") {
+            program = crate::certified_strict::search::terminal_program(&program, mode)?;
         }
         program.validate()?;
         ensure!(program.total_actions == program.compute_total_actions(), "derived actions differ");
@@ -358,26 +358,46 @@ impl Frozen {
         if let Some(checker) = &frozen.checker {
             frozen.provider = checker.select(&frozen)?;
         }
-        // Keep P2's recording experiment separate from the signed handshake installation.
-        #[cfg(feature = "experimental-handshake-installed")]
-        let terminal = super::checker::Contract::Handshake;
-        #[cfg(all(
-            feature = "experimental-p2-installed",
-            not(feature = "experimental-handshake-installed")
-        ))]
-        let terminal = super::checker::Contract::Recording;
-        // Never inherit this marker from the caller or retry after a lowering failure.
+        // Preflight selects the provider before lowering. Neither the mode nor the
+        // source identity is inherited from the caller. Failure has no second route.
         #[cfg(feature = "experimental-p2-installed")]
-        if frozen.provider == Some(terminal)
-            && frozen.inputs.program.model.deadlock
-            && crate::certified_strict::search::reviewed_closure(
-                &frozen.selection.model,
-                frozen.graph_digest(&frozen.selection.entry)?.as_str(),
-            )
         {
-            frozen.inputs.program = frozen.inputs.program.terminal_choice()?;
-            frozen.env.insert("VRAI_P2_TERMINAL".into(), "1".into());
-            frozen.check_snapshot()?;
+            use crate::certified_strict::search::checker::Contract;
+            #[cfg(feature = "experimental-handshake-installed")]
+            let handshake = Contract::Handshake;
+            #[cfg(not(feature = "experimental-handshake-installed"))]
+            let handshake = Contract::Recording;
+            let graph = frozen.graph_digest(&frozen.selection.entry)?;
+            let mode = match (frozen.inputs.program.model.deadlock, frozen.selection.model.as_str())
+            {
+                (true, name)
+                    if frozen.provider == Some(handshake)
+                        && crate::certified_strict::search::reviewed_closure(
+                            name,
+                            graph.as_str(),
+                        ) =>
+                {
+                    Some("1")
+                }
+                #[cfg(feature = "experimental-quantified-installed")]
+                (false, "three_rms")
+                    if frozen.provider == Some(Contract::Recording)
+                        && frozen.selection.entry == "tcommit.spock"
+                        && graph.as_str()
+                            == "49bdc2f8876f9ad784aefeae79dec51afaf32e825cf4b2f372488c120ec14bff" =>
+                {
+                    Some("quantified")
+                }
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                frozen.inputs.program = crate::certified_strict::search::terminal_program(
+                    &frozen.inputs.program,
+                    mode,
+                )?;
+                frozen.env.insert("VRAI_P2_TERMINAL".into(), mode.into());
+                frozen.check_snapshot()?;
+            }
         }
         Ok(frozen)
     }

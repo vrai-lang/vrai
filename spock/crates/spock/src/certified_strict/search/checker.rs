@@ -168,6 +168,13 @@ impl Checker {
             command = self.command(work, "handshake/handshake.py");
             command.arg(input.as_str()).arg(serde_json::to_string(&capture.observed.identity)?);
         }
+        // Only the pinned quantified lowering needs P2's revised Alias module.
+        // Keep B0, handshake and deadlock on their original proof dependencies.
+        #[cfg(feature = "experimental-multi-issuer")]
+        if capture.frozen.env.get("VRAI_P2_TERMINAL").is_some_and(|mode| mode == "quantified") {
+            ensure!(capture.contract() == Some(Contract::Recording), "wrong quantified issuer");
+            command = self.command(work, "quantified/rust_search_check.py");
+        }
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
         let log = String::from_utf8_lossy(&output.stderr);

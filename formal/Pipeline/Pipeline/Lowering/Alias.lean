@@ -153,10 +153,12 @@ theorem eval_renameE (c : Cfg) (e : Expr) (σ : Var → Var) (δ : FnEnv) (ρ : 
     simp only [renameE, evalM, hb, ihe]
   | _ => simp only [renameE, evalM, Function.comp_apply, *]
 
+mutual
+/-- Structural recursion keeps substitution under choices reducible by the kernel. -/
 def renameA (σ : Var → Var) : Action → Action
   | .ret e => .ret (renameE σ e)
   | .req p a => .req (renameE σ p) (renameA σ a)
-  | .any bs => .any (bs.map (renameA σ))
+  | .any bs => .any (renameList σ bs)
   | .letAct x e a =>
     let y := binder σ x (freeA a)
     .letAct y (renameE σ e) (renameA (bind σ x y) a)
@@ -164,13 +166,24 @@ def renameA (σ : Var → Var) : Action → Action
     let y := binder σ x (freeA a)
     .oneOf y (renameE σ d) (renameA (bind σ x y) a)
 
+def renameList (σ : Var → Var) : List Action → List Action
+  | [] => []
+  | a :: as => renameA σ a :: renameList σ as
+end
+
+private theorem renameList_eq_map (σ : Var → Var) (bs : List Action) :
+    renameList σ bs = bs.map (renameA σ) := by
+  induction bs with
+  | nil => rfl
+  | cons a as ih => simp only [renameList, List.map_cons, ih]
+
 theorem eval_renameA (c : Cfg) (a : Action) (σ : Var → Var) (ρ : ValEnv) :
     evalActionM c ρ (renameA σ a) = evalActionM c (ρ ∘ σ) a := by
   induction a using Pipeline.Action.ind generalizing σ ρ with
   | ret e => simp only [renameA, evalActionM, eval_renameE]
   | req p a ih => simp only [renameA, evalActionM, eval_renameE, ih]
   | any bs ih =>
-    simp only [renameA]
+    simp only [renameA, renameList_eq_map]
     induction bs with
     | nil => rfl
     | cons b bs rest =>
@@ -341,5 +354,10 @@ theorem aeqRight_sound {c : Cfg} {D : List Var} {a b : Action} {ρ : ValEnv}
   (.ret (.letIn "t" (.var "missing") (.boolLit true)))
 #guard !aeqRight {} ["self"] (.ret (.letIn "x" (.intLit 7) (.var "x")))
   (.ret (.letIn "t" (.var "self") (.letIn "self" (.intLit 7) (.var "t"))))
+
+-- A compiled guard alone misses failed kernel reduction under a multi-yield call.
+example : renameA (bind id "alias" "key")
+    (.any [.ret (.var "alias"), .ret (.var "alias")]) =
+    .any [.ret (.var "key"), .ret (.var "key")] := by kernel_rfl
 
 end Pipeline.Lowering.Alias

@@ -25,6 +25,20 @@ fn reviewed_closure(model: &str, graph: &str) -> bool {
     model == "mc" && graph == HANDSHAKE_GRAPH
 }
 
+// Parent and child independently lower their own original compiler input.
+#[cfg(feature = "experimental-p2-capture")]
+pub(crate) fn terminal_program(
+    program: &spock_ir::Program,
+    mode: &str,
+) -> Result<spock_ir::Program> {
+    match mode {
+        "1" => Ok(program.terminal_choice()?),
+        #[cfg(feature = "experimental-quantified-installed")]
+        "quantified" => Ok(program.quantified_terminal_choice()?),
+        _ => anyhow::bail!("unsupported terminal mode"),
+    }
+}
+
 impl Frozen {
     // Keep the full transcript for every possible submission, including replay.
     // Other deadlock-enabled sources still run, but cannot submit a cover.

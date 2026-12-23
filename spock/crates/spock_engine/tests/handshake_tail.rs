@@ -142,6 +142,7 @@ fn disabled_engine_refuses_terminal_metadata_instead_of_discarding_it() {
             target: *action,
             call: out.span,
             receiver: args[0].span,
+            argument: None,
         });
     }
     let restored: Program =

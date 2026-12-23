@@ -314,11 +314,11 @@ fn explicit(
     // The strict parent selects terminal expansion and compares the full executed IR.
     #[cfg(feature = "experimental-p2-capture")]
     let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
-        && std::env::var_os("VRAI_P2_TERMINAL").is_some()
+        && let Ok(mode) = std::env::var("VRAI_P2_TERMINAL")
         && !gpu
         && cache.is_none()
     {
-        match loaded.program.terminal_choice() {
+        match crate::certified_strict::search::terminal_program(&loaded.program, &mode) {
             Ok(program) => Loaded { program, ..loaded },
             Err(_) => loaded,
         }
