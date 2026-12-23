@@ -32,33 +32,31 @@ def tables (p : Prog) (h : Hint) : Tables
 def Hint.Inv (T : Tables) (h : Hint) (v : V) : Prop :=
   (∃ ρ, h.cube.Sat ρ ∧ h.shape.inst ρ = v) ∧ ∀ a ∈ h.preds, Tests T a.1 a.2 true v
 
-/-- Do the constraints keep this step, or this start? State constraints ignore the source state. -/
-def lets (c : Context) (_from : Option V) (w : V) : Res Bool := c.base.admits c.filters w
-
-/-- Kept and invariant, or excluded and harmless. -/
+/-- Kept and invariant, or excluded and harmless. `c.lets` judges a start, or a step from a source. The
+checks below refuse a context with step constraints, so for them the source makes no difference. -/
 def Enters (c : Context) (I : V → Prop) (from_ : Option V) (w : V) : Prop :=
-  (lets c from_ w = .ok true ∧ I w) ∨ (lets c from_ w = .ok false ∧ c.base.sound w = true)
+  (c.lets from_ w = .ok true ∧ I w) ∨ (c.lets from_ w = .ok false ∧ c.base.sound w = true)
 
 /-! ## Constraints and slots from predicates -/
 
 theorem holds_of_tests {T : Tables} {p : Program} {f b w} (same : T .model = p.prog)
-    (h : Tests T .model f b w) : p.holds f w = .ok b := by
+    (h : Tests T .model f b w) : p.holds f [w] = .ok b := by
   unfold Tests at h
   rw [same] at h
-  simp only [Program.holds, h]
+  simp only [Program.holds, List.map_cons, List.map_nil, h]
 
 theorem admits_true {T : Tables} {p : Program} {w} (same : T .model = p.prog) :
     ∀ {ks : List Constraint}, (∀ k ∈ ks, Tests T .model k.pred true w) → p.admits ks w = .ok true
   | [], _ => rfl
   | k :: ks, h => by
-    simp only [Program.admits, holds_of_tests same (h k List.mem_cons_self)]
+    simp only [Program.admits, Program.meets, holds_of_tests same (h k List.mem_cons_self)]
     exact admits_true same fun j m => h j (List.mem_cons_of_mem _ m)
 
 theorem tests_of_admits {T : Tables} {p : Program} {w} (same : T .model = p.prog) :
     ∀ {ks : List Constraint}, p.admits ks w = .ok true → ∀ k ∈ ks, Tests T .model k.pred true w
   | [], _, _, m => by cases m
   | j :: ks, h, k, m => by
-    simp only [Program.admits] at h
+    simp only [Program.admits, Program.meets] at h
     split at h
     · rename_i e
       rcases List.mem_cons.mp m with rfl | m
@@ -131,10 +129,10 @@ theorem excluded_sound {T : Tables} {p : Program} {frames x s last ρ} (same : T
       p.admits ks (s.inst ρ) = .ok false
   | [], _, h => by cases h
   | k :: ks, [], h => by
-    simp only [Program.admits, holds_of_tests same (why_sound all v h)]
+    simp only [Program.admits, Program.meets, holds_of_tests same (why_sound all v h)]
   | k :: ks, w :: ws, h => by
     simp only [List.map_cons, excluded, Bool.and_eq_true] at h
-    simp only [Program.admits, holds_of_tests same (why_sound all v h.1)]
+    simp only [Program.admits, Program.meets, holds_of_tests same (why_sound all v h.1)]
     exact excluded_sound same all v h.2
 
 /-- The range check, where the state type states a bound. -/
@@ -167,7 +165,7 @@ abbrev Landing := Case Land
 def lands (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Landing) : Bool :=
   Case.check (tables c.base.prog h) (fun x l => land c h frames x s l) deep x t
 
-theorem lands_sound {c : Context} {h : Hint} {frames from_}
+theorem lands_sound {c : Context} {h : Hint} {frames from_} (stepless : c.steps = [])
     (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
     GoalSound (tables c.base.prog h) (lands c h frames)
       (Enters c (h.Inv (tables c.base.prog h)) from_) := by
@@ -178,14 +176,15 @@ theorem lands_sound {c : Context} {h : Hint} {frames from_}
   | keep ls cells ps =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨lim, seats, fits, ps⟩ := ok
-    refine .inl ⟨admits_true (T := tables c.base.prog h) rfl fun k m => ?_, ?_,
-      allTrue_sound all v ps⟩
+    refine .inl ⟨(Context.lets_stepless stepless _ _).trans
+      (admits_true (T := tables c.base.prog h) rfl fun k m => ?_), ?_, allTrue_sound all v ps⟩
     · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
     · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
   | drop before last range invs =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨out, range, invs⟩ := ok
-    exact .inr ⟨excluded_sound (T := tables c.base.prog h) rfl all v out,
+    exact .inr ⟨(Context.lets_stepless stepless _ _).trans
+        (excluded_sound (T := tables c.base.prog h) rfl all v out),
       sound_of_slots (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
         (of_native (allTrue_sound all v invs)))⟩
 
@@ -467,26 +466,26 @@ theorem nothing_valid {T ρ} : nothing.Valid T ρ :=
   ⟨⟨fun _ _ h => (by cases h), fun _ m => (by cases m)⟩, fun _ m => (by cases m)⟩
 
 /-- Every branch of action `i` enters the invariant, and the path `pick` ends in a state that the
-constraints admit. -/
+constraints admit. None of them judges a step. -/
 def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
     (pick : List Pick) : Bool :=
   let T := tables c.base.prog h
-  frames.all (Frame.decides T) &&
+  c.steps.isEmpty && (frames.all (Frame.decides T) &&
     (check T (lands c h frames) deep nothing [] budget [] (.call i []) cert &&
       match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
       | some s => match s.known nothing.cube with
-        | some v => holds (lets c none v)
+        | some v => holds (c.lets none v)
         | none => false
-      | none => false)
+      | none => false))
 
 theorem init_sound {c : Context} {h : Hint} {i frames cert pick}
     (ok : startCheck c h i frames cert pick = true) :
     ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
       (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
-      ∃ v ∈ raw, lets c none v = .ok true := by
-  simp only [startCheck, Bool.and_eq_true, List.all_eq_true] at ok
-  obtain ⟨all, cover, path⟩ := ok
-  have good := check_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound all)
+      ∃ v ∈ raw, c.lets none v = .ok true := by
+  simp only [startCheck, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨stepless, all, cover, path⟩ := ok
+  have good := check_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless all)
     (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran

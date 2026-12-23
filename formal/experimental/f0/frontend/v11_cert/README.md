@@ -32,7 +32,7 @@ the loader, every successor and every predicate from the source graph.
 | reachable states | `spock check --certificate` | the starts are in the table, and each state is clean and steps into it |
 | slots of successors | `V11Hint`, one lookup for each successor | the state at the slot equals the successor |
 | counterexample | `spock check --json` | it starts, each step is a step, all but the last state are clean, the last fails as named |
-| slot 0 under constraints | `V11Hint` | the constraints exclude the state, and it breaks no invariant |
+| slot 0 under constraints | `V11Hint` | the constraints stop this step, and its target breaks no invariant |
 | cuts of the initial states | `V11Hint` | each piece is what `init` gives for its values, and the pieces meet end to end |
 | places of trace steps | `V11Hint` | the successor at the place equals the next state |
 | rows and layout | `V11Induct`, `V11Hint` | the bridge equations of v1.0.1, and agreement at each row |
@@ -47,9 +47,11 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 
 - `V11Fast`: closure by slot. A slot is a path in the tree of states, written as a number, so the
   kernel fetches one state and compares once. `Fast.safe` concludes `Safe`.
-- `V11FastC`: the same within state constraints. The table holds the admitted states. A successor
-  has a slot in it, or slot 0, and then the kernel checks `outside`: excluded, and clean. Steps
-  and deadlock are judged on the raw model. `FastC.safe` concludes `SafeC`.
+- `V11FastC`: the same within constraints. The table holds the admitted states. A slot is that of one
+  step, from its source to its target: a place in the table, or slot 0, and then the kernel checks
+  `outside`: the constraints stop the step, and the target is clean. So a target can have a place from
+  one source and slot 0 from another, as a step constraint may ask. Steps and deadlock are judged on
+  the raw model. `FastC.safe` concludes `SafeC`.
 - `V11Slice`: names the tree piece by piece, proves contiguous slices in separate files, and
   joins them. Only `Covered.node` builds a larger claim, from two neighbours and the state between
   them, so a gap, an overlap or a wrong order does not typecheck. Each kernel theorem covers at
@@ -61,7 +63,8 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   constraints. `AroundC` holds for every run of `init`. So it needs no initial state, and the
   context it is stated for may have any placeholder as its starts.
 - `V11Span`: checks a trace in spans of consecutive steps that join only end to end. A trace may
-  have no step. `replayed` concludes `Violation`.
+  have no step. `replayed` concludes `Violation`. `replayedC` also checks that the constraints let the
+  whole trace through, and concludes `ViolationC`.
 - `V11Induct`: `Induct.inductionSafe` proves `Safe` from any invariant of v1.1 values.
   `Induct.agrees` carries a v1.0.1 symbolic proof over through `V11Agree`.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
@@ -145,12 +148,15 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
   `lamport_mutex::three_procs` has 724,274 and `ewd998::small` 1,520,618; `boulanger::three_procs`
   and `checkpoint_coordination::three` were stopped at 4 million. `bakery::two_procs` has 655,200
   initial states.
-- A model with constraints and a violation has no method here. `v11/` has one.
+- Under constraints a trace counts only if they let every state of it through, the last one included.
+  The engine can end its trace in a state that they exclude, and then `V11Hint` refuses the trace.
+- `prepare` refuses `step_constraints`, so no model with one is proved. `controls.py` tests the slots
+  and traces of such models on contexts that it makes with the loader.
 - `V11Load` needs an `init` that comes to a choice before any guard or branch.
 - The cost is evaluation, about 0.02 to 0.5 CPU seconds a state. Slots remove the lookup and do
   not make the evaluator faster.
-- Every trace proved here ends in a broken invariant. The check also takes deadlocks and faults, but no
-  corpus trace or control exercises that here.
+- Every corpus trace proved here ends in a broken invariant. The check also takes deadlocks, which one
+  control exercises, and faults, which none does.
 - A symbolic rule takes part only if its rows are integers and tables of integers or bare
   constructors, and if v1.0.1 has the rule.
 - `expect`, liveness, step properties and refinement are outside `Safe`, as in `v11/`.

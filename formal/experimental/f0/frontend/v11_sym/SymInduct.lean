@@ -66,43 +66,43 @@ theorem look_ok {p : Program} {v ws} (ran : p.transition v = .done ws false)
 
 /-! ## Induction under constraints -/
 
-theorem within_admits {c : Context} {v} (h : Within c.base c.filters v) : lets c none v = .ok true := by
-  cases h <;> assumption
+theorem within_lets {c : Context} {v} (h : c.Within v) : c.lets none v = .ok true :=
+  Context.lets_none.trans h.admits
 
 /-- Induction over the states that the constraints admit. Without constraints that is all of them,
 and `Enters` then leaves only its first case. -/
 theorem inductionC {c : Context} (I : V → Prop)
-    (real : ∃ v ∈ c.base.starts, lets c none v = .ok true)
+    (real : ∃ v ∈ c.base.starts, c.lets none v = .ok true)
     (initial : ∀ v ∈ c.base.starts, Enters c I none v)
-    (step : ∀ v, lets c none v = .ok true → I v →
+    (step : ∀ v, c.lets none v = .ok true → I v →
       ∃ ws, c.base.look v = .ok (ws, none) ∧ ∀ w ∈ ws, Enters c I (some v) w) : c.Safe := by
-  have kept : ∀ {f w}, Enters c I f w → lets c f w = .ok true → I w := by
+  have kept : ∀ {f w}, Enters c I f w → c.lets f w = .ok true → I w := by
     intro f w h ok
     rcases h with h | h
     · exact h.2
     · rw [h.1] at ok; cases ok
-  by_cases none_ : c.filters = []
+  by_cases none_ : c.constraints = []
   · obtain ⟨p, ks⟩ := c
     cases none_
     exact inductionSafe I (fun v m => kept (initial v m) rfl) fun v i =>
       let ⟨ws, l, k⟩ := step v rfl i
       ⟨ws, l, fun w m => kept (k w m) rfl⟩
-  · have edge : ∀ {f w}, Enters c I f w → Boundary c.base c.filters w :=
+  · have edge : ∀ {f w}, Enters c I f w → c.Boundary f w :=
       fun h => h.elim (.inl ·.1) .inr
-    have after : ∀ v, lets c none v = .ok true → I v → ∀ w ∈ c.base.edges v, Enters c I (some v) w := by
+    have after : ∀ v, c.lets none v = .ok true → I v → ∀ w ∈ c.base.edges v, Enters c I (some v) w := by
       intro v ok i w m
       obtain ⟨ws, l, k⟩ := step v ok i
       simp only [Program.edges, l, mem_dedup] at m
       exact k w m
-    have inside : ∀ v, Within c.base c.filters v → I v := by
+    have inside : ∀ v, c.Within v → I v := by
       intro v h
       induction h with
       | start m ok => exact kept (initial _ m) ok
-      | step r m ok ih => exact kept (after _ (within_admits r) ih _ m) ok
+      | step r m ok ih => exact kept (after _ (within_lets r) ih _ m) ok
     rw [Context.filtered none_]
     refine ⟨real, fun v m => edge (initial v m), fun v h => ⟨?_, fun w m =>
-      edge (after v (within_admits h) (inside v h) w m)⟩⟩
-    obtain ⟨ws, l, _⟩ := step v (within_admits h) (inside v h)
+      edge (after v (within_lets h) (inside v h) w m)⟩⟩
+    obtain ⟨ws, l, _⟩ := step v (within_lets h) (inside v h)
     simp only [Program.diagnostic, l]
 
 /-! ## The step -/
@@ -138,17 +138,17 @@ def alive (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) : Live → Bo
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
   let T := tables c.base.prog h
   let x := source c h
-  t.frames.all (Frame.decides T) &&
+  c.steps.isEmpty && (t.frames.all (Frame.decides T) &&
     (check T (lands c h t.frames) deep x [] budget [h.shape] (.call c.base.next [.var 0]) t.run &&
       (inRange T c.base x h.shape t.range &&
         (allTrue T t.frames x h.shape (native c.base.invariants) t.invs &&
-          (!c.base.deadlock || Case.check T (alive c h t.frames) deep x t.live))))
+          (!c.base.deadlock || Case.check T (alive c h t.frames) deep x t.live)))))
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
 
 theorem source_valid {c : Context} {h : Hint} {ρ} (sat : h.cube.Sat ρ)
-    (ok : lets c none (h.shape.inst ρ) = .ok true)
+    (ok : c.lets none (h.shape.inst ρ) = .ok true)
     (preds : ∀ a ∈ h.preds, Tests (tables c.base.prog h) a.1 a.2 true (h.shape.inst ρ)) :
     (source c h).Valid (tables c.base.prog h) ρ := by
   refine ⟨sat, fun g m => ?_⟩
@@ -158,7 +158,7 @@ theorem source_valid {c : Context} {h : Hint} {ρ} (sat : h.cube.Sat ρ)
   rcases m with m | m
   · simp only [limits, native, List.mem_map] at m
     obtain ⟨_, ⟨k, m, rfl⟩, rfl⟩ := m
-    exact tests_of_admits (T := tables c.base.prog h) rfl ok k m
+    exact tests_of_admits (T := tables c.base.prog h) rfl (Context.lets_none.symm.trans ok) k m
   · exact preds a m
 
 theorem transition_var {p : Program} {v} :
@@ -168,14 +168,14 @@ theorem transition_var {p : Program} {v} :
   rfl
 
 theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v}
-    (inside : lets c none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
+    (inside : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
     ∃ ws, c.base.look v = .ok (ws, none) ∧
       ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
   obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
-  simp only [stepCheck, Bool.and_eq_true, List.all_eq_true] at ok
-  obtain ⟨all, body, range, invs, live⟩ := ok
+  simp only [stepCheck, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨stepless, all, body, range, invs, live⟩ := ok
   have valid := source_valid sat inside preds
-  obtain ⟨ws, ran, each⟩ := check_sound (lands_sound (from_ := some (h.shape.inst ρ)) all) valid body
+  obtain ⟨ws, ran, each⟩ := check_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all) valid body
   have step : c.base.transition (h.shape.inst ρ) = .done ws false :=
     (transition_var (p := c.base) (v := h.shape.inst ρ)).trans ran
   refine ⟨ws, look_ok step ?_ ?_, each⟩
@@ -202,12 +202,15 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
 
 /-! ## The theorem -/
 
-theorem lets_starts {c : Context} {raw f w} : lets (Loads.startAt c raw) f w = lets c f w := by
+theorem meets_starts {p : Program} {s vs} : ∀ ks : List Constraint,
+    Program.meets { p with starts := s } vs ks = p.meets vs ks
+  | [] => rfl
+  | k :: ks => by simp only [Program.meets, meets_starts ks]; rfl
+
+theorem lets_starts {c : Context} {raw f w} : (Loads.startAt c raw).lets f w = c.lets f w := by
   obtain ⟨p, ks⟩ := c
-  change Program.admits { p with starts := compact raw } ks w = p.admits ks w
-  induction ks with
-  | nil => rfl
-  | cons k ks ih => simp only [Program.admits, ih]; rfl
+  simp only [Loads.startAt, Context.lets, Program.admits, meets_starts]
+  rfl
 
 theorem enters_starts {c : Context} {I raw f w} (h : Enters c I f w) :
     Enters (Loads.startAt c raw) I f w := by

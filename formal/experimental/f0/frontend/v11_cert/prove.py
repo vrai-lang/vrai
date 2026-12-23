@@ -172,6 +172,8 @@ example : {self.statement(outcome)} := _root_.result
         found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
         if found["scope"][0] != self.scope:
             raise ValueError(("scope differs from the ledger", found["scope"]))
+        if (found["constraints"][0] or "-") != self.constraints:
+            raise ValueError(("constraints differ from the ledger", found["constraints"]))
         steps = int(found["trace"][0]) - 1
         places = json.loads((self.dir / "places.json").read_text())
         self.record.update(states=steps + 1, failure=":".join(map(str, json.loads(found["trace"][1]))))
@@ -189,20 +191,23 @@ def failure : SourceSem.Failure := failure% "cert.json"
         joined = "span0" if cuts else "Span.none"  # an initial state can fail
         for i, n in cuts[1:]:
             joined = f"(Span.join (n := {i}) (k := {n}) {joined} span{i})"
+        under = self.constraints != "-"
+        checked = f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%"
+        bound = self.BOUNDC if under else self.BOUND
         proof = self.result("The engine's trace is a violation: it starts, steps and fails as stated.",
-                            ".violation trace failure", "violationC_of_violation (replayed "
-                            f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%)")
+                            ".violation trace failure", f"replayedC {checked} kernel_rfl%" if under
+                            else f"violationC_of_violation (replayed {checked})")
         self.parts = max(1, len(cuts))
         if len(cuts) <= 2:
-            self.module("Proof", ["start"], data + self.BOUND + "".join(span(*c) for c in cuts) + proof)
+            self.module("Proof", ["start"], data + bound + "".join(span(*c) for c in cuts) + proof)
         else:
             self.module("Data", ["start"], data)
-            self.module("Loaded", ["Data"], f"import Data\n{HEADER}\n{self.BOUND}", 2)
+            self.module("Loaded", ["Data"], f"import Data\n{HEADER}\n{bound}", 2)
             for i, n in cuts:
                 self.module(f"Span{i}", ["Data"], f"import Data\n{HEADER}{span(i, n)}", 1)
             self.module("Proof", ["Loaded", *(f"Span{i}" for i, _ in cuts)],
                         "import Loaded\n" + "".join(f"import Span{i}\n" for i, _ in cuts) + HEADER + proof)
-        self.audit(".violation trace failure", ["F0.V11.replayed"],
+        self.audit(".violation trace failure", ["F0.V11.replayedC" if under else "F0.V11.replayed"],
                    'example : trace = (trace% "cert.json") := rfl\n'
                    'example : failure = (failure% "cert.json") := rfl\n')
         self.record["claims"] = "violation"

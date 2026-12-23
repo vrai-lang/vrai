@@ -45,7 +45,7 @@ elab "loadWithoutRun%" : term => do
     unless (← calls.get) == 1 do throwError "expected one run"
     mkLambdaFVars #[r] body
 
-def loadR : Runs → F0.Loading.Plan → String → List String → Load (Program × List Nat) :=
+def loadR : Runs → F0.Loading.Plan → String → List (FilterKind × String) → Load (Program × List Nat) :=
   loadWithoutRun%
 
 theorem load_run : loadWith = loadR initial := rfl
@@ -113,7 +113,7 @@ def readCR (r : Runs) (g : Surface.Graph) (m : String) : Except Refusal Context 
     .error (.admission "graph identity") else
   match prepare g m with
   | .error e => .error (.admission e)
-  | .ok (p, fs) => wrapC fs (loadR r p m (fs.map (·.name)))
+  | .ok (p, fs) => wrapC fs (loadR r p m (fs.map fun f => (f.kind, f.name)))
 
 theorem readC_run {g m} : readC g m = readCR initial g m := by
   unfold readC readCR
@@ -125,7 +125,7 @@ theorem readC_run {g m} : readC g m = readCR initial g m := by
     | ok x =>
       obtain ⟨p, fs⟩ := x
       simp only [load_run]
-      cases loadR initial p m (fs.map (·.name)) <;> rfl
+      cases loadR initial p m (fs.map fun f => (f.kind, f.name)) <;> rfl
 
 /-- `c` with the starts that a run gives. The starts already in `c` are a placeholder. -/
 def startAt (c : Context) (raw : List V) : Context :=
@@ -145,9 +145,9 @@ def AroundC (g : Surface.Graph) (m : String) (c : Context) (i : Nat) : Prop :=
 /-- `AroundC` from what the kernel can compute. With `r` a variable, both sides of `loads` stop
 at the same match on its run. `fs` are the constraints as the source names them. -/
 theorem aroundC {g m i} {c : Context} (fs : List Filter)
-    (kept : attach fs (c.filters.map (·.pred)) = some c.filters)
+    (kept : attach fs (c.constraints.map (·.pred)) = some c.constraints)
     (loads : ∀ r, readCR r g m =
-      wrapC fs (finish c.base (c.filters.map (·.pred)) (r c.base.prog i))) :
+      wrapC fs (finish c.base (c.constraints.map (·.pred)) (r c.base.prog i))) :
     AroundC g m c i := by
   intro r
   rw [loads]
@@ -298,7 +298,6 @@ theorem ran {p c i} {all : List V} {n k : Nat} (at_ : focus p budget [] [] (.cal
 /-! ## Terms for proof files -/
 
 deriving instance ToExpr for Choice
-deriving instance ToExpr for Filter
 
 /-- The place of `init` among the actions. `Around` and `AroundC` check it. -/
 def initOf (g : Surface.Graph) (m : String) : Option Nat :=

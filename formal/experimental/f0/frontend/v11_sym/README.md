@@ -29,11 +29,13 @@ writes certificates yet, and no corpus model is proved here.**
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
 - In `Total` a condition that failed is recorded as itself with the value `false`, at the fuel of the
   parts, not as a negation.
-- `lets` in `SymStart` reads the constraints of the base commit. When the shared constraint API of
-  lane W10-1 lands, that definition and the lemmas on `admits` are what must follow it.
+- `Enters` and `inductionC` are about `Context.lets`, so about both kinds of constraint. `startCheck`
+  and `stepCheck` refuse a context with a step constraint, and `lands_sound` needs that there is none.
 
 ## Limits
 
+- A model with `step_constraints` has no symbolic proof here. A landing would have to show a predicate of
+  two states, and there is no rule for that.
 - An operator without a rule of its own is evaluated only on known arguments. Elsewhere `sev` asks
   for a split or is stuck, and then the proof fails.
 - The checks are sound and not complete. A control that ends in `false` shows that this certificate

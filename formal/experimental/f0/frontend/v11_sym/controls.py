@@ -192,6 +192,11 @@ HINT, STEP = f"(hint {LIMIT})", f"(stepCert {LIMIT})"
 AFTER = "(.con 0 [phases (.val waiting) (.cell 1), .cell 2, .cell 3])"
 
 
+# The same constraint once more, now as one that judges a step. No check here covers that kind.
+STEPPED = ("{ context with constraints := context.constraints ++ context.constraints.map fun k => "
+           "{ k with source := { k.source with kind := .step } } }")
+
+
 def start(cert: str = "startCert", pick: str = "pick", hint: str = HINT) -> str:
     return f"startCheck context {hint} place [turnOnly] {cert} {pick}"
 
@@ -228,6 +233,8 @@ RELAY = [
     ("no frame", step("frames := []"), False),
     ("a disabled branch as proof of a step", step("live := .leaf (.pick [.at 0])"), False),
     ("`terminal`, which the model does not set", step("live := .leaf (.terminal yes)"), False),
+    ("a start under a step constraint", start().replace("context", STEPPED, 1), False),
+    ("a step under a step constraint", step().replace("context", STEPPED, 1), False),
 ]
 
 GUARDED = "        require state.inv();\n"
@@ -259,6 +266,26 @@ ENDS = STAYS.replace("run := ", "live := .leaf (.terminal (.hyp 1)), run := ")
 def ending(f: int) -> str:
     """The same with `terminal`. Function 2 is `inv`, which hypothesis 1 says of every state."""
     return ENDS.replace("context", f"{{ context with base := {{ context.base with terminal := some {f} }} }}", 1)
+
+
+# A state of that model without successors: process 1 is critical, and it is its turn.
+STATE = (f"({HINT}.shape.inst fun i => match i with | 0 => critical | 1 => waiting | 2 => .int 1 | _ => .int 0)")
+# A new function of the state, which `terminal` names, and what the evaluator says of that state.
+TERMINALS = [
+    (".lit (.bool true)", ".ok ([], none)", True),
+    (".lit (.bool false)", ".ok ([], some .deadlock)", False),
+    (".op (.arith .div true 64) [.lit (.int 1), .lit (.int 0)]", ".ok ([], some (.predicateFault _))", False),
+    (".var 7", ".gap _", False),
+]
+
+
+def asked(body: str, says: str, value: bool) -> list[tuple[str, str, bool]]:
+    """What `terminal` says without a raw successor, and whether the check takes it for an end."""
+    base = "context.base"
+    to = (f"{{ context with base := {{ {base} with terminal := some {base}.prog.funcs.length, prog := "
+          f"{{ {base}.prog with funcs := {base}.prog.funcs ++ [{body}] }} }} }}")
+    return [("", f"match ({to} : Context).base.look {STATE} with | {says} => true | _ => false", True),
+            ("", ENDS.replace("(.hyp 1)", "(.case (.leaf ()))", 1).replace("context", to, 1), value)]
 
 
 def theorems(rows: list[tuple[str, str, bool]]) -> str:
@@ -297,9 +324,13 @@ def deadlock(lean: Lean, out: Path) -> str:
     lean.must(cwd, "Data", toy.data("relay"))
     lean.must(cwd, "Checks", f"import Data\n{HEADER}\n" + theorems([
         ("", start(), True), ("", STAYS, False), ("", STAYS.replace("context", UNCHECKED, 1), True),
-        ("", ending(2), True), ("", ending(0), False)]))
-    return ("source\ta deadlock: the step is refused, unless the model does not check deadlock or its "
-            "`terminal` is proved")
+        ("", ending(2), True), ("", ending(0), False), *(row for x in TERMINALS for row in asked(*x))]))
+    return "\n".join([
+        "source\ta deadlock: the step is refused, unless the model does not check deadlock or its "
+        "`terminal` is proved",
+        "source\t`terminal` is false without a raw successor: the step is refused",
+        "source\t`terminal` faults without a raw successor: the step is refused",
+        "source\t`terminal` has a gap without a raw successor: the step is refused"])
 
 
 def rejected(lean: Lean, cwd: Path, name: str, label: str, text: str, message: str) -> str:
@@ -338,7 +369,7 @@ def audits(lean: Lean, cwd: Path) -> list[str]:
     for name, label, term in [
             ("Deadlock", "a context that does not check deadlock", around(base % "deadlock := false")),
             ("Invariant", "a context without an invariant", around(base % "invariants := [0]")),
-            ("Constraint", "a context without the constraint", around("{ context with filters := [] }")),
+            ("Constraint", "a context without the constraint", around("{ context with constraints := [] }")),
             ("Next", "a context with another step", around(base % "next := 0")),
             ("Init", "another action as the start", around("context", "(place + 1)"))]:
         found.append(rejected(lean, cwd, f"Around{name}", label, term, wrong))
@@ -364,7 +395,7 @@ def main() -> None:
     wrong = [str(e) for job in (*jobs, *sources) if (e := job.exception())]
     if wrong:
         raise SystemExit("\n\n".join(wrong))
-    lines = [line for job in jobs for line in job.result()] + [job.result() for job in sources]
+    lines = [line for job in jobs for line in job.result()] + [line for job in sources for line in job.result().splitlines()]
     (out / "controls.tsv").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(len(lines), "controls passed")
