@@ -23,6 +23,8 @@ mod lint_cmd;
 mod mcp_cmd;
 mod migrate_cmd;
 mod proof_progress;
+#[cfg(feature = "experimental-proof-source-installed")]
+mod proof_source;
 mod prove;
 mod reach_cmd;
 mod source;
@@ -70,6 +72,9 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// Experimental installed proof-only certification for the four reviewed source models.
+    #[cfg(feature = "experimental-proof-source-installed")]
+    ProofSource(proof_source::Args),
     /// Create a commented spock.toml without replacing an existing file.
     Init(init_cmd::Args),
     /// Check every selected model against its expectation; defaults to recursive ./spec.
@@ -370,6 +375,8 @@ fn main() -> ExitCode {
          and execution under it is unverified"
     );
     match cli.command {
+        #[cfg(feature = "experimental-proof-source-installed")]
+        Some(Command::ProofSource(args)) => proof_source::run(args),
         Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
         Some(Command::Prove(args)) => prove::run(args),

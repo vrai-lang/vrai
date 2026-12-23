@@ -154,3 +154,28 @@ map-induction out lane lean dump: (finite-maps out lane lean dump)
 # Unsigned #577 revision. Reuse the frozen policy and both roots from /1.
 proof-contract-v2 out lane lean dump: (map-induction out lane lean dump)
     python3 -B contract-v2/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Compile the signed source and seal an opt-in proof-only installation.
+proof-installed-stage out lane lean dump:
+    bash installed/signed-build.sh "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+    python3 -B installed/stage.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+proof-installed-export out cargo_guard debug:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -m 700 "{{out}}"
+    cd ../../../spock
+    python3 -B "{{cargo_guard}}" "$PWD" -- build -p spock_types --locked --example ast_dump
+    cp "{{debug}}/examples/ast_dump" "{{out}}/ast_dump"
+
+proof-installed-build out cargo_guard debug:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../../spock
+    python3 -B "{{cargo_guard}}" "$PWD" -- build -p spock-cli --locked --bin spock
+    cp "{{debug}}/spock" "{{out}}/default-spock"
+    VRAI_PROOF_SOURCE_SEAL="$(cat "{{out}}/seal")" python3 -B "{{cargo_guard}}" "$PWD" -- build -p spock-cli --locked --bin spock --features experimental-proof-source-installed
+    cp "{{debug}}/spock" "{{out}}/install/spock"
+
+proof-installed-check out evidence:
+    python3 -B installed/check.py "{{out}}" "{{evidence}}"
