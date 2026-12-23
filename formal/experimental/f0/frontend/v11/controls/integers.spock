@@ -1,0 +1,87 @@
+// Integers, collections and quantifiers at their limits, one invariant per model.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+type C = | A | B(Int) | D { p: Int, q: Bool }
+fn zero(x: Int) -> Int { x - x }
+fn div(a: Int, b: Int) -> Int { a / b }
+struct P { a: Int, b: Int }
+struct S { x: Int, n: Nat, m: Map<Int, Int>, q: Seq<Int>, s: Set<Int>, c: C, u: u8, i: i8, w: i64, p: P }
+impl S {
+    action init() -> S { S { x: 0, n: 2, m: {1 -> 10, 2 -> 20}, q: [5, 6, 7], s: {1, 2, 3}, c: B(4), u: 250, i: -128, w: 0, p: P { a: 1, b: 2 } } }
+    action next(self) -> S { self }
+    fn i0(self) -> Bool { 9223372036854775807 + self.x == 9223372036854775807 }
+    fn i1(self) -> Bool { 9223372036854775807 + self.x + 1 > 0 }
+    fn i2(self) -> Bool { -7 / 2 == -3 && -7 % 2 == -1 && 7 % -2 == 1 }
+    fn i3(self) -> Bool { div(-9223372036854775807 - 1, -1) > 0 }
+    fn i4(self) -> Bool { (-9223372036854775807 - 1 + self.x) % -1 == 0 }
+    fn i5(self) -> Bool { (self.x / self.x) == 1 }
+    fn i6(self) -> Bool { (self.x % self.x) == 1 }
+    fn i7(self) -> Bool { -(-9223372036854775807 - 1 + self.x) > 0 }
+    fn i8(self) -> Bool { self.m[3] == 1 }
+    fn i9(self) -> Bool { self.m.update(3, 4)[3] == 4 && self.m.update(3,4).len() == 3 }
+    fn i10(self) -> Bool { self.q[3] == 1 }
+    fn i11(self) -> Bool { self.q[-1] == 1 }
+    fn i12(self) -> Bool { self.q[2] == 7 }
+    fn i13(self) -> Bool { self.q.update(3, 1).len() == 3 }
+    fn i14(self) -> Bool { self.q.slice(1, 3) == [6, 7] }
+    fn i15(self) -> Bool { self.q.slice(1, 4).len() == 3 }
+    fn i16(self) -> Bool { self.q.slice(2, 1).len() == 0 }
+    fn i17(self) -> Bool { self.q.slice(3, 3).len() == 0 }
+    fn i18(self) -> Bool { ([1] ++ self.q).tail().head() == 5 }
+    fn i19(self) -> Bool { self.q.slice(0,0).head() == 1 }
+    fn i20(self) -> Bool { self.q.slice(0,0).tail().len() == 0 }
+    fn i21(self) -> Bool { self.s.min() == 1 && self.s.max() == 3 }
+    fn i22(self) -> Bool { (self.s - {1,2,3}).min() == 1 }
+    fn i23(self) -> Bool { { -1 -> 1, self.x - 1 -> 2 }.len() == 1 }
+    fn i24(self) -> Bool { { 1 -> 1, self.x + 1 -> 2 }.len() == 1 }
+    fn i25(self) -> Bool { self.n - 3 == -1 }
+    fn i26(self) -> Bool { exists k in self.s { 1 / (k - 2) == 1 || k == 1 } }
+    fn i27(self) -> Bool { all k in self.s { k < 2 && 1 / (k - 3) == 0 } }
+    fn i28(self) -> Bool { all k in self.s { 1 / (k - 1) == 0 } }
+    fn i29(self) -> Bool { exists k in {3, 1, 2} { k == 1 || 1 / (k - 2) == 5 } }
+    fn i30(self) -> Bool { false && 1 / self.x == 0 }
+    fn i31(self) -> Bool { true || 1 / self.x == 0 }
+    fn i32(self) -> Bool { false ==> 1 / self.x == 0 }
+    fn i33(self) -> Bool { (1 / self.x == 0) || true }
+    fn i34(self) -> Bool { (sum k in self.s { 9223372036854775807 / 2 }) > 0 }
+    fn i35(self) -> Bool { (sum k in {1, 2} { if k == 1 { 9223372036854775807 } else { -5 } }) > 0 }
+    fn i36(self) -> Bool { (sum k in {1, 2, 3} { if k == 1 { 9223372036854775807 } else { if k == 2 { 5 } else { -9 } } }) > 0 }
+}
+
+model i0 { init = S::init; next = S::next; invariants = [S::i0]; }
+model i1 { init = S::init; next = S::next; invariants = [S::i1]; }
+model i2 { init = S::init; next = S::next; invariants = [S::i2]; }
+model i3 { init = S::init; next = S::next; invariants = [S::i3]; }
+model i4 { init = S::init; next = S::next; invariants = [S::i4]; }
+model i5 { init = S::init; next = S::next; invariants = [S::i5]; }
+model i6 { init = S::init; next = S::next; invariants = [S::i6]; }
+model i7 { init = S::init; next = S::next; invariants = [S::i7]; }
+model i8 { init = S::init; next = S::next; invariants = [S::i8]; }
+model i9 { init = S::init; next = S::next; invariants = [S::i9]; }
+model i10 { init = S::init; next = S::next; invariants = [S::i10]; }
+model i11 { init = S::init; next = S::next; invariants = [S::i11]; }
+model i12 { init = S::init; next = S::next; invariants = [S::i12]; }
+model i13 { init = S::init; next = S::next; invariants = [S::i13]; }
+model i14 { init = S::init; next = S::next; invariants = [S::i14]; }
+model i15 { init = S::init; next = S::next; invariants = [S::i15]; }
+model i16 { init = S::init; next = S::next; invariants = [S::i16]; }
+model i17 { init = S::init; next = S::next; invariants = [S::i17]; }
+model i18 { init = S::init; next = S::next; invariants = [S::i18]; }
+model i19 { init = S::init; next = S::next; invariants = [S::i19]; }
+model i20 { init = S::init; next = S::next; invariants = [S::i20]; }
+model i21 { init = S::init; next = S::next; invariants = [S::i21]; }
+model i22 { init = S::init; next = S::next; invariants = [S::i22]; }
+model i23 { init = S::init; next = S::next; invariants = [S::i23]; }
+model i24 { init = S::init; next = S::next; invariants = [S::i24]; }
+model i25 { init = S::init; next = S::next; invariants = [S::i25]; }
+model i26 { init = S::init; next = S::next; invariants = [S::i26]; }
+model i27 { init = S::init; next = S::next; invariants = [S::i27]; }
+model i28 { init = S::init; next = S::next; invariants = [S::i28]; }
+model i29 { init = S::init; next = S::next; invariants = [S::i29]; }
+model i30 { init = S::init; next = S::next; invariants = [S::i30]; }
+model i31 { init = S::init; next = S::next; invariants = [S::i31]; }
+model i32 { init = S::init; next = S::next; invariants = [S::i32]; }
+model i33 { init = S::init; next = S::next; invariants = [S::i33]; }
+model i34 { init = S::init; next = S::next; invariants = [S::i34]; }
+model i35 { init = S::init; next = S::next; invariants = [S::i35]; }
+model i36 { init = S::init; next = S::next; invariants = [S::i36]; }

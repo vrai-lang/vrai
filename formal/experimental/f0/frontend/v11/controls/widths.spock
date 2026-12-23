@@ -1,0 +1,98 @@
+// Fixed widths, rationals, sets and tables, one invariant per model.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+type C = | A | B(Int) | D { p: Int, q: Bool }
+fn let_unused(x: Int) -> Bool { true }
+fn zero(x: Int) -> Int { x - x }
+fn div(a: Int, b: Int) -> Int { a / b }
+struct P { a: Int, b: Int }
+struct S { x: Int, n: Nat, m: Map<Int, Int>, q: Seq<Int>, s: Set<Int>, c: C, u: u8, i: i8, w: i64, p: P, r: Rational }
+impl S {
+    action init() -> S { S { x: 0, n: 2, m: {1 -> 10, 2 -> 20}, q: [5, 6, 7], s: {1, 2, 3}, c: B(4), u: 250, i: -128, w: 0, p: P { a: 1, b: 2 }, r: Rational::new(1, 3) } }
+    action next(self) -> S { self }
+    fn w0(self) -> Bool { self.u + 5 == 255 }
+    fn w1(self) -> Bool { self.u + 6 == 0 }
+    fn w2(self) -> Bool { self.u - 251 == 0 }
+    fn w3(self) -> Bool { self.u.wrapping_add(6) == 0 }
+    fn w4(self) -> Bool { self.i - 1 == 127 }
+    fn w5(self) -> Bool { self.i.wrapping_sub(1) == 127 }
+    fn w6(self) -> Bool { -self.i == -128 }
+    fn w7(self) -> Bool { self.i / -1 == -128 }
+    fn w8(self) -> Bool { self.i % -1 == 0 }
+    fn w9(self) -> Bool { self.i.wrapping_mul(-1) == -128 }
+    fn w10(self) -> Bool { self.u.to_i8() == 1 }
+    fn w11(self) -> Bool { self.u.to_int() + 10 == 260 }
+    fn w12(self) -> Bool { (self.x - 1).to_nat() == 0 }
+    fn w13(self) -> Bool { (self.x + 300).to_u8() == 1 }
+    fn w14(self) -> Bool { self.w % -1 == 0 }
+    fn w15(self) -> Bool { (self.w - 9223372036854775807 - 1) % -1 == 0 }
+    fn w16(self) -> Bool { (self.w - 9223372036854775807 - 1) / -1 == 0 }
+    fn w17(self) -> Bool { self.r + 0.5 == Rational::new(5, 6) }
+    fn w18(self) -> Bool { self.r * 3.0 == 1.0 }
+    fn w19(self) -> Bool { self.r / (self.r - self.r) == 1.0 }
+    fn w20(self) -> Bool { (-self.r).floor() == -1 && (-self.r).ceil() == 0 }
+    fn w21(self) -> Bool { Rational::new(1, self.x) == 1.0 }
+    fn w22(self) -> Bool { Rational::new(2, -4) < 0.0 && Rational::new(2, -4) == Rational::new(-1, 2) }
+    fn w23(self) -> Bool { self.r < 0.34 }
+    fn w24(self) -> Bool { { x + y for x in self.s, y in self.s if x < y } == {3, 4, 5} }
+    fn w25(self) -> Bool { (choose k in self.s { k > 1 }) == 2 }
+    fn w26(self) -> Bool { (choose k in self.s { k > 5 }) == 2 }
+    fn w27(self) -> Bool { { {1}, {2, 3}, {} } == self.s.subsets() }
+    fn w28(self) -> Bool { self.s.subsets().len() == 8 }
+    fn w29(self) -> Bool { (1..=self.x).is_empty() && (3..1).is_empty() && (1..=3) == self.s && (1..3).len() == 2 }
+    fn w30(self) -> Bool { maps(self.s, {0, 1}).len() == 8 }
+    fn w31(self) -> Bool { {1, 2} <= self.s && !(self.s <= {1, 2}) }
+    fn w32(self) -> Bool { self.m.remove(5) == self.m && self.m.keys() == {1, 2} }
+    fn w33(self) -> Bool { { (1, 2), (2, 3) }.closure() == { (1, 2), (2, 3), (1, 3) } }
+    fn w34(self) -> Bool { { (1, 2), (2, 3) }.reachable(1) == { 2, 3 } }
+    fn w35(self) -> Bool { { (1, 2), (2, 3) }.reachable({1}) == { 1, 2, 3 } }
+    fn w36(self) -> Bool { self.p == P { ..self.p, a: 1 } && P { ..self.p, a: 3 }.a == 3 }
+    fn w37(self) -> Bool { let y = 1 / self.x; true }
+    fn w38(self) -> Bool { (let_unused(1 / self.x)) }
+    fn w39(self) -> Bool { [ k for k in self.q if k > 5 ] == [6, 7] }
+    fn w40(self) -> Bool { self.q.elements() == {5, 6, 7} }
+    fn w41(self) -> Bool { { {1, 2}, {2} }.flatten() == {1, 2} }
+}
+
+model w0 { init = S::init; next = S::next; invariants = [S::w0]; }
+model w1 { init = S::init; next = S::next; invariants = [S::w1]; }
+model w2 { init = S::init; next = S::next; invariants = [S::w2]; }
+model w3 { init = S::init; next = S::next; invariants = [S::w3]; }
+model w4 { init = S::init; next = S::next; invariants = [S::w4]; }
+model w5 { init = S::init; next = S::next; invariants = [S::w5]; }
+model w6 { init = S::init; next = S::next; invariants = [S::w6]; }
+model w7 { init = S::init; next = S::next; invariants = [S::w7]; }
+model w8 { init = S::init; next = S::next; invariants = [S::w8]; }
+model w9 { init = S::init; next = S::next; invariants = [S::w9]; }
+model w10 { init = S::init; next = S::next; invariants = [S::w10]; }
+model w11 { init = S::init; next = S::next; invariants = [S::w11]; }
+model w12 { init = S::init; next = S::next; invariants = [S::w12]; }
+model w13 { init = S::init; next = S::next; invariants = [S::w13]; }
+model w14 { init = S::init; next = S::next; invariants = [S::w14]; }
+model w15 { init = S::init; next = S::next; invariants = [S::w15]; }
+model w16 { init = S::init; next = S::next; invariants = [S::w16]; }
+model w17 { init = S::init; next = S::next; invariants = [S::w17]; }
+model w18 { init = S::init; next = S::next; invariants = [S::w18]; }
+model w19 { init = S::init; next = S::next; invariants = [S::w19]; }
+model w20 { init = S::init; next = S::next; invariants = [S::w20]; }
+model w21 { init = S::init; next = S::next; invariants = [S::w21]; }
+model w22 { init = S::init; next = S::next; invariants = [S::w22]; }
+model w23 { init = S::init; next = S::next; invariants = [S::w23]; }
+model w24 { init = S::init; next = S::next; invariants = [S::w24]; }
+model w25 { init = S::init; next = S::next; invariants = [S::w25]; }
+model w26 { init = S::init; next = S::next; invariants = [S::w26]; }
+model w27 { init = S::init; next = S::next; invariants = [S::w27]; }
+model w28 { init = S::init; next = S::next; invariants = [S::w28]; }
+model w29 { init = S::init; next = S::next; invariants = [S::w29]; }
+model w30 { init = S::init; next = S::next; invariants = [S::w30]; }
+model w31 { init = S::init; next = S::next; invariants = [S::w31]; }
+model w32 { init = S::init; next = S::next; invariants = [S::w32]; }
+model w33 { init = S::init; next = S::next; invariants = [S::w33]; }
+model w34 { init = S::init; next = S::next; invariants = [S::w34]; }
+model w35 { init = S::init; next = S::next; invariants = [S::w35]; }
+model w36 { init = S::init; next = S::next; invariants = [S::w36]; }
+model w37 { init = S::init; next = S::next; invariants = [S::w37]; }
+model w38 { init = S::init; next = S::next; invariants = [S::w38]; }
+model w39 { init = S::init; next = S::next; invariants = [S::w39]; }
+model w40 { init = S::init; next = S::next; invariants = [S::w40]; }
+model w41 { init = S::init; next = S::next; invariants = [S::w41]; }

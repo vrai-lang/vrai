@@ -1,0 +1,1217 @@
+import V11Core
+
+/-!
+# From linked source to the typed core
+
+One pass resolves names, checks types and fixes every `Nat` boundary. It never evaluates a
+state, so an ill-typed, non-exhaustive or unsupported construct is refused before exploration
+and cannot stand in for a fault. Types follow the Rust lowering: ranges and `Nat` are integers
+wherever they are read, and a value stored where the declared type says `Nat` is checked there.
+-/
+
+namespace F0.V11
+open Surface
+open SourceSem (Gap)
+
+abbrev M := Except Gap
+
+def no {α} (why : String) (s : Span) : M α := .error (.construct why s)
+
+inductive Decl where
+  | atoms (labels : List String)
+  | struct (fields : List FieldDecl)
+  | variant (ctors : List CtorDecl)
+
+/-- A function or action, with the type its `impl` block is for (empty outside one). -/
+structure Callable where
+  owner : String
+  item : FnItem
+
+structure Env where
+  decls : List (String × Decl)
+  aliases : List (String × TypeExpr)
+  consts : List (String × Ty × V) := []
+  /-- Declared constants without a value yet. Naming one is an error, never another lookup. -/
+  waiting : List String := []
+  funcs : List Callable
+  acts : List Callable
+  owner : String := ""
+
+abbrev Locals := List (String × Ty)
+
+def position (p : String → Bool) : List String → Option Nat
+  | [] => none
+  | x :: xs => if p x then some 0 else (position p xs).map (· + 1)
+
+def lookup {α} (x : String) : List (String × α) → Option α
+  | [] => none
+  | (y, a) :: rest => if x == y then some a else lookup x rest
+
+/-! ## Types -/
+
+def Ty.integral : Ty → Bool
+  | .int | .nat | .range _ _ => true
+  | _ => false
+
+def isame (a b : Int) : Bool := match icmp a b with | .eq => true | _ => false
+
+/-- The common type of two uses, or nothing if they cannot meet. Different integer types meet
+at `Int`. -/
+def unify : Nat → Ty → Ty → Option Ty
+  | 0, _, _ => none
+  | n + 1, a, b => match a, b with
+    | .never, t | t, .never => some t
+    | .bool, .bool => some .bool
+    | .rat, .rat => some .rat
+    | .nat, .nat => some .nat
+    | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
+    | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
+    | .data i, .data j => if i == j then some (.data i) else none
+    | .opt a, .opt b => (unify n a b).map .opt
+    | .res t e, .res t' e' => do pure (.res (← unify n t t') (← unify n e e'))
+    | .set a, .set b => (unify n a b).map .set
+    | .seq a, .seq b => (unify n a b).map .seq
+    | .map k v, .map k' v' => do pure (.map (← unify n k k') (← unify n v v'))
+    | .tuple as, .tuple bs =>
+      if as.length == bs.length then
+        ((as.zip bs).mapM fun (a, b) => unify n a b).map .tuple
+      else none
+    | a, b => if a.integral && b.integral then some .int else none
+
+def depth : Nat := 24
+
+def anyIn (p : Ty → Bool) : Nat → Ty → Bool
+  | 0, _ => true
+  | n + 1, t => p t || match t with
+    | .opt t | .set t | .seq t => anyIn p n t
+    | .map k v | .res k v => anyIn p n k || anyIn p n v
+    | .tuple ts => ts.any (anyIn p n)
+    | _ => false
+
+def Ty.hasNat (t : Ty) : Bool := anyIn (fun | .nat => true | _ => false) depth t
+
+/-- What a sibling is read against when an earlier one has this type: `Nat` widens to `Int`, so
+that `if c { n } else { -1 }` is an `Int`. -/
+def sibling : Nat → Ty → Ty
+  | 0, t => t
+  | n + 1, t => match t with
+    | .nat => .int
+    | .opt t => .opt (sibling n t)
+    | .set t => .set (sibling n t)
+    | .seq t => .seq (sibling n t)
+    | .map k v => .map (sibling n k) (sibling n v)
+    | .tuple ts => .tuple (ts.map (sibling n))
+    | t => t
+
+/-- What a value is read against when it is only looked up in a collection of `t`. A negative
+`Int` is absent from a set of `Nat`s. Inside a compound type it still crosses the boundary. -/
+def probe : Ty → Ty
+  | .nat => .int
+  | .set .nat => .set .int
+  | t => t
+
+/-- Rationals order by value, which `cmp` does not, so they cannot be keys or elements. -/
+def Ty.ordered (t : Ty) : Bool := !anyIn (fun | .rat => true | _ => false) depth t
+
+def setOf (t : Ty) (s : Span) : M Ty := if t.ordered then pure (.set t) else no "rational element" s
+
+/-- Use a value where `want` is declared. -/
+def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
+  match unify depth want have_ with
+  | none => no "type mismatch" s
+  | some _ =>
+    if !want.hasNat then pure c else
+    match want, have_, c with
+    | .nat, .nat, _ => pure c
+    | .nat, _, .lit (.int z) => if isNeg z then pure (.store want c) else pure c
+    | _, _, _ => pure (.store want c)
+
+/-- An integer over literals and evaluated constants, for a range bound. -/
+def bound (env : Env) : Nat → Expr → M Int
+  | 0, _ => .error .fuel
+  | n + 1, .mk k s => do
+    let z ← match k with
+      | .int z => pure z
+      | .path ⟨[x], _⟩ => match lookup x.text env.consts with
+        | some (_, .int z) => pure z
+        | _ => throw (.name x.text)
+      | .unary .neg e => return -(← bound env n e)
+      | .binary .add a b => return (← bound env n a) + (← bound env n b)
+      | .binary .sub a b => return (← bound env n a) - (← bound env n b)
+      | .binary .mul a b => return (← bound env n a) * (← bound env n b)
+      | _ => no "range bound" s
+    if ile (lowest true 64) z && ile z (highest true 64) then pure z else no "literal" s
+
+def fixedWidth : String → Option (Bool × Nat)
+  | "u8" => some (false, 8) | "u16" => some (false, 16)
+  | "u32" => some (false, 32) | "u64" => some (false, 64)
+  | "i8" => some (true, 8) | "i16" => some (true, 16)
+  | "i32" => some (true, 32) | "i64" => some (true, 64)
+  | _ => none
+
+def declAt (env : Env) (x : String) : Option Nat := position (· == x) (env.decls.map (·.1))
+
+def typeOf (env : Env) : Nat → TypeExpr → M Ty
+  | 0, _ => .error .fuel
+  | n + 1, .mk k s => match k with
+    | .path ⟨[x], _⟩ [] =>
+      let name := if x.text == "Self" then env.owner else x.text
+      match declAt env name, lookup name env.aliases with
+      | some i, _ => pure (.data i)
+      | none, some t => typeOf env n t
+      | none, none => match name with
+        | "Bool" => pure .bool
+        | "Int" => pure .int
+        | "Nat" => pure .nat
+        | "Rational" => pure .rat
+        | w => match fixedWidth w with
+          | some (s, w) => pure (.bits s w)
+          | none => no "type" s
+    | .path ⟨[x], _⟩ [t] => do
+      let t ← typeOf env n t
+      match x.text with
+      | "Set" => setOf t s
+      | "Seq" => pure (.seq t)
+      | "Option" => pure (.opt t)
+      | _ => no "type" s
+    | .path ⟨[x], _⟩ [k, v] => do
+      let k ← typeOf env n k
+      if x.text == "Result" then return .res k (← typeOf env n v)
+      if x.text == "Map" && k.ordered then pure (.map k (← typeOf env n v)) else no "type" s
+    | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
+    | .range a b inc => do
+      let lo ← bound env n a
+      let hi ← bound env n b
+      let hi := if inc then hi else hi - 1
+      if ile lo hi then pure (.range lo hi) else no "empty range" s
+    | _ => no "type" s
+
+/-- The struct or variant a type name denotes, through aliases. -/
+def named (env : Env) (x : String) : Option Nat :=
+  match lookup x env.aliases, declAt env (if x == "Self" then env.owner else x) with
+  | _, some i => some i
+  | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
+  | none, none => none
+
+def decl (env : Env) (i : Nat) : M Decl :=
+  match nth env.decls i with | some (_, d) => pure d | none => .error (.frame "declaration")
+
+def fieldTypes (env : Env) (fs : List FieldDecl) : M (List (String × Ty)) :=
+  fs.mapM fun f => do pure (f.name.text, ← typeOf env depth f.ty)
+
+/-- Constructor argument types, with names where the payload has them. -/
+def payload (env : Env) : Payload → M (List (String × Ty))
+  | .none => pure []
+  | .positional ts => ts.mapM fun t => do pure ("", ← typeOf env depth t)
+  | .named fs => fieldTypes env fs
+
+def signature (env : Env) (i : Nat) : M (List (List (String × Ty))) := do
+  match ← decl env i with
+  | .atoms ls => pure (ls.map fun _ => [])
+  | .struct fs => pure [← fieldTypes env fs]
+  | .variant cs => cs.mapM (payload env ·.payload)
+
+/-! ## The elements of a type -/
+
+/-- Cardinality, stopping past the budget so that nothing large is ever built. -/
+def size (env : Env) : Nat → Ty → M Nat
+  | 0, _ => .error .fuel
+  | n + 1, t => do
+    let cap := fun k => if Nat.ble k budgetSet then pure k else throw (.frame "binder budget")
+    let many := fun (ts : List Ty) => ts.foldlM (fun acc t => do cap (acc * (← size env n t))) 1
+    match t with
+    | .bool => pure 2
+    | .range a b => cap (b + 1 - a).toNat
+    | .opt t => cap (1 + (← size env n t))
+    | .tuple ts => many ts
+    | .data i => (← signature env i).foldlM (fun acc ts => do cap (acc + (← many (ts.map (·.2))))) 0
+    | .set t => do
+      let k ← size env n t
+      if Nat.ble k 12 then cap (2 ^ k) else throw (.frame "binder budget")
+    | .map k v => do
+      let k ← size env n k
+      let v ← size env n v
+      if Nat.ble v 1 then pure (v ^ k) else
+      if Nat.ble k 12 then cap (v ^ k) else throw (.frame "binder budget")
+    | _ => throw (.frame "binder type")
+
+/-- Every element, in the order of values. -/
+def elementsOf (env : Env) : Nat → Ty → M (List V)
+  | 0, _ => .error .fuel
+  | n + 1, t => do
+    let many := fun (ts : List Ty) => do pure (product (← ts.mapM (elementsOf env n)))
+    match t with
+    | .bool => pure [.bool false, .bool true]
+    | .range a b => pure ((List.range (b + 1 - a).toNat).map fun k => .int (a + Int.ofNat k))
+    | .opt t => do pure (.con 0 [] :: (← elementsOf env n t).map fun v => .con 1 [v])
+    | .tuple ts => do pure ((← many ts).map (V.con 0))
+    | .data i => do
+      let rows ← (← signature env i).zipIdx.mapM fun (ts, i) => do
+        pure ((← many (ts.map (·.2))).map (V.con i))
+      pure rows.flatten
+    | .set t => do pure (subsets (← elementsOf env n t))
+    | .map k v => do
+      let ks ← elementsOf env n k
+      let vs ← elementsOf env n v
+      pure ((product (ks.map fun k => vs.map (pairOf k ·))).map V.list)
+    | _ => throw (.frame "binder type")
+
+def domainOf (env : Env) (t : Ty) : M Core := do
+  let _ ← size env depth t
+  pure (.lit (.list (← elementsOf env depth t)))
+
+/-! ## Patterns -/
+
+def spreadOr : Nat → Pat → List Pat
+  | 0, p => [p]
+  | n + 1, p => match p with | .or ps => ps.flatMap (spreadOr n) | p => [p]
+
+/-- Do the rows cover every tuple of values of these types? The usual matrix argument: split
+the first column by its type's constructors, or by its default rows when it has no finite
+set of constructors. -/
+def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
+  | 0, _, _ => .error .fuel
+  | _ + 1, _, [] => pure false
+  | _ + 1, [], _ :: _ => pure true
+  | n + 1, t :: ts, rows => do
+    let rows := rows.flatMap fun
+      | p :: ps => (spreadOr depth p).map (· :: ps)
+      | [] => []
+    let split := fun (sig : List (List Ty)) =>
+      sig.zipIdx.foldlM (init := true) fun ok (args, i) => do
+        if !ok then pure false else
+        covers env n (args ++ ts) (rows.filterMap fun
+          | .con j ps :: rest => if Nat.beq i j then some (ps ++ rest) else none
+          | .wild :: rest | .bind :: rest => some (args.map (fun _ => Pat.wild) ++ rest)
+          | _ => none)
+    match t with
+    | .bool => [true, false].foldlM (init := true) fun ok b => do
+      if !ok then pure false else
+      covers env n ts (rows.filterMap fun
+        | .lit (.bool c) :: rest => if b == c then some rest else none
+        | .wild :: rest | .bind :: rest => some rest
+        | _ => none)
+    | .opt t => split [[], [t]]
+    | .res t e => split [[t], [e]]
+    | .tuple us => split [us]
+    | .data i => do split ((← signature env i).map (·.map (·.2)))
+    | _ => covers env n ts (rows.filterMap fun
+        | .wild :: rest | .bind :: rest => some rest
+        | _ => none)
+
+def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
+  unless ← covers env 256 [t] (ps.map ([·])) do no "match is not exhaustive" s
+
+/-- A constructor by name: the expected type's own, else the only one of that name. -/
+def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
+  let at_ := fun (i : Nat) (d : Decl) => match d with
+    | .variant cs => (position (· == x) (cs.map (·.name.text))).bind fun j =>
+        (nth cs j).map fun c => (i, j, c.payload)
+    | _ => none
+  let own := match hint with
+    | some (.data i) => (nth env.decls i).bind fun (_, d) => at_ i d
+    | _ => none
+  match own with
+  | some r => some r
+  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+    | [r] => some r
+    | _ => none
+
+def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × Payload) :=
+  match p.segments with
+  | [x] => ctorNamed env hint x.text
+  | [t, x] => (named env t.text).bind fun i =>
+    match ctorNamed env (some (.data i)) x.text with
+    | some (j, r) => if i == j then some (j, r) else none
+    | none => none
+  | _ => none
+
+def sameNames : Locals → Locals → Bool
+  | [], [] => true
+  | (x, t) :: xs, (y, u) :: ys => x == y && (unify depth t u).isSome && sameNames xs ys
+  | _, _ => false
+
+def distinct : List String → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && distinct xs
+
+/-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
+def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
+  | 0, _, _ => .error .fuel
+  | n + 1, t, .mk k s => do
+    let row := fun (ts : List Ty) (ps : List Pattern) => do
+      unless ts.length == ps.length do no "pattern arity" s
+      let rs ← (ts.zip ps).mapM fun (t, p) => pattern env n t p
+      pure (rs.map (·.1), rs.flatMap (·.2))
+    match k with
+    | .wild => pure (.wild, [])
+    | .bool b => match t with | .bool => pure (.lit (.bool b), []) | _ => no "pattern type" s
+    | .int z => if t.integral then pure (.lit (.int z), []) else no "pattern type" s
+    | .tuple ps => match t with
+      | .tuple ts => do let (ps, bs) ← row ts ps; pure (.con 0 ps, bs)
+      | _ => no "pattern type" s
+    | .or ps => do
+      let rs ← ps.mapM (pattern env n t)
+      match rs with
+      | [] => no "empty alternative" s
+      | (_, bs) :: rest =>
+        unless rest.all (sameNames bs ·.2) do no "alternatives bind different names" s
+        pure (.or (rs.map (·.1)), bs)
+    | .path p => match t, p.segments with
+      | .opt _, [x] =>
+        if x.text == "None" then pure (.con 0 [], []) else
+        if x.text.toList.head?.any Char.isUpper then no "unknown constructor" s else
+        pure (.bind, [(x.text, t)])
+      | _, _ => match ctorPath env (some t) p, t, p.segments with
+        | some (i, j, .none), .data d, _ =>
+          if i == d then pure (.con j [], []) else no "constructor of another type" s
+        | some _, _, _ => no "constructor pattern" s
+        | none, _, [x] =>
+          if x.text.toList.head?.any (fun c => c.isLower || c == '?') then pure (.bind, [(x.text, t)])
+          else no "unknown constructor" s
+        | none, _, _ => no "unknown constructor" s
+    | .positional p ps => match t with
+      | .opt u => match p.segments with
+        | [x] => do
+          unless x.text == "Some" do no "unknown constructor" s
+          let (ps, bs) ← row [u] ps
+          pure (.con 1 ps, bs)
+        | _ => no "unknown constructor" s
+      | .res t e => match p.segments.map (·.text) with
+        | ["Ok"] => do let (ps, bs) ← row [t] ps; pure (.con 0 ps, bs)
+        | ["Err"] => do let (ps, bs) ← row [e] ps; pure (.con 1 ps, bs)
+        | _ => no "unknown constructor" s
+      | .data d => match ctorPath env (some t) p with
+        | some (i, j, .positional ts) => do
+          unless i == d do no "constructor of another type" s
+          let (ps, bs) ← row (← ts.mapM (typeOf env depth)) ps
+          pure (.con j ps, bs)
+        | some _ => no "payload shape" s
+        | none => no "unknown constructor" s
+      | _ => no "pattern type" s
+    | .named p fs rest => do
+      let .data d := t | no "pattern type" s
+      let (j, decls) ← match ← decl env d, ctorPath env (some t) p with
+        | .struct ds, _ =>
+          let own := match p.segments with | [x] => named env x.text | _ => none
+          if own == some d then pure (0, ds) else no "struct pattern" s
+        | _, some (i, j, .named ds) =>
+          if i == d then pure (j, ds) else no "constructor of another type" s
+        | _, some _ => no "payload shape" s
+        | _, none => no "unknown constructor" s
+      unless distinct (fs.map (·.1.text)) do no "repeated payload field" s
+      for (x, _) in fs do
+        unless decls.any (·.name.text == x.text) do no "unknown payload field" x.span
+      let rs ← (← fieldTypes env decls).mapM fun (x, t) => do
+        match fs.find? (·.1.text == x) with
+        | some (_, some p) => pattern env n t p
+        | some (_, none) => pure (Pat.bind, [(x, t)])
+        | none => if rest then pure (.wild, []) else no "missing payload field" s
+      pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
+    | .bitVec _ => no "pattern" s
+
+/-- Bring a pattern's names into scope. The last one bound is local 0. -/
+def bindAll (bs : Locals) (ls : Locals) : Locals := bs.foldl (fun ls b => b :: ls) ls
+
+/-! ## Expressions -/
+
+def literals : List Core → Option (List V)
+  | [] => some []
+  | .lit v :: es => (literals es).map (v :: ·)
+  | _ => none
+
+/-- An operator on literals is its result, if it has one. A fault stays where it is written. -/
+def mkOp (o : Op) (args : List Core) : Core :=
+  match literals args with
+  | some vs => match apply o vs with
+    | .ok v => .lit v
+    | _ => .op o args
+  | none => .op o args
+
+def mkCon (i : Nat) (args : List Core) : Core :=
+  match literals args with | some vs => .lit (.con i vs) | none => .con i args
+
+def mkList (args : List Core) : Core :=
+  match literals args with | some vs => .lit (.list vs) | none => .list args
+
+/-- An expression whose type comes only from where it is used. -/
+def needsContext : Nat → Expr → Bool
+  | 0, _ => false
+  | n + 1, .mk k _ => match k with
+    | .path ⟨[x], _⟩ => x.text == "None"
+    | .floatLit _ => true
+    | .set xs | .seq xs => xs.all (needsContext n)
+    | .map [] => true
+    | .call (.mk (.path ⟨[f], _⟩) _) [.mk _ x] =>
+      f.text == "Some" && needsContext n x || f.text == "Ok" || f.text == "Err"
+    | .if_ _ (.mk _ t _) (some o) => needsContext n t && needsContext n o
+    | .block (.mk [] t _) => needsContext n t
+    | _ => false
+
+def untyped : Expr → Bool
+  | .mk (.int _) _ | .mk (.unary .neg (.mk (.int _) _)) _ => true
+  | e => needsContext depth e
+
+def digits : List Char → Nat → Nat × List Char
+  | [], acc => (acc, [])
+  | c :: cs, acc =>
+    if c == '_' then digits cs acc
+    else if c.isDigit then digits cs (10 * acc + (c.toNat - '0'.toNat)) else (acc, c :: cs)
+
+/-- `12u8`: digits, then a width. -/
+def fixedLit (raw : String) (s : Span) : M (Core × Ty) :=
+  let (z, suffix) := digits raw.toList 0
+  match fixedWidth (String.ofList suffix) with
+  | some (sg, w) => match fit sg w (Int.ofNat z) with
+    | .ok v => pure (.lit v, .bits sg w)
+    | _ => no "literal" s
+  | none => no "literal" s
+
+/-- `0.25` with no exponent or width. -/
+def decimal (raw : String) (s : Span) : M (Core × Ty) :=
+  let (whole, rest) := digits raw.toList 0
+  match rest with
+  | '.' :: frac =>
+    let (z, tail) := digits frac whole
+    let places := (frac.filter (· != '_')).length
+    if tail.isEmpty then match ratMk (Int.ofNat z) (Int.ofNat (10 ^ places)) with
+      | .ok v => pure (.lit v, .rat)
+      | _ => no "literal" s
+    else no "literal" s
+  | _ => no "literal" s
+
+structure Rec where
+  inf : Locals → Option Ty → Expr → M (Core × Ty)
+  act : Locals → Ty → Expr → M Act
+
+def Rec.check (r : Rec) (ls : Locals) (want : Ty) (e : Expr) : M Core := do
+  let (c, t) ← r.inf ls (some want) e
+  coerce want t c (SourceSem.exprSpan e)
+
+def callable (cs : List Callable) (owner name : String) : Option (Nat × FnItem) :=
+  (cs.zipIdx.find? fun (c, _) => c.owner == owner && c.item.name.text == name).map
+    fun (c, i) => (i, c.item)
+
+def plain (args : List Arg) (s : Span) : M (List Expr) :=
+  args.mapM fun | .mk none e => pure e | _ => no "argument label" s
+
+def scopeOf (env : Env) (c : Callable) : Env := { env with owner := c.owner }
+
+/-- Arguments against the declared parameters, read in the callee's scope. -/
+def Rec.arguments (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnItem)
+    (args : List Expr) (s : Span) : M (List Core) := do
+  unless f.typeParams.isEmpty do no "generic function" s
+  unless args.length == f.params.length do no "argument count" s
+  (f.params.zip args).mapM fun (.mk _ t _, e) => do
+    r.check ls (← typeOf { env with owner } depth t) e
+
+def result (env : Env) (owner : String) (f : FnItem) : M Ty := typeOf { env with owner } depth f.ret
+
+/-- An action call: `x.step(..)` for `x` of the struct's type, or `T::init(..)`. -/
+def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act × Ty))
+  | .mk (.method recv m args) s => do
+    unless env.acts.any (·.item.name.text == m.text) do return none
+    let (c, t) ← r.inf ls none recv
+    let .data d := t | return none
+    let some (owner, _) := nth env.decls d | return none
+    let some (i, f) := callable env.acts owner m.text | return none
+    unless f.selfParam.isSome do no "action receiver" s
+    let vs ← r.arguments env owner ls f (← plain args s) s
+    return some (.call i (c :: vs), ← result env owner f)
+  | .mk (.call (.mk (.path ⟨[t, m], _⟩) _) args) s => do
+    let some d := named env t.text | return none
+    let some (owner, _) := nth env.decls d | return none
+    let some (i, f) := callable env.acts owner m.text | return none
+    unless f.selfParam.isNone do no "action receiver" s
+    let vs ← r.arguments env owner ls f (← plain args s) s
+    return some (.call i vs, ← result env owner f)
+  | _ => return none
+
+/-- Binders as nested domains, outermost first, each with a pattern to take its element apart.
+Only a comprehension that keeps order, or a sum, may read a sequence. -/
+def Rec.binders (r : Rec) (env : Env) (sequences : Bool) :
+    Locals → List Binder → M (List (Core × Option Pat) × Locals)
+  | ls, [] => pure ([], ls)
+  | ls, .mk p d s :: rest => do
+    let (dom, t) ← match d with
+      | .type t => do
+        let t ← typeOf env depth t
+        pure (← domainOf env t, t)
+      | .in_ e => do
+        match ← r.inf ls none e with
+        | (c, .set t) => pure (c, t)
+        | (c, .seq t) => if sequences then pure (c, t) else no "sequence domain" s
+        | _ => no "binder domain" s
+    let (step, ls) ← match p with
+      | .mk (.path ⟨[x], _⟩) _ => pure ((dom, none), (x.text, t) :: ls)
+      | p => do
+        let (q, bs) ← pattern env depth t p
+        unless distinct (bs.map (·.1)) do no "repeated name" s
+        exhaustive env t [q] s
+        pure ((dom, some q), bindAll bs (("", t) :: ls))
+    let (steps, ls) ← r.binders env sequences ls rest
+    pure (step :: steps, ls)
+
+def nest (f : Core → Core → Core) (steps : List (Core × Option Pat)) (body : Core) : Core :=
+  steps.foldr (fun (d, p) b => f d (match p with
+    | none => b
+    | some p => .match_ (.var 0) [(p, none, b)])) body
+
+def nestAct (steps : List (Core × Option Pat)) (body : Act) : Act :=
+  steps.foldr (fun (d, p) b => .any d (match p with
+    | none => b
+    | some p => .match_ false (.var 0) [(p, none, b)])) body
+
+/-- Two operands and their common type: the one that says its type goes first. Neither is
+stored, so neither crosses a `Nat` boundary here. -/
+def Rec.pair (r : Rec) (ls : Locals) (hint : Option Ty) (a b : Expr) (s : Span) :
+    M ((Core × Ty) × (Core × Ty) × Ty) := do
+  let meet := fun (x y : Core × Ty) => match unify depth x.2 y.2 with
+    | some t => pure (x, y, t)
+    | none => no "operand types" s
+  if (untyped a && !untyped b) || (needsContext depth a && !needsContext depth b) then
+    let y ← r.inf ls hint b
+    meet (← r.inf ls (some y.2) a) y
+  else
+    let x ← r.inf ls hint a
+    meet x (← r.inf ls (some (sibling depth x.2)) b)
+
+/-- Items of one type, the one that says its type first. -/
+def Rec.items (r : Rec) (ls : Locals) (hint : Option Ty) (xs : List Expr) (s : Span) :
+    M (List Core × Ty) := do
+  let seed ← match hint, xs.find? (!untyped ·) with
+    | none, some e => do pure (some (sibling depth (← r.inf ls none e).2))
+    | h, _ => pure h
+  let rs ← xs.mapM (r.inf ls seed)
+  let t ← rs.foldlM (fun t (_, u) => match unify depth t u with
+    | some t => pure t
+    | none => no "element types" s) Ty.never
+  pure (rs.map (·.1), t)
+
+def arithOf : BinaryOp → Option Arith
+  | .add => some .add | .sub => some .sub | .mul => some .mul
+  | .div => some .div | .rem => some .rem | _ => none
+
+def relOf : BinaryOp → Option Rel
+  | .lt => some .lt | .le => some .le | .gt => some .gt | .ge => some .ge | _ => none
+
+def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b : Expr) (s : Span) :
+    M (Core × Ty) := do
+  match op with
+  | .and => return (.ite (← r.check ls .bool a) (← r.check ls .bool b) (.lit (.bool false)), .bool)
+  | .or => return (.ite (← r.check ls .bool a) (.lit (.bool true)) (← r.check ls .bool b), .bool)
+  | .implies => return (.ite (← r.check ls .bool a) (← r.check ls .bool b) (.lit (.bool true)), .bool)
+  | .in_ => do
+    if needsContext depth b then
+      let (ca, ta) ← r.inf ls none a
+      return (mkOp .mem [ca, ← r.check ls (.set ta) b], .bool)
+    let (cb, tb) ← r.inf ls none b
+    let .set t := tb | no "membership" s
+    return (mkOp .mem [← r.check ls (probe t) a, cb], .bool)
+  | .eq | .ne => do
+    let ((x, _), (y, _), _) ← r.pair ls none a b s
+    return (mkOp (match op with | .eq => .eq | _ => .ne) [x, y], .bool)
+  | _ => pure ()
+  let sided := (arithOf op).isSome || match op with
+    | .union | .intersect | .concat => true
+    | _ => false
+  let keeps := match op, hint with
+    | .union, some (.set _) | .intersect, some (.set _) | .sub, some (.set _)
+    | .concat, some (.seq _) => true
+    | _, _ => false
+  -- `-` and `&` drop elements, but only after each side is read as what is wanted.
+  let side := fun t => match op with | .sub | .intersect => probe t | _ => t
+  let ((x, tx), (y, ty), t) ← match keeps, hint with
+    | true, some want => do
+      let (x, tx) ← r.inf ls (some (side want)) a
+      let some t := unify depth (side want) tx | no "operand types" s
+      let x ← coerce (side want) tx x s
+      let y ← r.check ls (side t) b
+      pure ((x, t), (y, t), t)
+    | _, _ => r.pair ls (if sided then hint else none) a b s
+  match t, op with
+  | .set _, .union => return (mkOp .union [x, y], t)
+  | .set _, .intersect => return (mkOp .inter [x, y], t)
+  | .set _, .sub => return (mkOp .diff [x, y], t)
+  | .set _, .le => return (mkOp .subset [x, y], .bool)
+  | .seq _, .concat => return (mkOp .concat [x, y], t)
+  | _, _ => match arithOf op, relOf op, t with
+    | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
+    | some .rem, _, .rat => no "operator" s
+    | some o, _, .rat => return (mkOp (.ratArith o) [x, y], .rat)
+    | some o, _, t => do
+      unless t.integral do no "operator" s
+      -- Naturals stay natural under all of these but `-`.
+      let natural := fun (c : Core) (t : Ty) => match t, c with
+        | .nat, _ => true
+        | _, .lit (.int z) => !isNeg z
+        | _, _ => false
+      let isNat := fun (t : Ty) => match t with | .nat => true | _ => false
+      let out := match o with
+        | .sub => Ty.int
+        | _ => if (isNat tx || isNat ty) && natural x tx && natural y ty then .nat else .int
+      let o := match o with | .rem => Arith.intRem | o => o
+      return (mkOp (.arith o true 64) [x, y], out)
+    | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
+    | _, some o, .bits _ _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, t => do
+      unless t.integral do no "operator" s
+      return (mkOp (.rel o) [x, y], .bool)
+    | _, _, _ => no "operator" s
+
+/-- Fields in declaration order. A spread base is read once. -/
+def Rec.record (r : Rec) (ls : Locals) (d : Nat) (tag : Nat) (decls : List (String × Ty))
+    (fs : List (Ident × Option Expr)) (base : Option Expr) (s : Span) : M (Core × Ty) := do
+  unless distinct (fs.map (·.1.text)) do no "field given twice" s
+  for (x, _) in fs do
+    unless decls.any (·.1 == x.text) do no "unknown field" x.span
+  let fill := fun (ls : Locals) (rest : Option Core) => do
+    let vs ← decls.zipIdx.mapM fun ((x, t), i) => match fs.find? (·.1.text == x), rest with
+      | some (id, e), _ => r.check ls t (e.getD (.mk (.path ⟨[id], id.span⟩) id.span))
+      | none, some b => pure (mkOp (.proj i) [b])
+      | none, none => no "missing field" s
+    pure (mkCon tag vs)
+  match base with
+  | none => return (← fill ls none, .data d)
+  | some b => do
+    let c ← r.check ls (.data d) b
+    match c with
+    | .var _ | .lit _ => return (← fill ls (some c), .data d)
+    | _ => return (.let_ c (← fill (("", .data d) :: ls) (some (.var 0))), .data d)
+
+def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path)
+    (fs : List (Ident × Option Expr)) (base : Option Expr) (s : Span) : M (Core × Ty) := do
+  let own := match p.segments with | [x] => named env x.text | _ => none
+  if let some d := own then
+    if let .struct ds ← decl env d then return ← r.record ls d 0 (← fieldTypes env ds) fs base s
+  match ctorPath env hint p, base with
+  | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
+  | _, _ => no "record type" s
+
+/-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
+def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
+  let value := fun (d, j, (load : Payload)) => match load with
+    | .none => pure (Core.lit (.con j []), Ty.data d)
+    | _ => no "constructor arguments" s
+  match p.segments with
+  | [x] =>
+    if let some i := position (· == x.text) (ls.map (·.1)) then
+      if let some (_, t) := nth ls i then return (.var i, t)
+    if env.waiting.contains x.text then throw (.name x.text)
+    if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
+    if x.text == "None" then
+      return (.lit (.con 0 []), match hint with | some (.opt t) => .opt t | _ => .opt .never)
+    if let some r := ctorNamed env hint x.text then return ← value r
+    let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
+      | .atoms ls => (position (· == x.text) ls).map (i, ·)
+      | _ => none
+    let [(d, j)] := atoms | throw (.name x.text)
+    return (.lit (.con j []), .data d)
+  | [_, x] => match ctorPath env hint p with
+    | some r => value r
+    | none => throw (.name x.text)
+  | _ => no "path" s
+
+def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
+    (s : Span) : M (Core × Ty) := do
+  let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
+    unless f.selfParam.isNone do no "function receiver" s
+    pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
+  let construct := fun (d, j, (load : Payload)) => do
+    let .positional ts := load | no "constructor arguments" s
+    unless ts.length == args.length do no "constructor arguments" s
+    let vs ← (ts.zip args).mapM fun (t, e) => do r.check ls (← typeOf env depth t) e
+    pure (mkCon j vs, Ty.data d)
+  match p.segments.map (·.text), args with
+  | [f], _ => do
+    if ls.any (·.1 == f) then no "call of a local" s
+    if let some (i, f) := callable env.funcs "" f then return ← invoke "" i f
+    if let some c := ctorNamed env hint f then return ← construct c
+    match f, args with
+    | "Some", [e] => do
+      let inner := match hint with | some (.opt t) => some t | _ => none
+      let (c, t) ← r.inf ls inner e
+      return (mkCon 1 [c], .opt t)
+    | "Ok", [e] => do
+      let some (.res t u) := hint | no "result type" s
+      return (mkCon 0 [← r.check ls t e], .res t u)
+    | "Err", [e] => do
+      let some (.res t u) := hint | no "result type" s
+      return (mkCon 1 [← r.check ls u e], .res t u)
+    | "maps", [k, v] => do
+      let (ck, .set tk) ← r.inf ls none k | no "maps" s
+      let (cv, .set tv) ← r.inf ls none v | no "maps" s
+      return (mkOp .maps [ck, cv], .set (.map tk tv))
+    | "enabled", [e] => do
+      let some (a, _) ← r.action? env ls e | no "enabled" s
+      return (.enabled a, .bool)
+    | _, _ => no "call" s
+  | ["Rational", "new"], [a, b] =>
+    return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
+  | ["Rational", "from_int"], [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
+  | [t, m], _ => do
+    if let some d := named env t then
+      if let some (owner, _) := nth env.decls d then
+        if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
+    match ctorPath env hint p with
+    | some c => construct c
+    | none => no "call" s
+  | _, _ => no "call" s
+
+def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
+    (s : Span) : M (Core × Ty) := do
+  let (c, t) ← r.inf ls none recv
+  let one := fun (o : Op) (t : Ty) => pure (mkOp o [c], t)
+  match t, m.text, args with
+  | .data d, name, _ => do
+    let some (owner, _) := nth env.decls d | no "method" s
+    let some (i, f) := callable env.funcs owner name | no "method" s
+    unless f.selfParam.isSome do no "method receiver" s
+    pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+  | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
+  | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
+  | .set _, "subsets", [] => one .subsets (.set t)
+  | .set (.set u), "flatten", [] => one .flatten (.set u)
+  | .set (.tuple [a, b]), "closure", [] => match unify depth a b with
+    | some _ => one .closure t
+    | none => no "relation" s
+  | .set (.tuple [a, b]), "reachable", [e] => do
+    let some node := unify depth a b | no "relation" s
+    let (x, u) ← r.inf ls none e
+    match unify depth u (.set node), unify depth u node with
+    | some _, _ => pure (mkOp .reachable [c, ← coerce (.set a) u x s], .set node)
+    | none, some _ =>
+      pure (mkOp .reachable [c, mkOp .toSet [mkList [← coerce a u x s]]], .set node)
+    | none, none => no "relation" s
+  | .set u, "min", [] => if u.integral then one .min u else no "method" s
+  | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .map k _, "keys", [] => one .keys (.set k)
+  | .map k _, "contains_key", [e] => return (mkOp .hasKey [c, ← r.check ls (probe k) e], .bool)
+  | .map k _, "remove", [e] => return (mkOp .remove [c, ← r.check ls (probe k) e], t)
+  | .map k v, "update", [a, b] => do
+    -- An empty literal takes its types from its first entry.
+    let (ka, ta) ← r.inf ls (some k) a
+    let (vb, tb) ← r.inf ls (some v) b
+    let some k' := unify depth k ta | no "key type" s
+    let some v' := unify depth v tb | no "value type" s
+    let k := match k with | .never => k' | k => k
+    let v := match v with | .never => v' | v => v
+    pure (mkOp .put [c, ← coerce k ta ka s, ← coerce v tb vb s], .map k v)
+  | .seq u, "update", [i, e] =>
+    return (mkOp .setAt [c, ← r.check ls .int i, ← r.check ls u e], t)
+  | .seq u, "push", [e] => do
+    let (x, v) ← r.inf ls (some u) e
+    let some u' := unify depth u v | no "element type" s
+    let u := match u with | .never => u' | u => u
+    pure (mkOp .push [c, ← coerce u v x s], .seq u)
+  | .seq u, "head", [] => one .head u
+  | .seq _, "tail", [] => one .tail t
+  | .seq u, "elements", [] => do one .toSet (← setOf u s)
+  | .seq _, "slice", [a, b] =>
+    return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
+  | .rat, "floor", [] => one .ratFloor .int
+  | .rat, "ceil", [] => one .ratCeil .int
+  | .bits sg w, name, [e] => do
+    let o ← match name with
+      | "wrapping_add" => pure Arith.add
+      | "wrapping_sub" => pure .sub
+      | "wrapping_mul" => pure .mul
+      | _ => no "method" s
+    pure (mkOp (.wrapping o sg w) [c, ← r.check ls t e], t)
+  | .bits _ _, "to_int", [] => one (.cast true 64) .int
+  | t, name, [] => do
+    unless t.integral do no "method" s
+    if name == "to_rational" then return ← one .ratOf .rat
+    if name == "to_nat" then return (← coerce .nat .int c s, .nat)
+    let 't' :: 'o' :: '_' :: w := name.toList | no "method" s
+    let some (sg, w) := fixedWidth (String.ofList w) | no "method" s
+    one (.cast sg w) (.bits sg w)
+  | _, _, _ => no "method" s
+
+/-- Arms against a scrutinee's type. Only unguarded arms count toward exhaustiveness. -/
+def Rec.arms {α} (env : Env) (ls : Locals) (t : Ty) (arms : List (Arm × Option Expr))
+    (r : Rec) (body : Locals → Expr → M α) (s : Span) : M (List (Pat × Option Core × α)) := do
+  let rows ← arms.mapM fun (.mk p b ps, g) => do
+    let (q, bs) ← pattern env depth t p
+    unless distinct (bs.map (·.1)) do no "repeated name" ps
+    let ls := bindAll bs ls
+    pure (q, ← g.mapM (r.check ls .bool), ← body ls b)
+  exhaustive env t (rows.filterMap fun (q, g, _) => if g.isNone then some q else none) s
+  pure rows
+
+def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt → Expr → M (Core × Ty)
+  | ls, [], tail => r.inf ls hint tail
+  | ls, .let_ p ann e s :: rest, tail => do
+    let (c, t) ← match ann with
+      | some a => do
+        let t ← typeOf env depth a
+        pure (← r.check ls t e, t)
+      | none => r.inf ls none e
+    match p with
+    | .mk (.path ⟨[x], _⟩) _ => do
+      let (b, u) ← r.block env hint ((x.text, t) :: ls) rest tail
+      pure (.let_ c b, u)
+    | p => do
+      let (q, bs) ← pattern env depth t p
+      unless distinct (bs.map (·.1)) do no "repeated name" s
+      exhaustive env t [q] s
+      let (b, u) ← r.block env hint (bindAll bs ls) rest tail
+      pure (.match_ c [(q, none, b)], u)
+  | _, .require _ s :: _, _ => no "require in a pure block" s
+  | _, .requireLet _ _ s :: _, _ => no "require in a pure block" s
+
+/-- Branch results of one type. -/
+def joinArms (rows : List (Pat × Option Core × Core × Ty)) (s : Span) :
+    M (List (Pat × Option Core × Core) × Ty) := do
+  let t ← rows.foldlM (fun t (_, _, _, u) => match unify depth t u with
+    | some t => pure t
+    | none => no "branch types" s) Ty.never
+  pure (rows.map fun (p, g, c, _) => (p, g, c), t)
+
+def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M (Core × Ty)
+  | .mk k s => do
+    let inner := match hint with | some (.set t) | some (.seq t) => some t | _ => none
+    let branches := fun (e : Expr) (arms : List (Arm × Option Expr)) => do
+      let (c, t) ← r.inf ls none e
+      -- Prefer a branch that says its type, so that `None` can take it.
+      let seed ← match hint, arms.find? fun (.mk _ b _, _) => !untyped b with
+        | none, some (.mk p b _, _) => do
+          let (_, bs) ← pattern env depth t p
+          pure (some (sibling depth (← r.inf (bindAll bs ls) none b).2))
+        | h, _ => pure h
+      let (rows, u) ← joinArms (← r.arms env ls t arms (fun ls b => r.inf ls seed b) s) s
+      pure (Core.match_ c rows, u)
+    match k with
+    | .bool b => pure (.lit (.bool b), .bool)
+    | .int z => match hint with
+      | some (.bits sg w) => match fit sg w z with
+        | .ok v => pure (.lit v, .bits sg w)
+        | _ => no "literal" s
+      | _ => match fit true 64 z with
+        | .ok v => pure (.lit v, .int)
+        | _ => no "literal" s
+    | .bitVec raw => fixedLit raw s
+    | .floatLit raw => match hint with
+      | some .rat => decimal raw s
+      | _ => no "float" s
+    | .selfValue => match position (· == "self") (ls.map (·.1)) with
+      | some i => match nth ls i with
+        | some (_, t) => pure (.var i, t)
+        | none => throw (.name "self")
+      | none => throw (.name "self")
+    | .path p => nameOf env ls hint p s
+    | .tuple xs => do
+      let hints := match hint with | some (.tuple ts) => ts.map some | _ => []
+      let rs ← xs.zipIdx.mapM fun (x, i) => r.inf ls ((nth hints i).join) x
+      pure (mkCon 0 (rs.map (·.1)), .tuple (rs.map (·.2)))
+    | .set xs => do
+      -- `{}` is also how an empty table is written.
+      if xs.isEmpty then
+        if let some (.map k v) := hint then return (.lit (.list []), .map k v)
+      let (cs, t) ← r.items ls inner xs s
+      pure (mkOp .toSet [mkList cs], ← setOf t s)
+    | .seq xs => do
+      let (cs, t) ← r.items ls inner xs s
+      pure (mkList cs, .seq t)
+    | .map es => do
+      let (hk, hv) := match hint with | some (.map k v) => (some k, some v) | _ => (none, none)
+      let (ks, tk) ← r.items ls hk (es.map (·.1)) s
+      let (vs, tv) ← r.items ls hv (es.map (·.2)) s
+      unless tk.ordered do no "rational element" s
+      -- An entry that a later one replaces is still read as what is wanted.
+      let read := fun (want : Option Ty) (t : Ty) (cs : List Core) => match want with
+        | some w => cs.mapM (coerce w t · s)
+        | none => pure cs
+      let ks ← read hk tk ks
+      let vs ← read hv tv vs
+      pure (mkOp .toMap [mkList ((ks.zip vs).map fun (k, v) => mkCon 0 [k, v])], .map tk tv)
+    | .setOf v bs f | .seqOf v bs f => do
+      let ordered := match k with | .seqOf .. => true | _ => false
+      let (steps, ls) ← r.binders env ordered ls bs
+      let cond ← f.mapM (r.check ls .bool)
+      let (c, t) ← r.inf ls inner v
+      let leaf := match cond with
+        | none => .list [c]
+        | some g => .ite g (.list [c]) (.lit (.list []))
+      let body := nest .collect steps leaf
+      if ordered then pure (body, .seq t) else pure (.op .toSet [body], ← setOf t s)
+    | .mapOf key v bs => do
+      let [.mk (.mk (.path ⟨[x], _⟩) _) _ _] := bs | no "table binder" s
+      let .mk (.path ⟨[y], _⟩) _ := key | no "table key" s
+      unless x.text == y.text do no "table key" s
+      let (steps, ls') ← r.binders env false ls bs
+      let some (_, tk) := nth ls' 0 | no "table binder" s
+      let hv := match hint with | some (.map _ v) => some v | _ => none
+      let (c, tv) ← r.inf ls' hv v
+      pure (.op .toMap [nest .collect steps (.list [.con 0 [.var 0, c]])], .map tk tv)
+    | .struct p [] fs base => r.structure_ env ls hint p fs base s
+    | .call (.mk (.path p) _) args => do r.call env ls hint p (← plain args s) s
+    | .method recv m args => do r.method env ls recv m (← plain args s) s
+    | .field b f => do
+      let (c, t) ← r.inf ls none b
+      let .data d := t | no "field read" s
+      let .struct ds ← decl env d | no "field read" s
+      let some i := position (· == f.text) (ds.map (·.name.text)) | no "unknown field" f.span
+      let some fd := nth ds i | no "unknown field" f.span
+      pure (mkOp (.proj i) [c], ← typeOf env depth fd.ty)
+    | .component b i _ => do
+      let (c, t) ← r.inf ls none b
+      let .tuple ts := t | no "component" s
+      let some u := nth ts i | no "component" s
+      pure (mkOp (.proj i) [c], u)
+    | .index b i => do
+      let (c, t) ← r.inf ls none b
+      match t with
+      | .map k v => return (mkOp .get [c, ← r.check ls k i], v)
+      | .seq u => pure (mkOp .at [c, ← r.check ls .int i], u)
+      | _ => no "index" s
+    | .unary .not e => return (mkOp .not [← r.check ls .bool e], .bool)
+    | .unary .neg e => do
+      -- `-128` where an `i8` is wanted is one literal: `128` is not an `i8`.
+      if let .mk (.int z) _ := e then
+        if let some (.bits sg w) := hint then
+          let .ok v := fit sg w (-z) | no "literal" s
+          return (.lit v, .bits sg w)
+      let (c, t) ← r.inf ls hint e
+      match t with
+      | .bits sg w => pure (mkOp (.neg sg w) [c], t)
+      | .rat => pure (mkOp (.ratArith .sub) [.lit (.con 0 [.int 0, .int 1]), c], .rat)
+      | t => if t.integral then pure (mkOp (.neg true 64) [c], .int) else no "negation" s
+    | .binary op a b => r.binary ls hint op a b s
+    | .range a b inc =>
+      return (mkOp (.range inc) [← r.check ls .int a, ← r.check ls .int b], .set .int)
+    | .if_ c (.mk ss t _) (some o) => do
+      let c ← r.check ls .bool c
+      let then_ := fun h => r.block env h ls ss t
+      let ((x, tx), (y, ty)) ← if hint.isNone && untyped t && !untyped o then do
+          let y ← r.inf ls none o
+          pure (← then_ (some (sibling depth y.2)), y)
+        else do
+          let x ← then_ hint
+          pure (x, ← r.inf ls (some (hint.getD (sibling depth x.2))) o)
+      let some u := unify depth tx ty | no "branch types" s
+      pure (.ite c x y, u)
+    | .match_ e arms => branches e (arms.map (·, none))
+    | .guardedMatch e arms => branches e arms
+    | .block (.mk ss t _) => r.block env hint ls ss t
+    | .quant q bs (.mk ss tail bs') => do
+      let (steps, ls') ← r.binders env (match q with | .sum => true | _ => false) ls bs
+      let (c, t) ← r.block env none ls' ss tail
+      match q, steps with
+      | .sum, _ => do
+        unless t.integral do no "sum" s
+        pure (.op .sum [nest .collect steps (.list [c])], .int)
+      | .all, _ => return (nest .all steps (← coerce .bool t c bs'), .bool)
+      | .exists_, _ => return (nest .exists_ steps (← coerce .bool t c bs'), .bool)
+      | .choose, [(d, none)] => do
+        let some (_, u) := nth ls' 0 | no "choose" s
+        return (.choose d (← coerce .bool t c bs'), u)
+      | .choose, _ => no "choose" s
+    | _ => no "expression" s
+
+/-! ## Actions -/
+
+def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt → Expr → M Act
+  | ls, [], tail => r.act ls state tail
+  | ls, .require c _ :: rest, tail => do
+    pure (.require (← r.check ls .bool c) (← r.actionBlock env state ls rest tail))
+  | ls, .requireLet p e s :: rest, tail => do
+    let (c, t) ← r.inf ls none e
+    let (q, bs) ← pattern env depth t p
+    unless distinct (bs.map (·.1)) do no "repeated name" s
+    if ← covers env 256 [t] [[q]] then no "this pattern guards nothing" s
+    pure (.match_ true c [(q, none, ← r.actionBlock env state (bindAll bs ls) rest tail)])
+  | ls, .let_ p ann e s :: rest, tail => do
+    let ann ← ann.mapM (typeOf env depth)
+    -- `one_of` and an action call bind once for each choice.
+    if let .mk (.call (.mk (.path ⟨[f], _⟩) _) args) _ := e then
+      if f.text == "one_of" then
+        let [set] ← plain args s | no "one_of" s
+        let .mk (.path ⟨[x], _⟩) _ := p | no "one_of binds a name" s
+        let (c, .set t) ← r.inf ls (ann.map .set) set | no "one_of" s
+        let t := ann.getD t
+        let c ← coerce (.set t) (.set t) c s
+        return .any c (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+    if let some (a, t) ← r.action? env ls e then
+      if let some u := ann then
+        unless (unify depth t u).isSome do no "type mismatch" s
+      let .mk (.path ⟨[x], _⟩) _ := p | no "an action result binds a name" s
+      return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+    let (c, t) ← match ann with
+      | some t => do pure (← r.check ls t e, t)
+      | none => r.inf ls none e
+    match p with
+    | .mk (.path ⟨[x], _⟩) _ =>
+      return .let_ c (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+    | p => do
+      let (q, bs) ← pattern env depth t p
+      unless distinct (bs.map (·.1)) do no "repeated name" s
+      exhaustive env t [q] s
+      return .match_ false c [(q, none, ← r.actionBlock env state (bindAll bs ls) rest tail)]
+
+def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act
+  | e@(.mk k s) => do
+    let branches := fun (e : Expr) (arms : List (Arm × Option Expr)) => do
+      let (c, t) ← r.inf ls none e
+      pure (Act.match_ false c (← r.arms env ls t arms (fun ls b => r.act ls state b) s))
+    match k with
+    | .block (.mk ss t _) => r.actionBlock env state ls ss t
+    | .if_ c (.mk ss t _) (some o) => do
+      pure (.ite (← r.check ls .bool c) (← r.actionBlock env state ls ss t) (← r.act ls state o))
+    | .match_ e arms => branches e (arms.map (·, none))
+    | .guardedMatch e arms => branches e arms
+    | .any bs body => do
+      let (steps, ls) ← r.binders env false ls bs
+      let a ← match body with
+        | .arms as => do pure (Act.arms (← as.mapM (r.act ls state)))
+        | .block (.mk ss t _) => r.actionBlock env state ls ss t
+      pure (nestAct steps a)
+    -- Every outcome of a random draw is a successor. Its probability is not a safety fact.
+    | .random x set (.mk ss t _) => do
+      let (c, .set u) ← r.inf ls none set | no "random" s
+      let ls := (x.text, u) :: ls
+      let (b, v) ← r.block env (some state) ls ss t
+      pure (.any c (.ret (← coerce state v b s)))
+    | _ => do
+      match ← r.action? env ls e with
+      | some (a, t) => if (unify depth t state).isSome then pure a else no "type mismatch" s
+      | none => do pure (.ret (← r.check ls state e))
+
+def elaborator : Nat → Env → Rec
+  | 0, _ => ⟨fun _ _ _ => .error .fuel, fun _ _ _ => .error .fuel⟩
+  | n + 1, env =>
+    let r := elaborator n env
+    ⟨fun ls hint e => r.expr env ls hint e, fun ls state e => r.action env ls state e⟩
+
+def elabFuel : Nat := 256
+
+/-! ## Names that source may not take -/
+
+def builtinTypes : List String :=
+  ["Bool", "Int", "Nat", "Rational", "Set", "Map", "Seq", "Option", "Result", "Temporal", "Fairness",
+   "Char", "String", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f8", "f16", "f32", "f64"]
+
+def builtinNames : List String :=
+  ["None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
+   "leads_to", "weakly_fair", "strongly_fair"]
+
+/-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
+that no lookup has to decide between the two. -/
+def unreserved (env : Env) (consts : List String) : M Unit := do
+  let ctors := env.decls.flatMap fun (_, d) => match d with
+    | .variant cs => cs.map (·.name.text)
+    | .atoms ls => ls
+    | .struct _ => []
+  let free := (env.funcs ++ env.acts).filterMap fun c =>
+    if c.owner == "" then some c.item.name.text else none
+  if (env.decls.map (·.1) ++ env.aliases.map (·.1)).any builtinTypes.contains
+      || (ctors ++ free ++ consts).any builtinNames.contains then
+    throw (.frame "reserved name")
+
+/-! ## Linking the reached functions -/
+
+def parameters (env : Env) (c : Callable) : M Locals := do
+  let ps ← c.item.params.mapM fun | .mk x t _ => do pure (x.text, ← typeOf env depth t)
+  let self ← match c.item.selfParam with
+    | some _ => match declAt env c.owner with
+      | some i => pure [("self", Ty.data i)]
+      | none => throw (.frame "impl type")
+    | none => pure []
+  unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
+  pure (bindAll (self ++ ps) [])
+
+/-- `let p = e?;` at the top of a function body leaves the function on `Err`. So the rest of the
+body is the `Ok` arm of a match. The bound name cannot be written in source. Anywhere else `?`
+has no meaning here and is refused. -/
+def early : List Stmt → Expr → List Stmt × Expr
+  | [], tail => ([], tail)
+  | .let_ p ann (.mk (.try_ e) s) u :: rest, tail =>
+    let (rest, tail) := early rest tail
+    let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
+    let arm := fun (c : String) (body : Expr) =>
+      Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
+    ([], .mk (.match_ e
+      [arm "Ok" (.mk (.block (.mk (.let_ p ann name u :: rest) tail s)) s),
+       arm "Err" (.mk (.call (.mk (.path ⟨[⟨"Err", s⟩], s⟩) s) [.mk none name]) s)]) s)
+  | st :: rest, tail => let (rest, tail) := early rest tail; (st :: rest, tail)
+
+def compileFn (env : Env) (c : Callable) : M Core := do
+  let env := scopeOf env c
+  unless c.item.typeParams.isEmpty do throw (.frame "generic function")
+  let ls ← parameters env c
+  let .mk ss tail s := c.item.body
+  let (ss, tail) := early ss tail
+  (elaborator elabFuel env).check ls (← typeOf env depth c.item.ret)
+    (.mk (.block (.mk ss tail s)) c.item.span)
+
+def compileAct (env : Env) (c : Callable) : M Act := do
+  let env := scopeOf env c
+  unless c.item.typeParams.isEmpty do throw (.frame "generic function")
+  let ls ← parameters env c
+  (elaborator elabFuel env).act ls (← typeOf env depth c.item.ret)
+    (.mk (.block c.item.body) c.item.span)
+
+/-- A table entry, by table (`true` for actions) and index. -/
+abbrev Entry := Bool × Nat
+
+mutual
+def coreCalls : Nat → Core → List Entry
+  | 0, _ => []
+  | n + 1, e =>
+    let go := fun (es : List Core) => es.flatMap (coreCalls n)
+    match e with
+    | .lit _ | .var _ | .unused => []
+    | .op _ as | .con _ as | .list as => go as
+    | .ite a b c => go [a, b, c]
+    | .let_ a b | .all a b | .exists_ a b | .choose a b | .collect a b => go [a, b]
+    | .call f as => (false, f) :: go as
+    | .match_ e arms => go (e :: arms.flatMap fun (_, g, b) => g.toList ++ [b])
+    | .store _ e => go [e]
+    | .enabled a => actCalls n a
+def actCalls : Nat → Act → List Entry
+  | 0, _ => []
+  | n + 1, a =>
+    let go := fun (es : List Core) => es.flatMap (coreCalls n)
+    match a with
+    | .ret e => go [e]
+    | .require e a | .let_ e a | .any e a => go [e] ++ actCalls n a
+    | .ite c a b => go [c] ++ actCalls n a ++ actCalls n b
+    | .arms as => as.flatMap (actCalls n)
+    | .call f as => (true, f) :: go as
+    | .bind a b => actCalls n a ++ actCalls n b
+    | .match_ _ e arms => go (e :: arms.flatMap fun (_, g, _) => g.toList) ++
+        arms.flatMap fun (_, _, b) => actCalls n b
+    | .unused => []
+end
+
+def sameEntry (a b : Entry) : Bool := a.1 == b.1 && Nat.beq a.2 b.2
+
+/-- Compile what the roots reach. Any refusal on the way refuses the whole model. -/
+def reached (env : Env) : Nat → List Entry → List (Entry × (Core ⊕ Act)) →
+    M (List (Entry × (Core ⊕ Act)))
+  | _, [], done => pure done
+  | 0, _ :: _, _ => .error .fuel
+  | n + 1, e :: rest, done => do
+    if done.any (sameEntry e ·.1) then return ← reached env n rest done
+    if e.1 then
+      let some c := nth env.acts e.2 | throw (.frame "action")
+      let a ← compileAct env c
+      reached env n (actCalls 256 a ++ rest) ((e, .inr a) :: done)
+    else
+      let some c := nth env.funcs e.2 | throw (.frame "function")
+      let b ← compileFn env c
+      reached env n (coreCalls 256 b ++ rest) ((e, .inl b) :: done)
+
+def link (env : Env) (roots : List Entry) : M Prog := do
+  let done ← reached env 4096 roots []
+  let find := fun (e : Entry) => (show Option (Core ⊕ Act) from (done.find? (sameEntry e ·.1)).map (·.2))
+  pure {
+    funcs := (List.range env.funcs.length).map fun i => match find (false, i) with
+      | some (.inl c) => c
+      | _ => .unused
+    acts := (List.range env.acts.length).map fun i => match find (true, i) with
+      | some (.inr a) => a
+      | _ => .unused
+    defs := [] }
+
+end F0.V11
