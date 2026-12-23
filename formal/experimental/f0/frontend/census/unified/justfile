@@ -65,3 +65,7 @@ controls:
 # Supply the expanded source ledger and the audited output directories.
 reconcile source induction finite dest: controls
     python3 -B reconcile.py "{{source}}" "{{induction}}" "{{finite}}" "{{dest}}"
+
+# Keep the Wave 5 ledger consumed by review/cohort.py immutable.
+coverage induction finite dest: controls
+    python3 -B coverage_report.py "{{induction}}" "{{finite}}" "{{dest}}"

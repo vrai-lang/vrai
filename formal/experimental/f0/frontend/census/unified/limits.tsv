@@ -1,0 +1,114 @@
+id	entry	model	proof	classification	exclusions	start_gaps_or_refusal	expression
+12	spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	blocked	-	-	expression at 376..379	Float
+13	spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	blocked	-	expect@4	expression at 376..379	Float
+14	spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	blocked	-	expect@4	expression at 376..379	Float
+15	spock/examples/generic_pipeline.spock	calibrated_batch	blocked	-	-	1/1 expression at 773..807	-
+16	spock/examples/generic_pipeline.spock	unclipped_gain	blocked	-	expect@4	1/1 expression at 1006..1021	-
+17	spock/examples/lease_deadline.spock	two_changes	projected	out-of-profile	properties@2	0/1 -	-
+18	spock/examples/lease_deadline.spock	one_change	projected	out-of-profile	properties@2,expect@3	0/1 -	-
+19	spock/examples/museum_capacity.spock	ticketed_entry	projected	pinned exclusion	symmetry@6	0/1 -	-
+20	spock/examples/museum_capacity.spock	open_door	projected	pinned exclusion	symmetry@6,expect@7	0/1 -	-
+23	spock/examples/order_pipeline.spock	validated_orders	blocked	-	-	1/1 require let at 1354..1398	-
+24	spock/examples/order_pipeline.spock	unchecked_discount	projected	pinned exclusion	expect@4	0/1 -	-
+27	spock/examples/quorum_rational.spock	supermajority_intersects	blocked	-	-	expression at 384..399	SetOf
+28	spock/examples/quorum_rational.spock	half_quorum_splits	blocked	-	expect@4	expression at 384..399	SetOf
+29	spock/examples/recovery_routes.spock	every_site_recoverable	projected	out-of-profile	properties@2	0/1 -	-
+30	spock/examples/recovery_routes.spock	can_wait_forever	projected	out-of-profile	properties@2	0/1 -	-
+31	spock/examples/recovery_routes.spock	recovery_not_inevitable	projected	out-of-profile	properties@2,expect@3	0/1 -	-
+36	spock/examples/retry_delivery.spock	fair_coin	blocked	-	properties@3	1/1 expression at 474..530	-
+37	spock/examples/retry_delivery.spock	scheduler_can_refuse	blocked	-	properties@3,expect@4	1/1 expression at 474..530	-
+44	spock/examples/signed_release.spock	reviewed_release	projected	out-of-profile	properties@3	0/1 -	-
+45	spock/examples/signed_release.spock	unsigned_release	projected	out-of-profile	properties@3,expect@4	0/1 -	-
+50	spock/examples/stock_ledger.spock	conserved	projected	pinned exclusion	inductive@6	0/1 -	-
+51	spock/examples/stock_ledger.spock	lost_unit	projected	pinned exclusion	inductive@6,expect@8	0/1 -	-
+56	spock/examples/wait_for_deadlock.spock	ordered_locks	blocked	-	-	expression at 318..340	Map
+57	spock/examples/wait_for_deadlock.spock	unordered_locks	blocked	-	expect@5	expression at 318..340	Map
+63	spock/specs/ab_correctness.spock	two_data	projected	out-of-profile	fairness@3	0/8 -	-
+77	spock/specs/allocator_implementation.spock	three_clients	blocked	-	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	1/1 binder type at 5312..5325	-
+81	spock/specs/bakery.spock	two_procs	blocked	-	-	expression at 1330..1335	Range
+82	spock/specs/barrier.spock	six	projected	out-of-profile	step_properties@3	0/1 -	-
+83	spock/specs/barriers.spock	six	blocked	-	refines@6:spock/specs/barrier.spock#main:State::as_barrier	frame match admission	-
+84	spock/specs/bcast_byz.spock	four	blocked	-	properties@7,fairness@8	expression at 548..565	SetOf
+85	spock/specs/bcast_byz.spock	no_bcast	blocked	-	properties@7	expression at 548..565	SetOf
+86	spock/specs/bcast_folklore.spock	four	blocked	-	properties@7,fairness@8	expression at 485..500	SetOf
+87	spock/specs/binary_search.spock	five_values	blocked	-	properties@6,fairness@7	expression at 900..921	SetOf
+88	spock/specs/bosco.spock	four	blocked	-	-	expression at 496..527	SetOf
+91	spock/specs/btree.spock	mc	blocked	-	-	expression at 2153..2191	MapOf
+94	spock/specs/cat.spock	odd_boxes	blocked	-	properties@4,fairness@5	30/30 call at 991..1035	-
+95	spock/specs/cat.spock	even_boxes	blocked	-	properties@4,fairness@5	48/48 call at 991..1035	-
+97	spock/specs/chameneos.spock	four	blocked	-	-	expression at 1060..1099	SetOf
+110	spock/specs/ddmin.spock	ddmin_monotone	blocked	-	step_properties@7,properties@8,fairness@9	expression at 5118..5124	Range
+113	spock/specs/ddmin.spock	ddmin_tight_budget	blocked	-	step_properties@7,properties@8,fairness@9	expression at 5118..5124	Range
+119	spock/specs/die_harder.spock	three_and_five	blocked	-	-	expression at 1979..1997	Map
+120	spock/specs/die_hardest.spock	five_three_three	blocked	-	-	expression at 2942..2960	Map
+123	spock/specs/dining_philosophers.spock	five	blocked	-	properties@5,fairness@6	expression at 683..707	SetOf
+124	spock/specs/dining_philosophers.spock	anim	blocked	-	-	expression at 683..707	SetOf
+131	spock/specs/echo.spock	three_nodes	blocked	-	-	expression at 6177..6208	SetOf
+132	spock/specs/elevator.spock	safety_small	blocked	-	fairness@7	expression at 1162..1225	SetOf
+133	spock/specs/elevator.spock	liveness_medium	blocked	-	properties@7,fairness@8	expression at 1162..1225	SetOf
+134	spock/specs/elevator.spock	safety_medium	blocked	-	fairness@7	expression at 1162..1225	SetOf
+135	spock/specs/elevator.spock	safety_large	blocked	-	fairness@7	expression at 1162..1225	SetOf
+136	spock/specs/elevator.spock	liveness_large	blocked	-	properties@7,fairness@8	expression at 1162..1225	SetOf
+138	spock/specs/ewd840.spock	ring_of_3	blocked	-	properties@7,fairness@8,refines@9:spock/specs/sync_termination_detection.spock#main:State::as_td	expression at 364..379	SetOf
+139	spock/specs/ewd840.spock	json	blocked	-	-	expression at 364..379	SetOf
+149	spock/specs/fair_recovery.spock	ordinary	projected	out-of-profile	properties@3	0/1 -	-
+150	spock/specs/fair_recovery.spock	fair	projected	out-of-profile	fairness@3,properties@4	0/1 -	-
+151	spock/specs/fair_recovery.spock	unfair_parking	projected	out-of-profile	fairness@3,properties@4,expect@5	0/1 -	-
+157	spock/specs/game_of_life.spock	four_by_four	blocked	-	-	expression at 464..497	SetOf
+161	spock/specs/hanoi.spock	five_disks	blocked	-	-	expression at 551..568	SetOf
+162	spock/specs/hanoi.spock	three_disks	blocked	-	-	expression at 551..568	SetOf
+163	spock/specs/history_ghost_map.spock	clean	projected	out-of-profile	step_properties@5	0/1 -	-
+164	spock/specs/history_ghost_map.spock	stale	projected	out-of-profile	step_properties@5,expect@6	0/1 -	-
+165	spock/specs/history_idioms.spock	clean	projected	out-of-profile	step_properties@10	0/1 -	-
+170	spock/specs/history_idioms.spock	skip_step	projected	out-of-profile	step_properties@10,expect@11	0/1 -	-
+173	spock/specs/history_idioms.spock	revise_ready_step	projected	out-of-profile	step_properties@10	0/1 -	-
+176	spock/specs/history_idioms.spock	ship_held_step	projected	out-of-profile	step_properties@10,expect@11	0/1 -	-
+179	spock/specs/history_idioms.spock	unhold_ship_step	projected	out-of-profile	step_properties@10	0/1 -	-
+180	spock/specs/history_read_index.spock	flat	blocked	-	-	1/1 method at 792..808	-
+182	spock/specs/hour_clock.spock	hc2	projected	out-of-profile	step_properties@2	0/12 -	-
+183	spock/specs/hour_clock.spock	live	projected	out-of-profile	fairness@2,properties@3	0/12 -	-
+187	spock/specs/increment_racy.spock	two_threads	projected	out-of-profile	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	0/1 -	-
+197	spock/specs/least_circular_substring.spock	small	blocked	-	-	expression at 1018..1064	SetOf
+198	spock/specs/least_circular_substring.spock	medium	blocked	-	-	expression at 1018..1064	SetOf
+200	spock/specs/lock_hs.spock	two_procs	blocked	-	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	frame match admission	-
+205	spock/specs/missionaries_and_cannibals.spock	three_each	blocked	-	-	expression at 971..1019	Map
+208	spock/specs/nbacc_ray97.spock	two	blocked	-	-	expression at 521..538	SetOf
+209	spock/specs/nbacg_guer01.spock	three	blocked	-	properties@4,fairness@5	expression at 546..563	SetOf
+212	spock/specs/par_reach.spock	mc	blocked	-	fairness@10,refines@11:spock/specs/reachable.spock#main:State::as_reachable	expression at 4235..4299	Map
+218	spock/specs/pcr_clean.spock	five	projected	out-of-profile	step_properties@5	0/1 -	-
+220	spock/specs/pcr_stages.spock	five	projected	out-of-profile	fairness@6,properties@8,refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	0/1 -	-
+221	spock/specs/peterson.spock	two_procs	projected	out-of-profile	refines@3:spock/specs/lock.spock#main:State::as_lock	0/1 -	-
+227	spock/specs/queens.spock	four	blocked	-	-	1/1 expression at 1556..1631	-
+228	spock/specs/queens_pluscal.spock	four	blocked	-	properties@5,fairness@6	1/1 expression at 1917..2072	-
+229	spock/specs/quicksort.spock	three_values	blocked	-	properties@6,fairness@7	expression at 940..961	SetOf
+230	spock/specs/random_access_file.spock	small	blocked	-	-	1/1 expression at 2396..2415	-
+232	spock/specs/reachable.spock	mc	blocked	-	fairness@5,properties@7	expression at 3008..3072	Map
+235	spock/specs/recovery_choices.spock	recoverable	projected	out-of-profile	properties@3	0/1 -	-
+236	spock/specs/recovery_choices.spock	no_rollback	projected	out-of-profile	properties@3,expect@5	0/1 -	-
+237	spock/specs/recovery_choices.spock	may_retry_forever	projected	out-of-profile	properties@3,expect@5	0/1 -	-
+246	spock/specs/retrying_delivery.spock	retry	blocked	-	properties@4	1/1 expression at 472..592	-
+247	spock/specs/retrying_delivery.spock	may_park	blocked	-	properties@4,expect@6	1/1 expression at 472..592	-
+248	spock/specs/retrying_delivery.spock	may_lose	blocked	-	properties@4,expect@6	1/1 expression at 472..592	-
+250	spock/specs/scheduling_allocator.spock	three_clients	blocked	-	fairness@4,properties@6	1/1 binder type at 3000..3013	-
+251	spock/specs/scheduling_allocator.spock	refinement	blocked	-	fairness@4,refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	1/1 binder type at 3000..3013	-
+252	spock/specs/shipping_history.spock	signed_orders	projected	out-of-profile	properties@3	0/1 -	-
+253	spock/specs/shipping_history.spock	missing_signoff	projected	out-of-profile	properties@3,expect@5	0/1 -	-
+255	spock/specs/simple_allocator.spock	three_clients	blocked	-	fairness@4,properties@6	1/1 binder type at 1403..1416	-
+257	spock/specs/simple_regular.spock	eight	blocked	-	-	1/1 method at 1862..1882	-
+259	spock/specs/single_lane_bridge.spock	two_each_way	blocked	-	properties@9,fairness@10	expression at 5682..5687	Range
+260	spock/specs/sliding_puzzles.spock	klotski	blocked	-	-	expression at 465..500	SetOf
+261	spock/specs/slush.spock	small	blocked	-	-	expression at 9876..9888	Tuple
+262	spock/specs/slush.spock	medium	blocked	-	-	expression at 10285..10297	Tuple
+266	spock/specs/stale_shrink.spock	patient	blocked	-	-	expression at 704..721	SetOf
+267	spock/specs/stale_shrink.spock	tie_break_cascade	blocked	-	-	expression at 704..721	SetOf
+268	spock/specs/stale_shrink.spock	patient_too_short	blocked	-	-	expression at 704..721	SetOf
+269	spock/specs/stale_shrink.spock	patient_waits_twice	blocked	-	-	expression at 704..721	SetOf
+272	spock/specs/sync_termination_detection.spock	seven	blocked	-	fairness@4,properties@7	expression at 364..379	SetOf
+278	spock/specs/two_phase.spock	three_rms	blocked	-	-	1/1 record type at 1196..1221	-
+285	spock/specs/voucher_transaction.spock	issue	blocked	-	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	1/1 expression at 3201..3220	-
+286	spock/specs/voucher_transaction.spock	transfer	blocked	-	-	1/1 expression at 3201..3220	-
+287	spock/specs/voucher_transaction.spock	redeem	blocked	-	-	1/1 expression at 3201..3220	-
+288	spock/specs/voucher_transaction.spock	cancel	blocked	-	-	1/1 expression at 3201..3220	-
+291	spock/specs/yo_yo.spock	five_nodes	blocked	-	step_properties@5,properties@6,fairness@7	expression at 6754..6759	Range
+292	spock/specs/yo_yo_pruning.spock	five_nodes	blocked	-	properties@5,fairness@6	expression at 9378..9383	Range
+293	spock/specs/yo_yo_pruning.spock	all_graphs	blocked	-	properties@5,fairness@6	expression at 9720..9725	Range

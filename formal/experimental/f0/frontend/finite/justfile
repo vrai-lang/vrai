@@ -44,7 +44,7 @@ canonical-base out lean: (build out lean)
         "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
     done
 
-canonical out lean dump: (canonical-base out lean)
+bound-modules out lean: (canonical-base out lean)
     #!/usr/bin/env bash
     set -euo pipefail
     d={{quote(out)}}
@@ -55,4 +55,23 @@ canonical out lean dump: (canonical-base out lean)
             "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
         done
     )
-    python3 -B canonical_finite.py "$d" "{{lean}}" "{{dump}}"
+
+canonical out lean dump: (bound-modules out lean)
+    python3 -B canonical_finite.py "{{out}}" "{{lean}}" "{{dump}}"
+
+# Separate from the 47-case Wave 5 application cohort.
+coverage out lean dump: (bound-modules out lean)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    cp ../loading/FiniteSets.lean "$d/src/"
+    (
+        cd "$d/src"
+        export LEAN_PATH="$d/lib"
+        for m in BoundIndex Chunks BoundLimits FiniteSets SetCases PatternBoundary PatternCases ReceiverCases; do
+            "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean"
+        done
+    )
+    python3 -B limits.py "$d" "{{lean}}" "{{dump}}"
+    python3 -B boundary_cases.py "$d" "{{lean}}" "{{dump}}"
+    python3 -B expand.py "$d" "{{lean}}" "{{dump}}"

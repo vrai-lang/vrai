@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from reconcile import audit, reconcile
+from reconcile import audit, check_change, reconcile
 from unify import FINITE, HERE, key, read
 
 
@@ -17,6 +17,18 @@ class CanonicalAccounting(TestCase):
     def inputs(self, path, name):
         k = ("spock/" + path + ".spock", name)
         return self.rows[k], self.induction[k], self.finite[k]
+
+    def test_only_opt_in_resource_replays_may_add_verdicts(self):
+        _, _, old = self.inputs("specs/ddmin", "ddmin_protocol_singleton")
+        gain = dict(old, outcome="safe", claim="Safe", states="1")
+        with self.assertRaisesRegex(ValueError, "finite claim drift"):
+            check_change(old, gain, False)
+        check_change(old, gain, True)
+        for old in [self.inputs("specs/barriers", "six")[2],
+                    self.inputs("examples/order_pipeline", "validated_orders")[2],
+                    self.inputs("examples/stock_ledger", "lost_unit")[2]]:
+            with self.assertRaisesRegex(ValueError, "finite claim drift"):
+                check_change(old, dict(old, outcome="safe", claim="Safe"), True)
 
     def test_conflicts_stop_publication(self):
         for model in ["hc", "live"]:
