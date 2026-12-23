@@ -1,4 +1,4 @@
-"""Private worktree pilot. Only model-independent Lean modules are cached."""
+"""Experimental source safety checks. Only model-independent Lean modules are cached."""
 from hashlib import sha256
 import json
 import os
@@ -46,14 +46,21 @@ def compiler() -> Path:
 
 def compile_module(lean: Path, lib: Path, job: Path, name: str) -> None:
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
-    cmd = [lean, "-j1", "-s65536", "-M4096", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
+    # Match the canonical finite runner's replay budget. Search and audit keep 4 GiB.
+    memory = 8192 if name == "Verify" else 4096
+    cmd = [lean, "-j1", "-s65536", f"-M{memory}", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
+    timeout = 45
+    if job != lib:
+        # The optional override can only reduce the per-phase budget.
+        timeout = min(45000, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", "45000")))) / 1000
     with (job / (name + ".log")).open("wb") as log:
-        code = subprocess.run(cmd, cwd=job, env=env, timeout=45, stdout=log,
+        code = subprocess.run(cmd, cwd=job, env=env, timeout=timeout, stdout=log,
                               stderr=subprocess.STDOUT).returncode
     if code:
         with (job / (name + ".log")).open("rb") as log:
             detail = log.read(8192)
-        if any(s in detail for s in (b"heartbeats", b"out of memory", b"recursion depth")):
+        if any(s in detail for s in (b"heartbeats", b"out of memory", b"excessive memory consumption",
+                                     b"recursion depth", b"stack overflow")):
             raise Refusal("resource limit")
         raise Refusal(f"{name} failed")
 
@@ -163,6 +170,9 @@ def check(request: dict) -> dict:
             compile_module(lean, lib, job, "Propose")
             compile_module(lean, lib, job, "Verify")
             return inspect_job(lean, lib, job, inputs)
+        except subprocess.TimeoutExpired:
+            scope = scope_at(job) if (job / "scope.json").exists() else None
+            return dict(status="unverified", reason="resource timeout", scope=scope)
         except Refusal as error:
             reason = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
             scope = scope_at(job) if (job / "scope.json").exists() else None

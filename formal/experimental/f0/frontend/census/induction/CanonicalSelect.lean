@@ -1,4 +1,6 @@
 import CanonicalInduction
+import TupleScatter
+import TupleTimer
 import Surface.Json
 
 open TupleProof F0.Canonical
@@ -31,6 +33,7 @@ private def exclusions (c : Context) : String :=
             | some (.tuple _) => "tuple"
             | some (.finiteMap _) => "map"
             | some (.dispatch _ none) => "dispatch"
-            | _ => "unsupported"
+            | _ => if (Scatter.proposeLayout c).isSome then "scatter"
+              else if (Timer.proposeLayout c).isSome then "timer" else "unsupported"
           (strategy,c.starts.length,exclusions c,if strategy = "unsupported" then layouts c else "-")
       IO.println s!"ROW\t{g.entry}\t{m}\t{result}\t{n}\t{excluded}\t{available}"

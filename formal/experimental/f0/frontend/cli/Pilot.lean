@@ -15,7 +15,8 @@ def report (c : Context) : Lean.Json :=
     (r.position, r.request.spec.segments.map (·.text), r.request.map.segments.map (·.text))
   Lean.Json.mkObj [("omitted",Lean.toJson (omitted c.plan)), ("pending",Lean.toJson requests)]
 
-def strategy (c : Context) : String :=
+def strategy (c : Context) (w : Option Finite.Witness) : String :=
+  if w.isSome then "finite" else
   match TupleProof.selectContext c.ctx c.starts with
   | some (.tuple _) => "tuple"
   | some (.finiteMap _) => "map"
@@ -47,17 +48,17 @@ theorem scope_exact (xs) : (scope xs).omitted = xs := by
 
 def packet (c : Context) (w : Option Finite.Witness) : Lean.Json :=
   Lean.Json.mkObj [("model", .str c.model), ("scope", report c),
-    ("strategy",.str (strategy c)), ("witness", Lean.toJson w)]
+    ("strategy",.str (strategy c w)), ("witness", Lean.toJson w)]
 
-elab "proposal%" : term => do
+def readCandidate : IO (Option Finite.Witness) := do
   let data ← IO.FS.readFile "candidate.json"
-  match Lean.Json.parse data >>= Lean.fromJson? (α := Option Finite.Witness) with
-  | .ok w => return Lean.toExpr w
-  | .error why => throwError "{why}"
+  IO.ofExcept (Lean.Json.parse data >>= Lean.fromJson?)
+
+elab "proposal%" : term => return Lean.toExpr (← readCandidate)
 
 open Lean.Elab.Tactic in
 elab "proveSelected " c:ident b:ident w:ident : tactic => do
-  let kind := strategy (← select)
+  let kind := strategy (← select) (← readCandidate)
   match kind with
   | "tuple" => evalTactic (← `(tactic| (apply TupleProof.liftCanonical $b; canonical_tuple $c)))
   | "map" => evalTactic (← `(tactic| (apply TupleProof.liftCanonical $b; canonical_map $c)))

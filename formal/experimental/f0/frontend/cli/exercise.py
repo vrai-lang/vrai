@@ -69,6 +69,34 @@ def exercise(binary: Path, dump: Path, home: Path) -> None:
                         ("asynch_interface", "three_data"), ("tcommit", "three_rms")]:
         assert run(f"spock/specs/{stem}.spock", model, "verified-full")["engine"] == "induction"
 
+    # Neither filenames nor the review ledger select the engine or outcome.
+    shutil.copyfile(ROOT / LOST, home / "unlisted.spock")
+    assert run("unlisted.spock", "two_procs", "refuted", cwd=home) == bad
+    (home / "new.spock").write_text("""
+struct State { credit: Int }
+impl State {
+    action init() -> State { State { credit: 7 } }
+    action next(self) -> State { Self { ..self, credit: self.credit } }
+    fn unchanged(self) -> Bool { self.credit == 7 }
+}
+model unfamiliar_credit {
+    init = State::init;
+    next = State::next;
+    invariants = [State::unchanged];
+    deadlock = false;
+}
+""")
+    run("new.spock", "unfamiliar_credit", "verified-full", cwd=home)
+    # The false induction candidate must not obscure a real counterexample.
+    ledger = (ROOT / "spock/examples/stock_ledger.spock").read_text()
+    (home / "credit.spock").write_text(ledger.replace("expect = invariant(State::conservation);", ""))
+    lost = run("credit.spock", "lost_unit", "refuted", CONSENT, cwd=home)
+    assert lost["scope"] == dict(omitted=[["inductive", 6]], pending=[])
+    assert lost["failure"] == bad["failure"] and lost["states"] == 3
+    os.environ["SPOCK_SOURCE_TIMEOUT_MS"] = "1"
+    assert run(LOST, "one_proc", "unverified")["reason"] == "resource timeout"
+    del os.environ["SPOCK_SOURCE_TIMEOUT_MS"]
+
     lean = check.compiler()
     lib = check.library(lean)
     assert lib.resolve().is_relative_to(home.resolve())
