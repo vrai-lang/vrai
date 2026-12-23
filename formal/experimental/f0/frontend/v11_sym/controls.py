@@ -28,6 +28,10 @@ TOP = "[⟨top, [(-1, 0)]⟩, ⟨-top, [(1, 0)]⟩]"
 GUARD = "(.require (.call 0 [.var 0]) (.ret (.var 0)))"
 
 ONE_TWO = "(.lit (.list [.int 1, .int 2]))"
+ZERO_ONE = "(.lit (.list [.int 0, .int 1]))"
+BOTH = "(.call 2 [.var 0])"
+POSITIVES = "(.move (.split 0) [.move (.vacuous HYP) [], .leaf, .leaf])"
+KNOWN = f"(.call (.know true {POSITIVES.replace('HYP', '0')} {POSITIVES.replace('HYP', '1')}))"
 EVAL = "(.case (.leaf ()))"
 ZERO = "(.lit (.int 0), none, bool true)"
 REST = "(.bind, none, .call 1 [.var 0])"
@@ -41,8 +45,13 @@ def parts(value: str, which: int) -> str:
             f"(.move (.part 0 0) [.move (.part 0 {which}) [.leaf ()]])")
 
 
-def total(ds: str, n: int, env: str, e: str, t: str, hyps: str = "[]") -> str:
-    return f"Total.check T 64 (ctx {ds} [] {hyps}) {n} {env} {e} {t}"
+def total(ds: str, n: int, env: str, e: str, t: str, hyps: str = "[]", want: str = "none") -> str:
+    return f"Total.check T .model 64 {want} (ctx {ds} [] {hyps}) {n} {env} {e} {t}"
+
+
+def wanted(want: str, e: str, t: str, hyps: str = "[]") -> str:
+    """The term gives this Boolean, and not just some Boolean."""
+    return total("[ints]", 64, "[.cell 0]", e, t, hyps, f"(some {want})")
 
 
 def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str = "T [shown]") -> str:
@@ -95,6 +104,34 @@ CHECKS = [
     ("a match", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{ZERO}, {REST}])", MATCHES), True),
     ("a match whose arm faults", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{REST}])", MATCHES), False),
     ("a match without the arm", total("[ints]", 64, "[.cell 0]", f"(.match_ (.var 0) [{ZERO}])", MATCHES), False),
+    # A Boolean that is wanted, part by part.
+    ("a conjunction that holds", wanted("true", BOTH, KNOWN, f"[{POSITIVE}]"), True),
+    ("the same without the hypothesis", wanted("true", BOTH, KNOWN), False),
+    ("the same, wanted false", wanted("false", BOTH, KNOWN, f"[{POSITIVE}]"), False),
+    ("a true condition known as false", wanted("true", BOTH, KNOWN.replace("know true", "know false"),
+                                               f"[{POSITIVE}]"), False),
+    ("a false condition known as false", wanted("false", "(.ite (bool false) (bool true) (bool false))",
+                                                "(.know false .leaf .leaf)"), True),
+    ("the branch that it does not take", wanted("true", "(.ite (bool false) (bool true) (bool false))",
+                                                "(.know false .leaf .leaf)"), False),
+    ("an unknown condition, one branch false", wanted("true", "(.ite (.call 0 [.var 0]) (bool true) (bool false))",
+                                                      "(.cond (each3 0) .leaf .leaf)"), False),
+    ("an unknown condition, both branches true",
+     wanted("true", "(.ite (.call 0 [.var 0]) (bool true) (bool true))", "(.cond (each3 0) .leaf .leaf)"), True),
+    ("a negation of what fails", wanted("true", "(.op .not [bool false])", "(.flip .leaf)"), True),
+    ("a negation of what holds", wanted("true", "(.op .not [bool true])", "(.flip .leaf)"), False),
+    ("all of the elements", wanted("true", f"(.all {ONE_TWO} (.call 0 [.var 0]))", "(.each [.leaf, .leaf])"), True),
+    ("all but one of the elements", wanted("true", f"(.all {ZERO_ONE} (.call 0 [.var 0]))",
+                                           "(.each [.leaf, .leaf])"), False),
+    ("all of nothing", wanted("true", "(.all (.lit (.list [])) (bool true))", "(.each [])"), True),
+    ("all of nothing, wanted false", wanted("false", "(.all (.lit (.list [])) (bool true))", "(.each [])"), False),
+    ("some of nothing", wanted("false", "(.exists_ (.lit (.list [])) (bool true))", "(.each [])"), True),
+    ("some of nothing, wanted true", wanted("true", "(.exists_ (.lit (.list [])) (bool true))", "(.each [])"), False),
+    ("a predicate, part by part", why(f"[{POSITIVE}]", ".model 2 true (.cell 0)", f"(.parts {KNOWN})"), True),
+    ("a predicate, part by part, called false",
+     why(f"[{POSITIVE}]", ".model 2 false (.cell 0)", f"(.parts {KNOWN})"), False),
+    ("a predicate of the model", why("[]", ".model 0 true (.val (.int 1))", "(.parts .leaf)"), True),
+    ("a predicate of the hint at the same index", why("[]", ".hint 0 true (.val (.int 1))", "(.parts .leaf)"), False),
     # Consequences of a hypothesis.
     ("the first part of a conjunction", parts("true", 0), True),
     ("the second part, called the first", parts("true", 1), False),

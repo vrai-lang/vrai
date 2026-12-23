@@ -322,6 +322,8 @@ theorem testHyp_iff {T ρ tb f b s} : (testHyp tb f b s).Holds T ρ ↔ Tests T 
 inductive Why where
   /-- Evaluate it, case by case. -/
   | case (t : Case Unit)
+  /-- Prove it part by part. A tree for the whole predicate would multiply the cases of its conjuncts. -/
+  | parts (t : Total)
   /-- A hypothesis says so of an equal argument, with no more fuel than is asked for. -/
   | hyp (i : Nat)
   /-- A hypothesis says so of a state from which this one differs only at the frame's `any` cells.
@@ -395,6 +397,7 @@ def Why.check (T : Tables) (frames : List Frame) (x : Ctx) (tb : Table) (f : Nat
       (sev (T tb) x.cube budget [s] (.call f [.var 0])).bind (Sv.truth x.cube) with
       | .ok r => beqBool r b
       | _ => false) deep x t
+  | .parts t => t.check T tb deep (some b) x budget [s] (.call f [.var 0])
   | .hyp i => match nth x.hyps i with
     | some h => h.says T x.cube tb f b s
     | none => false
@@ -420,6 +423,10 @@ theorem why_sound {T : Tables} {frames : List Frame} {x tb f b s ρ} {w : Why}
       rw [tests_iff, ← beqBool_iff.mp h]
       exact one
     · cases h
+  | parts t =>
+    obtain ⟨r, e, w⟩ := total_sound (t := t) h ρ v
+    cases beqBool_iff.mp w
+    exact tests_iff.mpr e
   | hyp i =>
     simp only [Why.check] at h
     split at h

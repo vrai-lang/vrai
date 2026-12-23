@@ -10,8 +10,9 @@ A `Move` replaces a context by others that cover it (`open_sound`): one for each
 bound and its negation, a consequence of a hypothesis, or none at all if a hypothesis is false or the
 facts have no solution. Every certificate splits cases through this one definition.
 
-`Total` proves that a guard gives a Boolean on every assignment, conjunct by conjunct. Each rule
-follows `interp`: the parent has fuel `n + 1`, its parts have `n`.
+`Total` proves, conjunct by conjunct, that a term gives a Boolean on every assignment: some Boolean for a
+guard, a given one for a predicate. Each rule follows `interp`: the parent has fuel `n + 1`, its parts
+have `n`.
 -/
 
 namespace F0.V11.Sym
@@ -409,9 +410,16 @@ theorem case_sound {α} {T : Tables} {f : Ctx → α → Bool} {ρ} {P : Prop}
 
 /-! ## Totality -/
 
-/-- In this context, the model's term gives a Boolean on every assignment: no fault and no gap. -/
-def TotalBool (T : Tables) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) : Prop :=
-  ∀ ρ, x.Valid T ρ → ∃ b, eval (T .model) n (env.map (Sv.inst ρ)) e = .ok (.bool b)
+/-- Is this Boolean one that is wanted? With `none` either is. -/
+def allows : Option Bool → Bool → Bool
+  | none, _ => true
+  | some a, b => beqBool a b
+
+/-- In this context the term gives a Boolean on every assignment, and one that is wanted: no fault and
+no gap. -/
+def TotalBool (T : Tables) (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : List Sv)
+    (e : Core) : Prop :=
+  ∀ ρ, x.Valid T ρ → ∃ b, eval (T tb) n (env.map (Sv.inst ρ)) e = .ok (.bool b) ∧ allows want b = true
 
 /-- One constructor for each way `interp` can go into a term. -/
 inductive Total where
@@ -422,7 +430,10 @@ inductive Total where
   | flip (a : Total)
   /-- `yes` may assume the condition, and `no` that it is false. -/
   | cond (i yes no : Total)
-  /-- `all` or `exists` over a known domain. -/
+  /-- The condition is shown to be `b`, so only that branch is left. It proves a conjunction part by
+  part, at the sum of their costs. -/
+  | know (b : Bool) (i kept : Total)
+  /-- `all` or `exists` over a known domain, with the same Boolean wanted of every element. -/
   | each (ts : List Total)
   | let_ (body : Total)
   | call (body : Total)
@@ -457,136 +468,182 @@ theorem boolean_sound {c : Cube} {ρ s} (sat : c.Sat ρ) (h : Sv.boolean c s = t
     · cases h
   · cases h
 
-def Total.check (T : Tables) : Nat → Ctx → Nat → List Sv → Core → Total → Bool
-  | 0, _, _, _, _, _ => false
-  | k + 1, x, n, env, e, t => match t with
-    | .leaf => match sev (T .model) x.cube n env e with
-      | .ok s => s.boolean x.cube
+/-- The term is a Boolean, and the wanted one if one is wanted. -/
+def Sv.wanted (c : Cube) (s : Sv) : Option Bool → Bool
+  | none => s.boolean c
+  | some a => match s.known c with
+    | some (.bool b) => beqBool a b
+    | _ => false
+
+theorem wanted_sound {c : Cube} {ρ s want} (sat : c.Sat ρ) (h : Sv.wanted c s want = true) :
+    ∃ b, s.inst ρ = .bool b ∧ allows want b = true := by
+  cases want with
+  | none =>
+    obtain ⟨b, e⟩ := boolean_sound sat h
+    exact ⟨b, e, rfl⟩
+  | some a =>
+    simp only [Sv.wanted] at h
+    split at h
+    · rename_i e; exact ⟨_, known_sound sat e, h⟩
+    · cases h
+
+/-- The branch that a condition of this value leads to. -/
+def branch (b : Bool) (yes no : Core) : Core := match b with
+  | true => yes
+  | false => no
+
+def Total.check (T : Tables) (tb : Table) : Nat → Option Bool → Ctx → Nat → List Sv → Core → Total → Bool
+  | 0, _, _, _, _, _, _ => false
+  | k + 1, want, x, n, env, e, t => match t with
+    | .leaf => match sev (T tb) x.cube n env e with
+      | .ok s => s.wanted x.cube want
       | _ => false
     | .move m kids => match m.open T x with
-      | some xs => zipAll (fun y t => Total.check T k y n env e t) xs kids
+      | some xs => zipAll (fun y t => Total.check T tb k want y n env e t) xs kids
       | none => false
     | t => match n with
       | 0 => false
       | n + 1 => match t, e with
-        | .flip a, .op .not [e] => Total.check T k x n env e a
-        | .cond i yes no, .ite c a b => Total.check T k x n env c i &&
-            (Total.check T k (x.assume ⟨.model, n, env, c, true⟩) n env a yes &&
-              Total.check T k (x.assume ⟨.model, n, env, c, false⟩) n env b no)
-        | .each ts, .all d b | .each ts, .exists_ d b =>
-          match sElements x.cube (sev (T .model) x.cube n env d) with
-          | .ok ss => zipAll (fun s t => Total.check T k x n (s :: env) b t) ss ts
+        | .flip a, .op .not [e] => Total.check T tb k (want.map (!·)) x n env e a
+        | .cond i yes no, .ite c a b => Total.check T tb k none x n env c i &&
+            (Total.check T tb k want (x.assume ⟨tb, n, env, c, true⟩) n env a yes &&
+              Total.check T tb k want (x.assume ⟨tb, n, env, c, false⟩) n env b no)
+        | .know r i kept, .ite c a b => Total.check T tb k (some r) x n env c i &&
+            Total.check T tb k want (x.assume ⟨tb, n, env, c, r⟩) n env (branch r a b) kept
+        | .each ts, .all d b => allows want true && match sElements x.cube (sev (T tb) x.cube n env d) with
+          | .ok ss => zipAll (fun s t => Total.check T tb k want x n (s :: env) b t) ss ts
           | _ => false
-        | .let_ t, .let_ a b => match sev (T .model) x.cube n env a with
-          | .ok s => Total.check T k x n (s :: env) b t
+        | .each ts, .exists_ d b => allows want false && match sElements x.cube (sev (T tb) x.cube n env d) with
+          | .ok ss => zipAll (fun s t => Total.check T tb k want x n (s :: env) b t) ss ts
+          | _ => false
+        | .let_ t, .let_ a b => match sev (T tb) x.cube n env a with
+          | .ok s => Total.check T tb k want x n (s :: env) b t
           | _ => false
         | .call t, .call f args =>
-          match sEvals (sev (T .model) x.cube n env) args, nth (T .model).funcs f with
-          | .ok ss, some b => Total.check T k x n (sFrame ss []) b t
+          match sEvals (sev (T tb) x.cube n env) args, nth (T tb).funcs f with
+          | .ok ss, some b => Total.check T tb k want x n (sFrame ss []) b t
           | _, _ => false
-        | .match_ t, .match_ e arms => match sev (T .model) x.cube n env e with
-          | .ok s => match sSelect x.cube (sev (T .model) x.cube n) s env arms with
-            | .ok (some (env', b)) => Total.check T k x n env' b t
+        | .match_ t, .match_ e arms => match sev (T tb) x.cube n env e with
+          | .ok s => match sSelect x.cube (sev (T tb) x.cube n) s env arms with
+            | .ok (some (env', b)) => Total.check T tb k want x n env' b t
             | _ => false
           | _ => false
         | _, _ => false
 
 section
-variable {T : Tables} {x : Ctx} {n : Nat} {env : List Sv}
+variable {T : Tables} {tb : Table} {want : Option Bool} {x : Ctx} {n : Nat} {env : List Sv}
 
-theorem total_flip {e} (h : TotalBool T x n env e) : TotalBool T x (n + 1) env (.op .not [e]) := by
+theorem total_flip {e} (h : TotalBool T tb (want.map (!·)) x n env e) :
+    TotalBool T tb want x (n + 1) env (.op .not [e]) := by
   intro ρ v
-  obtain ⟨b, h⟩ := h ρ v
-  refine ⟨!b, ?_⟩
-  change (evals (eval (T .model) n _) [e]).bind _ = _
+  obtain ⟨b, h, w⟩ := h ρ v
+  refine ⟨!b, ?_, by cases want with
+    | none => rfl
+    | some a => cases a <;> cases b <;> first | rfl | cases w⟩
+  change (evals (eval (T tb) n _) [e]).bind _ = _
   simp only [evals, h]; rfl
 
 /-- The condition is recorded as it was evaluated: the same term, at `n`. -/
-theorem total_ite {c a b} (cond : TotalBool T x n env c)
-    (yes : TotalBool T (x.assume ⟨.model, n, env, c, true⟩) n env a)
-    (no : TotalBool T (x.assume ⟨.model, n, env, c, false⟩) n env b) :
-    TotalBool T x (n + 1) env (.ite c a b) := by
+theorem total_ite {c a b} (cond : TotalBool T tb none x n env c)
+    (yes : TotalBool T tb want (x.assume ⟨tb, n, env, c, true⟩) n env a)
+    (no : TotalBool T tb want (x.assume ⟨tb, n, env, c, false⟩) n env b) :
+    TotalBool T tb want x (n + 1) env (.ite c a b) := by
   intro ρ v
-  obtain ⟨r, h⟩ := cond ρ v
-  change ∃ r, onBool (eval (T .model) n _ c) (fun _ => eval (T .model) n _ a)
-    (fun _ => eval (T .model) n _ b) _ _ = _
+  obtain ⟨r, h, _⟩ := cond ρ v
+  change ∃ r, onBool (eval (T tb) n _ c) (fun _ => eval (T tb) n _ a)
+    (fun _ => eval (T tb) n _ b) _ _ = _ ∧ _
   rw [h]
   cases r with
   | true => exact yes ρ (valid_assume v h)
   | false => exact no ρ (valid_assume v h)
 
-theorem quant_total {all} {f : V → Res V} : ∀ {vs}, (∀ v ∈ vs, ∃ b, f v = .ok (.bool b)) →
-    ∃ b, quant all f vs = .ok (.bool b)
-  | [], _ => ⟨all, rfl⟩
-  | v :: vs, h => by
-    obtain ⟨b, e⟩ := h v List.mem_cons_self
-    have rest := quant_total (all := all) (vs := vs) fun w m => h w (List.mem_cons_of_mem _ m)
-    simp only [quant, e]
-    cases all <;> cases b <;> first | exact rest | exact ⟨_, rfl⟩
+theorem total_know {c a b r} (cond : TotalBool T tb (some r) x n env c)
+    (kept : TotalBool T tb want (x.assume ⟨tb, n, env, c, r⟩) n env (branch r a b)) :
+    TotalBool T tb want x (n + 1) env (.ite c a b) := by
+  intro ρ v
+  obtain ⟨q, h, w⟩ := cond ρ v
+  cases beqBool_iff.mp w
+  change ∃ q, onBool (eval (T tb) n _ c) (fun _ => eval (T tb) n _ a)
+    (fun _ => eval (T tb) n _ b) _ _ = _ ∧ _
+  rw [h]
+  cases r with
+  | true => exact kept ρ (valid_assume v h)
+  | false => exact kept ρ (valid_assume v h)
 
-theorem total_each {d b ss} (dom : sElements x.cube (sev (T .model) x.cube n env d) = .ok ss)
-    (each : ∀ s ∈ ss, TotalBool T x n (s :: env) b) :
-    TotalBool T x (n + 1) env (.all d b) ∧ TotalBool T x (n + 1) env (.exists_ d b) := by
-  have go : ∀ all ρ, x.Valid T ρ → ∃ r, (elements (eval (T .model) n (env.map (Sv.inst ρ)) d)).bind
-      (quant all fun v => eval (T .model) n (v :: env.map (Sv.inst ρ)) b) = .ok (.bool r) := by
-    intro all ρ v
-    have d' := elements_agrees v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := d) v.sat)
+theorem quant_total {all} {f : V → Res V} (last : allows want all = true) : ∀ {vs},
+    (∀ v ∈ vs, ∃ b, f v = .ok (.bool b) ∧ allows want b = true) →
+    ∃ b, quant all f vs = .ok (.bool b) ∧ allows want b = true
+  | [], _ => ⟨all, rfl, last⟩
+  | v :: vs, h => by
+    obtain ⟨b, e, w⟩ := h v List.mem_cons_self
+    have rest := quant_total (all := all) last (vs := vs) fun w m => h w (List.mem_cons_of_mem _ m)
+    simp only [quant, e]
+    cases all <;> cases b <;> first | exact rest | exact ⟨_, rfl, w⟩
+
+theorem total_each {d b ss} (dom : sElements x.cube (sev (T tb) x.cube n env d) = .ok ss)
+    (each : ∀ s ∈ ss, TotalBool T tb want x n (s :: env) b) :
+    (allows want true = true → TotalBool T tb want x (n + 1) env (.all d b)) ∧
+      (allows want false = true → TotalBool T tb want x (n + 1) env (.exists_ d b)) := by
+  have go : ∀ all, allows want all = true → ∀ ρ, x.Valid T ρ → ∃ r, (elements (eval (T tb) n (env.map (Sv.inst ρ)) d)).bind
+      (quant all fun v => eval (T tb) n (v :: env.map (Sv.inst ρ)) b) = .ok (.bool r) ∧ allows want r = true := by
+    intro all last ρ v
+    have d' := elements_agrees v.sat (sev_agrees (p := T tb) (n := n) (env := env) (e := d) v.sat)
     rw [dom] at d'
     rw [show elements _ = _ from d']
-    refine quant_total fun w m => ?_
+    refine quant_total last fun w m => ?_
     rw [insts_map] at m
     obtain ⟨s, inside, rfl⟩ := List.mem_map.mp m
     exact each s inside ρ v
   exact ⟨go true, go false⟩
 
-theorem total_let {a b s} (val : sev (T .model) x.cube n env a = .ok s)
-    (body : TotalBool T x n (s :: env) b) : TotalBool T x (n + 1) env (.let_ a b) := by
+theorem total_let {a b s} (val : sev (T tb) x.cube n env a = .ok s)
+    (body : TotalBool T tb want x n (s :: env) b) : TotalBool T tb want x (n + 1) env (.let_ a b) := by
   intro ρ v
-  change ∃ r, (eval (T .model) n _ a).bind _ = _
+  change ∃ r, (eval (T tb) n _ a).bind _ = _ ∧ _
   rw [sev_ok v.sat val]
   exact body ρ v
 
-theorem total_call {f args ss b} (vals : sEvals (sev (T .model) x.cube n env) args = .ok ss)
-    (found : nth (T .model).funcs f = some b) (body : TotalBool T x n (sFrame ss []) b) :
-    TotalBool T x (n + 1) env (.call f args) := by
+theorem total_call {f args ss b} (vals : sEvals (sev (T tb) x.cube n env) args = .ok ss)
+    (found : nth (T tb).funcs f = some b) (body : TotalBool T tb want x n (sFrame ss []) b) :
+    TotalBool T tb want x (n + 1) env (.call f args) := by
   intro ρ v
   have a' := evals_agrees (es := args)
-    fun e => sev_agrees (p := T .model) (n := n) (env := env) (e := e) v.sat
+    fun e => sev_agrees (p := T tb) (n := n) (env := env) (e := e) v.sat
   rw [vals] at a'
-  change ∃ r, (evals (eval (T .model) n _) args).bind _ = _
+  change ∃ r, (evals (eval (T tb) n _) args).bind _ = _ ∧ _
   rw [show evals _ _ = _ from a']
   simp only [Res.bind, found]
   rw [show ([] : List V) = insts ρ [] from rfl, frame_insts, insts_map]
   exact body ρ v
 
-theorem total_match {e arms s env' b} (val : sev (T .model) x.cube n env e = .ok s)
-    (arm : sSelect x.cube (sev (T .model) x.cube n) s env arms = .ok (some (env', b)))
-    (body : TotalBool T x n env' b) : TotalBool T x (n + 1) env (.match_ e arms) := by
+theorem total_match {e arms s env' b} (val : sev (T tb) x.cube n env e = .ok s)
+    (arm : sSelect x.cube (sev (T tb) x.cube n) s env arms = .ok (some (env', b)))
+    (body : TotalBool T tb want x n env' b) : TotalBool T tb want x (n + 1) env (.match_ e arms) := by
   intro ρ v
-  have a' := select_agrees (β := Core) (f := eval (T .model) n) v.sat (mirror v.sat n).ev
+  have a' := select_agrees (β := Core) (f := eval (T tb) n) v.sat (mirror v.sat n).ev
     (s := s) (env := env) (arms := arms)
-  rw [show sSelect x.cube (sinterp (T .model) x.cube n).ev s env arms = _ from arm] at a'
-  change ∃ r, (eval (T .model) n _ e).bind _ = _
+  rw [show sSelect x.cube (sinterp (T tb) x.cube n).ev s env arms = _ from arm] at a'
+  change ∃ r, (eval (T tb) n _ e).bind _ = _ ∧ _
   rw [sev_ok v.sat val]
   simp only [Res.bind]
-  change ∃ r, (select (eval (T .model) n) _ _ arms).bind _ = _
+  change ∃ r, (select (eval (T tb) n) _ _ arms).bind _ = _ ∧ _
   rw [← insts_map, show select _ _ _ _ = _ from a']
   simp only [armOf, Option.map_some, Res.bind]
   rw [insts_map]
   exact body ρ v
 end
 
-theorem total_sound {T : Tables} : ∀ {k x n env e t}, Total.check T k x n env e t = true →
-    TotalBool T x n env e
-  | 0, _, _, _, _, _, h => by cases h
-  | k + 1, x, n, env, e, t, h => by
+theorem total_sound {T : Tables} {tb : Table} : ∀ {k want x n env e t},
+    Total.check T tb k want x n env e t = true → TotalBool T tb want x n env e
+  | 0, _, _, _, _, _, _, h => by cases h
+  | k + 1, want, x, n, env, e, t, h => by
     unfold Total.check at h
     split at h
     · split at h
       · rename_i s r
         intro ρ v
-        obtain ⟨b, e⟩ := boolean_sound v.sat h
-        exact ⟨b, by rw [sev_ok v.sat r, e]⟩
+        obtain ⟨b, e, w⟩ := wanted_sound v.sat h
+        exact ⟨b, by rw [sev_ok v.sat r, e], w⟩
       · cases h
     · split at h
       · rename_i xs r
@@ -601,13 +658,19 @@ theorem total_sound {T : Tables} : ∀ {k x n env e t}, Total.check T k x n env 
         · exact total_flip (total_sound h)
         · simp only [Bool.and_eq_true] at h
           exact total_ite (total_sound h.1) (total_sound h.2.1) (total_sound h.2.2)
-        · split at h
+        · simp only [Bool.and_eq_true] at h
+          exact total_know (total_sound h.1) (total_sound h.2)
+        · simp only [Bool.and_eq_true] at h
+          obtain ⟨last, h⟩ := h
+          split at h
           · rename_i d
-            exact (total_each d fun s m => (zipAll_mem h s m).elim fun _ h => total_sound h).1
+            exact (total_each d fun s m => (zipAll_mem h s m).elim fun _ h => total_sound h).1 last
           · cases h
-        · split at h
+        · simp only [Bool.and_eq_true] at h
+          obtain ⟨last, h⟩ := h
+          split at h
           · rename_i d
-            exact (total_each d fun s m => (zipAll_mem h s m).elim fun _ h => total_sound h).2
+            exact (total_each d fun s m => (zipAll_mem h s m).elim fun _ h => total_sound h).2 last
           · cases h
         · split at h
           · rename_i r; exact total_let r (total_sound h)

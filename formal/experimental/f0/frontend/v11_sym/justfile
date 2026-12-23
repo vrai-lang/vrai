@@ -12,3 +12,11 @@ toy build out lean dump:
 # Prove the toy model, then break every rule, certificate field, source guard and audit check in turn.
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Prove and audit every model of targets.tsv, one process at a time. Writes OUT/results.tsv.
+prove build out lean dump:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# The same for some models, named as file::model.
+prove-some build out lean dump +models:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}

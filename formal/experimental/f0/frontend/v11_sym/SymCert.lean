@@ -127,7 +127,7 @@ def checkAct (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
       | (m, env', b) :: s => rec x s m (v :: env') b t
     | _ => false
   | .require e a => match t with
-    | .guard total kid => total.check T deep x n env e &&
+    | .guard total kid => total.check T .model deep none x n env e &&
         rec (x.assume ⟨.model, n, env, e, true⟩) s n env a kid
     | t => match (sev (T .model) x.cube n env e).bind (Sv.truth x.cube) with
       | .ok true => rec x s n env a t
@@ -401,7 +401,7 @@ theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T
       (fun _ => .done [] false) (.done [] true) .gap) _
     split at h
     · simp only [Bool.and_eq_true] at h
-      obtain ⟨b, k⟩ := total_sound h.1 ρ v
+      obtain ⟨b, k, _⟩ := total_sound h.1 ρ v
       rw [k]
       cases b with
       | true => exact ih (valid_assume (h := ⟨.model, n, env, e, true⟩) v k) h.2

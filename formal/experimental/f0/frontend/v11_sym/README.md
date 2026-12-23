@@ -4,8 +4,8 @@ Safety by an inductive invariant over symbolic states. No state is listed, and n
 The claims are those of `SourceStatementV11`. Everything here is on the proof side: `V11Core` and the
 statement do not change, and the audit refuses a root that falls back on a state set.
 
-This is Gate G0 of Wave 10: the calculus and one toy model with a certificate written by hand. **Nothing
-writes certificates yet, and no corpus model is proved here.**
+`SymHint` proposes a certificate for each model of `targets.tsv` and `prove.py` has the kernel check it.
+The toy model in `controls/` has a certificate written by hand.
 
 | Module | What it has |
 |---|---|
@@ -18,6 +18,8 @@ writes certificates yet, and no corpus model is proved here.**
 | `SymCert` | The checker of actions, `check_sound`, `maps_cells` |
 | `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
 | `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe` |
+| `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
+| `SymRead` | `sym%`, which reads that JSON back as a term |
 | `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
@@ -27,6 +29,8 @@ writes certificates yet, and no corpus model is proved here.**
   hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
 - A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
+- `Total` proves that a term gives a Boolean, or a given Boolean. `Why.parts` uses the second to prove a
+  predicate conjunct by conjunct. `know` takes one branch only after it has proved the condition.
 - In `Total` a condition that failed is recorded as itself with the value `false`, at the fuel of the
   parts, not as a negation.
 - `Enters` and `inductionC` are about `Context.lets`, so about both kinds of constraint. `startCheck`
@@ -44,6 +48,6 @@ writes certificates yet, and no corpus model is proved here.**
 
 ## Commands
 
-`just build`, then `just toy` and `just controls`. The justfile says what each takes. The toy model is
+`just build`, then `just toy`, `just controls` and `just prove`. The justfile says what each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.
