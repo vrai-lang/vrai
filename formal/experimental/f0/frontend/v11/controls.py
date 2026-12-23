@@ -22,6 +22,7 @@ from prove import HEADER, ROOT
 
 HERE = Path(__file__).resolve().parent
 VALID = HERE / "controls/valid.spock"
+TYPES = HERE / "controls/types.spock"
 CONTROLS = HERE / "controls"
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -93,6 +94,33 @@ SOURCES = [
      "let k = holder(t)?;\n    Ok({k})", "match holder(t) { Ok(k) => Ok({k}) }", "match is not exhaustive"),
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn one_of(t: Task) -> Bool {", "reserved name"),
+    ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
+     "struct Box { r: Rational }", "rational element"),
+    ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
+     "struct Crate { box: Frac }", "rational element"),
+    ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
+     "Low(Rational)", "rational element"),
+    ("a set literal of rational structs", TYPES, "literals", "[Frac { r: Rational::new(1, 2) }]",
+     "{Frac { r: Rational::new(1, 2) }}", "rational element"),
+    ("a table literal with rational keys", TYPES, "literals",
+     "{ 1 -> Frac { r: Rational::new(1, 2) } }", "{ Frac { r: Rational::new(1, 2) } -> 1 }",
+     "rational element"),
+    ("one_of annotated with another type", TYPES, "choice", "let x: Int = one_of({1, 2});",
+     "let x: Bool = one_of({1, 2});", "type mismatch"),
+    ("one_of annotated with a width", TYPES, "choice", "let x: Int = one_of({1, 2});",
+     "let x: u8 = one_of({self.i});", "type mismatch"),
+    ("alternatives bind Nat and Int", TYPES, "grouped_types", "Right(Nat)", "Right(Int)",
+     "alternatives bind different names"),
+    ("init returns another type", TYPES, "elements", "model elements { init = State::init;",
+     "model elements { init = State::zero;", "state type"),
+    ("next returns another type", TYPES, "elements", "model elements { init = State::init; next = State::still;",
+     "model elements { init = State::init; next = State::count;", "state type"),
+    ("the state is not a struct", TYPES, "elements", "model elements { init = State::init; next = State::still; invariants = [State::ok]; }",
+     "model elements { init = Phase::begin; next = Phase::turn; invariants = []; }", "state type"),
+    ("an action returns an Int as a Nat", TYPES, "results", "action again() -> Int",
+     "action again() -> Nat", "action type"),
+    ("an action result is annotated as a Nat", TYPES, "results", "let x = State::again();",
+     "let x: Nat = State::again();", "action type"),
     ("barriers: one grouped pc missing", SPECS / "barriers.spock", "six",
      "A6 | A7 | A8 | A9 | A10 => B1", "A6 | A8 | A9 | A10 => B1", "match is not exhaustive"),
     ("barriers: last group missing", SPECS / "barriers.spock", "six",
@@ -115,7 +143,8 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         *(("probes", m, "violation", ["fault", 0]) for m in ("in1", "ck", "rem1")),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
-        ("widths", "w15", "violation", ["fault", 0])]
+        ("widths", "w15", "violation", ["fault", 0]),
+        ("bounds", "natural", "violation", ["step"])]
 
 
 def line(out: str, message: str) -> str:
@@ -232,8 +261,8 @@ def runtime_control(spec: tuple) -> tuple[str, str, str]:
             return name, "FAILED", " ".join(found)
         text += "theorem root : Silent graph model := silent_of_stuck (p := program) kernel_rfl% kernel_rfl%\n"
     else:
-        failure = json.loads((d / "cert.json").read_text())["failure"]
-        if found[0] != kind or failure != detail:
+        failure = json.loads((d / "cert.json").read_text())["failure"] if found[0] == kind else None
+        if failure != detail:
             return name, "FAILED", f"{found} {failure}"
         text += """theorem bound : Bound graph model program.scope program := ⟨kernel_rfl%, rfl⟩
 theorem root : Violation graph model program.scope (trace% "cert.json") (failure% "cert.json") :=

@@ -15,7 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["integers", "widths", "reading", "steps", "probes", "names", "valid", "runtime"]
+FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
+         "types", "runtime"]
 RUN = """import V11Search
 def main (args : List String) : IO Unit := do
   let g :: ms := args | return

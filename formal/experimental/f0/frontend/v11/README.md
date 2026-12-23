@@ -14,8 +14,8 @@ v1.0 outcomes are unchanged, and each has a proof that the two versions agree.
 | Violation | 2 | 3 | 8 | 11 |
 | Total | 13 | 39 | 32 | 85 |
 
-Of the other 177, 57 only load, 3 exhaust the kernel's memory while loading,
-and 117 are refused. None of these has a verdict. `barriers::six`, the two
+Of the other 177, 57 only load, 4 exhaust Lean's memory or stack while loading,
+and 116 are refused. None of these has a verdict. `barriers::six`, the two
 `dijkstra_mutex` models and the four `voucher_transaction` models only load:
 they have more states than the search visits. 54 refusals are for state
 constraints and terminal settings.
@@ -71,7 +71,7 @@ and it is the scope that v1.0 computes.
 
 `loaded` is not a verdict. It says that the model has a meaning and this many
 initial states, and that the search passed 1700 states or its time limit.
-`resource` says that Lean ran out of memory or time.
+`resource` says that Lean ran out of memory, stack or time.
 
 ## Limits
 
@@ -79,8 +79,9 @@ initial states, and that the search passed 1700 states or its time limit.
   fuel 1024. Past either, the result is a gap, which supports no claim.
 - State constraints, terminal restrictions and action constraints are refused.
   Another lane owns them.
-- Floats, rationals, generic functions, binders over tables and `mod`-level
-  declarations of simulation models are refused.
+- Floats, generic functions, binders over tables and `mod`-level declarations
+  of simulation models are refused. Rationals are supported, but nothing that
+  holds one can be a set element or a table key, because their order differs.
 - There is no symmetry reduction. The state count is that of the full graph.
 - Agreement with v1.0 is proved model by model. There is no theorem that
   covers every graph.
@@ -116,9 +117,15 @@ and the kernel then proves `Silent`: it has no `Safe` and no `Violation` in
 any scope. A changed certificate must fail its check or be rejected by Lean.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 155 small models of overflow, division signs,
-`Nat` boundaries, shadowing, guards, choice and deadlock. An early version of
-it found false `Safe` results that all 294 corpus identities had missed:
-looking up `Some(-1)` among `Option<Nat>`s, a constant with the name of a
-constructor, a function named `maps` or `one_of`, and the lowest `i64` modulo
-`-1`. Each is now a control.
+search and the Rust engine on 176 small models of overflow, division signs,
+`Nat` boundaries, shadowing, guards, choice, deadlock and the order of values.
+Earlier versions gave false `Safe` results that no corpus identity exposed.
+Each of these is now a control:
+
+- looking up `Some(-1)` among `Option<Nat>`s;
+- a constant with the name of a constructor, or a function named `one_of`;
+- the lowest `i64` modulo `-1`;
+- a set or table whose elements or keys hold a rational inside a struct;
+- `let x: Bool = one_of({1, 2})`, whose annotation was not checked;
+- alternatives that bind one name as `Nat` and as `Int`;
+- `init`, `next` or a called action that returns another type.

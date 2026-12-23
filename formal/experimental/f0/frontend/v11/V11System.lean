@@ -245,6 +245,8 @@ def load (plan : Loading.Plan) (m : String) : Load Program := do
     acts := callablesOf true items }
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
   Load.of (unreserved env (gs.map (·.name)))
+  -- Matching on the list evaluates it once, before the types that ask for it.
+  let env := match rationalDecls env with | [] => env | is => { env with rationals := is }
   let env ← constants gs.length env gs
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
@@ -258,6 +260,11 @@ def load (plan : Loading.Plan) (m : String) : Load Program := do
   let (owner', next, true) ← action "next" | .gap (.frame "next signature")
   if owner != owner' then .gap (.frame "init and next owners") else
   let some d := declAt env owner | .gap (.name owner)
+  let .struct _ ← Load.of (decl env d) | .gap (.frame "state type")
+  for (acts, i) in [(env.acts, init), (env.acts, next)] do
+    let some c := nth acts i | .gap (.frame "state type")
+    let t ← Load.of (result env owner c.item)
+    if !sameTy depth t (.data d) then .gap (.frame "state type")
   let asms ← Load.of <| do
     (← listAt es "assumptions").mapM fun e => match SourceSem.bare e with
       | some f => functionNamed env "" f.text
