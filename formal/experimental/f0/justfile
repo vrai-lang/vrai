@@ -121,3 +121,17 @@ induction-census out lane lean dump: (generic-induction out lane lean dump)
 # Private fixture-only kernel gate. The output directory must be fresh.
 proof-contract out lane lean dump: (generic-induction out lane lean dump)
     python3 -B contract/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# CP2 feasibility only. Keep the census and private gate on the original reader.
+finite-maps out lane lean dump: (generic-induction out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../../.. && "{{dump}}" spock/specs/tcommit.spock) > "$d/src/tcommit.json"
+    cd "$d/src"
+    for m in TupleMap{,Probe,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
