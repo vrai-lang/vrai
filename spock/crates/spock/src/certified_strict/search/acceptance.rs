@@ -51,10 +51,16 @@ impl Captured {
                     text("source parsing, export, decoding and quotation").map_err(failure)?,
                     text("source build, installed objects and Lean kernel")
                         .map_err(failure)?,
-                    text("Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr").map_err(failure)?,
+                    text(match self.contract() {
+                        #[cfg(feature = "experimental-multi-issuer")]
+                        Some(Contract::TCommit) => "Lean tcommitSubject% quoting parent.json and rust-run.json, including ordered emissions",
+                        _ => "Lean compiled rustCapture% reading rust-run.json via Json.parse, decode and ToExpr",
+                    }).map_err(failure)?,
                     text(match self.contract() {
                         #[cfg(feature = "experimental-handshake-installed")]
                         Some(Contract::Handshake) => "Lean IssuerAudit rendering after statement, axiom and dependency checks",
+                        #[cfg(feature = "experimental-multi-issuer")]
+                        Some(Contract::TCommit) => "Lean TCommitAudit proposal after statement, axiom and dependency checks",
                         _ => "Lean compiled #eval rendering of F0029.RustSearch.response into verified.json",
                     }).map_err(failure)?,
                     text("plain Surface checker and modeled engine priority").map_err(failure)?,

@@ -106,7 +106,7 @@ impl Captured {
     pub(super) fn check_order(&self, input: &Digest) -> Result<bool> {
         let packet = self.packet()?;
         ensure!(
-            sha256(&serde_json::to_vec(&packet)?).map_err(failure)? == *input,
+            sha256(&self.wire(&packet)?).map_err(failure)? == *input,
             "continuation check: wrong executed packet"
         );
         ensure!(
@@ -175,6 +175,8 @@ impl Captured {
         let contract = self.contract();
         #[cfg(feature = "experimental-handshake-installed")]
         let contract = contract.filter(|c| *c != Contract::Handshake);
+        #[cfg(feature = "experimental-multi-issuer")]
+        let contract = contract.filter(|c| *c != Contract::TCommit);
         Ok(Packet {
             contract,
             schema: if contract.is_some() {
@@ -205,9 +207,22 @@ impl Captured {
         })
     }
 
+    // The signed tcommit subject binds the ordered edges as well as the /1 VM capture.
+    fn wire(&self, packet: &Packet<'_>) -> Result<Vec<u8>> {
+        #[cfg(feature = "experimental-multi-issuer")]
+        if self.contract() == Some(Contract::TCommit) {
+            let checker = self.frozen.checker.as_ref().context("missing tcommit provider")?;
+            let emissions = checker.emissions()?;
+            return Ok(serde_json::to_vec(&json!({
+                "contract": Contract::TCommit, "packet": packet, "emissions": emissions
+            }))?);
+        }
+        Ok(serde_json::to_vec(packet)?)
+    }
+
     pub(super) fn stage(&self) -> Result<Staged> {
         let directory = tempfile::tempdir()?;
-        let bytes = serde_json::to_vec(&self.packet()?)?;
+        let bytes = self.wire(&self.packet()?)?;
         let path = directory.path().join("rust-run.json");
         fs::File::create_new(path)?.write_all(&bytes)?;
         Ok(Staged { directory, bytes })
@@ -227,6 +242,16 @@ impl Staged {
         ensure!(path.symlink_metadata()?.is_file(), "invalid staged file");
         let bytes = fs::read(path)?;
         let packet = decode(&bytes)?;
+        #[cfg(feature = "experimental-multi-issuer")]
+        let packet = if captured.contract() == Some(Contract::TCommit) {
+            ensure!(
+                bytes == captured.wire(&captured.packet()?)?,
+                "staged packet differs from tcommit subject"
+            );
+            packet["packet"].clone()
+        } else {
+            packet
+        };
         let rows: Vec<Row> = serde_json::from_value(packet["rows"].clone())?;
         match &captured.observed.report.outcome {
             Outcome::InvariantViolated { trace, .. } | Outcome::Deadlock { trace } => {

@@ -585,13 +585,19 @@ fn quantified_packet_binds_original_calls_and_residual_order() -> Result<()> {
     let run = capture(Path::new(&directory), &source, "three_rms")?;
     let staged = run.stage()?;
     assert!(run.check_order(&staged.check(&run)?)?);
+    #[cfg(not(feature = "experimental-multi-issuer"))]
     assert_eq!(run.contract(), Some(Contract::Recording));
+    #[cfg(feature = "experimental-multi-issuer")]
+    assert_eq!(run.contract(), Some(Contract::TCommit));
     let packet = run.packet()?;
     assert_eq!((packet.distinct, packet.cover.len()), (34, 34));
     let original =
         spock_types::load("tcommit.spock", &fs::read_to_string(&source)?, Some("three_rms"))
             .expect("load original");
-    let restored: Program = serde_json::from_value(decode(&staged.bytes)?["program"].clone())?;
+    let wire = decode(&staged.bytes)?;
+    #[cfg(feature = "experimental-multi-issuer")]
+    let wire = &wire["packet"];
+    let restored: Program = serde_json::from_value(wire["program"].clone())?;
     assert_eq!(&original.restore_quantified_terminal(restored)?, packet.program);
     assert!(has_continuation(&original));
     for label in ["crossed calls", "altered span", "stripped sites", "residual bind"] {
@@ -608,15 +614,29 @@ fn quantified_packet_binds_original_calls_and_residual_order() -> Result<()> {
         }
         let mut forged = run.packet()?;
         forged.program = &wrong;
-        reject(&run, label, serde_json::to_value(forged)?, "staged packet differs")?;
+        reject(&run, label, decode(&run.wire(&forged)?)?, "staged packet differs")?;
     }
     let mut short = run.packet()?;
     short.cover = &packet.cover[..33];
     short.distinct = 33;
-    reject(&run, "short quantified cover", serde_json::to_value(short)?, "staged cover differs")?;
+    reject(&run, "short quantified cover", decode(&run.wire(&short)?)?, "staged")?;
     let mut crossed = run.packet()?;
     crossed.contract = Some(Contract::Source);
-    reject(&run, "crossed issuer", serde_json::to_value(crossed)?, "staged packet differs")?;
+    reject(&run, "crossed issuer", decode(&run.wire(&crossed)?)?, "staged packet differs")?;
+
+    #[cfg(feature = "experimental-multi-issuer")]
+    for tag in [Contract::Recording, Contract::Handshake, Contract::Source, Contract::Deadlock] {
+        let mut mixed = decode(&staged.bytes)?;
+        mixed["contract"] = serde_json::to_value(tag)?;
+        reject(&run, "foreign tcommit tag", mixed.clone(), "staged packet differs")?;
+        let bad = Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&mixed)? };
+        fs::write(bad.directory.path().join("rust-run.json"), &bad.bytes)?;
+        let digest = sha256(&bad.bytes).map_err(failure)?;
+        let checker = run.frozen.checker.as_ref().context("missing checker")?;
+        let err = checker.verify(&run, &bad, digest).err().context("foreign tag accepted")?;
+        assert!(err.to_string().contains("wrong tcommit contract"), "{err:#}");
+        assert!(!bad.directory.path().join("claim.json").exists());
+    }
 
     // Same filename and executable model, different source bytes. Preserve
     // the ordinary search and refuse the residual binds at both order checks.
@@ -646,7 +666,7 @@ fn reserved_issuers_reject_every_crossed_contract_and_packet() -> Result<()> {
     for (model, file, issuer) in [
         ("b0_safe", "tests/fixtures/b0_safe.spock", Contract::Source),
         ("mc", "../../specs/two_phase_handshake.spock", Contract::Handshake),
-        ("three_rms", "../../specs/tcommit.spock", Contract::Recording),
+        ("three_rms", "../../specs/tcommit.spock", Contract::TCommit),
         ("halt", "../../../formal/experimental/deadlock/halt.spock", Contract::Deadlock),
     ] {
         let run = capture(Path::new(&directory), &root.join(file).canonicalize()?, model)?;
@@ -663,8 +683,8 @@ fn reserved_issuers_reject_every_crossed_contract_and_packet() -> Result<()> {
             }
             assert!(original.check(peer).is_err(), "{issuer:?} packet accepted by {other:?}");
             assert!(peer.check_order(&digest).is_err(), "{other:?} accepted foreign digest");
-            let mut wrong = run.packet()?;
-            wrong.contract = Some(*other);
+            let mut wrong = decode(&original.bytes)?;
+            wrong["contract"] = serde_json::to_value(other)?;
             let changed =
                 Staged { directory: tempfile::tempdir()?, bytes: serde_json::to_vec(&wrong)? };
             fs::write(changed.directory.path().join("rust-run.json"), &changed.bytes)?;

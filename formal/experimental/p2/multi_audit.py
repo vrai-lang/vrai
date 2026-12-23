@@ -1,10 +1,11 @@
-"""Check one installation across six fresh runs and compare the signed proof inventories."""
+"""Check one installation across seven fresh runs and compare the signed proof inventories."""
 from hashlib import sha256
 import json
 from pathlib import Path
 import sys
 
 from installed import ORDER, READY, require
+from tcommit.provider import PINS, TAG
 
 # Exact compiled Run.verified inventories from the retained #605 and #621 packets.
 B0 = ("9db694e39531d2d8d71e3e2a28a9d3bc17517f8b45229ad544c81870e8279e68",
@@ -29,20 +30,27 @@ def audit(out: Path) -> None:
         ("b0_bad", "vrai.b0-source/1", B0),
         ("handshake/a", "vrai.handshake-source/1", HANDSHAKE),
         ("handshake/b", "vrai.handshake-source/1", HANDSHAKE),
-        ("three_rms", "vrai.recording/1", None),
+        ("tcommit/a", TAG, None),
+        ("tcommit/b", TAG, None),
         ("halt", "vrai.deadlock/1", None),
     ):
-        if case.startswith("handshake/"):
+        if "/" in case:
             report = out / case / "report.json"
             proof = out / case / "proof"
-            require(digest(proof / "statement.json") == STATEMENT, "handshake statement changed")
+            if contract == TAG:
+                for name, pin in PINS.items():
+                    require(digest(proof / name) == pin, f"{case}: drift in {name}")
+                model = "three_rms"
+            else:
+                require(digest(proof / "statement.json") == STATEMENT, "handshake statement changed")
+                model = "mc"
         else:
+            model = case
             report = out / (case + ".json")
             proof = out / ("audit-" + case)
         result = json.loads(report.read_bytes())
         claim = result["claim"]
         identity = result["evidence"]["identity"]
-        model = "mc" if case.startswith("handshake/") else case
         require(identity["tools"] == tools and claim["model"] == model and
                 claim["contract"] == identity["certification"]["strategy"] == contract and
                 claim["run"] == identity["invocation"] == result["invocation"] and
@@ -50,11 +58,11 @@ def audit(out: Path) -> None:
                 == result["evidence"]["certification"]["receipt"], f"misbound {case}")
         runs.add(claim["run"])
         packets.add(claim["input"])
-        actual = tuple(digest(proof / f"issuance-{kind}.json") for kind in ("constants", "imports"))
         if pins:
+            actual = tuple(digest(proof / f"issuance-{kind}.json") for kind in ("constants", "imports"))
             require(actual == pins, f"{case}: signed inventory changed")
         print(case, contract, claim["input"], claim["result"], flush=True)
-    require(len(runs) == len(packets) == 6, "reused invocation or packet")
+    require(len(runs) == len(packets) == 7, "reused invocation or packet")
     for model in ("one_proc", "two_procs"):
         source, code, _, _ = READY["MODELS"][model]
         ORDER["check"](install / "spock", source, model, code, False)

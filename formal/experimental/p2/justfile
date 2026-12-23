@@ -135,7 +135,7 @@ multi-stage handshake quantified out:
     python3 -IB multi_stage.py "{{handshake}}" "{{quantified}}" "{{out}}"
 
 multi-build cargo_guard target out:
-    test -f "{{out}}/install/checker/quantified/manifest.json"
+    test -f "{{out}}/install/checker/tcommit/active.json"
     just handshake-build "{{cargo_guard}}" "{{target}}" "{{out}}" experimental-multi-issuer
 
 handshake-build cargo_guard target out feature="experimental-handshake-installed":
@@ -231,3 +231,35 @@ quantified-legacy out:
 
 multi-audit out:
     python3 -B multi_audit.py "{{out}}"
+
+# Non-issuing. Use the reviewed CP2 capture and an empty output location.
+structural cold out lean digest:
+    python3 -IB structural/replay.py "{{cold}}" "{{out}}" "{{lean}}" "{{digest}}"
+
+# Isolated unsigned prototype. Only the checker-free VM and shared Lean objects.
+tcommit-issuer lean checker raw seal out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out={{quote(out)}}
+    mkdir "$out"
+    for i in a b; do
+        mkdir "$out/$i"
+        just quantified "{{checker}}/modules" "{{lean}}" "$out/$i/quantified" > "$out/$i/quantified-build.log" 2>&1
+    done
+    python3 -B tcommit/issuer.py "{{lean}}" "{{checker}}" "{{raw}}" "{{seal}}" "$out"
+
+tcommit-run out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out={{quote(out)}}
+    mkdir "$out/tcommit"
+    for label in a b; do
+        work="$out/tcommit/$label"
+        mkdir "$work"
+        VRAI_P2_AUDIT=1 "$out/install/spock" check --experimental-certified-run --experimental-require-certification "$(realpath ../../../spock/specs/tcommit.spock)" --model three_rms > "$work/report.json" 2> "$work/stderr.log"
+    done
+
+tcommit-audit out:
+    python3 -B tcommit/installed_test.py "{{out}}"

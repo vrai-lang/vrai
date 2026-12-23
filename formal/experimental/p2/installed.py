@@ -100,6 +100,8 @@ def validate(out: Path, model: str) -> tuple[dict, bytes]:
 
 
 def audit(out: Path, model: str) -> None:
+    require(model != "three_rms" or not (out / "install/checker/tcommit").exists(),
+            "use tcommit-audit for the structural installation")
     original, packet = validate(out, model)
     if model == "mc":
         retain_crossing(out, packet, original)

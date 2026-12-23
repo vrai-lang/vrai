@@ -301,6 +301,14 @@ pub(super) struct Frozen {
 }
 
 impl Frozen {
+    #[cfg(feature = "experimental-quantified-installed")]
+    pub(super) fn reviewed_tcommit(&self) -> Result<bool> {
+        Ok(self.selection.entry == "tcommit.spock"
+            && self.selection.model == "three_rms"
+            && self.graph_digest(&self.selection.entry)?.as_str()
+                == "49bdc2f8876f9ad784aefeae79dec51afaf32e825cf4b2f372488c120ec14bff")
+    }
+
     pub fn new(directory: &Path, call: Call, selection: Selection, run: String) -> Result<Self> {
         let checker = Checker::load(directory)?;
         let pins = pins(directory, checker.as_ref())?;
@@ -379,12 +387,15 @@ impl Frozen {
                 {
                     Some("1")
                 }
-                #[cfg(feature = "experimental-quantified-installed")]
-                (false, "three_rms")
+                #[cfg(feature = "experimental-multi-issuer")]
+                (false, _) if frozen.provider == Some(Contract::TCommit) => Some("quantified"),
+                #[cfg(all(
+                    feature = "experimental-quantified-installed",
+                    not(feature = "experimental-multi-issuer")
+                ))]
+                (false, _)
                     if frozen.provider == Some(Contract::Recording)
-                        && frozen.selection.entry == "tcommit.spock"
-                        && graph.as_str()
-                            == "49bdc2f8876f9ad784aefeae79dec51afaf32e825cf4b2f372488c120ec14bff" =>
+                        && frozen.reviewed_tcommit()? =>
                 {
                     Some("quantified")
                 }

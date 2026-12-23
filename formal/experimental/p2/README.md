@@ -275,11 +275,14 @@ observation determines each packet. The selection order is fixed.
 
 1. The reviewed handshake graph and model reserve the structural checker.
    It receives the unchanged /1 packet and returns a /3 handshake claim.
-2. For other graphs, source preflight reserves B0 or recording. B0 uses the
+2. The pinned `tcommit.spock` graph and `three_rms` model reserve
+   [the signed structural issuer](tcommit/README.md) before recording
+   preflight. The parent binds the /1 capture and ordered emissions into
+   one subject. The /3 receipt hashes that complete subject. The VM child
+   supplies the cover. A separately pinned differential replay supplies
+   the emissions. Lean checks their order against both source and IR.
+3. For other graphs, source preflight reserves B0 or recording. B0 uses the
    original signed profile. A failed source proof ends the request.
-3. Only the pinned recording selection for `tcommit.spock`, `three_rms`
-   with deadlock disabled gets quantified lowering. The parent sets the
-   mode, repeats lowering on recheck and uses the quantified checker.
 4. A blocked recording run uses the existing deadlock contract and replay
    policy. Unrelated recording cases keep their original provider.
 
@@ -287,27 +290,56 @@ There is no retry with another issuer. The #608 check still rejects residual
 binds. The quantified profile has a different compiled `Pipeline.Lowering.Alias`
 and three downstream modules. Its checker runs with its own module path.
 Combining those objects into the B0 library would change signed dependencies.
-The zero-translation condition applies to the two structural proof closures.
+The zero-translation condition applies to all three structural proof closures.
 Recording and deadlock still use production translation.
 
 The prototype consumes the exact sealed installation directories from
 `f071d09d8` and the cold build at `98e70d1ed`. Their manifests pin local
 tools. Use absolute paths, a fresh private OUT and the original toolchain.
 
-1. Run `just multi-stage HANDSHAKE QUANTIFIED OUT`, then
+1. Run `just quantified MODULES LEAN OUT/quantified` with MODULES from
+   QUANTIFIED/checker/modules and LEAN from QUANTIFIED/checker/tools.
+2. Run `just multi-stage HANDSHAKE QUANTIFIED OUT`, then
    `just multi-build CARGO_GUARD TARGET OUT` with the guard's debug directory.
-2. Run `just quantified MODULES LEAN OUT/quantified` using
-   OUT/install/checker/quantified/modules and the Lean executable named in
-   OUT/install/checker/quantified/tools.
-3. Run `just installed-run OUT MODEL` for each of `b0_safe`, `b0_bad`,
-   `three_rms` and `halt`. Use
-   `just handshake-test OUT/install OUT/handshake LIB LANE LEAN` for the
-   two structural handshake receipts and independent refusal controls.
+3. Run `just installed-run OUT MODEL` for each of `b0_safe`, `b0_bad` and
+   `halt`. Run `just handshake-test OUT/install OUT/handshake LIB LANE LEAN`
+   for handshake and `just tcommit-run OUT` followed by `just tcommit-audit OUT`
+   for the two fresh structural tcommit receipts and refusal controls.
 4. Run `just handshake-strict CARGO_GUARD OUT experimental-multi-issuer`,
    `just quantified-refusals OUT` and `just multi-audit OUT`. The last
-   recipe checks one seal, six distinct receipts, the signed closure hashes
+   recipe checks one seal, seven distinct receipts, the signed closure hashes
    and the remaining continuation controls. Separately run the
    [signed B0 audit](../b0dep/b0-v1-source/README.md) on its retained packets.
 
-No new statement approval, structural tcommit proof or default activation
-is implied by this integration.
+Default activation and the eligibility of other programs remain unchanged.
+
+## Isolated structural replay of a quantified cover
+
+Use `just structural COLD OUT LEAN PACKET_SHA256` here. COLD contains the
+installed CP2 three_rms and mc audits and the quantified rows from the
+same build. Supply the independently retained three_rms packet digest,
+the Lean binary used by that installation and a fresh output path.
+The recipe reuses hash-checked shared objects, omits Pipeline.Surface.Tr
+and Pipeline.Surface.Verify, and compiles the existing RustSearchVerify
+template with a private provider import. It copies only the generic
+recursion proofs from FamilyRecursion and RustSearchEdges. The ordinary
+source checker must reproduce the proposed reference graph.
+
+| Gate | Evidence |
+| --- | --- |
+| CP1 | MapRows.layout compares the state field, atom domain and nullary variant declarations in order. Every row and target has a total ordered map with in-range tags. |
+| CP2 | MapCorrespondence checks initialization, predicates and raw successor lists against SourceSem and both IR programs. QuantifiedRows retains named sites, keys and both simultaneous alternatives. |
+| CP3 | MapClosure.structural derives checkSafe from positional projection, ordered steps, disabled deadlock and closure on projected targets. Only the closure test discards duplicates. The result includes ordinary checker acceptance, engine scope and slot agreement. |
+| CP4 | Run.verified re-reads the packet. Run.source_safe projects SourceSem.Safe. MapAudit checks the compiled roots for standard axioms and zero legacy constants and imports. |
+
+MapControls rejects a duplicate map key with unchanged arity and shows
+that deleting one simultaneous yield preserves the cover and schema but
+contradicts ordered correspondence. The final gate must also fail its
+kernel equality when given the valid handshake packet after the provider
+has compiled. See OUT/cross/refusal.log and OUT/verified-{constants,imports}.json.
+
+This checks the encountered rows of a pinned finite instance. The source
+graph, VM observation, site numbering, decoding, quotation and byte custody
+remain trust boundaries. The recording tag describes the input's origin.
+The structural result is private and produces no new receipt. Driver
+selection and the #577 contract remain unchanged.

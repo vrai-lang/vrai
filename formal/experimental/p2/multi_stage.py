@@ -4,6 +4,12 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from structural import replay
+from tcommit import provider
 
 # The exact installed profiles at f071d09d8 and 98e70d1ed respectively.
 HANDSHAKE = "28e777f9ec26a7fe89759fe834dc3019b0e1027b6d8a89e789dc52f02e513f5c"
@@ -40,21 +46,49 @@ def stage(handshake: Path, quantified: Path, out: Path) -> None:
     exporter.chmod(0o700)
     root = install / "checker"
     doc = profile(handshake, root, HANDSHAKE)
-    other = profile(quantified, root / "quantified", QUANTIFIED)
-    hashes = doc["hashes"]
-    for name, digest in other["hashes"].items():
-        if Path(name).is_absolute():
-            if hashes.get(name) != digest:
-                raise ValueError("different toolchains")
-        else:
-            hashes["quantified/" + name] = digest
-    hashes["quantified/manifest.json"] = QUANTIFIED
+    home = root / "tcommit"
+    home.mkdir()
+    lean = Path((root / "tools").read_text().strip())
+    replay.stage_modules(quantified / "checker", home, lean, QUANTIFIED)
+    replay.sources(home, "TCommitKernel")
+    for file in (HERE / "tcommit").glob("*.lean"):
+        shutil.copyfile(file, home / file.name)
+    for file in ("active.json", "provider.py"):
+        shutil.copyfile(HERE / "tcommit" / file, home / file)
+    # Pin every input to the statement and the reviewed proof templates.
+    for file in [*HERE.glob("Quantified*.lean"), *(HERE / "structural").glob("*.lean"),
+                 *(HERE / "tcommit").glob("*.lean"), replay.FRONT / "RustSearchVerify.lean",
+                 replay.FRONT / "FamilyRecursion.lean", replay.FRONT / "RustSearchEdges.lean",
+                 Path(replay.__file__)]:
+        old = subprocess.check_output(["git", "show",
+                                      f"{provider.SIGNED}:{file.relative_to(HERE.parents[2])}"],
+                                     cwd=HERE)
+        new = file.read_bytes()
+        if file.name == "TCommitAudit.lean":
+            old, new = (x.split(b"  let policy ", 1)[0] for x in (old, new))
+        replay.require(new == old, f"outside signed tcommit scope: {file}")
+    graph = subprocess.check_output([exporter, "--inventory", replay.SOURCE.name],
+                                    cwd=replay.SOURCE.parent)
+    replay.require(sha256(graph).hexdigest() ==
+                   "94f196b5229223ea636a78c58f06e1fce8488918aaa7d16f4a86f1bb3f5bdd50",
+                   "tcommit graph changed")
+    (home / "graph.json").write_bytes(graph)
+    rows = (out / "quantified/rows.json").read_bytes()
+    replay.require(sha256(rows).hexdigest() ==
+                   "11e6225d97403714dabc3d6406d857cd9963f39c310076d496fa1c24fff93628",
+                   "ordered replay changed")
+    (home / "quantified").mkdir()
+    (home / "quantified/rows.json").write_bytes(rows)
+    (home / "emissions.json").write_text(json.dumps(json.loads(rows)[2], separators=(",", ":")))
+    for file in home.rglob("*"):
+        if file.is_file():
+            doc["hashes"][str(file.relative_to(root))] = replay.digest(file)
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
     (root / "manifest.json").write_bytes(raw)
     seal = sha256(raw).hexdigest()
     (install / "seal").write_text(seal + "\n")
     (install / "build.txt").write_text(
-        f"handshake {HANDSHAKE}\nquantified {QUANTIFIED}\nchecker {seal}\n")
+        f"handshake {HANDSHAKE}\ntcommit {provider.SIGNED}\nquantified {QUANTIFIED}\nchecker {seal}\n")
     print("unified seal", seal)
 
 

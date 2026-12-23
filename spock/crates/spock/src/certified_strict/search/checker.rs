@@ -114,6 +114,17 @@ impl Checker {
         command
     }
 
+    #[cfg(feature = "experimental-multi-issuer")]
+    pub(super) fn emissions(&self) -> Result<serde_json::Value> {
+        let bytes = fs::read(self.root.join("tcommit/emissions.json"))?;
+        ensure!(
+            sha256(&bytes).map_err(failure)?.as_str()
+                == "92b1437b2a68090311ceda171a372acebda33c5d852c3b68a7a648b49f2b2597",
+            "tcommit emissions changed"
+        );
+        decode(&bytes)
+    }
+
     // The sealed selector sees only retained source. A refusal has no alternate provider.
     pub fn select(&self, frozen: &Frozen) -> Result<Option<Contract>> {
         #[cfg(feature = "experimental-handshake-installed")]
@@ -126,6 +137,14 @@ impl Checker {
                 "handshake source provider required"
             );
             return Ok(Some(Contract::Handshake));
+        }
+        #[cfg(feature = "experimental-multi-issuer")]
+        if frozen.reviewed_tcommit()? {
+            ensure!(
+                self.source_profile && !frozen.inputs.program.model.deadlock,
+                "tcommit source provider required"
+            );
+            return Ok(Some(Contract::TCommit));
         }
         if !self.source_profile {
             return Ok(None);
@@ -168,12 +187,10 @@ impl Checker {
             command = self.command(work, "handshake/handshake.py");
             command.arg(input.as_str()).arg(serde_json::to_string(&capture.observed.identity)?);
         }
-        // Only the pinned quantified lowering needs P2's revised Alias module.
-        // Keep B0, handshake and deadlock on their original proof dependencies.
         #[cfg(feature = "experimental-multi-issuer")]
-        if capture.frozen.env.get("VRAI_P2_TERMINAL").is_some_and(|mode| mode == "quantified") {
-            ensure!(capture.contract() == Some(Contract::Recording), "wrong quantified issuer");
-            command = self.command(work, "quantified/rust_search_check.py");
+        if capture.contract() == Some(Contract::TCommit) {
+            command = self.command(work, "tcommit/provider.py");
+            command.arg(input.as_str()).arg(serde_json::to_string(&capture.observed.identity)?);
         }
         let output = deadline::output(&mut command, Instant::now() + Duration::from_secs(1200))
             .map_err(failure)?;
@@ -233,6 +250,9 @@ pub(super) enum Contract {
     #[cfg(feature = "experimental-handshake-installed")]
     #[serde(rename = "vrai.handshake-source/1")]
     Handshake,
+    #[cfg(feature = "experimental-multi-issuer")]
+    #[serde(rename = "vrai.tcommit-source/1")]
+    TCommit,
     #[serde(rename = "vrai.recording/1")]
     Recording,
     #[serde(rename = "vrai.deadlock/1")]
@@ -246,6 +266,8 @@ impl Contract {
             Self::Deadlock => "vrai.deadlock/1",
             #[cfg(feature = "experimental-handshake-installed")]
             Self::Handshake => "vrai.handshake-source/1",
+            #[cfg(feature = "experimental-multi-issuer")]
+            Self::TCommit => "vrai.tcommit-source/1",
             Self::Recording => "vrai.recording/1",
         }
     }
