@@ -25,9 +25,13 @@ byte ranges in those files. The synthetic unit has no Rust lowering verdict.
 
 This fragment refuses ambiguous names, missing declarations, cycles,
 multiple instantiations of a parameterized file, traits, tests, generic
-declarations and unsupported patterns. It does not infer constructors from
-an expected type or type-check arbitrary receiver expressions. The loader
-still decides which expression shapes it can evaluate.
+declarations and unsupported patterns. Constructor lookup uses an expected
+variant owner when available, including through type aliases, fields, map
+values, function returns, model constants and patterns. Importing a module
+does not open every constructor it defines. The reader handles single
+`Some` binders and named field shorthand. General nested patterns and
+type checking of arbitrary receiver expressions remain outside this slice.
+The loader still decides which expression shapes it can evaluate.
 
 ## Reproduction
 
@@ -41,11 +45,36 @@ The audit imports the existing dependency inspector separately from the reader.
 
 | Original refusal | Models | Resolved | Loaded |
 | --- | ---: | ---: | ---: |
-| Multiple files | 43 | 16 | 0 |
-| Declaration | 43 | 33 | 3 |
+| Multiple files | 43 | 33 | 0 |
+| Declaration | 43 | 34 | 3 |
 
 `OUT/src/results.tsv` records entry, model, original refusal and new result.
 The ready cases are `lock::two_procs`, `increment_abstract::two_threads` and
 `voucher_life_cycle::three_vouchers`. All five `ewd998` models reach the
 model-entry boundary. The audit checks their retained obligations and the
 qualified refinement target. No partial projection counts as loaded.
+
+## Kernel checks on the integrated frontend
+
+Run `just kernel OUT LANE LEAN DUMP` with the same arguments in a fresh
+directory. It includes the probe, rebuilds the unchanged integrated adapter
+and extractors, and compares all 294 identities with the reviewed census at
+`96e819429`. `OUT/src/integrated.tsv` gives the stage, reason and metadata
+exclusions. The scan neither runs induction nor issues any certificate.
+
+`moduleParts_eq` and `hasChar_eq` prove agreement with the stock Lean 4.37
+operations on arbitrary strings. The structurally recursive splitter uses
+the same raw UTF-8 positions and a decreasing budget for the two-byte
+separator. The production resolver imports neither the controls nor the
+dependency inspector.
+
+The kernel checks use quoted original parser graphs. They cover the imported
+child's start value and inherited exclusions, the grandchild's constraint
+refusal, constructor shadowing and rejection without an expected owner.
+The six `KernelLoads` theorems require integrated admission followed by
+successful source loading with a nonempty start list. The 16 other corpus
+theorems require successful module resolution only. Twelve then meet an
+unresolved model entry, three a record-type gap and one a constraint
+refusal. Integrated loads stay at 50, including eight extraction admissions.
+`KernelAudit.log` lists the axioms and transitive inventories for all 28
+theorems, including the two string compatibility results.

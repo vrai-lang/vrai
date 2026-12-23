@@ -14,9 +14,12 @@ with (census / "models.tsv").open() as f:
     targets = {(r["entry"], r["model"]) for r in csv.DictReader(f, delimiter="\t")
                if r["reader"] in {"frame: one entry unit, no imports", "frame: declaration"}}
 graphs = subprocess.check_output([dump, *(f["entry"] for f in files)]).splitlines()
+(out / "src/corpus").write_bytes(b"\n".join(graphs) + b"\n")
 with (out / "src/graphs").open("wb") as dest:
     for row, line in zip(files, graphs, strict=True):
         path = row["entry"]
+        if Path(path).parent == Path("spock/specs"):
+            (out / "src" / Path(path).with_suffix(".json").name).write_bytes(line)
         if (sha256(Path(path).read_bytes()).hexdigest() != row["source_sha256"]
                 or sha256(line).hexdigest() != row["graph_sha256"]):
             raise ValueError(path)

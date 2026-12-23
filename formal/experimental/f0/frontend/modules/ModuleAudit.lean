@@ -114,7 +114,7 @@ private def report (g : Graph) (m : String) : IO String := do
       let row := s!"{g.entry}\t{m}\t{why}\t{result}"
       IO.println s!"ROW\t{row}"
       rows := rows.push row
-  ensure (rows.size == 86 && ewd == 5 && flat == 49 && ready.length == 3 &&
+  ensure (rows.size == 86 && ewd == 5 && flat == 67 && ready.length == 3 &&
     ready.contains ("spock/specs/voucher_life_cycle.spock","three_vouchers") &&
     ready.contains ("spock/specs/lock.spock","two_procs") &&
     ready.contains ("spock/specs/increment_abstract.spock","two_threads")) "cohort or named loads"
