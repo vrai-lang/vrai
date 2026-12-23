@@ -255,9 +255,10 @@ fn check_stream_fails_when_it_cannot_deliver_a_reply() {
         ("matches", None),
     ] {
         #[cfg(unix)]
-        let (mut child, reader) = {
+        let (mut child, reader, writer_ctrl) = {
             let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
-            (spawn_stream(std::os::fd::OwnedFd::from(writer).into()), reader)
+            let writer_ctrl = writer.try_clone().unwrap();
+            (spawn_stream(std::os::fd::OwnedFd::from(writer).into()), reader, writer_ctrl)
         };
         #[cfg(not(unix))]
         let (mut child, reader) = {
@@ -277,10 +278,12 @@ fn check_stream_fails_when_it_cannot_deliver_a_reply() {
         // this descriptor until exec, even with close-on-exec set.
         #[cfg(unix)]
         let _inherited = output.get_ref().try_clone().unwrap();
-        // Dropping one pipe reader would still let a write succeed. Shut down
-        // the shared endpoint before releasing the next input or EOF.
+        // Dropping one reader or shutting down only the reader endpoint still
+        // lets small writes succeed on macOS while `_inherited` is open. Shut
+        // down the child's write endpoint directly so its next write fails
+        // with EPIPE on both Linux and macOS.
         #[cfg(unix)]
-        output.get_ref().shutdown(std::net::Shutdown::Both).unwrap();
+        writer_ctrl.shutdown(std::net::Shutdown::Write).unwrap();
         drop(output);
         if let Some(event) = trigger {
             writeln!(input, "{event}").unwrap();
