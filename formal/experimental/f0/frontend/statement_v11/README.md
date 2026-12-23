@@ -13,7 +13,8 @@ receipt or policy accepts it.
   `Full` means that nothing but the constraints was taken out of the model.
 * `constraints` lists the constraints in force in source order, each by its
   setting, `constraints` or `step_constraints`, and the position of that
-  setting. The reader still refuses `step_constraints`.
+  setting. State constraints judge a step before step constraints do, whichever
+  setting the source writes first.
 * `pending` lists the refinement requests, which stay open.
 * `outcome` is `safe`, or `violation` with a trace and a failure.
 

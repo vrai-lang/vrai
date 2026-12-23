@@ -166,8 +166,12 @@ SOURCES += [
     filters("a constraint that is an action", "constraints = [State::zero];", "constraint signature"),
     filters("two constraint settings", "constraints = [State::small]; constraints = [State::small];",
             "models: F0.Models.Error.duplicateEntry"),
-    filters("a constraint and a step constraint",
-            "constraints = [State::small]; step_constraints = [State::small];", "restricted: step_constraints"),
+    filters("a step constraint of one state",
+            "constraints = [State::small]; step_constraints = [State::small];", "method signature"),
+    filters("a constraint, then an empty list of step constraints",
+            "constraints = [State::small]; step_constraints = [];", "empty step_constraints"),
+    filters("an empty list of constraints, then a step constraint",
+            "constraints = []; step_constraints = [State::small];", "empty constraints"),
     filters("a constraint and a terminal state",
             "constraints = [State::small]; terminal = [State::small];", "terminal path"),
     filters("a constraint and an unknown setting",
@@ -236,7 +240,7 @@ SOURCES += [
              "terminal without deadlock"),
     terminal("two terminal settings", "terminal = State::done; terminal = State::done;",
              "models: F0.Models.Error.duplicateEntry"),
-    omitted("an empty list of step constraints", "step_constraints = [];", "restricted: step_constraints"),
+    omitted("an empty list of step constraints", "step_constraints = [];", "empty step_constraints"),
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
     omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
@@ -270,6 +274,44 @@ SOURCES += [
     saturate("saturating arithmetic on an Int", "self.x.saturating_add(5) == 255 &&", "method"),
     saturate("saturating arithmetic on two types", "self.u.saturating_add(self.i) == 255 &&", "type mismatch"),
     saturate("a saturating quotient", "self.u.saturating_div(5) == 255 &&", "method"),
+]
+
+RISING = ("model rising {\n    init = State::zero;\n    next = State::fan;\n    invariants = [State::small];\n"
+          "    step_constraints = [State::rises];")
+RISES = "fn rises(self, next: State) -> Bool {\n        self.x <= next.x"
+
+
+def step(name: str, setting: str, why: str) -> tuple:
+    return (name, CONTROLS / "stepped.spock", "rising", RISING,
+            RISING.replace("step_constraints = [State::rises];", setting), why)
+
+
+def predicate(name: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "stepped.spock", "rising", RISES, new, why
+
+
+SOURCES += [
+    step("a step constraint that is no path", "step_constraints = [rises];", "constraint path"),
+    step("no list of step constraints", "step_constraints = State::rises;", "constraints setting"),
+    step("a step constraint of another type", "step_constraints = [Other::rises];", "constraint owner"),
+    step("an unknown step constraint", "step_constraints = [State::climbs];", "missing or ambiguous method"),
+    step("a step constraint that is an action", "step_constraints = [State::jump];", "constraint signature"),
+    step("a step constraint of three states", "step_constraints = [State::between];", "method signature"),
+    step("a step constraint without self", "step_constraints = [State::pair];", "method signature"),
+    step("a step constraint that borrows self", "step_constraints = [State::lent];", "constraint signature"),
+    step("a step constraint that returns an Int", "step_constraints = [State::level];", "constraint signature"),
+    step("a step constraint on an Int", "step_constraints = [State::above];", "step predicate signature"),
+    step("a constraint of two states", "constraints = [State::rises];", "method signature"),
+    step("two step constraint settings", "step_constraints = [State::rises]; step_constraints = [State::rises];",
+         "models: F0.Models.Error.duplicateEntry"),
+    step("a step constraint after a bad one", "step_constraints = [State::rises, State::climbs];",
+         "missing or ambiguous method"),
+    step("an action constraint", "step_constraints = [State::rises]; action_constraints = [State::rises];",
+         "unknown: action_constraints"),
+    predicate("a step constraint without rules",
+              "fn rises(self, next: State) -> Bool {\n        self.x ^ next.x == 0", "operator"),
+    predicate("a step constraint that reads no field of the target",
+              "fn rises(self, next: State) -> Bool {\n        self.x <= next.y", "unknown field"),
 ]
 
 CALM = "model calm { spec = before;"
@@ -335,7 +377,8 @@ SOURCES += [
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
-                 *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before")]
+                 *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
+                 *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
@@ -366,6 +409,7 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_char", "large_letter", "violation", ["false", 1]),
         ("own_char", "leaves", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
         ("texts", "melt", "loads", "inexact float"),

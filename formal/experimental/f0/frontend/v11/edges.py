@@ -17,7 +17,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
-         "texts", "terminal", "omitted", "own_ok", "own_char", "linked"]
+         "texts", "terminal", "omitted", "own_ok", "own_char", "linked",
+         "stepped"]
 RUN = """import V11Search
 def main (args : List String) : IO Unit := do
   let g :: ms := args | return

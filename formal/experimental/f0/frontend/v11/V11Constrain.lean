@@ -3,14 +3,15 @@ import V11System
 /-!
 # Models with constraints
 
-`readC` reads every model that `read` does, and those that set `constraints`. A constraint cuts
-the search. It must not hide a failure, so `Context.Filtered` asks for more than safety of the
-admitted states: a state that a constraint excludes must still satisfy the invariants, and deadlock
-is judged before constraints apply. Both kinds of model run on one `Program` and one evaluator.
-Without constraints, `SafeC` is `Safe` and `ViolationC` is `Violation`.
+`readC` reads every model that `read` does, and those that set `constraints`, `step_constraints` or
+both. A constraint cuts the search. It must not hide a failure, so `Context.Filtered` asks for more
+than safety of the admitted states: a state that a constraint excludes must still satisfy the
+invariants, and deadlock is judged before constraints apply. Both kinds of model run on one
+`Program` and one evaluator. Without constraints, `SafeC` is `Safe` and `ViolationC` is
+`Violation`.
 
-A step constraint judges a pair of states. The meaning is here and the loader compiles such a
-predicate, but `prepare` still refuses the setting `step_constraints`.
+A step constraint judges a step, given as its source and its target. The state constraints are asked
+about the target first, whichever setting the source writes first.
 
 This file is a part of the statement. What checks a certificate is in `V11ConstrainCert`, and
 nothing here may import it or `V11Replay`.
@@ -23,7 +24,7 @@ open F0.Canonical (Coverage)
 /-! ## Reading the setting -/
 
 def isFilter : ModelEntry → Bool
-  | .set k .. => k.text == "constraints"
+  | .set k .. => k.text == "constraints" || k.text == "step_constraints"
   | _ => false
 
 /-- The graph without the constraints of model `m`. Nothing else changes. -/
@@ -48,19 +49,39 @@ def FilterKind.key : FilterKind → String
 /-- How a claim names the setting: its key and its position. -/
 def Filter.setting (f : Filter) : String × Nat := (f.kind.key, f.position)
 
-/-- The Rust lowering asks for `fn(self) -> Bool` on the state type. -/
-def resolve (items : List Item) (owner : String) (position : Nat) (e : Expr) :
+/-- `Loading.methodAt` for a method with one parameter. The loader checks the parameter's type. -/
+def stepAt (items : List Item) (owner name : String) : Except String FnItem := do
+  let [f] := items.flatMap (fun
+    | .impl i => if i.ty.text == owner && i.traitPath.isNone && i.typeParams.isEmpty &&
+        i.tyArgs.isEmpty then i.items.filter (·.name.text == name) else []
+    | _ => []) | throw "missing or ambiguous method"
+  unless f.typeParams.isEmpty && f.params.length == 1 && !f.isSpec do throw "method signature"
+  return f
+
+/-- The Rust lowering asks for `fn(self) -> Bool` on the state type, and for a step constraint for
+`fn(self, State) -> Bool`. -/
+def resolve (items : List Item) (owner : String) (kind : FilterKind) (position : Nat) (e : Expr) :
     Except String Filter := do
   let some (o, n) := pair e | throw "constraint path"
   unless o.text == owner do throw "constraint owner"
-  let f ← methodAt items o.text n.text
+  let f ← match kind with
+    | .state => methodAt items o.text n.text
+    | .step => stepAt items o.text n.text
   unless f.kind == .fn && f.selfParam.any (·.mode == .move) &&
       typeName? f.ret == some "Bool" do throw "constraint signature"
-  return ⟨.state, position, n.text⟩
+  return ⟨kind, position, n.text⟩
+
+/-- The constraints of one setting, in the order of its list. An empty list is refused, since a
+claim could not name it. -/
+def listed (items : List Item) (owner : String) : ModelEntry × Nat → Except String (List Filter)
+  | (.set k (.mk (.seq (x :: xs)) _) _, i) =>
+    (x :: xs).mapM (resolve items owner (if k.text == "step_constraints" then .step else .state) i)
+  | (.set k (.mk (.seq []) _) _, _) => throw ("empty " ++ k.text)
+  | _ => throw "constraints setting"
 
 /-- `admit` for all models. A constrained model goes through the same linker, composition,
-refinement requests and validator, with every entry at its canonical position. So
-`step_constraints` and unknown settings are still refused. -/
+refinement requests and validator, with every entry at its canonical position. So unknown settings
+are still refused. The constraints stay in source order, repeated ones too. -/
 def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) :=
   match admit g m with
   | .ok p => .ok (p, [])
@@ -68,13 +89,13 @@ def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) :=
     let (linked, flat, items, es) ← canonical g m
     match es.zipIdx.filter (isFilter ·.1) with
     | [] => throw e
-    | [(.set _ (.mk (.seq xs) _) _, i)] =>
-      if xs.isEmpty then throw "empty constraints"
+    | s :: rest => do
+      unless distinct ((s :: rest).map (F0.Modules.key ·.1)) do throw "constraints setting"
       let owner ← endpoints items es
-      let filters ← xs.mapM (resolve items owner i)
+      let first ← listed items owner s
+      let more ← rest.mapM (listed items owner)
       let plan ← planOf g linked flat m items es (strip flat m) (es.filter (!isFilter ·))
-      return (plan, filters)
-    | _ => throw "constraints setting"
+      return (plan, first ++ more.flatten)
 
 /-- A constraint in force: what the source says, and its place in the function table. -/
 structure Constraint where
@@ -297,6 +318,14 @@ theorem mapM_cons {α β} {f : α → Except String β} {x xs ys} (h : (x :: xs)
   simp only [List.mapM_cons, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   repeat' first | contradiction | (cases h; simp) | split at h
 
+/-- A setting that is accepted gives a constraint. -/
+theorem listed_some {items owner s fs} (h : listed items owner s = .ok fs) : fs ≠ [] := by
+  unfold listed at h
+  split at h
+  · exact mapM_cons h
+  · contradiction
+  · contradiction
+
 /-- A plan is that of `admit`, or it has constraints and the loader reads the rest. -/
 theorem prepare_cases {g m p fs} (h : prepare g m = .ok (p, fs)) :
     admit g m = .ok p ∧ fs = [] ∨ fs ≠ [] ∧ p.source = g ∧
@@ -309,20 +338,17 @@ theorem prepare_cases {g m p fs} (h : prepare g m = .ok (p, fs)) :
   · simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
     split at h <;> try contradiction
     split at h <;> try contradiction
-    rename_i xs _ _ _ _
-    cases xs with
-    | nil => simp at h
-    | cons x xs =>
-      simp only [List.isEmpty_cons, Bool.false_eq_true, ite_false] at h
-      split at h <;> try contradiction
-      split at h <;> try contradiction
-      rename_i e
-      have some := mapM_cons e
-      split at h <;> try contradiction
-      rename_i k
-      cases h
-      obtain ⟨source, flat, view⟩ := planOf_shape k
-      exact .inr ⟨some, source, _, flat ▸ view⟩
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    rename_i e
+    have limited := listed_some e
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    rename_i k
+    cases h
+    obtain ⟨source, flat, view⟩ := planOf_shape k
+    exact .inr ⟨by simp [limited], source, _, flat ▸ view⟩
 
 theorem prepare_source {g m p fs} (h : prepare g m = .ok (p, fs)) : p.source = g := by
   rcases prepare_cases h with ⟨h, _⟩ | ⟨_, h, _⟩

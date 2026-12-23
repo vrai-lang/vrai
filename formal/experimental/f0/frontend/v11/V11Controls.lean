@@ -7,9 +7,9 @@ import SourceStatementV11
 # Ways a constraint, a terminal state, an omission or a witness could hide a failure
 
 Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock`,
-`omitted.spock` or `linked.spock`, through the reader that the corpus uses. Step constraints are the exception: the
-reader refuses them, so those of `stepped.spock` go through the loader alone. `controls.py` compiles this beside the
-exported graphs.
+`omitted.spock` or `linked.spock`, through the reader that the corpus uses, and step constraints for models
+of `stepped.spock`. A few more predicates of that file are put in force through the loader alone.
+`controls.py` compiles this beside the exported graphs.
 -/
 
 namespace F0.V11.Controls
@@ -256,6 +256,93 @@ theorem order_kept :
     mixed.filters.map (·.source.setting) = [("constraints", 1), ("constraints", 3)] ∧
     mixed.steps.map (·.source.setting) = [("step_constraints", 0), ("step_constraints", 2)] := by
   decide +kernel
+
+/-! The same through the setting. -/
+
+def both : Context := ⟨program% "stepped.json" "both", filters% "stepped.json" "both"⟩
+def bothTurned : Context := ⟨program% "stepped.json" "both_turned", filters% "stepped.json" "both_turned"⟩
+def falling : Context := ⟨program% "stepped.json" "falling", filters% "stepped.json" "falling"⟩
+def hides : Context := ⟨program% "stepped.json" "hides", filters% "stepped.json" "hides"⟩
+def misjudged : Context := ⟨program% "stepped.json" "faulting", filters% "stepped.json" "faulting"⟩
+def stutters : Context := ⟨program% "stepped.json" "stutters", filters% "stepped.json" "stutters"⟩
+def stuck : Context := ⟨program% "stepped.json" "stuck", filters% "stepped.json" "stuck"⟩
+
+theorem stepsBound : BoundC stepped "both" .full both ∧ BoundC stepped "both_turned" .full bothTurned ∧
+    BoundC stepped "falling" .full falling ∧ BoundC stepped "hides" .full hides ∧
+    BoundC stepped "faulting" .full misjudged ∧ BoundC stepped "stutters" .full stutters ∧
+    BoundC stepped "stuck" .full stuck :=
+  ⟨⟨kernel_rfl%, kernel_rfl%⟩, ⟨kernel_rfl%, kernel_rfl%⟩, ⟨kernel_rfl%, kernel_rfl%⟩,
+   ⟨kernel_rfl%, kernel_rfl%⟩, ⟨kernel_rfl%, kernel_rfl%⟩, ⟨kernel_rfl%, kernel_rfl%⟩,
+   ⟨kernel_rfl%, kernel_rfl%⟩⟩
+
+/-- Two settings in either order. Every entry keeps its setting, its position, its place in the list
+and its repetitions, and the claim names them all. -/
+theorem both_claim : Claim stepped "both" .Full
+    [("constraints", 2), ("constraints", 2), ("constraints", 2),
+     ("step_constraints", 4), ("step_constraints", 4), ("step_constraints", 4)]
+    (pendingOf stepped "both") .safe :=
+  claim (coverage := .full) kernel_rfl%
+    (safeC stepsBound.1 (all := uptoThree) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%))
+
+theorem both_turned_claim : Claim stepped "both_turned" .Full
+    [("step_constraints", 0), ("step_constraints", 0), ("constraints", 4)]
+    (pendingOf stepped "both_turned") .safe :=
+  claim (coverage := .full) kernel_rfl%
+    (safeC stepsBound.2.1 (all := uptoThree) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%))
+
+theorem names_kept :
+    both.constraints.map (·.source.name) =
+      ["small", "below_four", "small", "faults_from_three", "rises", "rises"] ∧
+    bothTurned.constraints.map (·.source.name) = ["rises", "faults_from_three", "below_four"] := by
+  decide +kernel
+
+/-- No claim can leave out one of the two settings, or one of two equal entries. -/
+theorem step_named {scope pending out} :
+    ¬ Claim stepped "both_turned" scope [("constraints", 4)] pending out ∧
+    ¬ Claim stepped "both_turned" scope [("step_constraints", 0), ("constraints", 4)] pending out ∧
+    ¬ Claim stepped "both_turned" scope
+      [("constraints", 4), ("step_constraints", 0), ("step_constraints", 0)] pending out := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
+    · have := (claim_constraints h both_turned_claim).2.1
+      simp at this
+
+/-- The source comes first and the target second. Swapped, every state would be reached. -/
+theorem falling_stops : SafeC stepped "falling" .full ∧ falling.lets (some (at' 0)) (at' 1) = .ok false ∧
+    falling.lets (some (at' 1)) (at' 0) = .ok true :=
+  ⟨safeC stepsBound.2.2.1 (all := .node .leaf (at' 0) .leaf) kernel_rfl%
+    (show Tree.every _ _ = true from kernel_rfl%), by decide +kernel, by decide +kernel⟩
+
+theorem hides_no_safe : ¬ SafeC stepped "hides" .full := by
+  rw [safeC_iff stepsBound.2.2.2.1]
+  exact hidden_step (v := at' 1) (w := at' 4) (by decide +kernel)
+    (.step (.start (v := at' 0) (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+      (by decide +kernel)) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+/-- The bad state is reached by steps that are excluded, so no trace shows it. -/
+theorem hides_no_trace {f} : ¬ ViolationC stepped "hides" .full [at' 4, at' 1, at' 0] f := by
+  rintro ⟨c, b, _, ok⟩
+  cases Except.ok.inj (b.1.symm.trans stepsBound.2.2.2.1.1)
+  exact absurd ok (by decide +kernel)
+
+/-- 4 is reached twice by admitted steps. The third step faults. -/
+theorem faults_no_safe : ¬ SafeC stepped "faulting" .full := by
+  rw [safeC_iff stepsBound.2.2.2.2.1]
+  exact unjudged_step (v := at' 3) (w := at' 4) (by decide +kernel)
+    (.step (.start (v := at' 0) (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+      (by decide +kernel))
+    (by decide +kernel) (by rw [show misjudged.lets (some (at' 3)) (at' 4) = .fault by decide +kernel]; nofun)
+
+/-- The engine skips a step from a state to itself, and calls this model safe. Here it is judged. -/
+theorem stutters_no_safe : ¬ SafeC stepped "stutters" .full := by
+  rw [safeC_iff stepsBound.2.2.2.2.2.1]
+  exact unjudged_step (v := at' 4) (w := at' 4) (by decide +kernel)
+    (.step (.step (.start (v := at' 0) (by decide +kernel) (by decide +kernel)) (w := at' 1)
+      (by decide +kernel) (by decide +kernel)) (by decide +kernel) (by decide +kernel))
+    (by decide +kernel) (by rw [show stutters.lets (some (at' 4)) (at' 4) = .fault by decide +kernel]; nofun)
+
+/-- A state without successors is a deadlock, whatever the step constraints say. -/
+theorem stuck_found : ViolationC stepped "stuck" .full [at' 1, at' 0] .deadlock :=
+  violationC stepsBound.2.2.2.2.2.2 kernel_rfl%
 
 /-! ## The fallback linker -/
 

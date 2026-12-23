@@ -130,8 +130,10 @@ prints `hidden` for it.
 ### Step constraints
 
 A step constraint `fn(self, State) -> Bool` judges a step, with `self` as its
-source. Its meaning is defined and proved about, but the reader still refuses
-the setting `step_constraints`, so `tcp::two_peers` is refused too.
+source. A model may set `constraints`, `step_constraints` or both, in either
+order, and each at most once. An empty list is refused, because a claim could
+not name it. A list keeps its order and its repeated entries, and a claim names
+each entry by its setting and the position of that setting.
 
 - `Context.lets` asks the state constraints about the target first. If one is
   false, no step constraint is evaluated. A start is no step, so only state
