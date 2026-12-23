@@ -1,0 +1,5 @@
+exercise binary dump:
+    python3 -B exercise.py "{{binary}}" "{{dump}}"
+
+build:
+    cd ../../../../../spock && cargo build -p spock-cli --features experimental-source-certificate
