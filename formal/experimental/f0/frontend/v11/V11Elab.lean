@@ -36,6 +36,8 @@ structure Env where
   funcs : List Callable
   acts : List Callable
   owner : String := ""
+  /-- Declarations with a `Rational` somewhere inside. See `holdsRational`. -/
+  rationals : List Nat := []
 
 abbrev Locals := List (String × Ty)
 
@@ -80,6 +82,20 @@ def unify : Nat → Ty → Ty → Option Ty
 
 def depth : Nat := 24
 
+/-- One type, with no conversion between the integer types. -/
+def sameTy : Nat → Ty → Ty → Bool
+  | 0, _, _ => false
+  | n + 1, a, b => match a, b with
+    | .never, .never | .bool, .bool | .int, .int | .nat, .nat | .rat, .rat => true
+    | .range a b, .range c d => isame a c && isame b d
+    | .bits s w, .bits s' w' => s == s' && Nat.beq w w'
+    | .data i, .data j => Nat.beq i j
+    | .opt a, .opt b | .set a, .set b | .seq a, .seq b => sameTy n a b
+    | .res a b, .res c d | .map a b, .map c d => sameTy n a c && sameTy n b d
+    | .tuple as, .tuple bs =>
+      Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => sameTy n a b
+    | _, _ => false
+
 def anyIn (p : Ty → Bool) : Nat → Ty → Bool
   | 0, _ => true
   | n + 1, t => p t || match t with
@@ -110,10 +126,44 @@ def probe : Ty → Ty
   | .set .nat => .set .int
   | t => t
 
-/-- Rationals order by value, which `cmp` does not, so they cannot be keys or elements. -/
-def Ty.ordered (t : Ty) : Bool := !anyIn (fun | .rat => true | _ => false) depth t
+/-- Does a declared type hold a `Rational`, also through declarations and aliases? A name on
+the way here is being searched already. A type this cannot read counts as holding one. -/
+def holdsRational (env : Env) : Nat → List String → TypeExpr → Bool
+  | 0, _, _ => true
+  | n + 1, seen, .mk k _ =>
+    let go := holdsRational env n
+    match k with
+    | .path ⟨[x], _⟩ ts => x.text == "Rational" || ts.any (go seen) ||
+      (!seen.contains x.text &&
+        let seen := x.text :: seen
+        match lookup x.text env.decls, lookup x.text env.aliases with
+        | some (.struct fs), _ => fs.any (go seen ·.ty)
+        | some (.variant cs), _ => cs.any fun c => match c.payload with
+          | .none => false
+          | .positional ts => ts.any (go seen)
+          | .named fs => fs.any (go seen ·.ty)
+        | some (.atoms _), _ => false
+        | none, some t => go seen t
+        | none, none => false)
+    | .tuple ts => ts.any (go seen)
+    | .range .. => false
+    | _ => true
 
-def setOf (t : Ty) (s : Span) : M Ty := if t.ordered then pure (.set t) else no "rational element" s
+def rationalDecls (env : Env) : List Nat :=
+  env.decls.zipIdx.filterMap fun ((x, _), i) =>
+    if holdsRational env 256 [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
+    else none
+
+/-- Rationals order by value, which `cmp` does not, so nothing that holds one can be a key or an
+element: `choose` and a fault under a quantifier depend on that order. -/
+def ordered (env : Env) (t : Ty) : Bool :=
+  !anyIn (fun | .rat => true | .data i => env.rationals.contains i | _ => false) depth t
+
+def setOf (env : Env) (t : Ty) (s : Span) : M Ty :=
+  if ordered env t then pure (.set t) else no "rational element" s
+
+def mapOf (env : Env) (k v : Ty) (s : Span) : M Ty :=
+  if ordered env k then pure (.map k v) else no "rational element" s
 
 /-- Use a value where `want` is declared. -/
 def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
@@ -158,7 +208,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
-      | none, some t => typeOf env n t
+      | none, some t => typeOf { env with owner := "" } n t
       | none, none => match name with
         | "Bool" => pure .bool
         | "Int" => pure .int
@@ -170,14 +220,14 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
     | .path ⟨[x], _⟩ [t] => do
       let t ← typeOf env n t
       match x.text with
-      | "Set" => setOf t s
+      | "Set" => setOf env t s
       | "Seq" => pure (.seq t)
       | "Option" => pure (.opt t)
       | _ => no "type" s
     | .path ⟨[x], _⟩ [k, v] => do
       let k ← typeOf env n k
       if x.text == "Result" then return .res k (← typeOf env n v)
-      if x.text == "Map" && k.ordered then pure (.map k (← typeOf env n v)) else no "type" s
+      if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
     | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
     | .range a b inc => do
       let lo ← bound env n a
@@ -326,9 +376,11 @@ def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × P
     | none => none
   | _ => none
 
+/-- Alternatives bind the same names at exactly the same types. With `Nat` against `Int`, one
+arm body would read an unchecked `Int` as a `Nat`. -/
 def sameNames : Locals → Locals → Bool
   | [], [] => true
-  | (x, t) :: xs, (y, u) :: ys => x == y && (unify depth t u).isSome && sameNames xs ys
+  | (x, t) :: xs, (y, u) :: ys => x == y && sameTy depth t u && sameNames xs ys
   | _, _ => false
 
 def distinct : List String → Bool
@@ -796,7 +848,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let some v' := unify depth v tb | no "value type" s
     let k := match k with | .never => k' | k => k
     let v := match v with | .never => v' | v => v
-    pure (mkOp .put [c, ← coerce k ta ka s, ← coerce v tb vb s], .map k v)
+    pure (mkOp .put [c, ← coerce k ta ka s, ← coerce v tb vb s], ← mapOf env k v s)
   | .seq u, "update", [i, e] =>
     return (mkOp .setAt [c, ← r.check ls .int i, ← r.check ls u e], t)
   | .seq u, "push", [e] => do
@@ -806,7 +858,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     pure (mkOp .push [c, ← coerce u v x s], .seq u)
   | .seq u, "head", [] => one .head u
   | .seq _, "tail", [] => one .tail t
-  | .seq u, "elements", [] => do one .toSet (← setOf u s)
+  | .seq u, "elements", [] => do one .toSet (← setOf env u s)
   | .seq _, "slice", [a, b] =>
     return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
   | .rat, "floor", [] => one .ratFloor .int
@@ -909,7 +961,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       if xs.isEmpty then
         if let some (.map k v) := hint then return (.lit (.list []), .map k v)
       let (cs, t) ← r.items ls inner xs s
-      pure (mkOp .toSet [mkList cs], ← setOf t s)
+      pure (mkOp .toSet [mkList cs], ← setOf env t s)
     | .seq xs => do
       let (cs, t) ← r.items ls inner xs s
       pure (mkList cs, .seq t)
@@ -917,14 +969,14 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let (hk, hv) := match hint with | some (.map k v) => (some k, some v) | _ => (none, none)
       let (ks, tk) ← r.items ls hk (es.map (·.1)) s
       let (vs, tv) ← r.items ls hv (es.map (·.2)) s
-      unless tk.ordered do no "rational element" s
+      let t ← mapOf env tk tv s
       -- An entry that a later one replaces is still read as what is wanted.
       let read := fun (want : Option Ty) (t : Ty) (cs : List Core) => match want with
         | some w => cs.mapM (coerce w t · s)
         | none => pure cs
       let ks ← read hk tk ks
       let vs ← read hv tv vs
-      pure (mkOp .toMap [mkList ((ks.zip vs).map fun (k, v) => mkCon 0 [k, v])], .map tk tv)
+      pure (mkOp .toMap [mkList ((ks.zip vs).map fun (k, v) => mkCon 0 [k, v])], t)
     | .setOf v bs f | .seqOf v bs f => do
       let ordered := match k with | .seqOf .. => true | _ => false
       let (steps, ls) ← r.binders env ordered ls bs
@@ -934,7 +986,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
         | none => .list [c]
         | some g => .ite g (.list [c]) (.lit (.list []))
       let body := nest .collect steps leaf
-      if ordered then pure (body, .seq t) else pure (.op .toSet [body], ← setOf t s)
+      if ordered then pure (body, .seq t) else pure (.op .toSet [body], ← setOf env t s)
     | .mapOf key v bs => do
       let [.mk (.mk (.path ⟨[x], _⟩) _) _ _] := bs | no "table binder" s
       let .mk (.path ⟨[y], _⟩) _ := key | no "table key" s
@@ -943,7 +995,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let some (_, tk) := nth ls' 0 | no "table binder" s
       let hv := match hint with | some (.map _ v) => some v | _ => none
       let (c, tv) ← r.inf ls' hv v
-      pure (.op .toMap [nest .collect steps (.list [.con 0 [.var 0, c]])], .map tk tv)
+      pure (.op .toMap [nest .collect steps (.list [.con 0 [.var 0, c]])], ← mapOf env tk tv s)
     | .struct p [] fs base => r.structure_ env ls hint p fs base s
     | .call (.mk (.path p) _) args => do r.call env ls hint p (← plain args s) s
     | .method recv m args => do r.method env ls recv m (← plain args s) s
@@ -1028,13 +1080,13 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
       if f.text == "one_of" then
         let [set] ← plain args s | no "one_of" s
         let .mk (.path ⟨[x], _⟩) _ := p | no "one_of binds a name" s
-        let (c, .set t) ← r.inf ls (ann.map .set) set | no "one_of" s
-        let t := ann.getD t
-        let c ← coerce (.set t) (.set t) c s
+        let (c, .set has) ← r.inf ls (ann.map .set) set | no "one_of" s
+        let t := ann.getD has
+        let c ← coerce (.set t) (.set has) c s
         return .any c (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
     if let some (a, t) ← r.action? env ls e then
       if let some u := ann then
-        unless (unify depth t u).isSome do no "type mismatch" s
+        unless sameTy depth t u do no "action type" s
       let .mk (.path ⟨[x], _⟩) _ := p | no "an action result binds a name" s
       return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
     let (c, t) ← match ann with
@@ -1074,7 +1126,8 @@ def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act
       pure (.any c (.ret (← coerce state v b s)))
     | _ => do
       match ← r.action? env ls e with
-      | some (a, t) => if (unify depth t state).isSome then pure a else no "type mismatch" s
+      -- Nothing is stored between the two actions, so there is no place to check a `Nat`.
+      | some (a, t) => if sameTy depth t state then pure a else no "action type" s
       | none => do pure (.ret (← r.check ls state e))
 
 def elaborator : Nat → Env → Rec

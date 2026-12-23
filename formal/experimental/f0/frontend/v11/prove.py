@@ -141,8 +141,9 @@ class Case:
                 code = None
         self.seconds += time.monotonic() - start
         if code != 0:
-            spent = "excessive memory" in (self.dir / f"{name}.log").read_text(errors="replace")
-            why = "timeout" if code is None else "kernel memory" if spent else "rejected"
+            said = (self.dir / f"{name}.log").read_text(errors="replace")
+            why = ("timeout" if code is None else "kernel memory" if "excessive memory" in said
+                   else "stack" if "deep recursion was detected" in said else "rejected")
             self.reasons.add(why)
             self.record["detail"] = f"{name}: {why}"
         return code == 0
@@ -315,7 +316,7 @@ theorem prior : ¬ F0.Canonical.Safe graph model scope :=
         record.update(audit_roots=ok("ProofAudit") + ok("AgreeAudit"), parts=self.parts,
                       proof_s=f"{self.seconds:.1f}")
         if record["outcome"] != "refused" and not ok("ProofAudit"):
-            # Out of time or memory is no verdict. Any other rejection is a bug.
+            # Out of time, memory or stack is no verdict. Any other rejection is a bug.
             record["outcome"] = "failed" if "rejected" in self.reasons else "resource"
         if record["v10_outcome"] != "-" and record["agreement"] == "-":
             record["agreement"] = "proved" if ok("AgreeAudit") else "failed"
