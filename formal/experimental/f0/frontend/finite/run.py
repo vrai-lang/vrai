@@ -37,10 +37,13 @@ def export():
     return graphs
 
 
-def check(d, module, name, template=""):
+def check(d, module, name, template="", replacements=None):
     source = (HERE / (template + module + ".lean.in")).read_text()
+    for key, value in (replacements or {}).items():
+        source = source.replace(f"@{key}@", value)
     (d / (module + ".lean")).write_text(source.replace("@model@", name).replace("@fuel@", str(FUEL)))
-    limit = LIMITS[{"Start": "Replay", "StartAudit": "Audit"}.get(module, module)]
+    stage = {"Start": "Replay", "StartAudit": "Audit", "TableBridge": "Replay", "TableAudit": "Audit"}
+    limit = LIMITS[stage.get(module, module)]
     memory = 8192 if module == "Replay" else 4096
     args = [LEAN, "-j1", f"-M{memory}", "-s65536", "-DwarningAsError=true"]
     if not module.endswith("Audit"):
@@ -56,6 +59,8 @@ def check(d, module, name, template=""):
     if result.returncode == 0:
         return None
     text = log.read_text(errors="replace")
+    if template == "Bound" and module == "Witness" and "search refused: canonical match refusal" in text:
+        return "refused", "canonical match admission"
     if module == "Witness" and (refusal := re.search(r"search refused: unsupported: (.*)", text)):
         return "unsupported", refusal[1]
     for token in ("limit: ", "out of memory", "excessive memory consumption", "maximum number of heartbeats",

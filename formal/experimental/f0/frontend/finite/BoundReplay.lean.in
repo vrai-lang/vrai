@@ -1,0 +1,13 @@
+import Witness
+
+namespace Job
+open Frontend.BoundFinite F0.Canonical
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+theorem size : witness.states.length = @size@ := by decide +kernel
+#time theorem verified : @claim@ :=
+  @proof@ (w := witness) (by rfl) (by decide +kernel)
+#time theorem rejects : controls subject model scope witness = true := by decide +kernel
+end Job
