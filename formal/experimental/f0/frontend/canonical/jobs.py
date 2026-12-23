@@ -13,7 +13,9 @@ set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 24000000
 """
-REFUSED = {("spock/specs/barriers.spock", "six"), ("spock/specs/lock_hs.spock", "two_procs")}
+REFUSED = {("spock/specs/barriers.spock", "six"): "match admission",
+           ("spock/specs/lock_hs.spock", "two_procs"): "match admission",
+           ("spock/specs/two_phase_btm.spock", "three_rms"): "ambiguous name"}
 
 
 def rows(path: Path) -> list[dict[str, str]]:
@@ -70,7 +72,9 @@ def main(out: Path) -> None:
         count = int(row["starts"])
         if (entry, name) in REFUSED:
             outcome = "refused"
-            batches[-1].append(f'#time theorem refused{i} : matchGap {args} = true := by decide +kernel')
+            claim = (f"matchGap {args} = true" if REFUSED[entry, name] == "match admission"
+                     else f"refusal {args} = some {json.dumps(REFUSED[entry, name])}")
+            batches[-1].append(f'#time theorem refused{i} : {claim} := by decide +kernel')
         else:
             outcome = "initialized"
             batches[-1].append(f'#time theorem initialized{i} : Initialized {args} {scope} {count} := initialized (by decide +kernel)')

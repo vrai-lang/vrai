@@ -37,6 +37,11 @@ five can add a Full result. Achieving 16 Full or 65 total requires a
 new semantic revision and fresh D1 and human review. Constraints and
 terminal restrictions remain deferred.
 
+Since v1.0.1 the reader refuses `two_phase_btm`, which declares `Done` in
+three types. That leaves 81 initialized selections and a ceiling of 57. The
+ledgers here record the earlier reader. No verdict in them changes. See
+[shared names](../../canonical/README.md#shared-names-v101).
+
 ## Isolated research
 
 No new expression rule is imported by Canonical. Corpus checks exercise

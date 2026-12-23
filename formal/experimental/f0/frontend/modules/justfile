@@ -37,14 +37,14 @@ kernel out lane lean dump: (probe out lane lean dump)
     (cd ../census/integrated && "{{dump}}" cases/consumer.spock) > "$d/src/consumer.json"
     "{{dump}}" cases/paint.spock > "$d/src/paint.json"
     cp ../../../semantics/SemQuote.lean ../../F0{Induction,Fragment,Obligations,Discharge}.lean \
-        ../../generic/{TupleIR,TupleRead,TupleProof,TupleMap,MapRead}.lean \
+        ../../generic/{TupleIR,TupleRead,TupleProof,TupleMap,MapRead,MapProof,TupleDischarge,MapDischarge,TupleEnum}.lean \
         ../admission/{Frontend,Admission,Projection,Compatibility}.lean ../models/ModelCompose.lean \
-        ../census/integrated/{Integrated,Scan}.lean "$d/src/"
+        ../census/integrated/{Strategy,Integrated,Scan}.lean "$d/src/"
     cd "$d/src"
     mv graphs subset
     mv corpus graphs
-    for m in SemQuote F0{Induction,Fragment,Obligations,Discharge} Tuple{IR,Read,Proof,Map} MapRead \
-             Frontend Admission Projection Compatibility ModelCompose Integrated Scan Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
+    for m in SemQuote F0{Induction,Fragment,Obligations,Discharge} Tuple{IR,Read,Proof,Map} Map{Read,Proof} TupleDischarge MapDischarge TupleEnum \
+             Frontend Admission Projection Compatibility ModelCompose Strategy Integrated Scan Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
         echo "$m"
         python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true \
             -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"

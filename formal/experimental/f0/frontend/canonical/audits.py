@@ -5,9 +5,11 @@ import sys
 
 ROOTS = """read Rules.tableSlot Rules.nested Rules.receiverOrder Rules.collections Rules.domains
 agreeReach agreeSafe agreeViolation
-Context.transition Context.diagnostic completed edges_completed preserveSafe preservePath identity initialized safe_iff violation_iff compatible inductionSafe
+Context.transition Context.diagnostic completed edges_completed preserveSafe preservePath identity initialized safe_iff violation_iff unambiguous compatible inductionSafe
 finiteSafe finiteViolation checked Controls.positive Controls.crossed
 Controls.changedGraph Controls.missingFiles Controls.missingModel Controls.missingEntry Controls.bounds PCR.size PCR.verified
+Names.noVerdict Names.typesRefused Names.typesNone Names.needed Names.linkedRefused
+Names.linkedNone Names.constantRefused Names.constantNone Names.typed Names.holds
 PCR.truncated PCR.fullRejected PCR.shifted PCR.omitted""".split()
 
 

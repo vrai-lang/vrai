@@ -115,6 +115,11 @@ module return unverified. The audit rejects a changed witness, a changed
 engine name and a transplant of the two-process theorem, candidate and packet
 into the one-process job. No control issues a receipt.
 
+Eight models use one bare name for two declarations. The default engine finds
+a violation in seven. The reader before v1.0.1 could prove six of those
+`Safe`. The CLI now returns unverified for these six, refutes the seventh and
+verifies the eighth. See [shared names](../canonical/README.md#shared-names-v101).
+
 Both symbolic targets verify under a state limit of 20, and a copy of
 `simple` with N = 8 verifies unchanged. Mutants lose the conclusion:
 
@@ -130,6 +135,9 @@ harness. A sliced `barrier::six` job is rejected if a slice is missing or if
 the candidate lacks its last state.
 
 ## Measured results
+
+The verdicts below were rechecked for v1.0.1. The timings are from before
+that fix and were not measured again.
 
 The debug CLI with Lean 4.37.0 matched all 47 reviewed outcomes on both
 cold and warm runs. All 33 pinned inputs matched the checkout. The harness
@@ -157,8 +165,10 @@ Three are new:
   45.4 seconds under load. A slower host can still reach the slice timeout.
 
 The two `ddmin` results still exclude `step_properties@7`. The 242
-unverified identities comprise 212 source refusals, 28 unsupported
-constructs and 2 state limits (`ddmin_protocol` and `two_phase_btm`).
+unverified identities comprise 213 source refusals, 28 unsupported
+constructs and 1 state limit (`ddmin_protocol`). `two_phase_btm` moved from
+a state limit to a source refusal in v1.0.1 because three of its types
+declare `Done`.
 
 ### Latency
 

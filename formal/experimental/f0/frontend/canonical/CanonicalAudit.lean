@@ -1,6 +1,7 @@
 import CanonicalRules
 import CanonicalControls
 import CanonicalPCR
+import CanonicalNames
 import CanonicalCompatibility
 import B0V1Inventory
 import Lean.Util.CollectAxioms

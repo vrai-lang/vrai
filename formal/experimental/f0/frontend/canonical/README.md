@@ -40,6 +40,47 @@ for comparing results. The audit excludes the frozen graph reader,
 V2 graph lowering, the old loading entry point and search from the
 canonical read and PCR proof dependency closures.
 
+## Shared names (v1.0.1)
+
+The engine picks a bare constructor by the type its position expects. Before
+v1.0.1 the reader could pick another type's constructor of the same name.
+A comparison with the wrong constructor is just false, so an invariant such
+as `self.b != X` held in every state. The kernel then accepted `Safe` for
+models in which the engine finds a violation. There were two causes:
+
+* A file without imports or specs skips the linker, and the frozen
+  `resolveName` takes the first declaration of a name. `read` now refuses a
+  frame whose constants, functions, constructors and atoms are not all
+  distinct. `unambiguous` proves this for every bound context.
+* The linker resolved a bare name by a type hint. Where it had none, such as
+  a comparison with a method or function result, it took the local
+  constructor. `Scope.bareCtor` now requires the hint if several types in
+  the graph have a constructor of that name. It also refuses a visible
+  constant or function of the same name.
+
+[CanonicalNames](CanonicalNames.lean) has six such models. The reader before
+v1.0.1 proved all six `Safe`. Now each has a kernel proof that no scope admits
+`Safe` or `Violation`. `needed` shows that the first model would still have a
+clean closed state without the check. Two more models resolve the shared name
+by its declared type and keep their verdicts.
+
+Over the 294 corpus selections one result changes.
+`two_phase_btm::three_rms` declares `Done` in three types and is now
+refused, although it qualifies every use. It never had a verdict.
+`increment_racy` and `peterson` share names with the files they import, but
+every use has a hint. Both readers give them the same linked graph, starts
+and reachable states. Renaming the shared constructors also gives the same
+states, 13 and 42.
+
+In a file without imports or specs the check is stricter than the engine. It
+refuses a repeated name even when every use is qualified.
+
+The frozen loader `SourceSem.load` and the earlier census readers built on
+it still take the first match, so they also report the first model as clean.
+The signed B0 statement reads through that loader but is not affected. Its
+[source grammar](../../../f0029/B0Source.lean) admits one struct with `Bool`
+fields, one impl and one model, so no constructor can be declared.
+
 ## Wave 5 compatibility boundary
 
 A completed source diagnosis fixes both the diagnosis (`completed`) and
@@ -72,12 +113,12 @@ inputs. Read `OUT/src/contexts.tsv` for the theorem names and exact
 exclusions. Graph export, decoding and quotation remain input custody
 assumptions. The interpreter scan supplies observations only.
 
-* All 50 prior selections have a kernel proof of `Compatible`. The
+* Of the 50 prior selections, 49 have a kernel proof of `Compatible`. The
   equality premise reduces by reflexivity on the entire prior V2 context
   and ordered starts. The theorem preserves prior safety and
   every proved violation, including the exact trace and failure.
 * 32 additional selections have kernel proofs of `Initialized`. In
-  total 82 contexts (23 full and 59 projected) have 284 starts. Seven
+  total 81 contexts (23 full and 58 projected) have 283 starts. Seven
   refinement requests remain attached. Initialization alone establishes
   no safety verdict.
 * For `pcr_stages::five`, `PCR.verified` checks a literal 83-state closure.
@@ -85,7 +126,9 @@ assumptions. The interpreter scan supplies observations only.
   targeting `pcr_clean::main` via `State::as_clean`. Truncating the
   closure, claiming full coverage, shifting an exclusion or removing
   the refinement fails.
-* The two remaining selections have kernel proofs of match refusal.
+* `two_phase_btm::three_rms`, the other prior selection, has a kernel proof
+  of its shared-name refusal.
+* Two more selections have kernel proofs of match refusal.
   In `spock/specs/barriers.spock::six`, `step` dispatches but
   `as_barrier_pc` (lines 116–121) uses grouped alternatives outside
   the scalar key grammar. Its refinement to `barrier::main` remains open.

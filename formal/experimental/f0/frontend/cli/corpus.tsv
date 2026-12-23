@@ -278,7 +278,7 @@ spock/specs/tlcmc.spock	graph_7	unverified	-	-	-	null	-	unsupported source	821	-
 spock/specs/token_ring.spock	six	unverified	-	-	-	null	-	unsupported source	671	-
 spock/specs/transitive_closure.spock	up_to_three	unverified	-	-	-	null	-	unsupported source	645	-
 spock/specs/two_phase.spock	three_rms	unverified	-	[]	[]	null	-	unsupported: record type at 1196..1221	774	-
-spock/specs/two_phase_btm.spock	three_rms	unverified	-	"[[""fairness"", 6]]"	[]	null	-	limit: state count	3238	-
+spock/specs/two_phase_btm.spock	three_rms	unverified	-	-	-	null	-	unsupported source	804	-
 spock/specs/two_phase_handshake.spock	mc	verified-full	induction	[]	[]	null	-	-	7944	40744
 spock/specs/vote_proof.spock	three_acceptors	unverified	-	-	-	null	-	unsupported source	796	-
 spock/specs/voting.spock	three_acceptors	unverified	-	-	-	null	-	unsupported source	805	-
