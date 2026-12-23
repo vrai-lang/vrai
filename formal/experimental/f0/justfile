@@ -154,3 +154,21 @@ map-induction out lane lean dump: (finite-maps out lane lean dump)
 # Unsigned #577 revision. Reuse the frozen policy and both roots from /1.
 proof-contract-v2 out lane lean dump: (map-induction out lane lean dump)
     python3 -B contract-v2/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Cold, isolated source composition and load census.
+frontend-models out lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../scope/ScopeIdentity.lean ../semantics/Sem{Observation,Value,Frame,Eval,System,Quote}.lean ../f0029/B0V1Inventory.lean F0{Graph,Input}.lean frontend/models/*.lean "$d/src/"
+    python3 -B frontend/models/census.py export "$d" "{{dump}}"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in Surface/{Syntax,Json} ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Quote} B0V1Inventory F0{Graph,Input} Model{Compose,Controls,Targets,Audit,Census}; do
+        "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/${m##*/}.log"
+    done
+    cd -
+    python3 -B frontend/models/census.py report "$d"
