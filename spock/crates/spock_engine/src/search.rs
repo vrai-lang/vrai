@@ -704,6 +704,12 @@ enum Mode<'r> {
     /// History stage, optionally rooted at a previous stage's witnesses.
     #[cfg(feature = "experimental-history-goals")]
     CoverFrom(&'r crate::history::Seeds<'r>),
+    /// [`Mode::Check`], then the reachable states ([`crate::check_states`]).
+    #[cfg(feature = "experimental-state-set")]
+    States {
+        limit: usize,
+        found: &'r Mutex<Option<crate::cert::Nodes>>,
+    },
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
     /// Explore nothing: take many walks, one after another ([`crate::walks`]).
@@ -747,6 +753,21 @@ pub(crate) fn certify(
         stop_after_graph: false,
     };
     checked(program, options, backend, mode, None, false).0
+}
+
+/// [`crate::check_states`]: the check, and if it passes, the states it found.
+#[cfg(feature = "experimental-state-set")]
+pub(crate) fn check_states(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    limit: usize,
+) -> (Report, Option<crate::cert::Nodes>) {
+    let found = Mutex::new(None);
+    let mode = Mode::States { limit, found: &found };
+    let report = checked(program, options, backend, mode, None, true).0;
+    let found = found.into_inner().ok().flatten().filter(|_| report.outcome == Outcome::Ok);
+    (report, found)
 }
 
 /// Whether the model takes each of `replay`'s inputs as the case expects.
@@ -2143,6 +2164,26 @@ fn run(
                                 eprintln!("#273 invalid row");
                             }
                         }
+                    }
+                }
+                #[cfg(feature = "experimental-state-set")]
+                if let Mode::States { limit, found } = mode
+                    && report.outcome == Outcome::Ok
+                    && search.distinct <= limit
+                    && shared.compiled.symmetry.is_none()
+                    && program.model.view.is_none()
+                    && program.model.constraints.is_empty()
+                    && program.model.step_constraints.is_empty()
+                {
+                    // Encoded one at a time, while the seen set is still alive.
+                    let mut states = crate::cert::Nodes::new();
+                    for id in search.frontiers.iter().flat_map(|level| level.iter()) {
+                        states.push(&Value::Struct(program.state, search.values(*id).fields));
+                    }
+                    if states.len() == search.distinct
+                        && let Ok(mut found) = found.lock()
+                    {
+                        *found = Some(states);
                     }
                 }
                 report.search = Some(search.stats());

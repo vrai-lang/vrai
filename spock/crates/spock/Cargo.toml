@@ -19,7 +19,7 @@ name = "spock"
 path = "src/main.rs"
 
 [features]
-experimental-source-certificate = []
+experimental-source-certificate = ["spock_engine/experimental-state-set"]
 experimental-p2-installed = ["experimental-p2-capture"]
 experimental-p2-capture = ["experimental-rust-evidence", "spock_engine/experimental-terminal-actions"]
 experimental-history-goals = ["spock_types/experimental-ghost-carriers", "spock_engine/experimental-history-goals", "spock_report/experimental-history-goals"]

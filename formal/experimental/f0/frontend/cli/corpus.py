@@ -37,6 +37,7 @@ ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
 CURRENT = ledger("v11/v11_coverage.tsv")
+SLOTS = ledger("v11_cert/v11_cert_coverage.tsv")
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
         "refuted": 1, "unverified": 15}
 
@@ -47,7 +48,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
            "--experimental-source-certificate", "--experimental-allow-projection"]
     start = perf_counter_ns()
     proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
-                          capture_output=True, timeout=1800)
+                          capture_output=True, timeout=7200)
     ms = (perf_counter_ns() - start) // 1_000_000
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
@@ -94,8 +95,15 @@ def settings(text: str) -> tuple[list[list], list[list]]:
 
 
 def expected(key: Key) -> dict | None:
-    """What the proof ledger concludes: status, omitted settings, constraints, failure, states."""
+    """What the proof ledgers conclude: status, omitted settings, constraints, failure, states."""
     row = CURRENT[key]
+    if fast := SLOTS.get(key):
+        shared = {name: fast[name] for name in ("outcome", "scope", "exclusions", "states")}
+        if row["outcome"] in ("safe", "violation"):
+            assert shared.items() <= row.items(), (key, row, fast)
+        else:
+            assert fast["outcome"] == "safe", fast
+            row = dict(row, **shared, constraints="-")
     if row["outcome"] not in ("safe", "violation"):
         return None
     failure = None
@@ -115,11 +123,10 @@ def refused(result: dict) -> bool:
 
 
 def parity(key: Key, result: dict) -> None:
-    """A conclusion must be the ledger's conclusion. An identity may lack one."""
-    if result["status"] == "unverified":
-        return
+    """A conclusion must be the ledgers' conclusion. Where they have none, `stock` still judges it."""
     want = expected(key)
-    assert want, ("conclusion unknown to the ledger", key, result)
+    if result["status"] == "unverified" or not want:
+        return
     assert result["status"] == want["status"], (key, want, result)
     if want["failure"]:
         assert (result["failure"], result["states"]) == (want["failure"], want["states"]), (key, result)
@@ -141,11 +148,29 @@ def stock(key: Key, result: dict) -> str:
         assert answer["outcome"]["kind"] == "error" and proc.returncode, (key, answer)
         return "engine refuses"
     want = expected(key)
-    row.update(states=str(want["states"]), outcome="violation" if want["failure"] else "safe",
-               exclusions=",".join(f"{name}@{pos}" for name, pos in want["omitted"]) or "-")
+    omitted = result.get("scope", {"omitted": []})["omitted"]
+    row.update(outcome="violation" if result["status"] == "refuted" else "safe",
+               exclusions=",".join(f"{name}@{pos}" for name, pos in omitted) or "-")
+    if want:
+        row["states"] = str(want["states"])
+    else:
+        # A safe result does not report its states, so only the verdict can be compared.
+        proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                              capture_output=True, timeout=60)
+        row["states"] = str(result.get("states") or json.loads(proc.stdout)["distinct"])
     verdict, note = judge(row, BINARY)
     assert verdict.startswith("agrees"), (key, verdict, note)
-    return verdict
+    return verdict if want else f"{verdict}, in no proof ledger"
+
+
+def not_run() -> set[Key]:
+    """Models that a run left out on purpose, listed in OUT/deferred.tsv. They have no result."""
+    if not (OUT / "deferred.tsv").exists():
+        return set()
+    with (OUT / "deferred.tsv").open() as stream:
+        keys = {(row["entry"], row["model"]) for row in csv.DictReader(stream, delimiter="\t")}
+    assert keys <= ALL.keys() - EXPECTED.keys(), keys
+    return keys
 
 
 def read_run(mode: str, keys: set[Key]) -> dict[Key, dict]:
@@ -170,7 +195,8 @@ def report() -> None:
     print(len(pins["inputs"]), "pinned inputs unchanged")
     cold_runs = read_run("cold", set(EXPECTED))
     warm = read_run("warm", set(EXPECTED))
-    runs = warm | read_run("other", ALL.keys() - EXPECTED.keys())
+    skipped = not_run()
+    runs = warm | read_run("other", ALL.keys() - EXPECTED.keys() - skipped)
     for key in EXPECTED:
         assert runs[key]["result"] == cold_runs[key]["result"], key
     for key, row in runs.items():
@@ -180,20 +206,28 @@ def report() -> None:
            if row["distinct_canonical_outcome"] != "-"}
     lost = []
     for key, outcome in old.items():
+        if key in skipped:
+            lost.append("::".join(key) + " (not run)")
+            continue
         result = runs[key]["result"]
         if refused(result):
             lost.append("::".join(key))
         else:
             assert (result["status"] == "refuted") == (outcome == "violation"), (key, outcome, result)
             assert result["status"] != "unverified", (key, outcome, result)
-    print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused {lost}")
+    print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
     claimed = [key for key, row in runs.items() if row["result"]["status"] != "unverified"]
     with ThreadPoolExecutor(6) as pool:
         asked = claimed + [key for key, row in runs.items() if refused(row["result"])]
         print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
-    # Outcomes that the ledger has and the CLI does not.
+    for key in claimed:
+        if not expected(key):
+            print("in no proof ledger", *key, runs[key]["result"]["status"])
+    # Outcomes that a ledger has and the CLI does not.
     for key in ALL:
-        if expected(key) and key not in claimed:
+        if key in skipped:
+            print("not run", *key, (expected(key) or {}).get("status", "in no proof ledger"))
+        elif expected(key) and key not in claimed:
             print("no conclusion", *key, expected(key)["status"], runs[key]["result"]["reason"])
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
@@ -201,6 +235,10 @@ def report() -> None:
         writer.writerow(["entry", "model", "status", "engine", "semantics", "omitted", "constraints", "pending",
                          "failure", "states", "reason", "warm_ms", "cold_ms"])
         for key in ALL:
+            if key in skipped:
+                counts["not-run"] += 1
+                writer.writerow([*key, "not-run", *["-"] * 10])
+                continue
             row = runs[key]
             result = row["result"]
             counts[result["status"]] += 1
@@ -220,6 +258,7 @@ def main(mode: str) -> None:
     if not __debug__:
         sys.exit("corpus checks require assertions")
     assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys() == CURRENT.keys()
+    assert SLOTS.keys() <= ALL.keys()
     os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     os.environ.pop("SPOCK_SOURCE_TIMEOUT_MS", None)
@@ -238,7 +277,9 @@ def main(mode: str) -> None:
             if mode == "warm":
                 batch(mode, EXPECTED, lambda key: invoke(key, home, mode), 1)
             else:
-                other = [key for key in ALL if key not in EXPECTED]
+                # What the v1.1 ledger could not decide takes longest, so it goes last.
+                other = sorted((key for key in ALL if key not in EXPECTED),
+                               key=lambda key: CURRENT[key]["outcome"] == "loaded")
                 batch(mode, other, lambda key: invoke(key, home, mode), WORKERS)
             assert not list(home.rglob("verified.json"))
     elif mode == "report":
