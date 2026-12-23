@@ -13,6 +13,7 @@
     "Certificate273.IRClosure",
     "CertifiedRun.Cover",
     "CertifiedRun.Request",
+    "CertifiedRun.Transport",
     "Composed.Act",
     "FiniteVerdict",
     "Frame",
@@ -96,9 +97,11 @@
     "Rows",
     "RustSearch",
     "RustSearchIR",
+    "RustSearchInputs",
     "RustSearchLinks",
-    "RustSearchPacket",
     "RustSearchRows",
+    "RustSearchTransport",
+    "RustSearchValidation",
     "ScopeClassify",
     "ScopeFirst",
     "ScopeIdentity",
@@ -166,7 +169,7 @@
       "RustSearchReceipt"
     ],
     "F0029.RustSearch.verify_sound": [
-      "CertifiedRun.Driver",
+      "RustSearchPacket",
       "SpockIR.Json",
       "SpockIR.ValueJson",
       "Surface.Json"
