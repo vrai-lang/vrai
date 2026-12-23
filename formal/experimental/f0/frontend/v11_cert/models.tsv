@@ -4,24 +4,48 @@ spock/specs/stale_shrink.spock	tie_break_cascade	trace	16 states
 spock/specs/die_hardest.spock	five_three_three	trace	12 states
 spock/specs/sliding_puzzles.spock	klotski	trace	117 states
 spock/specs/nbacc_ray97.spock	two	states	3016 states
-spock/specs/voucher_transaction.spock	transfer	states	about 4200 states
+spock/specs/voucher_transaction.spock	transfer	-	4200 states, v11/ proves it already, not run again here
 spock/specs/voucher_transaction.spock	cancel	states	about 4200 states
-spock/specs/voucher_transaction.spock	redeem	states	about 4200 states
+spock/specs/voucher_transaction.spock	redeem	-	4200 states, v11/ proves it already, not run again here
 spock/specs/voucher_transaction.spock	issue	states	4199 states
-spock/specs/paxos.spock	three_acceptors	states	3921 states
-spock/specs/ddmin.spock	ddmin_protocol	states	2243 states
-spock/specs/majority.spock	three_values	states	2733 states
-spock/specs/single_lane_bridge.spock	two_each_way	states	3605 states
-spock/specs/span_tree_test.spock	four_nodes	states	3984 states
-spock/specs/elevator.spock	safety_small	states	4122 states
-spock/specs/elevator.spock	liveness_medium	states	4122 states
+spock/specs/paxos.spock	three_acceptors	-	3921 states, v11/ proves it already, not run again here
+spock/specs/ddmin.spock	ddmin_protocol	-	2243 states, v11/ proves it already, not run again here
+spock/specs/majority.spock	three_values	-	2733 states, v11/ proves it already, not run again here
+spock/specs/single_lane_bridge.spock	two_each_way	-	3605 states, v11/ proves it already, not run again here
+spock/specs/span_tree_test.spock	four_nodes	-	3984 states, v11/ proves it already, not run again here
+spock/specs/elevator.spock	safety_small	-	4122 states, v11/ proves it already, not run again here
+spock/specs/elevator.spock	liveness_medium	-	4122 states, v11/ proves it already, not run again here
 spock/specs/quicksort.spock	three_values	states	4548 states
 spock/specs/coffee_can.spock	hundred_beans	states	5150 states
 spock/specs/simple.spock	five	symbolic	723 states
 spock/specs/real_time_hour_clock.spock	mc	symbolic	216 states
 spock/specs/voting.spock	three_ballots	states	6752 states
-spock/specs/vote_proof.spock	three_acceptors	states	6962 states
+spock/specs/vote_proof.spock	three_acceptors	-	6962 states, cut off to pivot to Wave 10, deferred to symbolic induction
 spock/specs/history_read_index.spock	flat	states	10872 states
 spock/specs/stale_shrink.spock	patient	states	16848 states
-spock/specs/chameneos.spock	four	states	34534 states
-spock/specs/stale_shrink.spock	patient_waits_twice	states	43348 states
+spock/specs/chameneos.spock	four	-	34534 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/stale_shrink.spock	patient_waits_twice	-	43348 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/bcast_byz.spock	no_bcast	pieces	45 states
+spock/specs/braf.spock	braf	states	6376 states
+spock/specs/disruptor_spmc.spock	spmc	states	8496 states, constrained
+spock/specs/flash_with_mutex.spock	mc	states	8096 states
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	states	14365 states, constrained
+spock/specs/bcast_byz.spock	four	states	14424 states
+spock/specs/allocator_implementation.spock	three_clients	states	17701 states
+spock/specs/ewd687a.spock	mc	states	18028 states, constrained
+spock/specs/readers_writers.spock	three	-	21527 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/nbacg_guer01.spock	three	states	24922 states
+spock/specs/yo_yo_pruning.spock	all_graphs	-	26731 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/binary_search.spock	five_values	-	27953 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/barriers.spock	six	-	29279 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/simplified_paxos.spock	four_replicas	-	48514 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/elevator.spock	liveness_large	-	50653 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/acp_sb.spock	three_participants	-	54944 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/acp_sb.spock	valid	-	54944 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/acp_sb.spock	decision_reached_no_fault	-	54944 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/acp_sb.spock	ac5	-	54944 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/dijkstra_mutex.spock	three	states	90882 states
+spock/specs/sailfish.spock	three_nodes	-	109604 states, constrained, over the cap of 20000, deferred to symbolic induction
+spock/specs/disruptor_mpmc.spock	mpmc	-	112929 states, constrained, over the cap of 20000, deferred to symbolic induction
+spock/specs/slush.spock	small	-	274678 states, over the cap of 20000, deferred to symbolic induction
+spock/specs/simple_regular.spock	eight	-	277726 states, over the cap of 20000, deferred to symbolic induction

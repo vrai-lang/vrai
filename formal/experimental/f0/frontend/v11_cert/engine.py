@@ -4,14 +4,16 @@ Both answers are untrusted hints. `spock check --certificate` writes the reachab
 model that refines another one, so `states` runs it on a scratch copy of the specification in
 which the model refines a specification with a single state. The copy also drops the settings
 that v1.1 states as excluded from the claim, symmetry among them, so that the engine explores
-every state. The proof is about the corpus file: it reads neither the copy nor its verdict.
+every state. State constraints become part of `init` and `next` there, because the engine writes
+no states for a model that sets them. The proof is about the corpus file: it reads neither the
+copy nor its verdict.
 """
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
-LIMIT = 60000
+LIMIT = 300000
 TOP = """struct State { on: Bool }
 impl State {
     action init() -> State { State { on: true } }
@@ -53,13 +55,29 @@ def scratch(source: Path, model: str, out: Path) -> Path:
     shared = re.search(r"^\s*spec = (\w+);", body, re.M)
     behavior = settings(text, "spec", shared.group(1)) if shared else body
     owner = once(r"^\s*init = (\w+)::", behavior).group(1)
+    actions = ""
+    limits = re.search(r"^\s*constraints = \[(.*?)\];[^\n]*\n", body, re.S | re.M)
+    if limits:
+        kept = body.replace(limits.group(0), "")
+        names = re.findall(rf"{owner}::(\w+)", limits.group(1))
+        admit = "".join(f"require s.{name}(); " for name in names)
+        run = {k: once(rf"^\s*{k} = {owner}::(\w+);", behavior).group(1) for k in ("init", "next")}
+        actions = (f"    action v11_init() -> {owner} {{ let s = {owner}::{run['init']}(); {admit}s }}\n"
+                   f"    action v11_next(self) -> {owner} {{ let s = self.{run['next']}(); {admit}s }}\n")
+        for k, name in run.items():
+            behavior, kept = (re.sub(rf"^(\s*{k} = {owner}::){name};", rf"\1v11_{k};", x, flags=re.M)
+                              for x in (behavior, kept))
+        # A state whose successors are all excluded is no deadlock. Lean judges deadlock itself.
+        kept = re.sub(r"^\s*deadlock = \w+;[^\n]*\n", "", kept, flags=re.M)
+        behavior = re.sub(r"^\s*deadlock = \w+;[^\n]*\n", "", behavior, flags=re.M)
+        body = f"{kept[:-1]}    deadlock = false;\n}}"
     text = text.replace(settings(text, "model", model, whole=True),
                         f"{body[:-1]}    refines = [v11_top::main via {owner}::v11_top];\n}}")
     if shared:
         text = text.replace(settings(text, "spec", shared.group(1), whole=True), behavior)
     head = next(re.finditer(rf"^impl {owner} \{{\n", text, re.M))
     text = (text[:head.end()] + "    fn v11_top(self) -> v11_top::State { "
-            "v11_top::State { on: true } }\n" + text[head.end():])
+            "v11_top::State { on: true } }\n" + actions + text[head.end():])
     at = next(re.finditer(r"^(use|const|type|struct|fn|impl)\b", text, re.M)).start()
     path = out / source.name
     path.write_text(text[:at] + "use v11_top;\n" + text[at:])

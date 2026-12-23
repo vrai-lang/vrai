@@ -1,17 +1,42 @@
 import V11Induct
-import V11Span
+import V11Witness
+import V11Load
 import Std.Data.TreeMap
 
 /-!
 # Untrusted hints
 
 Turns the Rust engine's state set into a table, and finds the slot of every successor in it.
-It explores nothing: a successor outside the engine's set ends the run. No proof imports this
-module, and `V11FastAudit` rejects a root that depends on it.
+It explores nothing: a successor outside the engine's set ends the run, unless the constraints
+rightly exclude it. A trace is read by `V11Witness` and written as a certificate, with the place
+of every step. No proof imports this module or `V11Witness`, and `V11FastAudit` rejects a root
+that depends on either.
 -/
 
 namespace F0.V11.Hint
 open Lean Fast
+
+/-- Values of `spock check --certificate`, which carry tags. -/
+partial def value (j : Json) : Except String V := do
+  let .obj fields := j | throw "engine value"
+  let [(tag, x)] := fields.toList | throw "engine value"
+  let all := fun (j : Json) => do (← j.getArr?).toList.mapM value
+  match tag, x with
+  | "Bool", .bool b => pure (.bool b)
+  | "Int", .num ⟨z, 0⟩ => pure (.int z)
+  | "Atom", .arr #[_, i] => pure (.con (← fromJson? i) [])
+  | "Ctor", .arr #[_, i, vs] => pure (.con (← fromJson? i) (← all vs))
+  | "Struct", .arr #[_, vs] => pure (.con 0 (← all vs))
+  | "Tuple", vs => pure (.con 0 (← all vs))
+  | "Set", vs => pure (.list (← all vs))
+  | "Seq", vs => pure (.list (← all vs))
+  | "Map", .arr entries => .list <$> entries.toList.mapM fun
+    | .arr #[k, v] => do pure (.con 0 [← value k, ← value v])
+    | _ => throw "map entry"
+  | _, _ => throw s!"engine value {tag}"
+
+def engineStates (j : Json) : Except String (List V) := do
+  (← (← (← j.getObjVal? "certificate").getObjVal? "nodes").getArr?).toList.mapM value
 
 /-- The slot of every state, in table order. -/
 partial def number (low bit : Nat) : Tree → List (V × Nat)
@@ -21,7 +46,8 @@ partial def number (low bit : Nat) : Tree → List (V × Nat)
 /-- `table <graph> <model> <engine.json>` writes `cert.json` and prints the number of states,
 of initial states and the milliseconds that a sample of states took. -/
 def writeTable (graph model engine : String) : IO UInt32 := do
-  let p ← load graph model
+  let c ← load graph model
+  let p := c.base
   let states ← IO.ofExcept (Json.parse (← IO.FS.readFile engine) >>= engineStates)
   let states := (states.toArray.qsort fun v w => v.cmp w == .lt).toList
   let cert : Certificate := ⟨model, none, states⟩
@@ -32,13 +58,14 @@ def writeTable (graph model engine : String) : IO UInt32 := do
   for v in sample do
     if let .ok (_, none) := p.look v then clean := clean + 1
   IO.println s!"scope\t{scopeText p.scope}"
+  IO.println s!"constraints\t{String.intercalate "," (c.filters.map fun k => s!"{k.setting.1}@{k.setting.2}")}"
   IO.println s!"table\t{states.length}\t{p.starts.length}\t{((← IO.monoMsNow) - begin_ + 1) * 1000 / sample.length}"
   unless clean == sample.length do throw (.userError "a sampled state is not clean")
   return 0
 where
-  load (graph model : String) : IO Program := do
-    match F0.V11.read (← graphFile graph) model with
-    | .ok p => pure p
+  load (graph model : String) : IO Context := do
+    match readC (← graphFile graph) model with
+    | .ok c => pure c
     | .error _ => throw (.userError "the model does not load")
   scopeText : F0.Canonical.Coverage → String
     | .full => "-"
@@ -50,13 +77,15 @@ where
 /-- `slots <graph> <model> <depth> <first> <count>` writes the hints of some slices, and with
 the first slice those of the initial states. -/
 def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := do
-  let p ← writeTable.load graph model
+  let c ← writeTable.load graph model
+  let p := c.base
   let all := build (← certificate "cert.json").states
   let seats := number 0 1 all
   let index := Std.TreeMap.ofList seats V.cmp
   let seat (w : V) : IO Nat := match index.get? w with
     | some n => pure n
-    | none => throw (.userError "a successor is outside the engine's state set")
+    | none => if !c.filters.isEmpty && outside c w then pure 0
+      else throw (.userError "a successor is outside the engine's state set")
   let hint (v : V) : IO (List Nat) := match p.look v with
     | .ok (ws, none) => ws.mapM seat
     | .ok (_, some _) => throw (.userError "a state fails")
@@ -74,6 +103,50 @@ def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := d
     IO.FS.writeFile s!"slots_{at_}.json" (toJson hints).compress
   return 0
 
+/-- `trace <graph> <model> <report.json>` writes the engine's trace as `cert.json` and the place
+of each step, last first, as `places.json`. The failure is the one that Lean finds in the last
+state, not the one that the engine names. -/
+def writeTrace (graph model report : String) : IO UInt32 := do
+  let c ← writeTable.load graph model
+  unless c.filters.isEmpty do throw (.userError "a trace under constraints")
+  let p := c.base
+  let tr ← engineTrace (← graphFile graph) model report
+  let some last := tr.head? | throw (.userError "an empty trace")
+  let .ok (some failure) := p.diagnostic last | throw (.userError "the last state does not fail")
+  let places ← (tr.zip tr.tail).mapM fun (w, v) => match p.look v with
+    | .ok (ws, none) => match ws.findIdx? (w.same ·) with
+      | some i => pure i
+      | none => throw (.userError "a step is not one of the model")
+    | _ => throw (.userError "a state before the last is not clean")
+  IO.FS.writeFile "cert.json" ((Certificate.mk model (some failure) tr).toJson.compress ++ "\n")
+  IO.FS.writeFile "places.json" (toJson places).compress
+  IO.println s!"scope\t{writeTable.scopeText p.scope}"
+  IO.println s!"trace\t{tr.length}\t{(failureJson failure).compress}"
+  return 0
+
+/-- `pieces <graph> <model> <count>` cuts the first choice of `init` into runs of values that
+take about as long as each other, and prints for each its first value, its number of values, its
+first state and its number of states. -/
+def writePieces (graph model : String) (count : Nat) : IO UInt32 := do
+  let c ← writeTable.load graph model
+  let p := c.base
+  let (_, choice) ← IO.ofExcept (Loads.choiceOf (← graphFile graph) model p)
+  let mut found : Array (Nat × Nat) := #[]
+  for v in choice.values do
+    let begin_ ← IO.monoNanosNow
+    let .done vs false := choice.run p.prog [v] | throw (.userError "init does not run through")
+    let states := vs.length
+    found := found.push (states, (← IO.monoNanosNow) - begin_ + 1)
+  let share := found.foldl (· + ·.2) 0 / max 1 count + 1
+  let mut (i, n, a, k, time) := (0, 0, 0, 0, 0)
+  for (states, nanos) in found do
+    if n > 0 && time + nanos > share then
+      IO.println s!"piece\t{i}\t{n}\t{a}\t{k}"
+      (i, n, a, k, time) := (i + n, 0, a + k, 0, 0)
+    (n, k, time) := (n + 1, k + states, time + nanos)
+  IO.println s!"piece\t{i}\t{n}\t{a}\t{k}"
+  return 0
+
 /-- `rule <graph> <model> <engine.json>` is `table`, and says which symbolic rule of v1.0.1
 selects the model. -/
 def writeRule (graph model engine : String) : IO UInt32 := do
@@ -87,7 +160,9 @@ def main : List String → IO UInt32
   | ["table", graph, model, engine] => writeTable graph model engine
   | ["slots", graph, model, depth, first, count] =>
     writeSlots graph model depth.toNat! first.toNat! count.toNat!
+  | ["trace", graph, model, report] => writeTrace graph model report
+  | ["pieces", graph, model, count] => writePieces graph model count.toNat!
   | ["rule", graph, model, engine] => writeRule graph model engine
-  | _ => throw (.userError "usage: table|rule GRAPH MODEL ENGINE | slots GRAPH MODEL DEPTH FIRST COUNT")
+  | _ => throw (.userError "usage: table|rule GRAPH MODEL ENGINE | pieces GRAPH MODEL COUNT | trace GRAPH MODEL REPORT | slots GRAPH MODEL DEPTH FIRST COUNT")
 
 end F0.V11.Hint
