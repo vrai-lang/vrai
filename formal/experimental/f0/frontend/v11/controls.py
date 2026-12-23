@@ -23,6 +23,8 @@ from prove import HEADER, ROOT
 HERE = Path(__file__).resolve().parent
 VALID = HERE / "controls/valid.spock"
 TYPES = HERE / "controls/types.spock"
+CONSTANT = HERE / "controls/constant.spock"
+SHARED = HERE / "controls/shared.spock"
 CONTROLS = HERE / "controls"
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -121,6 +123,13 @@ SOURCES = [
      "action again() -> Nat", "action type"),
     ("an action result is annotated as a Nat", TYPES, "results", "let x = State::again();",
      "let x: Nat = State::again();", "action type"),
+    ("a constant with the name of an imported constructor", CONSTANT, "shared",
+     "self.other == labels::Pc::Cs", "self.other == Cs", "modules: ambiguous name Cs"),
+    ("a shared constructor compared with a method result", SHARED, "untracked",
+     "self.get() != labels::Pc::Out", "self.get() != Cs", "modules: ambiguous constructor Cs"),
+    ("a shared constructor compared with a call", SHARED, "untracked",
+     "copy(self.other) != labels::Pc::Out", "copy(self.other) != Cs",
+     "modules: ambiguous constructor Cs"),
     ("barriers: one grouped pc missing", SPECS / "barriers.spock", "six",
      "A6 | A7 | A8 | A9 | A10 => B1", "A6 | A8 | A9 | A10 => B1", "match is not exhaustive"),
     ("barriers: last group missing", SPECS / "barriers.spock", "six",
@@ -170,9 +179,8 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    if source.parent != CONTROLS:
-        for path in SPECS.glob("*.spock"):
-            shutil.copy(path, src)
+    for path in [CONTROLS / "labels.spock"] if source.parent == CONTROLS else SPECS.glob("*.spock"):
+        shutil.copy(path, src)
     (src / source.name).write_text(text)
     data = subprocess.run([DUMP, f"spock/specs/{source.name}"], cwd=d / "src",
                           capture_output=True, check=True, timeout=30).stdout

@@ -1,0 +1,33 @@
+// The constant `Cs` is `Out`, and the imported `labels::Pc` has a constructor `Cs`. A bare `Cs` is
+// the constant to the engine. Before v1.0.1 the linker took the constructor, and Lean proved this
+// model safe with `self.other == Cs`. controls.py makes that change, which gives the source of
+// ../canonical/cases/constant.spock.
+
+use labels;
+
+const Cs: labels::Pc;
+
+struct State {
+    other: labels::Pc,
+}
+
+impl State {
+    action start() -> State {
+        State { other: labels::Pc::Cs }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn inv(self) -> Bool {
+        self.other == labels::Pc::Cs
+    }
+}
+
+model shared {
+    const Cs = labels::Pc::Out;
+    init = State::start;
+    next = State::stay;
+    invariants = [State::inv];
+}

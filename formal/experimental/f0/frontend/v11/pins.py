@@ -1,11 +1,11 @@
-"""Check that v1.1 left every pinned and frozen file as it was at the Wave 6 head."""
+"""Check that v1.1 left every pinned and frozen file as it was in v1.0.1, the base commit."""
 import hashlib
 import json
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
-BASE = "7be0019b5782e1c2a4cc48945c28ee3b0333d94e"
+BASE = "43f931c65fbede2312d40fae8a33f12aa9f610f3"
 V11 = "formal/experimental/f0/frontend/v11/"
 SIGNED = "formal/experimental/b0dep/b0-v1-source/"
 FROZEN = ["formal/experimental/semantics/SemFrame.lean", "formal/experimental/semantics/SemEval.lean"]

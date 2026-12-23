@@ -1,8 +1,9 @@
 # Canonical semantics v1.1
 
-A second, wider semantics for surface graphs, beside the frozen v1.0. It is
-experimental and unsigned. No v1.0 file changes, and no v1.0 receipt or
-policy accepts a v1.1 certificate.
+A second, wider semantics for surface graphs, beside v1.0. It is experimental
+and unsigned. Here v1.0 means the current reader, v1.0.1, whose linker v1.1
+shares. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
+certificate.
 
 The [ledger](v11_coverage.tsv) covers all 294 identities. **117 have a
 kernel-verified outcome, 32 of them Full**, up from 52 and 13 in v1.0. All 52
@@ -117,8 +118,10 @@ and the kernel then proves `Silent`: it has no `Safe` and no `Violation` in
 any scope. A changed certificate must fail its check or be rejected by Lean.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 176 small models of overflow, division signs,
-`Nat` boundaries, shadowing, guards, choice, deadlock and the order of values.
+search and the Rust engine on 182 small models of overflow, division signs,
+`Nat` boundaries, shadowing, imports, guards, choice, deadlock and the order
+of values.
+
 Earlier versions gave false `Safe` results that no corpus identity exposed.
 Each of these is now a control:
 
@@ -128,4 +131,6 @@ Each of these is now a control:
 - a set or table whose elements or keys hold a rational inside a struct;
 - `let x: Bool = one_of({1, 2})`, whose annotation was not checked;
 - alternatives that bind one name as `Nat` and as `Int`;
-- `init`, `next` or a called action that returns another type.
+- `init`, `next` or a called action that returns another type;
+- a constant with the name of an imported constructor, which the shared linker
+  misread before v1.0.1.

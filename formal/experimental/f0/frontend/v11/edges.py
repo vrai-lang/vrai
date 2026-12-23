@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
-         "types", "runtime"]
+         "types", "constant", "shared", "runtime"]
 RUN = """import V11Search
 def main (args : List String) : IO Unit := do
   let g :: ms := args | return
@@ -27,7 +27,8 @@ def main (args : List String) : IO Unit := do
 
 
 def ours(d: Path, name: str, models: list[str], build: Path, lean: Path, dump: Path) -> dict[str, list[str]]:
-    data = subprocess.run([dump, f"{name}.spock"], cwd=HERE / "controls", capture_output=True, check=True).stdout
+    # From the parent directory: the linker needs a nonempty root to resolve imports.
+    data = subprocess.run([dump, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
     (d / "graph.json").write_bytes(data)
     (d / "Run.lean").write_text(RUN)
     r = subprocess.run([lean, "-j1", "--run", "Run.lean", "graph.json", *models], cwd=d, capture_output=True,
