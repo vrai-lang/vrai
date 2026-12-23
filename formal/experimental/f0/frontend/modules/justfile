@@ -28,3 +28,26 @@ check out lane lean dump:
     done
 
 probe out lane lean dump: (build out lane lean dump) (check out lane lean dump)
+
+# Rebuild the integrated reader and its scan from the same inputs as the proof jobs.
+kernel out lane lean dump: (probe out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../census/integrated && "{{dump}}" cases/consumer.spock) > "$d/src/consumer.json"
+    "{{dump}}" cases/paint.spock > "$d/src/paint.json"
+    cp ../../../semantics/SemQuote.lean ../../F0{Induction,Fragment,Obligations,Discharge}.lean \
+        ../../generic/{TupleIR,TupleRead,TupleProof,TupleMap,MapRead}.lean \
+        ../admission/{Frontend,Admission,Projection,Compatibility}.lean ../models/ModelCompose.lean \
+        ../census/integrated/{Integrated,Scan}.lean "$d/src/"
+    cd "$d/src"
+    mv graphs subset
+    mv corpus graphs
+    for m in SemQuote F0{Induction,Fragment,Obligations,Discharge} Tuple{IR,Read,Proof,Map} MapRead \
+             Frontend Admission Projection Compatibility ModelCompose Integrated Scan Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true \
+            -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+    done
+    cd - >/dev/null
+    python3 -B compare.py "$d/src"

@@ -1,0 +1,17 @@
+use palette;
+type Shade = palette::Color;
+type Local = | Red | Other
+
+struct State { color: palette::Color, }
+
+impl State {
+    action init() -> State { State { color: Red } }
+    action next(self) -> State { Self { ..self, color: Shade::Blue } }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+model paint { spec = main; }
