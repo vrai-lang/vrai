@@ -30,6 +30,13 @@ The dispatch extractor consumes that chain, and its bridge checks the
 actual step and predicate equations. The audit requires the canonical
 binding and rejects dependencies on the frozen loader or V2 graph lowering.
 
+[CanonicalInduction](CanonicalInduction.lean) lifts the existing
+`TupleProof.ContextSafe` proof with `F0.Canonical.preserveSafe`.
+The Wave 4 adapter in generic relied on definitional equality of
+diagnoses. The current recipe uses the explicit preservation theorem
+and leaves the generic engine sources untouched. Search constants and
+proposal modules are forbidden in the proof closure.
+
 All 23 prior proofs survived (16 dispatch, six tuple, one map). Of the
 18 projected proofs, 17 exclude step, temporal or fairness settings and
 `stock_ledger::conserved` excludes only `inductive@6`. No other requested

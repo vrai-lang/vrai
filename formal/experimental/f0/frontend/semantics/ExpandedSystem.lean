@@ -25,14 +25,8 @@ def generated (fr : Frame) (v : Val) : Res (Option Pred) := do
   return some (.verdict (if rows.all id then .holds else .fails))
 
 -- Retain the frozen evaluator's step, invariant list and priority.
-def diagnose (c : Ctx) (v : Val) : Res (Option Failure) :=
-  let first := match generated c.frame v with
-    | .ok p => p.toList
-    | .fault => [.verdict .faults]
-    | .gap g => [.gap g]
-  let ps := first ++ c.frame.requests.map fun (_,f) =>
-    predOf (evalBlock budget c ⟨[],some v,[]⟩ f.body)
-  match step c v with
+def priority (c : Ctx) (result : Run) (ps : List Pred) : Res (Option Failure) :=
+  match result with
   | .gap g => .gap g
   | .done ws fault =>
     match ps.find? isGap with
@@ -47,10 +41,19 @@ def diagnose (c : Ctx) (v : Val) : Res (Option Failure) :=
         | none =>
           if c.frame.deadlock.enabled ∧ ws = [] then .ok (some .deadlock) else .ok none
 
+def diagnose (c : Ctx) (v : Val) : Res (Option Failure) :=
+  let first := match generated c.frame v with
+    | .ok p => p.toList
+    | .fault => [.verdict .faults]
+    | .gap g => [.gap g]
+  let ps := first ++ c.frame.requests.map fun (_,f) =>
+    predOf (evalBlock budget c ⟨[],some v,[]⟩ f.body)
+  priority c (step c v) ps
+
 theorem compatible {c : Ctx} {v : Val}
     (h : generated c.frame v = SourceSem.generated c.frame v) :
     diagnose c v = SourceSem.diagnose c v := by
-  unfold diagnose SourceSem.diagnose preds
+  unfold diagnose priority SourceSem.diagnose preds
   rw [h]
   cases step c v <;> rfl
 

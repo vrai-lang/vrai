@@ -6,10 +6,8 @@ run_cmd do
   let saved ← IO.FS.readFile "candidate.json"
   unless saved == (toJson Job.witness).compress do throwError "witness log drift"
   let reader := [``F0.Canonical.read,``F0.Loading.checkedStarts,``SemSystemV2.dispatch]
-  let engine := if Job.witness.policy == Frontend.Expanded.policy then
-      [``Frontend.BoundFinite.table,``ExpandedSystem.marked,``Frontend.Expanded.sound]
-    else if Job.witness.failure.isSome then [``F0.Canonical.finiteViolation]
+  let engine := if Job.witness.failure.isSome then [``F0.Canonical.finiteViolation]
     else [``F0.Canonical.finiteSafe]
-  auditBound ``Job.verified (``F0.Canonical.checked :: engine ++ reader)
+  auditBound ``Job.verified (``F0.Canonical.checked :: ``F0.Canonical.Context.diagnostic :: ``ExpandedSystem.marked :: engine ++ reader)
   auditBound ``Job.rejects reader
   auditBound ``Job.size []
