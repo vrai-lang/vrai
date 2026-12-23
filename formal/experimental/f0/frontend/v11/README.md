@@ -160,7 +160,10 @@ Projected. The claim lists them beside the scope, in the ledger's
 `constraints` column.
 
 `loaded` is not a verdict. It says that the model has a meaning and this many
-initial states, and that the search passed 9000 states or its time limit.
+initial states, and that the search passed 9000 states or its time limit. That is
+the limit the ledger was made with. `prove.py` now stops at 2000 states, the cap
+on every closure that is replayed state by state. 29 safe rows of the ledger are
+over it. They stay, and are not proved again.
 `resource` says that Lean ran out of memory, stack or time.
 
 ## Limits

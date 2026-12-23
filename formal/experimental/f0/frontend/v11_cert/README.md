@@ -1,16 +1,14 @@
 # v1.1 proofs from the Rust engine's states and traces
 
-`v11/` proves a model by searching it inside Lean, and its search stops at 4,200 states. Here
-the Rust engine searches and Lean only checks. Every root proves `SourceStatementV11.Claim`, the
+`v11/` proves a model by searching it inside Lean. Here the Rust engine searches and Lean only
+checks. Every root proves `SourceStatementV11.Claim`, the
 one statement of v1.1: the model, the settings left out, the slots of its state constraints, the
-refinements left open, and the outcome. This directory changes nothing outside itself.
-Everything here is experimental.
+refinements left open, and the outcome. Everything here is experimental.
 
 24 models of `v11_cert_coverage.tsv` are proved and audited: 20 `safe` and 4 `violation`, 9 of them
-full and 3 under state constraints. 9 of the 24 have the same outcome in the ledger of `v11/`, which
-holds 148. The other 15 are new: 2 full, 13 projected, 3 of those under constraints. So the two
-ledgers together hold 163 of 294 outcomes, 46 of them full, and each model counts once
-(`just count`). The other 26 rows are `deferred`, see Limits.
+full and 3 under state constraints. 14 of the 24 have the same outcome in the ledger of `v11/`, and
+10 are only here: 2 full and 8 projected, 2 of those under constraints. The other 26 rows are
+`deferred`, see Limits. The [merged ledger](../ledger/README.md) counts each model once.
 
 | Method | Models | Largest | CPU seconds |
 |---|---|---|---|
@@ -59,6 +57,9 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 - `V11Load`: `Bound` in pieces, for models whose `init` tries many choices. `loadR` is the term of
   the loader with a variable for its run of `init`, and equals the loader by definition. The run
   is then checked over consecutive values of the first choice. `Loads.bound` concludes `Bound`.
+  `readCR`, `AroundC` and `Loads.boundC` do the same for `readC`, and keep the scope and the
+  constraints. `AroundC` holds for every run of `init`. So it needs no initial state, and the
+  context it is stated for may have any placeholder as its starts.
 - `V11Span`: checks a trace in spans of consecutive steps that join only end to end. A trace may
   have no step. `replayed` concludes `Violation`.
 - `V11Induct`: `Induct.inductionSafe` proves `Safe` from any invariant of v1.1 values.
@@ -94,7 +95,8 @@ just pins
 just manifest OUT
 ```
 
-`models.tsv` lists the models and the method for each. `JOBS` sets the number of Lean processes,
+`models.tsv` lists the models and the method for each. The method `kept` marks a proof of Wave 9
+over the cap below. `prove` does not run it, and `ledger` leaves its row as it is. `JOBS` sets the number of Lean processes,
 10 if unset. In the ledger, `proved_s` is wall time from the engine's start to an accepted
 theorem, `wall_s` adds the audit, and `cpu_s` is the CPU time of all Lean processes.
 
@@ -103,13 +105,12 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
 
 ## Limits
 
-- **Closure state by state stops at about 20,000 states here, by choice.** Every state costs
-  kernel time, so a larger model is hours of work and says nothing about the next one. Those
-  belong to symbolic induction on v1.1 itself. Two larger ones,
-  `nbacg_guer01::three` with 24,922 states and `dijkstra_mutex::three` with 90,882, were proved before
-  the cap was set.
-- Rows with outcome `deferred` in the ledger are not proved here, and `just count` leaves them out.
-  Their state counts are the engine's:
+- **Closure state by state stops at 2,000 states, by choice.** Every state costs kernel time, so a
+  larger model is hours of work and says nothing about the next one. Those belong to symbolic
+  induction on v1.1 itself. The engine stops at 2,001 states, and `prove.py` counts again what the
+  engine wrote. The 17 proofs over the cap, up to `dijkstra_mutex::three` with 90,882 states, were
+  finished before it was set. They are kept, not run again.
+- Rows with outcome `deferred` in the ledger are not proved here. Their state counts are the engine's:
 
   | Deferred to symbolic induction | States |
   |---|---|
@@ -133,8 +134,7 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
   `chameneos::four` and `stale_shrink::patient_waits_twice`, both full, had proofs of the plain
   `Safe` statement here before every root became a `Claim`. They were not proved again, so they do
   not count. The method still covers them, at about 1,400 and 2,100 CPU seconds.
-- `vote_proof::three_acceptors` (projected, 6,962 states) is under the cap and deferred all the same.
-  Its last run was cut off at 260 of 512 slices, to move on to symbolic induction. An earlier run,
+- `vote_proof::three_acceptors` (projected, 6,962 states) is deferred too. Its last run was cut off at 260 of 512 slices, to move on to symbolic induction. An earlier run,
   itself interrupted, had finished its proof and audit, but it is not counted here.
 - 9 more models are deferred only because `v11/` already proves them:
   `voucher_transaction::transfer`, `voucher_transaction::redeem`, `paxos::three_acceptors`,

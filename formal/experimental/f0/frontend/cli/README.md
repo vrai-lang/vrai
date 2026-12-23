@@ -47,7 +47,7 @@ constraints.
 
 Then the engine looks for a counterexample to state safety among at most
 131,072 states. It ignores fairness and temporal properties, which no verdict
-covers. If it finds none and the model has at most 20,000 states, the same
+covers. If it finds none and the model has at most 2,000 states, the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
 second search with both looks for a counterexample only. A model with
@@ -70,7 +70,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 88 shared modules, up to four at a time, under
+The first invocation builds 91 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -92,13 +92,13 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
    limit, a tuple, map or dispatch rule is used if one applies. It can prove a
    model with too many states to replay.
 
-A replayed closure can have 20,000 states by default, and 4,200 if the model
-has constraints. A search in Lean also stops at 4,200.
-`--experimental-source-limit` can reduce all three, or raise the first to at
-most 60,000. The default is a choice about cost, not about soundness. The kernel
-checks every state, at 0.02 to 0.5 CPU seconds each, so a model with 30,000 to
-60,000 states can take hours. Those are left to symbolic induction in v1.1,
-which does not exist yet.
+A replayed closure has at most 2,000 states, with or without constraints, and a
+search in Lean stops there too. `--experimental-source-limit` can lower this but
+not raise it: a larger number has no effect. The binary, the search and
+`Select.certify`, which every closure passes, each apply the cap. It is a choice
+about cost, not about soundness. The kernel checks every state, at 0.02 to 0.5
+CPU seconds each. Larger models are left to symbolic induction in v1.1, which
+does not exist yet. A trace is no closure, and the cap does not apply to it.
 
 The kernel replays an outcome in one of three ways. The scope, the outcome and
 the number of states decide which, and the audit requires the theorem that
@@ -153,8 +153,8 @@ formats work, for models with and without constraints:
 ```
 
 `failure` is null for a closure, whose states may come in any order. A trace
-lists its last state first. A certificate has at most 60,000 states, or 4,200
-for a model with constraints, and is not subject to the search budget. It is never believed: the kernel recomputes
+lists its last state first. A certificate has at most 2,000 states and is not
+subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it.
 
@@ -211,6 +211,11 @@ The CLI parses files directly.
   repeated or shapeless state is dropped, and so is an incomplete set that fits
   in one slice. The engine exports all 599 states of
   a model whose symmetry leaves fewer, and none for a model with constraints.
+* **Cap.** A model with 2,000 states verifies, with and without a constraint. With
+  2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
+  or the largest that the option takes. The same holds for a request sent
+  to `check.py` directly, for a hint, and for a certificate handed to
+  `Select.certify`.
 * **Slots and slices.** The kernel rejects a slot that names another state, one
   past the table, a missing or extra slot and an empty list. `Verify` does not
   compile without one of its slices, with a slice used twice or with another
@@ -264,8 +269,16 @@ harness.
 
 ## Measured results
 
+**These results are those of `7820a257d`, before the cap became 2,000 states and before
+v1.1 admitted more models.** The default limit was 20,000 then. The corpus was not
+run again. 20 of the 148 conclusions are closures of more than 2,000 states,
+which this version leaves unverified. The [merged ledger](../ledger/README.md)
+keeps them and marks them `kept`. What the CLI concludes about the models
+admitted since is not measured.
+
 The CLI reaches 148 conclusions on the 294 identities, up from 144. Six models
 were not run to the end, so 288 have a result. The run used the default limits.
+"The ledgers" below are those of Wave 8.
 
 | Result | Count |
 | --- | ---: |

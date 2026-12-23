@@ -1,11 +1,12 @@
-"""Join run results into the lane's ledger, and count v1.1 outcomes over both ledgers.
+"""Join run results into the lane's ledger.
 
-    python3 -B ledger.py write RUN [RUN ...]    write v11_cert_coverage.tsv from results.tsv files
-    python3 -B ledger.py count                  count outcomes of v11/ and v11_cert/ together
+    python3 -B ledger.py RUN [RUN ...]    write v11_cert_coverage.tsv from results.tsv files
+
+A model marked `kept` has more states than prove.py replays now. Its row stays as it is.
+`../ledger` joins this ledger with those of v11/ and cli/, and counts.
 """
 import csv
 import sys
-from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,10 +33,15 @@ def write(runs: list[Path]) -> None:
             elif row["outcome"] in DONE and any(row[c] != first[c] for c in ("outcome", "scope", "states", "failure")):
                 raise SystemExit(f"two results for {key(row)}")
     source = {key(r): r for r in table(HERE.parent / "v11/v11_coverage.tsv")}
+    earlier = {key(r): r for r in table(LEDGER)}
     fields = list(next(iter(found.values())))
     rows = []
     for r in table(HERE / "models.tsv"):
-        if r["method"] != "-":
+        if r["method"] == "kept":
+            if earlier[key(r)]["outcome"] not in DONE or key(r) in found:
+                raise SystemExit(f"not an earlier proof: {key(r)}")
+            rows.append(earlier[key(r)])
+        elif r["method"] != "-":
             if found.get(key(r), {}).get("outcome") not in DONE:
                 raise SystemExit(f"no result for {key(r)}")
             rows.append(found[key(r)])
@@ -50,30 +56,5 @@ def write(runs: list[Path]) -> None:
         writer.writerows(rows)
 
 
-def count() -> None:
-    old = {key(r): r for r in table(HERE.parent / "v11/v11_coverage.tsv")}
-    merged = {k: (r["outcome"], r["scope"]) for k, r in old.items()}
-    gained: list[tuple[str, bool]] = []
-    for row in table(LEDGER):
-        k, before = key(row), merged[key(row)]
-        if any(row[c] != old[k][c] for c in ("exclusions", "scope", "constraints")):
-            raise SystemExit(f"scope differs: {k}")
-        if row["outcome"] not in DONE:
-            continue
-        if row["audit_roots"] != "1" or (before[0] in DONE and before[0] != row["outcome"]):
-            raise SystemExit(f"unaudited or contradictory: {k}")
-        if before[0] not in DONE:
-            gained.append((row["scope"], row["constraints"] != "-"))
-        merged[k] = (row["outcome"], row["scope"])
-    for kind, n in sorted(Counter(merged.values()).items()):
-        print(*kind, n)
-    done = [v for v in merged.values() if v[0] in DONE]
-    print(f"{len(done)} of {len(merged)} outcomes, {sum(s == 'full' for _, s in done)} full")
-    print(f"{len(gained)} new here: {sum(s == 'full' for s, _ in gained)} full, "
-          f"{sum(c for _, c in gained)} under constraints")
-
-
 if __name__ == "__main__":
-    if sys.argv[1] == "write":
-        write([Path(x) for x in sys.argv[2:]])
-    count()
+    write([Path(x) for x in sys.argv[1:]])

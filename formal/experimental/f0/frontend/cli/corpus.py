@@ -36,8 +36,7 @@ def ledger(path: str) -> dict[Key, dict[str, str]]:
 ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
-CURRENT = ledger("v11/v11_coverage.tsv")
-SLOTS = ledger("v11_cert/v11_cert_coverage.tsv")
+CURRENT = ledger("ledger/coverage.tsv")
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
         "refuted": 1, "unverified": 15}
 
@@ -95,15 +94,8 @@ def settings(text: str) -> tuple[list[list], list[list]]:
 
 
 def expected(key: Key) -> dict | None:
-    """What the proof ledgers conclude: status, omitted settings, constraints, failure, states."""
+    """What the proof ledger concludes: status, omitted settings, constraints, failure, states."""
     row = CURRENT[key]
-    if fast := SLOTS.get(key):
-        shared = {name: fast[name] for name in ("outcome", "scope", "exclusions", "states")}
-        if row["outcome"] in ("safe", "violation"):
-            assert shared.items() <= row.items(), (key, row, fast)
-        else:
-            assert fast["outcome"] == "safe", fast
-            row = dict(row, **shared, constraints="-")
     if row["outcome"] not in ("safe", "violation"):
         return None
     failure = None
@@ -123,7 +115,7 @@ def refused(result: dict) -> bool:
 
 
 def parity(key: Key, result: dict) -> None:
-    """A conclusion must be the ledgers' conclusion. Where they have none, `stock` still judges it."""
+    """A conclusion must be the ledger's conclusion. Where it has none, `stock` still judges it."""
     want = expected(key)
     if result["status"] == "unverified" or not want:
         return
@@ -223,7 +215,7 @@ def report() -> None:
     for key in claimed:
         if not expected(key):
             print("in no proof ledger", *key, runs[key]["result"]["status"])
-    # Outcomes that a ledger has and the CLI does not.
+    # Outcomes that the ledger has and the CLI does not. It replays none of those over the cap.
     for key in ALL:
         if key in skipped:
             print("not run", *key, (expected(key) or {}).get("status", "in no proof ledger"))
@@ -258,7 +250,6 @@ def main(mode: str) -> None:
     if not __debug__:
         sys.exit("corpus checks require assertions")
     assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys() == CURRENT.keys()
-    assert SLOTS.keys() <= ALL.keys()
     os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     os.environ.pop("SPOCK_SOURCE_TIMEOUT_MS", None)

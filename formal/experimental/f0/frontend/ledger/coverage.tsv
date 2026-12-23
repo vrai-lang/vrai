@@ -1,0 +1,295 @@
+entry	model	outcome	scope	exclusions	constraints	states	failure	proved_by	over_cap	v10_agreement	cli	detail
+spock/examples/effects/init_order.spock	m	refused	-	-	-	-	-	-	-	-	unverified	admission: unresolved model entry
+spock/examples/effects/keyed_log.spock	mem	refused	-	-	-	-	-	-	-	-	unverified	admission: unresolved model entry
+spock/examples/effects/keyed_log.spock	tail	refused	-	-	-	-	-	-	-	-	unverified	admission: unresolved model entry
+spock/examples/effects/token_ring.spock	bag	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported declaration
+spock/examples/effects/token_ring.spock	fifo	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported declaration
+spock/examples/effects/token_ring.spock	lossy	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported declaration
+spock/examples/effects/token_ring.spock	live	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported declaration
+spock/examples/effects/two_counters.spock	m	refused	-	-	-	-	-	-	-	-	unverified	admission: unresolved model entry
+spock/examples/escrow_ghost.spock	conserved_escrow	safe	full	-	constraints@2	15	-	W9-1	-	-	unverified	-
+spock/examples/escrow_ghost.spock	leaked_fee	violation	projected	expect@4	constraints@2	3	false:0	W9-1	-	-	unverified	-
+spock/examples/fee_split_rational.spock	exact_split	safe	projected	inductive@3	-	35	-	W9-1	-	-	verified-projected	-
+spock/examples/fee_split_rational.spock	rounding_dust	violation	projected	expect@4	-	2	false:0	W9-1	-	-	refuted	-
+spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	refused	-	-	-	-	-	-	-	-	unverified	gap: type at 285
+spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	refused	-	-	-	-	-	-	-	-	unverified	gap: type at 285
+spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	refused	-	-	-	-	-	-	-	-	unverified	gap: type at 285
+spock/examples/generic_pipeline.spock	calibrated_batch	refused	-	-	-	-	-	-	-	-	unverified	gap: generic function at 750
+spock/examples/generic_pipeline.spock	unclipped_gain	refused	-	-	-	-	-	-	-	-	unverified	gap: generic function at 983
+spock/examples/lease_deadline.spock	two_changes	safe	projected	properties@2	-	4	-	W9-1	-	proved	verified-projected	-
+spock/examples/lease_deadline.spock	one_change	safe	projected	properties@2,expect@3	-	4	-	W9-1	-	proved	verified-projected	-
+spock/examples/museum_capacity.spock	ticketed_entry	safe	projected	symmetry@6	-	7	-	W9-1	-	proved	verified-projected	-
+spock/examples/museum_capacity.spock	open_door	violation	projected	symmetry@6,expect@7	-	4	false:0	W9-1	-	proved	refuted	-
+spock/examples/natural_stock.spock	two_units	safe	projected	inductive@4	-	3	-	W9-1	-	-	verified-projected	-
+spock/examples/natural_stock.spock	lost_unit	violation	projected	inductive@4,expect@6	-	3	false:0	W9-1	-	-	refuted	-
+spock/examples/order_pipeline.spock	validated_orders	safe	full	-	-	44	-	W9-1	-	-	unverified	-
+spock/examples/order_pipeline.spock	unchecked_discount	violation	projected	expect@4	-	4	false:0	W9-1	-	proved	unverified	-
+spock/examples/protocol_frames.spock	bounded_telemetry	safe	full	-	constraints@2	8	-	W9-1	-	-	verified-full-constrained	-
+spock/examples/protocol_frames.spock	unchecked_drift	violation	projected	expect@4	constraints@2	3	false:0	W9-1	-	-	refuted	-
+spock/examples/quorum_rational.spock	supermajority_intersects	safe	full	-	-	130	-	W9-1	-	-	verified-full	-
+spock/examples/quorum_rational.spock	half_quorum_splits	violation	projected	expect@4	-	2	false:0	W9-1	-	-	refuted	-
+spock/examples/recovery_routes.spock	every_site_recoverable	safe	projected	properties@2	-	3	-	W9-1	-	proved	verified-projected	-
+spock/examples/recovery_routes.spock	can_wait_forever	safe	projected	properties@2	-	3	-	W9-1	-	proved	verified-projected	-
+spock/examples/recovery_routes.spock	recovery_not_inevitable	safe	projected	properties@2,expect@3	-	3	-	W9-1	-	proved	verified-projected	-
+spock/examples/reset_cause.spock	one_reader	safe	full	-	-	4	-	W9-1	-	-	unverified	-
+spock/examples/reset_cause.spock	same_open_reader	safe	projected	properties@3	-	4	-	W9-1	-	-	unverified	-
+spock/examples/reset_cause.spock	seek_completion	violation	projected	expect@4	-	3	false:0	W9-1	-	-	unverified	-
+spock/examples/reset_cause.spock	seek_withdrawal	violation	projected	expect@4	-	3	false:0	W9-1	-	-	unverified	-
+spock/examples/retry_delivery.spock	fair_coin	safe	projected	properties@3	-	2	-	W9-1	-	-	verified-projected	-
+spock/examples/retry_delivery.spock	scheduler_can_refuse	safe	projected	properties@3,expect@4	-	2	-	W9-1	-	-	verified-projected	-
+spock/examples/seat_reservations.spock	first_booking_wins	safe	projected	step_properties@5	-	9	-	W9-1	-	-	verified-projected	-
+spock/examples/seat_reservations.spock	booking_overwritten	safe	projected	step_properties@5,expect@7	-	9	-	W9-1	-	-	verified-projected	-
+spock/examples/sensor_trace.spock	hidden_samples	safe	projected	hidden@3	-	5	-	W9-1	-	-	unverified	-
+spock/examples/sensor_trace.spock	stale_at_start	safe	projected	hidden@3,properties@5,expect@6	-	4	-	W9-1	-	-	unverified	-
+spock/examples/sequence_window.spock	wrap_safe	safe	projected	step_properties@3	-	3	-	W9-1	-	-	unverified	-
+spock/examples/sequence_window.spock	clamped_sequence	safe	projected	step_properties@3,expect@5	-	3	-	W9-1	-	-	unverified	-
+spock/examples/signed_release.spock	reviewed_release	safe	projected	properties@3	-	4	-	W9-1	-	proved	verified-projected	-
+spock/examples/signed_release.spock	unsigned_release	safe	projected	properties@3,expect@4	-	4	-	W9-1	-	proved	verified-projected	-
+spock/examples/snapshot_order.spock	two_views	safe	projected	step_properties@3	-	5	-	W9-1	-	-	unverified	-
+spock/examples/snapshot_order.spock	both_orders_reachable	safe	projected	step_properties@3,properties@4	-	5	-	W9-1	-	-	unverified	-
+spock/examples/snapshot_order.spock	seek_capture_first	violation	projected	step_properties@3,expect@5	-	3	false:1	W9-1	-	-	unverified	-
+spock/examples/snapshot_order.spock	seek_publish_first	violation	projected	step_properties@3,expect@5	-	3	false:1	W9-1	-	-	unverified	-
+spock/examples/stock_ledger.spock	conserved	safe	projected	inductive@6	-	3	-	W9-1	-	proved	verified-projected	-
+spock/examples/stock_ledger.spock	lost_unit	violation	projected	inductive@6,expect@8	-	3	false:0	W9-1	-	proved	refuted	-
+spock/examples/tide_ferry.spock	recurring_windows	safe	projected	fairness@2,properties@3	-	3	-	W9-1	-	-	unverified	-
+spock/examples/tide_ferry.spock	windows_missed	safe	projected	fairness@2,properties@3,expect@5	-	3	-	W9-1	-	-	unverified	-
+spock/examples/token_bucket_rational.spock	bounded_bucket	safe	full	-	-	156	-	W9-1	-	-	verified-full	-
+spock/examples/token_bucket_rational.spock	uncapped_burst	violation	projected	expect@4	-	8	false:0	W9-1	-	-	refuted	-
+spock/examples/wait_for_deadlock.spock	ordered_locks	safe	full	-	-	160	-	W9-1	-	-	verified-full	-
+spock/examples/wait_for_deadlock.spock	unordered_locks	violation	projected	expect@5	-	5	false:0	W9-1	-	-	refuted	-
+spock/examples/write_options.spock	two_keys	safe	full	-	-	7	-	W9-1	-	-	unverified	-
+spock/examples/write_options.spock	seek_equal	safe	projected	step_properties@4,expect@5	-	7	-	W9-1	-	-	unverified	-
+spock/examples/write_options.spock	seek_changed	safe	projected	step_properties@4,expect@5	-	7	-	W9-1	-	-	unverified	-
+spock/examples/write_options.spock	seek_quiet	violation	projected	expect@5	-	3	false:1	W9-1	-	-	unverified	-
+spock/examples/write_options.spock	seek_normal	violation	projected	expect@5	-	3	false:1	W9-1	-	-	unverified	-
+spock/specs/ab_correctness.spock	two_data	safe	projected	fairness@3	-	20	-	W9-1	-	proved	verified-projected	-
+spock/specs/aba_asyn_byz.spock	four	loaded	projected	properties@7,fairness@8	-	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/acp_nb.spock	two_participants	safe	projected	fairness@3,step_properties@5,properties@6	-	4284	-	W9-1	kept	-	unverified	-
+spock/specs/acp_nb.spock	all_commit	safe	projected	fairness@3,properties@4	-	4284	-	W9-1	kept	-	unverified	-
+spock/specs/acp_nb.spock	all_abort	safe	projected	fairness@3,properties@4	-	4284	-	W9-1	kept	-	unverified	-
+spock/specs/acp_nb.spock	decision_reached_no_fault	safe	projected	fairness@3,properties@4	-	4284	-	W9-1	kept	-	unverified	-
+spock/specs/acp_nb.spock	abort_implies_no_vote	violation	projected	fairness@3	-	3	false:0	W9-1	-	-	unverified	-
+spock/specs/acp_nb.spock	stronger_ac3_1	violation	projected	fairness@3	-	10	false:0	W9-1	-	-	unverified	-
+spock/specs/acp_nb_wrong.spock	two_participants	violation	projected	fairness@4	-	13	false:0	W9-1	-	-	unverified	-
+spock/specs/acp_sb.spock	three_participants	loaded	projected	fairness@3	-	54944	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	valid	loaded	projected	fairness@3,properties@5	-	54944	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	decision_reached_no_fault	loaded	projected	fairness@3,properties@4	-	54944	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/acp_sb.spock	abort_implies_no_vote	violation	projected	fairness@3	-	3	false:0	W9-1	-	-	refuted	-
+spock/specs/acp_sb.spock	ac5	loaded	projected	fairness@3,properties@4	-	54944	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/allocator_implementation.spock	three_clients	safe	projected	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	-	17701	-	W9-2	kept	-	verified-projected	-
+spock/specs/alternating_bit.spock	two_data	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported destructuring
+spock/specs/async_termination_detection.spock	four	safe	projected	fairness@4,properties@8	constraints@7	4097	-	W9-1	kept	-	verified-projected	-
+spock/specs/asynch_interface.spock	three_data	safe	full	-	-	12	-	W9-1	-	proved	verified-full	-
+spock/specs/bakery.spock	two_procs	refused	-	-	-	-	-	-	-	-	unverified	search timeout
+spock/specs/barrier.spock	six	safe	projected	step_properties@3	-	64	-	W9-1	-	proved	verified-projected	-
+spock/specs/barriers.spock	six	loaded	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	-	29279	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/bcast_byz.spock	four	safe	projected	properties@7,fairness@8	-	14424	-	W9-2	kept	-	verified-projected	-
+spock/specs/bcast_byz.spock	no_bcast	safe	projected	properties@7	-	45	-	W9-2	-	-	unverified	-
+spock/specs/bcast_folklore.spock	four	loaded	projected	properties@7,fairness@8	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/binary_search.spock	five_values	resource	projected	properties@6,fairness@7	-	27953	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/bosco.spock	four	loaded	full	-	-	>9003	-	-	deferred	-	unverified	large 9004
+spock/specs/boulanger.spock	three_procs	loaded	full	-	constraints@5	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/braf.spock	braf	safe	projected	step_properties@8,symmetry@10,refines@9:spock/specs/random_access_file.spock#main:State::as_raf	-	6376	-	W9-2	kept	-	verified-projected	-
+spock/specs/btree.spock	mc	loaded	full	-	-	>20000	-	-	deferred	-	unverified	search timeout
+spock/specs/car_talk_puzzle.spock	model_1	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/car_talk_puzzle.spock	model_2	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/cat.spock	odd_boxes	safe	projected	properties@4,fairness@5	-	30	-	W9-1	-	-	verified-projected	-
+spock/specs/cat.spock	even_boxes	safe	projected	properties@4,fairness@5	-	48	-	W9-1	-	-	verified-projected	-
+spock/specs/cf1s_folklore.spock	four_procs	loaded	projected	fairness@6,properties@7	-	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/chameneos.spock	four	loaded	full	-	-	34534	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/chang_roberts.spock	three	safe	projected	properties@5,fairness@6	-	137	-	W9-1	-	-	unverified	-
+spock/specs/channel.spock	three_data	safe	full	-	-	12	-	W9-1	-	proved	verified-full	-
+spock/specs/checkpoint_coordination.spock	three	loaded	projected	symmetry@8	constraints@7	>20000	-	-	deferred	-	unverified	search timeout
+spock/specs/checkpoint_coordination.spock	failure	violation	projected	symmetry@8	constraints@7	12	false:1	W9-1	-	-	refuted	-
+spock/specs/cigarette_smokers.spock	three_ingredients	safe	full	-	-	6	-	W9-1	-	-	verified-full	-
+spock/specs/coffee_can.spock	hundred_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	5150	-	W9-1+W9-2	kept	-	verified-projected	-
+spock/specs/coffee_can.spock	thousand_beans	resource	projected	step_properties@4,fairness@5,properties@6	-	>20000	-	-	deferred	-	unverified	Data: stack
+spock/specs/coffee_can.spock	three_thousand_beans	refused	-	-	-	-	-	-	-	-	unverified	search timeout
+spock/specs/consensus.spock	inductive	safe	full	-	-	4	-	W9-1	-	-	verified-full	-
+spock/specs/consensus.spock	three_values	safe	full	-	-	4	-	W9-1	-	-	verified-full	-
+spock/specs/consensus.spock	live	safe	projected	properties@5,fairness@6	-	4	-	W9-1	-	-	verified-projected	-
+spock/specs/crdt.spock	mc	loaded	projected	properties@5,fairness@6	constraints@4	>20000	-	-	deferred	-	unverified	search timeout
+spock/specs/ddmin.spock	ddmin_monotone	safe	projected	step_properties@7,properties@8,fairness@9	-	170	-	W9-1	-	-	verified-projected	-
+spock/specs/ddmin.spock	ddmin_stateful	safe	projected	step_properties@7,properties@8,fairness@9	-	5	-	W9-1	-	-	verified-projected	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	safe	projected	step_properties@7,properties@8,fairness@9	-	15	-	W9-1	-	-	verified-projected	-
+spock/specs/ddmin.spock	ddmin_tight_budget	safe	projected	step_properties@7,properties@8,fairness@9	-	72	-	W9-1	-	-	verified-projected	-
+spock/specs/ddmin.spock	ddmin_unbounded	refused	-	-	-	-	-	-	-	-	unverified	admission: models: F0.Models.Error.missingConst
+spock/specs/ddmin.spock	ddmin_protocol	safe	projected	step_properties@7	-	2243	-	W9-1	kept	-	verified-projected	-
+spock/specs/ddmin.spock	ddmin_protocol_tight	safe	projected	step_properties@7	-	30	-	W9-1	-	proved	verified-projected	-
+spock/specs/ddmin.spock	ddmin_protocol_singleton	safe	projected	step_properties@7	-	1	-	W9-1	-	proved	verified-projected	-
+spock/specs/die_hard.spock	die_hard	violation	full	-	-	7	false:1	W9-1	-	proved	refuted	-
+spock/specs/die_harder.spock	three_and_five	violation	full	-	-	7	false:1	W9-1	-	-	refuted	-
+spock/specs/die_hardest.spock	five_three_three	violation	full	-	-	12	false:0	W9-1+W9-2	-	-	refuted	-
+spock/specs/dijkstra_mutex.spock	three	safe	projected	properties@4,fairness@5	-	90882	-	W9-2	kept	-	unverified	-
+spock/specs/dijkstra_mutex.spock	four	loaded	projected	fairness@4	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/dining_philosophers.spock	five	safe	projected	properties@5,fairness@6	-	58	-	W9-1	-	-	verified-projected	-
+spock/specs/dining_philosophers.spock	anim	safe	full	-	-	58	-	W9-1	-	-	verified-full	-
+spock/specs/dining_philosophers_pcal.spock	five	safe	projected	properties@5,fairness@6	-	67	-	W9-1	-	-	unverified	-
+spock/specs/disruptor_mpmc.spock	mpmc	loaded	projected	fairness@9	constraints@8	112929	-	-	deferred	-	unverified	constrained, over the cap of 2000, deferred to symbolic induction
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	safe	projected	properties@9,fairness@10	constraints@8	14365	-	W9-2	kept	-	unverified	-
+spock/specs/disruptor_spmc.spock	spmc	safe	projected	properties@9,fairness@10	constraints@8	8496	-	W9-1+W9-2	kept	-	unverified	-
+spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	refused	-	-	-	-	-	-	-	-	unverified	gap: declaration
+spock/specs/dst/spock_check_dst.spock	spock_check_dst	refused	-	-	-	-	-	-	-	-	unverified	gap: declaration
+spock/specs/echo.spock	three_nodes	safe	full	-	-	75	-	W9-1	-	-	verified-full	-
+spock/specs/elevator.spock	safety_small	safe	projected	fairness@7	-	4122	-	W9-1	kept	-	verified-projected	-
+spock/specs/elevator.spock	liveness_medium	safe	projected	properties@7,fairness@8	-	4122	-	W9-1	kept	-	verified-projected	-
+spock/specs/elevator.spock	safety_medium	loaded	projected	fairness@7	-	>19682	-	-	deferred	-	unverified	large 19683
+spock/specs/elevator.spock	safety_large	refused	-	-	-	-	-	-	-	-	unverified	gap: set budget
+spock/specs/elevator.spock	liveness_large	loaded	projected	properties@7,fairness@8	-	50653	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/ewd687a.spock	mc	safe	projected	properties@9,fairness@10	constraints@8	18028	-	W9-2	kept	-	unverified	-
+spock/specs/ewd840.spock	ring_of_3	safe	projected	properties@7,fairness@8,refines@9:spock/specs/sync_termination_detection.spock#main:State::as_td	-	302	-	W9-1	-	-	verified-projected	-
+spock/specs/ewd840.spock	json	safe	full	-	-	1566	-	W9-1	-	-	verified-full	-
+spock/specs/ewd998.spock	small	loaded	projected	fairness@5,inductive@8	constraints@9	>9002	-	-	deferred	-	unverified	large 9003
+spock/specs/ewd998.spock	small_live	loaded	projected	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>9002	-	-	deferred	-	unverified	large 9003
+spock/specs/ewd998.spock	four	loaded	projected	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>9002	-	-	deferred	-	unverified	large 9003
+spock/specs/ewd998.spock	five	loaded	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>9006	-	-	deferred	-	unverified	large 9007
+spock/specs/ewd998.spock	six	resource	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>20000	-	-	deferred	-	unverified	Data: kernel memory
+spock/specs/ewd998_chan.spock	three	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: nested pattern
+spock/specs/ewd998_chan.spock	trace	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: nested pattern
+spock/specs/ewd998_pcal.spock	three	loaded	projected	fairness@9,refines@10:spock/specs/ewd998.spock#safety:State::as_ewd998	constraints@8	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/fair_recovery.spock	plant	safe	full	-	-	4	-	W9-1	-	proved	verified-full	-
+spock/specs/fair_recovery.spock	ordinary	safe	projected	properties@3	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/fair_recovery.spock	fair	safe	projected	fairness@3,properties@4	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/fair_recovery.spock	unfair_parking	safe	projected	fairness@3,properties@4,expect@5	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/fast_paxos.spock	four_replicas	loaded	projected	step_properties@10,fairness@11,symmetry@12	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/fifo.spock	three_messages	safe	full	-	constraints@4	3864	-	W9-1	kept	-	verified-full-constrained	-
+spock/specs/find_highest.spock	mc	safe	full	-	constraints@6	742	-	W9-1	-	-	verified-full-constrained	-
+spock/specs/flash_with_mutex.spock	mc	safe	projected	symmetry@5	-	8096	-	W9-1+W9-2	kept	-	not-run	-
+spock/specs/flash_with_mutex.spock	live	safe	projected	properties@4,fairness@5	-	8096	-	W9-1	kept	-	unverified	-
+spock/specs/game_of_life.spock	four_by_four	refused	-	-	-	-	-	-	-	-	unverified	gap: set budget
+spock/specs/german_cmp_with_mutex.spock	two_nodes	safe	projected	symmetry@4	-	2163	-	W9-1	kept	-	verified-projected	-
+spock/specs/german_control.spock	two_nodes	safe	projected	symmetry@5,refines@4:spock/specs/german_cmp_with_mutex.spock#main:State::as_cmp	-	1461	-	W9-1	-	-	verified-projected	-
+spock/specs/german_data.spock	two_nodes	safe	projected	symmetry@6,refines@5:spock/specs/german_control.spock#main:State::as_control	-	3390	-	W9-1	kept	-	verified-projected	-
+spock/specs/hanoi.spock	five_disks	violation	full	-	-	32	false:1	W9-1	-	-	refuted	-
+spock/specs/hanoi.spock	three_disks	violation	full	-	-	8	false:1	W9-1	-	-	refuted	-
+spock/specs/history_ghost_map.spock	clean	safe	projected	step_properties@5	-	66	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_ghost_map.spock	stale	safe	projected	step_properties@5,expect@6	-	114	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_idioms.spock	clean	safe	projected	step_properties@10	-	53	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_idioms.spock	clean_native	safe	projected	step_properties@10,properties@11	-	24	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	naive_prev_distinct	violation	projected	step_properties@10,expect@11	-	3	false:0	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	skip_native	safe	projected	step_properties@10,properties@11,expect@12	-	24	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	skip_ghost	violation	projected	step_properties@10,expect@11	-	3	false:0	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	skip_step	safe	projected	step_properties@10,expect@11	-	71	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_idioms.spock	revise_ready_native	safe	projected	step_properties@10,properties@11,expect@12	-	24	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	revise_ready_ghost	violation	projected	step_properties@10,expect@11	-	5	false:0	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	revise_ready_step	safe	projected	step_properties@10	-	77	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_idioms.spock	ship_held_native	safe	projected	step_properties@10,properties@11,expect@12	-	27	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	ship_held_ghost	violation	projected	step_properties@10,expect@11	-	5	false:0	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	ship_held_step	safe	projected	step_properties@10,expect@11	-	56	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_idioms.spock	unhold_ship_native	safe	projected	step_properties@10,properties@11	-	24	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	unhold_ship_ghost	safe	projected	step_properties@10	-	59	-	W9-1	-	-	unverified	-
+spock/specs/history_idioms.spock	unhold_ship_step	safe	projected	step_properties@10	-	59	-	W9-1	-	proved	verified-projected	-
+spock/specs/history_read_index.spock	flat	safe	full	-	-	10872	-	W9-2	kept	-	not-run	-
+spock/specs/hour_clock.spock	hc	safe	full	-	-	12	-	W9-1	-	proved	verified-full	-
+spock/specs/hour_clock.spock	hc2	safe	projected	step_properties@2	-	12	-	W9-1	-	proved	verified-projected	-
+spock/specs/hour_clock.spock	live	safe	projected	fairness@2,properties@3	-	12	-	W9-1	-	proved	verified-projected	-
+spock/specs/huang.spock	five	refused	-	-	-	-	-	-	-	-	unverified	gap: reserved name
+spock/specs/increment_abstract.spock	two_threads	safe	full	-	-	4	-	W9-1	-	proved	verified-full	-
+spock/specs/increment_locked.spock	two_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	9	-	W9-1	-	-	verified-projected	-
+spock/specs/increment_racy.spock	two_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	-	13	-	W9-1	-	proved	verified-projected	-
+spock/specs/increment_seq.spock	seq_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	9	-	W9-1	-	-	verified-projected	-
+spock/specs/inner_sequential.spock	mc	safe	projected	properties@9,fairness@10	constraints@8	3528	-	W9-1	kept	-	unverified	-
+spock/specs/inner_serial.spock	mc	loaded	projected	properties@9,fairness@10	constraints@8	-	-	-	-	-	unverified	search timeout
+spock/specs/internal_memory.spock	two_procs	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: duplicate declaration
+spock/specs/internal_memory.spock	live	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: duplicate declaration
+spock/specs/key_value_store.spock	small	loaded	full	-	-	>9003	-	-	deferred	-	unverified	large 9004
+spock/specs/key_value_store.spock	medium	loaded	projected	symmetry@6	-	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/kvstore.spock	three_keys	safe	full	-	-	2641	-	W9-1	kept	-	unverified	-
+spock/specs/lamport_mutex.spock	three_procs	loaded	full	-	constraints@6	>9003	-	-	deferred	-	unverified	large 9004
+spock/specs/least_circular_substring.spock	small	safe	full	-	-	8554	-	W9-1	kept	-	unverified	-
+spock/specs/least_circular_substring.spock	medium	resource	full	-	-	>20000	-	-	deferred	-	unverified	Data: kernel memory
+spock/specs/lock.spock	two_procs	safe	full	-	-	12	-	W9-1	-	proved	verified-full	-
+spock/specs/lock_hs.spock	two_procs	safe	projected	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	-	28	-	W9-1	-	-	verified-projected	-
+spock/specs/lost_update.spock	two_procs	violation	full	-	-	5	false:0	W9-1	-	proved	refuted	-
+spock/specs/lost_update.spock	one_proc	safe	full	-	-	3	-	W9-1	-	proved	verified-full	-
+spock/specs/majority.spock	three_values	safe	projected	fairness@6	-	2733	-	W9-1	kept	-	verified-projected	-
+spock/specs/mc_reachability.spock	graph_7	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported destructuring
+spock/specs/missionaries_and_cannibals.spock	three_each	violation	full	-	-	12	false:0	W9-1	-	-	refuted	-
+spock/specs/multi_paxos.spock	small	loaded	projected	symmetry@8	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/multi_paxos.spock	mc	loaded	projected	symmetry@8	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/nbacc_ray97.spock	two	safe	full	-	-	3016	-	W9-1+W9-2	kept	-	verified-full	-
+spock/specs/nbacg_guer01.spock	three	safe	projected	properties@4,fairness@5	-	24922	-	W9-2	kept	-	unverified	-
+spock/specs/packet_sequence.spock	wrapped	safe	full	-	-	3	-	W9-1	-	-	verified-full	-
+spock/specs/packet_sequence.spock	no_reuse	violation	projected	expect@4	-	3	false:2	W9-1	-	-	refuted	-
+spock/specs/par_reach.spock	mc	safe	projected	fairness@10,refines@11:spock/specs/reachable.spock#main:State::as_reachable	-	393	-	W9-1	-	-	verified-projected	-
+spock/specs/paxos.spock	one_acceptor	safe	projected	symmetry@11,refines@10:spock/specs/voting.spock#main:State::as_voting	-	25	-	W9-1	-	-	verified-projected	-
+spock/specs/paxos.spock	three_acceptors	safe	projected	refines@10:spock/specs/voting.spock#main:State::as_voting	-	3921	-	W9-1	kept	-	verified-projected	-
+spock/specs/paxos.spock	three_ballots	loaded	projected	refines@10:spock/specs/voting.spock#main:State::as_voting	-	>9001	-	-	deferred	-	unverified	large 9002
+spock/specs/paxos_commit.spock	two_rms	loaded	full	-	-	>9002	-	-	deferred	-	unverified	large 9003
+spock/specs/pcon_proof.spock	mc	loaded	full	-	-	>9002	-	-	deferred	-	unverified	large 9003
+spock/specs/pcr_clean.spock	five	safe	projected	step_properties@5	-	63	-	W9-1	-	proved	verified-projected	-
+spock/specs/pcr_product.spock	five	safe	projected	properties@9,fairness@10,refines@11:spock/specs/pcr_stages.spock#main:State::as_stages	-	305	-	W9-1	-	proved	verified-projected	-
+spock/specs/pcr_stages.spock	five	safe	projected	fairness@6,properties@8,refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	-	83	-	W9-1	-	proved	verified-projected	-
+spock/specs/peterson.spock	two_procs	safe	projected	refines@3:spock/specs/lock.spock#main:State::as_lock	-	42	-	W9-1	-	proved	verified-projected	-
+spock/specs/prisoner.spock	three	safe	projected	properties@5,fairness@6	-	16	-	W9-1	-	-	verified-projected	-
+spock/specs/prisoner.spock	three_light_unknown	safe	projected	properties@5,fairness@6	-	62	-	W9-1	-	-	verified-projected	-
+spock/specs/prisoner.spock	solo	safe	projected	properties@5,fairness@6	-	2	-	W9-1	-	-	verified-projected	-
+spock/specs/prisoner.spock	solo_light_unknown	safe	projected	properties@5,fairness@6	-	4	-	W9-1	-	-	verified-projected	-
+spock/specs/prisoners.spock	four	safe	projected	properties@6,fairness@7	-	214	-	W9-1	-	-	unverified	-
+spock/specs/queens.spock	four	violation	full	-	-	5	false:3	W9-1	-	-	refuted	-
+spock/specs/queens_pluscal.spock	four	violation	projected	properties@5,fairness@6	-	5	false:3	W9-1	-	-	refuted	-
+spock/specs/quicksort.spock	three_values	safe	projected	properties@6,fairness@7	-	4548	-	W9-1+W9-2	kept	-	not-run	-
+spock/specs/random_access_file.spock	small	safe	full	-	-	160	-	W9-1	-	-	verified-full	-
+spock/specs/reachability_test.spock	all_graphs	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/reachable.spock	mc	safe	projected	fairness@5,properties@7	-	8	-	W9-1	-	-	verified-projected	-
+spock/specs/readers_writers.spock	three	loaded	projected	fairness@4,properties@5	-	21527	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/real_time_hour_clock.spock	mc	safe	projected	properties@6	-	216	-	W9-1+W9-2	-	proved	verified-projected	-
+spock/specs/recovery_choices.spock	recoverable	safe	projected	properties@3	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/recovery_choices.spock	no_rollback	safe	projected	properties@3,expect@5	-	3	-	W9-1	-	proved	verified-projected	-
+spock/specs/recovery_choices.spock	may_retry_forever	safe	projected	properties@3,expect@5	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/replicated_log.spock	mc	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	unverified	-
+spock/specs/replicated_log.spock	exec_fair	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	verified-projected	-
+spock/specs/replicated_log.spock	stuttering	safe	projected	properties@6	constraints@5	1363	-	W9-1	-	-	verified-projected	-
+spock/specs/replicated_log.spock	insufficiently_fair_a	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	verified-projected	-
+spock/specs/replicated_log.spock	insufficiently_fair_b	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	unverified	-
+spock/specs/replicated_log.spock	insufficiently_fair_c	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	verified-projected	-
+spock/specs/replicated_log.spock	effectively_false_a	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	verified-projected	-
+spock/specs/replicated_log.spock	effectively_false_b	safe	projected	fairness@4,properties@7	constraints@6	1363	-	W9-1	-	-	unverified	-
+spock/specs/retrying_delivery.spock	retry	safe	projected	properties@4	-	2	-	W9-1	-	-	verified-projected	-
+spock/specs/retrying_delivery.spock	may_park	safe	projected	properties@4,expect@6	-	2	-	W9-1	-	-	verified-projected	-
+spock/specs/retrying_delivery.spock	may_lose	safe	projected	properties@4,expect@6	-	3	-	W9-1	-	-	verified-projected	-
+spock/specs/sailfish.spock	three_nodes	loaded	full	-	constraints@11	109604	-	-	deferred	-	unverified	constrained, over the cap of 2000, deferred to symbolic induction
+spock/specs/scheduling_allocator.spock	three_clients	safe	projected	fairness@4,properties@6	-	1690	-	W9-1	-	-	verified-projected	-
+spock/specs/scheduling_allocator.spock	refinement	safe	projected	fairness@4,refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	-	1690	-	W9-1	-	-	verified-projected	-
+spock/specs/shipping_history.spock	signed_orders	safe	projected	properties@3	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/shipping_history.spock	missing_signoff	safe	projected	properties@3,expect@5	-	4	-	W9-1	-	proved	verified-projected	-
+spock/specs/simple.spock	five	safe	full	-	-	723	-	W9-1+W9-2	-	proved	verified-full	-
+spock/specs/simple_allocator.spock	three_clients	safe	projected	fairness@4,properties@6	-	400	-	W9-1	-	-	verified-projected	-
+spock/specs/simple_math.spock	seven_values	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/simple_regular.spock	eight	loaded	full	-	-	277726	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/simplified_paxos.spock	four_replicas	loaded	projected	step_properties@8,fairness@9,symmetry@10	-	48514	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/single_lane_bridge.spock	two_each_way	safe	projected	properties@9,fairness@10	-	3605	-	W9-1	kept	-	verified-projected	-
+spock/specs/sliding_puzzles.spock	klotski	violation	full	-	-	117	false:1	W9-1+W9-2	-	-	refuted	-
+spock/specs/slush.spock	small	loaded	full	-	-	274678	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/slush.spock	medium	loaded	full	-	-	>9000	-	-	deferred	-	unverified	large 9001
+spock/specs/span_tree.spock	five_nodes	safe	projected	properties@8,fairness@9	-	1236	-	W9-1	-	-	verified-projected	-
+spock/specs/span_tree_test.spock	four_nodes	safe	projected	properties@7,fairness@8	-	3984	-	W9-1	kept	-	verified-projected	-
+spock/specs/spanning.spock	mc	violation	full	-	-	3	false:1	W9-1	-	-	refuted	-
+spock/specs/stale_shrink.spock	patient	safe	full	-	-	16848	-	W9-2	kept	-	not-run	-
+spock/specs/stale_shrink.spock	tie_break_cascade	violation	full	-	-	16	false:2	W9-1+W9-2	-	-	refuted	-
+spock/specs/stale_shrink.spock	patient_too_short	violation	full	-	-	10	false:2	W9-1+W9-2	-	-	refuted	-
+spock/specs/stale_shrink.spock	patient_waits_twice	loaded	full	-	-	43348	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction
+spock/specs/stones.spock	forty_pounds	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/sums_even.spock	mc	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/sync_termination_detection.spock	seven	safe	projected	fairness@4,properties@7	-	129	-	W9-1	-	-	verified-projected	-
+spock/specs/tcommit.spock	three_rms	safe	full	-	-	34	-	W9-1	-	proved	verified-full	-
+spock/specs/tcp.spock	two_peers	refused	-	-	-	-	-	-	-	-	unverified	admission: restricted: step_constraints
+spock/specs/tlcmc.spock	graph_7	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: unsupported destructuring
+spock/specs/token_ring.spock	six	refused	-	-	-	-	-	-	-	-	unverified	gap: set budget
+spock/specs/transitive_closure.spock	up_to_three	refused	-	-	-	-	-	-	-	-	unverified	gap: init
+spock/specs/two_phase.spock	three_rms	safe	full	-	-	288	-	W9-1	-	-	verified-full	-
+spock/specs/two_phase_btm.spock	three_rms	safe	projected	fairness@6	-	1245	-	W9-1	-	-	verified-projected	-
+spock/specs/two_phase_handshake.spock	mc	safe	full	-	-	4	-	W9-1	-	proved	verified-full	-
+spock/specs/vote_proof.spock	three_acceptors	loaded	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	6962	-	-	deferred	-	not-run	cut off to pivot to Wave 10, deferred to symbolic induction
+spock/specs/voting.spock	three_acceptors	safe	projected	symmetry@9,refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	599	-	W9-1	-	-	verified-projected	-
+spock/specs/voting.spock	three_ballots	safe	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	6752	-	W9-1+W9-2	kept	-	not-run	-
+spock/specs/voucher_life_cycle.spock	three_vouchers	safe	full	-	-	64	-	W9-1	-	proved	verified-full	-
+spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	-	W9-1+W9-2	kept	-	verified-projected	-
+spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	4197	-	W9-1	kept	-	verified-full	-
+spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	4199	-	W9-1	kept	-	verified-full	-
+spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	4199	-	W9-1+W9-2	kept	-	verified-full	-
+spock/specs/write_through_cache.spock	two_procs	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: duplicate declaration
+spock/specs/write_through_cache.spock	live	refused	-	-	-	-	-	-	-	-	unverified	admission: modules: duplicate declaration
+spock/specs/yo_yo.spock	five_nodes	safe	projected	step_properties@5,properties@6,fairness@7	-	60	-	W9-1	-	-	verified-projected	-
+spock/specs/yo_yo_pruning.spock	five_nodes	safe	projected	properties@5,fairness@6	-	102	-	W9-1	-	-	verified-projected	-
+spock/specs/yo_yo_pruning.spock	all_graphs	resource	projected	properties@5,fairness@6	-	26731	-	-	deferred	-	unverified	over the cap of 2000, deferred to symbolic induction

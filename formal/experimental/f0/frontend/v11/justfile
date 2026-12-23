@@ -21,10 +21,18 @@ controls build out lean dump:
 edges build out lean dump spock:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
-# Pinned v1.0 inputs, frozen semantics and signed inventories are byte-identical to the base,
-# and nothing changed outside v11/ and statement_v11/.
+# Pinned v1.0 inputs, frozen semantics and signed inventories have their recorded digests. This
+# holds on every tree, a merged one included.
 pins:
     python3 -B pins.py
+
+# That check fails when it should.
+pins-test:
+    python3 -B -m unittest -v test_pins.py
+
+# Since commit BASE, one lane changed only files under these paths, from the repository root.
+owned base +paths:
+    python3 -B pins.py "{{base}}" {{paths}}
 
 # Compare a ledger with the Rust engine. Observed evidence, never a verdict.
 differential ledger spock:

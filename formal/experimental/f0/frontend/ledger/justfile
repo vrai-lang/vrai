@@ -1,0 +1,7 @@
+# Join the ledgers of v11/, v11_cert/ and cli/ into coverage.tsv.
+write:
+    python3 -B merge.py write
+
+# coverage.tsv is up to date and the lanes do not contradict each other.
+check:
+    python3 -B merge.py check
