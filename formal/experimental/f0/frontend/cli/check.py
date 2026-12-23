@@ -21,12 +21,13 @@ GROUPS = (
     ("../models", "ModelCompose"),
     ("../census/integrated", "Integrated"),
     ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
-    ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem"),
+    ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
     ("../canonical", "Canonical CanonicalEngines CanonicalQuote"),
-    ("../finite", "FiniteCheck FiniteSearch ExpandedCheck ExpandedSearch BoundCheck BoundSearch"),
-    ("../contract-design", "SourceStatement SourceAdapters"),
+    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
+    ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
     ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
-                      "TupleEnum TupleEnumProof TupleCanonical"),
+                      "TupleEnum TupleEnumProof"),
+    ("../census/induction", "CanonicalInduction"),
     (".", "Pilot"),
 )
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
@@ -104,6 +105,7 @@ def stage(job: Path, request: dict) -> dict[str, bytes]:
         "model": request["model"].encode(),
         "limit": str(request["limit"]).encode(),
         "consent": b"yes" if request["consent"] else b"no",
+        "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Verify.lean": (HERE / "Verify.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
@@ -158,6 +160,7 @@ def check(request: dict) -> dict:
         job = Path(directory)
         inputs = stage(job, request)
         try:
+            compile_module(lean, lib, job, "Propose")
             compile_module(lean, lib, job, "Verify")
             return inspect_job(lean, lib, job, inputs)
         except Refusal as error:

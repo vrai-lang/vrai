@@ -1,6 +1,5 @@
 import Verify
-import B0V1Inventory
-import Lean.Util.CollectAxioms
+import BoundAudit
 
 set_option maxRecDepth 65536
 set_option maxHeartbeats 24000000
@@ -15,23 +14,14 @@ run_cmd do
   let c ← Pilot.select
   let actual := (Pilot.packet c Job.candidate).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
-  let root := ``Job.verified
-  let axs ← collectAxioms root
-  unless axs.all (fun a => [``propext,``Classical.choice,``Quot.sound].contains a) do
-    throwError "unexpected axiom {axs}"
-  logInfo m!"axioms {axs}"
-  requireClean root "verified"
-  let used ← constants (← getEnv) root
   let engine := match Pilot.strategy c with
     | "tuple" => ``TupleProof.establishContext
     | "dispatch" => ``TupleProof.Dispatch.establishContext
     | "map" => ``TupleProof.FiniteMap.establishContext
     | _ => ``Frontend.BoundFinite.canonical
-  for n in [engine,``SourceDraft.Claim,``SourceDraft.fromCanonical,``F0.Canonical.read] do
-    unless used.contains n do throwError "missing {n}"
-  for n in [``SourceSem.load,``SourceSem.readFrame,``F0.Loading.read,``SemSystemV2.lower,
-      ``Frontend.BoundFinite.propose,``Frontend.Finite.propose,``Frontend.Expanded.propose,
-      ``Frontend.Expanded.search,``SourceSem.reach,``SourceSem.findTrace,``SourceSem.search,
-      ``SourceSem.explore] do
-    if used.contains n then throwError "unexpected reader or search {n}"
+  unless (← IO.FS.readFile "candidate.json") == (toJson Job.candidate).compress do
+    throwError "candidate changed"
+  auditBound ``Job.verified [engine, ``SourceDraft.Claim, ``SourceDraft.fromCanonical,
+    ``F0.Canonical.read, ``F0.Canonical.Context.diagnostic, ``F0.Canonical.Reached,
+    ``F0.Canonical.Context.path]
   IO.FS.writeFile "audited.json" actual

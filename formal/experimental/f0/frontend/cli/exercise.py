@@ -49,8 +49,11 @@ def exercise(binary: Path, dump: Path, home: Path) -> None:
     demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo",
                "verified-projected", CONSENT)
     assert demo["scope"] == dict(omitted=[["refines", 3]], pending=[[3, ["base"], ["State", "observe"]]])
-    unsupported = run("spock/specs/increment_racy.spock", "two_threads", "unverified", CONSENT)
-    assert unsupported["reason"] == "unsupported bounded table key"
+    racy = run("spock/specs/increment_racy.spock", "two_threads", "verified-projected", CONSENT)
+    assert racy["scope"] == dict(omitted=[["refines", 2]], pending=[
+        [2, ["spock/specs/increment_abstract.spock#main"], ["State", "as_abstract"]]])
+    unsupported = run("spock/specs/increment_locked.spock", "two_threads", "unverified", CONSENT)
+    assert unsupported["reason"] == "unsupported source"
     assert run(LOST, "one_proc", "unverified", "--experimental-source-limit", "1")["reason"] == "limit: state count"
     (home / "mutant.spock").write_text((ROOT / LOST).read_text().replace("self.reg[p] + 1", "self.reg[p] + 2"))
     mutant = run("mutant.spock", "one_proc", "refuted", cwd=home)
@@ -77,6 +80,7 @@ def exercise(binary: Path, dump: Path, home: Path) -> None:
         job.mkdir()
         requests[model] = dict(graph=graph, model=model, consent=source == FAIR, limit=512)
         inputs = check.stage(job, requests[model])
+        check.compile_module(lean, lib, job, "Propose")
         check.compile_module(lean, lib, job, "Verify")
         check.inspect_job(lean, lib, job, inputs)
         log = (job / "Audit.log").read_text()
@@ -91,6 +95,7 @@ def exercise(binary: Path, dump: Path, home: Path) -> None:
         donor = original if attack == "altered" else home / "two_procs"
         shutil.copyfile(donor / "Verify.olean", job / "Verify.olean")
         shutil.copyfile(donor / "packet.json", job / "packet.json")
+        shutil.copyfile(donor / "candidate.json", job / "candidate.json")
         if attack == "altered":
             packet = json.loads((job / "packet.json").read_bytes())
             packet["witness"] = None

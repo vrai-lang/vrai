@@ -18,7 +18,9 @@ theorem verified : Claim subject model (scope (omitted context.plan)) [] context
   · intro h
     first
     | exact ⟨rfl,rfl,rfl⟩
-    | exact False.elim ((by decide +kernel : ¬ _) (excluded (c := context) h))
+    | have empty := (scope_exact _).symm.trans ((full_iff _).mpr h)
+      exact False.elim ((by decide +kernel : (omitted context.plan).length ≠ 0)
+        (congrArg List.length empty))
   · proveSelected context bound candidate
 
 end Job
