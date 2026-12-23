@@ -17,6 +17,10 @@ cases = {
     "badAlias": ("type Index = 0..N + 1;", "type Index = Index;"),
     "oversized": ("State { part: Part { flag: true, x: 2 } }",
                   "any i in 0..65, j in 0..65 { State { part: Part { flag: true, x: 2 } } }"),
+    "divisionProduct": ("State { part: Part { flag: true, x: 2 } }",
+                        "any i in 0..65, j in 0..(130 / 2) { State { part: Part { flag: true, x: 2 } } }"),
+    "oversizedPrefix": ("State { part: Part { flag: true, x: 2 } }",
+                        "any i in 0..4097, j in 0..0 { State { part: Part { flag: true, x: 2 } } }"),
     "badPayload": ("struct Part", "type Message = | Put { value: Int } | Empty\n"
                    "fn unused() -> Message { Put {} }\nstruct Part"),
     "missing": ("flag: true, ", ""),

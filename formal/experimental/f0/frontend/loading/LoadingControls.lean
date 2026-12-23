@@ -33,6 +33,8 @@ theorem ranges :
     rejection (fixture% "overflow") = "bound arithmetic" ∧
     rejection (fixture% "underflow") = "bound arithmetic" ∧
     rejection (fixture% "oversized") = "binder budget" ∧
+    rejection (fixture% "divisionProduct") = "binder budget" ∧
+    rejection (fixture% "oversizedPrefix") = "binder budget" ∧
     rejection (fixture% "badBound") = "bound expression" := by decide +kernel
 
 theorem records :

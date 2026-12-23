@@ -29,6 +29,8 @@ the resulting starts recursively in declaration order. Expressions outside
 that extension use the frozen evaluator and can still return gaps.
 Static typing of arbitrary unused expressions remains outside this check. Direct range products above 4,096 in initialization
 choices are refused before the interpreter materializes the product.
+Every direct range prefix must fit. An endpoint the budget checker cannot
+evaluate also causes refusal, even if the interpreter can evaluate it.
 All three coffee-can identities hit this limit. No starts are sampled.
 
 ## Corpus at the checkpoint
@@ -52,6 +54,6 @@ and two non-scalar set gaps.
 
 `OUT/src/loading.tsv` records every outcome, pending count, start count
 and CP3 membership. `LoadingControls` kernel-checks two real inputs,
-a two-file positive fixture and 19 refusals. The full census runs in the
+a two-file positive fixture and 21 refusals. The full census runs in the
 Lean interpreter. `LoadingAudit` checks the production roots and all six
 control theorems for forbidden dependencies and nonstandard axioms.
