@@ -1,0 +1,29 @@
+# Fresh absolute output root and the same tools as the integrated census.
+cold out lane lean dump:
+    mkdir "{{out}}"
+    (cd ../integrated && just cold "{{out}}/induction" "{{lane}}" "{{lean}}" "{{dump}}")
+    just finish "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Resume after a fresh integrated run on an existing map-induction build.
+finish out lane lean dump:
+    just modules "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+    (cd ../../finite && just build "{{out}}/finite" "{{lean}}")
+    python3 -B -m unittest test_unify
+    python3 -B unify.py "{{out}}/finite" "{{lean}}" "{{dump}}"
+
+# Exercise the resolver theorems against the exact integrated library.
+modules out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}/modules"
+    mkdir -p "$d/src"
+    (cd ../../../../../.. && python3 -B formal/experimental/f0/frontend/modules/export.py "{{dump}}" "$d")
+    cmp "$d/src/corpus" "{{out}}/induction/graphs"
+    cp "{{out}}/induction/Scan.log" "$d/src/"
+    python3 -B ../../modules/compare.py "$d/src"
+    cp ../../modules/Kernel*.lean "{{out}}/induction/consumer.json" "$d/src/"
+    (cd ../../modules && "{{dump}}" cases/paint.spock) > "$d/src/paint.json"
+    cd "$d/src"
+    for m in Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
+        python3 -B "{{lane}}" --lean-path "{{out}}/induction/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "{{out}}/induction/lib/$m.olean" "$m.lean" | tee "$m.log"
+    done
