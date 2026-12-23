@@ -22,7 +22,7 @@ def Rule.stores (l : Layout) (c : Ctx) (xs : Row) (r : Rule) :=
   r.yes.stores l c xs ∧ ∀ u ∈ r.no.toList, u.stores l c xs
 
 structure Bridge (c : Ctx) (starts : List Val) (p : Program) : Prop where
-  init : starts = [p.layout.row p.start]
+  init : starts = p.starts.map p.layout.row
   deadlock : c.frame.deadlock.enabled = p.deadlock
   source : All p.layout.names.length fun xs =>
     step c (p.layout.row xs) = p.actions.run p.layout c xs ∧
@@ -43,7 +43,7 @@ def Program.defined (p : Program) (xs : Row) :=
   ∀ r ∈ p.actions.rules, ∀ u ∈ (r.choose xs).toList, ∀ f ∈ u.fields, f.2.valid xs
 
 structure Obligations (p : Program) : Prop where
-  initial : p.inv p.start
+  initial : ∀ xs ∈ p.starts, p.inv xs
   defined : All p.layout.names.length fun xs => p.inv xs → p.defined xs
   preserve : All p.layout.names.length fun xs => p.inv xs → ∀ ys ∈ p.outputs xs, p.inv ys
   implies : All p.layout.names.length fun xs => p.inv xs →
@@ -57,9 +57,17 @@ private theorem checked_ok {x} (h : F0.defined x) : checked x = .ok (.int x) := 
 
 theorem Write.correct {w : Write} {xs} (h : w.valid xs) :
     w.eval xs = .ok (.int (w.value xs)) := by
-  cases w with
+  induction w with
+  | branch g a b ha hb =>
+    cases e : g.test xs
+    · simp only [Write.valid,e,Bool.false_eq_true,ite_false] at h
+      rw [Write.eval,Write.value,e]
+      exact hb h
+    · simp only [Write.valid,e,ite_true] at h
+      rw [Write.eval,Write.value,e]
+      exact ha h
   | put | copy => rfl
-  | shift => exact checked_ok h.1
+  | shift => exact checked_ok h
   | wrap i d k =>
     obtain ⟨sum,lo,pos⟩ : F0.defined (atI xs i + d) ∧ 0 ≤ atI xs i + d ∧ 0 < k := h.2
     rw [Write.eval,add,checked_ok sum]
@@ -142,8 +150,9 @@ theorem establish {g m c starts p} (ready : load g m = .ready c starts)
     (d : Bridge c starts p) (o : Obligations p) : Safe g m := by
   apply F0.safe ready (fun v => ∃ xs, v = p.layout.row xs ∧ p.inv xs)
   · intro v hv
-    rw [d.init,List.mem_singleton] at hv
-    exact ⟨_,hv,o.initial⟩
+    rw [d.init] at hv
+    obtain ⟨xs,mem,rfl⟩ := List.mem_map.mp hv
+    exact ⟨xs,rfl,o.initial xs mem⟩
   · rintro _ ⟨xs,rfl,h⟩ w edge
     simp only [Follows,successors,transition d o h] at edge
     obtain ⟨ys,mem,rfl⟩ := List.mem_map.mp (raw_mem edge)

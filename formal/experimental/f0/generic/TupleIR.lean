@@ -15,31 +15,6 @@ structure Layout where
 def Layout.row (l : Layout) (xs : Row) :=
   Val.record l.owner l.names (.ofList (xs.map Val.int))
 
-inductive Write where
-  | put (z : Int)
-  | copy (i : Nat)
-  | shift (i : Nat) (d : Int)
-  | wrap (i : Nat) (d k : Int)
-
-def Write.value (xs : Row) : Write → Int
-  | .put z => z
-  | .copy i => atI xs i
-  | .shift i d => atI xs i + d
-  | .wrap i d k => (atI xs i + d) % k
-
-def Write.valid (xs : Row) (w : Write) : Prop :=
-  F0.defined (w.value xs) ∧ match w with
-  | .wrap i d k => F0.defined (atI xs i + d) ∧ 0 ≤ atI xs i + d ∧ 0 < k
-  | _ => True
-
-def Write.eval (xs : Row) : Write → Res Val
-  | .put z => .ok (.int z)
-  | .copy i => .ok (.int (atI xs i))
-  | .shift i d => add (atI xs i) d
-  | .wrap i d k => do
-    let a ← intOf (← add (atI xs i) d)
-    rem a k
-
 inductive Operand where
   | lit (z : Int)
   | col (i : Nat)
@@ -59,6 +34,37 @@ def Guard.test (xs : Row) : Guard → Bool
   | .eq i r => decide (Val.int (atI xs i) = Val.int (r.value xs))
   | .ne i r => decide (Val.int (atI xs i) ≠ Val.int (r.value xs))
   | .gt i z => decide (atI xs i > z)
+
+inductive Write where
+  | put (z : Int)
+  | copy (i : Nat)
+  | shift (i : Nat) (d : Int)
+  | wrap (i : Nat) (d k : Int)
+  | branch (guard : Guard) (yes no : Write)
+
+def Write.value (xs : Row) : Write → Int
+  | .branch g a b => if g.test xs then a.value xs else b.value xs
+  | .put z => z
+  | .copy i => atI xs i
+  | .shift i d => atI xs i + d
+  | .wrap i d k => (atI xs i + d) % k
+
+-- Definedness follows the selected branch, just like source evaluation.
+def Write.valid (xs : Row) : Write → Prop
+  | .branch g a b => if g.test xs then a.valid xs else b.valid xs
+  | .wrap i d k => F0.defined ((atI xs i + d) % k) ∧
+      F0.defined (atI xs i + d) ∧ 0 ≤ atI xs i + d ∧ 0 < k
+  | w => F0.defined (w.value xs)
+
+def Write.eval (xs : Row) : Write → Res Val
+  | .branch g a b => do
+    if ← boolOf (.ok (.bool (g.test xs))) then a.eval xs else b.eval xs
+  | .put z => .ok (.int z)
+  | .copy i => .ok (.int (atI xs i))
+  | .shift i d => add (atI xs i) d
+  | .wrap i d k => do
+    let a ← intOf (← add (atI xs i) d)
+    rem a k
 
 inductive Test where
   | lower (i : Nat) (z : Int)
@@ -138,7 +144,7 @@ def Actions.run (l : Layout) (c : Ctx) (xs : Row) : Actions → Run
 
 structure Program where
   layout : Layout
-  start : Row
+  starts : List Row
   actions : Actions
   deadlock : Bool
   requested : List Test

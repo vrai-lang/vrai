@@ -40,7 +40,7 @@ private def condition (l : Layout) (c : Ctx) (e : Expr) : Option Guard := do
   | .gt => return .gt i (← integer c b)
   | _ => none
 
-private def write (l : Layout) (c : Ctx) (env : Env) (e : Expr) : Option Write := do
+private def leaf (l : Layout) (c : Ctx) (env : Env) (e : Expr) : Option Write := do
   match e with
   | .mk (.binary .rem (.mk (.binary .add a d) _) k) _ =>
     return .wrap (← column l a) (← integer c d env) (← integer c k env)
@@ -49,6 +49,11 @@ private def write (l : Layout) (c : Ctx) (env : Env) (e : Expr) : Option Write :
   | _ =>
     if let some i := column l e then return .copy i
     return .put (← integer c e env)
+
+private def write (l : Layout) (c : Ctx) (env : Env) : Expr → Option Write
+  | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ => do
+    return .branch (← condition l c g) (← leaf l c env a) (← leaf l c env b)
+  | e => leaf l c env e
 
 -- Bounded action expansion, with source evaluation of closed local bindings.
 private def block (c : Ctx) : Expr → Option Block
@@ -92,14 +97,19 @@ private def rule (l : Layout) (c : Ctx) (e : Expr) : Option Rule := do
     return ⟨← condition l c g,← plain l c t,some (← plain l c f)⟩
   | _,_ => return ⟨.always,← update l c ss tail,none⟩
 
+-- Bound the proof input after source loading and deduplication. Never truncate it.
+def maxStarts : Nat := 32
+
 def extract (c : Ctx) (starts : List Val) (candidate : Option (List Test)) :
     Option Program := do
   let fr := c.frame
   let l : Layout := ⟨fr.state.name.text,fr.state.fields.map (·.name.text)⟩
   guard (!l.names.isEmpty && l.names.eraseDups.length == l.names.length)
-  let [.record owner names vs] := starts | none
-  guard (owner == l.owner && names == l.names && vs.toList.length == names.length)
-  let start ← vs.toList.mapM fun | .int z => some z | _ => none
+  guard (!starts.isEmpty && starts.length ≤ maxStarts)
+  let rows ← starts.mapM fun v => do
+    let .record owner names vs := v | none
+    guard (owner == l.owner && names == l.names && vs.toList.length == names.length)
+    vs.toList.mapM fun | .int z => some z | _ => none
   let generated ← match fr.state.fields with
     | [f] => match f.ty with
       | .mk (.range lo hi inc) _ => do
@@ -115,7 +125,7 @@ def extract (c : Ctx) (starts : List Val) (candidate : Option (List Test)) :
   let actions ← match e with
     | .mk (.any [] (.arms arms)) _ => (arms.mapM (rule l c)).map Actions.any
     | _ => (rule l c e).map Actions.one
-  return ⟨l,start,actions,fr.deadlock.enabled,slots,candidate.getD slots⟩
+  return ⟨l,rows,actions,fr.deadlock.enabled,slots,candidate.getD slots⟩
 
 def read (g : Graph) (m : String) (candidate : Option (List Test) := none) : Option Program := do
   let p ← F0.loaded g m

@@ -1,3 +1,4 @@
+import TupleClock
 import TupleHandshake
 import SemCheck
 
@@ -62,5 +63,45 @@ theorem reachable :
   refine ⟨?_,checkViolation_sound (by decide +kernel),by decide +kernel⟩
   apply refute (by decide +kernel) (by decide +kernel) (by tuple_bridge) _ escapes
   tuple_witness
+
+def wrap : Surface.Graph := fixture% "wrap.json"
+def spike : Surface.Graph := fixture% "spike.json"
+def hour (n : Int) := Layout.row ⟨"State",["hr"]⟩ [n]
+def sample (n : Int) := Layout.row ⟨"Pulse",["level","previous"]⟩ [n,0]
+
+theorem wrong_wrap :
+    Refuted wrap "hc" (escape [12] [0]) ∧
+    Violation wrap "hc" [hour 0,hour 12] (.predicateFalse 0) ∧
+    checkViolation clock "hc" [hour 0,hour 12] (.predicateFalse 0) = false := by
+  refine ⟨?_,checkViolation_sound (by decide +kernel),by decide +kernel⟩
+  apply refute (by decide +kernel) (by decide +kernel) (by tuple_bridge) _ escapes
+  tuple_witness
+
+-- Any proposal omitting even one start fails the exact source equation.
+theorem omitted :
+    ∃ c starts, load clock "hc" = .ready c starts ∧ starts.length = 12 ∧
+      ∀ p : Program, p.starts.length < 12 → ¬ Bridge c starts p := by
+  let loaded := (F0.loaded clock "hc").get (by decide +kernel)
+  refine ⟨_,_,loaded.property,rfl,?_⟩
+  intro p short d
+  have eq := congrArg List.length d.init
+  rw [List.length_map] at eq
+  change 12 = p.starts.length at eq
+  omega
+
+def spikeFault (p : Program) := p.inv [maxI64,0] ∧ ¬ p.defined [maxI64,0]
+
+theorem selected_overflow :
+    Refuted spike "pulse" spikeFault ∧
+    Violation spike "pulse" [sample maxI64,sample 0] .stepFault ∧
+    checkViolation pulse "pulse" [sample maxI64,sample 0] .stepFault = false := by
+  refine ⟨?_,checkViolation_sound (by decide +kernel),by decide +kernel⟩
+  apply refute (by decide +kernel) (by decide +kernel) (by tuple_bridge) _
+    (fun _ h o => h.2 (o.defined.use h.1.1 h.1))
+  normalize_program
+  unfold spikeFault
+  simp only [Program.defined, Actions.rules, List.forall_mem_cons, Rule.choose, Guard.test,
+    ite_true, Option.toList_some]
+  tuple_simp
 
 end TupleProof

@@ -8,7 +8,8 @@ run_cmd do
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   for root in [``All.use, ``Write.correct, ``transition, ``establish, ``fromRead,
       ``direct, ``methods, ``directStrong, ``methodsStrong, ``corpus, ``small, ``million,
-      ``handshake, ``overflow, ``noninductive, ``reachable] do
+      ``handshake, ``overflow, ``noninductive, ``reachable,
+      ``clock_safe, ``pulse_safe, ``clock_input, ``start_limit, ``wrong_wrap, ``omitted, ``selected_overflow] do
     let axioms ← collectAxioms root
     logInfo m!"{root}: {axioms}"
     for ax in axioms do

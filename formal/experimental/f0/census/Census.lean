@@ -8,15 +8,19 @@ open SourceSem Surface
 private def explain (c : Ctx) (starts : List Val) : String × String := Id.run do
   let l := c.frame.state.fields.map (·.name.text)
   if l.isEmpty || l.eraseDups.length != l.length then return ("layout", "")
-  let [.record owner names vs] := starts | return ("initial record count", toString starts.length)
-  if owner != c.frame.state.name.text || names != l || vs.toList.length != l.length then
-    return ("initial layout", "")
-  for (name,v) in l.zip vs.toList do
-    match v with
-    | .int _ => pure ()
-    | .map .. => return ("initial map", name)
-    | .seq .. => return ("initial sequence", name)
-    | _ => return ("unknown", name)
+  if starts.isEmpty || starts.length > TupleProof.maxStarts then
+    return ("initial record count", toString starts.length)
+  for v in starts do
+    let .record owner names vs := v | return ("initial layout", "")
+    if owner != c.frame.state.name.text || names != l || vs.toList.length != l.length then
+      return ("initial layout", "")
+    for (name,x) in l.zip vs.toList do
+      match x with
+      | .int _ => pure ()
+      | .map .. => return ("initial map", name)
+      | .seq .. => return ("initial sequence", name)
+      | .atom .. => return ("initial atom", name)
+      | _ => return ("unknown", name)
   let fs := c.frame.state.fields
   if fs.length > 1 then
     for f in fs do
