@@ -9,8 +9,7 @@ set_option Elab.async false
 /-- Propose the reference graph, then check it against the full state
     immediately before the ordinary checker's recursion pass. -/
 elab "referenceEdges%" : term => do
-  let raw ← IO.FS.readFile "rust-run.json"
-  let p ← IO.ofExcept (Lean.Json.parse raw >>= decode)
+  let p ← readPacket
   let .ok st := checkModel p.graph p.id.model false | throwError "checker rejected"
   return Lean.toExpr (st.refs.toList.flatMap fun (k,vs) => vs.map (k, ·))
 

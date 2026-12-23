@@ -21,13 +21,9 @@ def digest(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
 
 
-def stage(cold: Path, out: Path, lean: Path, packet_hash: str) -> Path:
-    require(digest(SOURCE) == "24f339d4ea4cc69cc73d68e69d51a799c8ef520e22af381c583bfae10e08f831",
-            "source changed")
-    checker = cold / "install/checker"
-    report = json.loads((cold / "three_rms.json").read_bytes())
+def stage_modules(checker: Path, out: Path, lean: Path, seal: str) -> None:
     manifest = checker / "manifest.json"
-    require(digest(manifest) == report["evidence"]["identity"]["tools"]["checker"], "seal")
+    require(digest(manifest) == seal, "seal")
     hashes = json.loads(manifest.read_bytes())["hashes"]
     require(hashes[str(lean)] == digest(lean), "wrong compiler")
     for name, expected in hashes.items():
@@ -41,6 +37,14 @@ def stage(cold: Path, out: Path, lean: Path, packet_hash: str) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(checker / name, dest)
         require(digest(dest) == expected, name)
+
+
+def stage(cold: Path, out: Path, lean: Path, packet_hash: str) -> Path:
+    require(digest(SOURCE) == "24f339d4ea4cc69cc73d68e69d51a799c8ef520e22af381c583bfae10e08f831",
+            "source changed")
+    checker = cold / "install/checker"
+    report = json.loads((cold / "three_rms.json").read_bytes())
+    stage_modules(checker, out, lean, report["evidence"]["identity"]["tools"]["checker"])
 
     packet = out / "rust-run.json"
     shutil.copyfile(cold / "audit-three_rms/rust-run.json", packet)
@@ -65,7 +69,7 @@ def stage(cold: Path, out: Path, lean: Path, packet_hash: str) -> Path:
     return cross
 
 
-def sources(out: Path) -> None:
+def sources(out: Path, provider: str = "MapKernel") -> None:
     # Reuse the generic recursion proofs verbatim without importing their
     # later recording-only header machinery. Marker drift fails the build.
     rec = (FRONT / "FamilyRecursion.lean").read_text()
@@ -78,7 +82,7 @@ def sources(out: Path) -> None:
     gate = (FRONT / "RustSearchVerify.lean").read_text()
     require(gate.startswith("import InstanceRustInventory\n"), "gate import changed")
     (out / "RustSearchVerify.lean").write_text(
-        gate.replace("import InstanceRustInventory", "import MapEstablished", 1))
+        gate.replace("import InstanceRustInventory", "import " + provider, 1))
     for name in ("Quantified.lean", "QuantifiedRows.lean"):
         shutil.copyfile(HERE.parent / name, out / name)
     for file in HERE.glob("Map*.lean"):
@@ -92,7 +96,7 @@ def replay(cold: Path, out: Path, lean: Path, packet_hash: str) -> None:
     env = dict(LEAN_PATH=f"{out}:{out / 'modules'}", VRAI_QUANTIFIED_ROWS=str(out))
     args = [str(lean), "-j1", "-s65536", "-M12000", "-DwarningAsError=true"]
     for name in ("Quantified", "QuantifiedRows", "MapRows", "MapInput", "StructuralRecursion",
-                 "MapPlain", "MapCorrespondence", "MapClosure", "MapEstablished",
+                 "MapPlain", "MapCorrespondence", "MapClosure", "MapEstablished", "MapKernel",
                  "RustSearchVerify", "MapSafe", "MapControls", "MapAudit"):
         start = monotonic()
         result = subprocess.run([*args, "-o", name + ".olean", name + ".lean"], cwd=out,

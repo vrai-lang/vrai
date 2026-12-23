@@ -191,3 +191,16 @@ quantified-legacy out:
 # Non-issuing. Use the reviewed CP2 capture and an empty output location.
 structural cold out lean digest:
     python3 -IB structural/replay.py "{{cold}}" "{{out}}" "{{lean}}" "{{digest}}"
+
+# Isolated unsigned prototype. Only the checker-free VM and shared Lean objects.
+tcommit-issuer lean checker raw seal out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out={{quote(out)}}
+    mkdir "$out"
+    for i in a b; do
+        mkdir "$out/$i"
+        just quantified "{{checker}}/modules" "{{lean}}" "$out/$i/quantified" > "$out/$i/quantified.log" 2>&1
+    done
+    python3 -B tcommit/issuer.py "{{lean}}" "{{checker}}" "{{raw}}" "{{seal}}" "$out"
