@@ -1,14 +1,14 @@
 import V11Elab
-import Canonical
+import V11Admit
 
 /-!
 # Loading, stepping and what is proved
 
 `read` takes models without constraints, and `V11Constrain.readC` all models. Both load through
-`loadWith`, so there is one program and one evaluator. `read` uses the v1.0 linker and safety projection unchanged
-(`Loading.prepare`), so excluded settings and pending refinements are the ones v1.0 names, and
-a `Program` states them in its `scope`. Loading runs in the order the engine does: constants,
-constants within their declared ranges, assumptions, `init`.
+`loadWith`, so there is one program and one evaluator. `V11Admit.admit` decides what is read. The
+settings it omits and the refinements it leaves pending are stated in the `scope` of a `Program`.
+Loading runs in the order the engine does: constants, constants within their declared ranges,
+assumptions, `init`.
 -/
 
 namespace F0.V11
@@ -27,6 +27,8 @@ structure Program where
   /-- Does the state type state a bound? If so slot 0 is the range check. -/
   bounded : Bool
   deadlock : Bool
+  /-- The predicate that `terminal` names. Where it holds, having no successor is no deadlock. -/
+  terminal : Option Nat := none
   starts : List V
 
 inductive Refusal where
@@ -241,7 +243,7 @@ def environment (items : List Item) (es : List ModelEntry) : Load (List Given ×
     funcs := callablesOf false items
     acts := callablesOf true items }
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
-  Load.of (unreserved env (gs.map (·.name)))
+  let env ← Load.of (unreserved env (gs.map (·.name)))
   -- Matching on the list evaluates it once, before the types that ask for it.
   let env := match disorderedDecls env with | [] => env | is => { env with disordered := is }
   let env ← constants gs.length env gs
@@ -255,7 +257,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
   Load.of (ofRes (SourceSem.itemsRead items))
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := model.entries.filter fun | .refines .. => false | _ => true
-  Load.of (ofRes (SourceSem.entriesRead es))
+  Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))
   let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
@@ -287,6 +289,13 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
     | none => pure Scope.DeadlockPolicy.absent
     | some (j, .mk (.bool b) s, _) => pure (.explicit j b s)
     | some (_, .mk _ s, _) => no "deadlock" s
+  let terminal ← Load.of <| match SourceSem.settingAt es "terminal" with
+    | none => pure none
+    | some (_, e, s) => do
+      unless deadlock.enabled do no "terminal without deadlock" s
+      let some (o, f) := SourceSem.pair e | no "terminal path" s
+      unless o.text == owner do no "terminal owner" s
+      some <$> functionNamed env owner f.text
   -- A pending refinement is not proved here, but its map must still have a meaning.
   let maps ← Load.of <| plan.pending.mapM fun r => match r.request.map.segments with
     | [o, f] => match callable env.funcs o.text f.text with
@@ -295,7 +304,8 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM (functionNamed env owner))
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++ (asms ++ invs ++ maps ++ more).map (false, ·))
+    link env ([(true, init), (true, next)] ++
+      (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   let prog := { linked with defs }
   assumptions prog 0 asms
   match run prog budget [] (.call init []) with
@@ -305,7 +315,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
   | .done vs false => pure ({
       scope := coverageOf plan, prog, next, invariants := invs
       state := erase defs depth (.data d), bounded := holdsRange defs 64 [] (.data d)
-      deadlock := deadlock.enabled, starts := compact vs }, more)
+      deadlock := deadlock.enabled, terminal, starts := compact vs }, more)
 
 def load (plan : Loading.Plan) (m : String) : Load Program := do
   let (p, _) ← loadWith plan m []
@@ -316,7 +326,7 @@ def read (g : Graph) (m : String) : Except Refusal Program :=
   let paths := g.files.map (·.path)
   if !(paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) then
     .error (.admission "graph identity") else
-  match Loading.prepare g m with
+  match admit g m with
   | .error e => .error (.admission e)
   | .ok p => match load p m with
     | .ok q => .ok q
@@ -341,7 +351,11 @@ def Program.slots (p : Program) (v : V) : List Pred :=
   p.invariants.map fun f => predOf (eval p.prog budget [] (.call f [.lit v]))
 
 /-- A state's successors, with duplicates, and its first failure: a fault in the step, the
-lowest faulting slot, the lowest false slot, then a deadlock. A gap anywhere is no verdict. -/
+lowest faulting slot, the lowest false slot, then a deadlock. A gap anywhere is no verdict.
+
+As in the engine, `terminal` is asked last, and only of a state without successors. So it hides no
+other failure and cuts no step (`terminal_hides`, `terminal_steps`). If it faults, that is the
+fault of the slot after the last one. -/
 def Program.look (p : Program) (v : V) : Res (List V × Option Failure) :=
   match p.transition v with
   | .gap g => .gap g
@@ -355,7 +369,14 @@ def Program.look (p : Program) (v : V) : Res (List V × Option Failure) :=
       | some i => .ok (ws, some (.predicateFault i))
       | none => match SourceSem.firstIndex (· == .verdict .fails) 0 ps with
         | some i => .ok (ws, some (.predicateFalse i))
-        | none => .ok (ws, if p.deadlock && ws.isEmpty then some .deadlock else none)
+        | none => match p.terminal with
+          | none => .ok (ws, if p.deadlock && ws.isEmpty then some .deadlock else none)
+          | some t => if !(p.deadlock && ws.isEmpty) then .ok (ws, none) else
+            match predOf (eval p.prog budget [] (.call t [.lit v])) with
+            | .verdict .holds => .ok (ws, none)
+            | .verdict .fails => .ok (ws, some .deadlock)
+            | .verdict .faults => .ok (ws, some (.predicateFault ps.length))
+            | .gap g => .gap g
 
 def Program.edges (p : Program) (v : V) : List V :=
   match p.look v with | .ok (ws, _) => dedup ws | _ => []
@@ -365,6 +386,46 @@ def Program.diagnostic (p : Program) (v : V) : Res (Option Failure) :=
   | .ok (_, f) => .ok f
   | .fault => .fault
   | .gap g => .gap g
+
+/-- `terminal` makes a difference only to a state that is a deadlock without it. -/
+theorem terminal_only (p : Program) (t : Option Nat) (v : V) :
+    { p with terminal := t }.look v = { p with terminal := none }.look v ∨
+      { p with terminal := none }.look v = .ok ([], some .deadlock) := by
+  cases t with
+  | none => exact .inl rfl
+  | some t =>
+    simp only [Program.look, Program.transition, Program.slots]
+    split
+    · exact .inl rfl
+    · rename_i ws _ _
+      split
+      · exact .inl rfl
+      · split
+        · exact .inl rfl
+        · split
+          · exact .inl rfl
+          · split
+            · exact .inl rfl
+            · cases d : p.deadlock <;> cases ws <;> simp
+
+/-- So whatever `terminal` says, a state keeps every failure that is no deadlock. -/
+theorem terminal_hides {p : Program} {t v f} (other : f ≠ .deadlock)
+    (h : { p with terminal := none }.diagnostic v = .ok (some f)) :
+    { p with terminal := t }.diagnostic v = .ok (some f) := by
+  rcases terminal_only p t v with e | e
+  · simpa only [Program.diagnostic, e] using h
+  · simp only [Program.diagnostic, e, Res.ok.injEq, Option.some.injEq] at h
+    exact absurd h.symm other
+
+/-- And it cuts no step: a state with successors keeps them all. -/
+theorem terminal_steps {p : Program} {t v ws f} (some : ws ≠ [])
+    (h : { p with terminal := none }.look v = .ok (ws, f)) :
+    { p with terminal := t }.look v = .ok (ws, f) := by
+  rcases terminal_only p t v with e | e
+  · rw [e, h]
+  · rw [e] at h
+    cases h
+    exact absurd rfl some
 
 inductive Reached (p : Program) : V → Prop where
   | start : v ∈ p.starts → Reached p v

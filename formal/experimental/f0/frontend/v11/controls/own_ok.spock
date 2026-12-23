@@ -1,0 +1,51 @@
+// A source with its own constructor `Ok`. It has no `Result`.
+
+type Reply = | Ok | Missing | Failed(Int)
+type Signal = | Ok(Int) | Lost
+
+struct State {
+    reply: Option<Reply>,
+    signal: Signal,
+}
+
+fn good(r: Reply) -> Bool {
+    match r {
+        Ok => true,
+        Missing | Failed(_) => false,
+    }
+}
+
+impl State {
+    action init() -> State {
+        State { reply: None, signal: Lost }
+    }
+
+    action next(self) -> State {
+        match self.signal {
+            Lost => Self { reply: Some(Ok), signal: Ok(3) },
+            Ok(n) => {
+                require n > 0;
+                Self { reply: Some(Failed(n)), signal: if n == 1 { Lost } else { Ok(n - 1) } }
+            },
+        }
+    }
+
+    fn known(self) -> Bool {
+        self.reply != Some(Missing)
+    }
+
+    fn answered(self) -> Bool {
+        match self.reply {
+            None => true,
+            Some(r) => good(r),
+        }
+    }
+
+    fn not_ok(self) -> Bool {
+        self.reply != Some(Ok)
+    }
+}
+
+model known { init = State::init; next = State::next; invariants = [State::known]; }
+model answered { init = State::init; next = State::next; invariants = [State::answered]; }
+model not_ok { init = State::init; next = State::next; invariants = [State::not_ok]; }

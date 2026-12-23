@@ -38,6 +38,10 @@ structure Env where
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
+  /-- The source has its own constructor `Ok`. Then there is no `Result`. See `unreserved`. -/
+  ownOk : Bool := false
+  /-- The source has its own type `Char`. Then there are no characters or strings. -/
+  ownChar : Bool := false
 
 abbrev Locals := List (String × Ty)
 
@@ -224,7 +228,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "Nat" => pure .nat
         | "Rational" => pure .rat
         | "Char" => pure .char
-        | "String" => pure .text
+        | "String" => if env.ownChar then no "reserved name" s else pure .text
         | "f32" => pure (.float 32)
         | "f64" => pure (.float 64)
         | w => match fixedWidth w with
@@ -239,7 +243,9 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
       | _ => no "type" s
     | .path ⟨[x], _⟩ [k, v] => do
       let k ← typeOf env n k
-      if x.text == "Result" then return .res k (← typeOf env n v)
+      if x.text == "Result" then
+        if env.ownOk then no "reserved name" s
+        return .res k (← typeOf env n v)
       if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
     | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
     | .range a b inc => do
@@ -899,11 +905,14 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .rat, "ceil", [] => one .ratCeil .int
   | .bits sg w, name, [e] => do
     let o ← match name with
-      | "wrapping_add" => pure Arith.add
-      | "wrapping_sub" => pure .sub
-      | "wrapping_mul" => pure .mul
+      | "wrapping_add" => pure (Op.wrapping .add sg w)
+      | "wrapping_sub" => pure (.wrapping .sub sg w)
+      | "wrapping_mul" => pure (.wrapping .mul sg w)
+      | "saturating_add" => pure (.saturating .add sg w)
+      | "saturating_sub" => pure (.saturating .sub sg w)
+      | "saturating_mul" => pure (.saturating .mul sg w)
       | _ => no "method" s
-    pure (mkOp (.wrapping o sg w) [c, ← r.check ls t e], t)
+    pure (mkOp o [c, ← r.check ls t e], t)
   | .bits _ _, "to_int", [] => one (.cast true 64) .int
   | t, name, [] => do
     unless t.integral do no "method" s
@@ -981,8 +990,12 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       | some .rat => decimal raw s
       | some (.float w) => wholeFloat raw w s
       | _ => no "float" s
-    | .charLit c => pure (.lit (.int (Int.ofNat c.toNat)), .char)
-    | .strLit x => pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
+    | .charLit c =>
+      if env.ownChar then no "reserved name" s
+      else pure (.lit (.int (Int.ofNat c.toNat)), .char)
+    | .strLit x =>
+      if env.ownChar then no "reserved name" s
+      else pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
     | .selfValue => match position (· == "self") (ls.map (·.1)) with
       | some i => match nth ls i with
         | some (_, t) => pure (.var i, t)
@@ -1199,17 +1212,25 @@ def builtinNames : List String :=
    "leads_to", "weakly_fair", "strongly_fair"]
 
 /-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
-that no lookup has to decide between the two. -/
-def unreserved (env : Env) (consts : List String) : M Unit := do
-  let ctors := env.decls.flatMap fun (_, d) => match d with
+that no lookup has to decide between the two.
+
+A source may have its own constructor `Ok` or its own alias `Char`. In Rust both meanings then live
+side by side, and the expected type decides. Here the built-in one goes away: a source that also
+reaches a `Result`, a character or a string is refused where it does. -/
+def unreserved (env : Env) (consts : List String) : M Env := do
+  let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)
-    | .atoms ls => ls
-    | .struct _ => []
+    | _ => []
+  let atoms := env.decls.flatMap fun (_, d) => match d with | .atoms ls => ls | _ => []
+  let ctors := variants.filter (· != "Ok") ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
-  if (env.decls.map (·.1) ++ env.aliases.map (·.1)).any builtinTypes.contains
+  let aliases := (env.aliases.map (·.1)).filter (· != "Char")
+  if (env.decls.map (·.1) ++ aliases).any builtinTypes.contains
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
+  pure { env with
+    ownOk := variants.contains "Ok", ownChar := (env.aliases.map (·.1)).contains "Char" }
 
 /-! ## Linking the reached functions -/
 
@@ -1243,7 +1264,8 @@ def compileFn (env : Env) (c : Callable) : M Core := do
   unless c.item.typeParams.isEmpty do throw (.frame "generic function")
   let ls ← parameters env c
   let .mk ss tail s := c.item.body
-  let (ss, tail) := early ss tail
+  -- `?` takes a `Result` apart. It must not find the constructors of another type.
+  let (ss, tail) := if env.ownOk then (ss, tail) else early ss tail
   (elaborator elabFuel env).check ls (← typeOf env depth c.item.ret)
     (.mk (.block (.mk ss tail s)) c.item.span)
 

@@ -60,6 +60,7 @@ inductive Op where
   /-- Fixed-width arithmetic. `Int` is the signed 64-bit case. -/
   | arith (o : Arith) (signed : Bool) (width : Nat)
   | wrapping (o : Arith) (signed : Bool) (width : Nat)
+  | saturating (o : Arith) (signed : Bool) (width : Nat)
   | neg (signed : Bool) (width : Nat)
   | cast (signed : Bool) (width : Nat)
   | rel (o : Rel)
@@ -164,6 +165,10 @@ def wrap (s : Bool) (w : Nat) (z : Int) : V :=
   let m : Int := Int.ofNat (2 ^ w)
   let r := z % m
   .int (if s && ile (Int.ofNat (2 ^ (w - 1))) r then r - m else r)
+
+/-- The nearest value of the type. -/
+def clamp (s : Bool) (w : Nat) (z : Int) : V :=
+  .int (if ilt z (lowest s w) then lowest s w else if ilt (highest s w) z then highest s w else z)
 
 def rel (o : Rel) (a b : Int) : Bool :=
   match o with
@@ -368,6 +373,7 @@ def apply : Op → List V → Res V
   | .ne => opTwo fun a b => .ok (.bool (!a.same b))
   | .arith o s w => opInts (arith o s w)
   | .wrapping o s w => opInts fun a b => .ok (wrap s w (raw o a b))
+  | .saturating o s w => opInts fun a b => .ok (clamp s w (raw o a b))
   | .neg s w => opInt fun a => fit s w (-a)
   | .cast s w => opInt (fit s w)
   | .rel o => opInts fun a b => .ok (.bool (rel o a b))

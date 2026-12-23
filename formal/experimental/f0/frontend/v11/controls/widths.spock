@@ -52,6 +52,12 @@ impl S {
     fn w39(self) -> Bool { [ k for k in self.q if k > 5 ] == [6, 7] }
     fn w40(self) -> Bool { self.q.elements() == {5, 6, 7} }
     fn w41(self) -> Bool { { {1, 2}, {2} }.flatten() == {1, 2} }
+    fn w42(self) -> Bool { self.u.saturating_add(5) == 255 && self.u.saturating_add(6) == 255 }
+    fn w43(self) -> Bool { self.u.saturating_sub(251) == 0 && self.u.saturating_sub(250) == 0 && self.u.saturating_sub(249) == 1 }
+    fn w44(self) -> Bool { self.i.saturating_sub(1) == -128 && self.i.saturating_add(1) == -127 }
+    fn w45(self) -> Bool { self.i.saturating_mul(-1) == 127 && self.i.saturating_mul(2) == -128 }
+    fn w46(self) -> Bool { self.u.saturating_mul(2) == 255 && self.u.saturating_mul(1) == 250 }
+    fn w47(self) -> Bool { self.u.saturating_add(6) == 0 }
 }
 
 model w0 { init = S::init; next = S::next; invariants = [S::w0]; }
@@ -96,3 +102,9 @@ model w38 { init = S::init; next = S::next; invariants = [S::w38]; }
 model w39 { init = S::init; next = S::next; invariants = [S::w39]; }
 model w40 { init = S::init; next = S::next; invariants = [S::w40]; }
 model w41 { init = S::init; next = S::next; invariants = [S::w41]; }
+model w42 { init = S::init; next = S::next; invariants = [S::w42]; }
+model w43 { init = S::init; next = S::next; invariants = [S::w43]; }
+model w44 { init = S::init; next = S::next; invariants = [S::w44]; }
+model w45 { init = S::init; next = S::next; invariants = [S::w45]; }
+model w46 { init = S::init; next = S::next; invariants = [S::w46]; }
+model w47 { init = S::init; next = S::next; invariants = [S::w47]; }

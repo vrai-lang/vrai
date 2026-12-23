@@ -143,14 +143,6 @@ theorem view_full {g : Graph} {m es} (h : (Frontend.partition es).excluded = [])
     (Frontend.view g m es).graph = g := by
   simp [Frontend.view, h]
 
-theorem excluded_rest {es : List ModelEntry} (h : (Frontend.partition es).excluded = []) :
-    (Frontend.partition (es.filter (!isFilter ·))).excluded = [] := by
-  simp only [Frontend.partition, List.filter_eq_nil_iff] at h ⊢
-  intro x hx
-  obtain ⟨y, hy⟩ := List.mem_iff_getElem?.mp
-    (List.mem_filter.mp (List.fst_mem_of_mem_zipIdx hx)).1
-  exact h (x.1, y) (List.mk_mem_zipIdx_iff_getElem?.mpr hy)
-
 theorem prepare_view {g m plan} (h : F0.Loading.prepare g m = .ok plan)
     (none : plan.view.metadata.excluded = []) : plan.view.graph = plan.canonical := by
   unfold F0.Loading.prepare at h
@@ -166,19 +158,33 @@ theorem prepare_view {g m plan} (h : F0.Loading.prepare g m = .ok plan)
        exact view_full none)
     | split at h
 
+theorem admit_view {g m plan} (h : admit g m = .ok plan)
+    (none : plan.view.metadata.excluded = []) : plan.view.graph = plan.canonical := by
+  unfold admit at h
+  split at h
+  · rename_i e
+    cases h
+    exact prepare_view e none
+  · simp only [Bind.bind, Except.bind] at h
+    split at h <;> try contradiction
+    obtain ⟨_, flat, view⟩ := planOf_shape h
+    rw [view] at none ⊢
+    rw [flat]
+    exact viewOf_whole (parts_omits none)
+
 theorem plan_view {g m plan fs} (h : prepare g m = .ok (plan, fs))
     (none : plan.view.metadata.excluded = []) :
     plan.view.graph = if fs.isEmpty then plan.canonical else strip plan.canonical m := by
-  cases fs with
-  | nil => exact prepare_view (prepare_nil h) none
-  | cons f fs =>
-    unfold prepare at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-    repeat' first
-      | contradiction
-      | (cases h; done)
-      | (cases h; exact view_full (excluded_rest none))
-      | split at h
+  rcases prepare_cases h with ⟨read, rfl⟩ | ⟨some, _, es, view⟩
+  · exact admit_view read none
+  · rw [view] at none ⊢
+    have whole := parts_omits none
+    have rest : (es.filter (!isFilter ·)).any omits = false := by
+      simp only [List.any_eq_false, List.mem_filter] at whole ⊢
+      exact fun e he => whole e he.1
+    cases fs with
+    | nil => exact absurd rfl some
+    | cons => exact viewOf_whole rest
 
 /-- What the source must be asked before a proof is a claim. The kernel evaluates it. -/
 def describes (g : Graph) (m : String) (scope : Scope) (constraints : List Setting)
