@@ -1282,6 +1282,14 @@ enum Arguments<'a> {
     Indirect(&'a [Opaque]),
 }
 
+/// Resolved target metadata for lowering a method call's receiver and arguments.
+struct MethodCall<'a> {
+    params: &'a [Ty],
+    name: &'a str,
+    span: Span,
+    signature: Arguments<'a>,
+}
+
 impl Arguments<'_> {
     fn shapes<'a>(&'a self, lowerer: &'a Lowerer<'_>) -> &'a [Opaque] {
         let signature = match self {
@@ -4305,20 +4313,17 @@ impl<'a> Lowerer<'a> {
         b: &mut Body,
         recv: ir::Expr,
         args: &[ast::Arg],
-        params: &[Ty],
-        name: &str,
-        span: Span,
-        signature: Arguments<'_>,
+        call: MethodCall<'_>,
     ) -> R<Vec<ir::Expr>> {
-        let Some((first, trailing)) = params.split_first() else {
-            return err(span, format!("{name} doesn't take a receiver"));
+        let Some((first, trailing)) = call.params.split_first() else {
+            return err(call.span, format!("{} doesn't take a receiver", call.name));
         };
-        self.expect_ty(recv.ty, *first, span)?;
+        self.expect_ty(recv.ty, *first, call.span)?;
         // Signatures exclude a declared self. For positional dot syntax the
         // receiver instead occupies the first explicit annotation.
-        let shapes = signature.shapes(self);
+        let shapes = call.signature.shapes(self);
         let rest;
-        let trailing_signature = if shapes.len() == params.len()
+        let trailing_signature = if shapes.len() == call.params.len()
             && let Some((first_shape, tail)) = shapes.split_first()
         {
             self.check_binding(b, &recv, first_shape, "argument")?;
@@ -4335,10 +4340,17 @@ impl<'a> Lowerer<'a> {
                     "method receiver",
                 )?;
             }
-            signature
+            call.signature
         };
         let mut lowered = vec![recv];
-        lowered.extend(self.checked_args(b, args, trailing, name, span, trailing_signature)?);
+        lowered.extend(self.checked_args(
+            b,
+            args,
+            trailing,
+            call.name,
+            call.span,
+            trailing_signature,
+        )?);
         Ok(lowered)
     }
 
@@ -4864,8 +4876,12 @@ impl<'a> Lowerer<'a> {
             if let Some(Callable::Fn { id, params, .. }) =
                 self.callables.get(&sig.impl_key).cloned()
             {
-                let lowered =
-                    self.method_args(b, recv, args, &params, name, span, Arguments::Function(id))?;
+                let lowered = self.method_args(
+                    b,
+                    recv,
+                    args,
+                    MethodCall { params: &params, name, span, signature: Arguments::Function(id) },
+                )?;
                 return Ok(self.selected_call(b, id, lowered, &trait_key, sig, span));
             }
             // Authoring without an impl: typecheck args against trait signature.
@@ -4888,10 +4904,12 @@ impl<'a> Lowerer<'a> {
                         b,
                         recv,
                         args,
-                        &params,
-                        &key,
-                        span,
-                        Arguments::Function(id),
+                        MethodCall {
+                            params: &params,
+                            name: &key,
+                            span,
+                            signature: Arguments::Function(id),
+                        },
                     )?;
                     return Ok(self.mk(K::Call(id, lowered), ret, span));
                 }
@@ -6540,8 +6558,8 @@ impl<'a> Lowerer<'a> {
                     initial.retain(|name, _| !remaining.contains_key(name));
                     names = initial;
                 } else {
-                    for i in before..b.locals.len() {
-                        let name = &b.locals[i].name;
+                    for (i, local) in b.locals.iter().enumerate().skip(before) {
+                        let name = &local.name;
                         if names.insert(name.clone(), LocalId(i as u32)).is_some() {
                             return err(span, format!("alternative binds {name} twice"));
                         }
@@ -7086,14 +7104,17 @@ impl<'a> Lowerer<'a> {
                     else {
                         return Ok(None);
                     };
+                    let method_name = format!("{trait_key}::{}", method.text);
                     let lowered = self.method_args(
                         b,
                         recv,
                         args,
-                        &params,
-                        &format!("{trait_key}::{}", method.text),
-                        e.span,
-                        Arguments::Action(id),
+                        MethodCall {
+                            params: &params,
+                            name: &method_name,
+                            span: e.span,
+                            signature: Arguments::Action(id),
+                        },
                     )?;
                     return Ok(Some(ActionCall {
                         action: id,
@@ -7120,8 +7141,17 @@ impl<'a> Lowerer<'a> {
                         format!("{key} doesn't take `self`; call it as `{key}(..)`"),
                     );
                 }
-                let lowered =
-                    self.method_args(b, recv, args, &params, &key, e.span, Arguments::Action(id))?;
+                let lowered = self.method_args(
+                    b,
+                    recv,
+                    args,
+                    MethodCall {
+                        params: &params,
+                        name: &key,
+                        span: e.span,
+                        signature: Arguments::Action(id),
+                    },
+                )?;
                 Ok(Some(ActionCall {
                     action: id,
                     args: lowered,
