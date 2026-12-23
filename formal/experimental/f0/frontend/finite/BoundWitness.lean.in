@@ -1,0 +1,13 @@
+import BoundSearch
+
+namespace Job
+open Frontend.Finite F0.Canonical
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 4000000
+
+def subject : Surface.Graph := inputGraph% "graph.json"
+def model := "@model@"
+def scope : Coverage := @scope@
+def witness : Witness := boundCandidate% "@model@" @fuel@
+end Job

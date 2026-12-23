@@ -1,0 +1,5 @@
+import TableBridge
+import BoundAudit
+
+run_cmd auditBound ``Job.composed [``F0.Canonical.read, ``F0.Canonical.checked, ``ExpandedMatch.lower,
+  ``SemSystemV2.dispatch, ``ExpandedSystem.marked, ``Frontend.Expanded.sound]

@@ -1,0 +1,10 @@
+import CanonicalQuote
+
+namespace Job
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+def subject : Surface.Graph := inputGraph% "graph.json"
+#time theorem refused : F0.Canonical.matchGap subject "@model@" = true := by decide +kernel
+end Job

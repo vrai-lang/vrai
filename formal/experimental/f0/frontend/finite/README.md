@@ -102,3 +102,117 @@ These and 25 shared roots passed the legacy and search checks. The only
 axioms were propext, Classical.choice and Quot.sound. Replay rejected 30
 changed policies, 27 incomplete closures, three truncated traces and three
 wrong predicate slots. The shared roots include 13 semantic controls.
+
+## Wave 4 Phase A
+
+Use `just phase-a OUT LEAN DUMP` in this directory with a fresh absolute
+output directory. The separate `just census` regression checks the 50
+original loads against the 30 verdicts in [match.tsv](match.tsv).
+Both reuse the same 166 source and export pins. The state, time, memory
+and heartbeat limits above are unchanged. A separate start test gets the
+replay wall limit with 4096 MiB and its audit gets the audit wall limit.
+
+[Phase A](phase-a.tsv) selects every Wave 3 row whose first gap was
+match admission (7) or a bounded table key (8, including increment_abstract).
+The table records context checks only. The [semantics](../semantics/README.md)
+describe the additional supported cases. On each row, `Start.ready` checks
+successful selection, a passing or absent generated predicate and a
+nonempty fault-free first step from every start. It also rejects an empty
+closure and an altered policy. This test alone gives no safety verdict.
+
+The search uses the expanded diagnosis and frozen successors. Each
+successful job independently checks closure or trace and policy in Lean.
+An empty or truncated closure, changed policy, truncated trace and wrong
+failure slot are tested as applicable. Witnesses carry excluded setting
+positions and one position per pending refinement. The full targets and
+mappings remain in the plan computed from the graph. Neither expectations
+nor the baseline outcomes select a verdict. A projected result leaves
+all recorded exclusions open, including the step property in both
+history_ghost_map cases. No refinement, fairness or temporal claim follows.
+
+The new results are experimental and intended for the canonical frontend
+consumer. There is no driver activation, contract change or issuance.
+
+### Phase A results at the Wave 3 base
+
+All 15 initial-step tests passed. Seven context closures passed replay
+(two full and five projected). Seven reached later gaps. These were range
+membership in barriers, a method on a linked receiver in lock_hs,
+is_empty in simple_regular and set union over payload constructors in all
+four voucher transactions. The remaining simple selection exceeded the
+512-state limit. No target produced a checked violation. In particular,
+the stale history model's step-property expectation is outside this check.
+
+Each of the 15 start roots used 5,539 constants and 1,126 imports.
+Each of the seven verified roots used 5,585 constants and 1,127 imports.
+Each rejection root used 5,541 constants and 1,127 imports. The shared
+audit also covers expanded soundness, conditional diagnosis compatibility
+and 18 semantic controls. All roots exclude legacy translation and search
+dependencies and use only propext, Classical.choice and Quot.sound.
+
+## Wave 4 Phase B
+
+Use `just canonical OUT LEAN DUMP` here with the same tools and a fresh
+absolute directory. [canonical.tsv](canonical.tsv) preserves the unified
+census indices. Every job starts from the original exported graph and the
+model name. The runner uses [P1's coverage encoder](../canonical/jobs.py)
+on the census positions, including the target and mapping of each pending
+refinement. The checker recomputes that coverage from the source selection.
+For unsuccessful attempts the scope columns describe the census request.
+
+The 84 selections share one entry point, [F0.Canonical.read](../canonical/Canonical.lean).
+There is no second load after refusal. Witnesses come from bounded search.
+Only literal states and diagnostics enter the proof. The same per-process
+limits as Phase A apply. The output distinguishes these conclusions.
+
+* **Safe and Violation.** `Job.verified` has the exact graph, model and
+  coverage conclusion from [CanonicalEngines](../canonical/CanonicalEngines.lean).
+  The proof uses `finiteSafe` or `finiteViolation`. A counterexample retains
+  the actual trace and diagnostic.
+* **TableResult.** If the selected frame's generated predicate reports
+  the bounded-key gap, the checker uses [Phase A diagnosis](../semantics/ExpandedSystem.lean)
+  on the very same context and starts. The theorem carries P1's `Bound`
+  equation. The frozen diagnosis still reports a gap there, so these rows
+  are separate from `F0.Canonical.Safe`. The companion `Job.composed`
+  additionally proves that applying the Phase A match elaborator to that
+  context returns exactly the same context. It checks the entire frame,
+  including the selected methods. The `compose-tables` recipe runs this
+  check and its dependency audit after the ledger is complete.
+* **matchGap.** `Job.refused` proves P1's match refusal on the original
+  graph. Neither a Phase A observation nor an unsupported expression
+  substitutes for a verdict. Resource exhaustion stays separate.
+
+For successful replays, `Job.size` checks the number of witness states,
+and `Job.rejects` checks a changed policy, crossed coverage, missing
+pending requests when present, and a truncated closure or broken trace.
+Violation controls also change the diagnostic. Each proof root is audited
+for axioms, translation dependencies, search and alternate readers.
+The earlier ledger is used only after search to detect regressions.
+
+### Phase B results on a1e7dbfc8
+
+| Census scope | Canonical Safe | Canonical Violation | TableResult safe | Refused | Unsupported | Resource |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | 7 | 2 | 2 | 0 | 11 | 1 |
+| Projected | 21 | 1 | 5 | 2 | 26 | 6 |
+
+The 30 earlier direct verdicts and seven Phase A closures retained their
+ordered states, failure and exclusions. The additional canonical proof
+for pcr_stages::five checks 83 states. Its scope records fairness at 6,
+properties at 8 and the pending refinement to pcr_clean::main via
+State::as_clean at 9. The ten pending requests across the cohort
+(including three on proved rows) all remain open.
+
+The two refused graphs are barriers::six and lock_hs::two_procs.
+P1's reader rejects grouped and named patterns before the checker
+receives a context. The four voucher_transaction models stop at the
+identity set comprehension because their canonical methods do not have
+Phase A's guard rewrite. There is no fallback to the Phase A frame.
+Search hit the state cap three times and the recursion limit twice.
+Replay timed out on pcr_product and real_time_hour_clock. Their candidate
+sizes are observations only.
+
+The run took 275.22 seconds plus 12.55 seconds for the table bridges.
+The 123 job roots had zero legacy constants or imports, zero alternate
+reader or search dependencies and only standard axioms. The 38 size
+proofs needed no axioms.
