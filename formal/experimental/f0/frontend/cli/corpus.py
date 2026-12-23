@@ -32,6 +32,7 @@ def ledger(path: str) -> dict[Key, dict[str, str]]:
 
 ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
+COVERAGE = ledger("census/unified/coverage.tsv")
 
 
 def invoke(key: Key, home: Path, mode: str) -> dict:
@@ -123,6 +124,10 @@ def report() -> None:
     runs = warm | read_run("other", ALL.keys() - EXPECTED.keys())
     for key in EXPECTED:
         assert runs[key]["result"] == cold_runs[key]["result"], key
+    # The CLI has neither more nor fewer conclusions than the kernel census.
+    known = {"verified-full": "safe", "verified-projected": "safe", "refuted": "violation", "unverified": "-"}
+    for key, row in runs.items():
+        assert known[row["result"]["status"]] == COVERAGE[key]["distinct_canonical_outcome"], key
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
@@ -147,7 +152,7 @@ def report() -> None:
 def main(mode: str) -> None:
     if not __debug__:
         sys.exit("corpus checks require assertions")
-    assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys()
+    assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys()
     os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     os.environ.pop("SPOCK_SOURCE_TIMEOUT_MS", None)

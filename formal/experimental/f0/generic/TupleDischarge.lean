@@ -13,6 +13,15 @@ private theorem int_choice (b : Bool) (a c : Int) :
     (if b then Val.int a else Val.int c) = Val.int (if b then a else c) := by
   cases b <;> rfl
 
+macro "tuple_stores" : tactic =>
+  `(tactic| (
+    simp only [Actions.rules,List.forall_mem_cons,List.not_mem_nil,Rule.stores,
+      Batch.items,false_implies,forall_const,implies_true,and_true]
+    repeat' first | rfl | constructor | trivial
+    all_goals
+      simp only [Update.stores,Update.emit,mapM',Write.output,int_choice]
+      rfl))
+
 macro "tuple_bridge" : tactic =>
   `(tactic| (
     normalize_program
@@ -20,12 +29,7 @@ macro "tuple_bridge" : tactic =>
     simp only [List.length_cons,List.length_nil,All]
     intros
     refine ⟨rfl,rfl,?_⟩
-    simp only [Actions.rules,List.forall_mem_cons,List.not_mem_nil,Rule.stores,
-      Batch.items,false_implies,forall_const,implies_true,and_true]
-    repeat' first | rfl | constructor | trivial
-    all_goals
-      simp only [Update.stores,Update.emit,mapM',Write.output,int_choice]
-      rfl))
+    tuple_stores))
 
 private theorem both_ok (a b : Res Val) :
     both a b = .ok (.bool true) ↔ a = .ok (.bool true) ∧ b = .ok (.bool true) := by

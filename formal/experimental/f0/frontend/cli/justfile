@@ -5,7 +5,7 @@ build:
     cd ../../../../../spock && cargo build -p spock-cli --features experimental-source-certificate
 
 # Absolute path to a feature-enabled binary, fresh output directory.
-corpus binary out cold_workers="7" other_workers="2":
+corpus binary out cold_workers="4" other_workers="4":
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(cold_workers)}} cold
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} 1 warm
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(other_workers)}} other
