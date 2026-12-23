@@ -1,0 +1,34 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0,
+# `dump` is surface_ast_dump, `spock` is the Rust engine.
+
+# Compile the v1.1 modules and everything they import, warnings as errors.
+build build lean:
+    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse CanonicalQuote
+
+# Search, prove and audit all 294 identities. Writes OUT/v11_coverage.tsv.
+prove build out lean dump:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# The same for some models, named as file::model.
+prove-some build out lean dump +models:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+
+# Break every rule, certificate field and audit check in turn.
+controls build out lean dump:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Compare the search with the Rust engine at the edges of the language. Observed evidence.
+edges build out lean dump spock:
+    python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+# Pinned v1.0 inputs, frozen semantics and signed inventories are byte-identical to the base.
+pins:
+    python3 -B pins.py
+
+# Compare a ledger with the Rust engine. Observed evidence, never a verdict.
+differential ledger spock:
+    python3 -B differential.py "{{ledger}}" "{{spock}}"
+
+# Hash every log, certificate and generated proof under a run into OUT/SHA256SUMS.
+manifest out:
+    python3 -B manifest.py "{{out}}"
