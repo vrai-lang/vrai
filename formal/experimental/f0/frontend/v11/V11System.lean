@@ -4,7 +4,8 @@ import Canonical
 /-!
 # Loading, stepping and what is proved
 
-`read` is the only entry point. It uses the v1.0 linker and safety projection unchanged
+`read` takes models without constraints, and `V11Constrain.readC` all models. Both load through
+`loadWith`, so there is one program and one evaluator. `read` uses the v1.0 linker and safety projection unchanged
 (`Loading.prepare`), so excluded settings and pending refinements are the ones v1.0 names, and
 a `Program` states them in its `scope`. Loading runs in the order the engine does: constants,
 constants within their declared ranges, assumptions, `init`.
@@ -230,12 +231,8 @@ def rising : List V → Bool
 /-- Drop duplicates. A list already in order has none, which saves the quadratic pass. -/
 def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 
-def load (plan : Loading.Plan) (m : String) : Load Program := do
-  let (_, items) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
-  Load.of (ofRes (SourceSem.itemsRead items))
-  let model ← Load.of (ofRes (SourceSem.selectModel m items))
-  let es := model.entries.filter fun | .refines .. => false | _ => true
-  Load.of (ofRes (SourceSem.entriesRead es))
+/-- The types, functions and evaluated constants a model's expressions are read against. -/
+def environment (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
   let gs ← Load.of (givens items es)
   let env : Env := {
     decls := ← Load.of (declsOf items es)
@@ -246,8 +243,20 @@ def load (plan : Loading.Plan) (m : String) : Load Program := do
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
   Load.of (unreserved env (gs.map (·.name)))
   -- Matching on the list evaluates it once, before the types that ask for it.
-  let env := match rationalDecls env with | [] => env | is => { env with rationals := is }
+  let env := match disorderedDecls env with | [] => env | is => { env with disordered := is }
   let env ← constants gs.length env gs
+  pure (gs, env)
+
+/-- Load a model, and compile further predicates of its state into the same function table. The
+result gives their indices in order. `extra` has the names a model lists as constraints. -/
+def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
+    Load (Program × List Nat) := do
+  let (_, items) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
+  Load.of (ofRes (SourceSem.itemsRead items))
+  let model ← Load.of (ofRes (SourceSem.selectModel m items))
+  let es := model.entries.filter fun | .refines .. => false | _ => true
+  Load.of (ofRes (SourceSem.entriesRead es))
+  let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
   let action := fun (key : String) => Load.of <| do
@@ -284,19 +293,25 @@ def load (plan : Loading.Plan) (m : String) : Load Program := do
       | some (i, _) => pure i
       | none => throw (.name f.text)
     | _ => throw (.frame "refinement map")
-  let linked ← Load.of (link env ([(true, init), (true, next)] ++ (asms ++ invs ++ maps).map (false, ·)))
+  let more ← Load.of (extra.mapM (functionNamed env owner))
+  let linked ← Load.of <|
+    link env ([(true, init), (true, next)] ++ (asms ++ invs ++ maps ++ more).map (false, ·))
   let prog := { linked with defs }
   assumptions prog 0 asms
   match run prog budget [] (.call init []) with
   | .gap g => .gap g
   | .done _ true => .stop .initFault
   | .done [] false => .stop .emptyStart
-  | .done vs false => pure {
+  | .done vs false => pure ({
       scope := coverageOf plan, prog, next, invariants := invs
       state := erase defs depth (.data d), bounded := holdsRange defs 64 [] (.data d)
-      deadlock := deadlock.enabled, starts := compact vs }
+      deadlock := deadlock.enabled, starts := compact vs }, more)
 
-/-- The sole engine entry point. -/
+def load (plan : Loading.Plan) (m : String) : Load Program := do
+  let (p, _) ← loadWith plan m []
+  pure p
+
+/-- The engine entry point for models without constraints. `V11Constrain.readC` takes both. -/
 def read (g : Graph) (m : String) : Except Refusal Program :=
   let paths := g.files.map (·.path)
   if !(paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) then

@@ -39,31 +39,36 @@ theorem Tree.mem_of_has {v : V} : ∀ {t : Tree}, t.has v = true → t.Mem v
     · rename_i e; exact .inr (.inl (cmp_eq.mp e))
     · exact .inr (.inr (mem_of_has h))
 
+def Tree.every (f : V → Bool) : Tree → Bool
+  | .leaf => true
+  | .node l v r => l.every f && (f v && r.every f)
+
+theorem Tree.every_mem {f} {v : V} : ∀ {t : Tree}, t.every f = true → t.Mem v → f v = true
+  | .node l w r, h, m => by
+    simp only [Tree.every, Bool.and_eq_true] at h
+    rcases m with m | rfl | m
+    · exact every_mem h.1 m
+    · exact h.2.1
+    · exact every_mem h.2.2 m
+
 /-- This state has no failure, and the whole set holds its successors. -/
 def good (p : Program) (all : Tree) (v : V) : Bool :=
   match p.look v with
   | .ok (ws, none) => ws.all all.has
   | _ => false
 
-def clean (p : Program) (all : Tree) : Tree → Bool
-  | .leaf => true
-  | .node l v r => clean p all l && (good p all v && clean p all r)
+def clean (p : Program) (all : Tree) (t : Tree) : Bool := t.every (good p all)
 
 def Clean (p : Program) (all : Tree) (t : Tree) : Prop := clean p all t = true
 
 /-- Two proved subtrees and the state between them are a proved tree. -/
 theorem Clean.node {p all l v r} (a : Clean p all l) (b : good p all v = true)
     (c : Clean p all r) : Clean p all (.node l v r) := by
-  simp only [Clean, clean] at *
+  simp only [Clean, clean, Tree.every] at *
   simp only [a, b, c, Bool.and_self]
 
-theorem Clean.at {p all} {v : V} : ∀ {t}, Clean p all t → t.Mem v → good p all v = true
-  | .node l w r, h, m => by
-    simp only [Clean, clean, Bool.and_eq_true] at h
-    rcases m with m | rfl | m
-    · exact Clean.at (t := l) h.1 m
-    · exact h.2.1
-    · exact Clean.at (t := r) h.2.2 m
+theorem Clean.at {p all t} {v : V} (h : Clean p all t) (m : t.Mem v) : good p all v = true :=
+  Tree.every_mem h m
 
 theorem closed_safe {p : Program} {all : Tree} (starts : p.starts.all all.has = true)
     (body : Clean p all all) : p.Safe := by

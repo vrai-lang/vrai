@@ -97,16 +97,16 @@ SOURCES = [
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn one_of(t: Task) -> Bool {", "reserved name"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
-     "struct Box { r: Rational }", "rational element"),
+     "struct Box { r: Rational }", "unordered element"),
     ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
-     "struct Crate { box: Frac }", "rational element"),
+     "struct Crate { box: Frac }", "unordered element"),
     ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
-     "Low(Rational)", "rational element"),
+     "Low(Rational)", "unordered element"),
     ("a set literal of rational structs", TYPES, "literals", "[Frac { r: Rational::new(1, 2) }]",
-     "{Frac { r: Rational::new(1, 2) }}", "rational element"),
+     "{Frac { r: Rational::new(1, 2) }}", "unordered element"),
     ("a table literal with rational keys", TYPES, "literals",
      "{ 1 -> Frac { r: Rational::new(1, 2) } }", "{ Frac { r: Rational::new(1, 2) } -> 1 }",
-     "rational element"),
+     "unordered element"),
     ("one_of annotated with another type", TYPES, "choice", "let x: Int = one_of({1, 2});",
      "let x: Bool = one_of({1, 2});", "type mismatch"),
     ("one_of annotated with a width", TYPES, "choice", "let x: Int = one_of({1, 2});",
@@ -144,6 +144,59 @@ SOURCES = [
      "modules: unknown pattern field"),
 ]
 
+C = CONTROLS / "constrained.spock"
+T = CONTROLS / "texts.spock"
+GOOD = "model good {\n    init = State::zero;\n    next = State::wrap;\n    constraints = [State::small];"
+GRID = "{ (a, b) -> if a == b { 1 } else { 0 } for a: Key, b: Key }"
+
+
+def filters(name: str, setting: str, why: str) -> tuple:
+    return name, C, "good", GOOD, GOOD.replace("constraints = [State::small];", setting), why
+
+
+def body(name: str, old: str, new: str, model: str, why: str) -> tuple:
+    return name, T, model, old, new, why
+
+
+SOURCES += [
+    filters("no constraint in the list", "constraints = [];", "empty constraints"),
+    filters("a constraint that is no path", "constraints = [small];", "constraint path"),
+    filters("a constraint of another type", "constraints = [Other::small];", "constraint owner"),
+    filters("an unknown constraint", "constraints = [State::tiny];", "missing or ambiguous method"),
+    filters("a constraint that is an action", "constraints = [State::zero];", "constraint signature"),
+    filters("two constraint settings", "constraints = [State::small]; constraints = [State::small];",
+            "models: F0.Models.Error.duplicateEntry"),
+    filters("a constraint and a step constraint",
+            "constraints = [State::small]; step_constraints = [State::small];", "restricted: step_constraints"),
+    filters("a constraint and a terminal state",
+            "constraints = [State::small]; terminal = [State::small];", "restricted: terminal"),
+    filters("a constraint and an unknown setting",
+            "constraints = [State::small]; limits = [State::small];", "unknown: limits"),
+    ("a constraint that returns an Int", C, "good", "fn small(self) -> Bool {\n        self.x <= 2",
+     "fn small(self) -> Int {\n        self.x", "constraint signature"),
+    ("a constraint with a parameter", C, "good", "fn small(self) -> Bool", "fn small(self, y: Int) -> Bool",
+     "method signature"),
+    ("a constraint without rules", C, "good", "self.x <= 2", "self.x ^ 2 == 0", "operator"),
+    body("strings are compared by length", 'self.tag.len() != 3', 'self.tag < "zz"', "lengths_bad", "operator"),
+    body("strings are elements", 'self.tag.len() != 3', 'self.tag in {"a"}', "lengths_bad", "unordered element"),
+    body("strings are joined", 'self.tag.len() != 3', '(self.tag ++ "x").len() > 0', "lengths_bad", "operator"),
+    body("a character is a string", "mark: 'a'", 'mark: "a"', "lengths", "type mismatch"),
+    body("a fraction", "self.heat < 3.0", "self.heat < 3.5", "heats_bad", "float"),
+    body("a float too large to be exact", "self.heat < 3.0", "self.heat < 16777217.0", "heats_bad",
+         "inexact float"),
+    body("a float with an exponent", "self.heat < 3.0", "self.heat < 3.0e0", "heats_bad", "float"),
+    body("a float product", "self.heat < 3.0", "self.heat * 1.0 < 3.0", "heats_bad", "operator"),
+    body("a negated float", "self.heat < 3.0", "-self.heat < 3.0", "heats_bad", "negation"),
+    body("two widths of float", "self.heat < 3.0", "self.heat < self.wide", "heats_bad", "operand types"),
+    body("floats are elements", "self.heat < 3.0", "self.heat in {3.0}", "heats_bad", "unordered element"),
+    body("table keys out of order", GRID, GRID.replace("(a, b) ->", "(b, a) ->"), "grids", "table key"),
+    body("a table key that leaves out a binder", GRID, GRID.replace("(a, b) ->", "a ->"), "grids", "table key"),
+    body("a table key given twice", GRID, GRID.replace("(a, b) ->", "(a, a) ->"), "grids", "table key"),
+    body("two table binders of one name", GRID, GRID.replace("(a, b) ->", "(a, a) ->").replace("b: Key", "a: Key")
+         .replace("a == b", "a == a"), "grids", "table key"),
+    body("a computed table key", GRID, GRID.replace("(a, b) ->", "(a, A) ->"), "grids", "table key"),
+]
+
 # Models that must give no verdict, or whose failure must be reported and not missed.
 RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
         *(("runtime", m, "violation", ["step"])
@@ -153,7 +206,33 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
         ("widths", "w15", "violation", ["fault", 0]),
-        ("bounds", "natural", "violation", ["step"])]
+        ("bounds", "natural", "violation", ["step"]),
+        ("constrained", "unsatisfiable", "gap", "no start satisfies the constraints"),
+        ("constrained", "masked_deadlock", "violation", ["deadlock"]),
+        ("constrained", "order_fault", "violation", ["fault", 0]),
+        *(("nat", m, "violation", ["fault", 0]) for m in ("field", "binding", "parameter", "result")),
+        *(("nat", m, "violation", ["step"]) for m in ("action_result", "action_no_result")),
+        ("nat", "constraint_nat", "gap", "constraint faults"),
+        ("nat_constant", "constant", "violation", ["fault", 0]),
+        ("ambiguous", "ambiguous", "violation", ["false", 0]),
+        ("texts", "melt", "loads", "inexact float"),
+        *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
+                                                           "heats_equal_bad", "grids_bad")),
+        *(("texts", m, "violation", ["fault", 0]) for m in ("letters_bad", "mark_order_bad", "stairs_bad"))]
+
+# An engine report is only a hint. Each of these is one that the replay must turn down.
+STEPS = [{"state": {"x": x}} for x in (0, 1, 2)]
+WITNESSES = [
+    ("witness: intact", STEPS, "violation\t3"),
+    ("witness: a step is missing", [STEPS[0], STEPS[2]], "gap\tthe witness is no trace of the model"),
+    ("witness: the start is missing", STEPS[1:], "gap\tthe witness is no trace of the model"),
+    ("witness: it stops early", STEPS[:2], "gap\tthe witness ends in a clean state"),
+    ("witness: it is out of order", [STEPS[1], STEPS[0], STEPS[2]], "gap\tthe witness is no trace of the model"),
+    ("witness: it leaves the constraints", [*STEPS, {"state": {"x": 9}}], "gap\tthe witness is no trace of the model"),
+    ("witness: it is empty", [], "gap\tempty witness"),
+    ("witness: a field has another type", [*STEPS[:2], {"state": {"x": "2"}}], "witness: value"),
+    ("witness: a field has another name", [*STEPS[:2], {"state": {"y": 2}}], "witness: property not found: x"),
+]
 
 
 def line(out: str, message: str) -> str:
@@ -187,13 +266,13 @@ def graph(d: Path, source: Path, text: str) -> None:
     (d / "graph.json").write_bytes(data)
 
 
-def search(d: Path, model: str) -> str:
+def search(d: Path, model: str, *witness: str) -> str:
     (d / "Run.lean").write_text("import V11Search\ndef main := F0.V11.Search.main\n")
-    r = subprocess.run([LEAN, "-j1", "--run", "Run.lean", "graph.json", model, "300"], cwd=d,
+    r = subprocess.run([LEAN, "-j1", "--run", "Run.lean", "graph.json", model, "300", *witness], cwd=d,
                        capture_output=True, text=True, timeout=100,
                        env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
     (d / "search.log").write_text(r.stdout + r.stderr)
-    return r.stdout.strip()
+    return (r.stdout + r.stderr).strip()
 
 
 def data(model: str) -> str:
@@ -208,7 +287,7 @@ def model : String := "{model}"
 
 def audit(d: Path, root: str, module: str = "Control") -> bool:
     code, text = lean(d, f"{module}Audit", f"import {module}\nimport V11Audit\n"
-                      f'#eval auditRoot ``{root} [``F0.V11.read] "{root}"\n')
+                      f'#eval auditRoot ``{root} [``F0.V11.readC] "{root}"\n')
     return code == 0 and "legacy 0/0, search 0/0" in text
 
 
@@ -222,13 +301,25 @@ def source_control(spec: tuple) -> tuple[str, str, str]:
     found = search(d, model)
     if not found.startswith("refused") or (d / "cert.json").exists():
         return name, "FAILED", found
-    code, out = lean(d, "Control", data(model) + f"""
-theorem refused : refusedFor graph model {json.dumps(why)} = true := kernel_rfl%
-theorem silent : Silent graph model := silent_of_refused refused
-""")
+    # The kernel cannot evaluate a text made by `repr`, so there the search alone reports it.
+    refused = ("silent_of_unread kernel_rfl%" if why.startswith("models:") and why in found else
+               f"silent_of_refused (why := {json.dumps(why)}) kernel_rfl%")
+    code, out = lean(d, "Control", data(model) + f"\ntheorem silent : Silent graph model := {refused}\n")
     if code:
         return name, "FAILED", f"{found} (expected {why})"
     return name, "ok" if audit(d, "silent") else "FAILED", found.split("\t")[1]
+
+
+def loaded(model: str) -> str:
+    return data(model) + f"""def context : Context := ⟨program% "graph.json" "{model}", filters% "graph.json" "{model}"⟩
+theorem bound : BoundC graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
+"""
+
+
+VIOLATION = """theorem root : ViolationC graph model context.base.scope (trace% "cert.json") (failure% "cert.json") :=
+  violationC bound kernel_rfl%
+"""
+LOADS = "theorem root : ∃ c, BoundC graph model context.base.scope c := ⟨context, bound⟩\n"
 
 
 def base(source: Path, model: str) -> tuple[str, str, str]:
@@ -238,18 +329,15 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
     graph(d, source, source.read_text())
     found = search(d, model)
     kind = found.splitlines()[-1].split("\t")[0]
-    scope = "scope" if source == VALID else "program.scope"
-    text = data(model) + f'def program : Program := program% "graph.json" "{model}"\n'
-    text += "theorem bound : Bound graph model program.scope program := ⟨kernel_rfl%, rfl⟩\n"
+    text = loaded(model)
     if kind == "safe":
-        text += ('def t : Tree := tree% "cert.json"\n'
-                 "theorem root : Safe graph model program.scope := safe bound kernel_rfl% "
-                 "(kernel_rfl% : clean program t t = true)\n")
-    elif kind == "violation":
-        text += ('theorem root : Violation graph model program.scope (trace% "cert.json") '
-                 '(failure% "cert.json") := violation bound kernel_rfl%\n')
+        text += ('def t : Tree := tree% "cert.json"\ntheorem root : SafeC graph model context.base.scope := '
+                 + ("safeC bound kernel_rfl% (kernel_rfl% : Tree.every (goodC context t) t = true)\n"
+                    if "constraints" in found else
+                    "safeC_of_safe (safe (p := context.base) ⟨kernel_rfl%, rfl⟩ kernel_rfl% "
+                    "(kernel_rfl% : clean context.base t t = true))\n"))
     else:
-        text += "theorem root : ∃ p, Bound graph model program.scope p := ⟨program, bound⟩\n"
+        text += VIOLATION if kind == "violation" else LOADS
     code, _ = lean(d, "Control", text)
     good = code == 0 and audit(d, "root")
     return name, "ok" if good else "FAILED", kind
@@ -263,22 +351,50 @@ def runtime_control(spec: tuple) -> tuple[str, str, str]:
     d = OUT / safe_name(name)
     graph(d, source, source.read_text())
     found = search(d, model).splitlines()[-1].split("\t")
-    text = data(model) + f'def program : Program := program% "graph.json" "{model}"\n'
-    if kind == "gap":
-        if found != ["gap", detail] or (d / "cert.json").exists():
+    text = loaded(model)
+    if kind in {"gap", "loads"}:
+        if found[:2] != ["gap", detail] or (d / "cert.json").exists():
             return name, "FAILED", " ".join(found)
-        text += "theorem root : Silent graph model := silent_of_stuck (p := program) kernel_rfl% kernel_rfl%\n"
+        text += LOADS if kind == "loads" else (
+            "theorem root : Silent graph model := silent_of_stuck (c := context) kernel_rfl% kernel_rfl%\n")
     else:
         failure = json.loads((d / "cert.json").read_text())["failure"] if found[0] == kind else None
         if failure != detail:
             return name, "FAILED", f"{found} {failure}"
-        text += """theorem bound : Bound graph model program.scope program := ⟨kernel_rfl%, rfl⟩
-theorem root : Violation graph model program.scope (trace% "cert.json") (failure% "cert.json") :=
-  violation bound kernel_rfl%
-"""
+        text += VIOLATION
     code, out = lean(d, "Control", text)
     good = code == 0 and audit(d, "root")
     return name, "ok" if good else "FAILED", " ".join(found[:2]) if good else out[:200]
+
+
+def witness_control(spec: tuple) -> tuple[str, str, str]:
+    """The search follows a report of the engine only as far as the model does."""
+    name, steps, want = spec
+    d = OUT / safe_name(name)
+    graph(d, C, C.read_text())
+    (d / "engine.json").write_text(json.dumps({"trace": steps, "outcome": {"kind": "ok"}}))
+    found = search(d, "masked_deadlock", "engine.json").splitlines()[-1]
+    good = want in found and (d / "cert.json").exists() == want.startswith("violation")
+    return name, "ok" if good else "FAILED", found
+
+
+def theorems() -> list[tuple[str, str, str]]:
+    """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
+    d = OUT / "theorems"
+    d.mkdir()
+    for name in ("constrained", "nat"):
+        data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
+        (d / f"{name}.json").write_bytes(data)
+    text = (HERE / "V11Controls.lean").read_text()
+    names = [n for n in re.findall(r"^theorem (\w+)", text, re.M)]
+    code, out = lean(d, "V11Controls", text)
+    if code:
+        return [("theorems", "FAILED", out[:300])]
+    code, out = lean(d, "TheoremsAudit", "import V11Controls\nimport V11Audit\n" + "".join(
+        f'#eval auditRoot ``F0.V11.Controls.{n} [] "{n}"\n' for n in names))
+    seen = set(re.findall(r"AUDIT F0\.V11\.Controls\.(\w+): .* legacy 0/0, search 0/0", out))
+    return [(f"theorem: {n}", "ok" if code == 0 and n in seen else "FAILED", "audited" if n in seen else out[:200])
+            for n in names if not n.endswith("Bound")]
 
 
 # Certificate controls. Each is a statement about the accepted certificate of `guarded`, or a
@@ -335,8 +451,8 @@ def certificates() -> list[tuple[str, str, str]]:
         jobs.append((name, d, f"Proved{i}", head + statement + " := kernel_rfl%\n"))
     # The scope and the graph are part of the claim.
     jobs.append(("a claim of another scope", d, "Scope", head + """
-theorem root : ¬ Safe graph model (.projected [("symmetry", 9)] []) :=
-  (wrong_scope (p := program) kernel_rfl% (by decide)).1
+theorem root : ¬ SafeC graph model (.projected [("symmetry", 9)] []) :=
+  (wrong_scope (c := ⟨program, []⟩) kernel_rfl% (by decide)).1
 """))
     t = OUT / "trace_base"
     graph(t, VALID, VALID.read_text())
@@ -414,13 +530,15 @@ def oldShort : Old := old% "oldShort.json"
 
 def main() -> None:
     OUT.mkdir()
-    models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen")})
+    models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")})
     with ThreadPoolExecutor(7) as pool:
-        certificate = pool.submit(certificates)
+        certificate, proved = pool.submit(certificates), pool.submit(theorems)
+        witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
         runs = [pool.submit(runtime_control, s) for s in RUNS]
-        rows = [f.result() for f in bases + sources + runs] + certificate.result()
+        rows = [f.result() for f in bases + sources + runs + witnesses]
+        rows += proved.result() + certificate.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])

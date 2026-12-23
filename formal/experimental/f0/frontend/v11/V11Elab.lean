@@ -36,8 +36,8 @@ structure Env where
   funcs : List Callable
   acts : List Callable
   owner : String := ""
-  /-- Declarations with a `Rational` somewhere inside. See `holdsRational`. -/
-  rationals : List Nat := []
+  /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
+  disordered : List Nat := []
 
 abbrev Locals := List (String × Ty)
 
@@ -65,6 +65,9 @@ def unify : Nat → Ty → Ty → Option Ty
     | .never, t | t, .never => some t
     | .bool, .bool => some .bool
     | .rat, .rat => some .rat
+    | .char, .char => some .char
+    | .text, .text => some .text
+    | .float w, .float w' => if Nat.beq w w' then some (.float w) else none
     | .nat, .nat => some .nat
     | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
     | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
@@ -89,6 +92,8 @@ def sameTy : Nat → Ty → Ty → Bool
     | .never, .never | .bool, .bool | .int, .int | .nat, .nat | .rat, .rat => true
     | .range a b, .range c d => isame a c && isame b d
     | .bits s w, .bits s' w' => s == s' && Nat.beq w w'
+    | .char, .char | .text, .text => true
+    | .float w, .float w' => Nat.beq w w'
     | .data i, .data j => Nat.beq i j
     | .opt a, .opt b | .set a, .set b | .seq a, .seq b => sameTy n a b
     | .res a b, .res c d | .map a b, .map c d => sameTy n a c && sameTy n b d
@@ -126,14 +131,15 @@ def probe : Ty → Ty
   | .set .nat => .set .int
   | t => t
 
-/-- Does a declared type hold a `Rational`, also through declarations and aliases? A name on
-the way here is being searched already. A type this cannot read counts as holding one. -/
-def holdsRational (env : Env) : Nat → List String → TypeExpr → Bool
+/-- Does a declared type hold a value that `cmp` orders in its own way, also through
+declarations and aliases? `cmp` compares rationals by numerator and strings by length first. A
+name on the way here is being searched already. A type this cannot read counts as holding one. -/
+def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | 0, _, _ => true
   | n + 1, seen, .mk k _ =>
-    let go := holdsRational env n
+    let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => x.text == "Rational" || ts.any (go seen) ||
+    | .path ⟨[x], _⟩ ts => ["Rational", "String", "f32", "f64"].contains x.text || ts.any (go seen) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
         match lookup x.text env.decls, lookup x.text env.aliases with
@@ -149,21 +155,24 @@ def holdsRational (env : Env) : Nat → List String → TypeExpr → Bool
     | .range .. => false
     | _ => true
 
-def rationalDecls (env : Env) : List Nat :=
+def disorderedDecls (env : Env) : List Nat :=
   env.decls.zipIdx.filterMap fun ((x, _), i) =>
-    if holdsRational env 256 [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
+    if disordered env 256 [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
     else none
 
-/-- Rationals order by value, which `cmp` does not, so nothing that holds one can be a key or an
-element: `choose` and a fault under a quantifier depend on that order. -/
+/-- Nothing that holds a rational or a string can be a key or an element: `choose` and a fault
+under a quantifier depend on the order. Floats are left out too, though theirs would agree. -/
 def ordered (env : Env) (t : Ty) : Bool :=
-  !anyIn (fun | .rat => true | .data i => env.rationals.contains i | _ => false) depth t
+  !anyIn (fun
+    | .rat | .text | .float _ => true
+    | .data i => env.disordered.contains i
+    | _ => false) depth t
 
 def setOf (env : Env) (t : Ty) (s : Span) : M Ty :=
-  if ordered env t then pure (.set t) else no "rational element" s
+  if ordered env t then pure (.set t) else no "unordered element" s
 
 def mapOf (env : Env) (k v : Ty) (s : Span) : M Ty :=
-  if ordered env k then pure (.map k v) else no "rational element" s
+  if ordered env k then pure (.map k v) else no "unordered element" s
 
 /-- Use a value where `want` is declared. -/
 def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
@@ -214,6 +223,10 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "Int" => pure .int
         | "Nat" => pure .nat
         | "Rational" => pure .rat
+        | "Char" => pure .char
+        | "String" => pure .text
+        | "f32" => pure (.float 32)
+        | "f64" => pure (.float 64)
         | w => match fixedWidth w with
           | some (s, w) => pure (.bits s w)
           | none => no "type" s
@@ -387,6 +400,10 @@ def distinct : List String → Bool
   | [] => true
   | x :: xs => !xs.contains x && distinct xs
 
+/-- Taking a ghost field `#x` apart binds `x`. The engine refuses ghost fields. -/
+def bare (x : String) : String :=
+  match x.toList with | '#' :: cs => String.ofList cs | _ => x
+
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
 def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
   | 0, _, _ => .error .fuel
@@ -457,7 +474,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
       let rs ← (← fieldTypes env decls).mapM fun (x, t) => do
         match fs.find? (·.1.text == x) with
         | some (_, some p) => pattern env n t p
-        | some (_, none) => pure (Pat.bind, [(x, t)])
+        | some (_, none) => pure (Pat.bind, [(bare x, t)])
         | none => if rest then pure (.wild, []) else no "missing payload field" s
       pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
     | .bitVec _ => no "pattern" s
@@ -531,6 +548,17 @@ def decimal (raw : String) (s : Span) : M (Core × Ty) :=
       | _ => no "literal" s
     else no "literal" s
   | _ => no "literal" s
+
+/-- `20.0` as a float: digits, a point and zeros. A suffix, an exponent or a fraction is refused. -/
+def wholeFloat (raw : String) (w : Nat) (s : Span) : M (Core × Ty) :=
+  let (z, rest) := digits raw.toList 0
+  match rest, raw.toList.head?.any Char.isDigit with
+  | '.' :: f :: frac, true =>
+    if (f :: frac).all (· == '0') then match exact (Int.ofNat z) with
+      | .ok v => pure (.lit v, .float w)
+      | _ => no "inexact float" s
+    else no "float" s
+  | _, _ => no "float" s
 
 structure Rec where
   inf : Locals → Option Ty → Expr → M (Core × Ty)
@@ -690,6 +718,9 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | _, _ => match arithOf op, relOf op, t with
     | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
     | some .rem, _, .rat => no "operator" s
+    | some o, _, .float _ => match o with
+      | .add | .sub => return (mkOp (.floatArith o) [x, y], t)
+      | _ => no "operator" s
     | some o, _, .rat => return (mkOp (.ratArith o) [x, y], .rat)
     | some o, _, t => do
       unless t.integral do no "operator" s
@@ -705,7 +736,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let o := match o with | .rem => Arith.intRem | o => o
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
-    | _, some o, .bits _ _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .bits _ _ | _, some o, .float _ => return (mkOp (.rel o) [x, y], .bool)
     | _, some o, t => do
       unless t.integral do no "operator" s
       return (mkOp (.rel o) [x, y], .bool)
@@ -822,6 +853,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
+  | .text, "len", [] => one .len .int
+  | .text, "is_empty", [] => one .isEmpty .bool
+  | .text, "chars", [] => pure (c, .seq .char)
   | .set _, "subsets", [] => one .subsets (.set t)
   | .set (.set u), "flatten", [] => one .flatten (.set u)
   | .set (.tuple [a, b]), "closure", [] => match unify depth a b with
@@ -945,7 +979,10 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .bitVec raw => fixedLit raw s
     | .floatLit raw => match hint with
       | some .rat => decimal raw s
+      | some (.float w) => wholeFloat raw w s
       | _ => no "float" s
+    | .charLit c => pure (.lit (.int (Int.ofNat c.toNat)), .char)
+    | .strLit x => pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
     | .selfValue => match position (· == "self") (ls.map (·.1)) with
       | some i => match nth ls i with
         | some (_, t) => pure (.var i, t)
@@ -988,14 +1025,27 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let body := nest .collect steps leaf
       if ordered then pure (body, .seq t) else pure (.op .toSet [body], ← setOf env t s)
     | .mapOf key v bs => do
-      let [.mk (.mk (.path ⟨[x], _⟩) _) _ _] := bs | no "table binder" s
-      let .mk (.path ⟨[y], _⟩) _ := key | no "table key" s
-      unless x.text == y.text do no "table key" s
+      -- The key is the binder, or all binders in order in a tuple. So no key comes twice.
+      let names ← bs.mapM fun
+        | .mk (.mk (.path ⟨[x], _⟩) _) _ _ => pure x.text
+        | _ => no "table binder" s
+      let keys := match key with
+        | .mk (.path ⟨[y], _⟩) _ => [some y.text]
+        | .mk (.tuple ys) _ => if ys.length == 1 then [] else ys.map fun
+          | .mk (.path ⟨[y], _⟩) _ => some y.text
+          | _ => none
+        | _ => []
+      unless distinct names && keys == names.map some do no "table key" s
       let (steps, ls') ← r.binders env false ls bs
-      let some (_, tk) := nth ls' 0 | no "table binder" s
+      -- The last binder is variable 0.
+      let bound := ((ls'.take names.length).zipIdx.map fun ((_, t), i) => (Core.var i, t)).reverse
+      let (k, tk) ← match bound with
+        | [] => no "table binder" s
+        | [b] => pure b
+        | bs => pure (.con 0 (bs.map (·.1)), .tuple (bs.map (·.2)))
       let hv := match hint with | some (.map _ v) => some v | _ => none
       let (c, tv) ← r.inf ls' hv v
-      pure (.op .toMap [nest .collect steps (.list [.con 0 [.var 0, c]])], ← mapOf env tk tv s)
+      pure (.op .toMap [nest .collect steps (.list [.con 0 [k, c]])], ← mapOf env tk tv s)
     | .struct p [] fs base => r.structure_ env ls hint p fs base s
     | .call (.mk (.path p) _) args => do r.call env ls hint p (← plain args s) s
     | .method recv m args => do r.method env ls recv m (← plain args s) s

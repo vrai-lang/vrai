@@ -80,9 +80,9 @@ def graphFile (path : String) : IO Surface.Graph := do
   | .ok g => pure g
   | .error e => throw (.userError s!"{path}: {e}")
 
-def programFile (path model : String) : TermElabM Program := do
-  match F0.V11.read (← graphFile path) model with
-  | .ok p => pure p
+def contextFile (path model : String) : TermElabM Context := do
+  match readC (← graphFile path) model with
+  | .ok c => pure c
   | .error (.admission e) => throwError "admission: {e}"
   | .error (.gap (.construct r s)) => throwError "gap: {r} at {s.lo}"
   | .error (.gap (.frame w)) => throwError "gap: {w}"
@@ -175,7 +175,10 @@ elab "oldkey% " path:str at_:str : term => do
   return toExpr k
 
 elab "program% " path:str model:str : term => do
-  return toExpr (← programFile path.getString model.getString)
+  return toExpr (← contextFile path.getString model.getString).base
+
+elab "filters% " path:str model:str : term => do
+  return toExpr (← contextFile path.getString model.getString).filters
 
 elab "tree% " path:str : term => do return toExpr (build (← certificate path.getString).states)
 

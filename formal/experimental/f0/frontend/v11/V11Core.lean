@@ -26,6 +26,12 @@ inductive Ty where
   | range (lo hi : Int)
   | bits (signed : Bool) (width : Nat)
   | rat
+  /-- A character, as its code. -/
+  | char
+  /-- A string, as the list of its characters. -/
+  | text
+  /-- `f32` or `f64`. Only whole numbers that both hold exactly have a value: see `exact`. -/
+  | float (width : Nat)
   /-- An atom domain, struct or variant, by position in the declaration table. -/
   | data (decl : Nat)
   | opt (t : Ty)
@@ -64,6 +70,8 @@ inductive Op where
   | toMap | get | put | keys | hasKey | remove | maps
   | at | setAt | push | head | tail | slice | concat
   | proj (i : Nat)
+  /-- Only `add` and `sub` have rules. The result must be exact. -/
+  | floatArith (o : Arith)
   | ratNew | ratOf | ratArith (o : Arith) | ratRel (o : Rel) | ratFloor | ratCeil
 
 mutual
@@ -187,6 +195,19 @@ def ratArith (o : Arith) (a b c d : Int) : Res V :=
   | .mul => ratMk (a * c) (b * d)
   | .div => ratMk (a * d) (b * c)
   | .rem | .intRem => bad "rational remainder"
+
+/-! ## Floats: whole numbers up to 2^24, which `f32` and `f64` represent exactly -/
+
+/-- Sums, differences and comparisons of such numbers are exact in both widths, and there is no
+negative zero without a negation or a product. Anything else is a gap. -/
+def exact (z : Int) : Res V :=
+  if ile (-16777216) z && ile z 16777216 then .ok (.int z) else bad "inexact float"
+
+def floatArith (o : Arith) (a b : Int) : Res V :=
+  match o with
+  | .add => exact (a + b)
+  | .sub => exact (a - b)
+  | _ => bad "float operator"
 
 /-! ## Relations: sets of pairs -/
 
@@ -383,6 +404,7 @@ def apply : Op → List V → Res V
   | .slice => opSlice
   | .concat => opLists fun xs ys => .ok (.list (xs ++ ys))
   | .proj i => opProj i
+  | .floatArith o => opInts (floatArith o)
   | .ratNew => opInts ratMk
   | .ratOf => opInt fun a => .ok (.con 0 [.int a, .int 1])
   | .ratArith o => opRats (ratArith o)
@@ -453,6 +475,7 @@ def within (defs : Defs) : Nat → Ty → V → Res Bool
   | n + 1, .map k v, .list ps => allOk (within defs n (.tuple [k, v])) ps
   | _ + 1, .bool, .bool _ | _ + 1, .int, .int _ | _ + 1, .nat, .int _ => .ok true
   | _ + 1, .bits _ _, .int _ | _ + 1, .rat, .con _ _ => .ok true
+  | _ + 1, .char, .int _ | _ + 1, .float _, .int _ | _ + 1, .text, .list _ => .ok true
   | _ + 1, _, _ => bad "value shape"
 
 def typeDepth : Nat := 32
