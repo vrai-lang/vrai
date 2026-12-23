@@ -14,7 +14,7 @@ run_cmd do
   let c ← Pilot.select
   let actual := (Pilot.packet c Job.candidate).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
-  let engine := match Pilot.strategy c with
+  let engine := match Pilot.strategy c Job.candidate with
     | "tuple" => ``TupleProof.establishContext
     | "dispatch" => ``TupleProof.Dispatch.establishContext
     | "map" => ``TupleProof.FiniteMap.establishContext
