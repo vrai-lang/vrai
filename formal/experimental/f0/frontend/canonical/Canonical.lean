@@ -1,4 +1,4 @@
-import LoadingStart
+import CanonicalEval
 import SemSystemV2
 
 namespace F0.Canonical
@@ -67,14 +67,80 @@ def read (g : Graph) (m : String) : Except Refusal Context :=
     | .ready _ [] => .error (.stop .emptyStart)
     | .ready ctx xs => .ok ⟨p,m,ctx,xs⟩
 
+/-- Only previously unsupported constructs can extend a step. Keep
+completed steps (including branch faults), and never retry a fuel gap. -/
+def Context.transition (c : Context) (v : Val) : Run :=
+  match step c.ctx v with
+  | .gap (.construct "method" _) | .gap (.construct "field read" _)
+  | .gap (.construct "set difference" _) =>
+    match Loading.declarations c.plan c.ctx with
+    | .ok ds => Eval.stepWith c.ctx ds v
+    | .gap g => .gap g
+    | .fault => .gap (.frame "declarations")
+  | result => result
+
+def Context.diagnostic (c : Context) (v : Val) : Res (Option Failure) :=
+  match diagnose c.ctx v with
+  | .gap (.construct _ _) => do
+    Eval.diagnostic c.ctx (← Loading.declarations c.plan c.ctx) v (c.transition v)
+  | result => result
+
+theorem completed {c : Context} {v f} (h : diagnose c.ctx v = .ok f) :
+    c.diagnostic v = .ok f := by
+  unfold Context.diagnostic
+  rw [h]
+
+def Context.edges (c : Context) (v : Val) :=
+  match c.transition v with
+  | .done ws _ => dedup ws
+  | .gap _ => []
+
+inductive Reached (c : Context) : Val → Prop where
+  | start : v ∈ c.starts → Reached c v
+  | step : Reached c v → w ∈ c.edges v → Reached c w
+
+def Context.path (c : Context) : List Val → Prop
+  | [] => False
+  | [v] => v ∈ c.starts
+  | w :: v :: vs => c.path (v :: vs) ∧ w ∈ c.edges v
+
 def Context.Safe (c : Context) : Prop :=
-  ∀ v, Reachable c.ctx c.starts v → diagnose c.ctx v = .ok none
+  ∀ v, Reached c v → c.diagnostic v = .ok none
 
 def Context.Violation (c : Context) (tr : List Val) (f : Failure) : Prop :=
   match tr with
   | [] => False
-  | w :: rest => IsTrace c.ctx c.starts (w :: rest) ∧
-      (∀ v ∈ rest, diagnose c.ctx v = .ok none) ∧ diagnose c.ctx w = .ok (some f)
+  | w :: rest => c.path (w :: rest) ∧
+      (∀ v ∈ rest, c.diagnostic v = .ok none) ∧ c.diagnostic w = .ok (some f)
+
+theorem edges_completed {c : Context} {v f} (h : diagnose c.ctx v = .ok f) :
+    c.edges v = successors c.ctx v := by
+  unfold Context.edges Context.transition successors
+  cases eq : step c.ctx v with
+  | done => rfl
+  | gap => simp [diagnose, eq] at h
+
+theorem preserveSafe {c : Context}
+    (ok : ∀ v, Reachable c.ctx c.starts v → diagnose c.ctx v = .ok none) :
+    c.Safe := by
+  have prior : ∀ v, Reached c v → Reachable c.ctx c.starts v := by
+    intro v hv
+    induction hv with
+    | start h => exact .start h
+    | step _ edge ih =>
+      rw [edges_completed (c := c) (ok _ ih)] at edge
+      exact .step ih edge
+  exact fun v h => completed (ok v (prior v h))
+
+theorem preservePath {c : Context} : ∀ {tr}, IsTrace c.ctx c.starts tr →
+    (∀ v ∈ tr.tail, diagnose c.ctx v = .ok none) → c.path tr
+  | [], h, _ => h
+  | [_], h, _ => h
+  | _::v::vs, h, clean => by
+    refine ⟨preservePath h.1 (fun w hw => clean w ?_), ?_⟩
+    · exact List.mem_cons_of_mem _ hw
+    · rw [edges_completed (c := c) (clean v (by simp))]
+      exact h.2
 
 def Bound (g : Graph) (m : String) (scope : Coverage) (c : Context) : Prop :=
   read g m = .ok c ∧ c.coverage = scope

@@ -1,4 +1,4 @@
-"""Reconcile the two graph-bound ledgers, preserving distinct theorem families."""
+"""Reconcile the two graph-bound ledgers, using one canonical outcome per selection."""
 from collections import Counter
 import csv
 import json
@@ -14,7 +14,7 @@ from unify import FINITE, HERE, TIMES, key, read
 SOURCE = """entry model stage reason exclusions safety_scope temporal_request
             independent_replay independent_replay_ms starts pending_refinements
             graph_load finite_detail""".split()
-CLAIMS = {("Safe", "safe"), ("Violation", "violation"), ("TableResult", "safe"),
+CLAIMS = {("Safe", "safe"), ("Violation", "violation"),
           ("matchGap", "refused"), ("-", "unsupported"), ("-", "resource")}
 
 
@@ -68,22 +68,20 @@ def reconcile(row, induction, finite):
         raise ValueError(("missing controls", identity))
 
     # The historical independent trace is a consistency check only.
-    # TableResult has its own evaluation relation, even with an identical frame.
     canonical = "safe" if proved or claim == "Safe" else "violation" if claim == "Violation" else "-"
-    table = claim == "TableResult"
     overlap = "-"
     if proved and outcome == "safe":
-        overlap = "canonical+table" if table else "canonical+closure"
+        overlap = "canonical+closure"
     elif trace and outcome == "violation":
         overlap = "two replays"
     result.update(canonical_starts=induction["canonical_starts"],
                   induction_outcome="canonical" if proved else status, induction_input=strategy,
-                  induction_ms=induction["proof_ms"], finite_attempt="table safe" if table else outcome,
+                  induction_ms=induction["proof_ms"], finite_attempt=outcome,
                   finite_claim=claim, finite_closure_outcome=scope + " safe" if claim == "Safe" else "-",
                   finite_refutation_outcome=scope + " violation" if claim == "Violation" else "-",
-                  table_result_outcome=scope + " safe" if table else "-", overlap=overlap,
+                  overlap=overlap,
                   distinct_canonical_outcome=canonical,
-                  distinct_graph_bound_outcome="safe" if table else canonical,
+                  distinct_graph_bound_outcome=canonical,
                   finite_case=finite["id"], bound_detail=finite["detail"], finite_states=finite["states"],
                   **{"finite_" + t: finite[t] for t in TIMES})
     return result
@@ -101,16 +99,10 @@ def audit(path, roots):
 
 
 def check_witness(job, witness):
-    # The audited candidate records the policy that selected the Lean
-    # conclusion. A success flag alone cannot distinguish the two families.
-    policy = witness["policy"]
-    failure = witness["failure"]
-    if policy == "expanded-match-table/1" and failure is None:
-        expected = "TableResult"
-    elif policy == "canonical-finite/1":
-        expected = "Safe" if failure is None else "Violation"
-    else:
+    if witness["policy"] != "canonical-finite/1":
         raise ValueError(("unknown witness", key(job)))
+    failure = witness["failure"]
+    expected = "Safe" if failure is None else "Violation"
     omitted = ",".join(f"{k}@{i}" for k, i in witness["omitted"]) or "-"
     if (job["claim"] != expected or int(job["states"]) != len(witness["states"])
             or omitted != ",".join(x.partition(":")[0] for x in job["excluded"].split(","))
@@ -143,7 +135,9 @@ def publish(source: Path, induction: Path, finite: Path, dest: Path):
             continue
         if any(symbolic[k][f] != prior_proofs[k][f] for f in ("outcome", "selection")):
             raise ValueError(("induction regression", k))
-        if jobs[k]["claim"] != prior_jobs[k]["claim"]:
+        if jobs[k]["claim"] != prior_jobs[k]["claim"] or (
+                prior_jobs[k]["claim"] != "-" and any(
+                    jobs[k][f] != prior_jobs[k][f] for f in ("states", "outcome", "detail"))):
             raise ValueError(("finite claim drift", k))
         if result["finite_case"] != str(i):
             raise ValueError(("crossed finite case", k))
@@ -154,11 +148,11 @@ def publish(source: Path, induction: Path, finite: Path, dest: Path):
         if claim != "-":
             roots = ["Job.refused"] if claim == "matchGap" else ["Job.verified", "Job.rejects", "Job.size"]
             audit(case / "Audit.log", roots)
-        if claim in {"Safe", "Violation", "TableResult"}:
+        if claim in {"Safe", "Violation"}:
             check_witness(jobs[k], json.loads((case / "candidate.json").read_text()))
-        if claim == "TableResult":
-            audit(case / "TableAudit.log", ["Job.composed"])
     audit(induction / "InspectInduction.log", proofs)
+    outcomes = [r for r in joined if r["distinct_canonical_outcome"] != "-"]
+    print("canonical identities by scope", Counter(r["safety_scope"] for r in outcomes))
     for field in ("induction_outcome", "finite_attempt", "overlap", "table_result_outcome",
                   "distinct_canonical_outcome", "distinct_graph_bound_outcome"):
         print(field, Counter(r[field] for r in joined))

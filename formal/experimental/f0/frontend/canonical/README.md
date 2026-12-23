@@ -11,8 +11,8 @@ ends the attempt. There is no retry against a different graph or loader.
 
 ## Engine inputs
 
-Import `CanonicalEngines` and use the successful context's `ctx` and
-ordered `starts`. The following statements share `F0.Canonical.Safe` and
+Import `CanonicalEngines` and use the successful context's ordered `starts`,
+`edges` and `diagnostic`. The following statements share `F0.Canonical.Safe` and
 `F0.Canonical.Violation` on the original graph, model and coverage.
 
 * Induction uses `inductionSafe` with a `Bound g m scope c` proof,
@@ -40,6 +40,28 @@ for comparing results. The audit excludes the frozen graph reader,
 V2 graph lowering, the old loading entry point and search from the
 canonical read and PCR proof dependency closures.
 
+## Wave 5 compatibility boundary
+
+A completed source diagnosis fixes both the diagnosis (`completed`) and
+the successor list (`edges_completed`). Thus `preserveSafe` inducts on a
+canonical reachability derivation and transports safety from the previous
+context. For a violation, `preservePath` uses cleanliness at the origin of
+each edge. The same final state and failure survive. For supported inputs,
+[CanonicalAgreement](CanonicalAgreement.lean) proves both directions for
+reachability, safety and each nonempty trace with its exact failure.
+The converse is
+intentionally unavailable on gaps. For example, the old generated
+predicate could never discharge a bounded table key.
+
+`Context.transition` extends only method, field-read and set-difference
+construct gaps. `Context.diagnostic` uses the same transition and computes
+a common generated slot and the ordered requests on a construct gap.
+Fuel exhaustion stays a gap. [CanonicalEval](../semantics/CanonicalEval.lean)
+uses the resolved plan's declarations, checked destination types and
+the original action order. See [kernel controls](CanonicalRules.lean)
+for receiver identity, declaration matching, range failures, typed
+collection operations and malformed arguments.
+
 ## CP2 and CP4 evidence
 
 Run `just check OUT LANE LEAN DUMP` here with a fresh absolute output
@@ -52,8 +74,8 @@ assumptions. The interpreter scan supplies observations only.
 
 * All 50 prior selections have a kernel proof of `Compatible`. The
   equality premise reduces by reflexivity on the entire prior V2 context
-  and ordered starts. The theorem transports safety in both directions,
-  every trace and failure, and observations and diagnoses on every state.
+  and ordered starts. The theorem preserves prior safety and
+  every proved violation, including the exact trace and failure.
 * 32 additional selections have kernel proofs of `Initialized`. In
   total 82 contexts (23 full and 59 projected) have 284 starts. Seven
   refinement requests remain attached. Initialization alone establishes
@@ -72,6 +94,6 @@ assumptions. The interpreter scan supplies observations only.
   planner rejects that domain. Both refinements to `lock::main` and
   `peterson::main` remain open.
 
-The existing engine callers, signed inventories, driver and contracts
-are unchanged. Adoption requires independent review and the future
+The experimental finite and induction census consumers use this interface.
+Signed inventories, driver and contracts are unchanged. Adoption requires independent review and the future
 dependency audit and human sign-off for the selected statement.

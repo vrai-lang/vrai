@@ -3,7 +3,9 @@ import csv
 from pathlib import Path
 import sys
 
-ROOTS = """read identity initialized safe_iff violation_iff compatible inductionSafe
+ROOTS = """read Rules.tableSlot Rules.nested Rules.receiverOrder Rules.collections Rules.domains
+agreeReach agreeSafe agreeViolation
+Context.transition Context.diagnostic completed edges_completed preserveSafe preservePath identity initialized safe_iff violation_iff compatible inductionSafe
 finiteSafe finiteViolation checked Controls.positive Controls.crossed
 Controls.changedGraph Controls.missingFiles Controls.missingModel Controls.missingEntry Controls.bounds PCR.size PCR.verified
 PCR.truncated PCR.fullRejected PCR.shifted PCR.omitted""".split()
@@ -24,7 +26,9 @@ if __name__ == "__main__":
     out = Path(sys.argv[1])
     for batch, roots in names(out).items():
         imports = "import CanonicalAudit\n"
-        if batch != "Core":
+        if batch == "Core":
+            imports += "import CanonicalAgreement\n"
+        else:
             imports += f"import {batch}\n"
         checks = "".join(f"run_cmd CanonicalAudit.audit ``{n}\n" for n in roots)
         (out / f"Inspect{batch}.lean").write_text(

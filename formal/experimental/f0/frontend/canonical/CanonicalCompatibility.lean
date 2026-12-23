@@ -17,8 +17,8 @@ starts. This transports diagnostics and transitions even on unreachable states. 
 def Compatible (g : Graph) (m : String) (scope : Coverage) : Prop :=
   ∃ c p d, Bound g m scope c ∧ Frontend.Integrated.read g m = .ok p ∧
     SemSystemV2.lower p.graph m = some d ∧ load d m = .ready c.ctx c.starts ∧
-    (Safe g m scope ↔ SemSystemV2.Safe p.graph m) ∧
-    (∀ tr f, Violation g m scope tr f ↔ SemSystemV2.Violation p.graph m tr f) ∧
+    (SemSystemV2.Safe p.graph m → Safe g m scope) ∧
+    (∀ tr f, SemSystemV2.Violation p.graph m tr f → Violation g m scope tr f) ∧
     ∀ v, observe d m v = some (step c.ctx v,preds c.ctx v) ∧
       diagnoseAt d m v = some (diagnose c.ctx v)
 
@@ -40,12 +40,17 @@ theorem compatible {g m scope count} (ok : Initialized g m scope count)
         obtain ⟨rfl,rfl⟩ := eq
         refine ⟨c,p,d,h,hp,hd,hl,?_,?_,?_⟩
         · rw [safe_iff h, SemSystemV2.safe_iff hd, SourceSem.Safe, hl]
-          rfl
+          exact preserveSafe
         · intro tr f
           rw [violation_iff h, SemSystemV2.violation_iff hd]
           unfold SourceSem.Violation
           rw [hl]
-          cases tr <;> rfl
+          cases tr with
+          | nil => exact id
+          | cons v vs =>
+            intro old
+            exact ⟨preservePath old.1 old.2.1, fun w hw => completed (old.2.1 w hw),
+              completed old.2.2⟩
         · intro v
           simp [observe,diagnoseAt,hl]
 

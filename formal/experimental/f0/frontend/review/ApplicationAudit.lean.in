@@ -1,0 +1,11 @@
+import Apply
+import BoundAudit
+
+open Lean F0029.B0.V1.Inventory in
+run_cmd do
+  unless (← IO.FS.readFile "candidate.json") == (toJson Job.witness).compress do
+    throwError "candidate changed"
+  let common := [``SourceDraft.Claim, ``SourceDraft.fromCanonical, ``F0.Canonical.read,
+    ``F0.Canonical.Context.diagnostic, ``F0.Canonical.Reached, ``F0.Canonical.Context.path]
+  auditBound ``Application.finite (``Job.verified :: ``F0.Canonical.@engine@ :: common)
+  @induction@

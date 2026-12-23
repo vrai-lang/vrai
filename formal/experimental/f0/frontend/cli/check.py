@@ -1,0 +1,185 @@
+"""Private worktree pilot. Only model-independent Lean modules are cached."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+SURFACE = HERE.parents[3] / "Surface"
+GROUPS = (
+    ("../../../../Surface/Surface", "Syntax Json"),
+    ("../../../scope", "ScopeIdentity"),
+    ("../../../semantics", "SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemQuote"),
+    ("../../../f0029", "B0V1Inventory"),
+    ("../..", "F0Graph F0Input F0Fragment F0Induction F0Obligations F0Discharge"),
+    ("../admission", "Frontend Admission Projection Compatibility"),
+    ("../modules", "ModuleScope ModuleWalk ModuleResolve"),
+    ("../models", "ModelCompose"),
+    ("../census/integrated", "Integrated"),
+    ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
+    ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
+    ("../canonical", "Canonical CanonicalEngines CanonicalQuote"),
+    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
+    ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
+    ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
+                      "TupleEnum TupleEnumProof"),
+    ("../census/induction", "CanonicalInduction"),
+    (".", "Pilot"),
+)
+SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
+           HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
+
+
+class Refusal(Exception):
+    pass
+
+
+def compiler() -> Path:
+    # Resolve the repository toolchain before entering any job directory.
+    return Path(subprocess.check_output(["elan", "which", "lean"], cwd=SURFACE,
+                                        timeout=10, text=True).strip()).resolve(strict=True)
+
+
+def compile_module(lean: Path, lib: Path, job: Path, name: str) -> None:
+    env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
+    cmd = [lean, "-j1", "-s65536", "-M4096", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
+    with (job / (name + ".log")).open("wb") as log:
+        code = subprocess.run(cmd, cwd=job, env=env, timeout=45, stdout=log,
+                              stderr=subprocess.STDOUT).returncode
+    if code:
+        with (job / (name + ".log")).open("rb") as log:
+            detail = log.read(8192)
+        if any(s in detail for s in (b"heartbeats", b"out of memory", b"recursion depth")):
+            raise Refusal("resource limit")
+        raise Refusal(f"{name} failed")
+
+
+def digest(file: Path) -> str:
+    if file.is_symlink() or not file.is_file():
+        raise Refusal("stale cache")
+    return sha256(file.read_bytes()).hexdigest()
+
+
+def inventory(lib: Path, lean: Path) -> dict:
+    if lib.is_symlink() or any(p.is_symlink() for p in lib.rglob("*")):
+        raise Refusal("stale cache")
+    files = {str(p.relative_to(lib)): digest(p) for p in lib.rglob("*") if p.is_file()}
+    sources = {name: digest(path) for name, path in SOURCES.items()}
+    if set(files) != {name + ext for name in sources for ext in (".lean", ".olean")} or any(
+            files[name + ".lean"] != value for name, value in sources.items()):
+        raise Refusal("stale cache")
+    return {"compiler": str(lean), "binary": digest(lean), "files": files,
+            "sources": sources}
+
+
+def library(lean: Path) -> Path:
+    parent = Path.home() / ".cache/spock-source"
+    parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    cache = parent / sha256(str(HERE).encode()).hexdigest()
+    if not cache.exists():
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            stage = Path(tmp) / "build"
+            lib = stage / "lib"
+            (lib / "Surface").mkdir(parents=True)
+            for name, src in SOURCES.items():
+                shutil.copyfile(src, lib / (name + ".lean"))
+                compile_module(lean, lib, lib, name)
+                (lib / (name + ".log")).unlink()
+            seal = inventory(lib, lean)
+            (stage / "seal.json").write_text(json.dumps(seal))
+            stage.rename(cache)
+    lib = cache / "lib"
+    if (cache.is_symlink() or not (cache / "seal.json").is_file()
+            or json.loads((cache / "seal.json").read_text()) != inventory(lib, lean)):
+        raise Refusal("stale cache")
+    return lib
+
+
+def stage(job: Path, request: dict) -> dict[str, bytes]:
+    inputs = {
+        "graph.json": json.dumps(request["graph"], ensure_ascii=False).encode(),
+        "model": request["model"].encode(),
+        "limit": str(request["limit"]).encode(),
+        "consent": b"yes" if request["consent"] else b"no",
+        "Propose.lean": (HERE / "Propose.lean").read_bytes(),
+        "Verify.lean": (HERE / "Verify.lean").read_bytes(),
+        "Audit.lean": (HERE / "Audit.lean").read_bytes(),
+    }
+    for name, data in inputs.items():
+        (job / name).write_bytes(data)
+    return inputs
+
+
+def scope_at(job: Path) -> dict:
+    scope = json.loads((job / "scope.json").read_bytes())
+    # Lean's product associates to the right. Expose each obligation as
+    # [position, target path, mapping path] alongside the setting list.
+    scope["pending"] = [[i, target, mapping] for i, (target, mapping) in scope["pending"]]
+    return scope
+
+
+def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
+    compile_module(lean, lib, job, "Audit")
+    raw = (job / "audited.json").read_bytes()
+    if raw != (job / "packet.json").read_bytes() or any(
+            (job / name).read_bytes() != data for name, data in inputs.items()):
+        raise Refusal("evidence drift")
+    packet = json.loads(raw)
+    if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
+            (job / "scope.json").read_bytes()):
+        raise Refusal("selection drift")
+    scope = scope_at(job)
+    projected = bool(scope["omitted"])
+    if (scope["pending"] and not projected) or (projected and inputs["consent"] != b"yes"):
+        raise Refusal("projection consent required")
+    witness = packet["witness"]
+    if packet["strategy"] == "finite":
+        if not witness or witness["policy"] != "canonical-finite/1":
+            raise Refusal("noncanonical evidence")
+        if witness["failure"] is not None:
+            return dict(status="refuted", engine="finite", scope=scope,
+                        failure=witness["failure"], states=len(witness["states"]))
+        engine = "finite"
+    elif packet["strategy"] in ("dispatch", "tuple", "map") and witness is None:
+        engine = "induction"
+    else:
+        raise Refusal("strategy mismatch")
+    if projected:
+        return dict(status="verified-projected", engine=engine, scope=scope)
+    return dict(status="verified-full", engine=engine)
+
+
+def check(request: dict) -> dict:
+    lean = compiler()
+    lib = library(lean)
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        inputs = stage(job, request)
+        try:
+            compile_module(lean, lib, job, "Propose")
+            compile_module(lean, lib, job, "Verify")
+            return inspect_job(lean, lib, job, inputs)
+        except Refusal as error:
+            reason = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
+            scope = scope_at(job) if (job / "scope.json").exists() else None
+            return dict(status="unverified", reason=reason, scope=scope)
+
+
+def main() -> None:
+    try:
+        result = check(json.load(sys.stdin))
+    except Refusal as error:
+        result = dict(status="unverified", reason=str(error))
+    except subprocess.TimeoutExpired:
+        result = dict(status="unverified", reason="resource timeout")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        result = dict(status="unverified", reason="checker unavailable or malformed evidence")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

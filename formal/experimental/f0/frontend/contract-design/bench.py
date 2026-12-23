@@ -23,10 +23,10 @@ GROUPS = (
     ("../models", "ModelCompose"),
     ("../census/integrated", "Integrated"),
     ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
-    ("../semantics", "SemEvalMatch SemSystemV2"),
+    ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
     ("../canonical", "Canonical CanonicalEngines"),
     ("../finite", "FiniteCheck FiniteSearch"),
-    (".", "SourceStatement SourceAdapters"),
+    (".", "SourceStatement SourceFamily SourceAdapters"),
 )
 
 

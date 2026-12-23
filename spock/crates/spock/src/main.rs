@@ -26,6 +26,8 @@ mod proof_progress;
 mod prove;
 mod reach_cmd;
 mod source;
+#[cfg(feature = "experimental-source-certificate")]
+mod source_certificate;
 mod specs;
 mod suite;
 mod test_cmd;
@@ -185,6 +187,18 @@ struct HistoryArgs {
         .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic", "contract_feasibility"])
 )))]
 struct CheckArgs {
+    /// Experimental unsigned Lean source safety check. Requires one file and --model.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long)]
+    experimental_source_certificate: bool,
+    /// Consent to state safety with explicitly reported exclusions.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, requires = "experimental_source_certificate")]
+    experimental_allow_projection: bool,
+    /// Maximum finite proposal states (default 512).
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=512))]
+    experimental_source_limit: Option<u32>,
     #[command(flatten)]
     suite: suite::SuiteArgs,
     /// Experimental: check one local file and model, then certify the actual result with Lean.
@@ -572,6 +586,10 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-source-certificate")]
+    if args.experimental_source_certificate {
+        return source_certificate::run(&args);
+    }
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
         #[cfg(feature = "experimental-rust-evidence")]
