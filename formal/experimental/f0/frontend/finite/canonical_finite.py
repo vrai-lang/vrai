@@ -7,6 +7,7 @@ import time
 from collections import Counter
 
 import run
+import pieces
 
 coverage = runpy.run_path(str(run.HERE.parent / "canonical/jobs.py"))["coverage"]
 FIELDS = [*run.FIELDS[:5], "pending", "claim", *run.FIELDS[5:]]
@@ -21,7 +22,7 @@ def statement(witness):
             "canonical")
 
 
-def attempt(index, row, graph):
+def attempt(index, row, graph, *, indexed=False):
     d = run.OUT / f"case{index:02}"
     d.mkdir()
     (d / "graph.json").write_bytes(graph)
@@ -39,7 +40,11 @@ def attempt(index, row, graph):
     template = "Bound"
     for module, field in zip(run.LIMITS, ("search_ms", "replay_ms", "audit_ms"), strict=True):
         start = time.monotonic()
-        error = run.check(d, module, model, template, values)
+        selected = "Indexed" if indexed and template == "Bound" and module != "Audit" else template
+        if selected == "Indexed" and module == "Replay" and 256 < record["states"] <= 768:
+            error = pieces.replay(d, model, values["scope"], record["states"])
+        else:
+            error = run.check(d, module, model, selected, values)
         record[field] = round(1000 * (time.monotonic() - start))
         if error:
             if error[0] == "refused":
@@ -49,6 +54,8 @@ def attempt(index, row, graph):
             return record
         if module == "Witness":
             w = json.loads((d / "candidate.json").read_text())
+            if w["failure"] is not None:
+                indexed = False  # Use the original trace verifier.
             positions = ",".join(f"{k}@{i}" for k, i in w["omitted"]) or "-"
             if positions != ",".join(x.partition(":")[0] for x in excluded.split(",")):
                 raise ValueError(("omission drift", index))
@@ -61,13 +68,15 @@ def attempt(index, row, graph):
                       proof_ms=times[0])
         return record
     record["proof_ms"], record["controls_ms"] = times
+    if (d / "Subject.lean").exists():
+        record["proof_ms"] = int(record["proof_ms"]) + pieces.proof_ms(d, record["states"])
     record["claim"] = claim
     record["outcome"] = "safe" if w["failure"] is None else "violation"
     record["detail"] = "-" if w["failure"] is None else json.dumps(w["failure"], separators=(",", ":"))
     return record
 
 
-def main():
+def main(*, expand=False):
     rows = run.table("../census/unified/unified.tsv")
     jobs = [(i, r) for i, r in enumerate(rows) if int(r["starts"])]
     if len(rows) != 294 or len(jobs) != 84 or len({(r["entry"], r["model"]) for _, r in jobs}) != 84:
@@ -80,7 +89,8 @@ def main():
         writer = csv.DictWriter(f, fieldnames=FIELDS, restval="-", delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for i, row in jobs:
-            result = attempt(i, row, graphs[row["entry"]])
+            retry = expand and row["finite_attempt"] == "resource"
+            result = attempt(i, row, graphs[row["entry"]], indexed=retry)
             key = row["entry"], row["model"]
             if key in previous and all(str(result.get(k)) == previous[key][k]
                                        for k in ("outcome", "states", "scope", "excluded", "detail")):

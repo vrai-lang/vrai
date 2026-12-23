@@ -110,7 +110,15 @@ def check_witness(job, witness):
         raise ValueError(("witness mismatch", key(job)))
 
 
-def publish(source: Path, induction: Path, finite: Path, dest: Path):
+def check_change(prior, current, expand):
+    gained = (expand and prior["outcome"] == "resource"
+              and current["claim"] in {"Safe", "Violation"})
+    fields = ("claim",) if prior["claim"] == "-" else ("claim", "states", "outcome", "detail")
+    if not gained and any(current[f] != prior[f] for f in fields):
+        raise ValueError(("finite claim drift", key(prior)))
+
+
+def publish(source: Path, induction: Path, finite: Path, dest: Path, *, expand=False):
     rows = read(source)
     ids = list(map(key, rows))
     if len(set(ids)) != 294 or ids != list(map(key, read(HERE.parents[2] / "census/models.tsv"))):
@@ -135,10 +143,8 @@ def publish(source: Path, induction: Path, finite: Path, dest: Path):
             continue
         if any(symbolic[k][f] != prior_proofs[k][f] for f in ("outcome", "selection")):
             raise ValueError(("induction regression", k))
-        if jobs[k]["claim"] != prior_jobs[k]["claim"] or (
-                prior_jobs[k]["claim"] != "-" and any(
-                    jobs[k][f] != prior_jobs[k][f] for f in ("states", "outcome", "detail"))):
-            raise ValueError(("finite claim drift", k))
+        prior, current = prior_jobs[k], jobs[k]
+        check_change(prior, current, expand)
         if result["finite_case"] != str(i):
             raise ValueError(("crossed finite case", k))
         if result["induction_outcome"] == "canonical":

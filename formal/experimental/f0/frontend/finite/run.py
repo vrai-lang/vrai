@@ -59,7 +59,7 @@ def check(d, module, name, template="", replacements=None):
     if result.returncode == 0:
         return None
     text = log.read_text(errors="replace")
-    if template == "Bound" and module == "Witness" and "search refused: canonical match refusal" in text:
+    if template in {"Bound", "Indexed"} and module == "Witness" and "search refused: canonical match refusal" in text:
         return "refused", "canonical match admission"
     if module == "Witness" and (refusal := re.search(r"search refused: unsupported: (.*)", text)):
         return "unsupported", refusal[1]

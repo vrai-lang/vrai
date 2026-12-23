@@ -13,12 +13,36 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "canonical"))
 from jobs import coverage, rows
 
-HEADER = """import CanonicalInduction
+HEADER = """import {module}
 import CanonicalQuote
 set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 24000000
 set_option pp.maxSteps 500
+"""
+
+
+def proof(job: str, name: str, scope: str, selection: str) -> str:
+    args = f'subject {json.dumps(name)}'
+    if selection in ("scatter", "timer"):
+        family = selection.capitalize()
+        module = f"Tuple{family}Proof"
+        hint = f"def layout := (TupleProof.{family}.proposeLayout context).get (by decide +kernel)"
+        tactic = f"apply TupleProof.{family}.establish (l := layout) bound\n  {selection}_bridge"
+    else:
+        module = "CanonicalInduction"
+        hint = ""
+        tactic = f"apply TupleProof.liftCanonical bound\n  canonical_{selection} context"
+    return HEADER.format(module=module) + f"""
+namespace {job}
+def subject : Surface.Graph := inputGraph% "{job}.json"
+def context := (F0.Canonical.read {args}).toOption.get (by decide +kernel)
+theorem bound : F0.Canonical.Bound {args} {scope} context := by
+  exact ⟨rfl, by decide +kernel⟩
+{hint}
+#time theorem safe : F0.Canonical.Safe {args} {scope} := by
+  {tactic}
+end {job}
 """
 
 
@@ -62,22 +86,10 @@ def run(out: Path, lean: Path) -> None:
         if count == "0" and selection != "gap: match admission":
             raise ValueError(f"unexpected read refusal {path} {name}")
         outcome, ms = selection, "-"
-        if selection in ("tuple", "map", "dispatch"):
+        if selection in ("tuple", "map", "dispatch", "scatter", "timer"):
             job = f"Proof{i}"
             (out / f"{job}.json").write_bytes(graphs[path])
-            args = f'subject {json.dumps(name)}'
-            scope = coverage(row["exclusions"])
-            (out / f"{job}.lean").write_text(HEADER + f"""
-namespace {job}
-def subject : Surface.Graph := inputGraph% "{job}.json"
-def context := (F0.Canonical.read {args}).toOption.get (by decide +kernel)
-theorem bound : F0.Canonical.Bound {args} {scope} context := by
-  exact ⟨rfl, by decide +kernel⟩
-#time theorem safe : F0.Canonical.Safe {args} {scope} := by
-  apply TupleProof.liftCanonical bound
-  canonical_{selection} context
-end {job}
-""")
+            (out / f"{job}.lean").write_text(proof(job, name, coverage(row["exclusions"]), selection))
             log = compile_job(job)
             ms = re.findall(r"time: (\d+)ms", log)[-1]
             if "omega could not prove" in log:
