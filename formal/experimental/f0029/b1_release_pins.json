@@ -1,0 +1,51 @@
+{
+  "parent": "afb6e7354085bdb8ce0a7f9f50c0f7f0042521c2",
+  "builders": {
+    "foundation": "43a907f95f0ea6efe4a25283860bc5e8c9b909fc9964483f9d44a15bc63624b1",
+    "provider": "89d29fa7db0ce21821fa5238a68a4a64e5e6e1b6481692bb546d5d4ac9958659"
+  },
+  "bootstrap": "99d6c0db8530cf9f522b103820719bccc6632e370e8271635c69e59301b68255",
+  "provider": "02cabdba38586cd56664026cc72b27af21a72d19",
+  "contract": "vrai.b1-source/1",
+  "foundation_sources": "17fd38574f090c9bf956ffe5a0361ccca58cee261219fef5619cf711321041b3",
+  "foundation_manifest": "c168c5d225611ee0641b1adf284e07eb3c3a9fcd5ed644ddd88f64c14632bffa",
+  "frozen_manifest": "076d7ee70eb838db2bcd1e3313eac0f557c43860d9044a3dc0dcb4a0882e0558",
+  "sources": "742113a544325f80f9c1a05a05a3b4069120164225de5b916097126c09c73caf",
+  "library": "50f7d26860232f6ae48180fff3e791d59ea6192710a3418dd92e7b762cbce234",
+  "foundation_eval": {
+    "source": "842b24d868b39685b5ce90ab38038862eb4186a49f42a2803bf217bfb17d9ec3",
+    "object": "4029b8af4530852558ecda0ba48fc7cb5e19b7b37ae625ccc96d8c9a649c089c"
+  },
+  "provider_eval": {
+    "source": "6db1c69e39d4afed075d7417e7ba87b18e79d3616f785264c9d595d7c26115d2",
+    "object": "2f7a23e8108d73116eb72f7a924576dc9e973677677f36144e8d6a8c58c7fcea"
+  },
+  "leaves": {
+    "B1Select.lean": "c74027ad70dd792b1348b97b861678d05c5cfb2c5225216207f34c66237d80ad",
+    "B1Provider.lean": "9f056cc194eb4f55a796ae539860eb87ee3fddf057b01e2ac5ec316b27751edf",
+    "B1Emit.lean": "a09af27abd2fbdf78d6a2e6ec4648d2b3d3ea136b0a6c4b0b11b3f44c8799b11"
+  },
+  "tools": {
+    "python": "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac",
+    "lean": "c7da4c1b7adf0834e19aff92bf06da80172405a93f54964b4abbe820366a96de",
+    "rustc": "210df6794001b73ec3d453878707fa1e0bdcb63c427024a6e6574bbe5615a4da",
+    "lane_lean.py": "a28e3f6e12feb35da4a1e562271073f93c8074f1b8cb052363d4b65cd4d03a27",
+    "lean_guard.py": "237a7199ad051b73d93cb6789884708390d42f640e1a23941f4be64de9ab97cb",
+    "cargo_guard.py": "56e240da896cf6ce3befcd85259fe12a0a2b3d7f9f5cb6c44d2b9ac66521bfd5"
+  },
+  "frozen_tools": {
+    "spock": "52d1d1e6d8067f029db2fe91ba9f419a7405f703984915a4581ecd149296fdbb",
+    "surface_ast_dump": "bd77e94a508a2be27cdb5da20a3243b6ba911bb716887b0af9ec70f54e0ac4e9",
+    "build.txt": "c7e2c25e85e567d971f288b217c714b27f07a190dcf104eadee60430353e233d"
+  },
+  "components": {
+    "provider": "bb084d953f2a5f8aafd7c77eb10346a6f4550f75",
+    "rust": "5887646b7995aedb9724c01937ec5ae21c5a3f4b"
+  },
+  "provisioned": {
+    "guards": "/Users/vera/github/vrai/.codex-fleet/delivery-v2",
+    "python": "/Users/vera/.local/share/mise/installs/python/3.14.7/bin/python3.14",
+    "lean": "/Users/vera/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean",
+    "rustc": "/Users/vera/.rustup/toolchains/1.97-aarch64-apple-darwin/bin/rustc"
+  }
+}

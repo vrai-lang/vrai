@@ -14,6 +14,8 @@ enum Issuer {
     Recording,
     #[serde(rename = "vrai.deadlock/1")]
     Blocked,
+    #[serde(rename = "vrai.b1-source/1")]
+    Scalar,
 }
 
 #[derive(Serialize)]
@@ -41,6 +43,40 @@ struct Process {
     bytes: Vec<u8>,
 }
 
+// Unlike the wire copies, this is rebuilt solely from the retained parent.
+fn expected_identity(f: &Frozen) -> Result<Identity> {
+    let s = &f.selection;
+    let program = &f.inputs.program;
+    Identity::new(
+        f,
+        &s.entry,
+        &s.model,
+        &json!([s.model, program.consts, program.types]),
+        &settings(),
+        &f.run,
+    )
+}
+
+// For this scalar profile all range checks share a single generated predicate.
+// The sealed source projection and the execution must independently agree.
+fn generated_prefix<'a>(fields: impl Iterator<Item = &'a spock_ir::Type>) -> Result<u32> {
+    use spock_ir::Type;
+    let mut prefix = 0;
+    for field in fields {
+        match field {
+            Type::Bool | Type::Int => {}
+            Type::Range { .. } => prefix = 1,
+            _ => bail!("unexpected scalar type"),
+        }
+    }
+    Ok(prefix)
+}
+
+fn scalar_slot(occurrence: u32, delta: u32) -> Result<u32> {
+    ensure!(delta <= 1, "invalid scalar prefix");
+    occurrence.checked_add(delta).context("physical slot overflow")
+}
+
 struct Plan<'a> {
     parent: &'a Captured,
     expected: Issuer,
@@ -54,26 +90,54 @@ impl<'a> Plan<'a> {
         let ticket = f.checked_ticket()?;
         let program = &f.inputs.program;
         ensure!(
-            parent.observed.identity.run == f.run
-                && parent.observed.identity.model == f.selection.model
-                && parent.observed.identity.entry == f.selection.entry
+            parent.observed.identity == expected_identity(f)?
                 && program.model.deadlock == ticket.decision.enabled
                 && digest(&serde_json::to_value(program)?)? == parent.observed.executed_ir,
             "observation differs from retained execution"
         );
         ensure!(!has_continuation(program), "#608");
         ensure!(program.model.refinements.is_empty(), "refinement capture");
+        ensure!(ticket.decision.eligibility != Eligibility::Withheld, "no eligible provider");
+        let scalar = matches!(ticket.decision.eligibility, Eligibility::Scalar { .. });
+        if let Eligibility::Scalar { delta } = ticket.decision.eligibility {
+            let inventory = &f.inputs.inventory;
+            ensure!(
+                ticket.cover
+                    && program.model.deadlock
+                    && inventory.mandatory()
+                        == &BTreeSet::from([
+                            Mandatory::Initialization,
+                            Mandatory::TypeChecks,
+                            Mandatory::Deadlock
+                        ])
+                    && !inventory.requests().is_empty()
+                    && generated_prefix(
+                        program.state_fields().iter().map(|field| program.ty(field.ty))
+                    )? == delta,
+                "scalar inventory differs"
+            );
+        }
         let expected = match (
             &parent.observed.report.outcome,
             program.model.deadlock,
             parent.output.status.code(),
         ) {
-            (Outcome::Deadlock { .. }, true, Some(11)) if parent.permits_deadlock_replay() => {
+            (Outcome::Ok, true, Some(0)) | (Outcome::InvariantViolated { .. }, true, Some(12))
+                if scalar =>
+            {
+                Issuer::Scalar
+            }
+            (Outcome::Deadlock { .. }, true, Some(11))
+                if !scalar && parent.permits_deadlock_replay() =>
+            {
                 Issuer::Blocked
             }
             (Outcome::Ok, false, Some(0)) if ticket.cover => match ticket.decision.eligibility {
                 Eligibility::Structural => Issuer::Source,
                 Eligibility::GrammarExclusion => Issuer::Recording,
+                Eligibility::Scalar { .. } | Eligibility::Withheld => {
+                    bail!("disabled scalar policy")
+                }
             },
             (Outcome::InvariantViolated { .. }, false, Some(12))
                 if ticket.decision.eligibility == Eligibility::Structural =>
@@ -138,9 +202,23 @@ impl<'a> Plan<'a> {
                     .get(usize::try_from(*occurrence)?)
                     .context("missing occurrence")?
                     .key;
+                let physical = match (self.expected, &f.checked_ticket()?.decision.eligibility) {
+                    (Issuer::Source, Eligibility::Structural) => *occurrence,
+                    (Issuer::Scalar, Eligibility::Scalar { delta }) => {
+                        // Repeated references to one pure predicate fail at its first site.
+                        let first = f
+                            .inputs
+                            .inventory
+                            .requests()
+                            .iter()
+                            .position(|r| r.key.name.qualified() == Some(actual.as_str()));
+                        ensure!(first == Some(usize::try_from(*occurrence)?), "wrong failure site");
+                        scalar_slot(*occurrence, *delta)?
+                    }
+                    _ => bail!("wrong invariant provider"),
+                };
                 ensure!(
-                    self.expected == Issuer::Source
-                        && slot == occurrence
+                    *slot == physical
                         && name == actual
                         && *trace_states == trace.len()
                         && request.name.qualified() == Some(name.as_str())
@@ -170,9 +248,11 @@ impl<'a> Plan<'a> {
     ) -> Result<Answer> {
         let input = self.check_packet(bytes)?;
         self.parent.frozen.recheck()?;
-        self.parent.frozen.checked_ticket()?;
+        let ticket = self.parent.frozen.checked_ticket()?;
         ensure!(self.parent.check_order(&self.original)?, "#608");
+        ensure!(ticket.attempt.set(()).is_ok(), "provider already attempted");
         let process = attempt(self.expected, bytes)?;
+        self.parent.frozen.checked_ticket()?;
         self.parent.frozen.recheck()?;
         ensure!(self.check_packet(bytes)? == input, "retained packet changed");
         self.check_reply(&input, &process)
