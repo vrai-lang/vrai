@@ -98,15 +98,30 @@ def engine (g : Surface.Graph) (model path : String) (c : F0.V11.Context) :
     return .ok (⟨model,some f,tr⟩, ms)
   catch e => return .error e.toString
 
-/-- The reachable states of the Rust engine as a certificate. Nothing is explored, and only a
-    sample is examined. A search tree must be in order. Slots work in any order. -/
+/-- The states that the Rust engine kept, as a certificate. Nothing is explored, and only a
+    sample is examined. A search tree must be in order. Slots work in any order. The set says
+    whether constraints bounded it. One that disagrees with the source is dropped. -/
 def reached (model : String) (scope : Report.Scope) (c : F0.V11.Context) (j : Json) :
     IO (Option (Certificate × Nat)) := do
   let .ok states := F0.V11.Hint.engineStates j | return none
+  let bounded := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
+  if bounded == c.filters.isEmpty then return none
   if states.isEmpty || states.length > replayable then return none
   let states := if Report.route scope none states.length == .slots then states.toArray
     else states.toArray.qsort fun v w => v.cmp w == .lt
   return (← sample c.base states).map (⟨model,none,states.toList⟩, ·)
+
+/-- **Transitional.** Two exercises outside the corpus have too many states to replay and no v1.1
+    proof yet: `stock_ledger` with 70,000 units, and `simple` with eight processes. Until v1.1 has
+    symbolic induction, a v1.0.1 rule may prove a model that is past the cap, and the packet says
+    v1.0.1. A lower limit that the user asks for does not lead here, so no model that v1.1 can
+    replay gets a v1.0.1 claim. -/
+def past (g : Surface.Graph) (model : String) (scope : Report.Scope) (limit : Nat) : IO Unit := do
+  let rule := if limit < replayable then none
+    else (F0.Canonical.read g model).toOption.bind Pilot.strategy
+  match rule with
+  | some s => finish ⟨model,"v1.0.1",s.name,scope,none,0⟩
+  | none => refuse "limit: state count"
 
 def propose : IO Unit := do
   let g ← Report.input
@@ -138,35 +153,19 @@ def propose : IO Unit := do
   if let .ok c := context then
     if (found.getObjVal? "trace").isOk then
       if let .ok (cert,ms) ← engine g model "engine.json" c then return ← certify scope cert ms
-  let old := (F0.Canonical.read g model).toOption
-  let symbolic := fun (s : Pilot.Strategy) =>
-    finish ⟨model,"v1.0.1",s.name,scope,none,0⟩
-  let listed := (found.getObjVal? "certificate").isOk
-  -- That a rule applies does not mean that the model is safe. Look for a
-  -- short failure first. Finding none is no premise of the proof.
-  if let some s := old.bind Pilot.fast then
-    if let .ok c := context then
-      if !listed then
-        if let .failed tr f _ := F0.V11.Search.explore c (min limit 16) then
-          return ← certify scope ⟨model,some f,tr⟩ 0
-    return ← symbolic s
-  let fallback := fun (reason : String) => match old.bind Pilot.strategy with
-    | some s => symbolic s
-    | none => refuse reason
   let c ← match context with
     | .ok c => pure c
-    | .error why => return ← fallback s!"unsupported source: {F0.V11.Search.describe why}"
-  if filters.isEmpty then
-    -- The engine's state set saves a search too.
-    if let some (cert,ms) ← reached model scope c found then return ← certify scope cert ms
-    -- The engine passed the budget, so a search would pass it as well.
-    if (found.getObjVal? "large").isOk then return ← fallback "limit: state count"
+    | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
+  -- The engine's state set saves a search too.
+  if let some (cert,ms) ← reached model scope c found then return ← certify scope cert ms
+  -- The engine passed the budget, so a search would pass it as well.
+  if (found.getObjVal? "large").isOk then return ← past g model scope limit
   let start ← IO.monoMsNow
   match F0.V11.Search.explore c (min limit replayable) with
   | .closed vs => certify scope ⟨model,none,vs⟩ ((← IO.monoMsNow) - start)
   | .failed tr f _ => certify scope ⟨model,some f,tr⟩ 0
-  | .gap why _ => fallback s!"unsupported: {F0.V11.Search.gapText why}"
+  | .gap why _ => refuse s!"unsupported: {F0.V11.Search.gapText why}"
   | .hidden _ => refuse "hidden: the constraints exclude a state that breaks an invariant"
-  | .large _ => fallback "limit: state count"
+  | .large _ => past g model scope limit
 
 end Select

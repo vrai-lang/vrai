@@ -29,7 +29,7 @@ discharged, and `expect` never supplies evidence.
 | Semantics | Statement | Used for |
 | --- | --- | --- |
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay, with or without `constraints` |
-| `v1.0.1` | `SourceDraft.Claim` | Symbolic rules, which v1.1 does not have yet |
+| `v1.0.1` | `SourceDraft.Claim` | Transitional. A symbolic rule for a model past the cap, until v1.1 has symbolic induction |
 
 Both name the omitted settings, the constraints and the open refinements, so
 the theorem itself says what the JSON says.
@@ -50,8 +50,9 @@ Then the engine looks for a counterexample to state safety among at most
 covers. If it finds none and the model has at most 2,000 states, the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
-second search with both looks for a counterexample only. A model with
-constraints gets no state set.
+second search with both looks for a counterexample only. For a model with
+constraints the set has the states that they admit, and says that it is
+`constrained`. Lean ignores a set whose flag disagrees with the source.
 
 The answer has two uses, and neither is evidence:
 
@@ -81,16 +82,14 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 
 1. A supplied hint is replayed. Nothing is searched.
 2. A trace from the engine is replayed.
-3. If the scatter or timer rule applies, the symbolic rule is used. Replay of
-   `simple::five` in v1.1 costs minutes of kernel time, the rule seconds. A
-   rule that applies does not mean that the model is safe, so without a state
-   set from the engine a search of 16 states looks for a short counterexample.
-4. A state set from the engine is replayed. Lean does not search.
-5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
-   This is the way for models with constraints.
-6. If that ends without a result, or the engine found more states than the
-   limit, a tuple, map or dispatch rule is used if one applies. It can prove a
-   model with too many states to replay.
+3. A state set from the engine is replayed, with or without constraints. Lean
+   does not search.
+4. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
+5. **Transitional.** If the model has more than 2,000 states and a v1.0.1 rule
+   applies, the rule is used and the result says `v1.0.1`. This is for two
+   exercises outside the corpus, `simple` with N = 8 and `stock_ledger` with
+   70,000 units. A lower `--experimental-source-limit` does not lead here. The
+   path goes away once v1.1 proves both by symbolic induction.
 
 A replayed closure has at most 2,000 states, with or without constraints, and a
 search in Lean stops there too. `--experimental-source-limit` can lower this but
@@ -210,7 +209,12 @@ The CLI parses files directly.
   verifies from the engine's set in any order. A set with a missing, altered,
   repeated or shapeless state is dropped, and so is an incomplete set that fits
   in one slice. The engine exports all 599 states of
-  a model whose symmetry leaves fewer, and none for a model with constraints.
+  a model whose symmetry leaves fewer.
+* **Constrained engine states.** Under a budget of one state a small constrained
+  machine verifies from the engine's set, also reordered or with an
+  unreachable state that is closed and clean. A set without one of its states,
+  the set of the same machine without its constraint, and a set whose flag is
+  wrong or missing are ignored.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
@@ -253,9 +257,11 @@ The CLI parses files directly.
 
 No control issues a receipt.
 
-Both symbolic targets verify under a state limit of 20, and a copy of `simple`
-with N = 8 verifies unchanged. `stock_ledger::conserved` with 70,000 units has
-70,001 states, and a symbolic rule verifies it. Mutants lose the conclusion:
+`simple::five` and `real_time_hour_clock::mc` are replayed in v1.1, although a
+v1.0.1 rule applies to both. Below their 723 and 216 states a limit gives
+`limit: state count` and never the old statement. A copy of `simple` with N = 8,
+and `stock_ledger::conserved` with 70,000 units and 70,001 states, are past the
+cap. A v1.0.1 rule verifies them. Mutants lose the conclusion:
 
 | Mutant | CLI result | Symbolic rule forced |
 | --- | --- | --- |
@@ -318,8 +324,9 @@ The sixth model that was not run to the end is `flash_with_mutex::mc`, with 8,09
 states. No ledger decides it. These six have the status `not-run` in
 [corpus.tsv](corpus.tsv), which is not a result of the CLI.
 
-146 conclusions are v1.1 claims. `simple::five` and `real_time_hour_clock::mc`
-use a symbolic rule and v1.0.1. Eleven conclusions are about models with
+146 conclusions are v1.1 claims. In that run `simple::five` and
+`real_time_hour_clock::mc` used a symbolic rule and v1.0.1. They no longer do,
+see [below](#the-two-former-v101-models). [corpus.tsv](corpus.tsv) still has the old rows. Eleven conclusions are about models with
 constraints. In the v1.1 ledger four counterexamples rest on an engine trace,
 because the search alone passes its budget.
 
@@ -359,6 +366,22 @@ at a load of 143 to 165:
 The trace took 2.5 times less elapsed time, but more CPU time, because it is
 divided among processes. The closure has no speedup to report. The older version
 limits elapsed time and gave up on the busy host.
+
+#### The two former v1.0.1 models
+
+Both now have a v1.1 claim, and the corpus has no other model that could get a
+v1.0.1 one. A rule needs a model past the cap that the v1.0.1 reader accepts. Of
+the 83 corpus models past the cap it reads 10, and no rule applies to those.
+`ba7cbc8d0` and this version ran in turn, twice each, at a load of 66 to 77, with
+a warm library. Each cell has both runs:
+
+| Model | States | `ba7cbc8d0`, seconds | This version, seconds | CPU before | CPU now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `simple::five` | 723 | 4.6, 4.2 | 25.5, 19.7 | 3.1, 3.0 | 66.6, 67.7 |
+| `real_time_hour_clock::mc` | 216 | 5.1, 3.9 | 8.1, 8.7 | 3.5, 3.4 | 10.5, 10.5 |
+
+This is the price of replaying every state. Symbolic induction in v1.1 should
+win it back.
 
 A cold run, which builds the library first, had a p50 of 308.5 seconds and a
 p95 of 427.0, with several models at a time beside other work. Cold and warm results were

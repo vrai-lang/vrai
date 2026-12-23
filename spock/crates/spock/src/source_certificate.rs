@@ -72,7 +72,8 @@ enum Answer {
     Safe,
     /// The states of a counterexample, as `spock check --json` writes them.
     Unsafe(serde_json::Value),
-    /// Safe, with every reachable state, as `spock check --certificate` writes them.
+    /// Safe, with every state that the search kept ([`spock_engine::StateSet`]). Under constraints
+    /// those are the states that they admit.
     Closed(serde_json::Value),
     /// More states than a replay may hold. Safe as far as the search went, or in full.
     Large {
@@ -82,7 +83,7 @@ enum Answer {
     Unknown,
 }
 
-/// Asks the engine for a counterexample to state safety, and for the reachable states if there
+/// Asks the engine for a counterexample to state safety, and for the states it kept if there
 /// is none. Everything else that the model asks for is dropped, so a failed property can't hide
 /// a failed invariant. One search answers both, unless a reduction is needed to finish it.
 fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
@@ -94,11 +95,6 @@ fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     program.model.refinements.clear();
     let options =
         Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
-    let constrained =
-        !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
-    if constrained {
-        return verdict(&program, &spock_engine::check(&program, &options).outcome);
-    }
     // Lean replays every state, so the engine may not skip those that a symmetry or a view
     // makes equal.
     let mut whole = program.clone();
@@ -107,7 +103,7 @@ fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     let (report, states) = spock_engine::check_states(&whole, &options, limit);
     match verdict(&whole, &report.outcome) {
         Answer::Safe => match states.map(serde_json::to_value) {
-            Some(Ok(nodes)) => Answer::Closed(nodes),
+            Some(Ok(set)) => Answer::Closed(set),
             None if report.distinct > limit as u64 => Answer::Large { safe: true },
             // A state that the encoding has no form for.
             _ => Answer::Safe,
@@ -229,7 +225,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     let answer = hunt(&program, limit as usize);
     let found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
-        Answer::Closed(nodes) => json!({"certificate":{"nodes":nodes}}),
+        Answer::Closed(set) => json!({"certificate":set}),
         Answer::Large { .. } => json!({"large":true}),
         Answer::Safe | Answer::Unknown => serde_json::Value::Null,
     };
@@ -341,8 +337,15 @@ mod tests {
 
     fn states(answer: Answer) -> usize {
         match answer {
-            Answer::Closed(nodes) => nodes.as_array().unwrap().len(),
-            _ => panic!("expected every reachable state"),
+            Answer::Closed(set) => set["nodes"].as_array().unwrap().len(),
+            _ => panic!("expected every state"),
+        }
+    }
+
+    fn constrained(answer: &Answer) -> bool {
+        match answer {
+            Answer::Closed(set) => set["constrained"].as_bool().unwrap(),
+            _ => panic!("expected every state"),
         }
     }
 
@@ -362,13 +365,20 @@ mod tests {
     }
 
     #[test]
-    fn no_set_is_exported_past_the_limit_or_under_constraints() {
-        let plain = program("two_phase", "three_rms");
-        let all = states(hunt(&plain, LIMIT as usize));
-        assert_eq!(states(hunt(&plain, all)), all);
-        assert!(matches!(hunt(&plain, all - 1), Answer::Large { safe: true }));
-        let constrained = program("find_highest", "mc");
-        assert!(matches!(hunt(&constrained, LIMIT as usize), Answer::Safe));
+    fn a_set_says_whether_it_is_constrained_and_none_is_exported_past_the_limit() {
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        for (source, model, bounded) in
+            [("two_phase", "three_rms", false), ("find_highest", "mc", true)]
+        {
+            let program = program(source, model);
+            assert_eq!(!program.model.constraints.is_empty(), bounded, "{source}");
+            let answer = hunt(&program, LIMIT as usize);
+            assert_eq!(constrained(&answer), bounded, "{source}");
+            let all = states(answer);
+            assert_eq!(all as u64, spock_engine::check(&program, &options).distinct, "{source}");
+            assert_eq!(states(hunt(&program, all)), all, "{source}");
+            assert!(matches!(hunt(&program, all - 1), Answer::Large { safe: true }), "{source}");
+        }
     }
 
     /// A model that counts through `states` states and starts again.

@@ -20,6 +20,7 @@ LOST = "spock/specs/lost_update.spock"
 FAIR = "spock/specs/fair_recovery.spock"
 SIMPLE = "spock/specs/simple.spock"
 CLOCK = "spock/specs/real_time_hour_clock.spock"
+STOCK = "spock/examples/stock_ledger.spock"
 PHASES = "spock/specs/two_phase.spock"
 BARRIER = "spock/specs/barrier.spock"
 QUORUM = "spock/examples/quorum_rational.spock"
@@ -43,6 +44,9 @@ WEAK = ("all i: Proc { self.pc[i] in {B, Done} ==> self.x[i] == 1 }", "true")
 BAD_WRITE = ("self.x.update(p, 1)", "self.x.update(p, 0)")
 BAD_ROUTE = ("(p + N - 1) % N", "(p + 1) % N")
 BAD_HOUR = ("else { 1 }", "else { 0 }")
+# Instances of two sources with more states than a replay may hold: 70,001 for the ledger.
+EIGHT = ("const N = 5;", "const N = 8;")
+SEVENTY = ("const STOCK = 2;", "const STOCK = 70000;")
 COUNTER = """
 struct State {{ credit: Int }}
 impl State {{
@@ -457,8 +461,41 @@ run_cmd do
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
         print("deepest split proved", flush=True)
-        # A symmetry must not thin the set out, and a model with constraints gets none.
-        assert "certificate" not in (self.exported(FRAMES, "bounded_telemetry") or {})
+
+    def constrained_sets(self) -> None:
+        """The engine's set for a constrained model has the states that the constraints admit, and says so."""
+        text = COUNTER.format(step="self.credit + 1", bound="self.credit <= 12").replace(
+            "deadlock = false;", "constraints = [State::low];deadlock = false;")
+        (self.home / "bounded.spock").write_text(text)
+        (self.home / "unbounded.spock").write_text(text.replace("constraints = [State::low];", "").replace(
+            "credit: self.credit + 1", "credit: if self.credit < 12 { self.credit + 1 } else { 12 }"))
+        held = self.exported("bounded.spock", "counter", cwd=self.home)["certificate"]
+        free = self.exported("unbounded.spock", "counter", cwd=self.home)["certificate"]
+        assert (held["constrained"], len(held["nodes"])) == (True, 2), held
+        assert (free["constrained"], len(free["nodes"])) == (False, 6), free
+        graph = self.graph("bounded.spock", self.home)
+        # A budget of one state, so only the engine's set can give a verdict.
+        ask = lambda **edit: check.check(dict(  # noqa: E731
+            graph=graph, model="counter", consent=True, limit=1, engine=dict(certificate=dict(held, **edit))))
+        first = held["nodes"][0]
+        earlier = json.loads(json.dumps(first).replace("7", "6"))
+        assert earlier != first
+        for name, edit in [("as exported", {}), ("reordered", dict(nodes=held["nodes"][::-1])),
+                           ("with an unreachable state that is closed and clean", dict(nodes=[earlier, *held["nodes"]]))]:
+            assert ask(**edit)["status"] == "verified-full-constrained", name
+            print("constrained states,", name, "accepted", flush=True)
+        for name, edit in [("one state removed", dict(nodes=held["nodes"][:1])),
+                           ("the start removed", dict(nodes=held["nodes"][1:])),
+                           ("the unconstrained model's set", dict(nodes=free["nodes"])),
+                           ("the unconstrained model's set and flag", free),
+                           ("called unconstrained", dict(constrained=False)),
+                           ("no flag", dict(constrained=None))]:
+            assert ask(**edit)["reason"] == "limit: state count", name
+            print("constrained states,", name, "ignored", flush=True)
+        # An unconstrained model takes no set that says it is constrained.
+        asked = check.check(dict(graph=self.graph("unbounded.spock", self.home), model="counter", consent=True,
+                                 limit=1, engine=dict(certificate=dict(free, constrained=True))))
+        assert asked["reason"] == "limit: state count", asked
 
     def cap(self) -> None:
         """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
@@ -504,39 +541,41 @@ run_cmd do
         self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
         assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
 
-    def exported(self, source: str, model: str, *args: str) -> dict | None:
+    def exported(self, source: str, model: str, *args: str, cwd: Path = ROOT) -> dict | None:
         """What the binary sends to `check.py` as the engine's answer."""
         with tempfile.TemporaryDirectory(dir=self.home) as tmp:
             fake = Path(tmp) / "python3"
             fake.write_text(f"#!/bin/sh\ncat > '{tmp}/request'\n"
                             "echo '{\"status\":\"unverified\",\"reason\":\"captured\"}'\n")
             fake.chmod(0o755)
-            assert self.run(source, model, "unverified", CONSENT, *args,
+            assert self.run(source, model, "unverified", CONSENT, *args, cwd=cwd,
                             PATH=tmp + os.pathsep + os.environ["PATH"])["reason"] == "captured"
             return json.loads((Path(tmp) / "request").read_text())["engine"]
 
     def symbolic(self) -> None:
         run, home = self.run, self.home
+        # A rule applies to both corpus models here, and both are replayed in v1.1 all the same.
         assert run(SIMPLE, "five", "verified-full") == dict(
-            status="verified-full", engine="induction", semantics="v1.0.1")
-        # The limit is below both closures, so neither can be an enumeration.
-        for limit in ("1", "20"):
-            assert run(SIMPLE, "five", "verified-full", "--experimental-source-limit",
-                       limit)["engine"] == "induction"
+            status="verified-full", engine="finite", semantics="v1.1")
         denied = run(CLOCK, "mc", "unverified")
         assert denied["reason"] == "projection consent required" and denied["scope"] == CLOCK_SCOPE
-        clock = run(CLOCK, "mc", "verified-projected", CONSENT, "--experimental-source-limit", "20")
-        assert clock["scope"] == CLOCK_SCOPE and clock["engine"] == "induction"
-        # A larger instance of the same rule needs no new Lean.
-        eight = self.mutate("eight.spock", SIMPLE, ("const N = 5;", "const N = 8;"))
-        assert run(eight, "five", "verified-full", cwd=home)["engine"] == "induction"
+        assert run(CLOCK, "mc", "verified-projected", CONSENT) == dict(
+            status="verified-projected", engine="finite", semantics="v1.1", scope=CLOCK_SCOPE)
+        # A limit below the closure is no way back to the old statement.
+        for source, model, limit in [(SIMPLE, "five", "1"), (SIMPLE, "five", "722"), (CLOCK, "mc", "215")]:
+            assert run(source, model, "unverified", CONSENT, "--experimental-source-limit",
+                       limit)["reason"] == "limit: state count"
 
-        # With 70001 states the ledger is past any budget of replay, so a rule takes over.
-        stock = self.mutate("stock.spock", "spock/examples/stock_ledger.spock",
-                            ("const STOCK = 2;", "const STOCK = 70000;"))
-        large = run(stock, "conserved", "verified-projected", CONSENT, cwd=home)
-        assert large["engine"] == "induction" and large["semantics"] == "v1.0.1"
-        small = run("spock/examples/stock_ledger.spock", "conserved", "verified-projected", CONSENT)
+        # Two exercises outside the corpus are past the cap. Until v1.1 has a proof that lists no
+        # states, a v1.0.1 rule proves them, and the result says so.
+        eight = self.mutate("eight.spock", SIMPLE, EIGHT)
+        stock = self.mutate("stock.spock", STOCK, SEVENTY)
+        for source, model, status in [(eight, "five", "verified-full"), (stock, "conserved", "verified-projected")]:
+            large = run(source, model, status, CONSENT, cwd=home)
+            assert large["engine"] == "induction" and large["semantics"] == "v1.0.1"
+            assert run(source, model, "unverified", CONSENT, "--experimental-source-limit", "1999",
+                       cwd=home)["reason"] == "limit: state count"
+        small = run(STOCK, "conserved", "verified-projected", CONSENT)
         assert small["engine"] == "finite" and small["semantics"] == "v1.1"
 
         # Non-vacuity. A mutant never keeps the conclusion of the original.
@@ -593,15 +632,22 @@ run_cmd do
 
     def boundary(self) -> None:
         jobs = {}
-        for source, model in [(LOST, "one_proc"), (LOST, "two_procs"), (FAIR, "unfair_parking"),
-                              (SIMPLE, "five"), (CLOCK, "mc"), (FRAMES, "bounded_telemetry"),
-                              (FRAMES, "unchecked_drift")]:
-            job, inputs = self.job(model, source, model)
-            jobs[model] = job
+        eight = self.mutate("boundary_eight.spock", SIMPLE, EIGHT)
+        stock = self.mutate("boundary_stock.spock", STOCK, SEVENTY)
+        # Only a model past the cap still has a v1.0.1 job.
+        past = dict(cwd=self.home, engine=dict(large=True))
+        for name, source, model, how in [
+                ("one_proc", LOST, "one_proc", {}), ("two_procs", LOST, "two_procs", {}),
+                ("unfair_parking", FAIR, "unfair_parking", {}), ("eight", eight, "five", past),
+                ("stock", stock, "conserved", past), ("bounded_telemetry", FRAMES, "bounded_telemetry", {}),
+                ("unchecked_drift", FRAMES, "unchecked_drift", {})]:
+            job, inputs = self.job(name, source, model, **how)
+            jobs[name] = job
+            assert (json.loads((job / "packet.json").read_text())["semantics"] == "v1.0.1") == (how is past), name
             check.prove(self.lean, self.lib, job, inputs)
             check.inspect_job(self.lean, self.lib, job, inputs)
             log = (job / "Audit.log").read_text()
-            print(model, log.strip(), flush=True)
+            print(name, log.strip(), flush=True)
             assert log.count("(0 banned)") == 2 and "legacy 0/0, search 0/0" in log
             module, gate = GATES[json.loads((job / "packet.json").read_text())["semantics"]]
             (job / "Gate.lean").write_text(f"import Verify\nimport {module}\n{gate}\n")
@@ -609,14 +655,14 @@ run_cmd do
             count = r"Job.verified: \d+ constants .*"
             assert re.findall(count, (job / "Gate.log").read_text()) == re.findall(count, log)
 
-        for attack, source, original, donor, files, edit, why in [
-                ("altered", LOST, "two_procs", "two_procs", ["packet"], dict(failure=None), "evidence drift"),
-                ("recounted", LOST, "two_procs", "two_procs", ["packet"], dict(states=4), "evidence drift"),
-                ("crossed", LOST, "one_proc", "two_procs", ["packet", "cert"], {}, "type mismatch"),
-                ("unshown", LOST, "two_procs", "two_procs", ["cert"], dict(states=[]), "type mismatch"),
-                ("relabeled", SIMPLE, "five", "five", ["packet"], dict(strategy="timer"), "evidence drift"),
-                ("renamed", SIMPLE, "five", "five", ["packet"], dict(semantics="v1.1"), "cert.json")]:
-            job, inputs = self.job(attack, source, original)
+        for attack, source, original, donor, files, edit, why, how in [
+                ("altered", LOST, "two_procs", "two_procs", ["packet"], dict(failure=None), "evidence drift", {}),
+                ("recounted", LOST, "two_procs", "two_procs", ["packet"], dict(states=4), "evidence drift", {}),
+                ("crossed", LOST, "one_proc", "two_procs", ["packet", "cert"], {}, "type mismatch", {}),
+                ("unshown", LOST, "two_procs", "two_procs", ["cert"], dict(states=[]), "type mismatch", {}),
+                ("relabeled", eight, "five", "eight", ["packet"], dict(strategy="timer"), "evidence drift", past),
+                ("renamed", eight, "five", "eight", ["packet"], dict(semantics="v1.1"), "cert.json", past)]:
+            job, inputs = self.job(attack, source, original, **how)
             shutil.copyfile(jobs[donor] / "Verify.olean", job / "Verify.olean")
             for name in files:
                 data = json.loads((jobs[donor] / f"{name}.json").read_bytes())
@@ -691,7 +737,7 @@ def main(binary: Path, dump: Path) -> None:
         exercise = Exercise(binary, dump, Path(tmp))
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources, exercise.shared_names, exercise.parts,
-                  exercise.slots, exercise.spans, exercise.state_sets, exercise.cap]
+                  exercise.slots, exercise.spans, exercise.state_sets, exercise.constrained_sets, exercise.cap]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(g) for g in groups]:
