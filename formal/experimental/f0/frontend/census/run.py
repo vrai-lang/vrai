@@ -12,7 +12,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 F0 = HERE.parents[1]
 ROOT = F0.parents[2]
-OUT, LANE, LEAN, DUMP = map(Path, sys.argv[1:])
+OUT, LANE, LEAN, DUMP = map(Path, sys.argv[1:5])
+if sys.argv[5:] == ["--integrated"]:
+    HERE = HERE / "integrated"
+elif sys.argv[5:]:
+    raise ValueError(sys.argv[5:])
 BASE = F0 / "census"
 
 
