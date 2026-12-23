@@ -25,6 +25,7 @@ experimental-rust-evidence = ["experimental-certified-run", "spock_engine/experi
 # Upstream-compatible profile: admits struct patterns in `let`. Execution under it is unverified.
 experimental-compat-profile = ["spock_types/experimental-struct-lets"]
 experimental-diagnostics = ["spock_report/experimental-diagnostics"]
+experimental-proof-source-installed = []
 
 [dependencies]
 anyhow = "1"
