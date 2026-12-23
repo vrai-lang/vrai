@@ -1,0 +1,12 @@
+import FiniteSearch
+
+namespace Job
+open Frontend.Finite
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 4000000
+
+def subject : Surface.Graph := finiteGraph%
+def model := "@model@"
+def witness : Witness := candidate% "@model@" @fuel@
+end Job
