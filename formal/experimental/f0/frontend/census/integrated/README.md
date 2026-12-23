@@ -1,4 +1,4 @@
-# Integrated safety census, CP3–4
+# Integrated safety census with scalar dispatch
 
 The [adapter](Integrated.lean) feeds the exact selection through
 `Frontend.pipeline`. Multi-file graphs and units with imports or Spec
@@ -27,32 +27,64 @@ Lean 4.37 can evaluate the fixture but kernel reduction gets stuck in the
 linker on string operations. Minimal examples include reduction by rfl of
 `"origin".splitOn "::" = ["origin"]` and `"origin".contains '/' = false`.
 No imported or Spec-dependent model reached tuple extraction admission.
-All eight induction attempts use the original exported graph, including
-successful admission as an explicit kernel obligation.
+All 24 attempts start with a kernel check of admission on the original
+export. Seven successes use the existing integrated safety theorem.
+
+## Scalar dispatch and the statement boundary
+
+The frozen source evaluator has no match case. For the other 16 successes
+[the theorem](Dispatch.lean.in) binds the integrated read to
+[Dispatch.Safety](../../../generic/TupleEnumProof.lean). This proves
+`SourceSem.Safe` on a graph with the selected match elaborated to ordered
+equality tests. There is no equivalence theorem for a raw match or Rust
+execution. The canonical safety proof count stays at seven.
+
+[Extraction](../../../generic/TupleEnum.lean) requires a single Bool,
+checked Int or nullary variant field (up to 32 constructors), distinct
+typed patterns and either complete coverage or a final wildcard.
+Choices and positional calls expand with a depth budget of 32. The kernel
+checks every start and equates the raw step on a symbolic field value to
+the ordered plan, including duplicates, disabled alternatives and the
+fault flag. Induction checks field validity, absence of faults and gaps,
+and progress when deadlock checking is enabled. These 16 inputs have no
+state predicates. No result establishes a temporal or fairness request.
+
+Of 23 proofs, four canonical proofs and one elaborated proof (plant) have
+no exclusions. One canonical proof excludes only an inductive hint. The
+other 17 are state-only projections (two canonical, 15 elaborated).
+The table records the exact exclusions separately from the proof input.
+
+[Controls](../../../generic/TupleEnumControls.lean) prove direct Bool and
+constructor comparisons on unmodified synthetic inputs. Six negative
+groups check invalid scalar encodings, a duplicate arm leaving a constructor
+uncovered, an omitted alternative, a disabled guard treated as enabled,
+reversed alternatives and a fault alongside a successful alternative.
 
 ## Counts
 
 The 166 source and graph hashes and 294 ordered identities match the
-[frozen inventory](../../../census/). All nine previous loads survive.
-The 41 additional loads came from model base (19), model entry (16) and
-declaration (6) refusals. No original multi-file refusal reached a load.
+[frozen inventory](../../../census/). All 50 integrated loads survive.
 
-| Stage | Frozen | Admission alone | Integrated |
-| --- | ---: | ---: | ---: |
-| Loaded with starts | 9 | 25 | 50 |
-| Extraction admitted | 4 | 7 | 8 |
-| Proved state safety | 4 | 7 | 7 |
-| Unsupported | 290 | 287 | 286 |
-| Induction unresolved before replay | 0 | 0 | 1 |
-| Independently replayed violations | 0 | 0 | 1 |
-| Still unresolved after replay | 0 | 0 | 0 |
-| Resource-limited | 0 | 0 | 0 |
+| Stage | Integrated at 96e819429 | With scalar dispatch |
+| --- | ---: | ---: |
+| Loaded with starts | 50 | 50 |
+| Extraction admitted | 8 | 24 |
+| Canonical safety | 7 | 7 |
+| Elaborated safety | 0 | 16 |
+| Unsupported | 286 | 270 |
+| Induction unresolved before replay | 1 | 1 |
+| Independently replayed violations | 1 | 1 |
+| Still unresolved after replay | 0 | 0 |
+| Resource-limited | 0 | 0 |
 
-The 286 unsupported identities split into 119 frontend refusals, 125
-source load gaps and 42 extraction refusals. A schema gap accounts for
-37 of the 42. Four have a next-state match and one uses a local binding
-in a choice arm. The finite-map schema also refused all 42.
-[Scan.lean](Scan.lean) diagnoses these only after both extractors fail.
+The 270 unsupported identities split into 119 frontend refusals, 125
+load gaps and 26 extraction refusals. [Scan](Scan.lean) retains the
+original tuple and map diagnostics after all strategies refuse.
+Dispatch covers 12 of the 24 field targets and all four fair_recovery
+identities. Six remaining field targets have multiple fields
+(history_idioms and pcr_clean), five use random actions (retry_delivery
+and retrying_delivery), and ab_correctness uses a Bit range alias with
+atom fields. Neither corpus Bool target proved.
 
 Only lost_unit failed induction. Its two arithmetic subgoals did not
 close. The independent [kernel replay](Replay.lean) checks the original
@@ -65,10 +97,11 @@ failed attempt. No reachable-state enumeration is used.
 ## Reproduction
 
 Use this directory's `just cold OUT LANE LEAN DUMP` with a fresh private
-absolute output path under /private/tmp, the Lean guard, Lean 4.37.0 and
+absolute output path, the Lean guard, Lean 4.37.0 and
 ast_dump. Alternatively use `just run OUT LANE LEAN DUMP` with an existing
-map-induction build of the same base. This run reused the frozen 62-module
-build from 0d7a6075e and rebuilt all frontend dependencies. The original
+map-induction build of the same base. This measurement reused the
+compiled dependencies from 96e819429, built the three new modules and
+reran the corpus, replay and audit. The original
 admission-only recipe still selects its own templates.
 
 The raw induction table is models.tsv in OUT. The joined report is
@@ -78,20 +111,37 @@ legacy dependency closures. Timings are single observations.
 
 ## Final run
 
-All 24 audited roots used only propext, Classical.choice and Quot.sound.
-Both legacy dependency counts were zero for every root. The seven safety
-proofs had 1126 imports each and the independent replay had 1114.
+All 50 audited roots used only propext, Classical.choice and Quot.sound.
+Both legacy dependency counts were zero for every root. The seven canonical
+proofs had 1126 imports each. Each dispatch proof had 6840 constants and
+1128 imports.
 
-| Identity | Induction | ms | Excluded entries | Replay ms |
-| --- | --- | ---: | --- | ---: |
-| stock_ledger::conserved | proved | 3711 | inductive@6 | - |
-| stock_ledger::lost_unit | unresolved | 7781 | inductive@6,expect@8 | 814 |
-| asynch_interface::three_data | proved | 3721 | - | - |
-| hour_clock::hc | proved | 2880 | - | - |
-| hour_clock::hc2 | proved | 3078 | step_properties@2 | - |
-| hour_clock::live | proved | 3327 | fairness@2,properties@3 | - |
-| tcommit::three_rms | proved | 4306 | - | - |
-| two_phase_handshake::mc | proved | 2912 | - | - |
+| Identity | Induction | Input | ms | Excluded entries | Replay ms |
+| --- | --- | --- | ---: | --- | ---: |
+| lease_deadline::two_changes | proved | dispatch | 1060 | properties@2 | - |
+| lease_deadline::one_change | proved | dispatch | 1105 | properties@2,expect@3 | - |
+| recovery_routes::every_site_recoverable | proved | dispatch | 973 | properties@2 | - |
+| recovery_routes::can_wait_forever | proved | dispatch | 1054 | properties@2 | - |
+| recovery_routes::recovery_not_inevitable | proved | dispatch | 1127 | properties@2,expect@3 | - |
+| signed_release::reviewed_release | proved | dispatch | 1059 | properties@3 | - |
+| signed_release::unsigned_release | proved | dispatch | 1428 | properties@3,expect@4 | - |
+| stock_ledger::conserved | proved | canonical | 4100 | inductive@6 | - |
+| stock_ledger::lost_unit | unresolved | - | 15010 | inductive@6,expect@8 | 880 |
+| asynch_interface::three_data | proved | canonical | 5057 | - | - |
+| fair_recovery::plant | proved | dispatch | 980 | - | - |
+| fair_recovery::ordinary | proved | dispatch | 876 | properties@3 | - |
+| fair_recovery::fair | proved | dispatch | 1026 | fairness@3,properties@4 | - |
+| fair_recovery::unfair_parking | proved | dispatch | 902 | fairness@3,properties@4,expect@5 | - |
+| hour_clock::hc | proved | canonical | 2674 | - | - |
+| hour_clock::hc2 | proved | canonical | 2631 | step_properties@2 | - |
+| hour_clock::live | proved | canonical | 3225 | fairness@2,properties@3 | - |
+| recovery_choices::recoverable | proved | dispatch | 1535 | properties@3 | - |
+| recovery_choices::no_rollback | proved | dispatch | 1279 | properties@3,expect@5 | - |
+| recovery_choices::may_retry_forever | proved | dispatch | 1399 | properties@3,expect@5 | - |
+| shipping_history::signed_orders | proved | dispatch | 1216 | properties@3 | - |
+| shipping_history::missing_signoff | proved | dispatch | 1329 | properties@3,expect@5 | - |
+| tcommit::three_rms | proved | canonical | 5174 | - | - |
+| two_phase_handshake::mc | proved | canonical | 3205 | - | - |
 
 ## First refusal by stage
 
@@ -130,11 +180,8 @@ proofs had 1126 imports each and the independent replay had 1114.
 | Load | construct: union | 1 |
 | Load | construct: set element | 1 |
 | Load | construct: destination type | 1 |
-| Extraction | tuple: field Stage / map: schema | 9 |
 | Extraction | tuple: field Map / map: schema | 9 |
-| Extraction | tuple: field Phase / map: schema | 5 |
-| Extraction | tuple: next match / map: schema | 4 |
-| Extraction | tuple: field Route / map: schema | 3 |
+| Extraction | tuple: field Stage / map: schema | 5 |
 | Extraction | tuple: field Status / map: schema | 3 |
 | Extraction | tuple: field Seq / map: schema | 2 |
 | Extraction | tuple: field Set / map: schema | 2 |

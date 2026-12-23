@@ -1,0 +1,12 @@
+type Mode = | Idle | Active
+struct Flag { on: Bool }
+impl Flag {
+    action init() -> Flag { Flag { on: false } }
+    action flip(self, b: Bool) -> Flag { Flag { on: b } }
+    action next(self) -> Flag {
+        if self.on == false {
+            any { self, any { self.flip(true), self } }
+        } else { self.flip(false) }
+    }
+}
+model flags { init = Flag::init; next = Flag::next; }

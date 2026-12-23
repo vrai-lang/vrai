@@ -1,3 +1,4 @@
+import TupleEnum
 import Integrated
 import MapRead
 import Surface.Json
@@ -57,7 +58,9 @@ def classify (g : Graph) (m : String) : String × String × String :=
     | .stop _ => ("stop","load stop",note)
     | .ready c starts =>
       if (TupleProof.read p.graph m none).isSome || (TupleProof.FiniteMap.readMap p.graph m).isSome
-      then ("admitted","-",note) else ("loaded","tuple: " ++ tupleGap c starts ++ " / map: " ++ mapGap c starts,note)
+      then ("admitted","-",note)
+      else if (TupleProof.Dispatch.read p.graph m).isSome then ("admitted","dispatch",note)
+      else ("loaded","tuple: " ++ tupleGap c starts ++ " / map: " ++ mapGap c starts,note)
 
 #eval show IO Unit from do
   for line in (← IO.FS.lines "graphs") do
