@@ -223,6 +223,13 @@ def own_char(name: str, old: str, new: str, why: str) -> tuple:
     return name, CONTROLS / "own_char.spock", "words", old, new, why
 
 
+HALVES = "self.sum.den == 2"
+
+
+def own_rational(name: str, new: str, why: str, old: str = HALVES) -> tuple:
+    return name, CONTROLS / "own_rational.spock", "halves", old, new, why
+
+
 def saturate(name: str, new: str, why: str) -> tuple:
     return name, CONTROLS / "widths.spock", "w42", SATURATE, new, why
 
@@ -269,8 +276,29 @@ SOURCES += [
     own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "reserved name"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
-    own_char("an own type Rational", "type Char = 0..SIZE;",
+    own_char("an own alias Rational", "type Char = 0..SIZE;",
              "type Char = 0..SIZE;\ntype Rational = 0..SIZE;", "reserved name"),
+    own_char("an own variant type Rational", "type Char = 0..SIZE;",
+             "type Char = 0..SIZE;\ntype Rational = | Half | Whole;", "reserved name"),
+    own_rational("a built-in rational beside an own Rational", "Rational::new(1, 2) == Rational::new(1, 2)",
+                 "reserved name"),
+    own_rational("an Int made rational beside an own Rational", "Rational::from_int(1) == Rational::from_int(1)",
+                 "reserved name"),
+    own_rational("to_rational beside an own Rational", "self.sum.num.to_rational() == self.sum.num.to_rational()",
+                 "reserved name"),
+    own_rational("a decimal beside an own Rational", "0.5 == 0.5", "reserved name"),
+    own_rational("a decimal for an own Rational", "State { sum: 0.5, seen: {HALF} }", "reserved name",
+                 "State { sum: HALF, seen: {HALF} }"),
+    own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "reserved name"),
+    own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
+    own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
+    own_rational("an own Rational that holds a string", 'den: Int,\n    name: String,\n}\n\n'
+                 'const HALF: Rational = Rational { num: 1, den: 2, name: "a" };', "unordered element",
+                 "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
+    ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
+     "graph identity"),
+    ("a test inside a model", CONTROLS / "driven.spock", "steady", "invariants = [State::small];",
+     "invariants = [State::small]; test = steady_run;", "unknown: test"),
     saturate("saturating arithmetic on an Int", "self.x.saturating_add(5) == 255 &&", "method"),
     saturate("saturating arithmetic on two types", "self.u.saturating_add(self.i) == 255 &&", "type mismatch"),
     saturate("a saturating quotient", "self.u.saturating_div(5) == 255 &&", "method"),
@@ -378,6 +406,7 @@ SOURCES += [
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
+                 ("own_rational", "halves"), ("driven", "steady"),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -408,6 +437,9 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_ok", "not_ok", "violation", ["false", 0]), ("own_ok", "answered", "violation", ["false", 0]),
         ("own_char", "large_letter", "violation", ["false", 1]),
         ("own_char", "leaves", "violation", ["false", 0]),
+        ("own_rational", "too_big", "violation", ["false", 0]),
+        ("own_rational", "not_one", "violation", ["false", 0]),
+        ("driven", "climbs", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
@@ -581,7 +613,7 @@ def theorems() -> list[tuple[str, str, str]]:
     """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
     d = OUT / "theorems"
     d.mkdir()
-    for name in ("constrained", "nat", "terminal", "omitted", "stepped", "linked"):
+    for name in ("constrained", "nat", "terminal", "omitted", "stepped", "linked", "driven"):
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
     text = (HERE / "V11Controls.lean").read_text()

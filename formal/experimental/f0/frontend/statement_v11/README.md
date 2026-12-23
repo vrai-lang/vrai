@@ -21,6 +21,12 @@ receipt or policy accepts it.
 `terminal` and `deadlock = false` are neither omitted nor constraints. They are
 part of the model that the outcome is about, like its invariants.
 
+A `test` item is not in `scope` either. It is a declaration of the source beside
+its models, not a setting of one. It tells a driver how to run a model against
+an implementation, and a claim says nothing about such a run, whatever the test
+expects. `graph` still holds every `test` as it is written. Only the loader
+passes over them.
+
 Parsing and type checking of the source text are not part of a claim.
 
 | Theorem | Says |

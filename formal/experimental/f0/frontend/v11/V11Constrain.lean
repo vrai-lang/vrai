@@ -488,9 +488,9 @@ theorem ofRes_ok {α} {x : Res α} {a} (h : Load.of (ofRes x) = .ok a) : x = .ok
 
 /-- The environment and the state type in which the loader reads the predicates of model `m`. -/
 def Reads (plan : Plan) (m : String) (env : Env) (owner : String) : Prop :=
-  ∃ path items model consts e s o n,
-    entryItems plan.view.graph = .ok (path, items) ∧ selectModel m items = .ok model ∧
-    environment items (entriesOf model) = .ok (consts, env) ∧
+  ∃ path all items model consts e s o n,
+    entryItems plan.view.graph = .ok (path, all) ∧ all.filter (!isTest ·) = items ∧
+    selectModel m items = .ok model ∧ environment items (entriesOf model) = .ok (consts, env) ∧
     setting (entriesOf model) "init" = some (e, s) ∧ pair e = some (o, n) ∧ o.text = owner
 
 /-- The function `i` of the environment is compiled into the table that the program runs. -/
@@ -508,7 +508,7 @@ theorem loadWith_reads {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
       extra.mapM (fun (kind, name) => predicateNamed env owner name kind) = .ok is ∧
       ∀ i ∈ is, Compiles env p i := by
   unfold loadWith at h
-  obtain ⟨⟨path, items⟩, unit, h⟩ := Load.bind_ok h
+  obtain ⟨⟨path, all⟩, unit, h⟩ := Load.bind_ok h
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   obtain ⟨model, chosen, h⟩ := Load.bind_ok h
   obtain ⟨_, _, h⟩ := Load.bind_ok h
@@ -532,7 +532,7 @@ theorem loadWith_reads {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
     · exact (Prod.mk.inj (Except.ok.inj first)).1
     · cases first
   obtain ⟨e, s, o, n, set, path', same⟩ := owned
-  refine ⟨env, owner, ⟨path, items, model, consts, e, s, o, n, ofRes_ok unit, ofRes_ok chosen,
+  refine ⟨env, owner, ⟨path, all, _, model, consts, e, s, o, n, ofRes_ok unit, rfl, ofRes_ok chosen,
     scope, set, path', same⟩, ?_⟩
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction

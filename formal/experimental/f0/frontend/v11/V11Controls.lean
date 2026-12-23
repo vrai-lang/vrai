@@ -7,8 +7,8 @@ import SourceStatementV11
 # Ways a constraint, a terminal state, an omission or a witness could hide a failure
 
 Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock`,
-`omitted.spock` or `linked.spock`, through the reader that the corpus uses, and step constraints for models
-of `stepped.spock`. A few more predicates of that file are put in force through the loader alone.
+`omitted.spock`, `linked.spock` or `driven.spock`, through the reader that the corpus uses, and step
+constraints for models of `stepped.spock`. A few more predicates of that file are put in force through the loader alone.
 `controls.py` compiles this beside the exported graphs.
 -/
 
@@ -512,6 +512,37 @@ theorem terminal_no_omission {i rest ks pending out} :
     ¬ Claim ending "ends" (.Projected ("terminal", i) rest) ks pending out := by
   intro h
   cases (claim_constraints h ends_claim).1
+
+/-! ## A `test` is no part of a model, and stays in the graph that a claim is about -/
+
+def driving : Surface.Graph := inputGraph% "driven.json"
+def steady : Program := program% "driven.json" "steady"
+def climbs : Program := program% "driven.json" "climbs"
+
+/-- The graph without its tests. -/
+def untested (g : Surface.Graph) : Surface.Graph :=
+  { g with files := g.files.map fun f => { f with ast.items := f.ast.items.filter (!isTest ·) } }
+
+theorem steadyBound : Bound driving "steady" .full steady := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem climbsBound : Bound driving "climbs" .full climbs := ⟨kernel_rfl%, kernel_rfl%⟩
+
+/-- The same model without the tests runs the same program. -/
+theorem tests_unread : Bound (untested driving) "steady" .full steady := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem steady_claim : Claim driving "steady" .Full [] (pendingOf driving "steady") .safe :=
+  claim (coverage := .full) kernel_rfl% (safeC_of_safe
+    (safe steadyBound (all := three) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+/-- The plan has all items of the source, the two tests too. -/
+theorem tests_kept : (admit driving "steady").toOption.map (fun p =>
+      ((p.source.files.flatMap (·.ast.items)).countP isTest,
+        (p.canonical.files.flatMap (·.ast.items)).countP isTest)) = some (2, 2) := by
+  decide +kernel
+
+/-- `expect = diverges` in a test excuses nothing. -/
+theorem climbs_no_safe : ¬ Safe driving "climbs" .full := fun s =>
+  exclusive s (violation (tr := [at' 2, at' 1, at' 0]) (f := .predicateFalse 0) climbsBound
+    kernel_rfl%)
 
 /-! ## An omission is always named, an empty one too -/
 

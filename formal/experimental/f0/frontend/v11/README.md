@@ -200,10 +200,16 @@ So a claim says nothing about them, not even that they are well formed.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok`, or its own type alias `Char`. The built-in
-  meaning then goes away: a `Result` or `?` beside an own `Ok`, or a character
-  or string beside an own `Char`, is refused where the model reaches it. Rust
-  would decide by the expected type.
+- A source's own constructor `Ok`, its own type alias `Char` or its own struct
+  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside an
+  own `Ok`, a character or string beside an own `Char`, or a decimal,
+  `Rational::new`, `Rational::from_int` or `to_rational` beside an own
+  `Rational`, is refused where the model reaches it. Rust would decide by the
+  expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has
+  no order, and a set may hold it.
+- `test` items beside the models of a single file. They tell a driver how to run
+  a model, so no model reads them. The plan and the claim keep the graph with
+  its tests. In a source of several files both linkers still refuse them.
 - Ghost fields `#x`, and struct patterns that take them apart.
 - Refinement maps are elaborated at load, so a map without a meaning refuses
   the model. The refinement itself is still pending and stays in the scope.
@@ -245,7 +251,7 @@ over it. They stay, and are not proved again.
   pattern in a `let`, ghost fields, `let n: Nat = e?;` where `e` holds an `Int`,
   or a malformed `fairness`.
 - A declaration may not take a built-in name, such as `one_of` or `Result`,
-  except `Ok` and `Char` as described above.
+  except `Ok`, `Char` and `Rational` as described above.
 
 ## Checks
 
@@ -276,7 +282,8 @@ any scope. A changed certificate or engine trace must fail its check or be
 rejected by Lean. `V11Controls.lean` has the ways a constraint could hide a
 failure: an unsatisfiable one, a bad state it excludes, a masked deadlock,
 evidence borrowed from another model, and a step constraint that faults on one
-of several steps to the same state. It has the same for `terminal`: a bad
+of several steps to the same state. It shows that a `test` changes no program and
+excuses no failure. It has the same for `terminal`: a bad
 terminal state, a certificate that stops at one, and a program without the
 predicate. It also shows that no claim can leave out an empty list or
 `rankings`. Each is refuted by a theorem.

@@ -275,11 +275,19 @@ def environment (items : List Item) (es : List ModelEntry) : Load (List Given ×
 def entriesOf (model : ModelItem) : List ModelEntry :=
   model.entries.filter fun | .refines .. => false | _ => true
 
+/-- A `test` tells a driver how to run a model against an implementation. It is no declaration that a
+model could use, and no setting of one. -/
+def isTest : Item → Bool
+  | .test _ => true
+  | _ => false
+
 /-- Load a model, and compile further predicates of its state into the same function table. The
 result gives their indices in order. `extra` has the constraints a model lists, by kind and name. -/
 def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × String)) :
     Load (Program × List Nat) := do
-  let (_, items) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
+  let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
+  -- The plan keeps every item, so a claim is still about the graph as written.
+  let items := all.filter (!isTest ·)
   Load.of (ofRes (SourceSem.itemsRead items))
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := entriesOf model
