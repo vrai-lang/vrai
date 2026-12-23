@@ -1,10 +1,19 @@
 import Pilot
 import V11Search
+import V11Hint
 
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
 namespace Select
 open Lean
 open F0.V11 (Certificate)
+
+/-- The states that a search in Lean may visit, and that a replay with constraints may hold. -/
+def searchable : Nat := 4200
+/-- The states that a closure without constraints may hold. -/
+def replayable : Nat := 60000
+
+/-- Rough kernel seconds per millisecond of the interpreter. It only divides work. -/
+def rate : Float := 0.03
 
 def refuse {α} (reason : String) : IO α := do
   IO.FS.writeFile "refusal" reason
@@ -13,35 +22,90 @@ def refuse {α} (reason : String) : IO α := do
 def write (name : String) (j : Json) : IO Unit := IO.FS.writeFile name j.compress
 
 /-- Write the packet, and a plan that only divides the kernel's work. -/
-def finish (p : Report.Packet) (ms : Nat := 0) : IO Unit := do
+def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := []) : IO Unit := do
   write "packet.json" (toJson p)
-  write "plan.json" (.mkObj [("semantics",p.semantics), ("safe",p.failure.isNone),
-    ("constrained",!p.scope.constraints.isEmpty), ("states",p.states), ("ms",ms)])
+  let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
+    ("constrained",!p.scope.constraints.isEmpty), ("states",p.states), ("ms",ms)]
+  write "plan.json" (.mkObj (plan ++ more))
 
-def certify (model : String) (scope : Report.Scope) (c : Certificate) (ms : Nat) : IO Unit := do
-  write "cert.json" c.toJson
-  finish ⟨model,"v1.1","replay",scope,c.failure,c.states.length⟩ ms
+/-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
+    smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
+    if that is more than a grain, because `table` names nothing below one. -/
+partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
+  let seconds := ms.toFloat * rate
+  let each := max 2.5 (min 8 (seconds / 48))
+  if depth < 10 && seconds / (2 ^ depth).toFloat > each &&
+      (states + 1) / 2 ^ depth - 1 > F0.V11.Fast.grain then
+    depthFor states ms (depth + 1)
+  else depth
+
+/-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
+    clean. -/
+def sample (p : F0.V11.Program) (states : Array F0.V11.V) (most : Nat := 40) : IO (Option Nat) := do
+  let n := states.size
+  let few := (List.range most).filterMap fun i => if i < n then states[i * n / min n most]? else none
+  let start ← IO.monoMsNow
+  for v in few do
+    let .ok (_, none) := p.look v | return none
+  return some (((← IO.monoMsNow) - start + 1) * n / max 1 few.length)
+
+/-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
+def slots (model : String) (depth first count : Nat) : IO Unit := do
+  try discard <| F0.V11.Hint.writeSlots "graph.json" model depth first count
+  catch e => refuse s!"no closure: {e}"
+
+def certify (scope : Report.Scope) (cert : Certificate) (ms : Nat) : IO Unit := do
+  write "cert.json" cert.toJson
+  let n := cert.states.length
+  let route := Report.route scope cert.failure n
+  let finish := fun ms more => finish ⟨cert.model,"v1.1","replay",scope,cert.failure,n⟩ ms
+    (("route",toJson route.name) :: more)
+  match route with
+  | .whole => finish ms []
+  | .spans => finish ms []
+  | .slots =>
+    let depth := depthFor n ms
+    -- One slice needs no process of its own for its hints.
+    if depth == 0 then slots cert.model 0 0 1
+    finish ms [("depth",toJson depth)]
 
 /-- A certificate from outside. Its states may come in any order. Whether they
     are closed, or the trace real, is for the kernel to say. -/
-def certificate (model : String) (j : Json) : Except String Certificate := do
+def certificate (model : String) (most : Nat) (j : Json) : Except String Certificate := do
   let c ← Certificate.ofJson j
   unless c.model == model do throw "another model"
   if c.states.isEmpty then throw "no states"
-  if c.states.length > 4200 then throw "too many states"
+  if c.states.length > most then throw "too many states"
   if c.failure.isSome then return c
   return { c with states := (c.states.foldl (·.insert · none) (∅ : F0.V11.Search.Seen)).keys }
 
-/-- The trace in a report of the Rust engine. Only its states are read. -/
+/-- The trace in a report of the Rust engine, and the milliseconds to look at its states. Only
+    its states are read. Without constraints only the last one is examined here, because the
+    kernel takes every step anyway. -/
 def engine (g : Surface.Graph) (model path : String) (c : F0.V11.Context) :
-    IO (Except String Certificate) := do
+    IO (Except String (Certificate × Nat)) := do
   try
     let tr ← F0.V11.engineTrace g model path
-    match F0.V11.Search.follow c tr with
-    | .failed tr f _ => return .ok ⟨model,some f,tr⟩
-    | .gap why _ => return .error (F0.V11.Search.gapText why)
-    | _ => return .error "no failure"
+    if !c.filters.isEmpty then
+      match F0.V11.Search.follow c tr with
+      | .failed tr f _ => return .ok (⟨model,some f,tr⟩, 0)
+      | .gap why _ => return .error (F0.V11.Search.gapText why)
+      | _ => return .error "no failure"
+    let v :: rest := tr | return .error "empty trace"
+    let .ok (_, some f) := c.base.look v | return .error "the trace does not end in a failure"
+    let some ms ← sample c.base rest.toArray 4 | return .error "the trace goes past a failure"
+    return .ok (⟨model,some f,tr⟩, ms)
   catch e => return .error e.toString
+
+/-- The reachable states of the Rust engine as a certificate. Nothing is explored, and only a
+    sample is examined. A search tree must be in order. Slots work in any order. -/
+def reached (model : String) (scope : Report.Scope) (c : F0.V11.Context) (j : Json) :
+    IO (Option (Certificate × Nat)) := do
+  let .ok states := F0.V11.engineStates j | return none
+  if states.isEmpty then return none
+  let states := if Report.route scope none states.length == .slots then states.toArray
+    else states.toArray.qsort fun v w => v.cmp w == .lt
+  return (← sample c.base states).map (⟨model,none,states.toList⟩, ·)
 
 def propose : IO Unit := do
   let g ← Report.input
@@ -57,27 +121,34 @@ def propose : IO Unit := do
   let context := F0.V11.readC g model
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   if !hint.isNull then
-    let read ← if (hint.getObjVal? "trace").isOk then match context with
-        | .ok c => engine g model "hint.json" c
-        | .error why => pure (.error (F0.V11.Search.describe why))
-      else pure (certificate model hint)
+    let c ← match context with
+      | .ok c => pure c
+      | .error why => refuse s!"hint rejected: {F0.V11.Search.describe why}"
+    let most := if filters.isEmpty then replayable else searchable
+    let read ← if (hint.getObjVal? "trace").isOk then engine g model "hint.json" c
+      -- Without a search there is no time to go by. Two milliseconds a state is typical.
+      else pure ((certificate model most hint).map fun cert => (cert, 2 * cert.states.length))
     match read with
-    -- Without a search there is no time to go by. Two milliseconds a state is typical.
-    | .ok c => return ← certify model scope c (2 * c.states.length)
+    | .ok (cert,ms) => return ← try certify scope cert ms
+        catch _ => refuse "hint rejected: no proof"
     | .error why => refuse s!"hint rejected: {why}"
-  -- The engine's own trace saves a search. If it can't be followed, search.
+  let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
+  -- The engine's own trace saves a search. If it is no trace, search. If the kernel finds that
+  -- out, `check.py` asks again without it.
   if let .ok c := context then
-    if (← IO.FS.readFile "engine.json") != "null" then
-      if let .ok c ← engine g model "engine.json" c then return ← certify model scope c 0
+    if (found.getObjVal? "trace").isOk then
+      if let .ok (cert,ms) ← engine g model "engine.json" c then return ← certify scope cert ms
   let old := (F0.Canonical.read g model).toOption
   let symbolic := fun (s : Pilot.Strategy) =>
     finish ⟨model,"v1.0.1",s.name,scope,none,0⟩
+  let listed := (found.getObjVal? "certificate").isOk
   -- That a rule applies does not mean that the model is safe. Look for a
   -- short failure first. Finding none is no premise of the proof.
   if let some s := old.bind Pilot.fast then
     if let .ok c := context then
-      if let .failed tr f _ := F0.V11.Search.explore c (min limit 16) then
-        return ← certify model scope ⟨model,some f,tr⟩ 0
+      if !listed then
+        if let .failed tr f _ := F0.V11.Search.explore c (min limit 16) then
+          return ← certify scope ⟨model,some f,tr⟩ 0
     return ← symbolic s
   let fallback := fun (reason : String) => match old.bind Pilot.strategy with
     | some s => symbolic s
@@ -85,10 +156,15 @@ def propose : IO Unit := do
   let c ← match context with
     | .ok c => pure c
     | .error why => return ← fallback s!"unsupported source: {F0.V11.Search.describe why}"
+  if filters.isEmpty then
+    -- The engine's state set saves a search too.
+    if let some (cert,ms) ← reached model scope c found then return ← certify scope cert ms
+    -- The engine passed the budget, so a search would pass it as well.
+    if (found.getObjVal? "large").isOk then return ← fallback "limit: state count"
   let start ← IO.monoMsNow
-  match F0.V11.Search.explore c limit with
-  | .closed vs => certify model scope ⟨model,none,vs⟩ ((← IO.monoMsNow) - start)
-  | .failed tr f _ => certify model scope ⟨model,some f,tr⟩ 0
+  match F0.V11.Search.explore c (min limit searchable) with
+  | .closed vs => certify scope ⟨model,none,vs⟩ ((← IO.monoMsNow) - start)
+  | .failed tr f _ => certify scope ⟨model,some f,tr⟩ 0
   | .gap why _ => fallback s!"unsupported: {F0.V11.Search.gapText why}"
   | .hidden _ => refuse "hidden: the constraints exclude a state that breaks an invariant"
   | .large _ => fallback "limit: state count"

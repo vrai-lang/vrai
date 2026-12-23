@@ -58,32 +58,79 @@ enum Semantics {
 
 /// The distinct states that the engine may visit while it looks for a counterexample.
 const HUNT: u64 = 1 << 17;
+/// The states that Lean may be asked to replay, unless the user sets another limit. Larger
+/// closures can be replayed too, but they cost hours of kernel time.
+const LIMIT: u32 = 20_000;
 
 /// What the engine says about state safety. It never decides a verdict, but it can withhold one.
 enum Answer {
     Safe,
     /// The states of a counterexample, as `spock check --json` writes them.
     Unsafe(serde_json::Value),
+    /// Safe, with every reachable state, as `spock check --certificate` writes them.
+    Closed(serde_json::Value),
+    /// More states than a replay may hold. Safe as far as the search went, or in full.
+    Large {
+        safe: bool,
+    },
     /// The budget ran out, or something else ended the search.
     Unknown,
 }
 
-/// Asks the engine for a counterexample to state safety. Everything else that the model asks for
-/// is dropped, so a failed property can't hide a failed invariant.
-fn hunt(program: &spock_ir::Program) -> Answer {
+/// Asks the engine for a counterexample to state safety, and for the reachable states if there
+/// is none. Everything else that the model asks for is dropped, so a failed property can't hide
+/// a failed invariant. One search answers both, unless a reduction is needed to finish it.
+fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     let mut program = program.clone();
     program.model.properties.clear();
     program.model.step_properties.clear();
     program.model.fairness.clear();
+    program.model.refinements.clear();
     let options =
         Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
-    let outcome = spock_engine::check(&program, &options).outcome;
-    match &outcome {
+    let constrained =
+        !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
+    if constrained {
+        return verdict(&program, &spock_engine::check(&program, &options).outcome);
+    }
+    // Lean replays every state, so the engine may not skip those that a symmetry or a view
+    // makes equal.
+    let mut whole = program.clone();
+    whole.model.symmetry.clear();
+    whole.model.view = None;
+    let (report, states) = spock_engine::check_states(&whole, &options, limit);
+    match verdict(&whole, &report.outcome) {
+        Answer::Safe => match states.map(serde_json::to_value) {
+            Some(Ok(nodes)) => Answer::Closed(nodes),
+            None if report.distinct > limit as u64 => Answer::Large { safe: true },
+            // A state that the encoding has no form for.
+            _ => Answer::Safe,
+        },
+        Answer::Unknown => {
+            let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
+            if large && whole.model == program.model {
+                return Answer::Large { safe: false };
+            }
+            // A symmetry or a view may finish the search. So may the ordinary check, which
+            // flattens fields, where this one stopped for another reason.
+            match verdict(&program, &spock_engine::check(&program, &options).outcome) {
+                Answer::Safe if large => Answer::Large { safe: true },
+                Answer::Unknown if large => Answer::Large { safe: false },
+                other => other,
+            }
+        }
+        other => other,
+    }
+}
+
+/// What an outcome says about state safety alone.
+fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
+    match outcome {
         Outcome::Ok => Answer::Safe,
         Outcome::InvariantViolated { trace, .. }
         | Outcome::Deadlock { trace }
         | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => {
-            Answer::Unsafe(spock_report::json::trace_json(&program, trace))
+            Answer::Unsafe(spock_report::json::trace_json(program, trace))
         }
         _ => Answer::Unknown,
     }
@@ -172,13 +219,16 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
-    let answer = hunt(&program);
+    let limit = args.experimental_source_limit.unwrap_or(LIMIT);
+    let answer = hunt(&program, limit as usize);
     let found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
+        Answer::Closed(nodes) => json!({"certificate":{"nodes":nodes}}),
+        Answer::Large { .. } => json!({"large":true}),
         Answer::Safe | Answer::Unknown => serde_json::Value::Null,
     };
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
-        "limit":args.experimental_source_limit.unwrap_or(4200),"hint":hint,"engine":found});
+        "limit":limit,"hint":hint,"engine":found});
     let mut child = Command::new("python3")
         .args([
             "-I",
@@ -239,11 +289,15 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
 /// Two readings of one model that contradict each other support no verdict.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
     match (result, answer) {
-        (Disposition::Unverified { .. }, _) | (_, Answer::Unknown) => None,
-        (Disposition::Refuted { .. }, Answer::Safe) => Some("it found no violation"),
+        (Disposition::Unverified { .. }, _)
+        | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
+        (
+            Disposition::Refuted { .. },
+            Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true },
+        ) => Some("it found no violation"),
         (Disposition::Refuted { .. }, Answer::Unsafe(_)) => None,
         (_, Answer::Unsafe(_)) => Some("it found a violation"),
-        (_, Answer::Safe) => None,
+        (_, Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true }) => None,
     }
 }
 
@@ -272,6 +326,45 @@ mod tests {
         Scope { omitted: vec![], constraints: vec![], pending: vec![] }
     }
 
+    fn program(source: &str, model: &str) -> spock_ir::Program {
+        let path = format!("{}/../../specs/{source}.spock", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        admit(Entry { path: &path, source: &text, root: &root, files: &Disk }, model).unwrap()
+    }
+
+    fn states(answer: Answer) -> usize {
+        match answer {
+            Answer::Closed(nodes) => nodes.as_array().unwrap().len(),
+            _ => panic!("expected every reachable state"),
+        }
+    }
+
+    #[test]
+    fn the_exported_set_is_the_whole_reachable_set() {
+        let plain = program("two_phase", "three_rms");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let distinct = spock_engine::check(&plain, &options).distinct;
+        assert_eq!(states(hunt(&plain, LIMIT as usize)) as u64, distinct);
+
+        // Under a symmetry the check keeps one state of each class. The export keeps them all.
+        let reduced = program("voting", "three_acceptors");
+        assert!(!reduced.model.symmetry.is_empty());
+        let classes = spock_engine::check(&reduced, &options).distinct;
+        assert_eq!(states(hunt(&reduced, LIMIT as usize)), 599);
+        assert!(classes < 599, "{classes}");
+    }
+
+    #[test]
+    fn no_set_is_exported_past_the_limit_or_under_constraints() {
+        let plain = program("two_phase", "three_rms");
+        let all = states(hunt(&plain, LIMIT as usize));
+        assert_eq!(states(hunt(&plain, all)), all);
+        assert!(matches!(hunt(&plain, all - 1), Answer::Large { safe: true }));
+        let constrained = program("find_highest", "mc");
+        assert!(matches!(hunt(&constrained, LIMIT as usize), Answer::Safe));
+    }
+
     #[test]
     fn a_verdict_never_contradicts_the_engine() {
         let (engine, semantics) = (|| Engine::Finite, || Semantics::Current);
@@ -297,16 +390,18 @@ mod tests {
         };
         let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
         let unsafe_ = Answer::Unsafe(json!([]));
+        // What says that every state is safe, and what leaves some states out.
+        let decided = [Answer::Safe, Answer::Closed(json!([])), Answer::Large { safe: true }];
+        let open = [Answer::Unknown, Answer::Large { safe: false }];
         for result in &safe {
             assert!(contradiction(result, &unsafe_).is_some());
-            assert!(contradiction(result, &Answer::Safe).is_none());
-            assert!(contradiction(result, &Answer::Unknown).is_none());
+            assert!(decided.iter().chain(&open).all(|a| contradiction(result, a).is_none()));
         }
-        assert!(contradiction(&refuted, &Answer::Safe).is_some());
+        assert!(decided.iter().all(|a| contradiction(&refuted, a).is_some()));
         assert!(contradiction(&refuted, &unsafe_).is_none());
-        assert!(contradiction(&refuted, &Answer::Unknown).is_none());
-        for answer in [Answer::Safe, unsafe_, Answer::Unknown] {
-            assert!(contradiction(&unverified, &answer).is_none());
+        assert!(open.iter().all(|a| contradiction(&refuted, a).is_none()));
+        for answer in decided.iter().chain(&open).chain([&unsafe_]) {
+            assert!(contradiction(&unverified, answer).is_none());
         }
     }
 }

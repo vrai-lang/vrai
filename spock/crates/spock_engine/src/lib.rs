@@ -107,6 +107,18 @@ pub fn certify(program: &spock_ir::Program, options: &Options, request: &cert::R
     search::certify(program, options, Backend::default(), request)
 }
 
+/// [`check`], and then, if nothing was violated, every reachable state when there are at most
+/// `limit` of them. There are none for a model whose settings make the search skip states: a
+/// symmetry, a view or constraints. No graph is kept, and no flattening or reduction applies.
+#[cfg(feature = "experimental-state-set")]
+pub fn check_states(
+    program: &spock_ir::Program,
+    options: &Options,
+    limit: usize,
+) -> (Report, Option<cert::Nodes>) {
+    search::check_states(program, options, Backend::default(), limit)
+}
+
 /// A random walk through `program`'s model ([`walk`]): the initial states are checked as
 /// `check` checks them, then no state is explored but the walk's. The walk, or why there is
 /// none, is left in `walk.found`.
