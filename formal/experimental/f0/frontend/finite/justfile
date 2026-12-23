@@ -1,0 +1,19 @@
+# Absolute paths to a fresh directory, stock Lean and surface_ast_dump.
+build out lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../../../scope/ScopeIdentity.lean ../../../semantics/Sem{Observation,Value,Frame,Eval,System,Check,Quote}.lean ../../../f0029/B0V1Inventory.lean "$d/src/"
+    cp ../../F0{Graph,Input}.lean ../modules/Module{Scope,Walk,Resolve}.lean ../models/ModelCompose.lean ../admission/{Frontend,Admission,Projection,Compatibility}.lean ../census/integrated/Integrated.lean ../semantics/*.lean *.lean "$d/src/"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in Surface/{Syntax,Json} ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Check,Quote} B0V1Inventory F0{Graph,Input} Frontend Admission Projection Compatibility ModuleScope ModuleWalk ModuleResolve ModelCompose Integrated SemEvalMatch SemSystemV2 FiniteCheck FiniteSearch MatchControls MatchAudit; do
+        echo "$m"
+        "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/${m##*/}.log"
+    done
+
+census out lean dump: (build out lean)
+    python3 -B run.py "{{out}}" "{{lean}}" "{{dump}}"

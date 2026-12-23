@@ -1,3 +1,4 @@
+import SemSystemV2
 import Integrated
 import SemQuote
 import SemCheck
@@ -17,8 +18,8 @@ def trace := [row 1 0, row 1 1, row 2 0]
 
 #time theorem replay :
     ∃ p, read stock "lost_unit" = .ok p ∧
-      Violation p.graph "lost_unit" trace (.predicateFalse 0) := by
+      SemSystemV2.Violation p.graph "lost_unit" trace (.predicateFalse 0) := by
   let p := ((read stock "lost_unit").toOption.get (by decide +kernel))
-  exact ⟨p,rfl,checkViolation_sound (by rfl)⟩
+  exact ⟨p,rfl,(SemSystemV2.violation_iff (d := p.graph) rfl _ _).mpr (checkViolation_sound (by rfl))⟩
 
 end Frontend.Integrated

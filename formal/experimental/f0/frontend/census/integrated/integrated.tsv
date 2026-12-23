@@ -1,295 +1,295 @@
-entry	model	baseline	stage	reason	excluded	result	job	ms	induction	replay_ms
-spock/examples/effects/init_order.spock	m	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/examples/effects/keyed_log.spock	mem	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/examples/effects/keyed_log.spock	tail	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/examples/effects/token_ring.spock	bag	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-
-spock/examples/effects/token_ring.spock	fifo	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-
-spock/examples/effects/token_ring.spock	lossy	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-
-spock/examples/effects/token_ring.spock	live	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-
-spock/examples/effects/two_counters.spock	m	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/examples/escrow_ghost.spock	conserved_escrow	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/examples/escrow_ghost.spock	leaked_fee	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/examples/fee_split_rational.spock	exact_split	frame: model entry	gap	construct: call	inductive@3	unsupported	-	-	-	-
-spock/examples/fee_split_rational.spock	rounding_dust	frame: model entry	gap	construct: call	expect@4	unsupported	-	-	-	-
-spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-
-spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-
-spock/examples/generic_pipeline.spock	calibrated_batch	field type: Seq	loaded	tuple: field Seq / map: schema	-	unsupported	-	-	-	-
-spock/examples/generic_pipeline.spock	unclipped_gain	frame: model entry	loaded	tuple: field Seq / map: schema	expect@4	unsupported	-	-	-	-
-spock/examples/lease_deadline.spock	two_changes	frame: model entry	loaded	tuple: field Phase / map: schema	properties@2	unsupported	-	-	-	-
-spock/examples/lease_deadline.spock	one_change	frame: model base	loaded	tuple: field Phase / map: schema	properties@2,expect@3	unsupported	-	-	-	-
-spock/examples/museum_capacity.spock	ticketed_entry	frame: model entry	loaded	tuple: field Set / map: schema	symmetry@6	unsupported	-	-	-	-
-spock/examples/museum_capacity.spock	open_door	frame: model base	loaded	tuple: field Set / map: schema	symmetry@6,expect@7	unsupported	-	-	-	-
-spock/examples/natural_stock.spock	two_units	frame: model entry	gap	construct: Nat constant	inductive@4	unsupported	-	-	-	-
-spock/examples/natural_stock.spock	lost_unit	frame: model base	gap	construct: Nat constant	inductive@4,expect@6	unsupported	-	-	-	-
-spock/examples/order_pipeline.spock	validated_orders	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/examples/order_pipeline.spock	unchecked_discount	frame: model entry	gap	construct: record type	expect@4	unsupported	-	-	-	-
-spock/examples/protocol_frames.spock	bounded_telemetry	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/examples/protocol_frames.spock	unchecked_drift	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/examples/quorum_rational.spock	supermajority_intersects	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/examples/quorum_rational.spock	half_quorum_splits	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-
-spock/examples/recovery_routes.spock	every_site_recoverable	frame: model entry	loaded	tuple: field Route / map: schema	properties@2	unsupported	-	-	-	-
-spock/examples/recovery_routes.spock	can_wait_forever	frame: model base	loaded	tuple: field Route / map: schema	properties@2	unsupported	-	-	-	-
-spock/examples/recovery_routes.spock	recovery_not_inevitable	frame: model base	loaded	tuple: field Route / map: schema	properties@2,expect@3	unsupported	-	-	-	-
-spock/examples/reset_cause.spock	one_reader	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/reset_cause.spock	same_open_reader	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/reset_cause.spock	seek_completion	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/reset_cause.spock	seek_withdrawal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/retry_delivery.spock	fair_coin	frame: model entry	loaded	tuple: field Bool / map: schema	properties@3	unsupported	-	-	-	-
-spock/examples/retry_delivery.spock	scheduler_can_refuse	frame: model base	loaded	tuple: field Bool / map: schema	properties@3,expect@4	unsupported	-	-	-	-
-spock/examples/seat_reservations.spock	first_booking_wins	frame: model entry	gap	frame: value shape	step_properties@5	unsupported	-	-	-	-
-spock/examples/seat_reservations.spock	booking_overwritten	frame: model base	gap	frame: value shape	step_properties@5,expect@7	unsupported	-	-	-	-
-spock/examples/sensor_trace.spock	hidden_samples	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/sensor_trace.spock	stale_at_start	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/sequence_window.spock	wrap_safe	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/sequence_window.spock	clamped_sequence	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/signed_release.spock	reviewed_release	frame: model entry	loaded	tuple: field Stage / map: schema	properties@3	unsupported	-	-	-	-
-spock/examples/signed_release.spock	unsigned_release	frame: model base	loaded	tuple: field Stage / map: schema	properties@3,expect@4	unsupported	-	-	-	-
-spock/examples/snapshot_order.spock	two_views	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/snapshot_order.spock	both_orders_reachable	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/snapshot_order.spock	seek_capture_first	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/snapshot_order.spock	seek_publish_first	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/stock_ledger.spock	conserved	frame: model entry	admitted	-	inductive@6	proved	Model50	3711	proved	-
-spock/examples/stock_ledger.spock	lost_unit	frame: model base	admitted	-	inductive@6,expect@8	replayed violation	Model51	7781	unresolved	814
-spock/examples/tide_ferry.spock	recurring_windows	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/tide_ferry.spock	windows_missed	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/token_bucket_rational.spock	bounded_bucket	construct: constant value on the declaration	gap	construct: call	-	unsupported	-	-	-	-
-spock/examples/token_bucket_rational.spock	uncapped_burst	frame: model entry	gap	construct: call	expect@4	unsupported	-	-	-	-
-spock/examples/wait_for_deadlock.spock	ordered_locks	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/examples/wait_for_deadlock.spock	unordered_locks	frame: model entry	gap	construct: expression	expect@5	unsupported	-	-	-	-
-spock/examples/write_options.spock	two_keys	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/write_options.spock	seek_equal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/write_options.spock	seek_changed	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/write_options.spock	seek_quiet	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/examples/write_options.spock	seek_normal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-
-spock/specs/ab_correctness.spock	two_data	frame: declaration	loaded	tuple: field Bit / map: schema	fairness@3	unsupported	-	-	-	-
-spock/specs/aba_asyn_byz.spock	four	frame: model entry	gap	construct: range bounds	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	two_participants	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	all_commit	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	all_abort	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	decision_reached_no_fault	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	abort_implies_no_vote	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb.spock	stronger_ac3_1	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_nb_wrong.spock	two_participants	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/acp_sb.spock	three_participants	frame: declaration	gap	construct: record type	fairness@3	unsupported	-	-	-	-
-spock/specs/acp_sb.spock	valid	frame: declaration	gap	construct: record type	fairness@3,properties@5	unsupported	-	-	-	-
-spock/specs/acp_sb.spock	decision_reached_no_fault	frame: declaration	gap	construct: record type	fairness@3,properties@4	unsupported	-	-	-	-
-spock/specs/acp_sb.spock	abort_implies_no_vote	frame: declaration	gap	construct: record type	fairness@3	unsupported	-	-	-	-
-spock/specs/acp_sb.spock	ac5	frame: declaration	gap	construct: record type	fairness@3,properties@4	unsupported	-	-	-	-
-spock/specs/allocator_implementation.spock	three_clients	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/alternating_bit.spock	two_data	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-
-spock/specs/async_termination_detection.spock	four	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/asynch_interface.spock	three_data	admitted	admitted	-	-	proved	Model80	3721	proved	-
-spock/specs/bakery.spock	two_procs	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/barrier.spock	six	frame: declaration	gap	construct: range bounds	step_properties@3	unsupported	-	-	-	-
-spock/specs/barriers.spock	six	frame: one entry unit, no imports	refused	modules: unresolved name B1	-	unsupported	-	-	-	-
-spock/specs/bcast_byz.spock	four	frame: model entry	gap	construct: expression	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/bcast_byz.spock	no_bcast	frame: model entry	gap	construct: expression	properties@7	unsupported	-	-	-	-
-spock/specs/bcast_folklore.spock	four	frame: model entry	gap	construct: expression	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/binary_search.spock	five_values	frame: model entry	gap	construct: expression	properties@6,fairness@7	unsupported	-	-	-	-
-spock/specs/bosco.spock	four	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/boulanger.spock	three_procs	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/braf.spock	braf	frame: one entry unit, no imports	refused	modules: unresolved name Arbitrary	-	unsupported	-	-	-	-
-spock/specs/btree.spock	mc	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/car_talk_puzzle.spock	model_1	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/car_talk_puzzle.spock	model_2	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/cat.spock	odd_boxes	frame: model entry	gap	construct: range bounds	properties@4,fairness@5	unsupported	-	-	-	-
-spock/specs/cat.spock	even_boxes	frame: model entry	gap	construct: range bounds	properties@4,fairness@5	unsupported	-	-	-	-
-spock/specs/cf1s_folklore.spock	four_procs	frame: model entry	gap	construct: range bounds	fairness@6,properties@7	unsupported	-	-	-	-
-spock/specs/chameneos.spock	four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/chang_roberts.spock	three	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/channel.spock	three_data	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/checkpoint_coordination.spock	three	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/checkpoint_coordination.spock	failure	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/cigarette_smokers.spock	three_ingredients	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/coffee_can.spock	hundred_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-
-spock/specs/coffee_can.spock	thousand_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-
-spock/specs/coffee_can.spock	three_thousand_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-
-spock/specs/consensus.spock	inductive	frame: declaration	gap	construct: method	-	unsupported	-	-	-	-
-spock/specs/consensus.spock	three_values	frame: declaration	gap	construct: method	-	unsupported	-	-	-	-
-spock/specs/consensus.spock	live	frame: declaration	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/crdt.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_monotone	frame: model entry	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_stateful	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_dual_minimal	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_tight_budget	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_unbounded	frame: model entry	refused	models: F0.Models.Error.missingConst	-	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_protocol	frame: model entry	gap	construct: record type	step_properties@7	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_protocol_tight	frame: model base	gap	construct: record type	step_properties@7	unsupported	-	-	-	-
-spock/specs/ddmin.spock	ddmin_protocol_singleton	frame: model base	gap	construct: record type	step_properties@7	unsupported	-	-	-	-
-spock/specs/die_hard.spock	die_hard	non-closed local	loaded	tuple: choice arm with local / map: schema	-	unsupported	-	-	-	-
-spock/specs/die_harder.spock	three_and_five	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/die_hardest.spock	five_three_three	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/dijkstra_mutex.spock	three	frame: model entry	loaded	tuple: field Map / map: schema	properties@4,fairness@5	unsupported	-	-	-	-
-spock/specs/dijkstra_mutex.spock	four	frame: model entry	loaded	tuple: field Map / map: schema	fairness@4	unsupported	-	-	-	-
-spock/specs/dining_philosophers.spock	five	frame: model entry	gap	construct: range bounds	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/dining_philosophers.spock	anim	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/dining_philosophers_pcal.spock	five	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/disruptor_mpmc.spock	mpmc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/disruptor_mpmc.spock	mpmc_liveliness	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/disruptor_spmc.spock	spmc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	frame: declaration	gap	frame: declaration	step_properties@3	unsupported	-	-	-	-
-spock/specs/dst/spock_check_dst.spock	spock_check_dst	frame: declaration	gap	frame: declaration	step_properties@3	unsupported	-	-	-	-
-spock/specs/echo.spock	three_nodes	construct: constant value on the declaration	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/elevator.spock	safety_small	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-
-spock/specs/elevator.spock	liveness_medium	frame: model entry	gap	construct: record type	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/elevator.spock	safety_medium	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-
-spock/specs/elevator.spock	safety_large	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-
-spock/specs/elevator.spock	liveness_large	frame: model entry	gap	construct: record type	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/ewd687a.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd840.spock	ring_of_3	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/ewd840.spock	json	frame: one entry unit, no imports	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/ewd998.spock	small	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd998.spock	small_live	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd998.spock	four	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd998.spock	five	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd998.spock	six	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/ewd998_chan.spock	three	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-
-spock/specs/ewd998_chan.spock	trace	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-
-spock/specs/ewd998_pcal.spock	three	frame: one entry unit, no imports	refused	modules: unresolved name Black	-	unsupported	-	-	-	-
-spock/specs/fair_recovery.spock	plant	next match	loaded	tuple: next match / map: schema	-	unsupported	-	-	-	-
-spock/specs/fair_recovery.spock	ordinary	frame: model base	loaded	tuple: next match / map: schema	properties@3	unsupported	-	-	-	-
-spock/specs/fair_recovery.spock	fair	frame: model base	loaded	tuple: next match / map: schema	fairness@3,properties@4	unsupported	-	-	-	-
-spock/specs/fair_recovery.spock	unfair_parking	frame: model base	loaded	tuple: next match / map: schema	fairness@3,properties@4,expect@5	unsupported	-	-	-	-
-spock/specs/fast_paxos.spock	four_replicas	frame: model entry	gap	construct: record type	step_properties@10,fairness@11,symmetry@12	unsupported	-	-	-	-
-spock/specs/fifo.spock	three_messages	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/find_highest.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/flash_with_mutex.spock	mc	frame: model entry	gap	construct: record type	symmetry@5	unsupported	-	-	-	-
-spock/specs/flash_with_mutex.spock	live	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/game_of_life.spock	four_by_four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/german_cmp_with_mutex.spock	two_nodes	frame: declaration	refused	modules: wrong declaration kind Node	-	unsupported	-	-	-	-
-spock/specs/german_control.spock	two_nodes	frame: one entry unit, no imports	refused	modules: unresolved name I	-	unsupported	-	-	-	-
-spock/specs/german_data.spock	two_nodes	frame: one entry unit, no imports	refused	modules: unresolved name I	-	unsupported	-	-	-	-
-spock/specs/hanoi.spock	five_disks	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/hanoi.spock	three_disks	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/history_ghost_map.spock	clean	frame: model entry	gap	construct: range bounds	step_properties@5	unsupported	-	-	-	-
-spock/specs/history_ghost_map.spock	stale	frame: model base	gap	construct: range bounds	step_properties@5,expect@6	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	clean	frame: model entry	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	clean_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	naive_prev_distinct	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	skip_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	skip_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	skip_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	revise_ready_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	revise_ready_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	revise_ready_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	ship_held_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	ship_held_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	ship_held_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	unhold_ship_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	unhold_ship_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-
-spock/specs/history_idioms.spock	unhold_ship_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-
-spock/specs/history_read_index.spock	flat	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/hour_clock.spock	hc	admitted	admitted	-	-	proved	Model181	2880	proved	-
-spock/specs/hour_clock.spock	hc2	frame: model entry	admitted	-	step_properties@2	proved	Model182	3078	proved	-
-spock/specs/hour_clock.spock	live	frame: model entry	admitted	-	fairness@2,properties@3	proved	Model183	3327	proved	-
-spock/specs/huang.spock	five	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/increment_abstract.spock	two_threads	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-
-spock/specs/increment_locked.spock	two_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/increment_racy.spock	two_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/increment_seq.spock	seq_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/inner_sequential.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/inner_serial.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/internal_memory.spock	two_procs	frame: declaration	refused	modules: duplicate declaration	-	unsupported	-	-	-	-
-spock/specs/internal_memory.spock	live	frame: declaration	refused	modules: duplicate declaration	-	unsupported	-	-	-	-
-spock/specs/key_value_store.spock	small	name: None	gap	name: None	-	unsupported	-	-	-	-
-spock/specs/key_value_store.spock	medium	frame: model entry	gap	name: None	symmetry@6	unsupported	-	-	-	-
-spock/specs/kvstore.spock	three_keys	name: None	gap	name: None	-	unsupported	-	-	-	-
-spock/specs/lamport_mutex.spock	three_procs	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/least_circular_substring.spock	small	construct: constant value on the declaration	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/least_circular_substring.spock	medium	construct: constant value on the declaration	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/lock.spock	two_procs	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-
-spock/specs/lock_hs.spock	two_procs	frame: one entry unit, no imports	refused	modules: unresolved name L0	-	unsupported	-	-	-	-
-spock/specs/lost_update.spock	two_procs	field type: Map	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-
-spock/specs/lost_update.spock	one_proc	field type: Map	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-
-spock/specs/majority.spock	three_values	frame: model entry	gap	construct: union	fairness@6	unsupported	-	-	-	-
-spock/specs/mc_reachability.spock	graph_7	frame: declaration	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-
-spock/specs/missionaries_and_cannibals.spock	three_each	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/multi_paxos.spock	small	frame: model entry	gap	construct: record type	symmetry@8	unsupported	-	-	-	-
-spock/specs/multi_paxos.spock	mc	frame: model entry	gap	construct: record type	symmetry@8	unsupported	-	-	-	-
-spock/specs/nbacc_ray97.spock	two	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/nbacg_guer01.spock	three	frame: model entry	gap	construct: expression	properties@4,fairness@5	unsupported	-	-	-	-
-spock/specs/packet_sequence.spock	wrapped	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/packet_sequence.spock	no_reuse	frame: model base	gap	construct: expression	expect@4	unsupported	-	-	-	-
-spock/specs/par_reach.spock	mc	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/paxos.spock	one_acceptor	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-
-spock/specs/paxos.spock	three_acceptors	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-
-spock/specs/paxos.spock	three_ballots	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-
-spock/specs/paxos_commit.spock	two_rms	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/pcon_proof.spock	mc	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/pcr_clean.spock	five	frame: declaration	loaded	tuple: field Tee / map: schema	step_properties@5	unsupported	-	-	-	-
-spock/specs/pcr_product.spock	five	frame: one entry unit, no imports	refused	modules: unresolved name Hot	-	unsupported	-	-	-	-
-spock/specs/pcr_stages.spock	five	frame: one entry unit, no imports	refused	modules: unresolved name Hot	-	unsupported	-	-	-	-
-spock/specs/peterson.spock	two_procs	frame: one entry unit, no imports	refused	modules: unresolved name L0	-	unsupported	-	-	-	-
-spock/specs/prisoner.spock	three	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/prisoner.spock	three_light_unknown	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/prisoner.spock	solo	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/prisoner.spock	solo_light_unknown	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/prisoners.spock	four	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-
-spock/specs/queens.spock	four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/queens_pluscal.spock	four	frame: model entry	gap	construct: range bounds	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/quicksort.spock	three_values	frame: model entry	gap	construct: expression	properties@6,fairness@7	unsupported	-	-	-	-
-spock/specs/random_access_file.spock	small	frame: declaration	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/reachability_test.spock	all_graphs	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/reachable.spock	mc	frame: declaration	gap	construct: expression	fairness@5,properties@7	unsupported	-	-	-	-
-spock/specs/readers_writers.spock	three	frame: model entry	gap	construct: range bounds	fairness@4,properties@5	unsupported	-	-	-	-
-spock/specs/real_time_hour_clock.spock	mc	frame: model entry	gap	construct: range bounds	properties@6	unsupported	-	-	-	-
-spock/specs/recovery_choices.spock	recoverable	frame: model entry	loaded	tuple: field Phase / map: schema	properties@3	unsupported	-	-	-	-
-spock/specs/recovery_choices.spock	no_rollback	frame: model base	loaded	tuple: field Phase / map: schema	properties@3,expect@5	unsupported	-	-	-	-
-spock/specs/recovery_choices.spock	may_retry_forever	frame: model base	loaded	tuple: field Phase / map: schema	properties@3,expect@5	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	mc	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	exec_fair	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	stuttering	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	insufficiently_fair_a	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	insufficiently_fair_b	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	insufficiently_fair_c	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	effectively_false_a	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/replicated_log.spock	effectively_false_b	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/retrying_delivery.spock	retry	frame: model entry	loaded	tuple: field Status / map: schema	properties@4	unsupported	-	-	-	-
-spock/specs/retrying_delivery.spock	may_park	frame: model base	loaded	tuple: field Status / map: schema	properties@4,expect@6	unsupported	-	-	-	-
-spock/specs/retrying_delivery.spock	may_lose	frame: model base	loaded	tuple: field Status / map: schema	properties@4,expect@6	unsupported	-	-	-	-
-spock/specs/sailfish.spock	three_nodes	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/scheduling_allocator.spock	three_clients	frame: one entry unit, no imports	gap	construct: record type	fairness@4,properties@6	unsupported	-	-	-	-
-spock/specs/scheduling_allocator.spock	refinement	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/shipping_history.spock	signed_orders	frame: model entry	loaded	tuple: field Stage / map: schema	properties@3	unsupported	-	-	-	-
-spock/specs/shipping_history.spock	missing_signoff	frame: model base	loaded	tuple: field Stage / map: schema	properties@3,expect@5	unsupported	-	-	-	-
-spock/specs/simple.spock	five	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/simple_allocator.spock	three_clients	frame: declaration	loaded	tuple: field Map / map: schema	fairness@4,properties@6	unsupported	-	-	-	-
-spock/specs/simple_math.spock	seven_values	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/simple_regular.spock	eight	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-
-spock/specs/simplified_paxos.spock	four_replicas	frame: model entry	gap	construct: record type	step_properties@8,fairness@9,symmetry@10	unsupported	-	-	-	-
-spock/specs/single_lane_bridge.spock	two_each_way	frame: model entry	gap	construct: expression	properties@9,fairness@10	unsupported	-	-	-	-
-spock/specs/sliding_puzzles.spock	klotski	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/slush.spock	small	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/slush.spock	medium	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/span_tree.spock	five_nodes	frame: model entry	gap	construct: set element	properties@8,fairness@9	unsupported	-	-	-	-
-spock/specs/span_tree_test.spock	four_nodes	frame: model entry	gap	construct: method	properties@7,fairness@8	unsupported	-	-	-	-
-spock/specs/spanning.spock	mc	construct: destination type	gap	construct: destination type	-	unsupported	-	-	-	-
-spock/specs/stale_shrink.spock	patient	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/stale_shrink.spock	tie_break_cascade	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/stale_shrink.spock	patient_too_short	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/stale_shrink.spock	patient_waits_twice	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-
-spock/specs/stones.spock	forty_pounds	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/sums_even.spock	mc	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/sync_termination_detection.spock	seven	frame: declaration	gap	construct: expression	fairness@4,properties@7	unsupported	-	-	-	-
-spock/specs/tcommit.spock	three_rms	admitted	admitted	-	-	proved	Model273	4306	proved	-
-spock/specs/tcp.spock	two_peers	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-
-spock/specs/tlcmc.spock	graph_7	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-
-spock/specs/token_ring.spock	six	frame: model entry	gap	construct: range bounds	fairness@5,properties@6	unsupported	-	-	-	-
-spock/specs/transitive_closure.spock	up_to_three	frame: init	gap	frame: init	-	unsupported	-	-	-	-
-spock/specs/two_phase.spock	three_rms	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-
-spock/specs/two_phase_btm.spock	three_rms	frame: model entry	loaded	tuple: field Map / map: schema	fairness@6	unsupported	-	-	-	-
-spock/specs/two_phase_handshake.spock	mc	admitted	admitted	-	-	proved	Model280	2912	proved	-
-spock/specs/vote_proof.spock	three_acceptors	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/voting.spock	three_acceptors	frame: one entry unit, no imports	refused	modules: wrong declaration kind Acceptor	-	unsupported	-	-	-	-
-spock/specs/voting.spock	three_ballots	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-
-spock/specs/voucher_life_cycle.spock	three_vouchers	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-
-spock/specs/voucher_transaction.spock	issue	frame: one entry unit, no imports	refused	modules: unresolved name Phantom	-	unsupported	-	-	-	-
-spock/specs/voucher_transaction.spock	transfer	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-
-spock/specs/voucher_transaction.spock	redeem	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-
-spock/specs/voucher_transaction.spock	cancel	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-
-spock/specs/write_through_cache.spock	two_procs	frame: one entry unit, no imports	refused	modules: duplicate declaration	-	unsupported	-	-	-	-
-spock/specs/write_through_cache.spock	live	frame: one entry unit, no imports	refused	modules: duplicate declaration	-	unsupported	-	-	-	-
-spock/specs/yo_yo.spock	five_nodes	frame: model entry	gap	construct: record type	step_properties@5,properties@6,fairness@7	unsupported	-	-	-	-
-spock/specs/yo_yo_pruning.spock	five_nodes	frame: model entry	gap	construct: record type	properties@5,fairness@6	unsupported	-	-	-	-
-spock/specs/yo_yo_pruning.spock	all_graphs	frame: model entry	gap	construct: record type	properties@5,fairness@6	unsupported	-	-	-	-
+entry	model	baseline	stage	reason	excluded	result	job	ms	induction	replay_ms	safety_scope	proof_input
+spock/examples/effects/init_order.spock	m	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/keyed_log.spock	mem	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/keyed_log.spock	tail	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	bag	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	fifo	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	lossy	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	live	frame: one entry unit, no imports	refused	modules: unsupported declaration	-	unsupported	-	-	-	-	-	-
+spock/examples/effects/two_counters.spock	m	frame: declaration	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/examples/escrow_ghost.spock	conserved_escrow	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/examples/escrow_ghost.spock	leaked_fee	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/examples/fee_split_rational.spock	exact_split	frame: model entry	gap	construct: call	inductive@3	unsupported	-	-	-	-	-	-
+spock/examples/fee_split_rational.spock	rounding_dust	frame: model entry	gap	construct: call	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/generic_pipeline.spock	calibrated_batch	field type: Seq	loaded	tuple: field Seq / map: schema	-	unsupported	-	-	-	-	-	-
+spock/examples/generic_pipeline.spock	unclipped_gain	frame: model entry	loaded	tuple: field Seq / map: schema	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/lease_deadline.spock	two_changes	frame: model entry	admitted	dispatch	properties@2	proved	Model17	1060	proved	-	state only	dispatch
+spock/examples/lease_deadline.spock	one_change	frame: model base	admitted	dispatch	properties@2,expect@3	proved	Model18	1105	proved	-	state only	dispatch
+spock/examples/museum_capacity.spock	ticketed_entry	frame: model entry	loaded	tuple: field Set / map: schema	symmetry@6	unsupported	-	-	-	-	-	-
+spock/examples/museum_capacity.spock	open_door	frame: model base	loaded	tuple: field Set / map: schema	symmetry@6,expect@7	unsupported	-	-	-	-	-	-
+spock/examples/natural_stock.spock	two_units	frame: model entry	gap	construct: Nat constant	inductive@4	unsupported	-	-	-	-	-	-
+spock/examples/natural_stock.spock	lost_unit	frame: model base	gap	construct: Nat constant	inductive@4,expect@6	unsupported	-	-	-	-	-	-
+spock/examples/order_pipeline.spock	validated_orders	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/examples/order_pipeline.spock	unchecked_discount	frame: model entry	gap	construct: record type	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/protocol_frames.spock	bounded_telemetry	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/examples/protocol_frames.spock	unchecked_drift	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/examples/quorum_rational.spock	supermajority_intersects	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/examples/quorum_rational.spock	half_quorum_splits	frame: model entry	gap	construct: expression	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/recovery_routes.spock	every_site_recoverable	frame: model entry	admitted	dispatch	properties@2	proved	Model29	973	proved	-	state only	dispatch
+spock/examples/recovery_routes.spock	can_wait_forever	frame: model base	admitted	dispatch	properties@2	proved	Model30	1054	proved	-	state only	dispatch
+spock/examples/recovery_routes.spock	recovery_not_inevitable	frame: model base	admitted	dispatch	properties@2,expect@3	proved	Model31	1127	proved	-	state only	dispatch
+spock/examples/reset_cause.spock	one_reader	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/reset_cause.spock	same_open_reader	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/reset_cause.spock	seek_completion	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/reset_cause.spock	seek_withdrawal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/retry_delivery.spock	fair_coin	frame: model entry	loaded	tuple: field Bool / map: schema	properties@3	unsupported	-	-	-	-	-	-
+spock/examples/retry_delivery.spock	scheduler_can_refuse	frame: model base	loaded	tuple: field Bool / map: schema	properties@3,expect@4	unsupported	-	-	-	-	-	-
+spock/examples/seat_reservations.spock	first_booking_wins	frame: model entry	gap	frame: value shape	step_properties@5	unsupported	-	-	-	-	-	-
+spock/examples/seat_reservations.spock	booking_overwritten	frame: model base	gap	frame: value shape	step_properties@5,expect@7	unsupported	-	-	-	-	-	-
+spock/examples/sensor_trace.spock	hidden_samples	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/sensor_trace.spock	stale_at_start	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/sequence_window.spock	wrap_safe	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/sequence_window.spock	clamped_sequence	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/signed_release.spock	reviewed_release	frame: model entry	admitted	dispatch	properties@3	proved	Model44	1059	proved	-	state only	dispatch
+spock/examples/signed_release.spock	unsigned_release	frame: model base	admitted	dispatch	properties@3,expect@4	proved	Model45	1428	proved	-	state only	dispatch
+spock/examples/snapshot_order.spock	two_views	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	both_orders_reachable	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	seek_capture_first	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	seek_publish_first	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/stock_ledger.spock	conserved	frame: model entry	admitted	-	inductive@6	proved	Model50	4100	proved	-	metadata excluded	canonical
+spock/examples/stock_ledger.spock	lost_unit	frame: model base	admitted	-	inductive@6,expect@8	replayed violation	Model51	15010	unresolved	880	-	-
+spock/examples/tide_ferry.spock	recurring_windows	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/tide_ferry.spock	windows_missed	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/token_bucket_rational.spock	bounded_bucket	construct: constant value on the declaration	gap	construct: call	-	unsupported	-	-	-	-	-	-
+spock/examples/token_bucket_rational.spock	uncapped_burst	frame: model entry	gap	construct: call	expect@4	unsupported	-	-	-	-	-	-
+spock/examples/wait_for_deadlock.spock	ordered_locks	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/examples/wait_for_deadlock.spock	unordered_locks	frame: model entry	gap	construct: expression	expect@5	unsupported	-	-	-	-	-	-
+spock/examples/write_options.spock	two_keys	frame: model entry	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_equal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_changed	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_quiet	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_normal	frame: model base	refused	restricted: terminal	-	unsupported	-	-	-	-	-	-
+spock/specs/ab_correctness.spock	two_data	frame: declaration	loaded	tuple: field Bit / map: schema	fairness@3	unsupported	-	-	-	-	-	-
+spock/specs/aba_asyn_byz.spock	four	frame: model entry	gap	construct: range bounds	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	two_participants	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	all_commit	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	all_abort	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	decision_reached_no_fault	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	abort_implies_no_vote	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb.spock	stronger_ac3_1	frame: declaration	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_nb_wrong.spock	two_participants	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/acp_sb.spock	three_participants	frame: declaration	gap	construct: record type	fairness@3	unsupported	-	-	-	-	-	-
+spock/specs/acp_sb.spock	valid	frame: declaration	gap	construct: record type	fairness@3,properties@5	unsupported	-	-	-	-	-	-
+spock/specs/acp_sb.spock	decision_reached_no_fault	frame: declaration	gap	construct: record type	fairness@3,properties@4	unsupported	-	-	-	-	-	-
+spock/specs/acp_sb.spock	abort_implies_no_vote	frame: declaration	gap	construct: record type	fairness@3	unsupported	-	-	-	-	-	-
+spock/specs/acp_sb.spock	ac5	frame: declaration	gap	construct: record type	fairness@3,properties@4	unsupported	-	-	-	-	-	-
+spock/specs/allocator_implementation.spock	three_clients	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/alternating_bit.spock	two_data	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-	-	-
+spock/specs/async_termination_detection.spock	four	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/asynch_interface.spock	three_data	admitted	admitted	-	-	proved	Model80	5057	proved	-	unprojected	canonical
+spock/specs/bakery.spock	two_procs	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/barrier.spock	six	frame: declaration	gap	construct: range bounds	step_properties@3	unsupported	-	-	-	-	-	-
+spock/specs/barriers.spock	six	frame: one entry unit, no imports	refused	modules: unresolved name B1	-	unsupported	-	-	-	-	-	-
+spock/specs/bcast_byz.spock	four	frame: model entry	gap	construct: expression	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/bcast_byz.spock	no_bcast	frame: model entry	gap	construct: expression	properties@7	unsupported	-	-	-	-	-	-
+spock/specs/bcast_folklore.spock	four	frame: model entry	gap	construct: expression	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/binary_search.spock	five_values	frame: model entry	gap	construct: expression	properties@6,fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/bosco.spock	four	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/boulanger.spock	three_procs	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/braf.spock	braf	frame: one entry unit, no imports	refused	modules: unresolved name Arbitrary	-	unsupported	-	-	-	-	-	-
+spock/specs/btree.spock	mc	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/car_talk_puzzle.spock	model_1	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/car_talk_puzzle.spock	model_2	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/cat.spock	odd_boxes	frame: model entry	gap	construct: range bounds	properties@4,fairness@5	unsupported	-	-	-	-	-	-
+spock/specs/cat.spock	even_boxes	frame: model entry	gap	construct: range bounds	properties@4,fairness@5	unsupported	-	-	-	-	-	-
+spock/specs/cf1s_folklore.spock	four_procs	frame: model entry	gap	construct: range bounds	fairness@6,properties@7	unsupported	-	-	-	-	-	-
+spock/specs/chameneos.spock	four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/chang_roberts.spock	three	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/channel.spock	three_data	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/checkpoint_coordination.spock	three	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/checkpoint_coordination.spock	failure	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/cigarette_smokers.spock	three_ingredients	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/coffee_can.spock	hundred_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/coffee_can.spock	thousand_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/coffee_can.spock	three_thousand_beans	frame: model entry	gap	construct: range bounds	step_properties@4,fairness@5,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/consensus.spock	inductive	frame: declaration	gap	construct: method	-	unsupported	-	-	-	-	-	-
+spock/specs/consensus.spock	three_values	frame: declaration	gap	construct: method	-	unsupported	-	-	-	-	-	-
+spock/specs/consensus.spock	live	frame: declaration	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/crdt.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_monotone	frame: model entry	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_stateful	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_tight_budget	frame: model base	gap	construct: record type	step_properties@7,properties@8,fairness@9	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_unbounded	frame: model entry	refused	models: F0.Models.Error.missingConst	-	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol	frame: model entry	gap	construct: record type	step_properties@7	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_tight	frame: model base	gap	construct: record type	step_properties@7	unsupported	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_singleton	frame: model base	gap	construct: record type	step_properties@7	unsupported	-	-	-	-	-	-
+spock/specs/die_hard.spock	die_hard	non-closed local	loaded	tuple: choice arm with local / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/die_harder.spock	three_and_five	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/die_hardest.spock	five_three_three	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/dijkstra_mutex.spock	three	frame: model entry	loaded	tuple: field Map / map: schema	properties@4,fairness@5	unsupported	-	-	-	-	-	-
+spock/specs/dijkstra_mutex.spock	four	frame: model entry	loaded	tuple: field Map / map: schema	fairness@4	unsupported	-	-	-	-	-	-
+spock/specs/dining_philosophers.spock	five	frame: model entry	gap	construct: range bounds	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/dining_philosophers.spock	anim	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/dining_philosophers_pcal.spock	five	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/disruptor_spmc.spock	spmc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	frame: declaration	gap	frame: declaration	step_properties@3	unsupported	-	-	-	-	-	-
+spock/specs/dst/spock_check_dst.spock	spock_check_dst	frame: declaration	gap	frame: declaration	step_properties@3	unsupported	-	-	-	-	-	-
+spock/specs/echo.spock	three_nodes	construct: constant value on the declaration	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_small	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/elevator.spock	liveness_medium	frame: model entry	gap	construct: record type	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_medium	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_large	frame: model entry	gap	construct: record type	fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/elevator.spock	liveness_large	frame: model entry	gap	construct: record type	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/ewd687a.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd840.spock	ring_of_3	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd840.spock	json	frame: one entry unit, no imports	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998.spock	small	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998.spock	small_live	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998.spock	four	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998.spock	five	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998.spock	six	frame: one entry unit, no imports	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998_chan.spock	three	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998_chan.spock	trace	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-	-	-
+spock/specs/ewd998_pcal.spock	three	frame: one entry unit, no imports	refused	modules: unresolved name Black	-	unsupported	-	-	-	-	-	-
+spock/specs/fair_recovery.spock	plant	next match	admitted	dispatch	-	proved	Model148	980	proved	-	unprojected	dispatch
+spock/specs/fair_recovery.spock	ordinary	frame: model base	admitted	dispatch	properties@3	proved	Model149	876	proved	-	state only	dispatch
+spock/specs/fair_recovery.spock	fair	frame: model base	admitted	dispatch	fairness@3,properties@4	proved	Model150	1026	proved	-	state only	dispatch
+spock/specs/fair_recovery.spock	unfair_parking	frame: model base	admitted	dispatch	fairness@3,properties@4,expect@5	proved	Model151	902	proved	-	state only	dispatch
+spock/specs/fast_paxos.spock	four_replicas	frame: model entry	gap	construct: record type	step_properties@10,fairness@11,symmetry@12	unsupported	-	-	-	-	-	-
+spock/specs/fifo.spock	three_messages	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/find_highest.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/flash_with_mutex.spock	mc	frame: model entry	gap	construct: record type	symmetry@5	unsupported	-	-	-	-	-	-
+spock/specs/flash_with_mutex.spock	live	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/game_of_life.spock	four_by_four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/german_cmp_with_mutex.spock	two_nodes	frame: declaration	refused	modules: wrong declaration kind Node	-	unsupported	-	-	-	-	-	-
+spock/specs/german_control.spock	two_nodes	frame: one entry unit, no imports	refused	modules: unresolved name I	-	unsupported	-	-	-	-	-	-
+spock/specs/german_data.spock	two_nodes	frame: one entry unit, no imports	refused	modules: unresolved name I	-	unsupported	-	-	-	-	-	-
+spock/specs/hanoi.spock	five_disks	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/hanoi.spock	three_disks	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/history_ghost_map.spock	clean	frame: model entry	gap	construct: range bounds	step_properties@5	unsupported	-	-	-	-	-	-
+spock/specs/history_ghost_map.spock	stale	frame: model base	gap	construct: range bounds	step_properties@5,expect@6	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	clean	frame: model entry	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	clean_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	naive_prev_distinct	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_native	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_ghost	frame: model base	refused	invalid or unsupported: step_properties	-	unsupported	-	-	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_step	frame: model base	loaded	tuple: field Stage / map: schema	step_properties@10	unsupported	-	-	-	-	-	-
+spock/specs/history_read_index.spock	flat	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/hour_clock.spock	hc	admitted	admitted	-	-	proved	Model181	2674	proved	-	unprojected	canonical
+spock/specs/hour_clock.spock	hc2	frame: model entry	admitted	-	step_properties@2	proved	Model182	2631	proved	-	state only	canonical
+spock/specs/hour_clock.spock	live	frame: model entry	admitted	-	fairness@2,properties@3	proved	Model183	3225	proved	-	state only	canonical
+spock/specs/huang.spock	five	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/increment_abstract.spock	two_threads	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/increment_locked.spock	two_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/increment_racy.spock	two_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/increment_seq.spock	seq_threads	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/inner_sequential.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/inner_serial.spock	mc	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/internal_memory.spock	two_procs	frame: declaration	refused	modules: duplicate declaration	-	unsupported	-	-	-	-	-	-
+spock/specs/internal_memory.spock	live	frame: declaration	refused	modules: duplicate declaration	-	unsupported	-	-	-	-	-	-
+spock/specs/key_value_store.spock	small	name: None	gap	name: None	-	unsupported	-	-	-	-	-	-
+spock/specs/key_value_store.spock	medium	frame: model entry	gap	name: None	symmetry@6	unsupported	-	-	-	-	-	-
+spock/specs/kvstore.spock	three_keys	name: None	gap	name: None	-	unsupported	-	-	-	-	-	-
+spock/specs/lamport_mutex.spock	three_procs	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/least_circular_substring.spock	small	construct: constant value on the declaration	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/least_circular_substring.spock	medium	construct: constant value on the declaration	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/lock.spock	two_procs	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/lock_hs.spock	two_procs	frame: one entry unit, no imports	refused	modules: unresolved name L0	-	unsupported	-	-	-	-	-	-
+spock/specs/lost_update.spock	two_procs	field type: Map	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/lost_update.spock	one_proc	field type: Map	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/majority.spock	three_values	frame: model entry	gap	construct: union	fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/mc_reachability.spock	graph_7	frame: declaration	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-	-	-
+spock/specs/missionaries_and_cannibals.spock	three_each	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/multi_paxos.spock	small	frame: model entry	gap	construct: record type	symmetry@8	unsupported	-	-	-	-	-	-
+spock/specs/multi_paxos.spock	mc	frame: model entry	gap	construct: record type	symmetry@8	unsupported	-	-	-	-	-	-
+spock/specs/nbacc_ray97.spock	two	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/nbacg_guer01.spock	three	frame: model entry	gap	construct: expression	properties@4,fairness@5	unsupported	-	-	-	-	-	-
+spock/specs/packet_sequence.spock	wrapped	construct: expression	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/packet_sequence.spock	no_reuse	frame: model base	gap	construct: expression	expect@4	unsupported	-	-	-	-	-	-
+spock/specs/par_reach.spock	mc	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/paxos.spock	one_acceptor	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-	-	-
+spock/specs/paxos.spock	three_acceptors	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-	-	-
+spock/specs/paxos.spock	three_ballots	frame: one entry unit, no imports	refused	modules: unresolved name None	-	unsupported	-	-	-	-	-	-
+spock/specs/paxos_commit.spock	two_rms	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/pcon_proof.spock	mc	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/pcr_clean.spock	five	frame: declaration	loaded	tuple: field Tee / map: schema	step_properties@5	unsupported	-	-	-	-	-	-
+spock/specs/pcr_product.spock	five	frame: one entry unit, no imports	refused	modules: unresolved name Hot	-	unsupported	-	-	-	-	-	-
+spock/specs/pcr_stages.spock	five	frame: one entry unit, no imports	refused	modules: unresolved name Hot	-	unsupported	-	-	-	-	-	-
+spock/specs/peterson.spock	two_procs	frame: one entry unit, no imports	refused	modules: unresolved name L0	-	unsupported	-	-	-	-	-	-
+spock/specs/prisoner.spock	three	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/prisoner.spock	three_light_unknown	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/prisoner.spock	solo	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/prisoner.spock	solo_light_unknown	frame: model entry	gap	construct: method	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/prisoners.spock	four	frame: model entry	refused	invalid or unsupported: fairness	-	unsupported	-	-	-	-	-	-
+spock/specs/queens.spock	four	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/queens_pluscal.spock	four	frame: model entry	gap	construct: range bounds	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/quicksort.spock	three_values	frame: model entry	gap	construct: expression	properties@6,fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/random_access_file.spock	small	frame: declaration	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/reachability_test.spock	all_graphs	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/reachable.spock	mc	frame: declaration	gap	construct: expression	fairness@5,properties@7	unsupported	-	-	-	-	-	-
+spock/specs/readers_writers.spock	three	frame: model entry	gap	construct: range bounds	fairness@4,properties@5	unsupported	-	-	-	-	-	-
+spock/specs/real_time_hour_clock.spock	mc	frame: model entry	gap	construct: range bounds	properties@6	unsupported	-	-	-	-	-	-
+spock/specs/recovery_choices.spock	recoverable	frame: model entry	admitted	dispatch	properties@3	proved	Model235	1535	proved	-	state only	dispatch
+spock/specs/recovery_choices.spock	no_rollback	frame: model base	admitted	dispatch	properties@3,expect@5	proved	Model236	1279	proved	-	state only	dispatch
+spock/specs/recovery_choices.spock	may_retry_forever	frame: model base	admitted	dispatch	properties@3,expect@5	proved	Model237	1399	proved	-	state only	dispatch
+spock/specs/replicated_log.spock	mc	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	exec_fair	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	stuttering	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_a	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_b	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_c	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	effectively_false_a	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/replicated_log.spock	effectively_false_b	frame: declaration	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/retrying_delivery.spock	retry	frame: model entry	loaded	tuple: field Status / map: schema	properties@4	unsupported	-	-	-	-	-	-
+spock/specs/retrying_delivery.spock	may_park	frame: model base	loaded	tuple: field Status / map: schema	properties@4,expect@6	unsupported	-	-	-	-	-	-
+spock/specs/retrying_delivery.spock	may_lose	frame: model base	loaded	tuple: field Status / map: schema	properties@4,expect@6	unsupported	-	-	-	-	-	-
+spock/specs/sailfish.spock	three_nodes	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/scheduling_allocator.spock	three_clients	frame: one entry unit, no imports	gap	construct: record type	fairness@4,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/scheduling_allocator.spock	refinement	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/shipping_history.spock	signed_orders	frame: model entry	admitted	dispatch	properties@3	proved	Model252	1216	proved	-	state only	dispatch
+spock/specs/shipping_history.spock	missing_signoff	frame: model base	admitted	dispatch	properties@3,expect@5	proved	Model253	1329	proved	-	state only	dispatch
+spock/specs/simple.spock	five	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/simple_allocator.spock	three_clients	frame: declaration	loaded	tuple: field Map / map: schema	fairness@4,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/simple_math.spock	seven_values	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/simple_regular.spock	eight	construct: range bounds	gap	construct: range bounds	-	unsupported	-	-	-	-	-	-
+spock/specs/simplified_paxos.spock	four_replicas	frame: model entry	gap	construct: record type	step_properties@8,fairness@9,symmetry@10	unsupported	-	-	-	-	-	-
+spock/specs/single_lane_bridge.spock	two_each_way	frame: model entry	gap	construct: expression	properties@9,fairness@10	unsupported	-	-	-	-	-	-
+spock/specs/sliding_puzzles.spock	klotski	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/slush.spock	small	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/slush.spock	medium	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/span_tree.spock	five_nodes	frame: model entry	gap	construct: set element	properties@8,fairness@9	unsupported	-	-	-	-	-	-
+spock/specs/span_tree_test.spock	four_nodes	frame: model entry	gap	construct: method	properties@7,fairness@8	unsupported	-	-	-	-	-	-
+spock/specs/spanning.spock	mc	construct: destination type	gap	construct: destination type	-	unsupported	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	tie_break_cascade	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient_too_short	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient_waits_twice	construct: constant value on the declaration	gap	construct: expression	-	unsupported	-	-	-	-	-	-
+spock/specs/stones.spock	forty_pounds	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/sums_even.spock	mc	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/sync_termination_detection.spock	seven	frame: declaration	gap	construct: expression	fairness@4,properties@7	unsupported	-	-	-	-	-	-
+spock/specs/tcommit.spock	three_rms	admitted	admitted	-	-	proved	Model273	5174	proved	-	unprojected	canonical
+spock/specs/tcp.spock	two_peers	frame: model entry	refused	restricted: constraints	-	unsupported	-	-	-	-	-	-
+spock/specs/tlcmc.spock	graph_7	frame: one entry unit, no imports	refused	modules: unsupported destructuring	-	unsupported	-	-	-	-	-	-
+spock/specs/token_ring.spock	six	frame: model entry	gap	construct: range bounds	fairness@5,properties@6	unsupported	-	-	-	-	-	-
+spock/specs/transitive_closure.spock	up_to_three	frame: init	gap	frame: init	-	unsupported	-	-	-	-	-	-
+spock/specs/two_phase.spock	three_rms	construct: record type	gap	construct: record type	-	unsupported	-	-	-	-	-	-
+spock/specs/two_phase_btm.spock	three_rms	frame: model entry	loaded	tuple: field Map / map: schema	fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/two_phase_handshake.spock	mc	admitted	admitted	-	-	proved	Model280	3205	proved	-	unprojected	canonical
+spock/specs/vote_proof.spock	three_acceptors	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/voting.spock	three_acceptors	frame: one entry unit, no imports	refused	modules: wrong declaration kind Acceptor	-	unsupported	-	-	-	-	-	-
+spock/specs/voting.spock	three_ballots	frame: one entry unit, no imports	refused	unresolved model entry	-	unsupported	-	-	-	-	-	-
+spock/specs/voucher_life_cycle.spock	three_vouchers	frame: declaration	loaded	tuple: field Map / map: schema	-	unsupported	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	issue	frame: one entry unit, no imports	refused	modules: unresolved name Phantom	-	unsupported	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	transfer	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	redeem	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	cancel	frame: one entry unit, no imports	refused	modules: unresolved name Valid	-	unsupported	-	-	-	-	-	-
+spock/specs/write_through_cache.spock	two_procs	frame: one entry unit, no imports	refused	modules: duplicate declaration	-	unsupported	-	-	-	-	-	-
+spock/specs/write_through_cache.spock	live	frame: one entry unit, no imports	refused	modules: duplicate declaration	-	unsupported	-	-	-	-	-	-
+spock/specs/yo_yo.spock	five_nodes	frame: model entry	gap	construct: record type	step_properties@5,properties@6,fairness@7	unsupported	-	-	-	-	-	-
+spock/specs/yo_yo_pruning.spock	five_nodes	frame: model entry	gap	construct: record type	properties@5,fairness@6	unsupported	-	-	-	-	-	-
+spock/specs/yo_yo_pruning.spock	all_graphs	frame: model entry	gap	construct: record type	properties@5,fairness@6	unsupported	-	-	-	-	-	-

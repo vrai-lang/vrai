@@ -9,12 +9,42 @@ def Scope.rename (s : Scope) (x : Ident) (kind : Kind) : Check Ident := do
     | throw ("unknown declaration " ++ x.text)
   return { x with text := sym.target }
 
+-- Resolve field types in the declaring file, before visiting any bodies.
+-- A nested alias keeps the canonical name of its target across imports.
+def collectTypes (all : List Scope) : Check Types := do
+  let mut ts : Types := {}
+  for s in all do
+    let fields := fun (owner : String) (fs : List FieldDecl) =>
+      fs.mapM fun f => do pure (owner, f.name.text, hint (← walk.ty s f.ty))
+    for item in s.unit.file.ast.items do
+      match item with
+      | .type t =>
+        let x ← s.rename t.name .ty
+        match t.def_ with
+        | .alias ty => ts := { ts with aliases := (x.text,hint (← walk.ty s ty)) :: ts.aliases }
+        | .variant cs =>
+          for c in cs do
+            if let .named fs := c.payload then
+              let id ← s.rename c.name .ctor
+              ts := { ts with fields := (← fields id.text fs) ++ ts.fields }
+        | .atoms => pure ()
+      | .struct st =>
+        let x ← s.rename st.name .ty
+        ts := { ts with fields := (← fields x.text st.fields) ++ ts.fields }
+      | .const c =>
+        let x ← s.rename c.name .const
+        ts := { ts with consts := (x.text,hint (← walk.ty s c.ty)) :: ts.consts }
+      | _ => pure ()
+  let ctors := all.flatMap fun s => s.unit.symbols.filter (·.kind == .ctor)
+  return { ts with constructors := ctors }
+
 def Scope.function (s : Scope) (f : FnItem) : Check FnItem := do
   require f.typeParams.isEmpty "generic function"
   let (params,env) ← walk.params s f.params
   let env := if f.selfParam.isSome then env.bind "self" else env
   let name ← if s.receiver.isSome then pure f.name else s.rename f.name .fn
-  return { f with name, params, ret := ← walk.ty s f.ret, body := ← walk.block env f.body }
+  let ret ← walk.ty s f.ret
+  return { f with name, params, ret, body := ← walk.block (env.expecting (hint ret)) f.body }
 
 def Scope.fields (s : Scope) (fs : List FieldDecl) : Check (List FieldDecl) :=
   fs.mapM fun f => do pure { f with ty := ← walk.ty s f.ty }
@@ -39,8 +69,17 @@ def Scope.setting (s : Scope) : ModelEntry → Check ModelEntry
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← s.path p [.fn])) loc) pos
+    if k.text == "symmetry" then
+      let .mk (.seq xs) loc := v | throw "expected symmetry list"
+      let values ← xs.mapM fun
+        | .mk (.path p) atPos => do pure (Expr.mk (.path (← s.path p [.ty])) atPos)
+        | _ => throw "expected symmetry type"
+      return .set k (.mk (.seq values) loc) pos
     return .set k (← walk.expr s v) pos
-  | .const x e pos => do return .const (← s.rename x .const) (← walk.expr s e) pos
+  | .const x e pos => do
+    let id ← s.rename x .const
+    let ty := (s.types.consts.lookup id.text).getD .unknown
+    return .const id (← walk.expr (s.expecting ty) e) pos
   | .refines rs pos => do
     let refs ← rs.mapM fun r => do
       pure { r with spec := ← s.path r.spec [.spec], map := ← s.path r.map [.fn] }
@@ -74,6 +113,8 @@ structure Result where
 
 def resolve (g : Graph) (name : String) : Check Result := do
   let all ← scopes g
+  let types ← collectTypes all
+  let all := all.map fun s => { s with types }
   let some root := all.getLast? | throw "missing entry"
   let models := root.unit.file.ast.items.filterMap fun | .model m => some m | _ => none
   require (models.map (·.name.text) == g.models) "model index"

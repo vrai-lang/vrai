@@ -1,3 +1,5 @@
+import Promote
+import TupleEnumControls
 import IntegrationControls
 import Replay
 @imports@
@@ -9,7 +11,13 @@ import Integrated
 open Lean Frontend F0029.B0.V1.Inventory
 set_option maxHeartbeats 64000000
 run_cmd do
-  for root in [``Integrated.replay, ``Integrated.establish, ``Integrated.canonical, ``pipeline_success, ``original_entries, ``unchanged_safe, ``exact_view, ``Frontend.identity, ``accounted, ``retains,
+  for root in [
+      ``TupleProof.Dispatch.establish, ``TupleProof.Dispatch.fromRead,
+      ``TupleProof.Dispatch.Controls.bool_safe, ``TupleProof.Dispatch.Controls.mode_safe,
+      ``TupleProof.Dispatch.Controls.invalid_codes, ``TupleProof.Dispatch.Controls.broken_match,
+      ``TupleProof.Dispatch.Controls.omitted, ``TupleProof.Dispatch.Controls.guard_disabled,
+      ``TupleProof.Dispatch.Controls.wrong_order, ``TupleProof.Dispatch.Controls.sibling_fault,
+      ``Integrated.replay, ``Integrated.establish, ``Integrated.canonical, ``pipeline_success, ``original_entries, ``unchanged_safe, ``exact_view, ``Frontend.identity, ``accounted, ``retains,
       ``no_restrictions, ``reachable_safety, ``Controls.negatives, ``Controls.unchanged,
       ``Controls.annotated, ``establish, ``safety_projection@roots@] do
     let axs ← collectAxioms root
@@ -18,3 +26,6 @@ run_cmd do
         throwError "unexpected axiom {ax}"
     logInfo m!"AUDIT {root} {axs}"
     requireClean root root.toString
+    if root.toString.endsWith ".censusSafe" then
+      let used ← constants (← getEnv) root
+      unless used.contains ``SemSystemV2.safe_iff do throwError "missing V2 bridge {root}"

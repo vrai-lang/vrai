@@ -1,0 +1,24 @@
+type Mode = | Idle | Active
+struct Machine { mode: Mode }
+impl Machine {
+    action init() -> Machine { Machine { mode: Idle } }
+    action next(self) -> Machine {
+        if self.mode == Idle {
+            any { Machine { mode: Active }, { require false; self }, self }
+        } else { self }
+    }
+}
+model machine { init = Machine::init; next = Machine::next; }
+
+impl Machine {
+    action broken(self) -> Machine {
+        match self.mode { Idle => self, Idle => Machine { mode: Active } }
+    }
+    action faulting(self) -> Machine {
+        if self.mode == Idle {
+            any { self, { require 1 / 0 == 1; self } }
+        } else { self }
+    }
+}
+model duplicate { init = Machine::init; next = Machine::broken; }
+model fault { init = Machine::init; next = Machine::faulting; }
