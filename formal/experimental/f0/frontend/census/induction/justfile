@@ -5,13 +5,37 @@ build out integrated lean:
     d={{quote(out)}}
     mkdir "$d"
     cp -R "{{integrated}}/lib" "$d/"
-    cp "{{integrated}}/"{graphs,mode.json,flags.json} ../../../generic/TupleEnumControls.lean ../../loading/Loading{Plan,Frame,Bounds,Start}.lean ../../canonical/Canonical{,Engines,Quote}.lean ../../semantics/{ExpandedMatch,ExpandedSystem,CanonicalEval}.lean ../../../generic/Tuple{Enum,EnumProof}.lean CanonicalInduction.lean CanonicalSelect.lean "$d/"
+    cp "{{integrated}}/"{graphs,mode.json,flags.json} ../../../generic/TupleEnumControls.lean ../../loading/Loading{Plan,Frame,Bounds,Start}.lean ../../canonical/Canonical{,Engines,Quote}.lean ../../semantics/{ExpandedMatch,ExpandedSystem,CanonicalEval}.lean ../../../generic/Tuple{Enum,EnumProof,Batch,Scatter,ScatterProof,Timer,TimerProof}.lean CanonicalInduction.lean CanonicalSelect.lean "$d/"
     cd "$d"
     export LEAN_PATH="$d/lib"
-    for m in Loading{Plan,Frame,Bounds,Start} ExpandedMatch ExpandedSystem CanonicalEval Canonical{,Engines,Quote} Tuple{Enum,EnumProof,EnumControls} CanonicalInduction CanonicalSelect; do
+    for m in Loading{Plan,Frame,Bounds,Start} ExpandedMatch ExpandedSystem CanonicalEval Canonical{,Engines,Quote} Tuple{Enum,EnumProof,EnumControls,Batch,Scatter,ScatterProof,Timer,TimerProof} CanonicalInduction CanonicalSelect; do
         echo "$m"
         "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "lib/$m.olean" "$m.lean" | tee "$m.log"
     done
 
 prove out lean:
     python3 -B run.py "{{out}}" "{{lean}}"
+
+scale out lean dump:
+    python3 -B scale.py "{{out}}" "{{lean}}" "{{dump}}"
+
+# Warm Lean process costs for the same graph and generated theorem in both runs.
+profile out lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    p="$d/profile"
+    mkdir -p "$p/base" "$p/current"
+    git show 2b619b8b340915aad6a2ce930c64c056231b935c:formal/experimental/f0/frontend/census/induction/CanonicalInduction.lean > "$p/base/CanonicalInduction.lean"
+    cp CanonicalInduction.lean "$p/current/"
+    cd "$p"
+    cp "$d"/Proof280.{json,lean} .
+    for rev in base current; do
+        (cd "$rev" && LEAN_PATH="$d/lib" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o CanonicalInduction.olean CanonicalInduction.lean)
+    done
+    for run in base1 current1 current2 base2; do
+        export LEAN_PATH="$p/${run%?}:$d/lib"
+        /usr/bin/time -p "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -Dprofiler=true Proof280.lean > "$run.log" 2>&1
+        echo "$run"
+        grep -E '^(time:|real |user |sys |[[:space:]]+(import|interpretation|simp|tactic execution|type checking) )' "$run.log"
+    done
