@@ -22,8 +22,9 @@ inductive Outcome where
   /-- The last state of the trace comes first. -/
   | violation (trace : List V) (failure : SourceSem.Failure)
 
-/-- The constraints in force, in source order. One setting can list several. -/
-def slots (fs : List Filter) : List Setting := fs.map fun f => ("constraints", f.position)
+/-- The constraints in force, in source order: the key that sets each, and its position. One setting
+can list several. -/
+def slots (fs : List Filter) : List Setting := fs.map (·.setting)
 
 /-- How a claim must describe the model that the source gives. A `Full` claim omits nothing. The
 constraints then are the only entries that the semantics does not see as entries. -/
@@ -55,39 +56,19 @@ def Plain (g : Graph) (m : String) (scope : F0.Canonical.Coverage) : Outcome →
 
 /-! ## The constraints of a claim are those of the program -/
 
-theorem attach_slots : ∀ {fs is ks}, attach fs is = some ks → ks.map (·.setting) = slots fs
-  | [], [], _, h => by cases h; rfl
-  | [], _ :: _, _, h => by cases h
-  | _ :: _, [], _, h => by cases h
-  | f :: fs, i :: is, ks, h => by
-    simp only [attach, Option.map_eq_some_iff] at h
-    obtain ⟨rest, e, rfl⟩ := h
-    simp only [List.map_cons, attach_slots e, slots]
-
-theorem filters_eq {g m plan fs c} (p : prepare g m = .ok (plan, fs)) (r : readC g m = .ok c) :
-    c.filters.map (·.setting) = slots fs := by
-  unfold readC at r
-  dsimp only at r
-  split at r <;> try contradiction
-  rw [p] at r
-  dsimp only at r
-  split at r <;> try contradiction
-  split at r <;> try contradiction
-  rename_i ks e
-  cases r
-  exact attach_slots e
-
-theorem Claim.filters {g m scope constraints pending out}
+/-- The claim lists exactly the attached constraints, in source order, each with its own kind. By
+`attached`, the predicate of each is the function that its source entry names. -/
+theorem claim_slots {g m scope constraints pending out}
     (h : Claim g m scope constraints pending out) :
-    ∃ c, readC g m = .ok c ∧ constraints = c.filters.map (·.setting) := by
+    ∃ c, readC g m = .ok c ∧ constraints = c.constraints.map (·.source.setting) := by
   obtain ⟨plan, fs, d, v⟩ := h
-  cases out with
-  | safe =>
-    obtain ⟨c, b, _⟩ := v
-    exact ⟨c, b.1, d.slots.trans (filters_eq d.prepared b.1).symm⟩
-  | violation =>
-    obtain ⟨c, b, _⟩ := v
-    exact ⟨c, b.1, d.slots.trans (filters_eq d.prepared b.1).symm⟩
+  obtain ⟨c, r⟩ : ∃ c, readC g m = .ok c := by
+    cases out with
+    | safe => exact ⟨_, v.choose_spec.1.1⟩
+    | violation => exact ⟨_, v.choose_spec.1.1⟩
+  refine ⟨c, r, d.slots.trans ?_⟩
+  rw [← (attached d.prepared r).1, slots, List.map_map]
+  rfl
 
 /-- Without constraints a claim is about plain safety, or a plain counterexample. -/
 theorem claim_plain {g m scope pending out} : Claim g m scope [] pending out ↔
@@ -97,8 +78,8 @@ theorem claim_plain {g m scope pending out} : Claim g m scope [] pending out ↔
     have none : fs = [] := List.map_eq_nil_iff.mp d.slots.symm
     subst none
     refine ⟨plan, d, ?_⟩
-    have empty : ∀ {c}, readC g m = .ok c → c.filters = [] := fun r =>
-      List.map_eq_nil_iff.mp (filters_eq d.prepared r)
+    have empty : ∀ {c}, readC g m = .ok c → c.constraints = [] := fun r =>
+      List.map_eq_nil_iff.mp (attached d.prepared r).1
     cases out with
     | safe =>
       obtain ⟨c, b, s⟩ := v

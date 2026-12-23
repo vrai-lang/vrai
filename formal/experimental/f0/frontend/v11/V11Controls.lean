@@ -7,7 +7,8 @@ import SourceStatementV11
 # Ways a constraint, a terminal state, an omission or a witness could hide a failure
 
 Each is refuted for a model of `controls/constrained.spock`, `nat.spock`, `terminal.spock` or
-`omitted.spock`, through the reader that the corpus uses. `controls.py` compiles this beside the
+`omitted.spock`, through the reader that the corpus uses. Step constraints are the exception: the
+reader refuses them, so those of `stepped.spock` go through the loader alone. `controls.py` compiles this beside the
 exported graphs.
 -/
 
@@ -92,11 +93,11 @@ theorem hidden_start_no_safe : ¬ SafeC subject "hidden_start" .full := by
 theorem hidden_start_no_trace {f} : ¬ ViolationC subject "hidden_start" .full [at' 9] f := by
   rintro ⟨c, b, _, ok⟩
   cases Except.ok.inj (b.1.symm.trans hiddenStartBound.1)
-  exact absurd (ok (at' 9) (by simp)) (by decide +kernel)
+  exact absurd ok (by decide +kernel)
 
 theorem hidden_successor_no_safe : ¬ SafeC subject "hidden_successor" .full := by
   rw [safeC_iff hiddenSuccessorBound]
-  exact hidden_successor (v := at' 0) (w := at' 9) (by decide +kernel)
+  exact hidden_step (v := at' 0) (w := at' 9) (by decide +kernel)
     (.start (by decide +kernel) (by decide +kernel)) (by decide +kernel) (by decide +kernel)
     (by decide +kernel)
 
@@ -132,8 +133,8 @@ theorem altered :
     whole good (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) = false ∧
     whole good (.node .leaf (at' 1) (.node .leaf (at' 2) .leaf)) = false ∧
     whole good (.node three (at' 7) .leaf) = false ∧
-    whole { good with filters := [] } three = false ∧
-    whole { good with filters := unsatisfiable.filters } three = false := by decide +kernel
+    whole { good with constraints := [] } three = false ∧
+    whole { good with constraints := unsatisfiable.constraints } three = false := by decide +kernel
 
 theorem borrowed :
     whole unsatisfiable three = false ∧ whole hiddenStart three = false ∧
@@ -143,6 +144,118 @@ theorem borrowed :
     brokenC hiddenSuccessor [at' 9, at' 0] (.predicateFalse 0) = false ∧
     brokenC good [at' 2, at' 1, at' 0] .deadlock = false ∧
     brokenC cutOff [at' 2, at' 1, at' 0] .deadlock = false := by decide +kernel
+
+/-! ## A step constraint judges the step, not the state it leads to -/
+
+open Lean Elab Term in
+/-- Loads a model of `stepped.json` with the predicates named after it, `step:` before each that
+judges a step. The position of each is its place in the list. -/
+elab "under% " model:str names:str* : term => do
+  let .ok (plan, _) := prepare (← graphFile "stepped.json") model.getString | throwError "plan"
+  let sources : List Filter := names.toList.zipIdx.map fun (n, i) =>
+    match n.getString.splitOn "step:" with
+    | ["", x] => ⟨.step, i, x⟩
+    | _ => ⟨.state, i, n.getString⟩
+  let .ok (p, is) := loadWith plan model.getString (sources.map fun f => (f.kind, f.name))
+    | throwError "load"
+  let some ks := attach sources is | throwError "attach"
+  return toExpr (⟨p, ks⟩ : Context)
+
+def stepped : Surface.Graph := inputGraph% "stepped.json"
+
+def loaded (model : String) (extra : List (FilterKind × String)) : Load (Program × List Nat) :=
+  match prepare stepped model with
+  | .ok (plan, _) => loadWith plan model extra
+  | .error e => .gap (.frame e)
+
+def rises : Context := under% "fan" "step:rises"
+def notFromTwo : Context := under% "fan" "step:not_from_two"
+def faulting : Context := under% "fan" "step:faults_from_three"
+def neverFour : Context := under% "fan_bad" "step:never_four"
+def stateFirst : Context := under% "fan" "step:faults_from_three" "below_four"
+def mixed : Context := under% "fan" "step:rises" "small" "step:not_from_two" "small"
+
+def five : Tree := .node (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) (at' 2)
+  (.node (.node .leaf (at' 3) .leaf) (at' 4) .leaf)
+def uptoThree : Tree := .node (.node .leaf (at' 0) .leaf) (at' 1)
+  (.node (.node .leaf (at' 2) .leaf) (at' 3) .leaf)
+
+/-- The literals above are what the loader gives. -/
+theorem steps_loaded :
+    loaded "fan" [(.step, "rises")] = .ok (rises.base, rises.constraints.map (·.pred)) ∧
+    loaded "fan" [(.step, "faults_from_three"), (.state, "below_four")] =
+      .ok (stateFirst.base, stateFirst.constraints.map (·.pred)) ∧
+    loaded "fan" [(.step, "rises"), (.state, "small"), (.step, "not_from_two"), (.state, "small")] =
+      .ok (mixed.base, mixed.constraints.map (·.pred)) :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+def signature (kind : FilterKind) (name why : String) : Bool :=
+  match loaded "fan" [(kind, name)] with
+  | .gap (.frame w) | .gap (.name w) => w == why
+  | _ => false
+
+/-- A step constraint is `fn(self, State) -> Bool` and nothing else, and a state constraint takes
+no second state. -/
+theorem step_signature :
+    ["small", "level", "above", "between", "lent"].all
+      (signature .step · "step predicate signature") = true ∧
+    signature .step "pair" "step predicate signature" = true ∧
+    signature .step "jump" "jump" = true ∧ signature .step "none" "none" = true ∧
+    signature .state "rises" "predicate signature" = true := by decide +kernel
+
+theorem steps_safe : rises.Safe :=
+  closedC (all := five) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)
+
+/-- 4 is in the set because the step from 1 is let through. The one from 2 is not, and it hides
+nothing. -/
+theorem excluded_step_safe : notFromTwo.Safe :=
+  closedC (all := five) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)
+
+theorem three_ways :
+    notFromTwo.lets (some (at' 1)) (at' 4) = .ok true ∧
+    notFromTwo.lets (some (at' 2)) (at' 4) = .ok false ∧
+    faulting.lets (some (at' 3)) (at' 4) = .fault := by decide +kernel
+
+/-- 4 is in the set, admitted from 1 and from 2. The constraint still faults on the step from 3. -/
+theorem fault_not_hidden : ¬ faulting.Safe :=
+  unjudged_step (v := at' 3) (w := at' 4) (by decide +kernel)
+    (.step (.start (v := at' 0) (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+      (by decide +kernel))
+    (by decide +kernel) (by rw [show faulting.lets (some (at' 3)) (at' 4) = .fault by decide +kernel]; nofun)
+
+theorem fault_refused :
+    five.has (at' 4) = true ∧ whole faulting five = false ∧ goodC faulting five (at' 1) = true ∧
+    goodC faulting five (at' 3) = false := by decide +kernel
+
+/-- An excluded step to a state that breaks an invariant is no counterexample, and not safe. -/
+theorem excluded_bad_step : ¬ neverFour.Safe ∧ whole neverFour uptoThree = false ∧
+    whole neverFour five = false ∧
+    brokenC neverFour [at' 4, at' 1, at' 0] (.predicateFalse 0) = false ∧
+    broken neverFour.base [at' 4, at' 1, at' 0] (.predicateFalse 0) = true := by
+  refine ⟨hidden_step (v := at' 1) (w := at' 4) (by decide +kernel)
+    (.step (.start (v := at' 0) (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+      (by decide +kernel)) (by decide +kernel) (by decide +kernel) (by decide +kernel), ?_⟩
+  decide +kernel
+
+/-- The state constraint excludes 4, so the division by zero is never reached. -/
+theorem state_before_step :
+    stateFirst.lets (some (at' 3)) (at' 4) = .ok false ∧ whole stateFirst uptoThree = true := by
+  decide +kernel
+
+/-- A trace needs every one of its steps, and a start is no step. -/
+theorem trace_steps :
+    notFromTwo.passes [at' 4, at' 1, at' 0] = true ∧
+    notFromTwo.passes [at' 4, at' 2, at' 0] = false ∧
+    faulting.passes [at' 4, at' 3, at' 0] = false ∧ neverFour.passes [at' 4] = true ∧
+    neverFour.passes [] = false := by decide +kernel
+
+/-- Neither the order of the settings, nor the kind of one, nor a repeated one is lost. -/
+theorem order_kept :
+    mixed.constraints.map (·.source.setting) =
+      [("step_constraints", 0), ("constraints", 1), ("step_constraints", 2), ("constraints", 3)] ∧
+    mixed.filters.map (·.source.setting) = [("constraints", 1), ("constraints", 3)] ∧
+    mixed.steps.map (·.source.setting) = [("step_constraints", 0), ("step_constraints", 2)] := by
+  decide +kernel
 
 /-! ## The claim names what it does not cover -/
 

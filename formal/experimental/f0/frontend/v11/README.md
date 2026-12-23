@@ -51,17 +51,20 @@ for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
    reachable state of model `m` in graph `g` fails. `Violation g m scope
    trace failure` says that this trace starts in an initial state and ends in
    this failure. `exclusive` proves that no model has both.
-5. `V11Constrain.lean` reads models with state constraints into the same
-   program and defines `SafeC` and `ViolationC`. Without constraints they are
-   `Safe` and `Violation` (`safe_plain`, `violation_plain`).
+5. `V11Constrain.lean` reads models with constraints into the same program and
+   defines `SafeC` and `ViolationC`. Without constraints they are `Safe` and
+   `Violation` (`safe_plain`, `violation_plain`). It has meaning only.
 6. `V11Replay.lean` checks certificates: a search tree of states that is
    closed under steps, or a trace. Its theorems turn a check that returns
-   `true` into a claim.
+   `true` into a claim. `V11ConstrainCert.lean` does the same for models with
+   constraints. No statement imports either file.
 7. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
    that both have the same starts, steps and failures on everything v1.0
    reaches.
 8. `../statement_v11/SourceStatementV11.lean` is the one statement about a
-   source. Every outcome in the ledger has a proof of its `Claim`.
+   source. Every outcome in the ledger has a proof of its `Claim`. Of the files
+   here it imports `V11Value`, `V11Core`, `V11Elab`, `V11Admit`, `V11System` and
+   `V11Constrain`, and `controls` fails if that list grows.
 
 The search (`V11Search.lean`), the reader of engine traces
 (`V11Witness.lean`), the certificate reader (`V11Cert.lean`), the
@@ -92,7 +95,29 @@ engine also reports an excluded state that breaks an invariant. Here such a
 model has neither verdict, which withholds a real counterexample. The search
 prints `hidden` for it.
 
-`step_constraints` is refused, so `tcp::two_peers` is too.
+### Step constraints
+
+A step constraint `fn(self, State) -> Bool` judges a step, with `self` as its
+source. Its meaning is defined and proved about, but the reader still refuses
+the setting `step_constraints`, so `tcp::two_peers` is refused too.
+
+- `Context.lets` asks the state constraints about the target first. If one is
+  false, no step constraint is evaluated. A start is no step, so only state
+  constraints judge it.
+- The rules above then hold step by step. A step that is stopped must lead to a
+  state that satisfies the invariants, even if another step reaches that state.
+  A step constraint that faults on one of them leaves the model without a
+  verdict (`unjudged_step`).
+- A closed set of states does not say how each was reached. So the check and
+  the search judge every step again when there are step constraints, and look
+  a known target up at once only when there are none.
+- `Context.constraints` has all constraints in source order. `attached` proves
+  that they are those of the source, and that each runs the function its entry
+  names. With no step constraints, `Context.stepless` gives back the meaning
+  for state constraints alone.
+
+Rust skips a successor equal to its source before it asks the step constraints.
+Here every step is judged, so one that faults on such a step gives no verdict.
 
 ## Terminal states
 
@@ -214,8 +239,9 @@ loads unchanged. A changed source must be refused for the expected reason,
 and the kernel then proves `Silent`: it has no `Safe` and no `Violation` in
 any scope. A changed certificate or engine trace must fail its check or be
 rejected by Lean. `V11Controls.lean` has the ways a constraint could hide a
-failure: an unsatisfiable one, a bad state it excludes, a masked deadlock, and
-evidence borrowed from another model. It has the same for `terminal`: a bad
+failure: an unsatisfiable one, a bad state it excludes, a masked deadlock,
+evidence borrowed from another model, and a step constraint that faults on one
+of several steps to the same state. It has the same for `terminal`: a bad
 terminal state, a certificate that stops at one, and a program without the
 predicate. It also shows that no claim can leave out an empty list or
 `rankings`. Each is refuted by a theorem.

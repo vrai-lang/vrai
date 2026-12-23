@@ -474,7 +474,7 @@ def theorems() -> list[tuple[str, str, str]]:
     """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
     d = OUT / "theorems"
     d.mkdir()
-    for name in ("constrained", "nat", "terminal", "omitted"):
+    for name in ("constrained", "nat", "terminal", "omitted", "stepped"):
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
     text = (HERE / "V11Controls.lean").read_text()
@@ -487,6 +487,36 @@ def theorems() -> list[tuple[str, str, str]]:
     seen = set(re.findall(r"AUDIT F0\.V11\.Controls\.(\w+): .* legacy 0/0, search 0/0", out))
     return [(f"theorem: {n}", "ok" if code == 0 and n in seen else "FAILED", "audited" if n in seen else out[:200])
             for n in names if not n.endswith("Bound")]
+
+
+# The modules of this directory that give a claim its meaning. None of them checks a certificate.
+MEANING = ["V11Value", "V11Core", "V11Elab", "V11Admit", "V11System", "V11Constrain"]
+
+
+def statement() -> list[tuple[str, str, str]]:
+    """The statement rests on no proof checker, and the check notices one that is added."""
+    d = OUT / "statement"
+    d.mkdir()
+    allowed = ", ".join(f"`{m}" for m in MEANING)
+
+    def check(name: str, extra: str = "") -> tuple[int, str]:
+        return lean(d, name, f"""import SourceStatementV11
+{extra}import Lean.Elab.Command
+open Lean
+run_cmd
+  let more := (← getEnv).header.moduleNames.filter fun m =>
+    "V11".isPrefixOf m.toString && !([{allowed}] : List Name).contains m
+  unless more.isEmpty do throwError "the statement rests on {{more}}"
+  if (← getEnv).contains `F0.V11.Tree then throwError "the statement knows certificates"
+""")
+
+    code, out = check("Statement")
+    rows = [("the statement rests on no proof checker", "ok" if code == 0 else "FAILED", line(out, "rests on"))]
+    for module in ("V11Replay", "V11ConstrainCert", "V11Search"):
+        code, out = check(f"With{module}", f"import {module}\n")
+        seen = "the statement rests on" in out and module in out
+        rows.append((f"the statement with {module}", "ok" if code and seen else "FAILED", line(out, "rests on")))
+    return rows
 
 
 # Certificate controls. Each is a statement about the accepted certificate of `guarded`, or a
@@ -625,13 +655,13 @@ def main() -> None:
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
                     | {(CONTROLS / f"{s}.spock", m) for s, m in PROVED_MODELS})
     with ThreadPoolExecutor(7) as pool:
-        certificate, proved = pool.submit(certificates), pool.submit(theorems)
+        certificate, proved, meaning = map(pool.submit, (certificates, theorems, statement))
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
         runs = [pool.submit(runtime_control, s) for s in RUNS]
         rows = [f.result() for f in bases + sources + runs + witnesses]
-        rows += proved.result() + certificate.result()
+        rows += proved.result() + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])
