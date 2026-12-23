@@ -103,3 +103,7 @@ generic-induction out lane lean dump: (parametric-stock out lane lean dump)
             -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
             -o "$d/lib/$m.olean" "$m.lean"
     done
+
+# Census outputs are written only in the fresh build directory.
+induction-census out lane lean dump: (generic-induction out lane lean dump)
+    python3 -B census/run.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"

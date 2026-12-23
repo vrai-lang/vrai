@@ -1,0 +1,295 @@
+entry	model	result	reader	detail	job	ms	axioms
+spock/examples/effects/init_order.spock	m	unsupported	frame: declaration	Trait	-	-	-
+spock/examples/effects/keyed_log.spock	mem	unsupported	frame: declaration	Trait	-	-	-
+spock/examples/effects/keyed_log.spock	tail	unsupported	frame: declaration	Trait	-	-	-
+spock/examples/effects/token_ring.spock	bag	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/examples/effects/token_ring.spock	fifo	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/examples/effects/token_ring.spock	lossy	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/examples/effects/token_ring.spock	live	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/examples/effects/two_counters.spock	m	unsupported	frame: declaration	Trait	-	-	-
+spock/examples/escrow_ghost.spock	conserved_escrow	unsupported	frame: model entry	constraints	-	-	-
+spock/examples/escrow_ghost.spock	leaked_fee	unsupported	frame: model entry	constraints,expect	-	-	-
+spock/examples/fee_split_rational.spock	exact_split	unsupported	frame: model entry	inductive	-	-	-
+spock/examples/fee_split_rational.spock	rounding_dust	unsupported	frame: model entry	expect	-	-	-
+spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	unsupported	construct: expression	376..379	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	unsupported	frame: model entry	expect	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	unsupported	frame: model entry	expect	-	-	-
+spock/examples/generic_pipeline.spock	calibrated_batch	unsupported	initial sequence	readings	-	-	-
+spock/examples/generic_pipeline.spock	unclipped_gain	unsupported	frame: model entry	expect	-	-	-
+spock/examples/lease_deadline.spock	two_changes	unsupported	frame: model entry	properties	-	-	-
+spock/examples/lease_deadline.spock	one_change	unsupported	frame: model base	-	-	-	-
+spock/examples/museum_capacity.spock	ticketed_entry	unsupported	frame: model entry	symmetry	-	-	-
+spock/examples/museum_capacity.spock	open_door	unsupported	frame: model base	-	-	-	-
+spock/examples/natural_stock.spock	two_units	unsupported	frame: model entry	inductive	-	-	-
+spock/examples/natural_stock.spock	lost_unit	unsupported	frame: model base	-	-	-	-
+spock/examples/order_pipeline.spock	validated_orders	unsupported	construct: record type	960..994	-	-	-
+spock/examples/order_pipeline.spock	unchecked_discount	unsupported	frame: model entry	expect	-	-	-
+spock/examples/protocol_frames.spock	bounded_telemetry	unsupported	frame: model entry	constraints	-	-	-
+spock/examples/protocol_frames.spock	unchecked_drift	unsupported	frame: model entry	constraints,expect	-	-	-
+spock/examples/quorum_rational.spock	supermajority_intersects	unsupported	construct: expression	384..399	-	-	-
+spock/examples/quorum_rational.spock	half_quorum_splits	unsupported	frame: model entry	expect	-	-	-
+spock/examples/recovery_routes.spock	every_site_recoverable	unsupported	frame: model entry	properties	-	-	-
+spock/examples/recovery_routes.spock	can_wait_forever	unsupported	frame: model base	-	-	-	-
+spock/examples/recovery_routes.spock	recovery_not_inevitable	unsupported	frame: model base	-	-	-	-
+spock/examples/reset_cause.spock	one_reader	unsupported	frame: model entry	terminal	-	-	-
+spock/examples/reset_cause.spock	same_open_reader	unsupported	frame: model base	-	-	-	-
+spock/examples/reset_cause.spock	seek_completion	unsupported	frame: model base	-	-	-	-
+spock/examples/reset_cause.spock	seek_withdrawal	unsupported	frame: model base	-	-	-	-
+spock/examples/retry_delivery.spock	fair_coin	unsupported	frame: model entry	properties	-	-	-
+spock/examples/retry_delivery.spock	scheduler_can_refuse	unsupported	frame: model base	-	-	-	-
+spock/examples/seat_reservations.spock	first_booking_wins	unsupported	frame: model entry	step_properties	-	-	-
+spock/examples/seat_reservations.spock	booking_overwritten	unsupported	frame: model base	-	-	-	-
+spock/examples/sensor_trace.spock	hidden_samples	unsupported	frame: model entry	hidden,terminal	-	-	-
+spock/examples/sensor_trace.spock	stale_at_start	unsupported	frame: model base	-	-	-	-
+spock/examples/sequence_window.spock	wrap_safe	unsupported	frame: model entry	step_properties,terminal	-	-	-
+spock/examples/sequence_window.spock	clamped_sequence	unsupported	frame: model base	-	-	-	-
+spock/examples/signed_release.spock	reviewed_release	unsupported	frame: model entry	properties	-	-	-
+spock/examples/signed_release.spock	unsigned_release	unsupported	frame: model base	-	-	-	-
+spock/examples/snapshot_order.spock	two_views	unsupported	frame: model entry	terminal,step_properties	-	-	-
+spock/examples/snapshot_order.spock	both_orders_reachable	unsupported	frame: model base	-	-	-	-
+spock/examples/snapshot_order.spock	seek_capture_first	unsupported	frame: model base	-	-	-	-
+spock/examples/snapshot_order.spock	seek_publish_first	unsupported	frame: model base	-	-	-	-
+spock/examples/stock_ledger.spock	conserved	unsupported	frame: model entry	inductive	-	-	-
+spock/examples/stock_ledger.spock	lost_unit	unsupported	frame: model base	-	-	-	-
+spock/examples/tide_ferry.spock	recurring_windows	unsupported	frame: model entry	fairness,properties,terminal	-	-	-
+spock/examples/tide_ferry.spock	windows_missed	unsupported	frame: model base	-	-	-	-
+spock/examples/token_bucket_rational.spock	bounded_bucket	unsupported	construct: constant value on the declaration	188..233	-	-	-
+spock/examples/token_bucket_rational.spock	uncapped_burst	unsupported	frame: model entry	expect	-	-	-
+spock/examples/wait_for_deadlock.spock	ordered_locks	unsupported	construct: expression	318..340	-	-	-
+spock/examples/wait_for_deadlock.spock	unordered_locks	unsupported	frame: model entry	expect	-	-	-
+spock/examples/write_options.spock	two_keys	unsupported	frame: model entry	terminal	-	-	-
+spock/examples/write_options.spock	seek_equal	unsupported	frame: model base	-	-	-	-
+spock/examples/write_options.spock	seek_changed	unsupported	frame: model base	-	-	-	-
+spock/examples/write_options.spock	seek_quiet	unsupported	frame: model base	-	-	-	-
+spock/examples/write_options.spock	seek_normal	unsupported	frame: model base	-	-	-	-
+spock/specs/ab_correctness.spock	two_data	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/aba_asyn_byz.spock	four	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/acp_nb.spock	two_participants	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb.spock	all_commit	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb.spock	all_abort	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb.spock	decision_reached_no_fault	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb.spock	abort_implies_no_vote	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb.spock	stronger_ac3_1	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_nb_wrong.spock	two_participants	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/acp_sb.spock	three_participants	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_sb.spock	valid	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_sb.spock	decision_reached_no_fault	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_sb.spock	abort_implies_no_vote	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/acp_sb.spock	ac5	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/allocator_implementation.spock	three_clients	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/alternating_bit.spock	two_data	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/async_termination_detection.spock	four	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/asynch_interface.spock	three_data	unsupported	initial record count	6	-	-	-
+spock/specs/bakery.spock	two_procs	unsupported	construct: range bounds	573..574	-	-	-
+spock/specs/barrier.spock	six	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/barriers.spock	six	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/bcast_byz.spock	four	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/bcast_byz.spock	no_bcast	unsupported	frame: model entry	properties	-	-	-
+spock/specs/bcast_folklore.spock	four	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/binary_search.spock	five_values	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/bosco.spock	four	unsupported	construct: constant value on the declaration	472..528	-	-	-
+spock/specs/boulanger.spock	three_procs	unsupported	frame: model entry	constraints	-	-	-
+spock/specs/braf.spock	braf	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/btree.spock	mc	unsupported	construct: range bounds	464..471	-	-	-
+spock/specs/car_talk_puzzle.spock	model_1	unsupported	frame: init	-	-	-	-
+spock/specs/car_talk_puzzle.spock	model_2	unsupported	frame: init	-	-	-	-
+spock/specs/cat.spock	odd_boxes	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/cat.spock	even_boxes	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/cf1s_folklore.spock	four_procs	unsupported	frame: model entry	fairness,properties	-	-	-
+spock/specs/chameneos.spock	four	unsupported	construct: range bounds	477..478	-	-	-
+spock/specs/chang_roberts.spock	three	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/channel.spock	three_data	unsupported	construct: record type	493..520	-	-	-
+spock/specs/checkpoint_coordination.spock	three	unsupported	frame: model entry	constraints,symmetry	-	-	-
+spock/specs/checkpoint_coordination.spock	failure	unsupported	frame: model entry	constraints,symmetry	-	-	-
+spock/specs/cigarette_smokers.spock	three_ingredients	unsupported	construct: record type	959..984	-	-	-
+spock/specs/coffee_can.spock	hundred_beans	unsupported	frame: model entry	step_properties,fairness,properties	-	-	-
+spock/specs/coffee_can.spock	thousand_beans	unsupported	frame: model entry	step_properties,fairness,properties	-	-	-
+spock/specs/coffee_can.spock	three_thousand_beans	unsupported	frame: model entry	step_properties,fairness,properties	-	-	-
+spock/specs/consensus.spock	inductive	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/consensus.spock	three_values	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/consensus.spock	live	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/crdt.spock	mc	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/ddmin.spock	ddmin_monotone	unsupported	frame: model entry	step_properties,properties,fairness	-	-	-
+spock/specs/ddmin.spock	ddmin_stateful	unsupported	frame: model base	-	-	-	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	unsupported	frame: model base	-	-	-	-
+spock/specs/ddmin.spock	ddmin_tight_budget	unsupported	frame: model base	-	-	-	-
+spock/specs/ddmin.spock	ddmin_unbounded	unsupported	frame: model entry	inductive,step_properties	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol	unsupported	frame: model entry	step_properties	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_tight	unsupported	frame: model base	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_singleton	unsupported	frame: model base	-	-	-	-
+spock/specs/die_hard.spock	die_hard	unsupported	tuple range	big	-	-	-
+spock/specs/die_harder.spock	three_and_five	unsupported	construct: expression	1979..1997	-	-	-
+spock/specs/die_hardest.spock	five_three_three	unsupported	construct: expression	2942..2960	-	-	-
+spock/specs/dijkstra_mutex.spock	three	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/dijkstra_mutex.spock	four	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/dining_philosophers.spock	five	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/dining_philosophers.spock	anim	unsupported	construct: range bounds	274..275	-	-	-
+spock/specs/dining_philosophers_pcal.spock	five	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc	unsupported	frame: model entry	constraints,fairness	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/disruptor_spmc.spock	spmc	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	unsupported	frame: declaration	Test,Test	-	-	-
+spock/specs/dst/spock_check_dst.spock	spock_check_dst	unsupported	frame: declaration	Test,Test	-	-	-
+spock/specs/echo.spock	three_nodes	unsupported	construct: constant value on the declaration	618..666	-	-	-
+spock/specs/elevator.spock	safety_small	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/elevator.spock	liveness_medium	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/elevator.spock	safety_medium	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/elevator.spock	safety_large	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/elevator.spock	liveness_large	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/ewd687a.spock	mc	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/ewd840.spock	ring_of_3	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd840.spock	json	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998.spock	small	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998.spock	small_live	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998.spock	four	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998.spock	five	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998.spock	six	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998_chan.spock	three	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998_chan.spock	trace	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/ewd998_pcal.spock	three	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/fair_recovery.spock	plant	unsupported	next match	next	-	-	-
+spock/specs/fair_recovery.spock	ordinary	unsupported	frame: model base	-	-	-	-
+spock/specs/fair_recovery.spock	fair	unsupported	frame: model base	-	-	-	-
+spock/specs/fair_recovery.spock	unfair_parking	unsupported	frame: model base	-	-	-	-
+spock/specs/fast_paxos.spock	four_replicas	unsupported	frame: model entry	step_properties,fairness,symmetry	-	-	-
+spock/specs/fifo.spock	three_messages	unsupported	frame: model entry	constraints	-	-	-
+spock/specs/find_highest.spock	mc	unsupported	frame: model entry	constraints	-	-	-
+spock/specs/flash_with_mutex.spock	mc	unsupported	frame: model entry	symmetry	-	-	-
+spock/specs/flash_with_mutex.spock	live	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/game_of_life.spock	four_by_four	unsupported	construct: range bounds	212..213	-	-	-
+spock/specs/german_cmp_with_mutex.spock	two_nodes	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/german_control.spock	two_nodes	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/german_data.spock	two_nodes	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/hanoi.spock	five_disks	unsupported	construct: range bounds	388..389	-	-	-
+spock/specs/hanoi.spock	three_disks	unsupported	construct: range bounds	388..389	-	-	-
+spock/specs/history_ghost_map.spock	clean	unsupported	frame: model entry	step_properties	-	-	-
+spock/specs/history_ghost_map.spock	stale	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	clean	unsupported	frame: model entry	step_properties	-	-	-
+spock/specs/history_idioms.spock	clean_native	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	naive_prev_distinct	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	skip_native	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	skip_ghost	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	skip_step	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_native	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_ghost	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_step	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_native	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_ghost	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_step	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_native	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_ghost	unsupported	frame: model base	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_step	unsupported	frame: model base	-	-	-	-
+spock/specs/history_read_index.spock	flat	unsupported	construct: record type	903..942	-	-	-
+spock/specs/hour_clock.spock	hc	unsupported	initial record count	12	-	-	-
+spock/specs/hour_clock.spock	hc2	unsupported	frame: model entry	step_properties	-	-	-
+spock/specs/hour_clock.spock	live	unsupported	frame: model entry	fairness,properties	-	-	-
+spock/specs/huang.spock	five	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/increment_abstract.spock	two_threads	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/increment_locked.spock	two_threads	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/increment_racy.spock	two_threads	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/increment_seq.spock	seq_threads	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/inner_sequential.spock	mc	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/inner_serial.spock	mc	unsupported	frame: model entry	constraints,properties,fairness	-	-	-
+spock/specs/internal_memory.spock	two_procs	unsupported	frame: declaration	Spec,Spec,Spec	-	-	-
+spock/specs/internal_memory.spock	live	unsupported	frame: declaration	Spec,Spec,Spec	-	-	-
+spock/specs/key_value_store.spock	small	unsupported	name: None	-	-	-	-
+spock/specs/key_value_store.spock	medium	unsupported	frame: model entry	symmetry	-	-	-
+spock/specs/kvstore.spock	three_keys	unsupported	name: None	-	-	-	-
+spock/specs/lamport_mutex.spock	three_procs	unsupported	frame: model entry	constraints	-	-	-
+spock/specs/least_circular_substring.spock	small	unsupported	construct: constant value on the declaration	654..674	-	-	-
+spock/specs/least_circular_substring.spock	medium	unsupported	construct: constant value on the declaration	654..674	-	-	-
+spock/specs/lock.spock	two_procs	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/lock_hs.spock	two_procs	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/lost_update.spock	two_procs	unsupported	initial map	pc	-	-	-
+spock/specs/lost_update.spock	one_proc	unsupported	initial map	pc	-	-	-
+spock/specs/majority.spock	three_values	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/mc_reachability.spock	graph_7	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/missionaries_and_cannibals.spock	three_each	unsupported	construct: expression	971..1019	-	-	-
+spock/specs/multi_paxos.spock	small	unsupported	frame: model entry	symmetry	-	-	-
+spock/specs/multi_paxos.spock	mc	unsupported	frame: model entry	symmetry	-	-	-
+spock/specs/nbacc_ray97.spock	two	unsupported	construct: constant value on the declaration	496..539	-	-	-
+spock/specs/nbacg_guer01.spock	three	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/packet_sequence.spock	wrapped	unsupported	construct: expression	243..266	-	-	-
+spock/specs/packet_sequence.spock	no_reuse	unsupported	frame: model base	-	-	-	-
+spock/specs/par_reach.spock	mc	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/paxos.spock	one_acceptor	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/paxos.spock	three_acceptors	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/paxos.spock	three_ballots	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/paxos_commit.spock	two_rms	unsupported	construct: record type	2202..2242	-	-	-
+spock/specs/pcon_proof.spock	mc	unsupported	construct: record type	3396..3469	-	-	-
+spock/specs/pcr_clean.spock	five	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/pcr_product.spock	five	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/pcr_stages.spock	five	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/peterson.spock	two_procs	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/prisoner.spock	three	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/prisoner.spock	three_light_unknown	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/prisoner.spock	solo	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/prisoner.spock	solo_light_unknown	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/prisoners.spock	four	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/queens.spock	four	unsupported	construct: range bounds	371..372	-	-	-
+spock/specs/queens_pluscal.spock	four	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/quicksort.spock	three_values	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/random_access_file.spock	small	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/reachability_test.spock	all_graphs	unsupported	frame: init	-	-	-	-
+spock/specs/reachable.spock	mc	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/readers_writers.spock	three	unsupported	frame: model entry	fairness,properties	-	-	-
+spock/specs/real_time_hour_clock.spock	mc	unsupported	frame: model entry	properties	-	-	-
+spock/specs/recovery_choices.spock	recoverable	unsupported	frame: model entry	properties	-	-	-
+spock/specs/recovery_choices.spock	no_rollback	unsupported	frame: model base	-	-	-	-
+spock/specs/recovery_choices.spock	may_retry_forever	unsupported	frame: model base	-	-	-	-
+spock/specs/replicated_log.spock	mc	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	exec_fair	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	stuttering	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_a	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_b	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_c	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	effectively_false_a	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/replicated_log.spock	effectively_false_b	unsupported	frame: declaration	Spec,Spec,Spec,Spec	-	-	-
+spock/specs/retrying_delivery.spock	retry	unsupported	frame: model entry	properties	-	-	-
+spock/specs/retrying_delivery.spock	may_park	unsupported	frame: model base	-	-	-	-
+spock/specs/retrying_delivery.spock	may_lose	unsupported	frame: model base	-	-	-	-
+spock/specs/sailfish.spock	three_nodes	unsupported	frame: model entry	constraints	-	-	-
+spock/specs/scheduling_allocator.spock	three_clients	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/scheduling_allocator.spock	refinement	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/shipping_history.spock	signed_orders	unsupported	frame: model entry	properties	-	-	-
+spock/specs/shipping_history.spock	missing_signoff	unsupported	frame: model base	-	-	-	-
+spock/specs/simple.spock	five	unsupported	construct: range bounds	334..335	-	-	-
+spock/specs/simple_allocator.spock	three_clients	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/simple_math.spock	seven_values	unsupported	frame: init	-	-	-	-
+spock/specs/simple_regular.spock	eight	unsupported	construct: range bounds	380..381	-	-	-
+spock/specs/simplified_paxos.spock	four_replicas	unsupported	frame: model entry	step_properties,fairness,symmetry	-	-	-
+spock/specs/single_lane_bridge.spock	two_each_way	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/sliding_puzzles.spock	klotski	unsupported	construct: constant value on the declaration	398..415	-	-	-
+spock/specs/slush.spock	small	unsupported	construct: record type	4843..4883	-	-	-
+spock/specs/slush.spock	medium	unsupported	construct: record type	4843..4883	-	-	-
+spock/specs/span_tree.spock	five_nodes	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/span_tree_test.spock	four_nodes	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/spanning.spock	mc	unsupported	construct: destination type	593..597	-	-	-
+spock/specs/stale_shrink.spock	patient	unsupported	construct: constant value on the declaration	679..722	-	-	-
+spock/specs/stale_shrink.spock	tie_break_cascade	unsupported	construct: constant value on the declaration	679..722	-	-	-
+spock/specs/stale_shrink.spock	patient_too_short	unsupported	construct: constant value on the declaration	679..722	-	-	-
+spock/specs/stale_shrink.spock	patient_waits_twice	unsupported	construct: constant value on the declaration	679..722	-	-	-
+spock/specs/stones.spock	forty_pounds	unsupported	frame: init	-	-	-	-
+spock/specs/sums_even.spock	mc	unsupported	frame: init	-	-	-	-
+spock/specs/sync_termination_detection.spock	seven	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/tcommit.spock	three_rms	unsupported	initial map	rm_state	-	-	-
+spock/specs/tcp.spock	two_peers	unsupported	frame: model entry	properties,constraints,step_constraints,fairness	-	-	-
+spock/specs/tlcmc.spock	graph_7	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/token_ring.spock	six	unsupported	frame: model entry	fairness,properties	-	-	-
+spock/specs/transitive_closure.spock	up_to_three	unsupported	frame: init	-	-	-	-
+spock/specs/two_phase.spock	three_rms	unsupported	construct: record type	772..790	-	-	-
+spock/specs/two_phase_btm.spock	three_rms	unsupported	frame: model entry	fairness	-	-	-
+spock/specs/two_phase_handshake.spock	mc	proved safe	admitted	-	Model280	1555	[propext, Classical.choice, Quot.sound]
+spock/specs/vote_proof.spock	three_acceptors	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voting.spock	three_acceptors	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voting.spock	three_ballots	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voucher_life_cycle.spock	three_vouchers	unsupported	frame: declaration	Spec	-	-	-
+spock/specs/voucher_transaction.spock	issue	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voucher_transaction.spock	transfer	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voucher_transaction.spock	redeem	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/voucher_transaction.spock	cancel	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/write_through_cache.spock	two_procs	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/write_through_cache.spock	live	unsupported	frame: one entry unit, no imports	-	-	-	-
+spock/specs/yo_yo.spock	five_nodes	unsupported	frame: model entry	step_properties,properties,fairness	-	-	-
+spock/specs/yo_yo_pruning.spock	five_nodes	unsupported	frame: model entry	properties,fairness	-	-	-
+spock/specs/yo_yo_pruning.spock	all_graphs	unsupported	frame: model entry	properties,fairness	-	-	-
