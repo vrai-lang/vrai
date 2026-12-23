@@ -85,4 +85,20 @@ theorem unknownSetting :
     refuses (fixture [.set (idAt "new_setting") (number 4) (loc 218)]) .invalid = true := by
   decide +kernel
 
+-- A new spec resets inherited action and fairness slots. A child that
+-- supplies its own next replaces that slot in place, even after the spec.
+private def specReset : Bool := Id.run do
+  let mid := [binding (number 2), ModelEntry.set (idAt "fairness") (.mk (.seq []) (loc 220)) (loc 221)]
+  let spec := ModelEntry.spec ⟨[idAt "NewSpec"], loc 222⟩ (loc 223)
+  let next := ModelEntry.set (idAt "next")
+    (.mk (.path ⟨[idAt "State", idAt "advance"], loc 224⟩) (loc 225)) (loc 226)
+  let .ok a := compose (fixture [spec] "middle" none mid) "leaf" | return false
+  let .ok b := compose (fixture [spec, next] "middle" none mid) "leaf" | return false
+  let rest := [Key.setting "invariants", .setting "deadlock", .binding "N", .spec]
+  return a.slots.map (key ·.entry) == rest &&
+    b.slots.map (key ·.entry) == .setting "next" :: rest &&
+    b.slots.head?.map (·.origin) == some (.model "leaf" 1 1)
+
+theorem newSpec : specReset = true := by decide +kernel
+
 end F0.Models.Tests

@@ -9,7 +9,7 @@ run_cmd do
   for root in [``F0.Models.compose, ``F0.Models.resolve, ``Resolved.ready, ``writer_wins,
       ``cycle, ``unknown, ``duplicate, ``unknownBinding, ``wrongType, ``missing, ``fixed,
       ``inherited, ``replaced, ``initialized, ``overrideDefault, ``cleared, ``provenance,
-      ``declarationOrigin, ``unknownSetting, ``stock, ``capacity, ``idioms, ``emptyLists] do
+      ``declarationOrigin, ``unknownSetting, ``newSpec, ``stock, ``capacity, ``idioms, ``emptyLists] do
     let axioms ← collectAxioms root
     logInfo m!"{root}: {axioms}"
     for ax in axioms do
