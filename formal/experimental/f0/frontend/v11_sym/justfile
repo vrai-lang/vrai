@@ -41,8 +41,14 @@ refines build out lean dump writer:
 mutants build out lean dump writer *models:
     python3 -B mutants.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
 
+# Put a compiler that lies, fails or poses as stock Lean in slean's place. No claim may rest on it.
+# SLEAN_BIN=/path/to/bin/lean asks a real slean too.
+recheck build out lean dump writer:
+    python3 -B recheck.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
 # Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
-# JOBS=n checks n pieces of a model at a time.
+# JOBS=n checks n pieces of a model at a time. With SLEAN_BIN=/path/to/bin/lean slean checks the pieces
+# first, and `lean` checks each of them again.
 prove build out lean dump writer:
     python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 

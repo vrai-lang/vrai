@@ -11,8 +11,13 @@ lists the models that are not proved.
 
 JOBS is the number of processes for the pieces of one model. With SAMPLE=n only n pieces of each run are
 checked, the time of the rest is projected, and nothing is proved.
+
+LEAN is stock Lean, and only what it accepts counts. SLEAN_BIN may name the `lean` of an installed slean. It then
+checks the pieces of a heavy model first, and stock Lean checks each of them again from its source. No file that slean wrote is read
+by stock Lean. A piece that either of them does not accept leaves the model open.
 """
 import csv
+import functools
 import hashlib
 import json
 import os
@@ -34,16 +39,36 @@ v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 # The corpus sources and graphs, as every lane pins them.
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
 MEMORY = 8000  # MB for each process that checks a proof
+HEAVY = 30  # CPU seconds of stock Lean in the last results.tsv, from which slean is worth its start
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
-          "peak_mb cert_kb audit_roots detail").split()
+          "peak_mb cert_kb audit_roots compiler slean memory_mb slean_s recheck_s detail").split()
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
 open F0.V11 F0.V11.Sym F0.V11.Loads SourceStatementV11
 """
+
+
+@functools.cache
+def compiler(lean: Path) -> tuple[bool, str]:
+    """Whether this is stock Lean, and its name for the record. slean reports the version and the commit of the Lean
+    that it replaces, so only the release file under its prefix tells them apart. A wrapper has the prefix too."""
+    def ask(flag: str) -> str:
+        return subprocess.run([lean, flag], capture_output=True, text=True, timeout=60, check=True,
+                              env=dict(os.environ, SLEAN_CDN="0")).stdout.strip()
+
+    release = Path(ask("--print-prefix")) / "slean-release.json"
+    if release.exists():
+        found = json.loads(release.read_text())
+        return False, f"{found['tag']}@{found['commit'][:12]}"
+    version = ask("--version")
+    found = re.search(r"version ([^,\s]+),.* commit (\w+)", version)
+    if not found:
+        raise ValueError(f"{lean} is no Lean: {version[:100]}")
+    return True, f"v{found[1]}@{found[2][:12]}"
 
 
 MAPS = ("image", "seen", "opened", "moved")  # the phases of the writer that are about a refinement
@@ -102,7 +127,9 @@ class Model:
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
             states=row["states"], scope="full" if row["exclusions"] == "-" else "projected", outcome="-",
-            audit_roots=0, detail="-")
+            audit_roots=0, detail="-", memory_mb=MEMORY)
+        self.screened = 0.0  # CPU seconds of slean
+        self.checked = 0.0  # and of stock Lean on the same pieces
 
     def graph(self, name: str, *adds: str, more: str = "") -> None:
         """The graph of the entry, with the text of these files of this lane after it, and then `more`."""
@@ -133,17 +160,22 @@ class Model:
             raise RuntimeError(f"{self.row['entry']}: {done.stderr.decode()[:300]}")
         return done.stdout
 
-    def run(self, name: str, command: list[object], memory: int | None) -> str:
+    def run(self, name: str, command: list[object], memory: int | None, lean: Path | None = None) -> str:
         """Run Lean, or without a memory limit the certificate writer, and record CPU time and peak memory."""
-        program = [self.paths["writer"]] if memory is None else [self.paths["lean"], "-j1", f"-M{memory}", "-s262144"]
+        program = ([self.paths["writer"]] if memory is None else
+                   [lean or self.paths["lean"], "-j1", f"-M{memory}", "-s262144"])
+        env = dict(os.environ, LEAN_PATH=f"{self.dir}:{self.paths['build'] / 'lib'}")
+        if lean:
+            # No setting of the caller reaches slean: one of them reuses proofs that an earlier run has checked.
+            env = {k: v for k, v in env.items() if not k.startswith("SLEAN_")}
+            env.update(SLEAN_CDN="0", XDG_CACHE_HOME=str(self.dir / "slean/cache"))
         with (self.dir / f"{name}.log").open("wb") as log:
-            lean = subprocess.Popen([*program, *command], cwd=self.dir, stdout=log, stderr=subprocess.STDOUT,
-                                    env=dict(os.environ, LEAN_PATH=f"{self.dir}:{self.paths['build'] / 'lib'}"))
-            limit = threading.Timer(SECONDS, lean.kill)
+            process = subprocess.Popen([*program, *command], cwd=self.dir, stdout=log, stderr=subprocess.STDOUT, env=env)
+            limit = threading.Timer(SECONDS, process.kill)
             limit.start()
-            _, status, usage = os.wait4(lean.pid, 0)
+            _, status, usage = os.wait4(process.pid, 0)
             limit.cancel()
-            lean.returncode = os.waitstatus_to_exitcode(status)
+            process.returncode = os.waitstatus_to_exitcode(status)
         seconds = usage.ru_utime + usage.ru_stime
         peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
         with self.lock:
@@ -151,13 +183,38 @@ class Model:
             with (self.dir / "stages.tsv").open("a") as f:
                 f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
         said = (self.dir / f"{name}.log").read_text(errors="replace")
-        if lean.returncode:
-            raise RuntimeError(f"{name}: {lean.returncode} {said.strip()[-600:]}")
+        if process.returncode:
+            raise RuntimeError(f"{name}: {process.returncode} {said.strip()[-600:]}")
         return said
 
     def module(self, name: str, text: str) -> str:
         (self.dir / f"{name}.lean").write_text(text)
         return self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"], MEMORY)
+
+    def pool(self, work: Any, items: list[tuple[str, str]]) -> float:
+        """Do this for each module, a few at a time. Returns the CPU seconds."""
+        before = self.cpu
+        with ThreadPoolExecutor(JOBS) as pool:
+            list(pool.map(lambda x: work(*x), items))
+        return self.cpu - before
+
+    def screen(self, name: str, text: str) -> None:
+        """Have slean check a module. Its output goes where no import looks, and nothing reads it."""
+        (self.dir / "slean").mkdir(exist_ok=True)
+        (self.dir / f"{name}.lean").write_text(text)
+        self.run(f"slean/{name}", ["-DwarningAsError=true", "-o", f"slean/{name}.olean", f"{name}.lean"], MEMORY,
+                 self.paths["slean"])
+
+    def check(self, modules: list[tuple[str, str]]) -> None:
+        """Compile the pieces. With slean they are screened first, and stock Lean decides."""
+        if not self.paths.get("slean"):
+            self.pool(self.module, modules)
+            return
+        self.screened += self.pool(self.screen, modules)
+        try:
+            self.checked += self.pool(self.module, modules)
+        except RuntimeError as e:
+            raise RuntimeError(f"stock Lean does not accept what slean did: {e}") from e
 
     def theorems(self, name: str, claims: list[str]) -> list[str]:
         """Prove that each of these is true, a few in each module. Returns the names."""
@@ -168,8 +225,7 @@ class Model:
         chosen, before = modules, self.cpu
         if SAMPLE and len(modules) > SAMPLE:
             chosen = [modules[(2 * i + 1) * len(modules) // (2 * SAMPLE)] for i in range(SAMPLE)]
-        with ThreadPoolExecutor(JOBS) as pool:
-            list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), chosen))
+        self.check([(module, f"import Data\n{HEADER}\n{text}") for module, text in chosen])
         if chosen:
             self.projected += (self.cpu - before) * (len(modules) / len(chosen) - 1)
         self.modules += (m for m, _ in modules)
@@ -447,11 +503,18 @@ theorem result : {self.statement()} := none_open ▸ claimed
         """A model is `safe` with a proof and `open` without one. There is no third outcome: a counterexample
         to induction says that the hint is not inductive, and nothing here looks for a reachable violation."""
         try:
+            stock, self.record["compiler"] = compiler(self.paths["lean"])
+            if not stock:
+                raise ValueError(f"{self.record['compiler']} is not stock Lean, so what it accepts does not count")
+            if self.paths.get("slean"):
+                self.record["slean"] = compiler(self.paths["slean"])[1]
             self.prove()
         except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
             found = self.diagnosis()
             self.record.update(outcome="open", detail=said(found) if found else " ".join(str(e).split())[-400:])
         self.record.update(cpu_s=f"{self.cpu:.1f}", peak_mb=f"{self.peak:.0f}")
+        if self.paths.get("slean"):
+            self.record.update(slean_s=f"{self.screened:.1f}", recheck_s=f"{self.checked:.1f}")
         return {k: self.record.get(k, "-") for k in FIELDS}
 
 
@@ -459,9 +522,21 @@ def named(row: dict[str, str]) -> str:
     return f"{Path(row['entry']).stem}::{row['model']}"
 
 
+def heavy(row: dict[str, str], results: list[dict[str, str]]) -> bool:
+    """Whether slean should check this model first. A slean process costs about a CPU second more to start, so
+    the small models lose by it. A model without a result counts as heavy."""
+    last = next((r for r in results if named(r) == named(row)), None)
+    if last is None:
+        return True
+    screened = last.get("slean_s", "-")
+    return float(last["kernel_s"]) - (0 if screened == "-" else float(screened)) >= HEAVY
+
+
 def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:6], strict=True)}
+    if os.environ.get("SLEAN_BIN"):
+        paths["slean"] = Path(os.environ["SLEAN_BIN"]).resolve()
     wanted = set(sys.argv[6:])
     rows = v11["table"](HERE / "targets.tsv")
     if wanted:
@@ -469,12 +544,14 @@ def main() -> None:
         if len(rows) != len(wanted):
             raise SystemExit("not in targets.tsv or open.tsv")
     paths["out"].mkdir(parents=True)
+    results = v11["table"](HERE / "results.tsv")
+    light = {k: v for k, v in paths.items() if k != "slean"}
     start, failed = time.monotonic(), False
     with (paths["out"] / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for row in rows:
-            record = Model(row, paths).attempt()
+            record = Model(row, paths if heavy(row, results) else light).attempt()
             writer.writerow(record)
             f.flush()
             failed |= record["outcome"] != "safe"
