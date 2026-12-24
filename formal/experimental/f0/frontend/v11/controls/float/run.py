@@ -25,7 +25,7 @@ from pins import ROOT, owned  # noqa: E402
 
 LEANFLAGS = ["-j1", "-M6000", "-s262144"]
 PROOFS = ["V11Float", "V11FloatRound", "V11FloatWider", "V11FloatLiteral", "V11FloatCodec", "V11FloatOps", "V11FloatOrder",
-          "V11FloatVectors", "V11FloatOpVectors"]
+          "V11FloatVectors", "V11FloatOpVectors", "V11FloatOcp"]
 MODULES = [*PROOFS, "V11FloatWire"]
 # What each module may import. The JSON reader is in none of them.
 IMPORTS = {
@@ -33,7 +33,7 @@ IMPORTS = {
     "V11FloatLiteral": ["V11FloatWider"], "V11FloatCodec": ["V11FloatWider"],
     "V11FloatOps": ["V11FloatCodec"], "V11FloatOrder": ["V11FloatCodec"],
     "V11FloatVectors": ["V11FloatLiteral", "V11FloatOps", "V11FloatOrder", "V11Core"],
-    "V11FloatOpVectors": ["V11FloatVectors"],
+    "V11FloatOpVectors": ["V11FloatVectors"], "V11FloatOcp": ["V11FloatOpVectors"],
     "V11FloatWire": ["V11FloatCodec", "Lean.Data.Json"],
 }
 BANNED = re.compile(r"\b(sorry|admit|axiom|native_decide|ofReduceBool|unsafe|partial|opaque|extern|implemented_by"
@@ -50,14 +50,22 @@ MUTANTS = [
     ("ties go away from zero", "V11Float", "(!Nat.beq r d || Nat.beq (s % 2) 0)", "!Nat.beq r d"),
     ("ties go toward zero", "V11Float", "Nat.ble r d && (!Nat.beq r d || Nat.beq (s % 2) 0)", "Nat.ble r d"),
     ("rounding truncates", "V11Float", "Nat.beq r d || Nat.beq (s % 2) 0) then s else s + 1", "Nat.beq r d || Nat.beq (s % 2) 0) then s else s"),
-    ("a large result does not overflow", "V11Float", "(Nat.min (e * 2 ^ w.frac + s) w.inf)", "(e * 2 ^ w.frac + s)"),
-    ("overflow gives the largest number", "V11Float", "+ s) w.inf)", "+ s) (w.inf - 1))"),
+    ("a large result does not overflow", "V11Float", "clip w neg (e * 2 ^ w.frac + s)", "signed w neg (e * 2 ^ w.frac + s)"),
+    ("overflow gives the largest number", "V11Float", "then signed w neg m else w.big neg", "then signed w neg m else signed w neg (w.inf - 1)"),
     ("the subnormals have one exponent less", "V11Float", "| .f32 => 149", "| .f32 => 150"),
     ("another NaN is canonical", "V11Float", "w.inf + 2 ^ (w.frac - 1)", "w.inf + 1"),
+    ("f8 overflows below zero to 0xFF", "V11Float", "signed w neg w.inf else w.nan", "signed w neg w.inf else signed w neg w.nan"),
+    ("f8 has an infinity", "V11Float", "| .f8 => false | .f16", "| .f8 => true | .f16"),
+    ("f8 has no 448", "V11Float", "def inf : Width → Nat | .f8 => 0x7F", "def inf : Width → Nat | .f8 => 0x7E"),
+    ("f8 ends at 240 as in the standard", "V11Float", "def inf : Width → Nat | .f8 => 0x7F", "def inf : Width → Nat | .f8 => 0x78"),
+    ("f8 has a bias of 8", "V11Float", "| .f8 => 9", "| .f8 => 10"),
+    ("f8 has another NaN", "V11Float", "def nan : Width → Nat | .f8 => 0x7F", "def nan : Width → Nat | .f8 => 0xFF"),
+    ("465 is 448", "V11FloatOcp", "to .f32 .f8 0x43E88000 0x7F", "to .f32 .f8 0x43E88000 0x7E"),
+    ("-465 is 0xFF", "V11FloatOcp", "to .f64 .f8 0xC07D100000000000 0x7F", "to .f64 .f8 0xC07D100000000000 0xFF"),
     ("a zero loses its sign", "V11Float", "| .ofNat 0 => signed w neg 0", "| .ofNat 0 => signed w false 0"),
     ("a sum that cancels is negative", "V11Float", "ofUnits w (a && b)", "ofUnits w (a || b)"),
-    ("infinity less infinity is infinity", "V11Float", "if a == b then signed w a w.inf else w.nan", "signed w a w.inf"),
-    ("zero times infinity is infinity", "V11Float", "    if Nat.beq s 0 then w.nan else signed", "    if Nat.beq s 0 then w.inf else signed"),
+    ("infinity less infinity is infinity", "V11Float", "if a == b then w.big a else w.nan", "w.big a"),
+    ("zero times infinity is infinity", "V11Float", "    if Nat.beq s 0 then w.nan else w.big", "    if Nat.beq s 0 then w.inf else w.big"),
     ("a product has the sign of its first factor", "V11Float", "round w (a != b) (s * 2 ^ e * (t", "round w a (s * 2 ^ e * (t"),
     ("a difference is a sum", "V11Float", "(unpack w a).add w (unpack w b).neg", "(unpack w a).add w (unpack w b)"),
     ("NaN equals NaN", "V11Float", "| .nan, _ | _, .nan => none", "| .nan, .nan => some .eq | .nan, _ | _, .nan => none"),
@@ -66,10 +74,10 @@ MUTANTS = [
     ("<= is <", "V11Float", "| some .lt | some .eq => true", "| some .lt => true"),
     ("division is multiplication", "V11Float", "float (div w a b)", "float (mul w a b)"),
     ("a quotient is upside down", "V11Float", "(s * 2 ^ e * 2 ^ w.unit) (t * 2 ^ f)", "(t * 2 ^ f * 2 ^ w.unit) (s * 2 ^ e)"),
-    ("a number over zero is NaN", "V11Float", "then w.nan else signed w (a != b) w.inf\n    else round", "then w.nan else w.nan\n    else round"),
+    ("a number over zero is NaN", "V11Float", "then w.nan else w.big (a != b)\n    else round", "then w.nan else w.nan\n    else round"),
     ("zero over zero is infinite", "V11Float", "if Nat.beq t 0 then if Nat.beq s 0 then w.nan else", "if Nat.beq t 0 then"),
-    ("infinity over infinity is a number", "V11Float", "| .nan, _ | _, .nan | .inf _, .inf _ => w.nan\n  | .inf a, .fin b _ _ => signed w (a != b) w.inf",
-     "| .nan, _ | _, .nan => w.nan\n  | .inf a, .inf b | .inf a, .fin b _ _ => signed w (a != b) w.inf"),
+    ("infinity over infinity is a number", "V11Float", "| .nan, _ | _, .nan | .inf _, .inf _ => w.nan\n  | .inf a, .fin b _ _ => w.big (a != b)",
+     "| .nan, _ | _, .nan => w.nan\n  | .inf a, .inf b | .inf a, .fin b _ _ => w.big (a != b)"),
     ("a number over infinity has no sign", "V11Float", "=> signed w (a != b) 0", "=> signed w (a && !b && b) 0"),
     ("a remainder is never negative", "V11Float", ".tmod", ".emod"),
     ("a zero remainder has the sign of the divisor", "V11Float", "ofUnits w a ((units", "ofUnits w b ((units"),
@@ -89,7 +97,7 @@ MUTANTS = [
     ("toInt refuses -2^63", "V11Float", "if n then if Nat.ble q", "if n then if Nat.blt q"),
     ("toInt of infinity is a number", "V11Float", "| _ => .error .notFinite", "| .inf _ => .ok 0\n  | _ => .error .notFinite"),
     ("toInt has one error", "V11Float", "| _ => .error .notFinite", "| _ => .error .range"),
-    ("an integer reaches f32 through f64", "V11Float", "| .f16 => true | .f32 | .f64 => false", "| .f16 | .f32 => true | .f64 => false"),
+    ("an integer reaches f32 through f64", "V11Float", "| .f8 | .f16 => true | .f32 | .f64 => false", "| .f8 | .f16 | .f32 => true | .f64 => false"),
     ("a cast keeps the bits", "V11Float", "then a else convert v w a", "then a else a"),
     ("min keeps a NaN", "V11Float", "(a b : Nat) : Nat :=\n  if isNaN w a then b else if isNaN w b then a\n  else if lt", "(a b : Nat) : Nat :=\n  if isNaN w a then a else if isNaN w b then b\n  else if lt"),
     ("max keeps a NaN", "V11Float", "(a b : Nat) : Nat :=\n  if isNaN w a then b else if isNaN w b then a\n  else if gt", "(a b : Nat) : Nat :=\n  if isNaN w a then a else if isNaN w b then b\n  else if gt"),
@@ -108,7 +116,7 @@ MUTANTS = [
     ("a literal is f32 by default", "V11FloatLiteral", "want.getD .f64", "want.getD .f32"),
     ("the expected type beats the suffix", "V11FloatLiteral", "| .of w => .ok (w, d.float w)",
      "| .of v => let w := want.getD v; .ok (w, d.float w)"),
-    ("f8 is read as f16", "V11FloatLiteral", "| .f8 => .error .f8", "| .f8 => .ok (.f16, d.float .f16)"),
+    ("f8 is read as f16", "V11FloatLiteral", "some (.of .f8)", "some (.of .f16)"),
     ("the places are not counted", "V11FloatLiteral", "e.getD 0 - Int.ofNat places", "e.getD 0"),
     ("a large exponent is too soon infinite", "V11FloatLiteral", "Nat.ble (2 ^ w.expo) k", "Nat.ble w.expo k"),
     ("a small exponent is too soon zero", "V11FloatLiteral", "Nat.ble (d.digits.log2 + w.unit + 1) k", "Nat.ble w.frac k"),
@@ -141,7 +149,7 @@ def code(text: str) -> str:
 
 # ---------------------------------------------------------------- audit and mutants
 
-AUDIT = """import V11FloatOpVectors
+AUDIT = """import V11FloatOcp
 import V11Audit
 open Lean F0029.B0.V1.Inventory
 
@@ -220,8 +228,8 @@ def mutant(spec: tuple[str, str, str, str]) -> Row:
 
 # ---------------------------------------------------------------- requests
 
-FRAC, EXPO = {16: 10, 32: 23, 64: 52}, {16: 5, 32: 8, 64: 11}
-WIDTHS = (16, 32, 64)
+FRAC, EXPO = {8: 3, 16: 10, 32: 23, 64: 52}, {8: 4, 16: 5, 32: 8, 64: 11}
+WIDTHS = (8, 16, 32, 64)
 BINARY = ["add", "sub", "mul", "div", "rem", "min", "max"]
 COMPARE = ["eq", "ne", "lt", "le", "gt", "ge", "order", "totalEq"]
 WHOLE = ["floor", "ceil", "round", "trunc", "toInt"]
@@ -230,7 +238,9 @@ UNARY = ["neg", "abs", "sqrt", *WHOLE, "isNaN", "isInfinite", "isFinite", "isZer
 
 
 def limits(w: int) -> tuple[int, int, int]:
-    """The sign bit, the infinity and the canonical NaN."""
+    """The sign bit, the first magnitude that is no number, and the canonical NaN."""
+    if w == 8:
+        return 0x80, 0x7F, 0x7F
     inf = ((1 << EXPO[w]) - 1) << FRAC[w]
     return 1 << (w - 1), inf, inf | 1 << (FRAC[w] - 1)
 
@@ -368,7 +378,15 @@ def numbers(rng: random.Random, w: int, n: int) -> list[str]:
             if "." not in text or rng.random() < 0.7:
                 text += rng.choice("eE") + rng.choice(("", "+", "-")) + str(rng.randrange(1 << (EXPO[w] - 1)) // 3)
             out.append(text)
-    return [f"lit\t{rng.choice(('-', '16', '32', '64'))}\t{x}f{w}" if rng.random() < 0.5 else f"lit\t{w}\t{x}" for x in out]
+    return [f"lit\t{rng.choice(('-', '8', '16', '32', '64'))}\t{x}f{w}" if rng.random() < 0.5 else f"lit\t{w}\t{x}" for x in out]
+
+
+def signed(rng: random.Random, w: int, n: int) -> list[str]:
+    """Literals for a sign, around the limit of the width and beyond it."""
+    last = exact(w, limits(w)[1] - 1)
+    step = last - exact(w, limits(w)[1] - 2)
+    out = [decimal(last + step * Fraction(k, 32) + (Fraction(d, 1 << 20) if w == 8 else 0)) for k in range(-32, 97) for d in (-1, 0, 1)]
+    return out + [x.split("\t")[2].removesuffix(f"f{w}") for x in numbers(rng, w, n)] + (["465.0", "500.0", "1e9"] if w == 8 else [])
 
 
 def garbage(rng: random.Random, n: int) -> list[str]:
@@ -380,6 +398,21 @@ def requests() -> dict[str, list[str]]:
     rng = random.Random(754)
     groups: dict[str, list[str]] = {}
     for w in WIDTHS:
+        groups[f"f{w} close to halfway"] = halves(rng, w, 3000)
+        groups[f"f{w} from an integer"] = ints(rng, w, 4000)
+        groups[f"f{w} constants"] = [f"{op}\t{w}" for op in ("nan", "inf", "negInf")]
+        groups[f"f{w} literals"] = numbers(rng, w, 6000)
+        groups[f"f{w} literals with a sign"] = [f"signed\t{w}\t-{x}f{w}" for x in signed(rng, w, 1500)]
+    # Every encoding of f8, also the NaN with a sign, and every pair of two.
+    groups["f8 every float"] = [f"{op}\t8\t{a:x}" for a in range(256) for op in UNARY]
+    groups["f8 every pair"] = [f"{op}\t8\t{a:x}\t{b:x}" for a in range(256) for b in range(256) for op in BINARY + COMPARE]
+    # Every tie of a conversion to f8, and what is on either side: the last is 464, the next too large.
+    for v in (16, 32, 64):
+        middles = [nearest(v, (exact(8, lo) + (exact(8, lo + 1) if lo < 126 else Fraction(480))) / 2) for lo in range(127)]
+        beyond = [nearest(v, Fraction(x)) for x in (465, 479, 480, 481, 496, 500, 512, 65504)]
+        groups[f"f{v} to f8, every tie"] = [
+            f"to8\t{v}\t{s | m + d:x}" for m in [*middles, *beyond] for d in (-1, 0, 1) for s in (0, 1 << (v - 1))]
+    for w in WIDTHS[1:]:
         e = edges(w)
         two = [(a, b) for a in e for b in e]
         groups[f"f{w} edges"] = [f"{op}\t{w}\t{a:x}\t{b:x}" for a, b in two for op in BINARY + COMPARE]
@@ -388,10 +421,6 @@ def requests() -> dict[str, list[str]]:
         raw = range(1 << 16) if w == 16 else [*e, *(rng.randrange(1 << w) for _ in range(20000)),
                                               *(limits(w)[1] + rng.randrange(1 << FRAC[w]) for _ in range(2000))]
         groups[f"f{w} one argument"] = [f"{op}\t{w}\t{a:x}" for a in raw for op in UNARY]
-        groups[f"f{w} close to halfway"] = halves(rng, w, 3000)
-        groups[f"f{w} from an integer"] = ints(rng, w, 4000)
-        groups[f"f{w} constants"] = [f"{op}\t{w}" for op in ("nan", "inf", "negInf")]
-        groups[f"f{w} literals"] = numbers(rng, w, 6000)
     sign, inf, nan = limits(16)
     partners = [1, 0x03FF, 0x1000, 0x3800, 0x3C01, 0x3E00, 0x4BFF, 0x7BFF]
     groups["f16 every float with eight others"] = [
@@ -543,6 +572,10 @@ def source(some: list[tuple[str, str]]) -> tuple[str, int]:
         op, w, *args = q.split("\t")
         if op in ("isZero", "order", "nan", "inf", "negInf") or a in ("error", *FAULTS):
             continue
+        if op == "signed":
+            v, bits = a.split()
+            calls.append(f"(-({args[0][1:]})).to_bits() == {int(bits, 16)}u{v}")
+            continue
         if op == "lit":
             v, bits = a.split()
             if re.search(r"f\d+$", args[0]):
@@ -625,6 +658,8 @@ JSON = [
     ("32", "[32,1.5]", "not two whole numbers"), ("32", '["32",0]', "not two whole numbers"),
     ("32", "[32]", "not a pair"), ("32", "[32,0,0]", "not a pair"), ("32", '{"width":32,"bits":0}', "not a pair"),
     ("32", "null", "not a pair"),
+    ("8", "[8,56]", "38"), ("8", "[8,128]", "80"), ("8", "[8,254]", "fe"), ("8", "[8,127]", "7f"),
+    ("8", "[8,255]", "noncanonical NaN"), ("8", "[8,256]", "range"), ("8", "[16,56]", "width"),
 ]
 
 

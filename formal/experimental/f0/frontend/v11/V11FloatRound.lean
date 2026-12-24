@@ -15,17 +15,23 @@ namespace F0.V11.Ieee
 
 theorem frac_pos (w : Width) : 0 < w.frac := by cases w <;> decide
 theorem pow_frac_pos (w : Width) : 0 < 2 ^ w.frac := Nat.pow_pos (by decide)
-theorem inf_eq (w : Width) : w.inf = (w.top + 2) * 2 ^ w.frac := by cases w <;> decide
-theorem sign_eq (w : Width) : w.sign = w.inf + 2 ^ w.frac := by cases w <;> decide
+/-- The first significand that is too large for the highest exponent. `f8` has none for 15 / 8. -/
+def Width.over : Width → Nat | .f8 => 15 | w => 2 * 2 ^ w.frac
+/-- What the first result that is too large would be, if exponents went on. For `f8` it is 480, so that
+464 is a tie, and goes to 448. -/
+def Width.limit (w : Width) : Nat := w.over * 2 ^ w.top
+theorem inf_eq (w : Width) : w.inf = w.top * 2 ^ w.frac + w.over := by cases w <;> decide
+theorem over_bounds (w : Width) : 2 ^ w.frac < w.over ∧ w.over ≤ 2 * 2 ^ w.frac := by cases w <;> decide
 theorem bits_eq (w : Width) : 2 ^ w.bits = 2 * w.sign := by cases w <;> decide
-theorem nan_gt (w : Width) : w.inf < w.nan := by cases w <;> decide
+theorem nan_ge (w : Width) : w.inf ≤ w.nan ∧ (w.hasInf = true → w.inf < w.nan) := by cases w <;> decide
 theorem nan_lt (w : Width) : w.nan < w.sign := by cases w <;> decide
 theorem unit_lt (w : Width) : w.unit < w.top := by cases w <;> decide
-theorem inf_lt (w : Width) : w.inf < w.sign := Nat.lt_trans (nan_gt w) (nan_lt w)
+theorem inf_lt (w : Width) : w.inf < w.sign := Nat.lt_of_le_of_lt (nan_ge w).1 (nan_lt w)
 theorem two_frac (w : Width) : 2 ^ (w.frac + 1) = 2 * 2 ^ w.frac := by rw [Nat.pow_succ]; omega
 
 /-- The bits that the standard and Rust give. -/
 theorem constants :
+    (Width.f8.sign, Width.f8.inf, Width.f8.nan) = (0x80, 0x7F, 0x7F) ∧
     (Width.f16.sign, Width.f16.inf, Width.f16.nan) = (0x8000, 0x7C00, 0x7E00) ∧
     (Width.f32.sign, Width.f32.inf, Width.f32.nan) = (0x80000000, 0x7F800000, 0x7FC00000) ∧
     (Width.f64.sign, Width.f64.inf, Width.f64.nan) =
@@ -48,15 +54,14 @@ theorem finite_high {w : Width} {n e s} (h : 2 ^ w.frac ≤ s) (k : s < 2 * 2 ^ 
 
 /-- Numbers with one form each. -/
 def Valid (w : Width) : Num → Prop
-  | .fin _ e s => e = 0 ∧ s < 2 ^ w.frac ∨ e ≤ w.top ∧ 2 ^ w.frac ≤ s ∧ s < 2 * 2 ^ w.frac
-  | _ => True
+  | .fin _ e s => e = 0 ∧ s < 2 ^ w.frac ∨ e * 2 ^ w.frac + s < w.inf ∧ 2 ^ w.frac ≤ s ∧ s < 2 * 2 ^ w.frac
+  | .inf _ => w.hasInf = true
+  | .nan => True
 
 theorem valid_lt {w : Width} {n e s} (h : Valid w (.fin n e s)) : e * 2 ^ w.frac + s < w.inf := by
-  rw [inf_eq, Nat.add_mul]
-  have pos := pow_frac_pos w
-  rcases h with ⟨rfl, h⟩ | ⟨h, _, k⟩
-  · omega
-  · have := Nat.mul_le_mul_right (2 ^ w.frac) h; omega
+  rcases h with ⟨rfl, h⟩ | ⟨h, _, _⟩
+  · have := over_bounds w; rw [inf_eq]; omega
+  · exact h
 
 theorem finite_valid {w : Width} {n m} (h : m < w.inf) :
     Valid w (finite w n m) ∧ pack w (finite w n m) = signed w n m := by
@@ -70,9 +75,7 @@ theorem finite_valid {w : Width} {n m} (h : m < w.inf) :
     exact ⟨.inl ⟨rfl, small⟩, by simp only [pack]; congr 1; omega⟩
   · rename_i k e
     rw [e, Nat.mul_comm, Nat.succ_mul] at split
-    refine ⟨.inr ⟨?_, by omega, by omega⟩, by simp only [pack]; congr 1; omega⟩
-    rw [inf_eq, ← Nat.div_lt_iff_lt_mul pos, e] at h
-    omega
+    exact ⟨.inr ⟨by omega, by omega, by omega⟩, by simp only [pack]; congr 1; omega⟩
 
 theorem unpack_signed {w : Width} {n m} (h : m < w.sign) :
     unpack w (signed w n m) = magnitude w n m := by
@@ -87,19 +90,31 @@ theorem magnitude_fin {w : Width} {n m} (h : m < w.inf) : magnitude w n m = fini
   have : Nat.ble w.inf m = false := by rw [← Bool.not_eq_true, Nat.ble_eq]; omega
   simp [magnitude, this]
 
-theorem magnitude_inf {w : Width} {n} : magnitude w n w.inf = .inf n := by simp [magnitude]
+theorem magnitude_inf {w : Width} {n} (h : w.hasInf = true) : magnitude w n w.inf = .inf n := by
+  simp [magnitude, h]
 
-theorem magnitude_nan {w : Width} {n m} (h : w.inf < m) : magnitude w n m = .nan := by
+theorem magnitude_nan {w : Width} {n m} (h : w.inf ≤ m) (k : w.hasInf = true → w.inf < m) :
+    magnitude w n m = .nan := by
   have a : Nat.ble w.inf m = true := by rw [Nat.ble_eq]; omega
-  have b : Nat.beq m w.inf = false := by rw [← Bool.not_eq_true, Nat.beq_eq]; omega
-  simp [magnitude, a, b]
+  cases c : w.hasInf
+  · simp [magnitude, a, c]
+  · have := k c
+    have b : Nat.beq m w.inf = false := by rw [← Bool.not_eq_true, Nat.beq_eq]; omega
+    simp [magnitude, a, b]
+
+/-- A magnitude is a number, an infinity or a NaN. -/
+theorem magnitude_cases (w : Width) (m : Nat) :
+    m < w.inf ∨ m = w.inf ∧ w.hasInf = true ∨ w.inf ≤ m ∧ (w.hasInf = true → w.inf < m) := by
+  cases w.hasInf <;> simp <;> omega
+
+theorem big_inf {w : Width} {n} (h : w.hasInf = true) : w.big n = signed w n w.inf := by simp [Width.big, h]
 
 theorem unpack_pack {w : Width} {x : Num} (h : Valid w x) : unpack w (pack w x) = x := by
   cases x with
   | nan =>
     have := unpack_signed (n := false) (nan_lt w)
-    simpa [signed, pack, magnitude_nan (nan_gt w)] using this
-  | inf n => rw [pack, unpack_signed (inf_lt w), magnitude_inf]
+    simpa [signed, pack, magnitude_nan (nan_ge w).1 (nan_ge w).2] using this
+  | inf n => rw [pack, big_inf h, unpack_signed (inf_lt w), magnitude_inf h]
   | fin n e s =>
     have lt := valid_lt h
     rw [pack, unpack_signed (Nat.lt_trans lt (inf_lt w)), magnitude_fin lt]
@@ -123,41 +138,41 @@ theorem canonical_iff {w : Width} {b} :
   unfold canonical isNaN
   cases h : unpack w b <;> simp [lt]
 
-theorem canonical_signed {w : Width} {n m} (h : m ≤ w.inf) : canonical w (signed w n m) = true := by
-  have lt := Nat.lt_of_le_of_lt h (inf_lt w)
+theorem canonical_signed {w : Width} {n m} (h : m < w.inf) : canonical w (signed w n m) = true := by
+  have lt := Nat.lt_trans h (inf_lt w)
   refine canonical_iff.mpr ⟨signed_lt lt, fun e => ?_⟩
-  rw [unpack_signed lt] at e
-  rcases Nat.lt_or_eq_of_le h with h | rfl
-  · rw [magnitude_fin h] at e
-    unfold finite at e
-    split at e <;> cases e
-  · rw [magnitude_inf] at e; cases e
+  rw [unpack_signed lt, magnitude_fin h] at e
+  unfold finite at e
+  split at e <;> cases e
 
 theorem canonical_nan {w : Width} : canonical w w.nan = true := by cases w <;> decide +kernel
+
+theorem canonical_inf {w : Width} {n} : canonical w (w.big n) = true := by
+  cases w <;> cases n <;> decide +kernel
 
 theorem unpack_valid {w : Width} {b} (h : b < 2 ^ w.bits) : Valid w (unpack w b) := by
   obtain ⟨n, m, lt, rfl⟩ := split_sign h
   rw [unpack_signed lt]
-  rcases Nat.lt_trichotomy m w.inf with h | rfl | h
+  rcases magnitude_cases w m with h | ⟨rfl, c⟩ | ⟨h, j⟩
   · rw [magnitude_fin h]; exact (finite_valid h).1
-  · rw [magnitude_inf]; trivial
-  · rw [magnitude_nan h]; trivial
+  · rw [magnitude_inf c]; exact c
+  · rw [magnitude_nan h j]; trivial
 
 theorem canonical_pack {w : Width} {x : Num} (h : Valid w x) : canonical w (pack w x) = true := by
   cases x with
   | nan => exact canonical_nan
-  | inf => exact canonical_signed (Nat.le_refl _)
-  | fin => exact canonical_signed (Nat.le_of_lt (valid_lt h))
+  | inf => exact canonical_inf
+  | fin => exact canonical_signed (valid_lt h)
 
 /-- Canonical bits and valid numbers are the same thing. -/
 theorem pack_unpack {w : Width} {b} (h : canonical w b = true) : pack w (unpack w b) = b := by
   obtain ⟨lt, one⟩ := canonical_iff.mp h
   obtain ⟨n, m, k, rfl⟩ := split_sign lt
   rw [unpack_signed k] at one ⊢
-  rcases Nat.lt_trichotomy m w.inf with h | rfl | h
+  rcases magnitude_cases w m with h | ⟨rfl, c⟩ | ⟨h, j⟩
   · rw [magnitude_fin h]; exact (finite_valid h).2
-  · rw [magnitude_inf]; rfl
-  · rw [magnitude_nan h] at one ⊢; exact (one rfl).symm
+  · rw [magnitude_inf c]; exact big_inf c
+  · rw [magnitude_nan h j] at one ⊢; exact (one rfl).symm
 
 theorem ofBits_canonical (w : Width) (raw : Nat) : canonical w (ofBits w raw) = true :=
   canonical_pack (unpack_valid (Nat.mod_lt _ (Nat.pow_pos (by decide))))
@@ -261,19 +276,17 @@ def rounded (w : Width) (num den : Nat) : Nat :=
   (nearest w num den).2 * 2 ^ (nearest w num den).1
 
 theorem over_pair {w : Width} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac) (lo : e = 0 ∨ 2 ^ w.frac ≤ s) :
-    w.inf ≤ e * 2 ^ w.frac + s ↔ 2 * 2 ^ w.frac * 2 ^ w.top ≤ s * 2 ^ e := by
-  have pos := pow_frac_pos w
+    w.inf ≤ e * 2 ^ w.frac + s ↔ w.limit ≤ s * 2 ^ e := by
+  obtain ⟨more, less⟩ := over_bounds w
   have two : 0 < 2 ^ w.top := Nat.pow_pos (by decide)
-  rw [inf_eq, Nat.add_mul]
+  rw [inf_eq, Width.limit]
   rcases Nat.lt_trichotomy e w.top with h | rfl | h
   · have a := Nat.mul_le_mul_right (2 ^ w.frac) h
     rw [Nat.succ_mul] at a
     have b := Nat.mul_le_mul hi (Nat.pow_le_pow_right (n := 2) (by decide) (show e ≤ w.top - 1 by omega))
-    have c : 2 ^ w.top = 2 * 2 ^ (w.top - 1) := by
-      rw [Nat.mul_comm, ← Nat.pow_succ]; congr 1; omega
-    have d : 0 < 2 * 2 ^ w.frac * 2 ^ (w.top - 1) := Nat.mul_pos (by omega) (Nat.pow_pos (by decide))
-    have f : 2 * 2 ^ w.frac * 2 ^ w.top = 2 * (2 * 2 ^ w.frac * 2 ^ (w.top - 1)) := by
-      rw [c, Nat.mul_left_comm]
+    have c : 2 * 2 ^ w.frac * 2 ^ (w.top - 1) = 2 ^ w.frac * 2 ^ w.top := by
+      rw [show w.top = w.top - 1 + 1 by omega, Nat.pow_succ, Nat.add_sub_cancel]; ac_rfl
+    have d := Nat.mul_lt_mul_of_pos_right more two
     constructor <;> intro <;> omega
   · rw [Nat.mul_le_mul_right_iff two]; omega
   · have lo := lo.resolve_left (by omega)
@@ -281,24 +294,31 @@ theorem over_pair {w : Width} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac) (lo : e = 
     rw [Nat.succ_mul] at a
     have b := Nat.mul_le_mul lo (Nat.pow_le_pow_right (n := 2) (by decide) h)
     rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm, Nat.mul_comm (2 ^ w.frac)] at b
-    constructor
-    · intro; exact b
-    · intro; omega
+    have d := Nat.mul_le_mul_right (2 ^ w.top) less
+    constructor <;> intro <;> omega
 
-/-- A result overflows exactly if it would need a larger exponent than the width has. -/
+/-- A result overflows exactly if it would need a larger exponent than the width has, or in `f8` a
+larger significand than its highest exponent has. -/
 theorem over_iff {w : Width} {num den : Nat} :
-    w.inf ≤ (nearest w num den).1 * 2 ^ w.frac + (nearest w num den).2 ↔
-      2 * 2 ^ w.frac * 2 ^ w.top ≤ rounded w num den :=
+    w.inf ≤ (nearest w num den).1 * 2 ^ w.frac + (nearest w num den).2 ↔ w.limit ≤ rounded w num den :=
   over_pair (nearest_bounds w num den).1 (nearest_bounds w num den).2
+
+theorem clip_low {w : Width} {n : Bool} {m : Nat} (h : m < w.inf) : clip w n m = signed w n m := by
+  rw [clip, ite_eq_left (Nat.blt_eq.mpr h)]
+
+theorem clip_canonical (w : Width) (n : Bool) (m : Nat) : canonical w (clip w n m) = true := by
+  unfold clip
+  split
+  · exact canonical_signed (Nat.blt_eq.mp ‹_›)
+  · exact canonical_inf
 
 /-- A significand and an exponent within range are packed without a change of their value. -/
 theorem pack_fits {w : Width} {n : Bool} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac) (lo : e = 0 ∨ 2 ^ w.frac ≤ s)
-    (h : s * 2 ^ e < 2 * 2 ^ w.frac * 2 ^ w.top) :
-    ∃ f t, unpack w (signed w n (Nat.min (e * 2 ^ w.frac + s) w.inf)) = .fin n f t ∧ t * 2 ^ f = s * 2 ^ e := by
+    (h : s * 2 ^ e < w.limit) :
+    ∃ f t, unpack w (clip w n (e * 2 ^ w.frac + s)) = .fin n f t ∧ t * 2 ^ f = s * 2 ^ e := by
   have lt := Nat.lt_of_not_le (fun c => Nat.not_le_of_lt h ((over_pair hi lo).mp c))
   have pos := pow_frac_pos w
-  rw [show Nat.min _ w.inf = e * 2 ^ w.frac + s from Nat.min_eq_left (Nat.le_of_lt lt),
-    unpack_signed (Nat.lt_trans lt (inf_lt w)), magnitude_fin lt]
+  rw [clip_low lt, unpack_signed (Nat.lt_trans lt (inf_lt w)), magnitude_fin lt]
   by_cases c : s < 2 ^ w.frac
   · obtain rfl : e = 0 := by omega
     exact ⟨0, s, by simpa using finite_low c, rfl⟩
@@ -311,22 +331,18 @@ theorem pack_fits {w : Width} {n : Bool} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac)
     · exact ⟨e, s, finite_high (by omega) (by omega), rfl⟩
 
 /-- A result within range has the sign it is given and the nearest magnitude. -/
-theorem round_fits {w : Width} {n : Bool} {num den : Nat}
-    (h : rounded w num den < 2 * 2 ^ w.frac * 2 ^ w.top) :
+theorem round_fits {w : Width} {n : Bool} {num den : Nat} (h : rounded w num den < w.limit) :
     ∃ e s, unpack w (round w n num den) = .fin n e s ∧ s * 2 ^ e = rounded w num den :=
   pack_fits (nearest_bounds w num den).1 (nearest_bounds w num den).2 h
 
-/-- A result out of range is the infinity of its sign. -/
-theorem round_over {w : Width} {n : Bool} {num den : Nat}
-    (h : 2 * 2 ^ w.frac * 2 ^ w.top ≤ rounded w num den) : round w n num den = signed w n w.inf := by
-  have := over_iff.mpr h
-  unfold round
-  generalize nearest w num den = p at *
-  dsimp only at *
-  rw [show Nat.min _ w.inf = w.inf from Nat.min_eq_right this]
+/-- A result out of range is the infinity of its sign, or in `f8` the NaN that has none. -/
+theorem round_over {w : Width} {n : Bool} {num den : Nat} (h : w.limit ≤ rounded w num den) :
+    round w n num den = w.big n := by
+  have := Nat.not_lt_of_le (over_iff.mpr h)
+  exact ite_eq_right (fun c => this (Nat.blt_eq.mp c))
 
 theorem round_canonical (w : Width) (n : Bool) (num den : Nat) :
-    canonical w (round w n num den) = true := canonical_signed (Nat.min_le_right _ _)
+    canonical w (round w n num den) = true := clip_canonical ..
 
 /-- What a width holds exactly is not changed. -/
 theorem rounded_exact {w : Width} {den f t : Nat} (hd : 0 < den) (ht : t ≤ 2 * 2 ^ w.frac) :
@@ -345,7 +361,7 @@ theorem rounded_exact {w : Width} {den f t : Nat} (hd : 0 < den) (ht : t ≤ 2 *
     rwa [Nat.pow_succ, Nat.mul_comm _ 2, Nat.mul_left_comm, ← Nat.mul_assoc] at this
 
 theorem round_exact {w : Width} {n : Bool} {x den f t : Nat} (hd : 0 < den) (hx : x = t * 2 ^ f)
-    (ht : t ≤ 2 * 2 ^ w.frac) (lt : x < 2 * 2 ^ w.frac * 2 ^ w.top) :
+    (ht : t ≤ 2 * 2 ^ w.frac) (lt : x < w.limit) :
     ∃ e s, unpack w (round w n (x * den) den) = .fin n e s ∧ s * 2 ^ e = x := by
   have := rounded_exact (w := w) (f := f) hd ht
   rw [← hx] at this

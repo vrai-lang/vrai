@@ -3,8 +3,8 @@ import V11FloatRound
 /-!
 # Results are canonical, and a wider width agrees
 
-Rust compares every width in `f64`, and adds, subtracts and multiplies `f16` in `f64` before it
-rounds back. For both, the wider calculation is exact, so there is only one rounding.
+Rust compares every width in `f64`, and adds, subtracts and multiplies `f8` and `f16` in `f64` before
+it rounds back. For both, the wider calculation is exact, so there is only one rounding.
 
 `whole` is the earlier meaning of floats in `V11Core`: whole numbers up to `2^24`, as integers. Its
 sums, differences and comparisons are those of this file.
@@ -27,14 +27,14 @@ theorem ofUnits_eq {w : Width} {n : Bool} {z : Int} : ofUnits w n z =
     have b : decide (Int.negSucc k < 0) = true := by simp [Int.negSucc_lt_zero]
     rw [ite_eq_right a, b]; rfl
 
+theorem inf_pos (w : Width) : 0 < w.inf := by cases w <;> decide
+theorem canonical_zero {w : Width} {n} : canonical w (signed w n 0) = true := canonical_signed (inf_pos w)
+
 theorem ofUnits_canonical (w : Width) (n : Bool) (z : Int) : canonical w (ofUnits w n z) = true := by
   rw [ofUnits_eq]
   split
-  · exact canonical_signed (Nat.zero_le _)
+  · exact canonical_zero
   · exact round_canonical ..
-
-theorem canonical_inf {w : Width} {n} : canonical w (signed w n w.inf) = true :=
-  canonical_signed (Nat.le_refl _)
 
 theorem add_num_canonical (w : Width) (x y : Num) : canonical w (x.add w y) = true := by
   cases x <;> cases y <;> simp only [Num.add]
@@ -112,23 +112,42 @@ theorem units_wider {g m e s f t} (h : t * 2 ^ f = s * 2 ^ e * 2 ^ g) :
 
 /-- What makes `w` a wider width than `v`, `g` being the ratio of the units. -/
 structure Holds (v w : Width) (g : Nat) : Prop where
+  inf : w.hasInf = true
   frac : v.frac ≤ w.frac
   unit : v.unit + g = w.unit
   top : v.top + g < w.top
 
+theorem f8_f64 : Holds .f8 .f64 1065 := by constructor <;> decide +kernel
 theorem f16_f64 : Holds .f16 .f64 1050 := by constructor <;> decide +kernel
 theorem f32_f64 : Holds .f32 .f64 925 := by constructor <;> decide +kernel
 
 theorem valid_sig {w : Width} {n e s} (h : Valid w (.fin n e s)) : s < 2 * 2 ^ w.frac ∧ e ≤ w.top := by
   have := pow_frac_pos w
-  rcases h with ⟨rfl, h⟩ | ⟨h, _, k⟩ <;> constructor <;> omega
+  rcases h with ⟨rfl, h⟩ | ⟨h, l, k⟩
+  · constructor <;> omega
+  · refine ⟨k, Nat.le_of_not_lt fun c => ?_⟩
+    have c := Nat.mul_le_mul_right (2 ^ w.frac) c
+    have := over_bounds w
+    rw [inf_eq] at h
+    rw [Nat.succ_mul] at c
+    omega
+
+/-- A number of the width is below its limit. -/
+theorem valid_low {w : Width} {n e s} (h : Valid w (.fin n e s)) : s * 2 ^ e < w.limit := by
+  refine Nat.lt_of_not_le fun c => Nat.not_le_of_lt (valid_lt h) ((over_pair ?_ ?_).mpr c)
+  · exact Nat.le_of_lt (valid_sig h).1
+  · rcases h with ⟨h, _⟩ | ⟨_, h, _⟩
+    · exact .inl h
+    · exact .inr h
 
 theorem below {w : Width} {t f x : Nat} (hx : x = t * 2 ^ f) (ht : t ≤ 2 * 2 ^ w.frac) (hf : f < w.top) :
-    x < 2 * 2 ^ w.frac * 2 ^ w.top := by
+    x < w.limit := by
   subst hx
-  have pos := pow_frac_pos w
-  exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_right _ ht)
-    (Nat.mul_lt_mul_of_pos_left (Nat.pow_lt_pow_right (by decide) hf) (by omega))
+  have two : 0 < 2 ^ w.top := Nat.pow_pos (by decide)
+  refine Nat.lt_of_le_of_lt ?_ (Nat.mul_lt_mul_of_pos_right (over_bounds w).1 two)
+  refine Nat.le_trans (Nat.mul_le_mul ht (Nat.pow_le_pow_right (n := 2) (by decide) (show f ≤ w.top - 1 by omega))) ?_
+  rw [show w.top = w.top - 1 + 1 by omega, Nat.pow_succ, Nat.add_sub_cancel]
+  exact Nat.le_of_eq (by ac_rfl)
 
 theorem unit_split {v w : Width} {g} (h : Holds v w g) : 2 ^ w.unit = 2 ^ v.unit * 2 ^ g := by
   rw [← h.unit, Nat.pow_add]
@@ -143,7 +162,7 @@ theorem convert_wider {v w : Width} {g : Nat} (h : Holds v w g) {a : Nat} (ha : 
     simp only [pack] at this
     simp only [this, Wider]
   | inf n =>
-    have := unpack_pack (w := w) (x := .inf n) trivial
+    have := unpack_pack (w := w) (x := .inf n) h.inf
     simp only [pack] at this
     simp only [this, Wider]
   | fin n e s =>
@@ -187,7 +206,7 @@ theorem viaF64_cmp {v : Width} {g : Nat} (h : Holds v .f64 g) {a b : Nat} (ha : 
 /-! ## `f16` through `f64` -/
 
 theorem round_zero (w : Width) (n : Bool) {den : Nat} : round w n 0 den = signed w n 0 := by
-  simp [round, nearest]
+  simp [round, nearest, clip_low (inf_pos w)]
 
 /-- A sum that the wider width holds is rounded once, on the way back. -/
 theorem back_units {v w : Width} {g : Nat} (h : Holds v w g) {n : Bool} {z : Int}
@@ -200,7 +219,7 @@ theorem back_units {v w : Width} {g : Nat} (h : Holds v w g) {n : Bool} {z : Int
   · subst c
     have := unpack_signed (n := n) (Nat.lt_of_le_of_lt (Nat.zero_le _) (inf_lt w))
     have low := finite_low (n := n) (pow_frac_pos w)
-    have pos : 0 < w.inf := by cases w <;> decide
+    have pos := inf_pos w
     simp only [Int.zero_mul, ite_true]
     simp only [convert, this, magnitude_fin pos, low, Nat.zero_mul, round_zero]
   · have d : z * Int.ofNat (2 ^ g) ≠ 0 := Int.mul_ne_zero c (Int.ne_of_gt ipow)
@@ -224,8 +243,8 @@ theorem convert_nan {v w : Width} : convert v w v.nan = w.nan := by
   simp only [pack] at this
   simp only [convert, this]
 
-theorem convert_inf {v w : Width} {n} : convert v w (signed v n v.inf) = signed w n w.inf := by
-  have := unpack_pack (w := v) (x := .inf n) trivial
+theorem convert_inf {v w : Width} {n} (h : v.hasInf = true) : convert v w (v.big n) = w.big n := by
+  have := unpack_pack (w := v) (x := .inf n) h
   simp only [pack] at this
   simp only [convert, this]
 
@@ -239,10 +258,10 @@ theorem add_wider {v w : Width} {g : Nat} (h : Holds v w g)
     simp only [Wider] at hy <;> simp only [Num.add]
   any_goals exact convert_nan
   · rw [hx, hy]; split
-    · exact convert_inf
+    · exact convert_inf h.inf
     · exact convert_nan
-  · rw [hx]; exact convert_inf
-  · rw [hy]; exact convert_inf
+  · rw [hx]; exact convert_inf h.inf
+  · rw [hy]; exact convert_inf h.inf
   · obtain ⟨rfl, hx⟩ := hx
     obtain ⟨rfl, hy⟩ := hy
     rw [units_wider hx, units_wider hy, ← Int.add_mul]
@@ -265,13 +284,13 @@ theorem mul_wider {v w : Width} {g k : Nat} (h : Holds v w g) (split : g = v.uni
   cases x <;> cases x' <;> simp only [Wider] at hx <;> cases y <;> cases y' <;>
     simp only [Wider] at hy <;> simp only [Num.mul]
   any_goals exact convert_nan
-  · rw [hx, hy]; exact convert_inf
+  · rw [hx, hy]; exact convert_inf h.inf
   · rw [hx, hy.1, zero hy.2]; split
     · exact convert_nan
-    · exact convert_inf
+    · exact convert_inf h.inf
   · rw [hx.1, hy, zero hx.2]; split
     · exact convert_nan
-    · exact convert_inf
+    · exact convert_inf h.inf
   · rename_i m e s m' e' s' n f t n' f' t'
     obtain ⟨rfl, hx⟩ := hx
     obtain ⟨rfl, hy⟩ := hy
@@ -293,24 +312,30 @@ theorem wider_neg {g x x'} (h : Wider g x x') : Wider g x.neg x'.neg := by
   cases x <;> cases x' <;> simp_all [Wider, Num.neg]
 
 section
-variable {a b : Nat} (ha : a < 2 ^ Width.f16.bits) (hb : b < 2 ^ Width.f16.bits)
-include ha hb
+variable {v : Width} (small : v.small = true) {a b : Nat} (ha : a < 2 ^ v.bits) (hb : b < 2 ^ v.bits)
+include small ha hb
 
-/-- `FloatVal::from_f64(F16, a.to_f64() + b.to_f64())` is the sum rounded once. -/
-theorem viaF64_add :
-    convert .f64 .f16 (add .f64 (convert .f16 .f64 a) (convert .f16 .f64 b)) = add .f16 a b :=
-  add_wider f16_f64 (by decide +kernel) (unpack_valid ha) (unpack_valid hb)
-    (convert_wider f16_f64 ha) (convert_wider f16_f64 hb)
+/-- `FloatVal::from_f64(v, a.to_f64() + b.to_f64())` is the sum rounded once, for `f8` and `f16`. -/
+theorem viaF64_add : convert .f64 v (add .f64 (convert v .f64 a) (convert v .f64 b)) = add v a b := by
+  cases v <;> first | cases small | skip
+  · exact add_wider f8_f64 (by decide +kernel) (unpack_valid ha) (unpack_valid hb)
+      (convert_wider f8_f64 ha) (convert_wider f8_f64 hb)
+  · exact add_wider f16_f64 (by decide +kernel) (unpack_valid ha) (unpack_valid hb)
+      (convert_wider f16_f64 ha) (convert_wider f16_f64 hb)
 
-theorem viaF64_sub :
-    convert .f64 .f16 (sub .f64 (convert .f16 .f64 a) (convert .f16 .f64 b)) = sub .f16 a b :=
-  add_wider f16_f64 (by decide +kernel) (unpack_valid ha) (valid_neg (unpack_valid hb))
-    (convert_wider f16_f64 ha) (wider_neg (convert_wider f16_f64 hb))
+theorem viaF64_sub : convert .f64 v (sub .f64 (convert v .f64 a) (convert v .f64 b)) = sub v a b := by
+  cases v <;> first | cases small | skip
+  · exact add_wider f8_f64 (by decide +kernel) (unpack_valid ha) (valid_neg (unpack_valid hb))
+      (convert_wider f8_f64 ha) (wider_neg (convert_wider f8_f64 hb))
+  · exact add_wider f16_f64 (by decide +kernel) (unpack_valid ha) (valid_neg (unpack_valid hb))
+      (convert_wider f16_f64 ha) (wider_neg (convert_wider f16_f64 hb))
 
-theorem viaF64_mul :
-    convert .f64 .f16 (mul .f64 (convert .f16 .f64 a) (convert .f16 .f64 b)) = mul .f16 a b :=
-  mul_wider (k := 1026) f16_f64 (by decide) (by decide +kernel) (by decide +kernel) (unpack_valid ha)
-    (unpack_valid hb) (convert_wider f16_f64 ha) (convert_wider f16_f64 hb)
+theorem viaF64_mul : convert .f64 v (mul .f64 (convert v .f64 a) (convert v .f64 b)) = mul v a b := by
+  cases v <;> first | cases small | skip
+  · exact mul_wider (k := 1056) f8_f64 (by decide) (by decide +kernel) (by decide +kernel) (unpack_valid ha)
+      (unpack_valid hb) (convert_wider f8_f64 ha) (convert_wider f8_f64 hb)
+  · exact mul_wider (k := 1026) f16_f64 (by decide) (by decide +kernel) (by decide +kernel) (unpack_valid ha)
+      (unpack_valid hb) (convert_wider f16_f64 ha) (convert_wider f16_f64 hb)
 end
 
 /-! ## The whole numbers of `V11Core.exact` -/
@@ -326,7 +351,7 @@ theorem whole_unpack {w : Width} {z : Int} (h : z.natAbs ≤ 2 ^ (w.frac + 1)) :
   by_cases c : z = 0
   · subst c
     have := unpack_signed (n := false) (Nat.lt_of_le_of_lt (Nat.zero_le _) (inf_lt w))
-    have pos : 0 < w.inf := by cases w <;> decide
+    have pos := inf_pos w
     refine ⟨0, 0, ?_, by simp [units]⟩
     simp only [Int.zero_mul, ite_true, this, magnitude_fin pos, finite_low (pow_frac_pos w)]
     rfl

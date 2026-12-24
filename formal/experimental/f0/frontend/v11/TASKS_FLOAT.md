@@ -1,7 +1,7 @@
 # Floats: the interface of 13F and 15F
 
-IEEE 754 binary16, binary32 and binary64 on exact integers. This lane adds files and changes none. No claim of
-v1.1 uses it yet: `V11Core.exact` still holds only whole numbers up to 2^24, and `fp_drift_vs_rational` is still
+IEEE 754 binary16, binary32 and binary64, and OCP `f8` (E4M3FN), on exact integers. This lane adds
+files and changes none. No claim of v1.1 uses it yet: `V11Core.exact` still holds only whole numbers up to 2^24, and `fp_drift_vs_rational` is still
 refused. 13C connects it after an independent review.
 
 | File | What it is |
@@ -13,6 +13,7 @@ refused. 13C connects it after an independent review.
 | `V11FloatOps.lean` | The proofs about `div`, `rem`, `sqrt`, whole numbers, conversions, `min`/`max` and the typed `eval`. |
 | `V11FloatOrder.lean` | Rust's `total_cmp` word for word, and the proof that `V.cmp` on keys is it, at any depth. |
 | `V11FloatVectors.lean`, `V11FloatOpVectors.lean` | Tables and the example's runs, evaluated by the kernel. |
+| `V11FloatOcp.lean` | What is particular to `f8`: its 256 encodings, its overflow, and its tables. |
 | `V11FloatWire.lean` | Reads the wire from JSON. For untrusted tools. No proof may import it. |
 
 ```
@@ -27,7 +28,7 @@ just pins BASE
 
 ```lean
 namespace F0.V11.Ieee
-inductive Width | f16 | f32 | f64
+inductive Width | f8 | f16 | f32 | f64
 inductive Num | nan | inf (neg : Bool) | fin (neg : Bool) (exp sig : Nat)
 def unpack (w : Width) (b : Nat) : Num
 def pack   (w : Width) : Num → Nat
@@ -35,9 +36,9 @@ def canonical (w : Width) (b : Nat) : Bool       -- fits the width, and a NaN is
 ```
 
 A float is its bits, a `Nat`. A finite number is `± sig * 2^exp` units, a unit being the smallest subnormal
-(`2^-24`, `2^-149`, `2^-1074`), so exponents are never negative and a sum is exact on integers. `unpack_pack` and
-`pack_unpack` say that canonical bits and valid numbers are the same thing. The canonical NaNs are `0x7E00`,
-`0x7FC00000` and `0x7FF8000000000000`.
+(`2^-9`, `2^-24`, `2^-149`, `2^-1074`), so exponents are never negative and a sum is exact on integers. `unpack_pack` and
+`pack_unpack` say that canonical bits and valid numbers are the same thing. The canonical NaNs are `0x7F`,
+`0x7E00`, `0x7FC00000` and `0x7FF8000000000000`.
 
 ## Operations
 
@@ -66,17 +67,17 @@ def eval (w) (o : Op) (as : List Val) : Out       -- by the names of FloatOp
 | Theorem | What it says |
 | --- | --- |
 | `nearest_spec` | Nothing with a significand of the width is nearer than the result, and on a tie the result is even. |
-| `over_iff`, `round_over`, `round_fits` | A result is infinite exactly if it needs a larger exponent than the width has. Otherwise it has the nearest value. |
+| `over_iff`, `round_over`, `round_fits` | A result is too large exactly if, rounded, it reaches `Width.limit`, `2^(top+1)` significands or 480 for `f8`. Then it is `w.big`, an infinity or the NaN of `f8`. Otherwise it has the nearest value. |
 | `round_exact` | What a width holds exactly is not changed. |
 | `add_canonical` and so on | Every result is canonical. |
 | `cmp_none`, `unordered` | With a NaN, `!=` is true and every other comparison is false. |
-| `viaF64_add`, `viaF64_sub`, `viaF64_mul` | Rust's `f16`, which calculates in `f64` and rounds back, gives the same bits. |
-| `viaF64_cmp` | Comparing in `f64`, as Rust does, is comparing. For `f16` and `f32`. |
+| `viaF64_add`, `viaF64_sub`, `viaF64_mul` | Rust's `f8` and `f16`, which calculate in `f64` and round back, give the same bits. |
+| `viaF64_cmp` | Comparing in `f64`, as Rust does, is comparing. For `f8`, `f16` and `f32`. |
 | `whole_add`, `whole_sub`, `whole_cmp`, `whole_literal` | On the whole numbers that `V11Core.exact` allows, nothing changes. |
 
 | `eval_typed`, `eval_gap` | Arguments that `Op.takes` asks for give a value of the kind `Op.gives`, or a fault of `toInt`. Any others are a `.gap`. |
 | `nearestRoot_spec`, `sqrt_fits` | No number of the width is nearer to the root, compared by squares. A root never overflows. |
-| `rem_exact`, `rem_small` | The remainder is exact, with the sign of the dividend also if it is zero. Through `f64` it is the same. |
+| `rem_exact`, `rem_direct` | The remainder is exact, with the sign of the dividend also if it is zero. Through `f64` it is the same. |
 | `whole_spec`, `integral_exact` | `floor`, `ceil`, `round` (ties to even) and `trunc` give that whole number exactly, and keep the sign of a zero. |
 | `toInt_iff`, `toInt_range` | `toInt` is the truncated value exactly if that is an `i64`. |
 | `viaF64_cast` | A cast through `f64`, as in Rust, is the cast. |
@@ -85,23 +86,36 @@ def eval (w) (o : Op) (as : List Val) : Out       -- by the names of FloatOp
 **What changed since 13F.** `eval` takes `List Val` and not `List Nat`. `Out.float` and `Out.bool` are `Out.val` of a
 `Val`. `Op.cast` has its target. The functions on bits are as they were.
 
-**`f16` goes through `f64`.** `div`, `rem`, `sqrt` and `fromInt` of `f16` round to `f64` and then to `f16`, as
-`spock_ir/src/float.rs` does (`through`, `Width.small`). `f32` and `f64` round once. That two roundings of an `f16`
-quotient or root are one is **not** proved and nothing here needs it.
+**`f8` and `f16` go through `f64`.** Their `div`, `rem`, `sqrt` and `fromInt` round to `f64` and then again, as
+`spock_ir/src/float.rs` does (`through`, `Width.small`). `f32` and `f64` round once. That the two roundings of a
+quotient, a root or an integer are one is **not** proved, and nothing here needs it. For `rem` it is (`rem_direct`).
 
 The `viaF64` theorems are about `convert` and the operations of this file. That Rust computes those is observed by
 `just parity`, not proved. An exact zero is `+0.0`, except as a sum of two negative zeros. `neg` keeps a NaN.
 
 **Gaps.** Every operation of `FloatOp` has a rule. `.gap` is left for arguments of another kind, width or number.
-`isZero` has no method in the language. OCP `f8` is another format: its literals are `.error .f8`, and the type stays
-refused.
+`isZero` has no method in the language.
+
+## OCP `f8`
+
+`Width.f8` is E4M3FN: a bias of 7, both zeros, numbers up to ±448 (`0x7E`, `0xFE`), no infinity, and one canonical NaN
+`0x7F`. `0xFF` is a NaN that `ofBits` makes `0x7F` and `decode` refuses.
+
+- **Overflow is `0x7F` on both sides of zero, never `0xFF`** (`f8_overflow`), and so is an infinity of another width
+  (`f8_infinity`) and `.inf` and `.negInf`. `f8_unsigned`: no canonical result is `0xFF`.
+- 464 is the tie between 448 and a 480 that does not exist, and goes to 448, which is even. The next `f64` is NaN.
+- The model has one rounding for all widths. `Width.inf` is the first magnitude that is no number, `Width.hasInf` says
+  whether it is an infinity, and `w.big neg` is what a result that is too large becomes. Use `w.big`, not `w.inf`.
+- `isInf` is false for every `f8`, so `x / 0.0` is NaN and `toInt` of it is `notFinite`.
+- `f8` literals, keys, operations and the wire `[8,56]` came together. `V11Elab` has no type `f8` or `f16` yet. When it
+  does, their names must not be added to `disordered`.
 
 ## Literals
 
 `literal (want : Option Width) (raw : String) : Except LiteralError (Width × Nat)`. The text is what the lexer calls
 a float, without a sign. A suffix decides the width, then the expected type, and otherwise it is `f64`. The caller
 refuses a suffix that is not the expected type. `literal_exact`: the result is the exact decimal value, rounded once
-at its own width. Exponents of any size are cheap.
+at its own width. Exponents of any size are cheap. A literal has no sign: `-465.0f8` is `neg` of `0x7F`, which is `0x7F`.
 
 Where a `Rational` is expected, keep `V11Elab.decimal`. There `0.1` is 1/10 and a suffix is an error, as in Rust.
 
@@ -115,8 +129,8 @@ Where a `Rational` is expected, keep `V11Elab.decimal`. There `0.1` is 1/10 and 
   integers are in another order: never store them in `V.int`.
 - `total_cmp`: `V.cmp (toV w a) (toV w b) = totalCmp w a b` for canonical bits. `totalCmp` is `f64::total_cmp` as
   Rust writes it, on the 64-bit word. `cmp_toV`, `allCmp_toV` and `same_toV` extend it to the values that hold floats
-  (`E`, compared as in `spock_engine/src/order.rs`): tuples, structs, sequences, sets, maps and variants. Both `totalCmp` and `E.cmp` are transcriptions
-  of Rust, which `just parity` observes on `f16` neighbours, pairs and `ordered.spock`.
+  (`E`, compared as in `spock_engine/src/order.rs`): tuples, structs, sequences, sets, maps and variants. Both
+  `totalCmp` and `E.cmp` are transcriptions of Rust, which `just parity` observes on `f16` neighbours, pairs and `ordered.spock`.
 
 ### Lifting the refusal of sets and keys
 
@@ -138,7 +152,8 @@ the integration is these two edits, once each value of type `.float w` is a `toV
   has to become a claim that is read, with `{-0.0, 0.0}` as two elements and `choose` as in `ordered.spock`.
 - Tried in a scratch copy of 15F: `V11Elab` and all that imports it (`V11System`, `V11Constrain`, `V11Cert`,
   `V11Audit` and the rest) compile with the two edits. The corpus and the controls of the front end were not run on it.
-- Sets, `in` and map lookup compare with `V.cmp`, so NaN is one element and the zeros are two. `==` between floats stays `eq`.
+- Sets, `in` and map lookup compare with `V.cmp`, so NaN is one element and the zeros are two. `==` between
+  floats stays `eq`.
 
 ## The wire
 
@@ -162,7 +177,8 @@ def readFloat (w : Width) (j : Json) : Except String Nat       -- V11FloatWire, 
 
 ## For 13C
 
-1. In `V11Core`, a value of type `.float w` is one that `ofV` accepts. `.float` has no `f16` in the type reader yet.
+1. In `V11Core`, a value of type `.float w` is one that `ofV` accepts. `.float` has no `f8` or `f16` in the type
+   reader yet.
 2. `==` and `!=` are `eq` and `ne` **only when the operands themselves are floats**. Inside a struct, tuple, sequence,
    `Option` or variant the engine compares bits: `(0.0, 1) != (-0.0, 1)` and `Some(nan) == Some(nan)`. `V.same` on
    `toV` does that. A literal pattern compares bits too, so `0.0` does not match `-0.0`. See `equality.spock`.
@@ -185,6 +201,7 @@ evaluation) and breaks the rules, the vectors and the codec one at a time. `just
 the crates of this tree and compares bits: all 65,536 `f16` patterns on one argument, every `f16` with eight others,
 every tie from `f64` to `f16`, edges and seeded pairs of each width, literals halfway between floats, and texts that
 are mostly no literals. Division and roots close to halfway, whole numbers and their ties, every length of `Int`,
-and ties from `f64` to `f32` are groups of their own. A sample, the faults of `toInt`, the order in `ordered.spock`,
-and the example itself, also run in `spock_engine` on machine code and on the VM. It is observed evidence and never
-a verdict.
+and ties from `f64` to `f32` are groups of their own. For `f8` it is all 256 encodings and all 65,536 pairs with
+every operation, every tie from each wider width with its neighbours on both sides of zero, and literals with a
+sign. A sample, the faults of `toInt`, the order in `ordered.spock`, and the example itself, also run in
+`spock_engine` on machine code and on the VM. It is observed evidence and never a verdict.

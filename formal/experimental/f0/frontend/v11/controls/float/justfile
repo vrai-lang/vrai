@@ -3,7 +3,7 @@
 
 # Compile the modules of this lane, their vectors and the audit, warnings as errors.
 build build lean:
-    python3 -B ../../build.py "{{build}}" "{{lean}}" V11FloatOpVectors V11FloatWire V11Audit
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11FloatOcp V11FloatWire V11Audit
 
 # Audit every theorem, and break the rules, the vectors and the codec in turn.
 controls build out lean:

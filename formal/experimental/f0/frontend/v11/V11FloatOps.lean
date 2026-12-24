@@ -12,8 +12,6 @@ namespace F0.V11.Ieee
 
 /-! ## Results are canonical -/
 
-theorem canonical_zero {w : Width} {n} : canonical w (signed w n 0) = true := canonical_signed (Nat.zero_le _)
-
 theorem div_num_canonical (w : Width) (x y : Num) : canonical w (x.div w y) = true := by
   cases x <;> cases y <;> simp only [Num.div]
   all_goals first
@@ -34,12 +32,12 @@ theorem sqrt_num_canonical (w : Width) (x : Num) : canonical w (x.sqrt w) = true
   · exact canonical_nan
   · split
     · exact canonical_nan
-    · exact canonical_inf (n := false)
+    · exact canonical_inf
   · split
     · exact canonical_zero
     · split
       · exact canonical_nan
-      · exact canonical_signed (n := false) (Nat.min_le_right _ _)
+      · exact clip_canonical ..
 
 theorem through_canonical {w : Width} {f : Width → Num → Num → Nat} {a b : Nat}
     (h : ∀ x y, Valid w x → canonical w (f w x y) = true) (ha : a < 2 ^ w.bits) :
@@ -167,8 +165,8 @@ theorem eval_typed {w : Width} {o : Op} {as : List Val} (h : Typed w o as) :
     | ok z => exact .inl ⟨_, rfl, rfl, toInt_ok h⟩
     | error f => exact .inr ⟨trivial, _, rfl⟩
   | nan => obtain rfl := List.map_eq_nil_iff.mp kinds; exact .inl ⟨_, rfl, rfl, canonical_nan⟩
-  | inf => obtain rfl := List.map_eq_nil_iff.mp kinds; exact .inl ⟨_, rfl, rfl, canonical_inf (n := false)⟩
-  | negInf => obtain rfl := List.map_eq_nil_iff.mp kinds; exact .inl ⟨_, rfl, rfl, canonical_inf (n := true)⟩
+  | inf => obtain rfl := List.map_eq_nil_iff.mp kinds; exact .inl ⟨_, rfl, rfl, canonical_inf⟩
+  | negInf => obtain rfl := List.map_eq_nil_iff.mp kinds; exact .inl ⟨_, rfl, rfl, canonical_inf⟩
 
 /-- A gap is a wrong number of arguments, a wrong kind or no value of the kind, and nothing else. -/
 theorem eval_gap {w : Width} {o p : Op} {as : List Val} : eval w o as = .gap p ↔ ¬ Typed w o as ∧ p = o := by
@@ -337,12 +335,12 @@ theorem sqrt_fits {w : Width} {e s : Nat} (h : Valid w (.fin false e s)) (hs : s
 
 /-- A whole number of units that the width can hold is not rounded. -/
 theorem ofUnits_exact {w : Width} {n : Bool} {z : Int} {k j : Nat} (value : z.natAbs = k * 2 ^ j)
-    (sig : k ≤ 2 * 2 ^ w.frac) (low : z.natAbs < 2 * 2 ^ w.frac * 2 ^ w.top)
+    (sig : k ≤ 2 * 2 ^ w.frac) (low : z.natAbs < w.limit)
     (sign : z ≠ 0 → decide (z < 0) = n) : ∃ e s, unpack w (ofUnits w n z) = .fin n e s ∧ units n e s = z := by
   rw [ofUnits_eq]
   by_cases c : z = 0
   · subst c
-    have pos : 0 < w.inf := by cases w <;> decide
+    have pos := inf_pos w
     refine ⟨0, 0, ?_, by cases n <;> simp [units]⟩
     rw [ite_eq_left rfl, unpack_signed (Nat.lt_trans pos (inf_lt w)), magnitude_fin pos, finite_low (pow_frac_pos w)]
   · rw [ite_eq_right c, sign c]
@@ -364,16 +362,14 @@ theorem rem_exact {w : Width} {a b : Bool} {e s f t : Nat} (hx : Valid w (.fin a
     (hy : Valid w (.fin b f t)) (ht : t ≠ 0) :
     ∃ g r, unpack w (Num.rem w (.fin a e s) (.fin b f t)) = .fin a g r ∧
       units a g r = (units a e s).tmod (units b f t) := by
-  obtain ⟨hs, he⟩ := valid_sig hx
+  obtain ⟨hs, _⟩ := valid_sig hx
   obtain ⟨ht', _⟩ := valid_sig hy
   have z : Nat.beq t 0 = false := by rw [← Bool.not_eq_true, Nat.beq_eq]; exact ht
   simp only [Num.rem, z, Bool.false_eq_true, ite_false]
   have abs : ((units a e s).tmod (units b f t)).natAbs = s * 2 ^ e % (t * 2 ^ f) := by
     rw [Int.natAbs_tmod, units_natAbs, units_natAbs]
   have le : s * 2 ^ e % (t * 2 ^ f) ≤ s * 2 ^ e := Nat.mod_le ..
-  have low : s * 2 ^ e < 2 * 2 ^ w.frac * 2 ^ w.top := Nat.lt_of_lt_of_le
-    (Nat.mul_lt_mul_of_pos_right hs (Nat.pow_pos (by decide)))
-    (Nat.mul_le_mul_left _ (Nat.pow_le_pow_right (by decide) he))
+  have low := valid_low hx
   have form : ∃ k j, s * 2 ^ e % (t * 2 ^ f) = k * 2 ^ j ∧ k ≤ 2 * 2 ^ w.frac := by
     rcases Nat.le_total f e with h | h <;> obtain ⟨g, rfl⟩ := Nat.exists_eq_add_of_le h
     · refine ⟨s * 2 ^ g % t, f, ?_, ?_⟩
@@ -406,11 +402,12 @@ theorem whole_exact {w : Width} {t : Toward} {n : Bool} {q : Nat} : t.whole w n 
 theorem integral_exact {w : Width} {t : Toward} {n : Bool} {e s : Nat} (h : Valid w (.fin n e s)) :
     ∃ f r, unpack w (Num.integral w t (.fin n e s)) = .fin n f r ∧
       r * 2 ^ f = t.whole w n (s * 2 ^ e) * 2 ^ w.unit := by
-  obtain ⟨hs, he⟩ := valid_sig h
-  have form : ∃ k j, t.whole w n (s * 2 ^ e) * 2 ^ w.unit = k * 2 ^ j ∧ k ≤ 2 * 2 ^ w.frac ∧ j ≤ w.top ∧
-      (k < 2 * 2 ^ w.frac ∨ j < w.top) := by
+  obtain ⟨hs, _⟩ := valid_sig h
+  have form : ∃ k j, t.whole w n (s * 2 ^ e) * 2 ^ w.unit = k * 2 ^ j ∧ k ≤ 2 * 2 ^ w.frac ∧
+      t.whole w n (s * 2 ^ e) * 2 ^ w.unit < w.limit := by
     rcases Nat.lt_or_ge e w.unit with c | c
-    · refine ⟨_, w.unit, rfl, ?_, Nat.le_of_lt (unit_lt w), .inr (unit_lt w)⟩
+    · suffices sig : t.whole w n (s * 2 ^ e) ≤ 2 * 2 ^ w.frac from
+        ⟨_, w.unit, rfl, sig, below rfl sig (unit_lt w)⟩
       have : s * 2 ^ e / 2 ^ w.unit ≤ 2 ^ w.frac := by
         refine Nat.div_le_of_le_mul ?_
         have := Nat.mul_le_mul (Nat.le_of_lt hs) (Nat.pow_le_pow_right (n := 2) (by decide) (show e ≤ w.unit - 1 by omega))
@@ -423,15 +420,10 @@ theorem integral_exact {w : Width} {t : Toward} {n : Bool} {e s : Nat} (h : Vali
       omega
     · obtain ⟨g, rfl⟩ := Nat.exists_eq_add_of_le c
       have : s * 2 ^ (w.unit + g) = s * 2 ^ g * 2 ^ w.unit := by rw [Nat.pow_add]; ac_rfl
-      refine ⟨s, w.unit + g, ?_, by omega, he, .inl hs⟩
-      rw [this, whole_exact]
-  obtain ⟨k, j, value, sig, le, lt⟩ := form
-  have low : t.whole w n (s * 2 ^ e) * 2 ^ w.unit < 2 * 2 ^ w.frac * 2 ^ w.top := by
-    rcases lt with lt | lt
-    · rw [value]
-      exact Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right lt (Nat.pow_pos (by decide)))
-        (Nat.mul_le_mul_left _ (Nat.pow_le_pow_right (by decide) le))
-    · exact below value sig lt
+      have same : t.whole w n (s * 2 ^ (w.unit + g)) * 2 ^ w.unit = s * 2 ^ (w.unit + g) := by
+        rw [this, whole_exact]
+      exact ⟨s, w.unit + g, same, by omega, same.symm ▸ valid_low h⟩
+  obtain ⟨k, j, value, sig, low⟩ := form
   have := round_exact (n := n) (den := 1) (by decide) value sig low
   rwa [Nat.mul_one] at this
 
@@ -526,14 +518,14 @@ theorem nearest_valid {w : Width} {n : Bool} {e s : Nat} (h : Valid w (.fin n e 
 theorem round_valid {w : Width} {n : Bool} {e s : Nat} (h : Valid w (.fin n e s)) :
     round w n (s * 2 ^ e) 1 = pack w (.fin n e s) := by
   simp only [round, nearest_valid h, pack]
-  rw [show Nat.min _ w.inf = _ from Nat.min_eq_left (Nat.le_of_lt (valid_lt h))]
+  exact clip_low (valid_lt h)
 
 theorem round_scale_one {w : Width} {n : Bool} {num k : Nat} (hk : 0 < k) :
     round w n (num * k) k = round w n num 1 := by
   have := round_scale (w := w) (n := n) (num := num) (den := 1) hk
   rwa [Nat.one_mul] at this
 
-/-- Rust takes the remainder of two `f16` in `f64`. It is the remainder in `f16`. -/
+/-- A remainder of a small width in `f64`, as Rust takes it, is the remainder in the width. -/
 theorem rem_small {v : Width} {g : Nat} (h : Holds v .f64 g) (hv : v.small = true)
     (room : 2 * 2 ^ v.frac * 2 ^ v.top ≤ 2 * 2 ^ Width.f64.frac) {a b : Nat} (ha : a < 2 ^ v.bits)
     (hb : b < 2 ^ v.bits) : rem v a b = (unpack v a).rem v (unpack v b) := by
@@ -572,6 +564,14 @@ theorem rem_small {v : Width} {g : Nat} (h : Holds v .f64 g) (hv : v.small = tru
       obtain ⟨hs, he⟩ := valid_sig va
       exact Nat.le_trans (Nat.mod_le ..) (Nat.le_trans (Nat.mul_le_mul (Nat.le_of_lt hs)
         (Nat.pow_le_pow_right (by decide) he)) room)
+
+/-- So `rem` is one exact remainder in every width. -/
+theorem rem_direct {w : Width} {a b : Nat} (ha : a < 2 ^ w.bits) (hb : b < 2 ^ w.bits) :
+    rem w a b = (unpack w a).rem w (unpack w b) := by
+  cases w
+  · exact rem_small f8_f64 rfl (by decide +kernel) ha hb
+  · exact rem_small f16_f64 rfl (by decide +kernel) ha hb
+  all_goals rfl
 
 /-! ## The smaller and the larger -/
 

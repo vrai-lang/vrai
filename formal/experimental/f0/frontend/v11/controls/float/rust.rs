@@ -13,6 +13,7 @@ use spock_syntax::lexer::{Tok, Token, lex};
 
 fn width(text: &str) -> FloatType {
     match text {
+        "8" => FloatType::F8,
         "16" => FloatType::F16,
         "32" => FloatType::F32,
         "64" => FloatType::F64,
@@ -30,9 +31,13 @@ fn answer(line: &str) -> String {
         }
         let want = if want == "-" { FloatType::F64 } else { width(want) };
         return match parse_literal(raw, want) {
-            Ok(v) if v.ty != FloatType::F8 => format!("{} {:x}", v.ty.bits(), v.bits),
-            _ => "error".into(),
+            Ok(v) => format!("{} {:x}", v.ty.bits(), v.bits),
+            Err(_) => "error".into(),
         };
+    }
+    if let ["signed", _, raw] = parts[..] {
+        return parse_literal(raw, FloatType::F64)
+            .map_or("error".into(), |v| format!("{} {:x}", v.ty.bits(), v.bits));
     }
     let ty = width(parts[1]);
     if let ["fromInt", _, n] = parts[..] {

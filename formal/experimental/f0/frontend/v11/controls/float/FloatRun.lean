@@ -1,4 +1,4 @@
-import V11FloatOpVectors
+import V11FloatOcp
 import V11FloatWire
 
 /-! Evaluate requests, one a line, for the comparison with Rust. See `run.py`. -/
@@ -9,7 +9,7 @@ instance : Inhabited Width := ⟨.f64⟩
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
-def widths : List Width := [.f16, .f32, .f64]
+def widths : List Width := [.f8, .f16, .f32, .f64]
 
 def width (s : String) : Width :=
   match widths.find? fun w => toString w.bits == s with | some w => w | none => panic! s
@@ -50,6 +50,11 @@ def answer (line : String) : String :=
     match literal (if want == "-" then none else some (width want)) raw with
     | .ok (w, b) => s!"{w.bits} {hex b}"
     | .error _ => "error"
+  -- A sign and a literal, which only a trace has in one token.
+  | ["signed", _, raw] =>
+    match literal none (raw.drop 1).toString with
+    | .ok (w, b) => s!"{w.bits} {hex (neg w b)}"
+    | .error _ => "error"
   | ["json", w, text] =>
     match Lean.Json.parse text >>= readFloat (width w) with
     | .ok b => hex b
@@ -69,14 +74,14 @@ def answer (line : String) : String :=
 
 /-- The rows of the kernel's tables, each with its written result. -/
 def rows : List String :=
-  (table ++ opTable).filterMap fun r =>
+  (table ++ opTable ++ f8Table).filterMap fun r =>
     match ops.find? fun x => decide (x.2 = r.op) with
     | some (name, _) =>
       some s!"{"\t".intercalate (name :: toString r.width.bits :: r.args.map showVal)}|{showOut r.want}"
     | none => some "unknown|"
 
 def lits : List String :=
-  literals.map fun l =>
+  (literals ++ f8Literals).map fun l =>
     let want := match l.want with | none => "-" | some w => toString w.bits
     let out := match l.out with | .ok (w, b) => s!"{w.bits} {hex b}" | .error _ => "error"
     s!"lit\t{want}\t{l.raw}|{out}"

@@ -13,7 +13,7 @@ nothing here replaces that.
 
 namespace F0.V11.Ieee
 
-inductive Suffix where | none | f8 | of (w : Width)
+inductive Suffix where | none | of (w : Width)
   deriving DecidableEq, Repr
 
 /-- `digits * 10 ^ exp`, exactly. -/
@@ -38,7 +38,7 @@ def someDigits (cs : List Char) (n : Nat) : Option (Nat × Nat × List Char) :=
 
 def suffixOf : List Char → Option Suffix
   | [] => some .none
-  | ['f', '8'] => some .f8
+  | ['f', '8'] => some (.of .f8)
   | ['f', '1', '6'] => some (.of .f16)
   | ['f', '3', '2'] => some (.of .f32)
   | ['f', '6', '4'] => some (.of .f64)
@@ -71,18 +71,19 @@ def Decimal.exact (w : Width) (d : Decimal) : Nat :=
 /-- The same without powers that no result depends on, since an exponent can be any number. -/
 def Decimal.float (w : Width) (d : Decimal) : Nat :=
   if Nat.beq d.digits 0 then 0 else match d.exp with
-  | .ofNat k => if Nat.ble (2 ^ w.expo) k then w.inf else round w false (d.digits * 10 ^ k * 2 ^ w.unit) 1
+  | .ofNat k => if Nat.ble (2 ^ w.expo) k then w.big false else round w false (d.digits * 10 ^ k * 2 ^ w.unit) 1
   | .negSucc k => if Nat.ble (d.digits.log2 + w.unit + 1) k then 0
     else round w false (d.digits * 2 ^ w.unit) (10 ^ (k + 1))
 
 theorem round_large {w : Width} {num : Nat} (h : 2 ^ (2 ^ w.expo + w.frac) ≤ num) :
-    round w false num 1 = w.inf := by
+    round w false num 1 = w.big false := by
   have log : 2 ^ w.expo + w.frac ≤ num.log2 :=
     (Nat.le_log2 (Nat.ne_of_gt (Nat.lt_of_lt_of_le (Nat.pow_pos (by decide)) h))).mpr h
+  have big : w.inf ≤ 2 ^ w.expo * 2 ^ w.frac := by cases w <;> decide
   have : w.inf ≤ (num.log2 - w.frac) * 2 ^ w.frac :=
-    Nat.mul_le_mul_right _ (by omega)
-  simp only [round, nearest, signed, Nat.div_one, Bool.false_eq_true, ite_false]
-  exact Nat.min_eq_right (Nat.le_trans this (Nat.le_add_right _ _))
+    Nat.le_trans big (Nat.mul_le_mul_right _ (by omega))
+  simp only [round, nearest, clip, Nat.div_one]
+  exact ite_eq_right fun c => Nat.not_lt_of_le (Nat.le_trans this (Nat.le_add_right _ _)) (Nat.blt_eq.mp c)
 
 theorem round_small {w : Width} {n : Bool} {num den : Nat} (h : 2 * num < den) :
     round w n num den = signed w n 0 := by
@@ -90,7 +91,7 @@ theorem round_small {w : Width} {n : Bool} {num den : Nat} (h : 2 * num < den) :
   have b : num % den = num := Nat.mod_eq_of_lt (by omega)
   have c : Nat.ble (2 * num) den = true := Nat.ble_eq.mpr (by omega)
   have d : Nat.beq (2 * num) den = false := by rw [← Bool.not_eq_true, Nat.beq_eq]; omega
-  simp [round, nearest, a, b, c, d]
+  simp [round, nearest, a, b, c, d, clip_low (inf_pos w)]
 
 theorem float_exact (w : Width) (d : Decimal) : d.float w = d.exact w := by
   obtain ⟨n, e, x⟩ := d
@@ -136,10 +137,7 @@ theorem float_exact (w : Width) (d : Decimal) : d.float w = d.exact w := by
       omega
     · rfl
 
-inductive LiteralError where
-  | syntax
-  /-- OCP `f8` has no meaning here. -/
-  | f8
+inductive LiteralError where | syntax
   deriving DecidableEq, Repr
 
 /-- A suffix decides the width, then the expected type, and otherwise it is `f64`. A suffix that is
@@ -148,7 +146,6 @@ def literal (want : Option Width) (raw : String) : Except LiteralError (Width ×
   match parse raw with
   | none => .error .syntax
   | some d => match d.suffix with
-    | .f8 => .error .f8
     | .of w => .ok (w, d.float w)
     | .none => let w := want.getD .f64; .ok (w, d.float w)
 
@@ -161,7 +158,6 @@ theorem literal_exact {want raw w b} (h : literal want raw = .ok (w, b)) :
   · rename_i d p
     refine ⟨d, p, ?_⟩
     split at h
-    · cases h
     all_goals
       cases h
       exact ⟨float_exact .., float_exact _ d ▸ round_canonical ..⟩

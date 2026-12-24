@@ -105,10 +105,10 @@ def overflows : List Row := [
 
 /-! ## Zeros, infinities and NaN, in each width -/
 
-def one (w : Width) : Nat := match w with | .f16 => 0x3C00 | .f32 => 0x3F800000 | .f64 => 0x3FF0000000000000
-def pinf (w : Width) : Nat := match w with | .f16 => 0x7C00 | .f32 => 0x7F800000 | .f64 => 0x7FF0000000000000
-def minus (w : Width) : Nat := match w with | .f16 => 0x8000 | .f32 => 0x80000000 | .f64 => 0x8000000000000000
-def qnan (w : Width) : Nat := match w with | .f16 => 0x7E00 | .f32 => 0x7FC00000 | .f64 => 0x7FF8000000000000
+def one (w : Width) : Nat := match w with | .f8 => 0x38 | .f16 => 0x3C00 | .f32 => 0x3F800000 | .f64 => 0x3FF0000000000000
+def pinf (w : Width) : Nat := match w with | .f8 => 0x7F | .f16 => 0x7C00 | .f32 => 0x7F800000 | .f64 => 0x7FF0000000000000
+def minus (w : Width) : Nat := match w with | .f8 => 0x80 | .f16 => 0x8000 | .f32 => 0x80000000 | .f64 => 0x8000000000000000
+def qnan (w : Width) : Nat := match w with | .f8 => 0x7F | .f16 => 0x7E00 | .f32 => 0x7FC00000 | .f64 => 0x7FF8000000000000
 
 def zeros (w : Width) : List Row :=
   let n := minus w
@@ -194,12 +194,11 @@ def literals : List Lit := [
   ok "2.2250738585072014e-308" .f64 0x0010000000000000, ok "2.2250738585072011e-308" .f64 0x000FFFFFFFFFFFFF,
   -- Exponents of any size.
   ok "1e1000000000000000f16" .f16 0x7C00, ok "1e-1000000000000000f32" .f32 0,
-  ok "0e1000000000000000" .f64 0, ok "0.000000000000000000000000000001e30f16" .f16 0x3C00,
-  ⟨none, "1.5f8", .error .f8⟩, ⟨none, "0f8", .error .f8⟩]
+  ok "0e1000000000000000" .f64 0, ok "0.000000000000000000000000000001e30f16" .f16 0x3C00]
   ++ ["", "12", "1_000", ".5", "5.", "1e", "1e+", "1.2.3", "1._5", "_1.0", "-1.0", "+1.0", " 1.0", "1.0 ", "abc",
       "1.0f", "1.0f128", "1.0f32f32", "0x1.0", "NaN", "inf", "1.0u8"].map fun s => ⟨none, s, .error .syntax⟩
 
-theorem literals_size : literals.length = 71 := by decide +kernel
+theorem literals_size : literals.length = 69 := by decide +kernel
 theorem literals_hold : literals.all Lit.holds = true := by decide +kernel
 
 /-! ## `fp_drift_vs_rational.spock` -/

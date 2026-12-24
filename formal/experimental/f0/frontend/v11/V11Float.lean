@@ -1,33 +1,39 @@
 import V11Value
 
 /-!
-# IEEE 754 binary16, binary32 and binary64 on exact integers
+# IEEE 754 binary16, binary32 and binary64, and OCP E4M3FN, on exact integers
 
 A finite number of a width is a whole number of units, where a unit is the smallest subnormal:
-`2^-24`, `2^-149` or `2^-1074`. So a sum of finite numbers is a sum of integers, a product is a
+`2^-24`, `2^-149` or `2^-1074`, and `2^-9` for `f8`. So a sum of finite numbers is a sum of integers, a product is a
 product of integers over `2^unit`, and rounding is one division. No machine float is used.
 
 A float is its bits, a `Nat`, beside its width. NaN has one representative per width. The meaning is
-that of `spock_ir/src/float.rs`. OCP `f8` is another format and is not here.
+that of `spock_ir/src/float.rs`.
+
+`f8` is E4M3FN of the OCP: a bias of 7, numbers up to ±448 and no infinity. Its highest exponent has
+numbers too, and only the last significand there is NaN. What is too large, and an infinity of another
+width, is that one NaN `0x7F`, whatever its sign.
 -/
 
 namespace F0.V11.Ieee
 
-inductive Width where | f16 | f32 | f64
+inductive Width where | f8 | f16 | f32 | f64
   deriving DecidableEq, Repr
 
 namespace Width
 /-- All bits, the stored bits of the significand, and the bits of the exponent. -/
-def bits : Width → Nat | .f16 => 16 | .f32 => 32 | .f64 => 64
-def frac : Width → Nat | .f16 => 10 | .f32 => 23 | .f64 => 52
-def expo : Width → Nat | .f16 => 5 | .f32 => 8 | .f64 => 11
+def bits : Width → Nat | .f8 => 8 | .f16 => 16 | .f32 => 32 | .f64 => 64
+def frac : Width → Nat | .f8 => 3 | .f16 => 10 | .f32 => 23 | .f64 => 52
+def expo : Width → Nat | .f8 => 4 | .f16 => 5 | .f32 => 8 | .f64 => 11
 /-- The smallest subnormal is `2^-unit`. -/
-def unit : Width → Nat | .f16 => 24 | .f32 => 149 | .f64 => 1074
+def unit : Width → Nat | .f8 => 9 | .f16 => 24 | .f32 => 149 | .f64 => 1074
 /-- The largest exponent of a finite number, counted from that of the subnormals. -/
-def top (w : Width) : Nat := 2 ^ w.expo - 3
+def top : Width → Nat | .f8 => 14 | w => 2 ^ w.expo - 3
 def sign (w : Width) : Nat := 2 ^ (w.expo + w.frac)
-def inf (w : Width) : Nat := (2 ^ w.expo - 1) * 2 ^ w.frac
-def nan (w : Width) : Nat := w.inf + 2 ^ (w.frac - 1)
+def hasInf : Width → Bool | .f8 => false | .f16 | .f32 | .f64 => true
+/-- The first magnitude that is no number: an infinity if there is one, and otherwise NaN. -/
+def inf : Width → Nat | .f8 => 0x7F | w => (2 ^ w.expo - 1) * 2 ^ w.frac
+def nan : Width → Nat | .f8 => 0x7F | w => w.inf + 2 ^ (w.frac - 1)
 end Width
 
 /-- What bits say. `fin neg exp sig` is `± sig * 2^exp` units. -/
@@ -39,6 +45,9 @@ inductive Num where
 
 def signed (w : Width) (neg : Bool) (m : Nat) : Nat := if neg then w.sign + m else m
 
+/-- An infinity, or a number that is too large. Without infinities it is NaN and has no sign. -/
+def Width.big (w : Width) (neg : Bool) : Nat := if w.hasInf then signed w neg w.inf else w.nan
+
 /-- A biased exponent of 0 is a subnormal or a zero, and has the scale of exponent 1. -/
 def finite (w : Width) (neg : Bool) (m : Nat) : Num :=
   match m / 2 ^ w.frac with
@@ -46,14 +55,14 @@ def finite (w : Width) (neg : Bool) (m : Nat) : Num :=
   | e + 1 => .fin neg e (2 ^ w.frac + m % 2 ^ w.frac)
 
 def magnitude (w : Width) (neg : Bool) (m : Nat) : Num :=
-  if Nat.ble w.inf m then if Nat.beq m w.inf then .inf neg else .nan else finite w neg m
+  if Nat.ble w.inf m then if w.hasInf && Nat.beq m w.inf then .inf neg else .nan else finite w neg m
 
 def unpack (w : Width) (b : Nat) : Num :=
   if Nat.ble w.sign b then magnitude w true (b - w.sign) else magnitude w false b
 
 def pack (w : Width) : Num → Nat
   | .nan => w.nan
-  | .inf neg => signed w neg w.inf
+  | .inf neg => w.big neg
   | .fin neg e s => signed w neg (e * 2 ^ w.frac + s)
 
 /-! ## Rounding -/
@@ -67,11 +76,14 @@ def nearest (w : Width) (num den : Nat) : Nat × Nat :=
   let r := 2 * (num % d)
   (e, if Nat.ble r d && (!Nat.beq r d || Nat.beq (s % 2) 0) then s else s + 1)
 
-/-- `± num / den` units, rounded once. What is too large is infinite, what is too small a zero, and
-both keep the sign. -/
+/-- The bits of a magnitude, or what is too large. -/
+def clip (w : Width) (neg : Bool) (m : Nat) : Nat := if Nat.blt m w.inf then signed w neg m else w.big neg
+
+/-- `± num / den` units, rounded once. What is too large is an infinity, or the NaN of `f8`. What is
+too small is a zero with the sign. -/
 def round (w : Width) (neg : Bool) (num den : Nat) : Nat :=
   let (e, s) := nearest w num den
-  signed w neg (Nat.min (e * 2 ^ w.frac + s) w.inf)
+  clip w neg (e * 2 ^ w.frac + s)
 
 /-! ## Arithmetic -/
 
@@ -98,15 +110,15 @@ def Num.abs : Num → Num
 
 def Num.add (w : Width) : Num → Num → Nat
   | .nan, _ | _, .nan => w.nan
-  | .inf a, .inf b => if a == b then signed w a w.inf else w.nan
-  | .inf a, .fin .. | .fin .., .inf a => signed w a w.inf
+  | .inf a, .inf b => if a == b then w.big a else w.nan
+  | .inf a, .fin .. | .fin .., .inf a => w.big a
   | .fin a e s, .fin b f t => ofUnits w (a && b) (units a e s + units b f t)
 
 def Num.mul (w : Width) : Num → Num → Nat
   | .nan, _ | _, .nan => w.nan
-  | .inf a, .inf b => signed w (a != b) w.inf
+  | .inf a, .inf b => w.big (a != b)
   | .inf a, .fin b _ s | .fin b _ s, .inf a =>
-    if Nat.beq s 0 then w.nan else signed w (a != b) w.inf
+    if Nat.beq s 0 then w.nan else w.big (a != b)
   | .fin a e s, .fin b f t => round w (a != b) (s * 2 ^ e * (t * 2 ^ f)) (2 ^ w.unit)
 
 /-- `FloatVal::negate`: the sign of a NaN does not change. -/
@@ -120,10 +132,10 @@ def abs (w : Width) (a : Nat) : Nat := pack w (unpack w a).abs
 /-- A quotient, rounded once. A number over zero is an infinity, and zero over zero is NaN. -/
 def Num.div (w : Width) : Num → Num → Nat
   | .nan, _ | _, .nan | .inf _, .inf _ => w.nan
-  | .inf a, .fin b _ _ => signed w (a != b) w.inf
+  | .inf a, .fin b _ _ => w.big (a != b)
   | .fin a _ _, .inf b => signed w (a != b) 0
   | .fin a e s, .fin b f t =>
-    if Nat.beq t 0 then if Nat.beq s 0 then w.nan else signed w (a != b) w.inf
+    if Nat.beq t 0 then if Nat.beq s 0 then w.nan else w.big (a != b)
     else round w (a != b) (s * 2 ^ e * 2 ^ w.unit) (t * 2 ^ f)
 
 /-- What is left after a quotient cut toward zero. It is exact (`rem_exact`), and a zero has the
@@ -152,11 +164,11 @@ def nearestRoot (w : Width) (n : Nat) : Nat × Nat :=
 /-- The root of `-0.0` is `-0.0`. Any other negative number has none. -/
 def Num.sqrt (w : Width) : Num → Nat
   | .nan => w.nan
-  | .inf n => if n then w.nan else w.inf
+  | .inf n => if n then w.nan else w.big false
   | .fin n e s =>
     if Nat.beq s 0 then signed w n 0 else if n then w.nan else
       let (e, s) := nearestRoot w (s * 2 ^ e * 2 ^ w.unit)
-      Nat.min (e * 2 ^ w.frac + s) w.inf
+      clip w false (e * 2 ^ w.frac + s)
 
 /-! ## Whole numbers -/
 
@@ -243,11 +255,11 @@ def canonical (w : Width) (b : Nat) : Bool :=
 def convert (v w : Width) (a : Nat) : Nat :=
   match unpack v a with
   | .nan => w.nan
-  | .inf n => signed w n w.inf
+  | .inf n => w.big n
   | .fin n e s => round w n (s * 2 ^ e * 2 ^ w.unit) (2 ^ v.unit)
 
 /-- A width in which Rust does not calculate itself. It goes through `f64`, and rounds again. -/
-def Width.small : Width → Bool | .f16 => true | .f32 | .f64 => false
+def Width.small : Width → Bool | .f8 | .f16 => true | .f32 | .f64 => false
 
 def through (w : Width) (f : Width → Num → Num → Nat) (a b : Nat) : Nat :=
   if w.small then convert .f64 w (f .f64 (unpack .f64 (convert w .f64 a)) (unpack .f64 (convert w .f64 b)))
@@ -370,8 +382,8 @@ def apply (w : Width) (o : Op) (as : List Val) : Out :=
   | .fromInt, [.int z] => float (fromInt w z)
   | .toInt, [.float _ a] => match toInt w a with | .ok z => .val (.int z) | .error f => .fault f
   | .nan, [] => float w.nan
-  | .inf, [] => float w.inf
-  | .negInf, [] => float (signed w true w.inf)
+  | .inf, [] => float (w.big false)
+  | .negInf, [] => float (w.big true)
   | o, _ => .gap o
 
 /-- An operation of `w` on arguments. A wrong number of them, one of another kind and one that is no
