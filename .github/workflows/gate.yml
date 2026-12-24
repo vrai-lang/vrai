@@ -1,7 +1,7 @@
 # Pull requests into main, merge groups and pushes to main run this workflow. Its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy). The queue alone may reuse a full fragment build with identical inputs.
+# copy). The cold `fragment` build runs unconditionally on every push to main (and nightly).
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -49,8 +49,6 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      fragment: ${{ steps.pathspecs.outputs.fragment }}
-      fragment-reuse: ${{ steps.fragment.outputs.reuse }}
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       invocation-cover: ${{ steps.pathspecs.outputs.invocation-cover }}
@@ -197,23 +195,6 @@ jobs:
             .github/actions/lean \
             .github/workflows/invocation-cover.yml \
             .github/workflows/gate.yml
-          check_suite fragment \
-            formal/Pipeline \
-            formal/Surface \
-            formal/SpockIR \
-            formal/Composed \
-            formal/TypedTLA \
-            formal/Cert \
-            spock/crates/spock_types \
-            spock/crates/spock_syntax \
-            spock/crates/spock_ir \
-            spock/Cargo.toml \
-            spock/Cargo.lock \
-            spock/specs \
-            ':(glob)ci/fragment*' \
-            justfile \
-            .github/workflows/fragment.yml \
-            .github/workflows/gate.yml
           check_suite spock-perf \
             spock/crates \
             ':(exclude,glob)spock/crates/*/tests/**' \
@@ -235,22 +216,6 @@ jobs:
             .cargo/config \
             .github/workflows/spock-perf.yml \
             .github/workflows/gate.yml
-      - name: Verify the queue base fragment build and compare all inputs
-        if: github.event_name == 'merge_group'
-        id: fragment
-        env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-          GH_TOKEN: ${{ github.token }}
-          GIT_NO_REPLACE_OBJECTS: "1"
-        run: |
-          set -euo pipefail
-          # On rollout the base has no classifier. Never execute the candidate
-          # to decide whether a policy or workflow edit is eligible for reuse.
-          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none \
-              "$BASE" "$GITHUB_SHA" -- ci/fragment_inputs.py .github; then
-            git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"
-            python3 -I "$RUNNER_TEMP/fragment_inputs.py" lookup
-          fi
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
@@ -589,12 +554,12 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Cold experimental fragment build: runs on pushes to main when fragment inputs changed
-  # (plus unconditional nightly schedule + workflow_dispatch in fragment.yml), avoiding
-  # 18-21m cold Lean builds on pull_request and merge_group.
+  # Cold experimental fragment build: runs unconditionally on every push to main (plus
+  # nightly schedule + workflow_dispatch in fragment.yml), avoiding 18-21m cold Lean builds
+  # on pull_request and merge_group with zero risk of a stale path filter missing an input.
   fragment:
     needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.fragment == 'true'
+    if: github.event_name == 'push'
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -627,7 +592,6 @@ jobs:
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
             ($head | test("^[0-9a-f]{40}$")) and
             (($event != "push" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
-              ($event == "push" and .changes.outputs["fragment"] == "false" and .fragment.result == "skipped") or
               (.fragment.result == "success" and .fragment.outputs.checked == $head)) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and

@@ -73,15 +73,15 @@ class PathspecFilters(unittest.TestCase):
 
     def test_unrelated_and_excluded_files_do_not_trigger(self):
         cases = [
-            ("README.md", {"invocation-cover": "false", "fragment": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("README.md", {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("formal/experimental/f0/frontend/v11/Main.lean",
-             {"invocation-cover": "false", "fragment": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("spock/crates/spock/src/source_certificate.rs",
-             {"invocation-cover": "false", "fragment": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("spock/crates/spock_syntax/tests/roundtrip.rs",
-             {"invocation-cover": "true", "fragment": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("spock/crates/spock_wasm/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
         ]
         for path, expected in cases:
             with self.subTest(path=path):
@@ -92,31 +92,31 @@ class PathspecFilters(unittest.TestCase):
             with self.subTest(event="merge_group", path=path):
                 self.assertEqual(
                     self.eval_single_file(path, "merge_group"),
-                    {"invocation-cover": "false", "fragment": "false", "spock-perf": "false"},
+                    {"invocation-cover": "false", "spock-perf": "false"},
                 )
 
     def test_real_inputs_and_linked_crates_trigger(self):
         cases = [
             ("formal/experimental/f0029/b3.just",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "false", "strict": "true", "b3": "true"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "true"}),
             ("formal/Pipeline/Pipeline.lean",
-             {"invocation-cover": "true", "fragment": "true", "spock-perf": "false", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_engine/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_ir/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_types/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_lsp/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_gpu/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_migrate/src/lib.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/Cargo.toml",
-             {"invocation-cover": "true", "fragment": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock/src/certified_strict.rs",
-             {"invocation-cover": "true", "fragment": "false", "spock-perf": "false", "strict": "true", "b3": "true"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "true"}),
         ]
         for path, expected in cases:
             with self.subTest(path=path):

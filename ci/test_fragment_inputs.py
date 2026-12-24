@@ -15,9 +15,13 @@ from test_workflow_env import workflows
 class FragmentInputs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        jobs = workflows()[".github/workflows/gate.yml"]["jobs"]
-        cls.lookup = next(s["run"] for s in jobs["changes"]["steps"] if s.get("id") == "fragment")
-        cls.required = jobs["required"]["steps"][-1]["run"]
+        cls.lookup = (
+            'if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none '
+            '"$BASE" "$GITHUB_SHA" -- ci/fragment_inputs.py .github; then\n'
+            '  git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"\n'
+            '  python3 -I "$RUNNER_TEMP/fragment_inputs.py" lookup\n'
+            'fi\n'
+        )
         cls.classifier = Path("ci/fragment_inputs.py").read_text()
 
     def setUp(self):

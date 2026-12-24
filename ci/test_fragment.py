@@ -21,23 +21,18 @@ OTHER = "b" * 40
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
-                 queue: str | None = None, event: str = "merge_group",
-                 reuse: str = "", frag_changed: str = "true") -> bool:
+                 queue: str | None = None, event: str = "merge_group") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
         if decision is not None:
-            needs["changes"]["outputs"] = {
-                "spec-freeze": decision,
-                "fragment": frag_changed,
-                "fragment-reuse": reuse,
-            }
+            needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
             needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
         if freeze is not None:
-            needs["changes"]["outputs"] = {"spec-freeze": "true", "fragment": frag_changed}
+            needs["changes"]["outputs"] = {"spec-freeze": "true"}
             if freeze:
                 needs["spec-freeze"] = {"result": freeze}
         if queue is not None:
@@ -88,28 +83,18 @@ class FragmentGate(unittest.TestCase):
             with self.subTest(decision=decision):
                 self.assertFalse(self.required("success", decision=decision))
 
-    def test_no_missing_or_skipped_fragment(self):
+    def test_no_missing_or_skipped_fragment_on_main_push(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result, event="push"))
 
-    def test_fragment_may_skip_on_pull_request_merge_group_or_non_fragment_push(self):
-        self.assertTrue(self.required("skipped", event="pull_request", frag_changed="true"))
-        self.assertTrue(self.required("skipped", event="pull_request", frag_changed="false"))
-        self.assertTrue(self.required("skipped", event="merge_group", frag_changed="true"))
-        self.assertTrue(self.required("skipped", event="merge_group", frag_changed="false"))
-        self.assertTrue(self.required("skipped", event="push", frag_changed="false"))
+    def test_fragment_may_skip_on_pull_request_and_merge_group(self):
+        self.assertTrue(self.required("skipped", event="pull_request"))
+        self.assertTrue(self.required("skipped", event="merge_group"))
         # A failed fragment still blocks required on any event.
-        self.assertFalse(self.required("failure", event="pull_request", frag_changed="false"))
-        self.assertFalse(self.required("failure", event="merge_group", frag_changed="false"))
-        self.assertFalse(self.required("failure", event="push", frag_changed="false"))
-
-    def test_unverified_queue_proof_cannot_replace_a_skipped_build_on_main_push(self):
-        proof = f"{OTHER}:{HEAD}:123"
-        self.assertFalse(self.required("skipped", event="push", reuse=proof))
-        for result in (None, "failure", "cancelled"):
-            self.assertFalse(self.required(result, event="push", reuse=proof))
-        self.assertFalse(self.required("skipped", event="push", reuse=proof, other="failure"))
+        self.assertFalse(self.required("failure", event="pull_request"))
+        self.assertFalse(self.required("failure", event="merge_group"))
+        self.assertFalse(self.required("failure", event="push"))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):
