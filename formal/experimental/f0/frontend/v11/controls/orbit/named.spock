@@ -1,0 +1,36 @@
+// The source names one atom, so a renaming changes what it means. The Rust engine refuses such a file: "a
+// spec can't name atoms". The v1.1 reader accepts it, so here the checker has to notice.
+
+type Person;
+
+struct State {
+    seen: Set<Person>,
+}
+
+impl State {
+    action init() -> State {
+        State { seen: {} }
+    }
+
+    // Nothing here is chosen by order.
+    action enter(self) -> State {
+        any p: Person {
+            require !(p in self.seen);
+            require p == ada || self.seen.is_empty();
+            Self { seen: self.seen | {p} }
+        }
+    }
+
+    fn few(self) -> Bool {
+        self.seen.len() <= 2
+    }
+}
+
+model distinguished {
+    type Person = {ada, bea, cy};
+    init = State::init;
+    next = State::enter;
+    invariants = [State::few];
+    deadlock = false;
+    symmetry = [Person];
+}

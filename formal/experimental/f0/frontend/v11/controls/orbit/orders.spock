@@ -1,0 +1,91 @@
+// Two people sign a list, and then one of them is picked. Each `pick` action picks in its own way.
+
+type Person;
+
+struct State {
+    first: Option<Person>,
+    seen: Set<Person>,
+    picked: Option<Person>,
+}
+
+impl State {
+    action init() -> State {
+        State { first: None, seen: {}, picked: None }
+    }
+
+    action sign(self) -> State {
+        any p: Person {
+            require !(p in self.seen) && self.seen.len() < 2;
+            let first = if self.first == None { Some(p) } else { self.first };
+            Self { ..self, first: first, seen: self.seen | {p} }
+        }
+    }
+
+    fn ready(self) -> Bool {
+        self.seen.len() == 2 && self.picked == None
+    }
+
+    // Every person on the list matches, so the order of the names decides.
+    action any_match(self) -> State {
+        any { self.sign(), { require self.ready(); Self { ..self, picked: Some(choose p in self.seen { true }) } } }
+    }
+
+    // One person matches.
+    action one_match(self) -> State {
+        any {
+            self.sign(),
+            { require self.ready(); Self { ..self, picked: Some(choose p in self.seen { Some(p) == self.first }) } },
+        }
+    }
+
+    // Nobody matches, whatever the names are.
+    action no_match(self) -> State {
+        any {
+            self.sign(),
+            { require self.ready(); Self { ..self, picked: Some(choose p in self.seen { self.first == None }) } },
+        }
+    }
+
+    fn picks_first(self) -> Bool {
+        self.picked == None || self.picked == self.first
+    }
+
+    // Of two people, the first divides by zero and the other is false.
+    fn even(self) -> Bool {
+        self.seen.len() < 2 || all p in self.seen { Some(p) == self.first && 1 / (self.seen.len() - 2) == 0 }
+    }
+}
+
+model several_plain {
+    type Person = {ada, bea};
+    init = State::init;
+    next = State::any_match;
+    invariants = [State::picks_first];
+    deadlock = false;
+    expect = invariant(State::picks_first);
+}
+
+model several {
+    type Person = {ada, bea};
+    init = State::init;
+    next = State::any_match;
+    invariants = [State::picks_first];
+    deadlock = false;
+    symmetry = [Person];
+}
+
+model unique {
+    ..several;
+    next = State::one_match;
+}
+
+model nobody {
+    ..several;
+    next = State::no_match;
+}
+
+model fault_or_false {
+    ..several;
+    next = State::one_match;
+    invariants = [State::even];
+}
