@@ -1,6 +1,5 @@
-// The order of floats in sets, maps and `choose`: `-1.0 < -0.0 < 0.0 < 1.0 < inf < NaN`, at any depth. The
-// front end of v1.1 still refuses these sets. `V11FloatOrder` proves the order for its values. Every
-// assumption holds.
+// The order of floats in sets, maps and `choose`: `-1.0 < -0.0 < 0.0 < 1.0 < inf < NaN`, at any depth.
+// `V11FloatOrder` proves the order for the values of the front end. Every assumption holds.
 
 type Reading =
     | Exact(f32)

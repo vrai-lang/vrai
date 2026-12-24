@@ -107,8 +107,8 @@ The `viaF64` theorems are about `convert` and the operations of this file. That 
 - The model has one rounding for all widths. `Width.inf` is the first magnitude that is no number, `Width.hasInf` says
   whether it is an infinity, and `w.big neg` is what a result that is too large becomes. Use `w.big`, not `w.inf`.
 - `isInf` is false for every `f8`, so `x / 0.0` is NaN and `toInt` of it is `notFinite`.
-- `f8` literals, keys, operations and the wire `[8,56]` came together. `V11Elab` has no type `f8` or `f16` yet. When it
-  does, their names must not be added to `disordered`.
+- `f8` literals, keys, operations and the wire `[8,56]` came together. `V11Elab` has the type since the
+  integration of Waves 14 and 15, and `disordered` names no float.
 
 ## Literals
 
@@ -134,8 +134,8 @@ Where a `Rational` is expected, keep `V11Elab.decimal`. There `0.1` is 1/10 and 
 
 ### Lifting the refusal of sets and keys
 
-`V11Elab` still refuses a float in a set element or a map key. This lane does not edit it. The proofs are ready, and
-the integration is these two edits, once each value of type `.float w` is a `toV` key (step 1 below) **and not before**:
+The integration of Waves 14 and 15 made these two edits in `V11Elab`, once each value of type `.float w` was a `toV` key
+(step 1 below):
 
 ```diff
  def disordered (env : Env) : Nat → List String → TypeExpr → Bool
@@ -148,10 +148,8 @@ the integration is these two edits, once each value of type `.float w` is a `toV
 ```
 
 - `Rational` and `String` stay refused: `V.cmp` still orders those in its own way.
-- `v11/controls.py` has the case "floats are elements" (`self.heat in {3.0}`), which expects "unordered element". It
-  has to become a claim that is read, with `{-0.0, 0.0}` as two elements and `choose` as in `ordered.spock`.
-- Tried in a scratch copy of 15F: `V11Elab` and all that imports it (`V11System`, `V11Constrain`, `V11Cert`,
-  `V11Audit` and the rest) compile with the two edits. The corpus and the controls of the front end were not run on it.
+- `floats::works` in `v11/controls.py` has `-0.0`, `0.0` and NaN as elements and as keys, and a `choose` among them. It
+  replaces the case that expected "unordered element".
 - Sets, `in` and map lookup compare with `V.cmp`, so NaN is one element and the zeros are two. `==` between
   floats stays `eq`.
 

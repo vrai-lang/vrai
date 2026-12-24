@@ -98,8 +98,8 @@ SOURCES = [
      "fn one_of(t: Task) -> Bool {", "reserved name"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
      "struct Box { r: Rational }", "unordered element"),
-    ("a set of structs that hold a float", TYPES, "elements", "struct Box { r: Int }",
-     "struct Box { r: f16 }", "unordered element"),
+    ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
+     "struct Box { r: String }", "unordered element"),
     ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
      "struct Crate { box: Frac }", "unordered element"),
     ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
@@ -187,15 +187,19 @@ SOURCES += [
     body("strings are elements", 'self.tag.len() != 3', 'self.tag in {"a"}', "lengths_bad", "unordered element"),
     body("strings are joined", 'self.tag.len() != 3', '(self.tag ++ "x").len() > 0', "lengths_bad", "operator"),
     body("a character is a string", "mark: 'a'", 'mark: "a"', "lengths", "type mismatch"),
-    body("a float of eight bits", "self.heat < 3.0", "self.heat < 3.0f8", "heats_bad", "float width"),
+    body("a float of eight bits", "self.heat < 3.0", "self.heat < 3.0f8", "heats_bad", "operand types"),
     body("a literal of another width", "self.heat < 3.0", "self.heat < 3.0f64", "heats_bad", "operand types"),
-    body("a float quotient", "self.heat < 3.0", "self.heat / 1.0 < 3.0", "heats_bad", "operator"),
-    body("a float remainder", "self.heat < 3.0", "self.heat % 1.0 < 3.0", "heats_bad", "operator"),
-    body("a float method without a rule", "self.heat < 3.0", "self.heat.sqrt() < 3.0", "heats_bad", "method"),
-    body("a conversion between widths", "self.heat < 3.0", "self.heat.to_f64() < 3.0", "heats_bad", "method"),
-    body("a float from its bits", "self.heat < 3.0", "self.heat < f32::from_bits(0u32)", "heats_bad", "call"),
+    body("a float method that does not exist", "self.heat < 3.0", "self.heat.cbrt() < 3.0", "heats_bad", "method"),
+    body("an argument for a root", "self.heat < 3.0", "self.heat.sqrt(3.0) < 3.0", "heats_bad", "method"),
+    body("the least of two widths", "self.heat < 3.0", "self.heat.min(self.wide) < 3.0", "heats_bad",
+         "type mismatch"),
+    body("a conversion compared with its operand", "self.heat < 3.0", "self.heat.to_f64() < self.heat", "heats_bad",
+         "operand types"),
+    body("a float from the bits of another width", "self.heat < 3.0", "self.heat < f32::from_bits(0u8)", "heats_bad",
+         "type mismatch"),
+    body("a float from no Int", "self.heat < 3.0", "self.heat < f32::from_int()", "heats_bad", "argument count"),
+    body("a float function that does not exist", "self.heat < 3.0", "self.heat < f32::epsilon()", "heats_bad", "call"),
     body("two widths of float", "self.heat < 3.0", "self.heat < self.wide", "heats_bad", "operand types"),
-    body("floats are elements", "self.heat < 3.0", "self.heat in {3.0}", "heats_bad", "unordered element"),
     body("table keys out of order", GRID, GRID.replace("(a, b) ->", "(b, a) ->"), "grids", "table key"),
     body("a table key that leaves out a binder", GRID, GRID.replace("(a, b) ->", "a ->"), "grids", "table key"),
     body("a table key given twice", GRID, GRID.replace("(a, b) ->", "(a, a) ->"), "grids", "table key"),
@@ -519,7 +523,7 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip")),
-                 *(("floats", m) for m in ("zeros", "tenths", "tenths_single")),
+                 *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -561,6 +565,8 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("linked", "theirs", "violation", ["deadlock"]),
         ("floats", "zeros_bad", "violation", ["false", 1]),
         *(("floats", m, "violation", ["false", 0]) for m in ("nan_bad", "tenths_double_bad")),
+        *(("floats", m, "violation", ["false", 1]) for m in ("eights_bad", "works_bad")),
+        ("floats", "works_fault", "violation", ["fault", 0]),
         *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
                                                            "heats_equal_bad", "grids_bad")),
         *(("texts", m, "violation", ["fault", 0]) for m in ("letters_bad", "mark_order_bad", "stairs_bad"))]
@@ -829,7 +835,11 @@ run_cmd
             ("language", "LanguageStatementV11", [*assumed, *normal],
              ("V11HandleCert", "V11HandleSearch", "V11SpecializeCert", "V11AssumeRules")),
             ("temporal", "TemporalStatementV11", [*maps[1], "V11Temporal"],
-             ("V11TemporalCert", "V11TemporalQuote", "V11TemporalSearch"))):
+             ("V11TemporalCert", "V11TemporalQuote", "V11TemporalSearch")),
+            ("composed", "ComposeStatementV11", [*maps[1], *normal, "V11Compose"],
+             ("V11ComposeCert", "V11ComposeQuote", "V11ComposeSearch")),
+            ("fair", "FairRefineStatementV11", [*maps[1], "V11Temporal", "V11FairRefine"],
+             ("V11FairRefineCert", "V11FairRefineQuote", "V11FairRefineSearch"))):
         code, out = check(f"{what}Alone", "", root, meaning)
         rows.append((f"the {what} statement rests on no proof checker", "ok" if code == 0 else "FAILED",
                      line(out, "rests on")))

@@ -105,3 +105,110 @@ model tenths_double_bad {
     deadlock = false;
     invariants = [Sums::double_exact];
 }
+
+// `f8` has numbers up to 448, no infinity and one NaN.
+struct Eight {
+    x: f8,
+    n: Int,
+}
+
+impl Eight {
+    action init() -> Eight {
+        Eight { x: 448.0, n: 0 }
+    }
+
+    action next(self) -> Eight {
+        require self.n < 2;
+        Eight { x: if self.n == 0 { -self.x } else { self.x - 32.0 }, n: self.n + 1 }
+    }
+
+    fn unbounded(self) -> Bool {
+        !self.x.is_infinite() && (self.n != 2 || self.x.to_bits() == 127u8)
+    }
+
+    fn number(self) -> Bool {
+        self.x == self.x
+    }
+}
+
+model eights {
+    init = Eight::init;
+    next = Eight::next;
+    deadlock = false;
+    invariants = [Eight::unbounded];
+}
+
+model eights_bad {
+    init = Eight::init;
+    next = Eight::next;
+    deadlock = false;
+    invariants = [Eight::unbounded, Eight::number];
+}
+
+// Every operation, and floats as elements and as keys: `-0.0` before `0.0`, and NaN last.
+struct Work {
+    a: f32,
+    seen: Set<f32>,
+    last: Map<f32, Int>,
+    n: Int,
+}
+
+impl Work {
+    action init() -> Work {
+        Work { a: 2.5, seen: {}, last: {}, n: 0 }
+    }
+
+    action next(self) -> Work {
+        require self.n < 4;
+        let a = if self.n == 0 { self.a - 2.5 }
+            else { if self.n == 1 { -self.a } else { if self.n == 2 { self.a / self.a } else { self.a } } };
+        Work { a: a, seen: self.seen | {self.a}, last: self.last.update(self.a, self.n), n: self.n + 1 }
+    }
+
+    fn rounds(self) -> Bool {
+        self.n != 0 || self.a.floor() == 2.0 && self.a.ceil() == 3.0 && self.a.round() == 2.0
+            && self.a.trunc() == 2.0 && self.a.abs() == 2.5 && self.a % 2.0 == 0.5 && self.a / 2.0 == 1.25
+            && (self.a * self.a).sqrt() == 2.5 && self.a.min(1.0) == 1.0 && self.a.max(1.0) == 2.5
+    }
+
+    fn converts(self) -> Bool {
+        self.n != 0 || self.a.to_int() == 2 && f32::from_int(self.n) == 0.0
+            && f32::from_bits(self.a.to_bits()).total_eq(self.a) && self.a.to_f64() == 2.5
+            && self.a.to_f16().to_f8().to_f32() == self.a
+    }
+
+    fn kept(self) -> Bool {
+        self.n != 4 || self.seen.len() == 4 && self.a in self.seen && -0.0 in self.seen
+            && self.last[0.0] == 1 && self.last[-0.0] == 2 && self.last[self.a] == 3
+            && (choose x in self.seen { true }).total_eq(-0.0)
+    }
+
+    fn merged(self) -> Bool {
+        self.n != 3 || self.seen.len() == 2
+    }
+
+    fn whole(self) -> Bool {
+        self.a.to_int() <= 2
+    }
+}
+
+model works {
+    init = Work::init;
+    next = Work::next;
+    deadlock = false;
+    invariants = [Work::rounds, Work::converts, Work::kept];
+}
+
+model works_bad {
+    init = Work::init;
+    next = Work::next;
+    deadlock = false;
+    invariants = [Work::rounds, Work::merged];
+}
+
+model works_fault {
+    init = Work::init;
+    next = Work::next;
+    deadlock = false;
+    invariants = [Work::whole];
+}
