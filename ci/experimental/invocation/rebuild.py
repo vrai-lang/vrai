@@ -25,7 +25,7 @@ LABEL = "9053209-dirty"
 TOOLS = "214a3f43fef38b04b1457031fccda9ac85fd86041ff29978bcc78c0087b1a903"
 ROOT = Path("/home/runner/work/vrai/vrai")
 WORK = Path("/home/runner/work/_temp/invocation-273")
-BUILD = "cargo +1.100.1 build --release --locked -p spock-cli --bin spock".split()
+BUILD = "cargo +1.97 build --release --locked -p spock-cli --bin spock".split()
 MARKER = "Sealed build SHA256 "
 # Leave room for the ZIP, CMS, temporary plaintext and retained copy in 512 MiB.
 MAX_BINARY = 120 << 20
@@ -144,8 +144,8 @@ def main() -> None:
     sp.run(["git", "apply", PATCH], cwd=ROOT, check=True)
     inputs = source(ROOT, WORK / "index")
     check_source(inputs)
-    sp.run("rustup toolchain install 1.100.1 --profile minimal --no-self-update".split(), check=True)
-    tools = sp.check_output(["rustc", "+1.100.1", "-Vv"]) + sp.check_output(["cargo", "+1.100.1", "-V"])
+    sp.run("rustup toolchain install 1.97 --profile minimal --no-self-update".split(), check=True)
+    tools = sp.check_output(["rustc", "+1.97", "-Vv"]) + sp.check_output(["cargo", "+1.97", "-V"])
     require(sha(tools) == TOOLS, "toolchain")
     target = WORK / "target"
     flags = {

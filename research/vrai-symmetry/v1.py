@@ -36,7 +36,7 @@ def save(path: Path, value: Json) -> None:
 
 
 def build(work: Path, name: str) -> Path:
-    cmd = ["cargo", "+1.97", "test", "--locked", "--no-run", "--lib", "-p", "spock_engine",
+    cmd = ["cargo", "+1.100.1", "test", "--locked", "--no-run", "--lib", "-p", "spock_engine",
            "--features", "keep-bridge", "--message-format=json-render-diagnostics",
            "--config", 'profile.dev.package."*".opt-level=0']
     result = subprocess.run(cmd, cwd=work, text=True, stdout=subprocess.PIPE, timeout=360)

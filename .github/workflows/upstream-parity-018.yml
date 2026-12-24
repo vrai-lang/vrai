@@ -77,7 +77,7 @@ jobs:
           ruby-version: "3.3"
       - name: Prepare Rust and Z3
         run: |
-          rustup toolchain install 1.100.1 --profile minimal
+          rustup toolchain install 1.97 --profile minimal
           # A mirror can change between fetching the index and the packages.
           for attempt in 1 2 3; do
             if sudo apt-get update --error-on=any &&
@@ -87,7 +87,7 @@ jobs:
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep "$((5 * attempt))"
           done
-          rustc +1.100.1 --version
+          rustc +1.97 --version
           z3 --version
           just --version
           python3 --version

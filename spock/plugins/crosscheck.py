@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-# How to run cargo, as `cargo +1.97`.
+# How to run cargo, as `cargo +1.100.1`.
 CARGO = os.environ.get("CARGO", "cargo").split()
 
 PYTEST = ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_drive.py"]

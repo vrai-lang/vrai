@@ -216,6 +216,7 @@ jobs:
       - uses: ./.github/actions/lean
         with:
           key: verdicts
+          save: 'off'
       - name: Compare the deterministic specialization matrix
         uses: ./.github/actions/specialization
 
