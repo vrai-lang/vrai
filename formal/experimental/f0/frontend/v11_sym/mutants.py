@@ -11,6 +11,9 @@ For each mutant one place of the source is changed, and the hint of the target s
   a start to the failure. This one is a `SourceStatementV11.Claim` of a violation, and it is audited.
 - The same small model of the source as it stands has no failure, so the change is what breaks it.
 
+The starts of `binary_search` are proved by kind, one for each length of a sequence. The kernel refuses the certificate
+without any one of them, and the whole one for a source that starts from sequences in any order.
+
 `controls/queue.spock` puts any requests into the queue of `readers_writers`, so that one can wait twice and an
 actor can wait with both kinds. What `waiting_to` gives then is proved for every such queue, without a list of
 them, and two false statements about it reach a failure.
@@ -31,6 +34,7 @@ LIMIT = 5000  # states of a small model
 SECONDS = 300
 # Target, label, text of the source, replacement, what a small model of it changes, the failure that it reaches
 # (`false` is an invariant that is false, with its number).
+SEARCH = "binary_search::five_values"
 MUTANTS = [
     ("barriers::six", "the first gate opens for one process only", "gate_1: self.gate_1 + N,", "gate_1: self.gate_1 + 1,",
      "const N = 2;", "false"),
@@ -38,7 +42,13 @@ MUTANTS = [
      "gate_2: self.gate_2 + N + 1,", "const N = 2;", "false"),
     ("readers_writers::three", "a writer does not wait for the readers", "require self.readers.is_empty();\n", "\n",
      "const NUM_ACTORS = 2;", "false"),
+    (SEARCH, "the value is read at another place than the midpoint", "self.seq[mid - 1]", "self.seq[self.low - 1]",
+     "const VALUES = {1, 2}; const MAX_SEQ_LEN = 3;", "false"),
+    (SEARCH, "the lower end passes over an element", "low: mid + 1,", "low: mid + 2,",
+     "const VALUES = {1, 2}; const MAX_SEQ_LEN = 3;", "false"),
 ]
+# The same for the starts of `binary_search`: sequences in any order.
+SORTED, ANY_ORDER = "v in VALUES if s[s.len() - 1] <= v}", "v in VALUES}"
 QUEUE = "controls/queue.spock"
 # A false statement about the queue, its invariant.
 FALSE = [("a set has a request that waits twice two times", "unrepeated"), ("an actor waits with one kind only", "one_kind")]
@@ -201,6 +211,55 @@ def queue(paths: dict[str, Path]) -> list[str]:
     return lines
 
 
+def starts(paths: dict[str, Path], row: dict[str, str], cert: Path) -> list[str]:
+    """Each kind of start left out of the certificate in turn, then starts that the certificate is not about."""
+    paths = {**paths, "out": paths["out"] / "starts"}
+    paths["out"].mkdir()
+    label, text = "the sequences are in any order", (prove["ROOT"] / row["entry"]).read_text()
+    need(text.count(SORTED) == 1, f"{label}: the text to replace is not there once")
+    broken = text.replace(SORTED, ANY_ORDER)
+    model, asked = prove["Model"](row, paths), row["hint"].split("::")
+    model.source("graph", text)
+    model.source("broken", broken)
+    model.source("hint", broken + (HERE / asked[0]).read_text())
+    (model.dir / "cert.json").write_bytes(cert.read_bytes())
+    tag, kids = json.loads(cert.read_text())["start"]
+    need(tag == 9 and len(kids) > 1, "the start is not proved by kind")
+    checks = "\n".join(f"theorem without{i} : passes context place (less {i}) = false := kernel_rfl%" for i in range(len(kids)))
+    model.module("Kinds", f"""import SymInduct
+import SymRead
+import CanonicalQuote
+{prove["HEADER"].replace(" SourceStatementV11", "")}
+def context : Context := contextStub% "graph.json" "{row['model']}"
+def place : Nat := initPlace% "graph.json" "{row['model']}"
+def other : Context := contextStub% "broken.json" "{row['model']}"
+def otherPlace : Nat := initPlace% "broken.json" "{row['model']}"
+def hint : Hint := sym% "cert.json" "hint"
+def frames : List Frame := sym% "cert.json" "startFrames"
+def start : Cert Landing := sym% "cert.json" "start"
+def subs : Subs Landing := sym% "cert.json" "startSubs"
+def passes (c : Context) (i : Nat) (t : Cert Landing) : Bool := startRun c hint i frames t subs 0 subs.length 0 (longest subs)
+def less (i : Nat) : Cert Landing := match start with | .cover kids => .cover (kids.eraseIdx i) | t => t
+
+theorem whole : passes context place start = true := kernel_rfl%
+{checks}
+theorem unsorted : passes other otherPlace start = false := kernel_rfl%
+""")
+    try:
+        model.run("refused", ["broken.json", row["model"], "hint.json", asked[1], "none.json", *row["options"].split()], None)
+    except RuntimeError:
+        pass
+    else:
+        raise SystemExit(f"{label}: the writer gave a certificate")
+    found = model.diagnosis("none.json", [])
+    need(found is not None and found["phase"] == "start", f"{label}: {found and prove['said'](found)}")
+    small = "const VALUES = {1, 2}; const MAX_SEQ_LEN = 2;"
+    return [f"refused\t{prove['named'](row)}: the start without any one of its {len(kids)} kinds",
+            f"refused\t{prove['named'](row)}, {label}: {prove['said'](found)}",
+            replay(paths, row, f"{label}, {small.rstrip(';')}", text + named(row["model"], small),
+                   broken + named(row["model"], small), "false")]
+
+
 def mutant(paths: dict[str, Path], row: dict[str, str], cert: Path, i: int) -> list[str]:
     _, label, old, new, change, kind = MUTANTS[i]
     paths = {**paths, "out": paths["out"] / f"mutant{i}"}
@@ -225,6 +284,8 @@ def main() -> None:
         jobs = [pool.submit(mutant, paths, rows[MUTANTS[i][0]], certs[MUTANTS[i][0]], i) for i in chosen]
         if "readers_writers::three" in wanted:
             jobs.append(pool.submit(queue, paths))
+        if SEARCH in wanted:
+            jobs.append(pool.submit(starts, paths, rows[SEARCH], certs[SEARCH]))
     failed = [str(e) for job in jobs if (e := job.exception())]
     if failed:
         raise SystemExit("\n\n".join(failed))

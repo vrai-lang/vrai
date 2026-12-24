@@ -1628,6 +1628,19 @@ hint's invariant allows and a step from it that leaves the invariant. Nobody has
 reachable, so it says that the invariant is too weak and nothing about the model. Only a trace from a start
 that is replayed refutes a model, and nothing here makes one. -/
 
+/-- The cells that a state shows. A place past the end of a sequence is not shown. -/
+partial def showing (c : Cube) : Sv → List Nat
+  | .cell i => [i]
+  | .lin _ ts => ts.map (·.2)
+  | .con _ ss | .list ss => ss.flatMap (showing c)
+  | .pick hs ss => (hs.zip ss).flatMap fun (h, s) =>
+    let gone := match h with
+      | .lit b => !b
+      | .cell i => match c.value i with | some (.bool b) => !b | _ => false
+      | .any _ => false
+    if gone then [] else showing c s
+  | _ => []
+
 /-- Assignments of the cells that satisfy the cube and every hypothesis, a few of them. -/
 partial def assignments (left : IO.Ref Nat) (x : Ctx) (visit : (Nat → V) → Make Bool) : Make Bool := do
   if (← left.get) == 0 then return true
@@ -1647,7 +1660,10 @@ partial def assignments (left : IO.Ref Nat) (x : Ctx) (visit : (Nat → V) → M
   | none =>
     let value := fun i => (x.cube.value i).getD (.bool false)
     if x.cube.facts.all fun f => decide (f.eval value ≤ 0) then visit value else return false
-  | some (.fin _, i) => next (.split i)
+  | some (.fin (v :: _), i) =>
+    -- The other values of a cell that the state does not show give the same state.
+    if (showing x.cube (← job).h.shape).contains i || x.cube.facts.any (·.ts.any (·.2 == i)) then next (.split i)
+    else assignments left { x with cube := x.cube.fix i v } visit
   | some (_, i) =>
     -- A few integers: near zero, and near the constants of the facts about the cell.
     let near := x.cube.facts.flatMap fun f => if f.ts.any (·.2 == i) then [f.k, -f.k, f.k + 1, 1 - f.k] else []

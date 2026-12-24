@@ -80,6 +80,10 @@ kernel proves that no certificate for the steps passes with the hint, and replay
 state that fails an invariant. The small model of the source as it stands has none. `controls/queue.spock` lets a
 request wait twice and an actor wait with both kinds.
 
+For `binary_search` it reads the value at another place than the midpoint, and lets the lower end pass over an element. The
+kernel also refuses the certificate of the starts without any one of its 8 kinds, and the whole one for a source that starts
+from sequences in any order.
+
 ## Halves, places and ranges
 
 These are for an index that a proof does not know, such as the midpoint of a search.
@@ -189,6 +193,8 @@ full invariant.
 - `readers_writers::three`: Projected. Fairness and liveness are left out, so nothing is said about whether a
   request is ever served. Neither `safety` nor the claim says that the queue is bounded. The hint does, by
   `once`: no request waits twice.
+- `binary_search::five_values`: Projected. `result_correct`, `type_ok` and `inv` hold for every sorted sequence of 1 to 8 values
+  from 1 to 5. Fairness and `termination` are left out, so nothing is said about whether the search ends.
 - `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
 
 ## Open
