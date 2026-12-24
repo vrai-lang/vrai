@@ -86,7 +86,6 @@ and 2 GB for a process.
   for a split or is stuck, and then the proof fails.
 - The checks are sound and not complete. A control that ends in `false` shows that this certificate
   is refused, not that no other one exists.
-- `cache_build.py` and `cli/check.py` do not know these modules. They belong to other lanes.
 
 ## Commands
 

@@ -717,7 +717,7 @@ run_cmd do
                 lost = ask(answer)
                 assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic "), (name, lost)
                 print("unsafe model with a symbolic hint and", name + ":", lost["reason"][:120], flush=True)
-            # Non-vacuity of the proof itself. Two sources that are safe pass in the same harness.
+            # The writer finds nothing for a mutant that loses the proof. Two safe sources pass in the same harness.
             for name, symbolic in mutants.items():
                 proved = check.check(dict(graph=self.graph(f"mutant_{name}.spock", self.home), model="eight",
                                           consent=True, limit=2000, symbolic=symbolic))
@@ -728,6 +728,24 @@ run_cmd do
                 else:
                     assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
                 print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
+            # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
+            # certificate that proves the unchanged source.
+            good, _ = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
+                               symbolic=mutants["unchanged"])
+            for name in ("weak", "bad_write"):
+                forced, given = self.job(f"mutant-{name}", f"mutant_{name}.spock", "eight", self.home, propose=False,
+                                         symbolic=mutants[name])
+                for file in ("plan.json", "packet.json", "sym.json"):
+                    shutil.copyfile(good / file, forced / file)
+                try:
+                    check.prove(self.lean, self.lib, forced, given)
+                except check.Refusal as error:
+                    failed = (forced / f"{str(error).removesuffix(' failed')}.log").read_text()
+                    print("registered mutant,", name, "with a certificate rejected:", error, flush=True)
+                else:
+                    raise AssertionError(name)
+                assert "(kernel)" in failed, failed
+                assert not (forced / "Verify.olean").exists()
         finally:
             check.REGISTRY = kept
         # The other way round: a trace that is none does not stop a symbolic proof.
