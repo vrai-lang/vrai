@@ -1,4 +1,4 @@
-# Join the ledgers of v11/, v11_cert/ and cli/ into coverage.tsv.
+# Join the ledgers of v11/, v11_cert/, v11_sym/, v11_load/ and cli/ into coverage.tsv.
 write:
     python3 -B merge.py write
 
