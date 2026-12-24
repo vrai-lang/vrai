@@ -1012,8 +1012,9 @@ run_cmd do
             assert ask(True) == dict(status="verified-projected", engine="induction", semantics="v1.1", scope=omission)
             # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
             # certificate that proves the unchanged source.
-            good, _ = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
-                               symbolic=mutants["unchanged"])
+            good, given = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
+                                   symbolic=mutants["unchanged"])
+            check.prove(self.lean, self.lib, good, given)
             for name in ("weak", "bad_write"):
                 forced, given = self.job(f"mutant-{name}", f"mutant_{name}.spock", "eight", self.home, propose=False,
                                          symbolic=mutants[name])

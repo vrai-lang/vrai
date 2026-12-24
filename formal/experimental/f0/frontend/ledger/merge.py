@@ -60,14 +60,15 @@ def steps_of(cli: Row) -> str:
 
 def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
-    # A model that `v11` could not read has no scope there.
-    read = [row for row in (admit, cert, sym) if row and row["scope"] != "-"]
+    # A model that `v11` could not read has no scope there. The other lanes have one for every row.
+    read = [row for row in (admit, cert, sym) if row and not (row is admit and row["scope"] == "-")]
     for column in ("scope", "exclusions", "constraints"):
         if len({row[column] for row in read}) > 1:
             raise SystemExit(f"{column} differs: {key}")
     # A symbolic proof counts no states and has no failure.
-    for column in ("outcome", "states", "failure"):
-        if len({row[column] for row in proofs.values() if row.get(column, "-") != "-"}) > 1:
+    counted = [row for lane, row in proofs.items() if lane != "v11_sym"]
+    for column, rows in (("outcome", list(proofs.values())), ("states", counted), ("failure", counted)):
+        if len({row[column] for row in rows}) > 1:
             raise SystemExit(f"two proofs differ in {column}: {key}")
     if any(int(row["audit_roots"]) < 1 for row in proofs.values()):
         raise SystemExit(f"no audited root: {key}")

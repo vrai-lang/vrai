@@ -188,8 +188,10 @@ def stock(key: Key, result: dict) -> str:
     if step_failure(result):
         return stock_step(key, result)
     want = expected(key)
-    if result["engine"] == "induction" and not (want and want["states"] and want["states"] <= SEARCHABLE):
-        return "symbolic, too large for the ordinary check"
+    if result["engine"] == "induction":
+        assert want, (key, "a symbolic proof that no ledger has")
+        if want["states"] is None or want["states"] > SEARCHABLE:
+            return "symbolic, too large for the ordinary check"
     omitted = result.get("scope", {"omitted": []})["omitted"]
     row.update(outcome="violation" if result["status"] == "refuted" else "safe",
                exclusions=",".join(f"{name}@{pos}" for name, pos in omitted) or "-")
