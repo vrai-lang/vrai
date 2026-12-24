@@ -1362,7 +1362,7 @@ struct Body {
 impl Body {
     fn check_match_guards(&self, arms: &[ast::Arm]) -> R<()> {
         if self.ctx == Ctx::Action
-            && !cfg!(feature = "experimental-upstream")
+            && !cfg!(feature = "experimental-action-guards")
             && let Some(guard) = arms.iter().find_map(|arm| arm.guard.as_ref())
         {
             return err(guard.span, "unsupported action match guards");
@@ -5889,6 +5889,24 @@ impl<'a> Lowerer<'a> {
         opaque: Opaque,
         span: Span,
     ) -> R<Vec<(LocalId, ir::Expr)>> {
+        if !cfg!(feature = "experimental-struct-lets")
+            && let Some(at) = struct_pattern(pattern)
+        {
+            return err(at, "unsupported struct patterns in let bindings");
+        }
+        self.bind_pattern(b, pattern, value, opaque, span)
+    }
+
+    /// [`Self::let_pattern_opaque`] for a pattern whose syntax is already admitted. The state
+    /// parameters of a predicate have a flag of their own, so they come here directly.
+    fn bind_pattern(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        value: ir::Expr,
+        opaque: Opaque,
+        span: Span,
+    ) -> R<Vec<(LocalId, ir::Expr)>> {
         match &pattern.kind {
             PatternKind::Path(p) if p.segments.len() == 1 => {
                 let local = b.bind(&p.text(), value.ty, pattern.span);
@@ -5930,14 +5948,11 @@ impl<'a> Lowerer<'a> {
                         Opaque::Tuple(parts) => parts.get(i).cloned().unwrap_or(Opaque::None),
                         _ => Opaque::None,
                     };
-                    out.extend(self.let_pattern_opaque(b, item, part, part_opaque, span)?);
+                    out.extend(self.bind_pattern(b, item, part, part_opaque, span)?);
                 }
                 Ok(out)
             }
             PatternKind::Named { path, fields, rest } => {
-                if !cfg!(feature = "experimental-struct-lets") {
-                    return err(pattern.span, "unsupported struct patterns in let bindings");
-                }
                 if opaque.is_opaque() {
                     return err(pattern.span, "cannot destructure an opaque value");
                 }
@@ -6011,7 +6026,8 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                     };
-                    out.extend(self.let_pattern(b, &sub_pat, part, span)?);
+                    let part_opaque = self.expr_opaque(b, &part);
+                    out.extend(self.bind_pattern(b, &sub_pat, part, part_opaque, span)?);
                 }
                 if !rest && let Some(i) = seen.iter().position(|&s| !s) {
                     return err(
@@ -8392,7 +8408,7 @@ impl<'a> Lowerer<'a> {
                 if *style == ast::ClosureStyle::Pipe {
                     return err(e.span, PIPE_CLOSURE_ERR);
                 }
-                if !cfg!(feature = "experimental-upstream")
+                if !cfg!(feature = "experimental-predicate-patterns")
                     && let Some(p) = params.iter().find(|p| p.as_ident().is_none())
                 {
                     return err(p.span, "unsupported predicate patterns");
@@ -8521,7 +8537,8 @@ impl<'a> Lowerer<'a> {
         let params = inner.locals.len() as u32;
         let mut param_lets = Vec::new();
         for (p, value) in patterns {
-            param_lets.extend(self.let_pattern(&mut inner, &p.pattern, value, p.span)?);
+            let opaque = self.expr_opaque(&inner, &value);
+            param_lets.extend(self.bind_pattern(&mut inner, &p.pattern, value, opaque, p.span)?);
         }
         let value = with_lets(param_lets, self.expr(&mut inner, body, ret)?);
         self.closures += 1;
@@ -8682,6 +8699,12 @@ impl<'a> Lowerer<'a> {
                         if params.len() != 1 {
                             return err(arg.span, "changes takes one state");
                         }
+                        // A view is no predicate: its parameter reads as a `let` of the state.
+                        if !cfg!(feature = "experimental-struct-lets")
+                            && let Some(at) = params.iter().find_map(|p| struct_pattern(&p.pattern))
+                        {
+                            return err(at, "unsupported struct patterns in let bindings");
+                        }
                         let (id, captured) = self.lift_fn(
                             &mut self.body(Ctx::Formula),
                             params,
@@ -8789,6 +8812,15 @@ fn pattern_names(p: &ast::Pattern) -> Vec<String> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Where a pattern that binds without a `match` first takes a struct apart.
+fn struct_pattern(p: &ast::Pattern) -> Option<Span> {
+    match &p.kind {
+        PatternKind::Named { .. } => Some(p.span),
+        PatternKind::Tuple(items) => items.iter().find_map(struct_pattern),
+        _ => None,
     }
 }
 

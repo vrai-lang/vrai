@@ -49,6 +49,7 @@
   "V11HandleCommit": "new",
   "V11HandleRead": "new",
   "V11Link": "new",
+  "V11LinkImports": "new",
   "V11Refine": "new",
   "V11Specialize": "new",
   "V11SpecializeRead": "new",
@@ -159,7 +160,7 @@
   },
   "formal/experimental/f0/frontend/statement_v11/ComposeStatementV11.lean": {
    "group": "new",
-   "sha256": "ddcb6dd05d2d6b3eff2fd2a882e940ede7e82313102124cd9ea7fa2d643cefac"
+   "sha256": "f616aaa71087895980f416772a720a23531bab8dde7365439f1a88bd8138a03d"
   },
   "formal/experimental/f0/frontend/statement_v11/RefineStatementV11.lean": {
    "group": "new",
@@ -228,6 +229,10 @@
   "formal/experimental/f0/frontend/v11/V11Link.lean": {
    "group": "new",
    "sha256": "d884f3dd6acab127e0012aa84c04164d5856df3b631dc06b3c510b0a1276f6b1"
+  },
+  "formal/experimental/f0/frontend/v11/V11LinkImports.lean": {
+   "group": "new",
+   "sha256": "953d0cd90f050933d6dd3b2c3dabeb0b903e4a4ae3a8592267c7242f302e6c61"
   },
   "formal/experimental/f0/frontend/v11/V11Refine.lean": {
    "group": "new",

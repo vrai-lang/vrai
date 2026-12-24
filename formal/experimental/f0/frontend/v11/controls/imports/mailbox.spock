@@ -1,0 +1,91 @@
+// A state with an effect of another file, beside one of its own that has the same name, the same operations and a
+// handler of the same name. So a unit that is lost anywhere gives another program.
+use wire { const CAP = SIZE; }
+
+const SIZE: Int;
+
+effect Net {
+    action new() -> Self;
+    action send(self, to: wire::Id) -> Self;
+}
+
+// Counts what was posted, up to two.
+struct Slot { sent: Int }
+impl Net for Slot {
+    action new() -> Slot { Slot { sent: 0 } }
+    action send(self, to: wire::Id) -> Slot { Slot { sent: if self.sent < 2 { self.sent + 1 } else { 2 } } }
+}
+
+// A handler here for the effect there. It loses everything and says so.
+struct Lost { seen: Bool }
+impl wire::Net for Lost {
+    action new() -> Lost { Lost { seen: false } }
+    action send(self, to: wire::Id) -> (Lost, wire::Sent) { (Lost { seen: true }, wire::Sent::Full) }
+    action recv(self) -> (Lost, wire::Id) {
+        require false;
+        (self, 0)
+    }
+}
+
+struct State { posted: Int, failed: Int, got: Seq<wire::Id>, out: any wire::Net, log: any Net }
+
+impl State {
+    action init() -> State {
+        let out = wire::Net::new();
+        let log = Net::new();
+        State { posted: 0, failed: 0, got: [], out, log }
+    }
+
+    action post(self, to: wire::Id) -> State {
+        require self.posted < 2;
+        let (out, r) = self.out.send(to);
+        let log = self.log.send(to);
+        match r {
+            wire::Sent::Delivered => State { ..self, posted: self.posted + 1, out, log },
+            wire::Sent::Full => State { ..self, posted: self.posted + 1, failed: self.failed + 1, out, log },
+        }
+    }
+
+    action take(self) -> State {
+        let (out, to) = self.out.recv();
+        State { ..self, got: self.got.push(to), out }
+    }
+
+    action next(self) -> State {
+        any { any to: wire::Id { self.post(to) }, self.take() }
+    }
+
+    fn few(self) -> Bool { self.got.len() + self.failed <= self.posted }
+    fn all_sent(self) -> Bool { self.failed == 0 }
+    fn known(self) -> Bool { self.got.all(fn(x: wire::Id) { x < SIZE }) }
+}
+
+model slot {
+    type wire::Net = wire::Slot;
+    type Net = Slot;
+    const SIZE = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::few, State::known];
+    deadlock = false;
+}
+
+// Another handler for the effect there. The binding of the effect here is inherited.
+model bag {
+    ..slot;
+    type wire::Net = wire::Bag;
+    invariants = [State::few, State::known, State::all_sent];
+}
+
+// One message can be refused.
+model slot_loses {
+    ..slot;
+    invariants = [State::few, State::all_sent];
+}
+
+// The handler here.
+model lost {
+    ..bag;
+    type wire::Net = Lost;
+    invariants = [State::few];
+}

@@ -1,0 +1,103 @@
+// examples/generic_pipeline.spock with its generic functions in another file. The two models at the end of that
+// one have the same names and results here. The others are about names that both files give, and about locals that
+// a callback takes along into the other file.
+use stages;
+
+// Names that stages.spock gives as well.
+fn scale(x: Int) -> Int { x * 2 }
+
+fn count<T>(xs: Seq<T>, ok: fn(T) -> Bool) -> Int {
+    xs.fold(0, fn(n, x) { if ok(x) { n + 2 } else { n } })
+}
+
+fn above(xs: Seq<Int>, g: Int) -> Int {
+    stages::count(xs, fn(x) { x > g })
+}
+
+struct State {
+    readings: Seq<Int>,
+    gain: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { readings: [1, 2, 3], gain: 1 }
+    }
+
+    action bump_gain(self) -> State {
+        require self.gain < 4;
+        State {
+            ..self,
+            gain: self.gain + 1,
+        }
+    }
+
+    action calibrate_clamped(self) -> State {
+        let g = self.gain;
+        let scaled = stages::map_seq(self.readings, fn(v) { stages::clamp_reading(v * g, 10) });
+        State {
+            ..self,
+            readings: scaled,
+        }
+    }
+
+    action calibrate_raw(self) -> State {
+        let g = self.gain;
+        let scaled = stages::map_seq(self.readings, fn(v) { v * g });
+        State {
+            ..self,
+            readings: scaled,
+        }
+    }
+
+    action next_clamped(self) -> State {
+        any { self.bump_gain(), self.calibrate_clamped(), }
+    }
+
+    action next_raw(self) -> State {
+        any { self.bump_gain(), self.calibrate_raw(), }
+    }
+
+    // Each `scale` and each `count` is that of the file which calls it, or the one that the path names.
+    fn units(self) -> Bool {
+        let g = self.gain;
+        stages::map_seq([1, g], scale) == [2, 2 * g]
+            && stages::map_seq([1, g], stages::scale) == [101, 100 + g]
+            && stages::shifted([g]) == [100 + g]
+            && count([1, 2, g], fn(x) { x > 0 }) == 6
+            && stages::count([1, 2, g], fn(x) { x > 0 }) == 3
+    }
+
+    // The callback has a local whose name the other file binds too.
+    fn captures(self) -> Bool {
+        let g = self.gain;
+        let n = 10 * g;
+        let xs = [n, 0];
+        stages::count(xs, fn(x) { x == n }) == 1
+            && stages::map_seq(xs, fn(x) { x + n + g }) == [21 * g, 11 * g]
+            && above([0, 5, 9], g) == 2
+    }
+
+    fn within_limits(self) -> Bool {
+        self.readings.all(fn(v) { v >= 0 && v <= 10 })
+        && self.readings.fold(0, fn(acc, v) { acc + v }) <= 30
+    }
+}
+
+model calibrated_batch {
+    init = State::init;
+    next = State::next_clamped;
+    deadlock = false;
+    invariants = [State::within_limits];
+}
+
+model unclipped_gain {
+    init = State::init;
+    next = State::next_raw;
+    deadlock = false;
+    invariants = [State::within_limits];
+    expect = invariant(State::within_limits);
+}
+
+model units { ..calibrated_batch; invariants = [State::units]; }
+model captures { ..calibrated_batch; invariants = [State::captures]; }
