@@ -45,11 +45,11 @@ struct Refinement {
 #[serde(rename_all = "kebab-case")]
 enum Standing {
     Selected,
-    /// The spec has a fairness condition, for which there is no proof.
+    /// The spec has a fairness condition. [`Fair`] says whether the claim decides it.
     Fair,
     /// Lean has no meaning for something that the map or the spec reaches.
     Unsupported(String),
-    /// A symbolic proof judges no refinement.
+    /// A symbolic proof that was not asked for them judges none.
     Unasked,
 }
 
@@ -100,6 +100,67 @@ struct Lasso {
     back: Option<usize>,
 }
 
+/// What a claim says of the entries of `refines` whose specs state a fairness, and the behavior on which one
+/// of them fails. A receipt without this decides none of them, and leaves them pending.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Fair {
+    /// The digest of the request that the claim answers.
+    request: String,
+    /// Every entry of `refines`, those without a fairness too.
+    requests: Vec<Asked>,
+    /// The clauses of the fairness of the model.
+    fairness: Vec<Clause>,
+    /// Those of them that stand for nothing, because a binder has no value.
+    vacant: Vec<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lasso: Option<Lasso>,
+}
+
+/// One entry of `refines`, by its occurrence, with what the proof makes of the fairness of its spec.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    position: usize,
+    index: usize,
+    standing: Owed,
+    open: bool,
+}
+
+/// Only a selected one is judged, and then by these clauses.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Owed {
+    /// The spec states no fairness.
+    Plain,
+    Selected(Vec<Clause>),
+    /// Clauses of the spec that stand for nothing.
+    Vacant(Vec<Place>),
+    Constrained,
+    Reduced,
+    /// Lean has no meaning for the fairness of the model.
+    Unfair(String),
+    Unsupported(String),
+}
+
+/// A clause of a fairness, for one choice of values of its binders.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Clause {
+    position: usize,
+    index: usize,
+    strong: bool,
+    names: Vec<String>,
+    values: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    position: usize,
+    index: usize,
+}
+
 /// A binding of an effect in the model, by its position there. The claim is about the model with this
 /// handler in place.
 #[derive(Clone, Deserialize, Serialize)]
@@ -147,8 +208,8 @@ enum Unmet {
 
 /// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
 /// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
-/// them are pending. `temporal` is there if the claim decides an entry of `properties`. A model with
-/// constraints has none.
+/// them are pending. `temporal` is there if the claim decides an entry of `properties`, and `fair` if it
+/// decides one of `refines` whose spec states a fairness. A model with constraints has neither.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
@@ -165,6 +226,8 @@ enum Disposition {
         refinements: Option<Vec<Refinement>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
     VerifiedFullConstrained {
@@ -194,6 +257,8 @@ enum Disposition {
         refinements: Option<Vec<Refinement>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
     },
     Refuted {
         engine: Engine,
@@ -209,6 +274,8 @@ enum Disposition {
         refinements: Option<Vec<Refinement>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
         failure: serde_json::Value,
         states: usize,
     },
@@ -237,29 +304,32 @@ struct Claimed<'a> {
     steps: Option<&'a Steps>,
     refinements: Option<&'a [Refinement]>,
     temporal: Option<&'a Temporal>,
+    fair: Option<&'a Fair>,
     scope: Option<&'a Scope>,
 }
 
 impl Disposition {
     /// None for no conclusion about states.
     fn claimed(&self) -> Option<Claimed<'_>> {
-        let (steps, refinements, temporal, scope) = match self {
-            Self::VerifiedFull { step_properties, refinements, temporal, .. } => {
-                (step_properties, refinements, temporal.as_ref(), None)
+        let (steps, refinements, temporal, fair, scope) = match self {
+            Self::VerifiedFull { step_properties, refinements, temporal, fair, .. } => {
+                (step_properties, refinements, temporal.as_ref(), fair.as_ref(), None)
             }
             Self::VerifiedFullConstrained { step_properties, refinements, scope, .. } => {
-                (step_properties, refinements, None, Some(scope))
+                (step_properties, refinements, None, None, Some(scope))
             }
-            Self::VerifiedProjected { step_properties, refinements, temporal, scope, .. }
-            | Self::Refuted { step_properties, refinements, temporal, scope, .. } => {
-                (step_properties, refinements, temporal.as_ref(), Some(scope))
+            Self::VerifiedProjected {
+                step_properties, refinements, temporal, fair, scope, ..
+            }
+            | Self::Refuted { step_properties, refinements, temporal, fair, scope, .. } => {
+                (step_properties, refinements, temporal.as_ref(), fair.as_ref(), Some(scope))
             }
             Self::AssumptionsChecked { .. }
             | Self::AssumptionsRefuted { .. }
             | Self::Unverified { .. } => return None,
         };
         let (steps, refinements) = (steps.as_ref(), refinements.as_deref());
-        Some(Claimed { steps, refinements, temporal, scope })
+        Some(Claimed { steps, refinements, temporal, fair, scope })
     }
 
     /// The property that a refutation is about, if it is about one.
@@ -268,6 +338,12 @@ impl Disposition {
             Self::Refuted { failure, .. } => failure.get("propertyFalse"),
             _ => None,
         }
+    }
+
+    /// Whether a refutation is about something that the engine was asked by itself: a property, or a
+    /// refinement whose spec states a fairness.
+    fn apart(&self) -> bool {
+        self.failing_property().is_some() || matches!(self, Self::Refuted { fair: Some(_), .. })
     }
 
     /// The refinements that the proof judges, by their place in the list. None if the conclusion says
@@ -430,7 +506,8 @@ impl Model {
         !self.program.model.refinements[request.occurrence].fairness.is_empty()
     }
 
-    /// The refinements that a proof may cover, by occurrence. Fairness has no proof.
+    /// The refinements that a proof may cover beside the states, by occurrence. The others are asked one by
+    /// one ([`attend`]).
     fn coverable(&self) -> Vec<usize> {
         self.requests.iter().filter(|r| !self.fair(r)).map(|r| r.occurrence).collect()
     }
@@ -475,6 +552,25 @@ impl Model {
         program.model.properties.push(self.program.model.properties[property].clone());
         program.model.fairness.clone_from(&self.program.model.fairness);
         program
+    }
+
+    /// [`Model::asking`] with one refinement besides whose spec states a fairness: its starts, its steps, and
+    /// every clause of the spec, under the fairness of the model.
+    fn asking_fair(&self, covered: &[usize], request: &RefinementRequest) -> spock_ir::Program {
+        let mut program = self.asking(covered);
+        let (whole, m) = (&self.program.model, &mut program.model);
+        let refinement = whole.refinements[request.occurrence].clone();
+        let made = request.init_property..=request.init_property + refinement.fairness.len();
+        m.step_properties.push(request.step);
+        m.properties.extend(whole.properties.get(made).unwrap_or_default().iter().cloned());
+        m.refinements.push(refinement);
+        m.fairness.clone_from(&whole.fairness);
+        program
+    }
+
+    fn bounded(&self) -> bool {
+        let m = &self.program.model;
+        !(m.constraints.is_empty() && m.step_constraints.is_empty() && m.symmetry.is_empty())
     }
 }
 
@@ -521,10 +617,8 @@ impl Heard {
 /// Asks the engine about each property alone, so one that fails hides no other. None if the model has none,
 /// or if Lean has no meaning for them there. `covered` must be safe already: whatever fails is the property.
 fn listen(model: &Model, covered: &[usize]) -> Option<Heard> {
-    let (m, properties) = (&model.program.model, model.properties());
-    if properties.is_empty()
-        || !(m.constraints.is_empty() && m.step_constraints.is_empty() && m.symmetry.is_empty())
-    {
+    let properties = model.properties();
+    if properties.is_empty() || model.bounded() {
         return None;
     }
     let options =
@@ -538,19 +632,8 @@ fn listen(model: &Model, covered: &[usize]) -> Option<Heard> {
             }
             _ => (Word::Unknown, None),
         };
-        if word == Word::Holds && !program.model.fairness.is_empty() {
-            // The engine asks for a fair behavior from every state only if the property needs a loop to fail.
-            // Whether there is one has nothing to do with the property, and "true again and again" needs a loop.
-            // The property itself within such a formula can make a product that takes forever.
-            if let Some(asked) = program.model.properties.last_mut() {
-                use spock_ir::Temporal::{Always, And, Eventually};
-                asked.formula = Always(Box::new(Eventually(Box::new(And(vec![])))));
-            }
-            word = match spock_engine::check(&program, &options).outcome {
-                Outcome::Ok => Word::Holds,
-                Outcome::Error { kind: ErrorKind::Fairness, .. } => Word::Unclosed,
-                _ => Word::Unknown,
-            };
+        if word == Word::Holds {
+            word = goes_on(&mut program, &options);
         }
         if heard.lasso.is_none() && !heard.words.contains(&Word::Fails) {
             heard.lasso = lasso.map(|lasso| (index, lasso));
@@ -558,6 +641,61 @@ fn listen(model: &Model, covered: &[usize]) -> Option<Heard> {
         heard.words.push(word);
     }
     Some(heard)
+}
+
+/// What becomes of a word that something holds once each state must have a fair behavior from it. The engine
+/// asks for one only if the last property needs a loop to fail. Whether there is one has nothing to do with the
+/// property, and "true again and again" needs a loop. The property itself within such a formula can make a
+/// product that takes forever.
+fn goes_on(program: &mut spock_ir::Program, options: &Options) -> Word {
+    if program.model.fairness.is_empty() {
+        return Word::Holds;
+    }
+    let Some(asked) = program.model.properties.last_mut() else { return Word::Unknown };
+    {
+        use spock_ir::Temporal::{Always, And, Eventually};
+        asked.formula = Always(Box::new(Eventually(Box::new(And(vec![])))));
+    }
+    match spock_engine::check(program, options).outcome {
+        Outcome::Ok => Word::Holds,
+        Outcome::Error { kind: ErrorKind::Fairness, .. } => Word::Unclosed,
+        _ => Word::Unknown,
+    }
+}
+
+/// The engine's word on one refinement whose spec states a fairness, by its occurrence. `safety` says that a
+/// start or a step is none of the spec. Otherwise one that fails does so on a behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Attended {
+    occurrence: usize,
+    word: Word,
+    safety: bool,
+}
+
+/// Asks the engine about each of those alone, in the order of the source. None if there is none, or if Lean has
+/// no meaning for them there. As for [`listen`], `covered` must be safe already.
+fn attend(model: &Model, covered: &[usize]) -> Option<Vec<Attended>> {
+    let fair: Vec<_> = model.requests.iter().filter(|r| model.fair(r)).collect();
+    if fair.is_empty() || model.bounded() {
+        return None;
+    }
+    let options =
+        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    let ask = |request: &&RefinementRequest| {
+        let mut program = model.asking_fair(covered, request);
+        let outcome = spock_engine::check(&program, &options).outcome;
+        let mut word = word(&program, &outcome).0;
+        if word == Word::Holds {
+            word = goes_on(&mut program, &options);
+        }
+        let safety = matches!(
+            outcome,
+            Outcome::PropertyViolated { .. }
+                | Outcome::TemporalViolated { ending: Ending::Prefix, .. }
+        );
+        Attended { occurrence: request.occurrence, word, safety }
+    };
+    Some(fair.iter().map(ask).collect())
 }
 
 /// Whether a formula is about one behavior at a time and its future. Lean has no meaning for the others.
@@ -953,12 +1091,13 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
         Some(_) => Answer::Unknown,
         None => hunt(&read, &read.coverable(), limit as usize),
     };
-    // A property is judged only where nothing else fails. A hint proposes a claim about something else.
-    let heard = match &answer {
+    // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
+    // something else.
+    let (heard, attended) = match &answer {
         Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true } if hint.is_null() => {
-            listen(&read, &read.coverable())
+            (listen(&read, &read.coverable()), attend(&read, &read.coverable()))
         }
-        _ => None,
+        _ => (None, None),
     };
     let mut found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
@@ -970,6 +1109,12 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     if let Some(said) = heard.as_ref().and_then(|heard| heard.proposal(closed)) {
         found["temporal"] = said;
     }
+    if let Some(all) = &attended {
+        // Lean needs the states for these, and it looks for a behavior itself.
+        if closed && all.iter().any(|a| matches!(a.word, Word::Holds | Word::Fails)) {
+            found["fair"] = json!(all.iter().map(|a| a.word).collect::<Vec<_>>());
+        }
+    }
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
         "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
     let (result, sent) = ask(&request)?;
@@ -979,6 +1124,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     anyhow::ensure!(accounted(&result, &read.names()), "step property drift");
     anyhow::ensure!(inventoried(&result, &read.entries()), "refinement drift");
     judged(&result, &read, heard.as_ref(), &sent)?;
+    fairly(&result, &read, attended.as_deref(), &sent)?;
     match &result {
         Disposition::VerifiedFull { .. } => {
             anyhow::ensure!(!constrained, "constraint drift");
@@ -1106,10 +1252,18 @@ fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
                     Standing::Unasked => false,
                 }
         });
-    // A safe model decides all that were selected. A counterexample decides at most the one that fails.
+    // A safe model decides all that were selected. A counterexample decides at most the one that fails. What
+    // becomes of a fair one is what [`fairly`] checks.
+    let settled = |entry: &Refinement| {
+        claimed
+            .fair
+            .and_then(|fair| fair.requests.get(entry.index))
+            .is_some_and(|asked| !asked.open)
+    };
     let decided = |entry: &Refinement| {
-        entry.standing == Standing::Selected
+        (entry.standing == Standing::Selected || entry.standing == Standing::Fair && settled(entry))
             && match (result, failing) {
+                (Disposition::Refuted { .. }, None) if entry.standing == Standing::Fair => true,
                 (Disposition::Refuted { .. }, None) => false,
                 (_, None) => true,
                 (_, Some(at)) => *at == json!({"position":entry.position,"index":entry.index}),
@@ -1194,6 +1348,103 @@ fn judged(
     Ok(())
 }
 
+/// Whether what a conclusion says of the refinements whose specs state a fairness may be given out. It is about
+/// this very request, it lists every entry of `refines` in order, and the engine's word on each decided one has to
+/// be the same: that it holds, that a start or a step is none of the spec, or that a clause fails on a behavior. The
+/// scope omits `fairness` as long as something that is about it is open.
+fn fairly(
+    result: &Disposition,
+    model: &Model,
+    attended: Option<&[Attended]>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let failure = match result {
+        Disposition::Refuted { failure, states, .. } => Some((failure, *states)),
+        _ => None,
+    };
+    let clause = failure.and_then(|(failure, _)| failure.get("fairnessFalse"));
+    let Some(fair) = claimed.fair else {
+        // An older statement judges none. [`inventoried`] finds them pending.
+        anyhow::ensure!(clause.is_none(), "fairness drift");
+        return Ok(());
+    };
+    anyhow::ensure!(fair.request == sent, "stale fairness receipt");
+    let (Some(attended), Some(entries)) = (attended, claimed.refinements) else {
+        anyhow::bail!("fairness drift")
+    };
+    let listed = fair.requests.len() == model.requests.len()
+        && fair.requests.len() == entries.len()
+        && fair.requests.iter().zip(entries).zip(&model.requests).enumerate().all(
+            |(i, ((asked, entry), request))| {
+                let selected =
+                    matches!(&asked.standing, Owed::Selected(goals) if !goals.is_empty());
+                asked.index == i
+                    && (asked.position, asked.open) == (entry.position, entry.open)
+                    && (asked.standing == Owed::Plain) != model.fair(request)
+                    && (asked.open || asked.standing == Owed::Plain || selected)
+            },
+        );
+    let decided: Vec<(&Asked, &Attended)> = attended
+        .iter()
+        .filter_map(|a| Some((fair.requests.get(a.occurrence)?, a)))
+        .filter(|(asked, _)| !asked.open)
+        .collect();
+    anyhow::ensure!(listed && !decided.is_empty(), "fairness drift");
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    let covered = (failure.is_none() || clause.is_some())
+        && !pending
+        && !claimed.omits("properties")
+        && fair.vacant.is_empty();
+    let unfair = claimed.omits("fairness");
+    anyhow::ensure!(
+        if covered { !unfair } else { unfair || model.program.model.fairness.is_empty() },
+        "fairness scope drift"
+    );
+    let Some((failure, states)) = failure else {
+        anyhow::ensure!(fair.lasso.is_none(), "lasso drift");
+        for (asked, said) in decided {
+            anyhow::ensure!(
+                said.word == Word::Holds,
+                "engine disagrees: it does not find that refinement {} holds",
+                asked.index
+            );
+        }
+        return Ok(());
+    };
+    let [(asked, said)] = decided[..] else { anyhow::bail!("fairness drift") };
+    let place = json!({"position":asked.position,"index":asked.index});
+    let named = match clause {
+        Some(clause) => {
+            let Owed::Selected(goals) = &asked.standing else { anyhow::bail!("fairness drift") };
+            let at = clause["clause"].as_u64().and_then(|at| usize::try_from(at).ok());
+            at.is_some_and(|at| at < goals.len())
+                && *clause
+                    == json!({"position":asked.position,"index":asked.index,"clause":clause["clause"]})
+        }
+        None => [failure.get("refinementStart"), failure.get("refinementStep")]
+            .into_iter()
+            .flatten()
+            .any(|at| *at == place),
+    };
+    anyhow::ensure!(named, "fairness drift");
+    anyhow::ensure!(
+        said.word == Word::Fails && said.safety == clause.is_none(),
+        "engine disagrees: it does not find that refinement {} fails so",
+        asked.index
+    );
+    let shaped = match (&fair.lasso, clause) {
+        (Some(lasso), Some(_)) => {
+            lasso.states.len() == states
+                && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < states))
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
 /// Two readings of one model that contradict each other support no verdict. That includes a claim that
 /// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
@@ -1206,8 +1457,8 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
             _,
         )
         | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
-        // [`judged`] compares this one. That the states are safe says nothing against it.
-        (Disposition::Refuted { .. }, _) if result.failing_property().is_some() => None,
+        // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
+        (Disposition::Refuted { .. }, _) if result.apart() => None,
         (
             Disposition::Refuted { .. },
             Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true },
@@ -1494,6 +1745,7 @@ mod tests {
         let read = refining("second");
         let claim = |standings: Option<[Standing; 2]>| Disposition::VerifiedProjected {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: scope(),
@@ -1551,6 +1803,7 @@ mod tests {
         };
         let safe = |entries: Vec<Refinement>, scope| Disposition::VerifiedProjected {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope,
@@ -1561,6 +1814,7 @@ mod tests {
         };
         let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: scope_of(&entries),
@@ -1601,6 +1855,7 @@ mod tests {
         // No word on the refinements is only right if there are none, or if all are pending.
         let silent = Disposition::VerifiedFull {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties: None,
@@ -1630,6 +1885,7 @@ mod tests {
         };
         let full = |step_properties| Disposition::VerifiedFull {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties,
@@ -1639,6 +1895,7 @@ mod tests {
         };
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: Scope {
@@ -1652,6 +1909,7 @@ mod tests {
         };
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: Scope {
@@ -1749,6 +2007,7 @@ model counter {{
     fn an_absent_answer_withholds_nothing_and_a_known_one_still_does() {
         let safe = Disposition::VerifiedFull {
             temporal: None,
+            fair: None,
             engine: Engine::Induction,
             semantics: Semantics::Current,
             step_properties: None,
@@ -1835,6 +2094,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // A claim about states is none about assumptions, also if both say that all is well.
         let full = Disposition::VerifiedFull {
             temporal: None,
+            fair: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties: None,
@@ -1937,6 +2197,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let safe = [
             Disposition::VerifiedFull {
                 temporal: None,
+                fair: None,
                 engine: engine(),
                 semantics: semantics(),
                 step_properties: None,
@@ -1955,6 +2216,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             },
             Disposition::VerifiedProjected {
                 temporal: None,
+                fair: None,
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
@@ -1966,6 +2228,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         ];
         let refuted = Disposition::Refuted {
             temporal: None,
+            fair: None,
             engine: engine(),
             semantics: semantics(),
             scope: scope(),
@@ -2207,5 +2470,191 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         assert_eq!(withheld(&receipt("refuted", &heard, &[1], &open), &read, Some(&heard)), None);
         let bad = receipt("refuted", &heard, &[0, 1], &open);
         assert_eq!(withheld(&bad, &read, Some(&heard)).as_deref(), Some("property drift"));
+    }
+
+    /// The word of the engine, and whether a start or a step decides it.
+    type Decided = (Word, bool);
+
+    /// A source, a model, and what is decided of each fair refinement by its place.
+    type Case = (&'static str, &'static str, &'static [(usize, Decided)]);
+
+    /// What the engine says of the fair refinements of a model, beside what a proof covers anyway.
+    fn attending(model: &Model) -> Option<Vec<(usize, Decided)>> {
+        let said = attend(model, &model.coverable())?;
+        Some(said.iter().map(|a| (a.occurrence, (a.word, a.safety))).collect())
+    }
+
+    #[test]
+    fn a_fair_refinement_fails_on_a_step_or_on_a_behavior() {
+        const HOLDS: Decided = (Word::Holds, false);
+        const LOOPS: Decided = (Word::Fails, false);
+        const STOPS: Decided = (Word::Fails, true);
+        let cases = "v11/controls/fair_refine/cases";
+        let procs = "v11/controls/fair_refine/procs";
+        let models: [Case; 11] = [
+            (cases, "arrives", &[(0, HOLDS)]),
+            (cases, "cycle", &[(0, LOOPS)]),
+            // No fairness of the model asks for a step.
+            (cases, "idle", &[(0, LOOPS)]),
+            // The second entry has a spec without a fairness.
+            (cases, "several", &[(0, LOOPS), (2, HOLDS)]),
+            (cases, "wrong_step", &[(0, STOPS)]),
+            (cases, "wrong_start", &[(0, STOPS)]),
+            // A state from which no fair behavior goes on.
+            (cases, "trapped", &[(0, (Word::Unclosed, false))]),
+            (cases, "asked", &[(0, HOLDS)]),
+            (procs, "every", &[(0, HOLDS), (1, HOLDS)]),
+            (procs, "some_process", &[(0, HOLDS), (1, HOLDS)]),
+            (procs, "one", &[(0, LOOPS), (1, LOOPS)]),
+        ];
+        for (source, model, expected) in models {
+            assert_eq!(attending(&control(source, model)).unwrap(), expected, "{model}");
+        }
+        // Lean judges no fairness under constraints, so the engine is not asked. The other has no fair spec.
+        assert!(attending(&control(cases, "constrained")).is_none());
+        assert!(attending(&at("spock/examples/tide_ferry", "windows_missed")).is_none());
+    }
+
+    /// The receipt of `cases::several` or of `cases::arrives`, as Lean gives it out.
+    fn fair_receipt(status: &str, decided: &[usize], fair: &[bool]) -> serde_json::Value {
+        let clause = json!({"position":2,"index":0,"strong":false,"names":[],"values":[]});
+        let open = |i: &usize| !decided.contains(i);
+        let entry = |i: usize| {
+            json!({"position":3,"index":i,"spec":["rises"],"map":["low"],
+            "standing":if fair[i] { "fair" } else { "selected" },"open":open(&i)})
+        };
+        let asked = |i: usize| {
+            let standing = if fair[i] { json!({"selected":[clause]}) } else { json!("plain") };
+            json!({"position":3,"index":i,"standing":standing,"open":open(&i)})
+        };
+        let all = 0..fair.len();
+        let mut result = json!({"status":status,"engine":"finite","semantics":"v1.1",
+            "refinements":all.clone().map(entry).collect::<Vec<_>>(),
+            "fair":{"request":"sent","requests":all.clone().map(asked).collect::<Vec<_>>(),
+                "fairness":[clause],"vacant":[]}});
+        if status != "verified-full" {
+            let pending: Vec<_> =
+                all.filter(open).map(|_| json!([3, ["rises"], ["low"]])).collect();
+            let omitted = if pending.is_empty() {
+                json!([])
+            } else {
+                json!([["fairness", 2], ["refines", 3]])
+            };
+            result["scope"] = json!({"omitted":omitted,"constraints":[],"pending":pending});
+        }
+        if status == "refuted" {
+            result["fair"]["lasso"] = json!({"states":[{"x":0},{"x":1}],"back":0});
+            result["failure"] =
+                json!({"fairnessFalse":{"position":3,"index":decided[0],"clause":0}});
+            result["states"] = json!(2);
+        }
+        result
+    }
+
+    /// Why such a receipt is withheld, if it is.
+    fn unfair(
+        receipt: &serde_json::Value,
+        read: &Model,
+        attended: Option<&[Attended]>,
+    ) -> Option<String> {
+        let result: Disposition = serde_json::from_value(receipt.clone()).unwrap();
+        if !inventoried(&result, &read.entries()) {
+            return Some("refinement drift".to_owned());
+        }
+        fairly(&result, read, attended, "sent").err().map(|error| error.to_string())
+    }
+
+    /// The entries of the receipt have the names of the source.
+    fn named_as(mut receipt: serde_json::Value, read: &Model) -> serde_json::Value {
+        let entries = receipt["refinements"].as_array_mut().unwrap();
+        for (entry, expected) in entries.iter_mut().zip(read.entries()) {
+            entry["spec"] = json!([last(expected.spec)]);
+            entry["map"] = json!([last(expected.map)]);
+        }
+        let open = |e: &&serde_json::Value| e["open"] == json!(true);
+        let pending: Vec<_> =
+            entries.iter().filter(open).map(|e| json!([3, e["spec"], e["map"]])).collect();
+        if let Some(scope) = receipt.get_mut("scope") {
+            scope["pending"] = json!(pending);
+        }
+        receipt
+    }
+
+    #[test]
+    fn a_tampered_refutation_of_a_fairness_is_withheld() {
+        let read = control("v11/controls/fair_refine/cases", "several");
+        let said = attend(&read, &read.coverable()).unwrap();
+        let good = named_as(fair_receipt("refuted", &[0], &[true, false, true]), &read);
+        assert_eq!(unfair(&good, &read, Some(&said)), None);
+        let edits: [(&str, &str, serde_json::Value); 15] = [
+            ("/fair/request", "stale fairness receipt", json!("another")),
+            ("/fair/lasso/back", "lasso drift", json!(1)),
+            ("/fair/lasso/back", "lasso drift", json!(usize::MAX)),
+            ("/fair/lasso/states", "lasso drift", json!([{"x":0}])),
+            ("/fair/lasso", "lasso drift", json!(null)),
+            ("/states", "lasso drift", json!(3)),
+            ("/failure/fairnessFalse/index", "fairness drift", json!(2)),
+            ("/failure/fairnessFalse/clause", "fairness drift", json!(1)),
+            ("/failure", "fairness drift", json!("deadlock")),
+            ("/fair/requests/0/standing", "fairness drift", json!("plain")),
+            ("/fair/requests/0/standing", "fairness drift", json!({"selected":[]})),
+            ("/fair/requests/1/standing", "fairness drift", json!("constrained")),
+            ("/fair/requests/0/open", "refinement drift", json!(true)),
+            ("/fair/requests/2/open", "refinement drift", json!(false)),
+            ("/scope/omitted", "fairness scope drift", json!([["refines", 3]])),
+        ];
+        for (at, why, value) in edits {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unfair(&bad, &read, Some(&said)).as_deref(), Some(why), "{at}");
+        }
+        // A start or a step that fails is another failure than a behavior.
+        let mut step = good.clone();
+        step["failure"] = json!({"refinementStep":{"position":3,"index":0}});
+        step["fair"].as_object_mut().unwrap().remove("lasso");
+        assert!(unfair(&step, &read, Some(&said)).unwrap().starts_with("engine disagrees"));
+        // Without the receipt of the fairness nothing may be decided.
+        let mut bare = good.clone();
+        bare.as_object_mut().unwrap().remove("fair");
+        assert_eq!(unfair(&bare, &read, Some(&said)).as_deref(), Some("refinement drift"));
+        assert_eq!(unfair(&good, &read, None).as_deref(), Some("fairness drift"));
+        // The entry that holds, as one that fails.
+        let other = named_as(fair_receipt("refuted", &[2], &[true, false, true]), &read);
+        assert!(unfair(&other, &read, Some(&said)).unwrap().starts_with("engine disagrees"));
+        // The states of the model are safe, which says nothing against it.
+        let result: Disposition = serde_json::from_value(good).unwrap();
+        assert!(contradiction(&result, &Answer::Safe).is_none());
+    }
+
+    #[test]
+    fn a_fair_refinement_holds_only_with_the_word_of_the_engine() {
+        let read = control("v11/controls/fair_refine/cases", "arrives");
+        let said = |word| [Attended { occurrence: 0, word, safety: false }];
+        let good = named_as(fair_receipt("verified-full", &[0], &[true]), &read);
+        assert_eq!(unfair(&good, &read, Some(&said(Word::Holds))), None);
+        for word in [Word::Fails, Word::Unclosed, Word::Unknown] {
+            let why = unfair(&good, &read, Some(&said(word))).unwrap();
+            assert!(why.starts_with("engine disagrees"), "{word:?}: {why}");
+        }
+        for (at, why, value) in [
+            ("/fair/request", "stale fairness receipt", json!("")),
+            ("/fair/requests", "refinement drift", json!([])),
+            ("/fair/requests/0/index", "fairness drift", json!(1)),
+            ("/fair/requests/0/position", "fairness drift", json!(4)),
+            ("/fair/requests/0/standing", "fairness drift", json!({"unfair":"a view"})),
+            // A clause without an instance leaves the setting open, and a full claim does not.
+            ("/fair/vacant", "fairness scope drift", json!([{"position":2,"index":1}])),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unfair(&bad, &read, Some(&said(Word::Holds))).as_deref(), Some(why), "{at}");
+        }
+        let mut more = good.clone();
+        more["fair"]["proof"] = json!(true);
+        assert!(serde_json::from_value::<Disposition>(more).is_err());
+        // A closure alone leaves the request pending.
+        let mut silent = good;
+        silent.as_object_mut().unwrap().remove("fair");
+        assert_eq!(unfair(&silent, &read, None).as_deref(), Some("refinement drift"));
     }
 }

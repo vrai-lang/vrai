@@ -58,6 +58,11 @@ ASSUMED = "formal/experimental/f0/frontend/v11/controls/assume/assume.spock"
 FERRY = "spock/examples/tide_ferry.spock"
 CONSENSUS = "spock/specs/consensus.spock"
 FAIRNESS = "formal/experimental/f0/frontend/v11/controls/temporal/cases.spock"
+FAIRLY = "formal/experimental/f0/frontend/v11/controls/fair_refine/cases.spock"
+PROCS = "formal/experimental/f0/frontend/v11/controls/fair_refine/procs.spock"
+PAR = "spock/specs/par_reach.spock"
+MAIL = "formal/experimental/f0/frontend/v11/controls/compose/mail.spock"
+PLAIN = "formal/experimental/f0/frontend/v11/controls/compose/plain.spock"
 UNBOUNDED = "formal/experimental/f0/frontend/v11/controls/assume/unbounded.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
@@ -80,6 +85,13 @@ def judged(*states: object, position: int = 3) -> list[dict]:
     """The properties of a receipt. Each is decided (True), selected and still open (False), or open for a reason."""
     return [dict(position=position, index=i, standing="selected" if isinstance(s, bool) else s, open=s is not True)
             for i, s in enumerate(states)]
+
+
+def said_of(found: dict) -> list[str]:
+    """What a receipt says of each request of `refines`, in order."""
+    entries = found.get("refinements", [])
+    assert [e["index"] for e in entries] == list(range(len(entries))), found
+    return [("unsupported" if isinstance(e["standing"], dict) else e["standing"]) + " open" * e["open"] for e in entries]
 
 
 def broken(position: int, index: int = 0) -> dict:
@@ -209,6 +221,13 @@ class Exercise:
             return reason
         raise AssertionError(name)
 
+    def lend(self, donor: Path, job: Path) -> None:
+        """Give a job the proof of another one, with every module that `Verify` imports. How many depends on the time
+        that the proposal took."""
+        for olean in donor.glob("*.olean"):
+            if olean.stem not in ("Propose", "Audit", "Gate", "Forged"):
+                shutil.copyfile(olean, job / olean.name)
+
     def outcomes(self) -> None:
         run = self.run
         for _ in range(2):
@@ -220,12 +239,10 @@ class Exercise:
         denied = run(FAIR, "unfair_parking", "unverified")
         assert denied["reason"] == "projection consent required" and denied["scope"] == scope
         assert run(FAIR, "unfair_parking", "verified-projected", CONSENT)["scope"] == scope
-        demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo",
-                   "verified-projected", CONSENT)
-        assert demo["scope"] == dict(omitted=[["refines", 3]], constraints=[],
-                                     pending=[[3, ["fair_base"], ["State", "observe"]]])
-        assert [e["standing"] for e in demo["refinements"]] == ["fair"]
-        assert run(MEANING, "divided", "unverified", CONSENT)["reason"].startswith("unsupported source: gap: operator")
+        demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo", "verified-full")
+        assert "scope" not in demo and said_of(demo) == ["fair"], demo
+        assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
+        assert run("spock/specs/ewd998_chan.spock", "trace", "unverified", CONSENT)["reason"] == "unsupported source: unknown: log"
         assert run("spock/specs/lock.spock", "two_procs", "unverified", "--experimental-source-limit",
                    "1")["reason"] == "limit: state count"
         assert run(LOST, "one_proc", "unverified",
@@ -899,7 +916,7 @@ run_cmd do
         assert inspect(safe, inputs)["step_properties"] == SEATS_KEPT
         (safe / "audited.json").unlink()
         # The proof and the evidence of the failing model do not make this one fail.
-        shutil.copyfile(job / "Verify.olean", safe / "Verify.olean")
+        self.lend(job, safe)
         (safe / "cert.json").rename(safe / "kept.json")
         shutil.copyfile(job / "edge.json", safe / "edge.json")
         write(safe, dict(kept, failure=STEP_SLOT, states=3))
@@ -968,8 +985,10 @@ run_cmd do
                 ("twice", full, None, 0, [holds, holds]),
                 ("twice_illegal", "refuted", step(), 5, [fails, left]),
                 ("first", "refuted", step(), 5, [fails, left]), ("second", "refuted", step(1), 5, [left, fails]),
-                # The proof judges the sibling of a fair request, and of one that Lean cannot read.
-                ("one_fair", less, None, 0, [holds, fair]), ("one_fair_illegal", "refuted", step(1), 5, [fair, fails]),
+                # Nothing makes the model of a fair request go on, so it fails at once. An illegal step of its sibling comes
+                # first, and the proof judges the sibling of one that Lean cannot read.
+                ("one_fair", "refuted", {"fairnessFalse": dict(position=3, index=1, clause=0)}, 1, [left, "fair"]),
+                ("one_fair_illegal", "refuted", step(1), 5, [fair, fails]),
                 ("unsupported", less, None, 0, [huge, holds]),
                 # A constraint excludes the start or the target, and the request is about them anyway.
                 ("bad_start", "refuted", start(), 1, [fails]), ("excluded_start", "refuted", start(), 1, [fails]),
@@ -1274,7 +1293,7 @@ model huge_illegal { ..capped; refines = [high::huge via State::same, high::coun
         gated(jobs["renamed"][0])
         for name, donor in [("renamed", "twice"), ("twice", "capped"), ("capped", "renamed")]:
             target, inputs = self.job(f"map-{donor}-for-{name}", MAPS, name)
-            shutil.copyfile(jobs[donor][0] / "Verify.olean", target / "Verify.olean")
+            self.lend(jobs[donor][0], target)
             refused(f"the proof of {donor} for {name}", target, inputs, "mismatch")
 
     def map_slices(self) -> None:
@@ -1467,10 +1486,11 @@ print(json.dumps(result))
         some = run(FAIRNESS, "pending", "verified-projected", CONSENT)
         assert some["scope"]["omitted"] == OPEN and [e["open"] for e in some["temporal"]["properties"]] == [True] * 3 + [False]
         assert all("unsupported" in e["standing"] for e in some["temporal"]["properties"][:3]), some
-        # The property holds, and the fair refinement stays open. It is about the fairness too.
-        fair = run(FAIRNESS, "refines_fair", "verified-projected", CONSENT)
-        assert fair["temporal"]["properties"] == judged(True), fair
-        assert fair["scope"]["omitted"] == [["fairness", 2], ["refines", 5]] and len(fair["scope"]["pending"]) == 1, fair
+        # A fair refinement that fails decides that request alone. The property stays open with the fairness.
+        fair = run(FAIRNESS, "refines_fair", "refuted", CONSENT)
+        assert fair["failure"] == {"fairnessFalse": dict(position=5, index=0, clause=0)} and fair["states"] == 3, fair
+        assert said_of(fair) == ["fair"] and "temporal" not in fair, fair
+        assert fair["scope"] == dict(omitted=OPEN, constraints=[], pending=[]), fair
 
         # No credit where no fair behavior goes on from a reachable state, where an atom has no value, and where Lean
         # has no meaning for the fairness, the view or a constraint.
@@ -2034,13 +2054,38 @@ example : Report.eligible "m" [] none = false := by decide
         self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
         at = verify.index("theorem verified")
-        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, fair=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
         (job / "Verify.lean").write_text(narrow)
         inputs["Verify.lean"] = narrow.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
         (job / "packet.json").write_text(true)
         self.rejected("a claim about the states under a packet that covers the steps", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+
+    def symbolic_maps(self) -> None:
+        """The requests of `refines` under an induction: for each a certificate, and pieces that the kernel checks."""
+        sent = self.sent(VOUCHER, "issue")
+        assert sent["engine"] is None and sent["symbolic"], sent["model"]
+        job, inputs = self.job("inductive-maps", VOUCHER, "issue", symbolic=sent["symbolic"])
+        packet = json.loads((job / "packet.json").read_text())
+        assert packet["strategy"] == "symbolic" and [e["open"] for e in packet["refinements"]] == [False], packet
+        check.prove(self.lean, self.lib, job, inputs)
+        inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        found = inspect()
+        assert (found["status"], found["engine"], said_of(found)) == ("verified-full", "induction", ["selected"]), found
+        (job / "audited.json").unlink()
+
+        verify = (job / "Verify.lean").read_text()
+        piece = next(p.stem for p in job.glob("Part*.lean") if "theorem moved0x0 " in p.read_text())
+        self.recompiled("missing piece of a request", job, "Verify", f"import {piece}\n", "", "moved0x0")
+        whole = verify[verify.index("Sym.safeR hint"):verify.rindex(")")]
+        self.recompiled("a proof without its requests", job, "Verify", whole, "Sym.safe hint around same_scope starts steps",
+                        "type mismatch")
+        self.detour(job, inputs, "SymRefine", "safeR", inspect)
+        for name, edit in [("no requests", None), ("an open request", [dict(e, open=True) for e in packet["refinements"]])]:
+            (job / "packet.json").write_text(json.dumps(dict(packet, refinements=edit), separators=(",", ":"), ensure_ascii=False))
+            self.rejected(f"packet, {name}", "Audit failed", inspect)
+            assert "evidence drift" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
     def handlers(self) -> None:
         """A model that binds effects is proved on its normal form, and the claim is about the source."""
@@ -2050,7 +2095,7 @@ example : Report.eligible "m" [] none = false := by decide
         assert run(LOGS, "tail", "verified-full") == dict(full, handlers=bound)
         assert run(LOGS, "mem", "verified-full")["handlers"][0]["handler"] == "Mem"
         assert run(COUNTERS, "m", "verified-full")["handlers"] == [dict(position=0, effect="Counter", handler="Cell")]
-        assert run(RING, "bag", "unverified")["reason"] == "unsupported source: effects in several files"
+        assert run(RING, "bag", "unverified")["reason"] == "unsupported source: handlers: effects in several files"
         # Settings keep the places of the source, where the binding is one of them. The normal form lacks it.
         method = ("    action write(self, k: Node)", """    fn low(self) -> Bool { self.round < 3 }
     fn most(self) -> Bool { self.round <= 3 }
@@ -2081,7 +2126,11 @@ example : Report.eligible "m" [] none = false := by decide
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
         source = "SourceStatementV11.Claim Job.origin Job.model .Full [] (SourceStatementV11.pendingOf Job.origin Job.model) .safe"
-        claim = "LanguageStatementV11.Claim {} Job.model (.handled [⟨{}⟩] .Full [] .safe)"
+        claim = ("ComposeStatementV11.Claim {} Job.model .finite [] [⟨{}⟩] .Full [] none [] "
+                 "(ComposeStatementV11.pendingOf Job.normal Job.model .finite .safe) .safe")
+        (job / "Forged.lean").write_text(
+            f"import Verify\nexample : {claim.format('Job.origin', '\"Log\", \"Tail\", 0')} := Job.verified\n")
+        check.compile_module(self.lean, self.lib, job, "Forged")
         for name, text, proof in [
                 ("a claim about the normal form as one about the source", source, "inner"),
                 ("a claim about the source as an ordinary one", source, "verified"),
@@ -2097,7 +2146,7 @@ example : Report.eligible "m" [] none = false := by decide
             self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
             assert "evidence drift" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
         other, stage = self.job("handled-crossed", LOGS, "mem")
-        shutil.copyfile(job / "Verify.olean", other / "Verify.olean")
+        self.lend(job, other)
         self.rejected("the proof for another handler", "Audit failed", check.inspect_job, self.lean, self.lib, other, stage)
         assert "type mismatch" in (other / "Audit.log").read_text().lower(), (other / "Audit.log").read_text()
 
@@ -2212,9 +2261,10 @@ example : Report.eligible "m" [] none = false := by decide
             assert run(changed, "calibrated_batch", "refuted", cwd=home)["failure"] == SLOT
         fault = run(CLOSURES, "faults", "refuted")
         assert (fault["failure"], fault["states"]) == ({"predicateFault": {"slot": 0}}, 1)
-        # A claim about copies says nothing about step properties or refinements.
+        # Nothing calls `unused`, so the claim says nothing of it. It says nothing of the properties either.
         bounded = run(CLOSURES, "bounded", "verified-projected", CONSENT)
         assert (bounded["scope"]["omitted"], bounded["scope"]["constraints"]) == ([["properties", 5]], [["constraints", 3]])
+        assert bounded["generics"]["idle"] == ["unused"] and len(bounded["generics"]["copies"]) == 10, bounded
 
         job, inputs = self.job("generic", BATCH, "calibrated_batch")
         check.prove(self.lean, self.lib, job, inputs)
@@ -2222,21 +2272,19 @@ example : Report.eligible "m" [] none = false := by decide
         assert audit() == dict(full, generics=copies)
         pending = "(SourceStatementV11.pendingOf Job.subject Job.model)"
         source = f"SourceStatementV11.Claim Job.origin Job.model .Full [] {pending} .safe"
-        claim = "LanguageStatementV11.Claim {} Job.model (.generic {} {} .Full [] " + pending + " .safe)"
-        made = '[⟨"map_seq", [.int, .int], "map_seq<Int, Int>"⟩]'
+        claim = ("ComposeStatementV11.Claim {} Job.model .finite {} [] .Full [] none [] "
+                 "(ComposeStatementV11.pendingOf Job.normal Job.model .finite .safe) .safe")
 
         def forge(text: str, proof: str) -> None:
             (job / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.{proof}\n")
             check.compile_module(self.lean, self.lib, job, "Forged")
 
-        forge(claim.format("Job.origin", made, "[]"), "verified")
+        forge(claim.format("Job.origin", "[]"), "verified")
         for name, text, proof in [
                 ("a claim about the copies as one about the source", source, "inner"),
                 ("a claim with copies as an ordinary one", source, "verified"),
-                ("no copies", claim.format("Job.origin", "[]", "[]"), "verified"),
-                ("a copy for other types", claim.format("Job.origin", made.replace(".int, .int]", ".int, .bool]"), "[]"), "verified"),
-                ("a function that is not idle", claim.format("Job.origin", made, '["map_seq"]'), "verified"),
-                ("the first-order form for the source", claim.format("Job.subject", made, "[]"), "verified")]:
+                ("a function that is not idle", claim.format("Job.origin", '["map_seq"]'), "verified"),
+                ("the first-order form for the source", claim.format("Job.subject", "[]"), "verified")]:
             self.rejected(name, "Forged failed", forge, text, proof)
             assert "type mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
         packet = (job / "packet.json").read_text()
@@ -2248,9 +2296,251 @@ example : Report.eligible "m" [] none = false := by decide
         # The same verdict and the same copies, from another closure.
         lower = self.mutate("generic_lower.spock", BATCH, (clamp, "clamp_reading(v * g, 9)"))
         other, stage = self.job("generic-crossed", lower, "calibrated_batch", cwd=home)
-        shutil.copyfile(job / "Verify.olean", other / "Verify.olean")
+        self.lend(job, other)
         self.rejected("the proof for another closure", "Audit failed", check.inspect_job, self.lean, self.lib, other, stage)
         assert "type mismatch" in (other / "Audit.log").read_text().lower(), (other / "Audit.log").read_text()
+
+    def composed(self) -> None:
+        """Handlers, generic functions, steps and refinements of one model, in one claim in the places of the source."""
+        run = self.run
+        mail = dict(copies=[dict(function="count", name="count<0..=1>"), dict(function="map_seq", name="map_seq<0..=1, Int>")],
+                    idle=[])
+        plain = dict(copies=[dict(function="total", name="total<Int>")], idle=[])
+        net = lambda at, name="Slot": dict(position=at, effect="Net", handler=name)  # noqa: E731
+        clock = lambda at: dict(position=at, effect="Clock", handler="Wrap")  # noqa: E731
+        steps = lambda at, *names: dict(position=at, names=list(names))  # noqa: E731
+        holds, fails, left, fair = "selected", "selected", "selected open", "fair open"
+        full, less, bounded = "verified-full", "verified-projected", [["step_constraints", 3]]
+        for source, model, status, handlers, stepped, requests, failure, length, constraints in [
+                (MAIL, "hg", full, [net(0), clock(1)], None, [], None, 0, []),
+                (MAIL, "hg_false", "refuted", [net(0), clock(1)], None, [], {"predicateFalse": {"slot": 2}}, 3, []),
+                (MAIL, "hr", full, [net(0), clock(2)], None, [holds], None, 0, []),
+                (MAIL, "hgr", full, [clock(1), net(3, "Bag")], steps(5, "grows", "counts"), [holds, holds], None, 0, []),
+                (MAIL, "one_fails", "refuted", [net(0), clock(3)], None, [fair, fails, left], failing("Step", 4, 1), 3, []),
+                (MAIL, "one_open", less, [net(0), clock(3)], None, [holds, fair], None, 0, []),
+                (MAIL, "steps_false", "refuted", [net(0), clock(1)], steps(4, "grows", "posts"), [],
+                 {"stepPropertyFalse": {"slot": 1}}, 3, []),
+                (MAIL, "bounded", "verified-full-constrained", [net(0), clock(2)], steps(5, "counts"), [holds], None, 0, bounded),
+                (MAIL, "excluded_edge", "refuted", [net(0), clock(2)], steps(5, "early"), [], STEP_SLOT, 3, bounded),
+                (MAIL, "asks_nothing", full, [net(0), clock(1)], None, [], None, 0, []),
+                (PLAIN, "grows", full, None, steps(3, "heavier"), [holds], None, 0, []),
+                (PLAIN, "without", full, None, steps(3, "heavier"), [], None, 0, []),
+                (PLAIN, "other", "refuted", None, steps(3, "heavier"), [left, fails], failing("Step", 4, 1), 2, []),
+                (PLAIN, "again", full, None, steps(3, "heavier"), [holds], None, 0, [])]:
+            open_ = [said for said in requests if said.endswith(" open")]
+            found = run(source, model, status, *([CONSENT] if open_ else []))
+            assert (found.get("handlers"), found["generics"]) == (handlers, mail if source == MAIL else plain), found
+            assert (found.get("step_properties"), said_of(found)) == (stepped, requests), found
+            assert (found.get("failure"), found.get("states", 0)) == (failure, length), found
+            scope = found.get("scope", dict(omitted=[], constraints=[], pending=[]))
+            assert scope["constraints"] == constraints and len(scope["pending"]) == len(open_), found
+            assert scope["omitted"] == ([["refines", 4]] if open_ else []), found
+        bag = [clock(1), net(3, "Bag")]
+        self.tampered("a request that fails, as another", "result['failure']['refinementStep']['index'] = 2",
+                      "refinement drift", MAIL, "one_fails")
+        self.tampered("the open request as decided", "result['refinements'][1]['open'] = False", "refinement drift",
+                      MAIL, "one_open")
+        self.tampered("one step property less", "result['step_properties']['names'].pop()", "step property drift", MAIL, "hgr")
+
+        job, inputs = self.job("composed", MAIL, "hgr")
+        check.prove(self.lean, self.lib, job, inputs)
+        audit = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert audit()["status"] == full
+        good = dict(origin="Job.origin", idle="[]", bound='[⟨"Clock", "Wrap", 1⟩, ⟨"Net", "Bag", 3⟩]',
+                    steps="sourceListing%", asked="sourceStandings%")
+
+        def forge(**edit: str) -> None:
+            text = ("ComposeStatementV11.Claim {origin} Job.model .finite {idle} {bound} .Full [] {steps} {asked} "
+                    "(ComposeStatementV11.pendingOf Job.normal Job.model .finite .safe) .safe").format(**dict(good, **edit))
+            (job / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.verified\n")
+            check.compile_module(self.lean, self.lib, job, "Forged")
+
+        forge()
+        for name, edit in [("the places of the normal form for the steps", dict(steps="listing%")),
+                           ("the places of the normal form for the requests", dict(asked="standings%")),
+                           ("no steps", dict(steps="none")), ("no requests", dict(asked="[]")),
+                           ("a handler less", dict(bound='[⟨"Net", "Bag", 3⟩]')),
+                           ("another handler", dict(bound=good["bound"].replace("Bag", "Slot"))),
+                           ("the handlers at each other's places", dict(bound='[⟨"Clock", "Wrap", 3⟩, ⟨"Net", "Bag", 1⟩]')),
+                           ("a function that is not idle", dict(idle='["count"]')),
+                           ("the normal form for the source", dict(origin="Job.subject"))]:
+            self.rejected(name, "Forged failed", lambda edit=edit: forge(**edit))
+            assert "mismatch" in (job / "Forged.log").read_text().lower(), (name, (job / "Forged.log").read_text())
+        packet = json.loads((job / "packet.json").read_text())
+        assert (packet["handlers"], packet["steps"]["position"]) == (bag, 5), packet
+        for name, edit in [("no handlers", dict(handlers=None)), ("no generics", dict(generics=None)),
+                           ("the steps at another place", dict(steps=dict(packet["steps"], position=3))),
+                           ("a request at another place", dict(refinements=[dict(e, position=4) for e in packet["refinements"]])),
+                           ("no requests", dict(refinements=None)), ("no steps", dict(steps=None))]:
+            (job / "packet.json").write_text(json.dumps(dict(packet, **edit), separators=(",", ":"), ensure_ascii=False))
+            self.rejected(name, "Audit failed", audit)
+            why = "a claim about everything without the step properties" if name == "no steps" else "evidence drift"
+            assert why in (job / "Audit.log").read_text(), (name, (job / "Audit.log").read_text())
+
+    def fair(self) -> None:
+        """The requests whose specs state a fairness: each holds, fails on a behavior or on a step, or stays open."""
+        run = self.run
+        holds, fails, left, plain = "fair", "fair", "fair open", "selected open"
+        full, less, shut = "verified-full", "verified-projected", [["fairness", 2]]
+        clause = lambda at, index=0, position=3: {"fairnessFalse": dict(position=position, index=index, clause=at)}  # noqa: E731
+        sway, open_ = dict(back=0, states=[dict(x=0), dict(x=1)]), [["fairness", 2], ["refines", 3]]
+        for model, status, requests, failure, lasso, omitted in [
+                ("arrives", full, [holds], None, None, []), ("named", full, [holds], None, None, []),
+                ("closing", full, [holds], None, None, []), ("pairs", full, [holds], None, None, []),
+                ("bound", full, [holds], None, None, []), ("asked", full, [holds], None, None, []),
+                ("cycle", "refuted", [fails], clause(0), sway, []), ("strong_goal", "refuted", [fails], clause(0), sway, []),
+                ("each", "refuted", [fails], clause(1), sway, []),
+                ("idle", "refuted", [fails], clause(0, position=2), dict(back=None, states=[dict(x=0)]), []),
+                ("several", "refuted", [fails, plain, left], clause(0), sway, open_),
+                # A start or a step that is none of the spec says nothing of any behavior.
+                ("wrong_step", "refuted", [fails], failing("Step", 3), None, shut),
+                ("wrong_start", "refuted", [fails], failing("Start", 3), None, shut),
+                # A clause of the model that stands for nothing is one that the claim does not cover.
+                ("nothing_model", less, [holds], None, None, shut)]:
+            found = run(FAIRLY, model, status, *([CONSENT] if omitted else []))
+            assert said_of(found) == requests and found.get("failure") == failure, found
+            assert found["fair"].get("lasso") == lasso, found
+            assert [e["open"] for e in found["fair"]["requests"]] == [said.endswith(" open") for said in requests], found
+            assert [k for k, _ in found.get("scope", dict(omitted=[]))["omitted"]] == [k for k, _ in omitted], found
+        assert run(FAIRLY, "nothing_model", "unverified")["reason"] == "projection consent required"
+        assert run(FAIRLY, "asked", full)["temporal"]["properties"] == judged(True, position=5)
+        # Lean has no meaning for these, or no fair behavior goes on. An older claim leaves the request open.
+        for model in ["nothing_goal", "faulty_goal", "faulty_domain", "faulty_map", "viewed", "viewed_model", "trapped", "constrained"]:
+            found = run(FAIRLY, model, less, CONSENT)
+            assert said_of(found) == [left] and "fair" not in found and found["scope"]["omitted"] == open_, found
+        assert run(FAIRLY, "state_first", "refuted", CONSENT)["failure"] == SLOT
+        assert run(FAIRLY, "endless", "unverified")["reason"].startswith("engine refused: ")
+        # One clause for each process, of the model and of the spec.
+        for model, status, requests, failure in [("every", full, [holds, holds], None), ("some_process", full, [holds, holds], None),
+                                                 ("one", "refuted", [fails, left], clause(1, position=5))]:
+            found = run(PROCS, model, status, CONSENT)
+            assert (said_of(found), found.get("failure")) == (requests, failure), found
+            assert len(found["fair"]["requests"][0]["standing"]["selected"]) == 2, found
+
+        fair, drift = "result['fair']", "fairness drift"
+        for name, edit, why in [
+                ("a stale digest", f"{fair}['request'] = '0' * 64", "stale fairness receipt"),
+                ("a loop past the end", f"{fair}['lasso']['back'] = 7", "lasso drift"), ("no lasso", f"del {fair}['lasso']", "lasso drift"),
+                ("another clause", "result['failure']['fairnessFalse']['clause'] = 1", drift),
+                ("a behavior as a step", "result['failure'] = dict(refinementStep=dict(position=3, index=0)); "
+                 f"del {fair}['lasso']; result['scope']['omitted'] = [['fairness', 2]]",
+                 "engine disagrees: it does not find that refinement 0 fails so"),
+                ("no word on the fairness", f"del {fair}", "refinement drift"),
+                ("a failure as a proof", f"del {fair}['lasso'], result['failure'], result['states'], result['scope']; "
+                 "result['status'] = 'verified-full'", "engine disagrees: it does not find that refinement 0 holds")]:
+            self.tampered(name, edit, why, FAIRLY, "cycle")
+        self.tampered("a gap as a proof", f"{fair}['requests'][0]['standing'] = 'constrained'", drift, FAIRLY, "arrives")
+
+    def fair_boundary(self) -> None:
+        """Break the evidence about a fair request, and what the packet says of it."""
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+            assert why in (job / "Audit.log").read_text().lower(), (name, (job / "Audit.log").read_text()[:2000])
+            (job / "audited.json").unlink(missing_ok=True)
+
+        def write(job: Path, name: str, data: dict) -> None:
+            (job / name).write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+        def proposed(name: str, model: str, route: str) -> tuple[Path, dict]:
+            job, inputs = self.job(name, FAIRLY, model, engine=self.exported(FAIRLY, model))
+            plan = json.loads((job / "plan.json").read_text())
+            assert (plan["fair"], plan["route"]) == (True, route), (name, plan)
+            check.prove(self.lean, self.lib, job, inputs)
+            return job, inputs
+
+        def packets(job: Path, inputs: dict, edits: list) -> None:
+            packet = json.loads((job / "packet.json").read_text())
+            for name, edit in edits:
+                write(job, "packet.json", dict(packet, **edit(packet)))
+                refused(f"packet, {name}", job, inputs, "evidence drift")
+            write(job, "packet.json", packet)
+
+        # A clause that fails on a behavior.
+        job, inputs = proposed("clause", "each", "clause")
+        good = json.loads((job / "clause.json").read_text())
+        entry = good["requests"]["3.0"]
+        loop = entry["lasso"]
+        for name, edit, why in [
+                ("the clause that it keeps", dict(entry, clause=0), "(kernel)"), ("no such clause", dict(entry, clause=2), "(kernel)"),
+                ("a loop that stutters", dict(entry, lasso=dict(loop, back=None)), "(kernel)"),
+                ("only the start", dict(entry, lasso=dict(states=loop["states"][:1], back=None)), "(kernel)")]:
+            write(job, "clause.json", dict(good, requests={"3.0": edit}))
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(f"clause, {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert why in (job / "Verify.log").read_text(), (name, (job / "Verify.log").read_text()[:2000])
+        write(job, "clause.json", good)
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        packets(job, inputs, [
+            ("a stale digest", lambda p: dict(fair=dict(p["fair"], request="0" * 64))),
+            ("no loop", lambda p: dict(fair=dict(p["fair"], lasso=None))),
+            ("nothing about the fairness", lambda p: dict(fair=None)),
+            ("another clause", lambda p: dict(failure={"fairnessFalse": dict(position=3, index=0, clause=0)})),
+            ("no failure", lambda p: dict(failure=None))])
+        for extra, why in [("cert", "two certificates"), ("fair", "proofs beside a lasso")]:
+            write(job, f"{extra}.json", good)
+            refused(f"a clause and {extra}.json", job, inputs, why)
+            (job / f"{extra}.json").unlink()
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["failure"] == {
+            "fairnessFalse": dict(position=3, index=0, clause=1)}
+
+        # A request that holds, beside a property that does.
+        job, inputs = proposed("kept", "asked", "whole")
+        good = json.loads((job / "fair.json").read_text())
+        proof = good["requests"]["3.0"]["proof"]
+        assert {"ways", "stations", "images", "graphs"} <= set(proof), list(proof)
+        other = self.home / "jobs" / "kept-broken"
+        for field in ("ways", "stations", "images", "graphs"):
+            shutil.copytree(job, other)
+            for made in other.glob("*.olean"):
+                made.unlink()
+            write(other, "fair.json", dict(good, requests={"3.0": dict(proof=dict(proof, **{field: proof[field][1:]}))}))
+            try:
+                check.prove(self.lean, self.lib, other, dict(inputs))
+            except check.Refusal as error:
+                failed = re.fullmatch(r"(Subject|Keep) failed", str(error))
+                assert failed, (field, error)
+                print(f"a proof without one of its {field}", "rejected:", error, flush=True)
+            else:
+                raise AssertionError(field)
+            shutil.rmtree(other)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        (job / "audited.json").unlink()
+        packets(job, inputs, [
+            ("a stale digest", lambda p: dict(fair=dict(p["fair"], request="0" * 64))),
+            ("an open request", lambda p: dict(fair=dict(p["fair"], requests=[dict(e, open=True) for e in p["fair"]["requests"]]))),
+            ("a fairness less", lambda p: dict(fair=dict(p["fair"], fairness=p["fair"]["fairness"][:1]))),
+            ("nothing about the fairness", lambda p: dict(fair=None)), ("nothing about the property", lambda p: dict(temporal=None))])
+        # Without the evidence of the fairness the job is about an older claim, which this theorem is not.
+        (job / "fair.json").rename(job / "aside.json")
+        refused("a proof without its evidence", job, inputs, "mismatch")
+        (job / "aside.json").rename(job / "fair.json")
+        for name, claim in [
+                ("the statement about the properties", "TemporalStatementV11.Claim Job.subject Job.model .Full [] none standings% "
+                 "(TemporalStatementV11.pendingOf Job.subject Job.model (.holds [⟨5, 0⟩])) answers% (.holds [⟨5, 0⟩])"),
+                ("no request", "FairRefineStatementV11.Claim Job.subject Job.model .Full [] none standings% fairs% "
+                 "(FairRefineStatementV11.pendingOf Job.subject Job.model (.holds [⟨5, 0⟩] [])) answers% (.holds [⟨5, 0⟩] [])")]:
+            (job / "Forged.lean").write_text(f"import Verify\nexample : {claim} := Job.verified\n")
+            self.rejected(f"a claim, {name}", "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
+            assert "mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        # The module that finds proofs may not be under one.
+        text = (job / "Verify.lean").read_text()
+        inputs["Verify.lean"] = ("import V11FairRefineSearch\n" + text).encode()
+        (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        refused("the search for fair requests imported", job, inputs, "second reader or search under")
+        inputs["Verify.lean"] = text.encode()
+        (job / "Verify.lean").write_text(text)
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # Lean finds this one against the word that it holds. The job is about what it finds, for the binary to withhold.
+        lied, _ = self.job("lied", FAIRLY, "cycle", engine=dict(self.exported(FAIRLY, "cycle"), fair=["holds"]))
+        assert json.loads((lied / "packet.json").read_text())["failure"] == {
+            "fairnessFalse": dict(position=3, index=0, clause=0)}
+
+    def fair_corpus(self) -> None:
+        """The checks of a closure with many states are modules of their own, one of the corpus here."""
+        found = self.run(PAR, "mc", "verified-full")
+        assert said_of(found) == ["fair"] and len(found["fair"]["fairness"]) == 2, found
 
     def floats(self) -> None:
         """IEEE 754 by its bits, from the engine's wires to the kernel. No JSON number stands for a float."""
@@ -2326,7 +2616,7 @@ example : Report.eligible "m" [] none = false := by decide
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
         rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 23
+        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 24
         for row in rows:
             text = "\n".join([(ROOT / row["entry"]).read_text(),
                               *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
@@ -2411,7 +2701,7 @@ example : Report.eligible "m" [] none = false := by decide
                 ("relabeled", "one_proc", "one_proc", ["packet"], dict(strategy="symbolic"), "evidence drift"),
                 ("renamed", "one_proc", "one_proc", ["packet"], dict(semantics="v1.0.1"), "unknown semantics v1.0.1")]:
             job, inputs = self.job(attack, LOST, original)
-            shutil.copyfile(jobs[donor] / "Verify.olean", job / "Verify.olean")
+            self.lend(jobs[donor], job)
             for name in files:
                 data = json.loads((jobs[donor] / f"{name}.json").read_bytes())
                 (job / f"{name}.json").write_text(json.dumps(dict(data, **edit), separators=(",", ":")))
@@ -2491,7 +2781,8 @@ def main(binary: Path, dump: Path) -> None:
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
-                  exercise.generics, exercise.floats, exercise.temporal, exercise.temporal_receipts,
+                  exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
+                  exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:

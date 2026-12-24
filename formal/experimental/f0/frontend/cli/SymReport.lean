@@ -1,6 +1,7 @@
 import Report
 import V11Load
 import SymEdge
+import SymRefine
 
 /-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
 list. The kernel checks each against its own reading of the graph (`AroundC`). -/
@@ -17,5 +18,7 @@ elab "initOf%" : term => do elabTerm (← `(initPlace% "graph.json" $(← name):
 elab "askedOf%" : term => do elabTerm (← `(asked% "graph.json" $(← name):str)) none
 /-- The step properties and the table that they run on, without its starts. -/
 elab "judgedOf%" : term => do elabTerm (← `(judged% "graph.json" $(← name):str)) none
+/-- One request that the claim covers, by its place among them, with the table that it runs on. -/
+elab "refinedOf% " i:num : term => do elabTerm (← `(refined% "graph.json" $(← name):str $i:num)) none
 
 end Report

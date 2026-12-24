@@ -1,10 +1,12 @@
 import V11RefineFast
 import V11TemporalFast
+import V11FairRefineQuote
 import V11AssumeFast
-import V11HandleQuote
-import V11SpecializeQuote
+import V11ComposeQuote
 import CanonicalQuote
 import LanguageStatementV11
+import ComposeStatementV11
+import FairRefineStatementV11
 import TemporalStatementV11
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
@@ -18,13 +20,15 @@ deriving instance ToJson for F0.V11.StepFailure
 deriving instance ToJson for F0.V11.Listing
 deriving instance ToJson for F0.V11.Occurrence
 
-/-- What fails: a state, the last step of a trace, a request of `refines` where a trace ends, or a property on a
-    behavior that ends in a loop. Each kind has slots of its own. -/
+/-- What fails: a state, the last step of a trace, a request of `refines` where a trace ends, a property on a
+    behavior that ends in a loop, or on one a clause of the fairness that a request asks for. Each kind has slots of
+    its own. -/
 inductive Fault where
   | state (failure : SourceSem.Failure)
   | step (failure : F0.V11.StepFailure)
   | map (failure : F0.V11.RefineFailure)
   | property (at_ : Occurrence)
+  | clause (at_ : Occurrence) (place : Nat)
 
 instance : ToJson Fault where
   toJson
@@ -33,6 +37,8 @@ instance : ToJson Fault where
     | .map (.start k) => .mkObj [("refinementStart", toJson k)]
     | .map (.step k) => .mkObj [("refinementStep", toJson k)]
     | .property k => .mkObj [("propertyFalse", toJson k)]
+    | .clause k i => .mkObj [("fairnessFalse",
+        .mkObj [("position",k.position), ("index",k.index), ("clause",i)])]
 
 /-- The outcome with this failure. What the claim covers does not depend on the trace. A property that fails leaves
     the same requests open as a state that does (`TemporalStatementV11.Outcome.older`). -/
@@ -41,7 +47,7 @@ def outcome : Option Fault → RefineStatementV11.Outcome
   | some (.state f) => .violation [] f
   | some (.step f) => .stepViolation [] f
   | some (.map f) => .refinementViolation [] f
-  | some (.property _) => .violation [] .deadlock
+  | some (.property _) | some (.clause ..) => .violation [] .deadlock
 
 def gapText : SourceSem.Gap → String
   | .fuel => "fuel"
@@ -73,9 +79,18 @@ instance : ToJson Entry where
 def line (p : F0.Loading.Pending) : Nat × List String × List String :=
   (p.position, p.request.spec.segments.map (·.text), p.request.map.segments.map (·.text))
 
-def entries (asked : List Obligation) (failure : Option Fault) : List Entry := asked.map fun o =>
+/-- What a claim says of the requests whose specs state a fairness, and an outcome about some of them. -/
+structure Fairly where
+  fairs : FairRefineStatementV11.Fairs
+  answers : List (Occurrence × AskedT)
+  out : FairRefineStatementV11.Outcome
+
+def entries (asked : List Obligation) (failure : Option Fault) (fair : Option Fairly) : List Entry := asked.map fun o =>
   let (_, spec, map) := line o.request.pending
-  ⟨o.request.at_, spec, map, o.standing, !(outcome failure).decides o⟩
+  let left := match fair with
+    | some f => (FairRefineStatementV11.leaves f.out asked).any fun q => decide (q.at_ = o.request.at_)
+    | none => !(outcome failure).decides o
+  ⟨o.request.at_, spec, map, o.standing, left⟩
 
 /-- What becomes of an entry of `properties`. Every other word than `selected` leaves it open. -/
 instance : ToJson AskedT where
@@ -108,6 +123,38 @@ structure Temporal where
 instance : ToJson Temporal where
   toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null)]
 
+/-- A clause of a fairness for one choice of values of its binders: where the source writes it, and the values as
+    `V.toJson` has them. -/
+instance : ToJson F0.V11.Instance where
+  toJson i := .mkObj [("position",i.at_.position), ("index",i.at_.index), ("strong",i.strong),
+    ("names",toJson i.names), ("values",.arr (i.values.map F0.V11.V.toJson).toArray)]
+
+/-- What becomes of a request, by the fairness of its spec. Only a selected one is judged, by these clauses. -/
+instance : ToJson F0.V11.Owed where
+  toJson
+    | .plain _ => "plain"
+    | .selected goals => .mkObj [("selected", toJson goals)]
+    | .vacant ks => .mkObj [("vacant", toJson ks)]
+    | .constrained => "constrained"
+    | .reduced => "reduced"
+    | .unfair why => .mkObj [("unfair", gapText why)]
+    | .unsupported why => .mkObj [("unsupported", gapText why)]
+
+/-- What a claim says of the fair requests, for one request to this job (`Temporal.request`): each request of the
+    source, whether it is left open, and the clauses of the model's fairness. `lasso` is the behavior on which a
+    clause fails, as in `Temporal`. -/
+structure Fair where
+  request : String
+  owed : List (Occurrence × F0.V11.Owed × Bool)
+  model : List F0.V11.Instance
+  vacant : List Occurrence
+  lasso : Option Json
+
+instance : ToJson Fair where
+  toJson f := .mkObj [("request",f.request), ("requests",.arr (f.owed.map fun (k, o, left) =>
+      Json.mkObj [("position",k.position), ("index",k.index), ("standing",toJson o), ("open",left)]).toArray),
+    ("fairness",toJson f.model), ("vacant",toJson f.vacant), ("lasso",f.lasso.getD .null)]
+
 /-- Every property with what becomes of it, and an outcome about some of them. -/
 structure Judged where
   answers : List (Occurrence × AskedT)
@@ -134,14 +181,14 @@ instance : ToJson Generics where
   toJson g := .mkObj [("copies",toJson (g.copies.map fun i =>
       Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)]
 
-/-- `handlers` has the bindings of a model that binds its effects, and is null for any other. The scope is then that
-    of the source and not that of the normal form. `generics` has the copies for a source with generic functions or
+/-- `handlers` has the bindings of a model that binds its effects, and is null for any other. Every place is one of
+    the source and none is one of the normal form (`sourced`). `generics` has the copies for a source with generic functions or
     closures that no other reading has a meaning for, and is null for any other.
     `steps` is the setting `step_properties` if the claim covers it. Then `scope` does not list it as
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
-    is null for any other claim. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
+    is null for any other claim. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. -/
 structure Packet where
   model : String
@@ -153,6 +200,7 @@ structure Packet where
   steps : Option F0.V11.Listing
   refinements : Option (List Entry)
   temporal : Option Temporal
+  fair : Option Fair
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -168,6 +216,8 @@ inductive Evidence where
   /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
       with it. -/
   | lasso
+  /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it. -/
+  | clause
   /-- An invariant over symbolic states. There is no certificate of states. -/
   | symbolic
 
@@ -190,6 +240,8 @@ inductive Route where
   | map
   /-- `V11TemporalCert`: a fair behavior that ends in a loop, in one piece. -/
   | lasso
+  /-- `V11FairRefineCert`: such a behavior for a clause of a request's fairness. -/
+  | clause
   /-- `SymInduct`: no state is listed. -/
   | symbolic
   deriving BEq
@@ -203,19 +255,22 @@ def Route.name : Route → String
   | .edge => "edge"
   | .map => "map"
   | .lasso => "lasso"
+  | .clause => "clause"
   | .symbolic => "symbolic"
 
 /-- Up to about 32 states both ways to replay a closure cost the same. Past that slots need less
     time and far less memory. If the claim is about steps too (`steps`), for step properties or for
-    `refines`, the trace of a failing state is read as one within constraints, of which there may be none. -/
-def route (evidence : Evidence) (scope : Scope) (steps failed : Bool) (states : Nat) : Route :=
+    `refines`, the trace of a failing state is read as one within constraints, of which there may be none. The
+    proof that a fair request holds looks states up in a tree, so its closure is always one (`fair`). -/
+def route (evidence : Evidence) (scope : Scope) (steps failed : Bool) (states : Nat) (fair : Bool := false) : Route :=
   let held := !scope.constraints.isEmpty
   match evidence, failed with
   | .symbolic, _ => .symbolic
   | .edge, _ => .edge
   | .map, _ => .map
   | .lasso, _ => .lasso
-  | .replay, false => if states ≤ 32 then .whole else if held then .slotsC else .slots
+  | .clause, _ => .clause
+  | .replay, false => if fair || states ≤ 32 then .whole else if held then .slotsC else .slots
   | .replay, true => if states ≤ 1 then .whole else if held || steps then .spansC else .spans
 
 /-- `steps` says whether the claim covers the step properties. If not, they are an omission. -/
@@ -237,6 +292,31 @@ def scopeT (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Ob
   ⟨TemporalStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left j.answers j.out,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
+/-- The scope of a claim that decides a fair request. It covers all that one about a property does. -/
+def scopeF (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (f : Fairly) : Scope :=
+  let left := FairRefineStatementV11.leaves f.out asked
+  ⟨FairRefineStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left f.answers f.fairs.vacant f.out,
+    SourceStatementV11.slots filters, left.map (line ·.pending)⟩
+
+/-- What `check.py` staged from the registry of symbolic hints. It says which proof to attempt.
+    It says nothing about the model. -/
+structure Attempt where
+  model : String
+  /-- The model of `hint_graph.json` whose invariants are the hint. -/
+  hint : String
+  options : List String
+  deriving FromJson
+
+def attempt : IO (Option Attempt) := do
+  IO.ofExcept (Json.parse (← IO.FS.readFile "symbolic.json") >>= fromJson?)
+
+/-- Whether the registry asks for a proof about the steps as well. Without this option the writer
+    leaves the step properties alone, and the claim must list them as omitted. -/
+def Attempt.judges (a : Attempt) : Bool := a.options.any (·.startsWith "edges=")
+
+/-- The same for the requests of `refines`. Without this option the claim must leave all of them open. -/
+def Attempt.maps (a : Attempt) : Bool := a.options.any (·.startsWith "maps=")
+
 /-- The graph of the source. -/
 def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
 def model : IO String := IO.FS.readFile "model"
@@ -245,10 +325,9 @@ def model : IO String := IO.FS.readFile "model"
 inductive Form where
   /-- `readC` has to read the source as it is. -/
   | ordinary
-  /-- The model binds effects, and `readC` has to read its normal form. -/
-  | handled (normal : F0.V11.Handle.Normal)
-  /-- The file has generic functions or closures, and `readC` has to read its first-order form. -/
-  | generic (normal : F0.V11.Specialize.Normal)
+  /-- The model binds effects, or its file has generic functions or closures, or both. `readR` has to read the one
+      normal form of `compose`. -/
+  | composed (normal : F0.V11.Compose.Normal)
   /-- The model has no states, only assumptions. -/
   | assumptions (context : F0.V11.AssumeContext)
 
@@ -259,21 +338,21 @@ def binds (g : Surface.Graph) (model : String) : Bool :=
 /-- A refusal is about a model that can have a claim of one form only, and has none. A model of the ordinary form
     is refused later, if at all. -/
 def formOf (g : Surface.Graph) (model : String) : Except F0.V11.Refusal Form :=
-  if binds g model && LanguageStatementV11.apart g model then
-    match F0.V11.Handle.normalize g model with
-    | .ok n => .ok (.handled n)
+  let composed := fun (_ : Unit) => match F0.V11.Compose.compose g model with
+    | .ok n => .ok (.composed n)
     | .error why => .error (.admission why)
+  -- A file with generic functions beside a local spec has no canonical program at all.
+  let copied := fun (_ : Unit) =>
+    if g.files.all F0.V11.Specialize.plainFile || !LanguageStatementV11.unhandled g model then .ok .ordinary
+    else composed ()
+  if binds g model && LanguageStatementV11.apart g model then composed ()
   else match F0.V11.readA g model with
     | .ok c => .ok (.assumptions c)
     | .error why => match F0.V11.canonical g model with
-      | .error _ => .ok .ordinary
+      | .error _ => copied ()
       | .ok (_, _, _, es) => match F0.V11.asks es with
         -- It has states, or nothing to check.
-        | .error why => if !why.startsWith "no " then .error (.admission why)
-          else if g.files.all F0.V11.Specialize.plainFile || !LanguageStatementV11.unhandled g model then .ok .ordinary
-          else match F0.V11.Specialize.specialize g model with
-            | .ok n => .ok (.generic n)
-            | .error why => .error (.admission s!"generics: {why}")
+        | .error why => if !why.startsWith "no " then .error (.admission why) else copied ()
         | .ok _ => .error why
 
 def form : IO Form := do
@@ -281,53 +360,69 @@ def form : IO Form := do
   | .ok f => return f
   | .error _ => throw (IO.userError "a source without a claim")
 
-/-- The graph that the states of a claim are about: the source, its normal form, or its first-order form. -/
-def input : IO Surface.Graph := do
+/-- The normal form, if the claim is about the source by way of one. -/
+def composed : IO (Option F0.V11.Compose.Normal) := do
   match ← form with
-  | .handled n => return n.graph
-  | .generic n => return n.graph
-  | _ => source
+  | .composed n => return some n
+  | _ => return none
+
+/-- The graph that the states of a claim are about: the source or its normal form. -/
+def input : IO Surface.Graph := do
+  match ← composed with
+  | some n => return n.graph
+  | none => source
 
 def context : IO F0.V11.Context := do
   match F0.V11.readC (← input) (← model) with
   | .ok c => return c
   | .error _ => throw (IO.userError "the model has no meaning")
 
-/-- The same scope with its settings at their places in the source. A first-order form has them where the source does
-    (`Specialize.settings`). -/
+private def placed {α} (what : String) : Option α → IO α
+  | some x => return x
+  | none => throw (IO.userError s!"{what} has no place in the source")
+
+/-- The same scope with everything at its place in the source, as `ComposeStatementV11.Placed` has it. -/
 def settled (s : Scope) : IO Scope := do
-  match ← form with
-  | .handled n =>
-    let some omitted := s.omitted.mapM n.locate | throw (IO.userError "an omitted setting has no place")
-    let some constraints := s.constraints.mapM n.locate | throw (IO.userError "a constraint has no place")
-    return { s with omitted, constraints }
-  | _ => return s
+  let some n ← composed | return s
+  return ⟨← placed "an omitted setting" (s.omitted.mapM (ComposeStatementV11.omissionAt n)),
+    ← placed "a constraint" (s.constraints.mapM n.setting),
+    ← placed "a request" (s.pending.mapM fun (i, spec, map) => (n.position i).map (·, spec, map))⟩
+
+/-- The same packet with everything at its place in the source. The proposal and the audit both write this one. -/
+def sourced (p : Packet) : IO Packet := do
+  let some n ← composed | return p
+  let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
+  let failure ← match p.failure with
+    | some (.map f) => pure (some (.map (← placed "a failure" (n.failure f))))
+    | f => pure f
+  return { p with scope := ← settled p.scope, steps := ← placed "a setting" (ComposeStatementV11.listingAt n p.steps),
+                  refinements, failure }
 
 def handlers : IO (Option (List F0.V11.Handle.Binding)) := do
-  match ← form with
-  | .handled n => return some n.bindings
-  | _ => return none
+  return (← composed).bind fun n => n.handled.map (·.bindings)
 
+/-- The copies, if the first pass had anything to do. -/
 def generics : IO (Option Generics) := do
-  match ← form with
-  | .generic n => return some ⟨n.instances,n.idle⟩
-  | _ => return none
+  let some n ← composed | return none
+  if (← source).files.all F0.V11.Specialize.plainFile then return none
+  return some ⟨n.generic.instances,n.generic.idle⟩
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))
 
 def evidence : IO Evidence := do
-  let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map), ("lasso.json",.lasso)].filterM
+  let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map), ("lasso.json",.lasso),
+      ("clause.json",.clause)].filterM
     fun (name, _) => System.FilePath.pathExists name
   match there with
   | [] => return .symbolic
   | [(_, found)] => return found
   | _ => throw (IO.userError "two certificates")
 
-/-- The keys of the properties that a file has something for. -/
-def keys (path : String) : IO (List String) := do
+/-- The keys of the properties, or of the requests, that a file has something for. -/
+def keys (path : String) (field : String := "properties") : IO (List String) := do
   let j ← F0.V11.fileJson path
-  let .ok (.obj all) := j.getObjVal? "properties" | throw (IO.userError s!"{path}: properties")
+  let .ok (.obj all) := j.getObjVal? field | throw (IO.userError s!"{path}: {field}")
   return all.toList.map (·.1)
 
 /-- Every property of the source in its order, with what becomes of it. -/
@@ -361,6 +456,59 @@ def judged : IO (Option Judged) := do
     return some ⟨answers, .holds ks⟩
   | _ => if proofs then throw (IO.userError "proofs without a closure") else return none
 
+/-- Every request of the source with what the fairness of its spec makes of it, and the fairness of the model. -/
+def fairs : IO FairRefineStatementV11.Fairs := do
+  match F0.V11.rows (← input) (← model) with
+  | .ok (x, rs) => return FairRefineStatementV11.fairsOf x rs
+  | .error _ => throw (IO.userError "the fairness of the requests has no meaning")
+
+/-- The one request of `clause.json`, the place of the clause that fails among those that its spec asks for, and the
+    behavior on which it does. -/
+def clause : IO (Occurrence × Nat × Loop V) := do
+  let [key] ← keys "clause.json" "requests" | throw (IO.userError "a lasso is about one request")
+  let [(k, _)] := (← fairs).owed.filter (F0.V11.occurrenceKey ·.1 == key)
+    | throw (IO.userError "a lasso without a request")
+  return (k, ← F0.V11.requestEntry "clause.json" key "clause" fromJson?,
+    ← F0.V11.requestEntry "clause.json" key "lasso" F0.V11.Loop.ofJson)
+
+/-- What the evidence says of the fair requests: a clause of one fails (`clause.json`), a trace ends where one of
+    them does, or some hold (`fair.json`, beside a closed set of states). Else the claim is an older one, and leaves
+    all of them open. -/
+def fairly : IO (Option Fairly) := do
+  let proofs ← System.FilePath.pathExists "fair.json"
+  if (← composed).isSome then
+    if proofs || (← evidence) matches .clause then throw (IO.userError "fair requests of a normal form")
+    return none
+  match ← evidence with
+  | .clause =>
+    if proofs then throw (IO.userError "proofs beside a lasso")
+    let (k, i, l) ← clause
+    return some ⟨← fairs, ← answers, .refuted k i l⟩
+  | .map =>
+    if proofs then throw (IO.userError "proofs beside a trace")
+    let c ← F0.V11.refineCertificate "map.json"
+    let fairs ← fairs
+    unless fairs.owed.any fun x => decide (x.1 = c.failure.at_) && x.2.judged do return none
+    return some ⟨fairs, ← answers, .violation c.states c.failure⟩
+  | .replay =>
+    unless proofs do return none
+    if (← F0.V11.certificate "cert.json").failure.isSome then throw (IO.userError "proofs beside a trace")
+    let keys ← keys "fair.json" "requests"
+    let fairs ← fairs
+    let ks := (fairs.owed.map (·.1)).filter fun k => keys.contains (F0.V11.occurrenceKey k)
+    if ks.isEmpty || ks.length != keys.length then throw (IO.userError "a proof without a request")
+    let ps := match ← judged with
+      | some ⟨_, .holds ps⟩ => ps
+      | _ => []
+    return some ⟨fairs, ← answers, .holds ps ks⟩
+  | _ => if proofs then throw (IO.userError "proofs without a closure") else return none
+
+/-- What the packet says of the fair requests. `lasso` is the one of the evidence, by name. -/
+def fair (f : Fairly) (asked : List Obligation) (lasso : Option Json) : IO Fair := do
+  let left := FairRefineStatementV11.leaves f.out asked
+  return ⟨← IO.FS.readFile "request", f.fairs.owed.map fun (k, o) => (k, o, left.any fun q => decide (q.at_ = k)),
+    f.fairs.model, f.fairs.vacant, lasso⟩
+
 /-- What the packet says of the properties. `lasso` is the one of the evidence, by name. -/
 def temporal (j : Judged) (lasso : Option Json) : IO Temporal := do
   let left := TemporalStatementV11.leaves j.out j.answers
@@ -381,6 +529,9 @@ def shown : IO (Option Fault × Nat) := do
   | .lasso =>
     let (k, l) ← lasso
     return (some (.property k), l.states.length)
+  | .clause =>
+    let (k, i, l) ← clause
+    return (some (.clause k i), l.states.length)
   | .symbolic => return (none, 0)
 
 /-- The step properties that the claim of this job covers. The packet only says whether it does. Both
@@ -394,16 +545,16 @@ def steps : IO (Option F0.V11.Listing) := do
   | none => throw (IO.userError "no step properties to cover")
 
 /-- Every request with its standing, read from the source again, if the claim of this job has them. The packet
-    has no say in this. Only a symbolic proof has none, a claim that leaves the step properties out, and one about a
-    source with copies of its generic functions. A claim that decides a property always has them, also if there are
-    none. -/
+    has no say in this. A claim that leaves the step properties out has none, and neither has a symbolic proof if the
+    registry does not ask it for them. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  let judged := (← judged).isSome
-  if (plan.pending.isEmpty && !judged) || (← evidence) matches .symbolic || (← generics).isSome then return none
+  let all := (← judged).isSome || (← fairly).isSome || (← composed).isSome
+  if plan.pending.isEmpty && !all then return none
+  if (← evidence) matches .symbolic then unless (← attempt).any (·.maps) do return none
   let set ← IO.ofExcept (F0.V11.listing plan (← model))
   if set.isSome && (← steps).isNone then
-    if judged then throw (IO.userError "properties without the step properties")
+    if all then throw (IO.userError "a claim about everything without the step properties")
     return none
   match F0.V11.placed (← input) (← model) .finite with
   | .ok xs => return some (xs.map (·.1))
@@ -414,25 +565,14 @@ def claimed : IO Scope := do
   let (plan, filters) ← plan
   match ← asked with
   | none => return scope plan filters (← steps).isSome
-  | some os => match ← judged with
-    | some j => return scopeT plan filters os j
-    | none => return scopeOf plan filters os (← shown).1
+  | some os => match ← fairly, ← judged with
+    | some f, _ => return scopeF plan filters os f
+    | none, some j => return scopeT plan filters os j
+    | none, none => return scopeOf plan filters os (← shown).1
 
 /-- The requests as a packet lists them. It lists none if the model has none. -/
-def refinements (asked : Option (List Obligation)) (failure : Option Fault) : Option (List Entry) :=
-  (asked.filter (!·.isEmpty)).map (entries · failure)
-
-/-- What `check.py` staged from the registry of symbolic hints. It says which proof to attempt.
-    It says nothing about the model. -/
-structure Attempt where
-  model : String
-  /-- The model of `hint_graph.json` whose invariants are the hint. -/
-  hint : String
-  options : List String
-  deriving FromJson
-
-def attempt : IO (Option Attempt) := do
-  IO.ofExcept (Json.parse (← IO.FS.readFile "symbolic.json") >>= fromJson?)
+def refinements (asked : Option (List Obligation)) (failure : Option Fault) (fair : Option Fairly := none) :
+    Option (List Entry) := (asked.filter (!·.isEmpty)).map (entries · failure fair)
 
 /-- Whether the job may rest on a symbolic proof: the registry has a hint for this model, and no
     step constraint, for which there is no rule. -/
@@ -444,42 +584,62 @@ def eligible (model : String) (filters : List F0.V11.Filter) (a : Option Attempt
 elab "modelName%" : term => return toExpr (← model)
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
-elab "normalOf%" : term => do
-  let .handled n ← form | throwError "this model binds no effect"
-  return toExpr n
+private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do
+  let some n ← composed | throwError "this model has no normal form of its own"
+  return n
+elab "normalOf%" : term => return toExpr (← normal)
 /-- What of the source the verdict on the normal form covers. -/
 elab "sourceCoverage%" : term => do
-  let .handled n ← form | throwError "this model binds no effect"
-  let some scope := n.scope (← context).base.scope | throwError "a scope without a place in the source"
+  let some scope := (← normal).scope (← context).base.scope | throwError "a scope without a place in the source"
   return toExpr scope
-elab "genericOf%" : term => do
-  let .generic n ← form | throwError "this source needs no copies"
-  return toExpr n
-elab "copies%" : term => do
-  let some g ← generics | throwError "this source needs no copies"
-  return toExpr g.copies
-elab "idle%" : term => do
-  let some g ← generics | throwError "this source needs no copies"
-  return toExpr g.idle
-elab "bindings%" : term => do
-  let some bs ← handlers | throwError "this model binds no effect"
-  return toExpr bs
+elab "idle%" : term => return toExpr (← normal).generic.idle
+elab "bindings%" : term => return toExpr (← normal).bindings
+private def readable {α} (what : String) : Except F0.V11.Refusal α → Elab.Term.TermElabM α
+  | .ok c => return c
+  | .error (.admission why) => throwError "{what}: {why}"
+  | .error _ => throwError "{what}: no meaning"
 /-- `steppedOf% c`: the step properties of the model, over its context `c`. -/
 elab "steppedOf% " c:term : term => do
-  let s ← F0.V11.stepContextFile "graph.json" (← model)
+  let s ← readable "step properties" (F0.V11.readS (← input) (← model))
   return mkApp4 (mkConst ``F0.V11.StepContext.mk) (← Elab.Term.elabTerm c (some (mkConst ``F0.V11.Context)))
     (toExpr s.table) (toExpr s.setting) (toExpr s.properties)
 /-- `mappedOf% s`: the requests of the model and what the judged ones run, over its steps `s`. -/
 elab "mappedOf% " s:term : term => do
-  let c ← F0.V11.refineContextFile "graph.json" (← model) .finite
+  let c ← readable "refinement" (F0.V11.readR (← input) (← model) .finite)
   return mkApp3 (mkConst ``F0.V11.RefineContext.mk)
     (← Elab.Term.elabTerm s (some (mkConst ``F0.V11.StepContext))) (toExpr c.standings) (toExpr c.refined)
 /-- `judgingOf% r`: the properties and the fairness of the model, beside what `r` says of its refinements. -/
 elab "judgingOf% " r:term : term => do
-  let c ← F0.V11.temporalContextFile "graph.json" (← model)
+  let c ← readable "properties" (F0.V11.readT (← input) (← model))
   return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
     (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext))) (toExpr c.fairness) (toExpr c.standings)
     (toExpr c.judged)
+/-- `fairOf% r`: the fairness of the model and of the specs, beside what `r` says of the refinements. -/
+elab "fairOf% " r:term : term => do
+  let c ← readable "fair refinement" (F0.V11.readF (← input) (← model))
+  return mkAppN (mkConst ``F0.V11.FairContext.mk)
+    #[← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext)), toExpr c.model, toExpr c.standings, toExpr c.all,
+      toExpr c.judged]
+deriving instance ToExpr for FairRefineStatementV11.Fairs
+elab "fairs%" : term => return toExpr (← fairs)
+/-- What a claim about fair requests says that holds: the properties, and the requests. -/
+private def kept : Elab.Term.TermElabM (List Occurrence × List Occurrence) := do
+  let some ⟨_, _, .holds ps ks⟩ ← fairly | throwError "no fair request holds"
+  return (ps,ks)
+elab "keptProperties%" : term => return toExpr (← kept).1
+elab "keptRequests%" : term => return toExpr (← kept).2
+/-- The request at one of those places, and what it runs. -/
+elab "keptAt% " i:num : term => do
+  let some k := (← kept).2[i.getNat]? | throwError "no such request"
+  return toExpr k
+elab "keptOf% " i:num : term => do
+  let some k := (← kept).2[i.getNat]? | throwError "no such request"
+  let c ← readable "fair refinement" (F0.V11.readF (← input) (← model))
+  let some f := c.at_ k | throwError "a request that is not judged"
+  return toExpr f
+elab "clauseAt%" : term => return toExpr (← clause).1
+elab "clausePlace%" : term => return toExpr (← clause).2.1
+elab "clauseOn%" : term => return toExpr (← clause).2.2
 /-- Every property of the source, with what becomes of it. -/
 elab "answers%" : term => return toExpr (← answers)
 /-- The properties that hold, in the order of the source. -/
@@ -514,6 +674,16 @@ elab "scope%" : term => return scopeExpr (← claimed).omitted
 /-- The scope and the constraints at their places in the source. -/
 elab "sourceScope%" : term => return scopeExpr (← settled (← claimed)).omitted
 elab "sourceSlots%" : term => return toExpr (← settled (← claimed)).constraints
+/-- The step properties, the requests and the request that fails, likewise. -/
+elab "sourceListing%" : term => do
+  return toExpr (← placed "a setting" (ComposeStatementV11.listingAt (← normal) (← steps)))
+elab "sourceStandings%" : term => do
+  let some os ← asked | throwError "this claim lists no requests"
+  return toExpr (← placed "a request" ((os.map RefineStatementV11.Obligation.brief).mapM
+    (ComposeStatementV11.standingAt (← normal))))
+elab "sourceFailure%" : term => do
+  let some (.map f) := (← shown).1 | throwError "no request fails"
+  return toExpr (← placed "a failure" ((← normal).failure f))
 
 /-! ## Models without states
 
