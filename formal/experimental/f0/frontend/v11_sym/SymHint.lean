@@ -1620,6 +1620,9 @@ partial def pairing (q : Prog) (x : Ctx) (n : Nat) (ea eb : List Sv) (e : Core) 
   if inner.isSome then return inner
   celled q x n ea eb e
 
+/-- The greatest number, up to its sign, in the pattern of the images. -/
+def imageRoom : Int := 2 ^ 31
+
 /-- The cells of an image in the pattern, or what to ask first. -/
 def seatIn (c : Cube) (p : Image) (a : Sv) : Sx (List Sv) :=
   (fitting c p.shape a (Array.replicate p.cube.doms.length none)).bind fun σ =>
@@ -1641,8 +1644,11 @@ def narrowed (x : Ctx) (ws : List Want) : Make (Option (Move × List (Ctx × Opt
     if (best.map fun b => decide (alive < b.1)).getD true then best := some (alive, m, kids)
   return best.map (·.2)
 
+/-- A case without a step of the spec, and the questions that led to it, first one first. -/
+abbrev Lost := Ctx × List Move
+
 /-- How the spec gets from an image `a` to `b`, or to `b` from nothing: the image stays, or a path of `act`. -/
-partial def leading (left : IO.Ref Nat) (lost : IO.Ref (Option Ctx)) (p : Prog) (env : List Sv) (act : Act)
+partial def leading (left : IO.Ref Nat) (lost : IO.Ref (Option Lost)) (trail : List Move) (p : Prog) (env : List Sv) (act : Act)
     (a : Option Sv) (b : Sv) (x : Ctx) : Make (Option (Case How)) := do
   let same := match a with
     | some a => x.cube.same sameDepth a b
@@ -1651,12 +1657,14 @@ partial def leading (left : IO.Ref Nat) (lost : IO.Ref (Option Ctx)) (p : Prog) 
   let wants ← IO.mkRef (match same with | .need w => [w] | _ => [])
   if let some ps ← path p x.cube wants (← IO.mkRef 100000) (x.cube.same sameDepth · b) [] budget env act false b.subterms
     then return some (.leaf (.path ps))
-  if (← left.get) == 0 then return none
+  if (← left.get) == 0 then
+    if (← lost.get).isNone then lost.set (some (x, trail.reverse))
+    return none
   left.modify (· - 1)
   match ← narrowed x (← wants.get) with
   | none =>
     if let some t ← close x then return some t.into
-    if (← lost.get).isNone then lost.set (some x)
+    if (← lost.get).isNone then lost.set (some (x, trail.reverse))
     return none
   | some (m, kids) =>
     let mut out := []
@@ -1664,13 +1672,25 @@ partial def leading (left : IO.Ref Nat) (lost : IO.Ref (Option Ctx)) (p : Prog) 
       match d with
       | some d => out := .move d [] :: out
       | none =>
-        let some t ← leading left lost p env act a b y | return none
+        let some t ← leading left lost (m :: trail) p env act a b y | return none
         out := t :: out
     return some (.move m out.reverse)
 
-/-- Cases of the context in which both images are known well enough for `go`. -/
-partial def viewing {α} (x : Ctx) (s t : Sv)
-    (go : Two → Ctx → Sv → Sv → List Sv → Make α) : Make (Case α) := do
+/-- The move is about the first `n` cells. -/
+def _root_.F0.V11.Sym.Move.within (n : Nat) : Move → Bool
+  | .split i => decide (i < n)
+  | .ask a => a.ts.all (·.2 < n)
+  | _ => false
+
+/-- Without the cells that the images got, for a message about the states. -/
+def Ctx.only (x : Ctx) (n : Nat) : Ctx :=
+  ⟨⟨x.cube.doms.take n, x.cube.facts.filter fun a => a.ts.all (·.2 < n)⟩, x.hyps⟩
+
+/-- Cases of the context in which both images are known well enough for `go`. The cells of the images forget what they
+have to do with the cells of the state. So if `go` finds nothing, the images are made again in the cases of the first
+question that it had about the state. -/
+partial def viewing {α} (what : String) (x : Ctx) (s t : Sv)
+    (go : Two → Ctx → Sv → Sv → List Sv → Make (Except Lost α)) : Make (Case α) := do
   let j ← job
   let some (r, p) := j.request | stop "no request" x
   let map := Core.call r.map [.var 0]
@@ -1678,30 +1698,35 @@ partial def viewing {α} (x : Ctx) (s t : Sv)
     match ← close x with
     | some t => pure t.into
     | none => stop what x
+  let into := fun (m : Move) (kids : List (Ctx × Option Move)) => .move m <$> kids.mapM fun (y, d) => match d with
+    | some d => pure (.move d [])
+    | none => viewing what y s t go
   let retry := fun (ws : List Want) (what : String) => do
     match ← narrowed x ws with
     | none => closed what
-    | some (m, kids) => .move m <$> kids.mapM fun (y, d) => match d with
-      | some d => pure (.move d [])
-      | none => viewing y s t go
+    | some (m, kids) => into m kids
   match ← pairing r.table x budget [s] [t] map with
   | none =>
     retry ([s, t].filterMap fun s => match sev r.table x.cube budget [s] map with | .need w => some w | _ => none)
       "the map has no value"
   | some (two, y, a, b) => match seatIn y.cube p b with
-    | .ok cells => .leaf <$> go two y a b cells
+    | .ok cells => match ← go two y a b cells with
+      | .ok l => pure (.leaf l)
+      | .error (z, trail) =>
+        let n := x.cube.doms.length
+        match trail.find? (·.within n) with
+        | some m => into m (← (m.cases j.T x).mapM fun y => do pure (y, ← dead y))
+        | none => stop what (Ctx.only z n)
     | .need w => retry [w] "an image does not fit the pattern"
     | .fault => closed "an image does not fit the pattern"
 
-/-- Without the cells that the images got, for a message about the states. -/
-def Ctx.only (x : Ctx) (n : Nat) : Ctx :=
-  ⟨⟨x.cube.doms.take n, x.cube.facts.filter fun a => a.ts.all (·.2 < n)⟩, x.hyps⟩
-
-def found {α} (x : Ctx) (what : String) (go : IO.Ref (Option Ctx) → Make (Option α)) : Make α := do
+def found {α} (go : IO.Ref (Option Lost) → Make (Option α)) : Make (Except Lost α) := do
   let lost ← IO.mkRef none
   match ← go lost with
-  | some t => pure t
-  | none => stop what (Ctx.only ((← lost.get).getD x) x.cube.doms.length)
+  | some t => return .ok t
+  | none =>
+    let some at_ ← lost.get | stop "a search without an end" ⟨⟨[], []⟩, []⟩
+    return .error at_
 
 def ruled {α} (x : Ctx) (s : Sv) (t : Case α)
     (check : Tables → Refined → Image → Ctx → Sv → Case α → Bool) : Make Bool := do
@@ -1711,17 +1736,16 @@ def ruled {α} (x : Ctx) (s : Sv) (t : Case α)
     | none => false
 
 def seeing : Goal Seen where
-  land := fun x s => viewing x s s fun two _ _ _ cells => pure ⟨two, cells⟩
+  land := fun x s => viewing "no image" x s s fun two _ _ _ cells => pure (.ok ⟨two, cells⟩)
   weight := fun t => 10 + Two.weight t.two
   holds := fun x s t => ruled x s t seenGoal
 
 def opening : Goal Opened where
-  land := fun x s => viewing x s s fun two y _ b cells => do
+  land := fun x s => viewing "a start that is none of the spec" x s s fun two y _ b cells => do
     let j ← job
     let some (r, _) := j.request | stop "no request" x
-    let path ← found x "a start that is none of the spec" fun lost => do
-      leading (← IO.mkRef j.limit) lost r.table [] (.call r.init []) none b y
-    pure ⟨two, cells, path.map fun | .path ps => ps | .same => []⟩
+    let path ← found fun lost => do leading (← IO.mkRef j.limit) lost [] r.table [] (.call r.init []) none b y
+    return path.map fun t => ⟨two, cells, t.map fun | .path ps => ps | .same => []⟩
   weight := fun t => 10 + Two.weight t.two + Case.weight (fun _ => 10) t.path
   holds := fun x s t => ruled x s t openedGoal
 
@@ -1730,10 +1754,10 @@ def moving : Goal Moved where
     let j ← job
     let some (r, _) := j.request | stop "no request" x
     let some (_, [s, t]) := p.fields x.cube | stop "a step is no pair" x
-    viewing x s t fun two y a b cells => do
-      let how ← found x "a step that is none of the spec" fun lost => do
-        leading (← IO.mkRef j.limit) lost r.table [a] (.call r.next [.var 0]) (some a) b y
-      pure ⟨two, cells, how⟩
+    viewing "a step that is none of the spec" x s t fun two y a b cells => do
+      let how ← found fun lost => do
+        leading (← IO.mkRef j.limit) lost [] r.table [a] (.call r.next [.var 0]) (some a) b y
+      return how.map fun t => ⟨two, cells, t⟩
   weight := fun t => 10 + Two.weight t.two + Case.weight (fun _ => 10) t.how
   holds := fun x s t => ruled x s t movedGoal
 
@@ -2079,8 +2103,12 @@ def main (args : List String) : IO UInt32 := do
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← match opts.maps, placedOf g model with
     | none, _ => pure []
-    | some n, .ok (_, rs) => if !rs.isEmpty && rs.all (·.at_.position == n) then pure rs else
+    | some n, .ok (ss, rs) => do
+      if let some (k, _) := ss.find? fun s => decide (s.2 ≠ .selected) then
+        throw (.userError s!"request {k.position}.{k.index} is not one that the finite route judges")
+      if rs.isEmpty || rs.any (·.at_.position != n) then
         throw (.userError s!"entry {n} of the model has no request that is judged")
+      pure rs
     | some _, .error e => throw (.userError e)
   let images ← placed.mapM fun r => do
     let .ok a := r.imageOf v | throw (.userError "the first start has no image")
@@ -2089,7 +2117,11 @@ def main (args : List String) : IO UInt32 := do
         (skeleton env opts.cap opts.span opts.seq opts.ints (.data r.image) a "image").run {} with
       | .ok r => pure r
       | .error e => throw (.userError e)
-    let cube : Cube := ⟨sk.doms.toList, sk.facts.toList⟩
+    -- The spec has to answer from every state of the pattern, so a number of an image has room for its sums.
+    let room := sk.doms.toList.zipIdx.flatMap fun (d, i) => match d with
+      | .int => [(⟨-imageRoom, [(-1, i)]⟩ : Atom), ⟨-imageRoom, [(1, i)]⟩]
+      | _ => []
+    let cube : Cube := ⟨sk.doms.toList, sk.facts.toList ++ room⟩
     let spec := { (← start_ "image") with
       c := ⟨{ c.base with prog := r.table }, []⟩, h := { shape, cube, q := r.table, preds := [] }, names := sk.names }
     let next ← guarded spec (acting running ⟨cube, []⟩ [] budget [shape] (.call r.next [.var 0]))

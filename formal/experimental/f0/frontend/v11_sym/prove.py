@@ -46,6 +46,7 @@ open F0.V11 F0.V11.Sym F0.V11.Loads SourceStatementV11
 """
 
 
+MAPS = ("image", "seen", "opened", "moved")  # the phases of the writer that are about a refinement
 TEMPLATE = "template"  # the hint model of a file in templates/, which is made for each target
 
 
@@ -68,7 +69,8 @@ def said(found: dict[str, Any]) -> str:
     what = (f"clause {lost['clause']} of {lost.get('name', 'invariant ' + str(lost['invariant']))} is lost" if lost
             else found["obligation"])
     where = " / ".join(found["branch"]) or "the source state"
-    weak = "a property fails or the hint is too weak" if found["phase"] == "edges" else "the hint is not inductive"
+    weak = {"edges": "a property fails or the hint is too weak"}.get(
+        found["phase"], "the map fails or the hint is too weak" if found["phase"] in MAPS else "the hint is not inductive")
     says = (f"counterexample to induction: {cti['why']}, so {weak}, which refutes no model" if cti
             else "no counterexample to induction found")
     return " ".join(f"{found['phase']}: {what} at {where}; {says}".split())

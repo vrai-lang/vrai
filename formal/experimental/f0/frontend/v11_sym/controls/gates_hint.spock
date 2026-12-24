@@ -1,0 +1,7 @@
+// invariants: State::at_start
+// For the models of gates.spock that hold. Every step leaves the constraints.
+impl State {
+    fn at_start(self) -> Bool {
+        1 <= self.x && self.x <= 2
+    }
+}

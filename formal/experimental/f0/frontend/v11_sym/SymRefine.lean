@@ -633,50 +633,62 @@ theorem MapCheck.answers {c h i r t} (ok : MapCheck c h i r t) : Answers r t.ima
       ⟨sat, fun _ m => by cases m⟩ ok.next
   · exact answers_good (ρ := fun _ => .bool false) nothing_valid ok.init
 
+/-- Every admitted state of the invariant has an image, and the spec answers from it. -/
+theorem MapCheck.looks {c : Context} {h : Hint} {i} {r : Refined} {t v} (ok : MapCheck c h i r t)
+    (admitted : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) : ∃ seen, r.look v = .ok seen := by
+  obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨ρ, sat, same⟩ := room_sat sat
+  rw [← same] at admitted preds ⊢
+  obtain ⟨ws, ran, each⟩ := filled_sound (seenGoal_sound ok.answers) (source_valid sat admitted preds) ok.seen
+  have one : run c.base.prog budget [h.shape.inst ρ] (.ret (.var 0)) = .done [h.shape.inst ρ] false := by
+    rw [show budget = 1022 + 2 from rfl]
+    rfl
+  cases one.symm.trans ran
+  exact each _ List.mem_cons_self
+
+/-- Every raw start maps to a start of the spec, also one that the constraints exclude. -/
+theorem MapCheck.opens {c : Context} {h : Hint} {i raw} {r : Refined} {t v} (ok : MapCheck c h i r t)
+    (ran : Loads.initial c.base.prog i = .done raw false) (m : v ∈ raw) : r.opens v = .ok true := by
+  obtain ⟨ws, ran', each⟩ := filled_sound (openedGoal_sound ok.answers) (nothing_valid (ρ := fun _ => .bool false))
+    ok.opened
+  cases ran.symm.trans ran'
+  exact each v m
+
+/-- Every raw step from an admitted state of the invariant is allowed, also one that the constraints exclude. -/
+theorem MapCheck.moves {c : Context} {h : Hint} {i} {r : Refined} {t v w} (ok : MapCheck c h i r t)
+    (admitted : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) (m : w ∈ c.base.edges v) :
+    r.moves ⟨v, w⟩ = .ok true := by
+  have seen := ok.looks admitted inv
+  obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨ρ, sat, same⟩ := room_sat sat
+  rw [← same] at admitted preds m seen ⊢
+  unfold Program.edges at m
+  split at m
+  · rename_i ws f l
+    obtain ⟨b, ran⟩ := look_ran l
+    obtain ⟨us, all, each⟩ := filled_sound (movedGoal_sound ok.answers) (source_valid sat admitted preds) ok.moved
+    have pairs : us = ws.map fun w => .con 0 [h.shape.inst ρ, w] := by
+      have := (paired_run ran).symm.trans all
+      injection this with e
+      exact e.symm
+    obtain ⟨i, a, b, e, good⟩ := each (.con 0 [h.shape.inst ρ, w])
+      (pairs ▸ List.mem_map_of_mem (mem_dedup.mp m))
+    cases e
+    exact good seen
+  · cases m
+
 /-- The request holds of a model whose starts `init` gives and whose states satisfy the invariant. -/
 theorem MapCheck.holds {c : Context} {h : Hint} {i raw} {r : Refined} {t} (ok : MapCheck c h i r t) {s : StepContext}
     (same : s.context = Loads.startAt c raw) (ran : Loads.initial c.base.prog i = .done raw false)
     (inside : ∀ v, (Loads.startAt c raw).Within v → h.Inv (tables c.base.prog h) v) : r.Holds s := by
-  have states : ∀ v, c.lets none v = .ok true ∧ h.Inv (tables c.base.prog h) v → ∃ seen, r.look v = .ok seen := by
-    rintro v ⟨admitted, ⟨_, sat, rfl⟩, preds⟩
-    obtain ⟨ρ, sat, same⟩ := room_sat sat
-    rw [← same] at admitted preds ⊢
-    obtain ⟨ws, ran, each⟩ := filled_sound (seenGoal_sound ok.answers) (source_valid sat admitted preds) ok.seen
-    have one : run c.base.prog budget [h.shape.inst ρ] (.ret (.var 0)) = .done [h.shape.inst ρ] false := by
-      rw [show budget = 1022 + 2 from rfl]
-      rfl
-    cases one.symm.trans ran
-    exact each _ List.mem_cons_self
   refine Refined.holds_within (fun v => c.lets none v = .ok true ∧ h.Inv (tables c.base.prog h) v)
-    (fun v w => ?_) (fun v m => ?_) states ?_
+    (fun v w => ?_) (fun v m => ?_) (fun v i => ok.looks i.1 i.2) fun v i w m => ?_
   · rw [same] at w
     exact ⟨lets_starts.symm.trans (within_lets w), inside v w⟩
   · rw [same] at m
-    obtain ⟨ws, ran', each⟩ := filled_sound (openedGoal_sound ok.answers) (nothing_valid (ρ := fun _ => .bool false))
-      ok.opened
-    cases ran.symm.trans ran'
-    exact each v (mem_compact.mp m)
-  · rintro v ⟨admitted, inv⟩ w m
-    have seen := states v ⟨admitted, inv⟩
-    rw [same] at m
-    obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
-    obtain ⟨ρ, sat, same⟩ := room_sat sat
-    rw [← same] at admitted preds m seen ⊢
-    change w ∈ c.base.edges _ at m
-    unfold Program.edges at m
-    split at m
-    · rename_i ws f l
-      obtain ⟨b, ran⟩ := look_ran l
-      obtain ⟨us, all, each⟩ := filled_sound (movedGoal_sound ok.answers) (source_valid sat admitted preds) ok.moved
-      have pairs : us = ws.map fun w => .con 0 [h.shape.inst ρ, w] := by
-        have := (paired_run ran).symm.trans all
-        injection this with e
-        exact e.symm
-      obtain ⟨i, a, b, e, good⟩ := each (.con 0 [h.shape.inst ρ, w])
-        (pairs ▸ List.mem_map_of_mem (mem_dedup.mp m))
-      cases e
-      exact good seen
-    · cases m
+    exact ok.opens ran (mem_compact.mp m)
+  · rw [same] at m
+    exact ok.moves i.1 i.2 m
 
 /-! ## The requests of the source -/
 
