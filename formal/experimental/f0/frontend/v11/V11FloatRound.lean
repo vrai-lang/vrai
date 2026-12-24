@@ -260,14 +260,8 @@ theorem nearest_spec {w : Width} {num den : Nat} (hd : 0 < den) {f t : Nat} (ht 
 def rounded (w : Width) (num den : Nat) : Nat :=
   (nearest w num den).2 * 2 ^ (nearest w num den).1
 
-/-- A result overflows exactly if it would need a larger exponent than the width has. -/
-theorem over_iff {w : Width} {num den : Nat} :
-    w.inf ≤ (nearest w num den).1 * 2 ^ w.frac + (nearest w num den).2 ↔
-      2 * 2 ^ w.frac * 2 ^ w.top ≤ rounded w num den := by
-  obtain ⟨hi, lo⟩ := nearest_bounds w num den
-  unfold rounded
-  generalize (nearest w num den).1 = e at *
-  generalize (nearest w num den).2 = s at *
+theorem over_pair {w : Width} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac) (lo : e = 0 ∨ 2 ^ w.frac ≤ s) :
+    w.inf ≤ e * 2 ^ w.frac + s ↔ 2 * 2 ^ w.frac * 2 ^ w.top ≤ s * 2 ^ e := by
   have pos := pow_frac_pos w
   have two : 0 < 2 ^ w.top := Nat.pow_pos (by decide)
   rw [inf_eq, Nat.add_mul]
@@ -291,16 +285,17 @@ theorem over_iff {w : Width} {num den : Nat} :
     · intro; exact b
     · intro; omega
 
-/-- A result within range has the sign it is given and the nearest magnitude. -/
-theorem round_fits {w : Width} {n : Bool} {num den : Nat}
-    (h : rounded w num den < 2 * 2 ^ w.frac * 2 ^ w.top) :
-    ∃ e s, unpack w (round w n num den) = .fin n e s ∧ s * 2 ^ e = rounded w num den := by
-  have lt := Nat.lt_of_not_le (fun c => Nat.not_le_of_lt h (over_iff.mp c))
-  obtain ⟨hi, lo⟩ := nearest_bounds w num den
-  unfold rounded round
-  generalize nearest w num den = p at *
-  obtain ⟨e, s⟩ := p
-  dsimp only at *
+/-- A result overflows exactly if it would need a larger exponent than the width has. -/
+theorem over_iff {w : Width} {num den : Nat} :
+    w.inf ≤ (nearest w num den).1 * 2 ^ w.frac + (nearest w num den).2 ↔
+      2 * 2 ^ w.frac * 2 ^ w.top ≤ rounded w num den :=
+  over_pair (nearest_bounds w num den).1 (nearest_bounds w num den).2
+
+/-- A significand and an exponent within range are packed without a change of their value. -/
+theorem pack_fits {w : Width} {n : Bool} {e s : Nat} (hi : s ≤ 2 * 2 ^ w.frac) (lo : e = 0 ∨ 2 ^ w.frac ≤ s)
+    (h : s * 2 ^ e < 2 * 2 ^ w.frac * 2 ^ w.top) :
+    ∃ f t, unpack w (signed w n (Nat.min (e * 2 ^ w.frac + s) w.inf)) = .fin n f t ∧ t * 2 ^ f = s * 2 ^ e := by
+  have lt := Nat.lt_of_not_le (fun c => Nat.not_le_of_lt h ((over_pair hi lo).mp c))
   have pos := pow_frac_pos w
   rw [show Nat.min _ w.inf = e * 2 ^ w.frac + s from Nat.min_eq_left (Nat.le_of_lt lt),
     unpack_signed (Nat.lt_trans lt (inf_lt w)), magnitude_fin lt]
@@ -314,6 +309,12 @@ theorem round_fits {w : Width} {n : Bool} {num den : Nat}
         exact finite_high (Nat.le_refl _) (by omega)
       · rw [d, Nat.pow_succ, Nat.mul_comm _ 2, Nat.mul_left_comm, Nat.mul_assoc]
     · exact ⟨e, s, finite_high (by omega) (by omega), rfl⟩
+
+/-- A result within range has the sign it is given and the nearest magnitude. -/
+theorem round_fits {w : Width} {n : Bool} {num den : Nat}
+    (h : rounded w num den < 2 * 2 ^ w.frac * 2 ^ w.top) :
+    ∃ e s, unpack w (round w n num den) = .fin n e s ∧ s * 2 ^ e = rounded w num den :=
+  pack_fits (nearest_bounds w num den).1 (nearest_bounds w num den).2 h
 
 /-- A result out of range is the infinity of its sign. -/
 theorem round_over {w : Width} {n : Bool} {num den : Nat}

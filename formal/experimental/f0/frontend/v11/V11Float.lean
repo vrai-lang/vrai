@@ -91,6 +91,11 @@ def Num.neg : Num → Num
   | .inf n => .inf !n
   | .fin n e s => .fin (!n) e s
 
+def Num.abs : Num → Num
+  | .nan => .nan
+  | .inf _ => .inf false
+  | .fin _ e s => .fin false e s
+
 def Num.add (w : Width) : Num → Num → Nat
   | .nan, _ | _, .nan => w.nan
   | .inf a, .inf b => if a == b then signed w a w.inf else w.nan
@@ -109,6 +114,94 @@ def neg (w : Width) (a : Nat) : Nat := pack w (unpack w a).neg
 def add (w : Width) (a b : Nat) : Nat := (unpack w a).add w (unpack w b)
 def sub (w : Width) (a b : Nat) : Nat := (unpack w a).add w (unpack w b).neg
 def mul (w : Width) (a b : Nat) : Nat := (unpack w a).mul w (unpack w b)
+/-- `FloatVal::abs`: a NaN stays as it is. -/
+def abs (w : Width) (a : Nat) : Nat := pack w (unpack w a).abs
+
+/-- A quotient, rounded once. A number over zero is an infinity, and zero over zero is NaN. -/
+def Num.div (w : Width) : Num → Num → Nat
+  | .nan, _ | _, .nan | .inf _, .inf _ => w.nan
+  | .inf a, .fin b _ _ => signed w (a != b) w.inf
+  | .fin a _ _, .inf b => signed w (a != b) 0
+  | .fin a e s, .fin b f t =>
+    if Nat.beq t 0 then if Nat.beq s 0 then w.nan else signed w (a != b) w.inf
+    else round w (a != b) (s * 2 ^ e * 2 ^ w.unit) (t * 2 ^ f)
+
+/-- What is left after a quotient cut toward zero. It is exact (`rem_exact`), and a zero has the
+sign of the dividend. -/
+def Num.rem (w : Width) : Num → Num → Nat
+  | .nan, _ | _, .nan | .inf _, _ => w.nan
+  | .fin a e s, .inf _ => pack w (.fin a e s)
+  | .fin a e s, .fin b f t =>
+    if Nat.beq t 0 then w.nan else ofUnits w a ((units a e s).tmod (units b f t))
+
+/-- The largest number whose square is at most `n`, for `n < 4 ^ k`. -/
+def root : Nat → Nat → Nat
+  | 0, _ => 0
+  | k + 1, n =>
+    let r := 2 * root k (n / 4)
+    if Nat.ble ((r + 1) * (r + 1)) n then r + 1 else r
+
+/-- `nearest` for the square root of `n`. The root is irrational or whole, so it is compared with
+the midpoint `m / 2` of two significands by squares. -/
+def nearestRoot (w : Width) (n : Nat) : Nat × Nat :=
+  let e := n.log2 / 2 - w.frac
+  let s := root (w.frac + 1) (n / 4 ^ e)
+  let m := (2 * s + 1) * 2 ^ e
+  (e, if Nat.ble (4 * n) (m * m) && (!Nat.beq (4 * n) (m * m) || Nat.beq (s % 2) 0) then s else s + 1)
+
+/-- The root of `-0.0` is `-0.0`. Any other negative number has none. -/
+def Num.sqrt (w : Width) : Num → Nat
+  | .nan => w.nan
+  | .inf n => if n then w.nan else w.inf
+  | .fin n e s =>
+    if Nat.beq s 0 then signed w n 0 else if n then w.nan else
+      let (e, s) := nearestRoot w (s * 2 ^ e * 2 ^ w.unit)
+      Nat.min (e * 2 ^ w.frac + s) w.inf
+
+/-! ## Whole numbers -/
+
+/-- Where a number that is not whole goes. -/
+inductive Toward where | down | up | even | zero
+  deriving DecidableEq, Repr
+
+/-- Does the magnitude `q + r / d` go to `q + 1`, and not to `q`? -/
+def Toward.away (t : Toward) (neg : Bool) (q r d : Nat) : Bool :=
+  match t with
+  | .down => neg && !Nat.beq r 0
+  | .up => !neg && !Nat.beq r 0
+  | .even => Nat.blt d (2 * r) || Nat.beq (2 * r) d && Nat.beq (q % 2) 1
+  | .zero => false
+
+/-- The whole magnitude that `± x` units go to. -/
+def Toward.whole (t : Toward) (w : Width) (neg : Bool) (x : Nat) : Nat :=
+  if t.away neg (x / 2 ^ w.unit) (x % 2 ^ w.unit) (2 ^ w.unit) then x / 2 ^ w.unit + 1 else x / 2 ^ w.unit
+
+/-- Every width holds the result (`integral_exact`). A zero keeps the sign of its argument. -/
+def Num.integral (w : Width) (t : Toward) : Num → Nat
+  | .fin n e s => round w n (t.whole w n (s * 2 ^ e) * 2 ^ w.unit) 1
+  | x => pack w x
+
+/-- A whole number, rounded once. -/
+def whole (w : Width) (z : Int) : Nat := ofUnits w false (z * Int.ofNat (2 ^ w.unit))
+
+/-- Why there is no `Int`. -/
+inductive Fault where | notFinite | range
+  deriving DecidableEq, Repr
+
+/-- The part before the point, if it is from `-2^63` up to and not `2^63`. -/
+def Num.toInt (w : Width) : Num → Except Fault Int
+  | .fin n e s =>
+    let q := s * 2 ^ e / 2 ^ w.unit
+    if n then if Nat.ble q (2 ^ 63) then .ok (-Int.ofNat q) else .error .range
+    else if Nat.blt q (2 ^ 63) then .ok (Int.ofNat q) else .error .range
+  | _ => .error .notFinite
+
+def floor (w : Width) (a : Nat) : Nat := (unpack w a).integral w .down
+def ceil (w : Width) (a : Nat) : Nat := (unpack w a).integral w .up
+/-- `round_ties_even`. The name `round` is that of the rounding to a width. -/
+def roundEven (w : Width) (a : Nat) : Nat := (unpack w a).integral w .even
+def trunc (w : Width) (a : Nat) : Nat := (unpack w a).integral w .zero
+def toInt (w : Width) (a : Nat) : Except Fault Int := (unpack w a).toInt w
 
 /-! ## Comparison and classification -/
 
@@ -153,40 +246,137 @@ def convert (v w : Width) (a : Nat) : Nat :=
   | .inf n => signed w n w.inf
   | .fin n e s => round w n (s * 2 ^ e * 2 ^ w.unit) (2 ^ v.unit)
 
-/-! ## The operations with a meaning, by the names of `FloatOp` -/
+/-- A width in which Rust does not calculate itself. It goes through `f64`, and rounds again. -/
+def Width.small : Width → Bool | .f16 => true | .f32 | .f64 => false
 
-/-- Every operation of `spock_ir::float::FloatOp`. -/
+def through (w : Width) (f : Width → Num → Num → Nat) (a b : Nat) : Nat :=
+  if w.small then convert .f64 w (f .f64 (unpack .f64 (convert w .f64 a)) (unpack .f64 (convert w .f64 b)))
+  else f w (unpack w a) (unpack w b)
+
+def div (w : Width) (a b : Nat) : Nat := through w Num.div a b
+def rem (w : Width) (a b : Nat) : Nat := through w Num.rem a b
+def sqrt (w : Width) (a : Nat) : Nat := through w (fun v x _ => x.sqrt v) a a
+
+/-- `FloatVal::from_i64`. Only `f32` and `f64` are reached in one rounding. -/
+def fromInt (w : Width) (z : Int) : Nat := if w.small then convert .f64 w (whole .f64 z) else whole w z
+
+/-- `Cast`, which leaves a float of the same width alone. -/
+def cast (v w : Width) (a : Nat) : Nat := if v = w then a else convert v w a
+
+/-- The other one if one is NaN. `-0.0` is below `+0.0`. -/
+def minNum (w : Width) (a b : Nat) : Nat :=
+  if isNaN w a then b else if isNaN w b then a
+  else if lt w a b || eq w a b && Nat.ble w.sign a then a else b
+def maxNum (w : Width) (a b : Nat) : Nat :=
+  if isNaN w a then b else if isNaN w b then a
+  else if gt w a b || eq w a b && !Nat.ble w.sign a then a else b
+
+/-! ## The operations by the names of `FloatOp`, with their types -/
+
+/-- Every operation of `spock_ir::float::FloatOp`. Each is one of a width: that of its operands, or
+in `fromBits`, `fromInt` and the three constants that of its result. -/
 inductive Op where
   | add | sub | mul | div | rem | neg | abs | min | max | floor | ceil | round | trunc | sqrt
   | eq | ne | lt | le | gt | ge | totalEq | isNaN | isInfinite | isFinite
-  | toBits | fromBits | cast | fromInt | toInt | nan | inf | negInf
+  | toBits | fromBits | cast (to : Width) | fromInt | toInt | nan | inf | negInf
   deriving DecidableEq, Repr
 
-inductive Out where
-  | float (b : Nat)
+inductive Kind where
+  | float (w : Width)
+  /-- An unsigned bit vector of `n` bits. -/
+  | bits (n : Nat)
+  /-- `Int`, of 64 bits. -/
+  | int
+  | bool
+  deriving DecidableEq, Repr
+
+inductive Val where
+  | float (w : Width) (b : Nat)
+  | bits (n b : Nat)
+  | int (z : Int)
   | bool (b : Bool)
+  deriving DecidableEq, Repr
+
+def Val.kind : Val → Kind
+  | .float w _ => .float w
+  | .bits n _ => .bits n
+  | .int _ => .int
+  | .bool _ => .bool
+
+/-- Is there such a value of its kind? -/
+def Val.ok : Val → Bool
+  | .float w b => canonical w b
+  | .bits n b => Nat.blt b (2 ^ n)
+  | .int (.ofNat n) => Nat.blt n (2 ^ 63)
+  | .int (.negSucc n) => Nat.blt n (2 ^ 63)
+  | .bool _ => true
+
+def Op.takes (w : Width) : Op → List Kind
+  | .add | .sub | .mul | .div | .rem | .min | .max
+  | .eq | .ne | .lt | .le | .gt | .ge | .totalEq => [.float w, .float w]
+  | .neg | .abs | .floor | .ceil | .round | .trunc | .sqrt
+  | .isNaN | .isInfinite | .isFinite | .toBits | .cast _ | .toInt => [.float w]
+  | .fromBits => [.bits w.bits]
+  | .fromInt => [.int]
+  | .nan | .inf | .negInf => []
+
+def Op.gives (w : Width) : Op → Kind
+  | .eq | .ne | .lt | .le | .gt | .ge | .totalEq | .isNaN | .isInfinite | .isFinite => .bool
+  | .toBits => .bits w.bits
+  | .cast v => .float v
+  | .toInt => .int
+  | _ => .float w
+
+inductive Out where
+  | val (v : Val)
+  /-- An error of the engine. Only `toInt` has one. -/
+  | fault (f : Fault)
   /-- No rule. Never a fault and never a verdict. -/
   | gap (o : Op)
   deriving DecidableEq, Repr
 
-/-- Arguments of the width `w`. An operation or an arity without a rule is a gap. -/
-def eval (w : Width) : Op → List Nat → Out
-  | .add, [a, b] => .float (add w a b)
-  | .sub, [a, b] => .float (sub w a b)
-  | .mul, [a, b] => .float (mul w a b)
-  | .neg, [a] => .float (neg w a)
-  | .eq, [a, b] => .bool (eq w a b)
-  | .ne, [a, b] => .bool (ne w a b)
-  | .lt, [a, b] => .bool (lt w a b)
-  | .le, [a, b] => .bool (le w a b)
-  | .gt, [a, b] => .bool (gt w a b)
-  | .ge, [a, b] => .bool (ge w a b)
-  | .isNaN, [a] => .bool (isNaN w a)
-  | .isInfinite, [a] => .bool (isInf w a)
-  | .isFinite, [a] => .bool (isFinite w a)
-  | .nan, [] => .float w.nan
-  | .inf, [] => .float w.inf
-  | .negInf, [] => .float (signed w true w.inf)
+/-- The rule of each operation, for arguments that `eval` has checked. -/
+def apply (w : Width) (o : Op) (as : List Val) : Out :=
+  let float b := Out.val (.float w b)
+  let bool b := Out.val (.bool b)
+  match o, as with
+  | .add, [.float _ a, .float _ b] => float (add w a b)
+  | .sub, [.float _ a, .float _ b] => float (sub w a b)
+  | .mul, [.float _ a, .float _ b] => float (mul w a b)
+  | .div, [.float _ a, .float _ b] => float (div w a b)
+  | .rem, [.float _ a, .float _ b] => float (rem w a b)
+  | .min, [.float _ a, .float _ b] => float (minNum w a b)
+  | .max, [.float _ a, .float _ b] => float (maxNum w a b)
+  | .neg, [.float _ a] => float (neg w a)
+  | .abs, [.float _ a] => float (abs w a)
+  | .floor, [.float _ a] => float (floor w a)
+  | .ceil, [.float _ a] => float (ceil w a)
+  | .round, [.float _ a] => float (roundEven w a)
+  | .trunc, [.float _ a] => float (trunc w a)
+  | .sqrt, [.float _ a] => float (sqrt w a)
+  | .eq, [.float _ a, .float _ b] => bool (eq w a b)
+  | .ne, [.float _ a, .float _ b] => bool (ne w a b)
+  | .lt, [.float _ a, .float _ b] => bool (lt w a b)
+  | .le, [.float _ a, .float _ b] => bool (le w a b)
+  | .gt, [.float _ a, .float _ b] => bool (gt w a b)
+  | .ge, [.float _ a, .float _ b] => bool (ge w a b)
+  | .totalEq, [.float _ a, .float _ b] => bool (Nat.beq a b)
+  | .isNaN, [.float _ a] => bool (isNaN w a)
+  | .isInfinite, [.float _ a] => bool (isInf w a)
+  | .isFinite, [.float _ a] => bool (isFinite w a)
+  | .toBits, [.float _ a] => .val (.bits w.bits a)
+  | .fromBits, [.bits _ a] => float (ofBits w a)
+  | .cast v, [.float _ a] => .val (.float v (cast w v a))
+  | .fromInt, [.int z] => float (fromInt w z)
+  | .toInt, [.float _ a] => match toInt w a with | .ok z => .val (.int z) | .error f => .fault f
+  | .nan, [] => float w.nan
+  | .inf, [] => float w.inf
+  | .negInf, [] => float (signed w true w.inf)
   | o, _ => .gap o
+
+/-- An operation of `w` on arguments. A wrong number of them, one of another kind and one that is no
+value of its kind are gaps, and nothing else is (`eval_gap`). -/
+def eval (w : Width) (o : Op) (as : List Val) : Out :=
+  if as.map Val.kind = o.takes w ∧ as.all Val.ok = true then apply w o as else .gap o
 
 end F0.V11.Ieee

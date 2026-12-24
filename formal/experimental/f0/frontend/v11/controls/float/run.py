@@ -24,28 +24,32 @@ sys.path.insert(0, str(LANE))
 from pins import ROOT, owned  # noqa: E402
 
 LEANFLAGS = ["-j1", "-M6000", "-s262144"]
-PROOFS = ["V11Float", "V11FloatRound", "V11FloatWider", "V11FloatLiteral", "V11FloatCodec", "V11FloatVectors"]
+PROOFS = ["V11Float", "V11FloatRound", "V11FloatWider", "V11FloatLiteral", "V11FloatCodec", "V11FloatOps", "V11FloatOrder",
+          "V11FloatVectors", "V11FloatOpVectors"]
 MODULES = [*PROOFS, "V11FloatWire"]
 # What each module may import. The JSON reader is in none of them.
 IMPORTS = {
     "V11Float": ["V11Value"], "V11FloatRound": ["V11Float"], "V11FloatWider": ["V11FloatRound"],
     "V11FloatLiteral": ["V11FloatWider"], "V11FloatCodec": ["V11FloatWider"],
-    "V11FloatVectors": ["V11FloatLiteral", "V11FloatCodec", "V11Core"],
+    "V11FloatOps": ["V11FloatCodec"], "V11FloatOrder": ["V11FloatCodec"],
+    "V11FloatVectors": ["V11FloatLiteral", "V11FloatOps", "V11FloatOrder", "V11Core"],
+    "V11FloatOpVectors": ["V11FloatVectors"],
     "V11FloatWire": ["V11FloatCodec", "Lean.Data.Json"],
 }
 BANNED = re.compile(r"\b(sorry|admit|axiom|native_decide|ofReduceBool|unsafe|partial|opaque|extern|implemented_by"
                     r"|Float32|Float|csimp|reduceBool|trustCompiler|maxRecDepth|set_option)\b")
 # The interface for 13C. None of these reaches a machine float or compiled evaluation.
 INTERFACE = ["eval", "literal", "encode", "decode", "toV", "ofV", "key", "whole", "convert", "ofBits", "isZero",
-             "canonical", "add", "sub", "mul", "neg", "cmp"]
+             "canonical", "add", "sub", "mul", "neg", "cmp", "div", "rem", "sqrt", "abs", "floor", "ceil", "roundEven",
+             "trunc", "toInt", "fromInt", "cast", "minNum", "maxNum", "totalCmp"]
 Row = tuple[str, str, str]
 
 # Name, module, text, replacement. Each must stop some module of PROOFS from compiling.
 MUTANTS = [
-    ("ties go to the odd significand", "V11Float", "Nat.beq (s % 2) 0) then s", "Nat.beq (s % 2) 1) then s"),
+    ("ties go to the odd significand", "V11Float", "Nat.beq r d || Nat.beq (s % 2) 0)", "Nat.beq r d || Nat.beq (s % 2) 1)"),
     ("ties go away from zero", "V11Float", "(!Nat.beq r d || Nat.beq (s % 2) 0)", "!Nat.beq r d"),
     ("ties go toward zero", "V11Float", "Nat.ble r d && (!Nat.beq r d || Nat.beq (s % 2) 0)", "Nat.ble r d"),
-    ("rounding truncates", "V11Float", "(s % 2) 0) then s else s + 1", "(s % 2) 0) then s else s"),
+    ("rounding truncates", "V11Float", "Nat.beq r d || Nat.beq (s % 2) 0) then s else s + 1", "Nat.beq r d || Nat.beq (s % 2) 0) then s else s"),
     ("a large result does not overflow", "V11Float", "(Nat.min (e * 2 ^ w.frac + s) w.inf)", "(e * 2 ^ w.frac + s)"),
     ("overflow gives the largest number", "V11Float", "+ s) w.inf)", "+ s) (w.inf - 1))"),
     ("the subnormals have one exponent less", "V11Float", "| .f32 => 149", "| .f32 => 150"),
@@ -53,14 +57,54 @@ MUTANTS = [
     ("a zero loses its sign", "V11Float", "| .ofNat 0 => signed w neg 0", "| .ofNat 0 => signed w false 0"),
     ("a sum that cancels is negative", "V11Float", "ofUnits w (a && b)", "ofUnits w (a || b)"),
     ("infinity less infinity is infinity", "V11Float", "if a == b then signed w a w.inf else w.nan", "signed w a w.inf"),
-    ("zero times infinity is infinity", "V11Float", "if Nat.beq s 0 then w.nan else signed", "if Nat.beq s 0 then w.inf else signed"),
-    ("a product has the sign of its first factor", "V11Float", "round w (a != b)", "round w a"),
+    ("zero times infinity is infinity", "V11Float", "    if Nat.beq s 0 then w.nan else signed", "    if Nat.beq s 0 then w.inf else signed"),
+    ("a product has the sign of its first factor", "V11Float", "round w (a != b) (s * 2 ^ e * (t", "round w a (s * 2 ^ e * (t"),
     ("a difference is a sum", "V11Float", "(unpack w a).add w (unpack w b).neg", "(unpack w a).add w (unpack w b)"),
     ("NaN equals NaN", "V11Float", "| .nan, _ | _, .nan => none", "| .nan, .nan => some .eq | .nan, _ | _, .nan => none"),
     ("NaN is less than anything", "V11Float", "| .nan, _ | _, .nan => none", "| .nan, _ | _, .nan => some .lt"),
     ("the infinities are swapped", "V11Float", "some (bcmp b a)", "some (bcmp a b)"),
     ("<= is <", "V11Float", "| some .lt | some .eq => true", "| some .lt => true"),
-    ("division is multiplication", "V11Float", "  | .neg, [a] => .float", "  | .div, [a, b] => .float (mul w a b)\n  | .neg, [a] => .float"),
+    ("division is multiplication", "V11Float", "float (div w a b)", "float (mul w a b)"),
+    ("a quotient is upside down", "V11Float", "(s * 2 ^ e * 2 ^ w.unit) (t * 2 ^ f)", "(t * 2 ^ f * 2 ^ w.unit) (s * 2 ^ e)"),
+    ("a number over zero is NaN", "V11Float", "then w.nan else signed w (a != b) w.inf\n    else round", "then w.nan else w.nan\n    else round"),
+    ("zero over zero is infinite", "V11Float", "if Nat.beq t 0 then if Nat.beq s 0 then w.nan else", "if Nat.beq t 0 then"),
+    ("infinity over infinity is a number", "V11Float", "| .nan, _ | _, .nan | .inf _, .inf _ => w.nan\n  | .inf a, .fin b _ _ => signed w (a != b) w.inf",
+     "| .nan, _ | _, .nan => w.nan\n  | .inf a, .inf b | .inf a, .fin b _ _ => signed w (a != b) w.inf"),
+    ("a number over infinity has no sign", "V11Float", "=> signed w (a != b) 0", "=> signed w (a && !b && b) 0"),
+    ("a remainder is never negative", "V11Float", ".tmod", ".emod"),
+    ("a zero remainder has the sign of the divisor", "V11Float", "ofUnits w a ((units", "ofUnits w b ((units"),
+    ("a remainder by infinity is NaN", "V11Float", ".inf _ => pack w (.fin a e s)", ".inf _ => w.nan"),
+    ("a remainder by zero is the dividend", "V11Float", "if Nat.beq t 0 then w.nan else ofUnits", "if Nat.beq t 0 then pack w (.fin a e s) else ofUnits"),
+    ("a root is cut", "V11Float", "Nat.beq (4 * n) (m * m) || Nat.beq (s % 2) 0) then s else s + 1", "Nat.beq (4 * n) (m * m) || Nat.beq (s % 2) 0) then s else s"),
+    ("a root is compared with the next number", "V11Float", "let m := (2 * s + 1) * 2 ^ e", "let m := (2 * s + 2) * 2 ^ e"),
+    ("a root has one digit less", "V11Float", "root (w.frac + 1)", "root w.frac"),
+    ("the root of -0.0 is +0.0", "V11Float", "then signed w n 0 else if n", "then 0 else if n"),
+    ("a negative number has a root", "V11Float", "signed w n 0 else if n then w.nan else", "signed w n 0 else"),
+    ("floor goes toward zero", "V11Float", "| .down => neg && !Nat.beq r 0", "| .down => false"),
+    ("ceil goes toward zero", "V11Float", "| .up => !neg && !Nat.beq r 0", "| .up => false"),
+    ("round goes away from zero on a tie", "V11Float", "Nat.beq (2 * r) d && Nat.beq (q % 2) 1", "Nat.beq (2 * r) d"),
+    ("round goes toward zero on a tie", "V11Float", "Nat.blt d (2 * r) || Nat.beq (2 * r) d && Nat.beq (q % 2) 1", "Nat.blt d (2 * r)"),
+    ("trunc goes away from zero", "V11Float", "| .zero => false", "| .zero => !Nat.beq r 0"),
+    ("toInt takes 2^63", "V11Float", "else if Nat.blt q (2 ^ 63)", "else if Nat.ble q (2 ^ 63)"),
+    ("toInt refuses -2^63", "V11Float", "if n then if Nat.ble q", "if n then if Nat.blt q"),
+    ("toInt of infinity is a number", "V11Float", "| _ => .error .notFinite", "| .inf _ => .ok 0\n  | _ => .error .notFinite"),
+    ("toInt has one error", "V11Float", "| _ => .error .notFinite", "| _ => .error .range"),
+    ("an integer reaches f32 through f64", "V11Float", "| .f16 => true | .f32 | .f64 => false", "| .f16 | .f32 => true | .f64 => false"),
+    ("a cast keeps the bits", "V11Float", "then a else convert v w a", "then a else a"),
+    ("min keeps a NaN", "V11Float", "(a b : Nat) : Nat :=\n  if isNaN w a then b else if isNaN w b then a\n  else if lt", "(a b : Nat) : Nat :=\n  if isNaN w a then a else if isNaN w b then b\n  else if lt"),
+    ("max keeps a NaN", "V11Float", "(a b : Nat) : Nat :=\n  if isNaN w a then b else if isNaN w b then a\n  else if gt", "(a b : Nat) : Nat :=\n  if isNaN w a then a else if isNaN w b then b\n  else if gt"),
+    ("min takes the second zero", "V11Float", "lt w a b || eq w a b && Nat.ble w.sign a then", "lt w a b then"),
+    ("max takes the second zero", "V11Float", "gt w a b || eq w a b && !Nat.ble w.sign a then", "gt w a b then"),
+    ("min is max", "V11Float", "float (minNum w a b)", "float (maxNum w a b)"),
+    ("totalEq is ==", "V11Float", "bool (Nat.beq a b)", "bool (eq w a b)"),
+    ("abs changes the sign", "V11Float", "| .fin _ e s => .fin false e s", "| .fin n e s => .fin (!n) e s"),
+    ("fromBits keeps a payload", "V11Float", "float (ofBits w a)", "float a"),
+    ("toBits has always 64 bits", "V11Float", ".val (.bits w.bits a)", ".val (.bits 64 a)"),
+    ("a call is not checked for its kinds", "V11Float", "if as.map Val.kind = o.takes w ∧ as.all", "if as.all"),
+    ("a call is not checked for its values", "V11Float", " ∧ as.all Val.ok = true then", " then"),
+    ("the engine orders floats by their bits", "V11FloatOrder", "| .float w a, .float _ b => totalCmp w a b", "| .float _ a, .float _ b => ncmp a b"),
+    ("the word of Rust flips its sign", "V11FloatOrder", "  x ^^^ (x.sshiftRight 63 >>> 1)", "  x ^^^ x.sshiftRight 63"),
+    ("a float is stored as its bits", "V11FloatOrder", "| .float w b => Ieee.toV w b", "| .float _ b => .int b"),
     ("a literal is f32 by default", "V11FloatLiteral", "want.getD .f64", "want.getD .f32"),
     ("the expected type beats the suffix", "V11FloatLiteral", "| .of w => .ok (w, d.float w)",
      "| .of v => let w := want.getD v; .ok (w, d.float w)"),
@@ -97,7 +141,7 @@ def code(text: str) -> str:
 
 # ---------------------------------------------------------------- audit and mutants
 
-AUDIT = """import V11FloatVectors
+AUDIT = """import V11FloatOpVectors
 import V11Audit
 open Lean F0029.B0.V1.Inventory
 
@@ -177,9 +221,12 @@ def mutant(spec: tuple[str, str, str, str]) -> Row:
 # ---------------------------------------------------------------- requests
 
 FRAC, EXPO = {16: 10, 32: 23, 64: 52}, {16: 5, 32: 8, 64: 11}
-BINARY = ["add", "sub", "mul"]
-COMPARE = ["eq", "ne", "lt", "le", "gt", "ge", "order"]
-UNARY = ["neg", "isNaN", "isInfinite", "isFinite", "isZero", "bits"]
+WIDTHS = (16, 32, 64)
+BINARY = ["add", "sub", "mul", "div", "rem", "min", "max"]
+COMPARE = ["eq", "ne", "lt", "le", "gt", "ge", "order", "totalEq"]
+WHOLE = ["floor", "ceil", "round", "trunc", "toInt"]
+CASTS = {f"to{w}": w for w in WIDTHS}
+UNARY = ["neg", "abs", "sqrt", *WHOLE, "isNaN", "isInfinite", "isFinite", "isZero", "toBits", "fromBits", *CASTS]
 
 
 def limits(w: int) -> tuple[int, int, int]:
@@ -195,6 +242,63 @@ def exact(w: int, bits: int) -> Fraction:
     return Fraction(f if e == 0 else f + (1 << FRAC[w])) * Fraction(2) ** (max(e, 1) - bias - FRAC[w])
 
 
+def nearest(w: int, x: Fraction) -> int:
+    """The bits of the largest float at or below a positive number."""
+    lo, hi = 0, limits(w)[1] - 1
+    while lo < hi:
+        middle = (lo + hi + 1) // 2
+        lo, hi = (middle, hi) if exact(w, middle) <= x else (lo, middle - 1)
+    return lo
+
+
+def near(w: int, x: Fraction) -> list[int]:
+    b = nearest(w, x)
+    return [y for y in range(b - 1, b + 3) if 0 <= y <= limits(w)[1]]
+
+
+def halves(rng: random.Random, w: int, n: int) -> list[str]:
+    """Arguments whose result is close to halfway: roots of squares, quotients and whole numbers."""
+    sign, inf, _ = limits(w)
+    out = []
+    for _ in range(n):
+        s = rng.randrange(inf // 2 - (inf >> 3), inf // 2 + (inf >> 3))
+        middle = (exact(w, s) + exact(w, s + 1)) / 2
+        out += [f"sqrt\t{w}\t{a:x}" for a in near(w, middle ** 2)]
+        b = rng.randrange(inf // 2 - (inf >> 3), inf // 2 + (inf >> 3))
+        out += [f"div\t{w}\t{a:x}\t{b | rng.choice((0, sign)):x}" for a in near(w, middle * exact(w, b))]
+        # A quotient that is a tie has to be subnormal.
+        k = rng.randrange(1, min(FRAC[w], 20))
+        two = ((1 << (EXPO[w] - 1)) - 1 + k) << FRAC[w]
+        out.append(f"div\t{w}\t{rng.randrange(1 << FRAC[w]):x}\t{two:x}")
+        half = Fraction(2 * rng.randrange(1 << rng.randrange(1, FRAC[w] + 1)) + 1, 2)
+        out += [f"{op}\t{w}\t{a | s:x}" for a in near(w, half) for s in (0, sign) for op in WHOLE]
+    return out
+
+
+def ints(rng: random.Random, w: int, n: int) -> list[str]:
+    """Every length of `Int`, halfway between two floats of the width and beside it, and the limits."""
+    top, p = (1 << 63) - 1, FRAC[w] + 1
+    found = {0, top, top - 1, top - 511, top - 512, top - 513}
+    for k in range(64):
+        found |= {(1 << k) + d for d in (-1, 0, 1)}
+    for _ in range(n):
+        k = rng.randrange(1, 64)
+        x = rng.randrange(1 << (k - 1), 1 << k)
+        found.add(x)
+        for q in {p, 11, 24, 53}:
+            if k > q:
+                tie = (x >> (k - q) << (k - q)) + (1 << (k - q - 1))
+                found |= {tie - 1, tie, tie + 1}
+    out = {s * x for x in found for s in (1, -1)} | {-top - 1}
+    return [f"fromInt\t{w}\t{x}" for x in sorted(out) if -top - 1 <= x <= top]
+
+
+def power(x: Fraction) -> int:
+    """The largest power of two at or below."""
+    e = x.numerator.bit_length() - x.denominator.bit_length()
+    return e - (Fraction(2) ** e > x)
+
+
 def edges(w: int) -> list[int]:
     sign, inf, nan = limits(w)
     p, one = 1 << FRAC[w], ((1 << (EXPO[w] - 1)) - 1) << FRAC[w]
@@ -203,6 +307,10 @@ def edges(w: int) -> list[int]:
     small = [0, 1, 2, 3, p // 2, p - 1, p, p + 1, 2 * p - 1, 2 * p, half_ulp - 1, half_ulp, half_ulp + 1,
              one - p, one - 1, one, one + 1, one + 2, one + p // 2, one + p - 1, one + p,
              top_half - 1, top_half, inf - p, inf - 2, inf - 1, inf]
+    if w > 16:
+        # The limits of `Int`.
+        end = ((1 << (EXPO[w] - 1)) - 1 + 63) << FRAC[w]
+        small += [end - 1, end, end + 1]
     return [*small, *(sign | x for x in small), nan]
 
 
@@ -271,7 +379,7 @@ def garbage(rng: random.Random, n: int) -> list[str]:
 def requests() -> dict[str, list[str]]:
     rng = random.Random(754)
     groups: dict[str, list[str]] = {}
-    for w in (16, 32, 64):
+    for w in WIDTHS:
         e = edges(w)
         two = [(a, b) for a in e for b in e]
         groups[f"f{w} edges"] = [f"{op}\t{w}\t{a:x}\t{b:x}" for a, b in two for op in BINARY + COMPARE]
@@ -279,7 +387,10 @@ def requests() -> dict[str, list[str]]:
         groups[f"f{w} comparisons"] = [f"{op}\t{w}\t{a:x}\t{b:x}" for a, b in pairs(rng, w, 10000) for op in COMPARE]
         raw = range(1 << 16) if w == 16 else [*e, *(rng.randrange(1 << w) for _ in range(20000)),
                                               *(limits(w)[1] + rng.randrange(1 << FRAC[w]) for _ in range(2000))]
-        groups[f"f{w} one argument"] = [f"{op}\t{w}\t{a:x}" for a in raw for op in UNARY + ["to16", "to32", "to64"]]
+        groups[f"f{w} one argument"] = [f"{op}\t{w}\t{a:x}" for a in raw for op in UNARY]
+        groups[f"f{w} close to halfway"] = halves(rng, w, 3000)
+        groups[f"f{w} from an integer"] = ints(rng, w, 4000)
+        groups[f"f{w} constants"] = [f"{op}\t{w}" for op in ("nan", "inf", "negInf")]
         groups[f"f{w} literals"] = numbers(rng, w, 6000)
     sign, inf, nan = limits(16)
     partners = [1, 0x03FF, 0x1000, 0x3800, 0x3C01, 0x3E00, 0x4BFF, 0x7BFF]
@@ -291,10 +402,13 @@ def requests() -> dict[str, list[str]]:
     middles = []
     for lo in range(inf):
         x = (exact(16, lo) + (exact(16, lo + 1) if lo + 1 < inf else Fraction(65536))) / 2
-        e = x.numerator.bit_length() - x.denominator.bit_length()
-        e -= Fraction(2) ** e > x
+        e = power(x)
         middles.append((e + 1023 << 52) + int((x / Fraction(2) ** e - 1) * (1 << 52)))
     groups["f64 to f16, every tie"] = [f"to16\t64\t{s | m + d:x}" for m in middles for d in (-1, 0, 1) for s in (0, 1 << 63)]
+    # The same for f32, from a sample.
+    middles = [(exact(32, lo) + exact(32, lo + 1)) / 2 for lo in [rng.randrange(limits(32)[1] - 1) for _ in range(20000)]]
+    ties = [(e + 1023 << 52) + int((x / Fraction(2) ** e - 1) * (1 << 52)) for x in middles for e in [power(x)]]
+    groups["f64 to f32, ties"] = [f"to32\t64\t{s | m + d:x}" for m in ties for d in (-1, 0, 1) for s in (0, 1 << 63)]
     groups["texts"] = garbage(rng, 40000)
     return groups
 
@@ -374,40 +488,69 @@ def compare(binary: Path) -> tuple[list[Row], list[tuple[str, str]]]:
         kinds = Counter("refused" if a == "error" else "read" for q, a, _ in answers if q.startswith("lit"))
         total += len(answers)
         rows.append((name, "FAILED" if bad else "ok", f"{len(answers)} requests, {len(bad)} differ {dict(kinds) or ''} {bad[:3] or ''}"))
-        some += [(q, a) for q, a, _ in rng.sample(answers, 150)]
+        some += [(q, a) for q, a, _ in rng.sample(answers, min(150, len(answers)))]
     rows.append(("requests", "ok", f"{total} compared"))
     return rows, some
+
+
+# What `toInt` answers, and what the engine says.
+FAULTS = {"not finite": "cannot convert non-finite", "out of range": "does not fit in Int"}
+
+
+def integer(text: str) -> str:
+    """A term of Spock, which has no literal for the smallest `Int`."""
+    return f"(-{(1 << 63) - 1} - 1)" if int(text) == -1 << 63 else f"({text})"
+
+
+def faults(some: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
+    """One model for each error, since a model stops at its first, and what each should say."""
+    text, wanted = "", []
+    seen: Counter[tuple[str, str]] = Counter()
+    for q, a in some:
+        op, w, *args = q.split("\t")
+        if op == "toInt" and a in FAULTS and seen[w, a] < 3:
+            seen[w, a] += 1
+            name = f"fault{len(wanted)}"
+            text += (f"fn {name}_of(a: u{w}) -> Bool {{ f{w}::from_bits(a).to_int() == 0 }}\n"
+                     f"fn {name}_is() -> Bool {{ {name}_of({int(args[0], 16)}u{w}) }}\n"
+                     f"model {name} {{\n    assumptions = [{name}_is];\n}}\n")
+            wanted.append((name, FAULTS[a]))
+    return text, wanted
 
 
 def source(some: list[tuple[str, str]]) -> tuple[str, int]:
     """A model whose assumptions are the given answers. Each value passes through a parameter."""
     text, calls = "", []
-    signs = {"add": "+", "sub": "-", "mul": "*", "eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+    signs = {"add": "+", "sub": "-", "mul": "*", "div": "/", "rem": "%",
+             "eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
     methods = {"isNaN": "is_nan", "isInfinite": "is_infinite", "isFinite": "is_finite"}
-    casts = {"to16": 16, "to32": 32, "to64": 64}
-    for w in (16, 32, 64):
-        for op, sign in signs.items():
-            x = f"f{w}::from_bits(a) {sign} f{w}::from_bits(b)"
-            body, ty = (f"({x}).to_bits() == c", f"u{w}") if op in BINARY else (f"({x}) == c", "Bool")
-            text += f"fn {op}{w}(a: u{w}, b: u{w}, c: {ty}) -> Bool {{ {body} }}\n"
+    for w in WIDTHS:
+        x, y = f"f{w}::from_bits(a)", f"f{w}::from_bits(b)"
+        for op in BINARY + ["eq", "ne", "lt", "le", "gt", "ge", "totalEq"]:
+            term = f"({x} {signs[op]} {y})" if op in signs else f"{x}.{'total_eq' if op == 'totalEq' else op}({y})"
+            body, ty = (f"{term}.to_bits() == c", f"u{w}") if op in BINARY else (f"{term} == c", "Bool")
+            text += f"fn {op.lower()}{w}(a: u{w}, b: u{w}, c: {ty}) -> Bool {{ {body} }}\n"
         for op, method in methods.items():
-            text += f"fn {op.lower()}{w}(a: u{w}, c: Bool) -> Bool {{ f{w}::from_bits(a).{method}() == c }}\n"
-        text += f"fn neg{w}(a: u{w}, c: u{w}) -> Bool {{ (-f{w}::from_bits(a)).to_bits() == c }}\n"
-        text += f"fn bits{w}(a: u{w}, c: u{w}) -> Bool {{ f{w}::from_bits(a).to_bits() == c }}\n"
-        for op, v in casts.items():
-            text += f"fn {op}_{w}(a: u{w}, c: u{v}) -> Bool {{ f{w}::from_bits(a).to_f{v}().to_bits() == c }}\n"
+            text += f"fn {op.lower()}{w}(a: u{w}, c: Bool) -> Bool {{ {x}.{method}() == c }}\n"
+        for op, term in {"neg": f"(-{x})", "toBits": x, "fromBits": x,
+                         **{op: f"{x}.{op}()" for op in ("abs", "sqrt", "floor", "ceil", "round", "trunc")}}.items():
+            text += f"fn {op.lower()}{w}(a: u{w}, c: u{w}) -> Bool {{ {term}.to_bits() == c }}\n"
+        text += f"fn toint{w}(a: u{w}, c: Int) -> Bool {{ {x}.to_int() == c }}\n"
+        text += f"fn fromint{w}(a: Int, c: u{w}) -> Bool {{ f{w}::from_int(a).to_bits() == c }}\n"
+        for op, v in CASTS.items():
+            text += f"fn {op}_{w}(a: u{w}, c: u{v}) -> Bool {{ {x}.to_f{v}().to_bits() == c }}\n"
     for q, a in some:
         op, w, *args = q.split("\t")
-        if op in ("isZero", "order") or a == "error":
+        if op in ("isZero", "order", "nan", "inf", "negInf") or a in ("error", *FAULTS):
             continue
         if op == "lit":
             v, bits = a.split()
             if re.search(r"f\d+$", args[0]):
                 calls.append(f"({args[0]}).to_bits() == {int(bits, 16)}u{v}")
             continue
-        given = [f"{int(x, 16)}u{w}" for x in args]
-        result = a if a in ("true", "false") else f"{int(a, 16)}u{casts.get(op, w)}"
-        name = f"{op}_{w}" if op in casts else f"{op.lower()}{w}"
+        given = [integer(x) if op == "fromInt" else f"{int(x, 16)}u{w}" for x in args]
+        result = a if a in ("true", "false") else integer(a) if op == "toInt" else f"{int(a, 16)}u{CASTS.get(op, w)}"
+        name = f"{op}_{w}" if op in CASTS else f"{op.lower()}{w}"
         calls.append(f"{name}({', '.join([*given, result])})")
     parts = [calls[i:i + 20] for i in range(0, len(calls), 20)]
     for i, part in enumerate(parts):
@@ -441,8 +584,14 @@ def engine(binary: Path, some: list[tuple[str, str]]) -> list[Row]:
         good = kind == "assumption" and what.endswith(target[0])
         rows.append((f"engine refuses a changed bit: {backend}", "ok" if good else "FAILED", f"{kind} {what}"))
 
-    for backend, kind, what in check(HERE / "equality.spock", "equality"):
-        rows.append((f"engine: equality, {backend}", "ok" if kind == "ok" else "FAILED", f"{kind} {what}"))
+    text, wanted = faults(some)
+    (d / "faults.spock").write_text(text)
+    for name, want in wanted:
+        for backend, kind, what in check(d / "faults.spock", name):
+            rows.append((f"engine: {name}, {backend}", "ok" if kind == "error" and want in what else "FAILED", f"{kind} {what}"))
+    for name in ("equality", "ordered"):
+        for backend, kind, what in check(HERE / f"{name}.spock", name):
+            rows.append((f"engine: {name}, {backend}", "ok" if kind == "ok" else "FAILED", f"{kind} {what}"))
 
     # The example of the repository. Lean's run is the trace of the engine.
     ours: dict[str, list[list[str]]] = {"both": [], "unclamped": []}

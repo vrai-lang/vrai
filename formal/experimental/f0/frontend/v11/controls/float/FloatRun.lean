@@ -1,4 +1,4 @@
-import V11FloatVectors
+import V11FloatOpVectors
 import V11FloatWire
 
 /-! Evaluate requests, one a line, for the comparison with Rust. See `run.py`. -/
@@ -9,10 +9,40 @@ instance : Inhabited Width := ⟨.f64⟩
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
-def width (s : String) : Width := match s with | "16" => .f16 | "32" => .f32 | "64" => .f64 | _ => panic! s
+def widths : List Width := [.f16, .f32, .f64]
+
+def width (s : String) : Width :=
+  match widths.find? fun w => toString w.bits == s with | some w => w | none => panic! s
 
 def ofHex (s : String) : Nat := s.foldl (fun n c =>
   16 * n + if c.isDigit then c.toNat - 48 else c.toNat - 87) 0
+
+/-- The operations by their constructors, and a cast by its target. -/
+def ops : List (String × Ieee.Op) :=
+  [("add", .add), ("sub", .sub), ("mul", .mul), ("div", .div), ("rem", .rem), ("neg", .neg), ("abs", .abs),
+   ("min", .min), ("max", .max), ("floor", .floor), ("ceil", .ceil), ("round", .round), ("trunc", .trunc),
+   ("sqrt", .sqrt), ("eq", .eq), ("ne", .ne), ("lt", .lt), ("le", .le), ("gt", .gt), ("ge", .ge),
+   ("totalEq", .totalEq), ("isNaN", .isNaN), ("isInfinite", .isInfinite), ("isFinite", .isFinite),
+   ("toBits", .toBits), ("fromBits", .fromBits), ("fromInt", .fromInt), ("toInt", .toInt), ("nan", .nan),
+   ("inf", .inf), ("negInf", .negInf)] ++ widths.map fun w => (s!"to{w.bits}", .cast w)
+
+def showVal : Val → String
+  | .float _ b | .bits _ b => hex b
+  | .int z => toString z
+  | .bool b => toString b
+
+def showOut : Out → String
+  | .val v => showVal v
+  | .fault .notFinite => "not finite"
+  | .fault .range => "out of range"
+  | .gap _ => "unknown"
+
+/-- Arguments of the kinds that the operation takes. Rust makes a float of any bits, and so does this. -/
+def argument : Kind → String → Val
+  | .float w, s => .float w (ofBits w (ofHex s))
+  | .bits n, s => .bits n (ofHex s)
+  | .int, s => .int s.toInt!
+  | .bool, s => .bool (s == "true")
 
 def answer (line : String) : String :=
   match line.splitOn "\t" with
@@ -24,40 +54,26 @@ def answer (line : String) : String :=
     match Lean.Json.parse text >>= readFloat (width w) with
     | .ok b => hex b
     | .error e => e
+  | ["order", w, a, b] =>
+    let w := width w
+    match V.cmp (toV w (ofBits w (ofHex a))) (toV w (ofBits w (ofHex b))) with | .lt => "lt" | .eq => "eq" | .gt => "gt"
+  | ["isZero", w, a] => toString (isZero (width w) (ofHex a))
   | op :: w :: as =>
     let w := width w
-    match op, as.map ofHex with
-    | "add", [a, b] => hex (add w a b)
-    | "sub", [a, b] => hex (sub w a b)
-    | "mul", [a, b] => hex (mul w a b)
-    | "neg", [a] => hex (neg w a)
-    | "eq", [a, b] => toString (eq w a b)
-    | "ne", [a, b] => toString (ne w a b)
-    | "lt", [a, b] => toString (lt w a b)
-    | "le", [a, b] => toString (le w a b)
-    | "gt", [a, b] => toString (gt w a b)
-    | "ge", [a, b] => toString (ge w a b)
-    | "isNaN", [a] => toString (isNaN w a)
-    | "isInfinite", [a] => toString (isInf w a)
-    | "isFinite", [a] => toString (isFinite w a)
-    | "isZero", [a] => toString (isZero w a)
-    | "bits", [a] => hex (ofBits w a)
-    | "order", [a, b] => match V.cmp (toV w a) (toV w b) with | .lt => "lt" | .eq => "eq" | .gt => "gt"
-    | "to16", [a] => hex (convert w .f16 a)
-    | "to32", [a] => hex (convert w .f32 a)
-    | "to64", [a] => hex (convert w .f64 a)
-    | _, _ => "unknown"
+    match ops.lookup op with
+    | some o =>
+      let kinds := o.takes w
+      if kinds.length == as.length then showOut (eval w o (List.zipWith argument kinds as)) else "unknown"
+    | none => "unknown"
   | _ => "unknown"
 
 /-- The rows of the kernel's tables, each with its written result. -/
 def rows : List String :=
-  table.filterMap fun r =>
-    let name := ((reprStr r.op).splitOn ".").getLast!
-    let line := "\t".intercalate (name :: toString r.width.bits :: r.args.map hex)
-    match r.args, r.want with
-    | [], _ | _, .gap _ => none
-    | _, .float b => some s!"{line}|{hex b}"
-    | _, .bool b => some s!"{line}|{b}"
+  (table ++ opTable).filterMap fun r =>
+    match ops.find? fun x => decide (x.2 = r.op) with
+    | some (name, _) =>
+      some s!"{"\t".intercalate (name :: toString r.width.bits :: r.args.map showVal)}|{showOut r.want}"
+    | none => some "unknown|"
 
 def lits : List String :=
   literals.map fun l =>

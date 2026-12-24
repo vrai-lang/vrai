@@ -315,9 +315,6 @@ end
 
 /-! ## The whole numbers of `V11Core.exact` -/
 
-/-- A whole number, rounded once. -/
-def whole (w : Width) (z : Int) : Nat := ofUnits w false (z * Int.ofNat (2 ^ w.unit))
-
 theorem whole_unpack {w : Width} {z : Int} (h : z.natAbs ≤ 2 ^ (w.frac + 1)) :
     ∃ e s, unpack w (whole w z) = .fin (decide (z < 0)) e s ∧
       units (decide (z < 0)) e s = z * Int.ofNat (2 ^ w.unit) := by

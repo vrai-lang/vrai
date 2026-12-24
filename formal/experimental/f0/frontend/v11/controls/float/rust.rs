@@ -35,37 +35,72 @@ fn answer(line: &str) -> String {
         };
     }
     let ty = width(parts[1]);
+    if let ["fromInt", _, n] = parts[..] {
+        return format!("{:x}", FloatVal::from_i64(ty, n.parse().expect("an i64")).bits);
+    }
     let raw: Vec<u64> =
         parts[2..].iter().map(|x| u64::from_str_radix(x, 16).expect("hex")).collect();
     let v: Vec<FloatVal> = raw.iter().map(|x| FloatVal::from_bits(ty, *x)).collect();
     let bits = |x: FloatVal| format!("{:x}", x.bits);
+    let unary = |op| bits(v[0].eval_unary(op));
+    let binary = |op| bits(v[0].eval_binary(op, v[1]));
     match parts[0] {
-        "add" => bits(v[0].eval_binary(FloatOp::Add, v[1])),
-        "sub" => bits(v[0].eval_binary(FloatOp::Sub, v[1])),
-        "mul" => bits(v[0].eval_binary(FloatOp::Mul, v[1])),
-        "neg" => bits(v[0].eval_unary(FloatOp::Neg)),
+        "add" => binary(FloatOp::Add),
+        "sub" => binary(FloatOp::Sub),
+        "mul" => binary(FloatOp::Mul),
+        "div" => binary(FloatOp::Div),
+        "rem" => binary(FloatOp::Rem),
+        "min" => binary(FloatOp::Min),
+        "max" => binary(FloatOp::Max),
+        "neg" => unary(FloatOp::Neg),
+        "abs" => unary(FloatOp::Abs),
+        "floor" => unary(FloatOp::Floor),
+        "ceil" => unary(FloatOp::Ceil),
+        "round" => unary(FloatOp::Round),
+        "trunc" => unary(FloatOp::Trunc),
+        "sqrt" => unary(FloatOp::Sqrt),
         "eq" => v[0].ieee_eq(v[1]).to_string(),
         "ne" => (!v[0].ieee_eq(v[1])).to_string(),
         "lt" => v[0].ieee_lt(v[1]).to_string(),
         "le" => v[0].ieee_le(v[1]).to_string(),
         "gt" => v[0].ieee_gt(v[1]).to_string(),
         "ge" => v[0].ieee_ge(v[1]).to_string(),
+        // The engine compares words, which are equal exactly if the bits are.
+        "totalEq" => (v[0] == v[1]).to_string(),
         "isNaN" => v[0].is_nan().to_string(),
         "isInfinite" => v[0].is_infinite().to_string(),
         "isFinite" => v[0].is_finite().to_string(),
         // Rust has no method for this one.
         "isZero" => v[0].ieee_eq(FloatVal::from_bits(ty, 0)).to_string(),
-        "bits" => bits(v[0]),
+        "toBits" | "fromBits" => bits(v[0]),
+        "toInt" => to_int(v[0]),
+        "nan" => bits(FloatVal::nan(ty)),
+        "inf" => bits(FloatVal::inf(ty)),
+        "negInf" => bits(FloatVal::neg_inf(ty)),
         "order" => format!("{:?}", v[0].total_cmp(v[1]))
             .to_lowercase()
             .replace("less", "lt")
             .replace("equal", "eq")
             .replace("greater", "gt"),
-        "to16" => bits(FloatVal::from_f64(FloatType::F16, v[0].to_f64())),
-        "to32" => bits(FloatVal::from_f64(FloatType::F32, v[0].to_f64())),
-        "to64" => bits(FloatVal::from_f64(FloatType::F64, v[0].to_f64())),
-        op => panic!("operation {op}"),
+        op => match op.strip_prefix("to") {
+            Some(target) => bits(FloatVal::from_f64(width(target), v[0].to_f64())),
+            None => panic!("operation {op}"),
+        },
     }
+}
+
+/// `spock_engine::float::eval` is private to its crate, so this repeats its `ToInt`. `run.py` also asks
+/// the engine itself, for a sample of the results and for each kind of error.
+fn to_int(v: FloatVal) -> String {
+    let f = v.to_f64();
+    if !f.is_finite() {
+        return "not finite".into();
+    }
+    let t = f.trunc();
+    if t < (i64::MIN as f64) || t >= 9223372036854775808.0 {
+        return "out of range".into();
+    }
+    (t as i64).to_string()
 }
 
 fn engine(path: &str, model: &str) {

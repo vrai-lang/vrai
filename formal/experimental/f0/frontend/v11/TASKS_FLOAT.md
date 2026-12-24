@@ -1,4 +1,4 @@
-# Floats: the interface of 13F
+# Floats: the interface of 13F and 15F
 
 IEEE 754 binary16, binary32 and binary64 on exact integers. This lane adds files and changes none. No claim of
 v1.1 uses it yet: `V11Core.exact` still holds only whole numbers up to 2^24, and `fp_drift_vs_rational` is still
@@ -10,7 +10,9 @@ refused. 13C connects it after an independent review.
 | `V11FloatLiteral.lean` | Decimal literals. Becomes part of the meaning of a claim. |
 | `V11FloatCodec.lean` | Floats as `V`, the total order, and the wire `(width, bits)`. |
 | `V11FloatRound.lean`, `V11FloatWider.lean` | The proofs about rounding, wider widths and whole numbers. |
-| `V11FloatVectors.lean` | Tables and the example's runs, evaluated by the kernel. |
+| `V11FloatOps.lean` | The proofs about `div`, `rem`, `sqrt`, whole numbers, conversions, `min`/`max` and the typed `eval`. |
+| `V11FloatOrder.lean` | Rust's `total_cmp` word for word, and the proof that `V.cmp` on keys is it, at any depth. |
+| `V11FloatVectors.lean`, `V11FloatOpVectors.lean` | Tables and the example's runs, evaluated by the kernel. |
 | `V11FloatWire.lean` | Reads the wire from JSON. For untrusted tools. No proof may import it. |
 
 ```
@@ -45,9 +47,20 @@ def add sub mul (w) (a b : Nat) : Nat
 def neg (w) (a : Nat) : Nat
 def eq ne lt le gt ge (w) (a b : Nat) : Bool
 def isNaN isInf isFinite isZero (w) (a : Nat) : Bool
+def div rem minNum maxNum (w) (a b : Nat) : Nat
+def sqrt abs floor ceil roundEven trunc (w) (a : Nat) : Nat
+def toInt (w) (a : Nat) : Except Fault Int        -- notFinite, or range outside [-2^63, 2^63)
+def fromInt (w) (z : Int) : Nat
+def cast (v w) (a : Nat) : Nat                    -- the same bits if v = w
 def ofBits (w) (raw : Nat) : Nat                  -- FloatVal::from_bits
 def convert (v w) (a : Nat) : Nat                 -- one rounding into another width
-def eval (w) : Op → List Nat → Out                -- by the names of FloatOp, and otherwise .gap
+
+inductive Kind | float (w : Width) | bits (n : Nat) | int | bool
+inductive Val  | float (w : Width) (b : Nat) | bits (n b : Nat) | int (z : Int) | bool (b : Bool)
+inductive Out  | val (v : Val) | fault (f : Fault) | gap (o : Op)
+def Op.takes (w) : Op → List Kind                 -- the kinds of the arguments, and so the arity
+def Op.gives (w) : Op → Kind
+def eval (w) (o : Op) (as : List Val) : Out       -- by the names of FloatOp
 ```
 
 | Theorem | What it says |
@@ -61,13 +74,27 @@ def eval (w) : Op → List Nat → Out                -- by the names of FloatOp
 | `viaF64_cmp` | Comparing in `f64`, as Rust does, is comparing. For `f16` and `f32`. |
 | `whole_add`, `whole_sub`, `whole_cmp`, `whole_literal` | On the whole numbers that `V11Core.exact` allows, nothing changes. |
 
+| `eval_typed`, `eval_gap` | Arguments that `Op.takes` asks for give a value of the kind `Op.gives`, or a fault of `toInt`. Any others are a `.gap`. |
+| `nearestRoot_spec`, `sqrt_fits` | No number of the width is nearer to the root, compared by squares. A root never overflows. |
+| `rem_exact`, `rem_small` | The remainder is exact, with the sign of the dividend also if it is zero. Through `f64` it is the same. |
+| `whole_spec`, `integral_exact` | `floor`, `ceil`, `round` (ties to even) and `trunc` give that whole number exactly, and keep the sign of a zero. |
+| `toInt_iff`, `toInt_range` | `toInt` is the truncated value exactly if that is an `i64`. |
+| `viaF64_cast` | A cast through `f64`, as in Rust, is the cast. |
+| `minNum_nan`, `minNum_key` | `min` and `max` ignore one NaN, and otherwise choose by the key, so `-0.0 < +0.0`. |
+
+**What changed since 13F.** `eval` takes `List Val` and not `List Nat`. `Out.float` and `Out.bool` are `Out.val` of a
+`Val`. `Op.cast` has its target. The functions on bits are as they were.
+
+**`f16` goes through `f64`.** `div`, `rem`, `sqrt` and `fromInt` of `f16` round to `f64` and then to `f16`, as
+`spock_ir/src/float.rs` does (`through`, `Width.small`). `f32` and `f64` round once. That two roundings of an `f16`
+quotient or root are one is **not** proved and nothing here needs it.
+
 The `viaF64` theorems are about `convert` and the operations of this file. That Rust computes those is observed by
 `just parity`, not proved. An exact zero is `+0.0`, except as a sum of two negative zeros. `neg` keeps a NaN.
 
-**Gaps.** `div`, `rem`, `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `totalEq`, `toBits`, `fromBits`,
-`cast`, `fromInt` and `toInt` have no rule in `eval` (`gaps`). `convert` and `ofBits` exist for the proofs and the
-comparison, and `isZero` has no method in the language. OCP `f8` is another format: its literals are `.error .f8`,
-and the type stays refused.
+**Gaps.** Every operation of `FloatOp` has a rule. `.gap` is left for arguments of another kind, width or number.
+`isZero` has no method in the language. OCP `f8` is another format: its literals are `.error .f8`, and the type stays
+refused.
 
 ## Literals
 
@@ -86,10 +113,32 @@ Where a `Rational` is expected, keep `V11Elab.decimal`. There `0.1` is 1/10 and 
 - `key_lt`, `key_zeros`, `key_nan`: the key extends `<`, puts `-0.0` just before `+0.0` (`key_eq`), and NaN last. That is
   `totalOrder` on canonical bits, and by `toV_cmp` it is `V.cmp`. `key_order` shows that the bits as unsigned
   integers are in another order: never store them in `V.int`.
-- `FloatVal::total_cmp` agrees on every `f16` neighbour and on the pairs of `just parity`. That is observed.
+- `total_cmp`: `V.cmp (toV w a) (toV w b) = totalCmp w a b` for canonical bits. `totalCmp` is `f64::total_cmp` as
+  Rust writes it, on the 64-bit word. `cmp_toV`, `allCmp_toV` and `same_toV` extend it to the values that hold floats
+  (`E`, compared as in `spock_engine/src/order.rs`): tuples, structs, sequences, sets, maps and variants. Both `totalCmp` and `E.cmp` are transcriptions
+  of Rust, which `just parity` observes on `f16` neighbours, pairs and `ordered.spock`.
 
-**Sets and keys stay refused.** `V11Elab.ordered` refuses a float in a set element or a map key, nested types
-included, and v1 keeps that. The key is what lifting it needs, but the lift is a decision of its own review.
+### Lifting the refusal of sets and keys
+
+`V11Elab` still refuses a float in a set element or a map key. This lane does not edit it. The proofs are ready, and
+the integration is these two edits, once each value of type `.float w` is a `toV` key (step 1 below) **and not before**:
+
+```diff
+ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
+-    | .path ⟨[x], _⟩ ts => ["String", "f32", "f64"].contains x.text || ts.any (go seen) ||
++    | .path ⟨[x], _⟩ ts => x.text == "String" || ts.any (go seen) ||
+
+ def ordered (env : Env) (t : Ty) : Bool :=
+-    | .rat | .text | .float _ => true
++    | .rat | .text => true
+```
+
+- `Rational` and `String` stay refused: `V.cmp` still orders those in its own way.
+- `v11/controls.py` has the case "floats are elements" (`self.heat in {3.0}`), which expects "unordered element". It
+  has to become a claim that is read, with `{-0.0, 0.0}` as two elements and `choose` as in `ordered.spock`.
+- Tried in a scratch copy of 15F: `V11Elab` and all that imports it (`V11System`, `V11Constrain`, `V11Cert`,
+  `V11Audit` and the rest) compile with the two edits. The corpus and the controls of the front end were not run on it.
+- Sets, `in` and map lookup compare with `V.cmp`, so NaN is one element and the zeros are two. `==` between floats stays `eq`.
 
 ## The wire
 
@@ -118,7 +167,8 @@ def readFloat (w : Width) (j : Json) : Except String Nat       -- V11FloatWire, 
    `Option` or variant the engine compares bits: `(0.0, 1) != (-0.0, 1)` and `Some(nan) == Some(nan)`. `V.same` on
    `toV` does that. A literal pattern compares bits too, so `0.0` does not match `-0.0`. See `equality.spock`.
 3. Unary minus is `neg`. `0 - x` is another function: it gives `+0.0` for `+0.0`.
-4. Map each `.gap` of `eval` to a gap, never to a fault or a verdict.
+4. Map each `.gap` of `eval` to a gap, never to a fault or a verdict. `.fault` is the engine's runtime error of
+   `to_int`: `notFinite` is "cannot convert non-finite", and `range` is "does not fit in Int".
 5. `V11Witness` reads a float with `readFloat` at its declared type. Replace the `.float _, .num` case and keep no
    fallback. Emit the wire on the trace and on the state set.
 6. Add `V11FloatWire` to `V11Audit.searchModules`, and `V11Float`, `V11FloatLiteral` and `V11FloatCodec` to the file
@@ -131,8 +181,10 @@ def readFloat (w : Width) (j : Json) : Except String Nat       -- V11FloatWire, 
 ## Evidence
 
 `just controls` audits every theorem (the three standard axioms, no search module, no machine float and no compiled
-evaluation) and breaks the rules, the vectors and the codec one at a time. `just parity` builds `rust.rs` against the
-crates of this tree and compares bits: all 65,536 `f16` patterns on one argument, every `f16` with eight others, every tie
-from `f64` to `f16`, edges and seeded pairs of each width, literals halfway between floats, and texts that are mostly
-no literals. A sample, and the example itself, also run in `spock_engine` on machine code and on the VM. It is
-observed evidence and never a verdict.
+evaluation) and breaks the rules, the vectors and the codec one at a time. `just parity` builds `rust.rs` against
+the crates of this tree and compares bits: all 65,536 `f16` patterns on one argument, every `f16` with eight others,
+every tie from `f64` to `f16`, edges and seeded pairs of each width, literals halfway between floats, and texts that
+are mostly no literals. Division and roots close to halfway, whole numbers and their ties, every length of `Int`,
+and ties from `f64` to `f32` are groups of their own. A sample, the faults of `toInt`, the order in `ordered.spock`,
+and the example itself, also run in `spock_engine` on machine code and on the VM. It is observed evidence and never
+a verdict.

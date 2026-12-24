@@ -1,5 +1,6 @@
 import V11FloatLiteral
-import V11FloatCodec
+import V11FloatOps
+import V11FloatOrder
 import V11Core
 
 /-!
@@ -14,14 +15,15 @@ namespace F0.V11.Ieee
 structure Row where
   op : Op
   width : Width
-  args : List Nat
+  args : List Val
   want : Out
 
 def Row.holds (r : Row) : Bool := decide (eval r.width r.op r.args = r.want)
 
-private def bin (o : Op) (w : Width) (a b c : Nat) : Row := ⟨o, w, [a, b], .float c⟩
-private def una (o : Op) (w : Width) (a c : Nat) : Row := ⟨o, w, [a], .float c⟩
-private def is (o : Op) (w : Width) (as : List Nat) (c : Bool) : Row := ⟨o, w, as, .bool c⟩
+def bin (o : Op) (w : Width) (a b c : Nat) : Row := ⟨o, w, [.float w a, .float w b], .val (.float w c)⟩
+def una (o : Op) (w : Width) (a c : Nat) : Row := ⟨o, w, [.float w a], .val (.float w c)⟩
+def is (o : Op) (w : Width) (as : List Nat) (c : Bool) : Row := ⟨o, w, as.map (.float w), .val (.bool c)⟩
+def con (o : Op) (w : Width) (c : Nat) : Row := ⟨o, w, [], .val (.float w c)⟩
 
 /-! ## Rounding -/
 
@@ -125,7 +127,7 @@ def infinities (w : Width) : List Row :=
    una .neg w i j, is .eq w [i, i] true, is .eq w [i, j] false, is .lt w [j, i] true,
    is .lt w [one w, i] true, is .gt w [one w, j] true, is .isInfinite w [i] true, is .isInfinite w [j] true,
    is .isFinite w [i] false, is .isNaN w [i] false, is .isInfinite w [one w] false,
-   ⟨.inf, w, [], .float i⟩, ⟨.negInf, w, [], .float j⟩]
+   con .inf w i, con .negInf w j]
 
 def nans (w : Width) : List Row :=
   let n := qnan w
@@ -133,7 +135,7 @@ def nans (w : Width) : List Row :=
    is .eq w [n, n] false, is .ne w [n, n] true, is .lt w [n, one w] false, is .le w [n, n] false,
    is .gt w [n, one w] false, is .ge w [n, n] false, is .lt w [one w, n] false, is .ne w [one w, n] true,
    is .isNaN w [n] true, is .isInfinite w [n] false, is .isFinite w [n] false, is .isNaN w [0] false,
-   is .isFinite w [0] true, ⟨.nan, w, [], .float n⟩]
+   is .isFinite w [0] true, con .nan w n]
 
 def orders (w : Width) : List Row :=
   let o := one w; let m := minus w + one w
@@ -151,12 +153,6 @@ theorem table_holds : table.all Row.holds = true := by decide +kernel
 
 theorem zeros_differ : [Width.f16, .f32, .f64].all (fun w => isZero w 0 && isZero w (minus w) &&
     !isZero w 1 && !isZero w (qnan w) && !Nat.beq 0 (minus w)) = true := by decide +kernel
-
-/-- What has no rule is a gap, and so is a wrong number of arguments. -/
-theorem gaps : [Op.div, .rem, .abs, .min, .max, .floor, .ceil, .round, .trunc, .sqrt, .totalEq, .toBits,
-    .fromBits, .cast, .fromInt, .toInt].all (fun o => [Width.f16, .f32, .f64].all fun w =>
-      [[], [0], [0, 0]].all fun as => decide (eval w o as = .gap o)) = true ∧
-    eval .f32 .add [0] = .gap .add ∧ eval .f32 .neg [0, 0] = .gap .neg := by decide +kernel
 
 /-! ## Literals -/
 
