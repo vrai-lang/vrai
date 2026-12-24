@@ -226,9 +226,15 @@ esac
 
 class CertificationJobs(unittest.TestCase):
     def test_both_independent_recipes_run_on_the_checked_head(self):
-        job = workflows()[".github/workflows/invocation-cover.yml"]["jobs"]["certified-run"]
-        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"recipe": ["gate", "strict-gate"]}})
+        jobs = workflows()[".github/workflows/invocation-cover.yml"]["jobs"]
+        job = jobs["certified-run"]
+        self.assertNotIn("strategy", job)
         self.assertNotIn("continue-on-error", job)
-        step, = [s for s in job["steps"] if "matrix.recipe" in s.get("run", "")]
+        step, = [s for s in job["steps"] if "just gates" in s.get("run", "")]
         self.assertIn('test "$(git rev-parse HEAD)" = "$SOURCE"', step["run"])
-        self.assertIn('just "${{ matrix.recipe }}"', step["run"])
+        self.assertIn('just gates "$RUNNER_TEMP/certified-run"', step["run"])
+        self.assertEqual(jobs["scan-logs"]["needs"], ["proof", "certified-run"])
+        justfile = Path("formal/experimental/certified/justfile").read_text()
+        gates = justfile.split("\ngates out: (build out)\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("python3 -I -B -u controls.py", gates)
+        self.assertIn("python3 -I -B -u strict_controls.py", gates)
