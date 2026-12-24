@@ -27,7 +27,6 @@ CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
 STEPPED = HERE.parent / "v11/controls/stepped.spock"
 STARTS = HERE / "controls/starts.spock"
 CAP = HERE / "controls/cap.spock"
-ROWS = ("spock/specs/real_time_hour_clock.spock", "mc")
 
 
 def lean(cwd: Path, *args: str) -> tuple[int, str]:
@@ -684,49 +683,6 @@ theorem closed_ : ({checks_}) = true := kernel_rfl%
     return found
 
 
-def rows(graphs: dict[str, bytes]) -> list[tuple[str, str]]:
-    cwd = setup("rows", ROWS, graphs)
-    why = engine["states"](SPOCK, ROOT / ROWS[0], ROWS[1], cwd)
-    assert not why, why
-    hint(cwd, "rule", "graph.json", ROWS[1], "engine.json")
-    hint(cwd, "slots", "graph.json", ROWS[1], "2", "0", "4")
-    state = json.loads((cwd / "cert.json").read_text())["states"][0]
-    slots = json.loads((cwd / "slots_00.json").read_text())["slots"][0]
-    code = [[x] for x in state["a"]]
-    header = FAST + "open F0.V11.Induct\n"
-    old = f"""
-theorem reads : (F0.Canonical.read graph model).toOption.isSome = true := kernel_rfl%
-def context : F0.Canonical.Context := (F0.Canonical.read graph model).toOption.get reads
-def layout : TupleProof.Timer.Layout := timerLayout% "graph.json" "{ROWS[1]}"
-"""
-    must(cwd, "Data", f"import V11Induct\n{prove.BASE}{header}"
-         f"{subject(ROWS[1], 'properties@6')}{old}"
-         "theorem bridge : TupleProof.Timer.Bridge layout context := by timer_kernel\n"
-         'def steps : Steps context := timer bridge\nrows "cert.json"\n'
-         'def key : V := states% "cert.json" 0\n')
-
-    def at(code: object, ns: object, key: str = "key") -> str:
-        return f"agree steps program t_ {code} {key} {ns}"
-    late = [code[0], code[1], [99]]
-    wrong = [slots[0] + 1, *slots[1:]]
-    found = checks(cwd, "Rows", header, [
-        ("the first row", at(code, slots), True),
-        ("a row at another slot", at(code, wrong), False),
-        ("a row with a slot missing", at(code, slots[1:]), False),
-        ("a row beside another value", at(code, slots, '(states% "cert.json" 1)'), False),
-        ("a value beside another row", at([[code[0][0] + 1], *code[1:]], slots), False),
-        ("a row outside the rule's invariant", "(steps.next " + str(late) + ").isSome", False),
-    ])
-    return found + rejected(cwd, header, [
-        ("a layout with another period", "import Data\n",
-         "def off : TupleProof.Timer.Layout := { layout with cap := layout.cap + 1 }\n"
-         "theorem b : TupleProof.Timer.Bridge off context := by timer_kernel\n", "(kernel)"),
-        ("a v1.0 proof used without agreement", "import Data\n",
-         "theorem r (h : F0.Canonical.Safe graph model scope) : Safe graph model scope := h\n",
-         "ype mismatch"),
-    ])
-
-
 def audits(_: dict[str, bytes]) -> list[tuple[str, str]]:
     cwd = OUT / "audits"
     cwd.mkdir()
@@ -755,7 +711,7 @@ def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
     with ThreadPoolExecutor(6) as pool:
-        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, stepped, replays, starts, around, cap, trace, rows, audits)))
+        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, stepped, replays, starts, around, cap, trace, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]
     (OUT / "controls.tsv").write_text("group\tresult\tcontrol\n" + "\n".join(lines) + "\n")
     print(*lines, sep="\n")

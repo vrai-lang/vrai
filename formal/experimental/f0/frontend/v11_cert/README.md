@@ -12,10 +12,9 @@ full and 3 under state constraints. 14 of the 24 have the same outcome in the le
 
 | Method | Models | Largest | CPU seconds |
 |---|---|---|---|
-| engine trace | 4 full violations | `klotski`, 117 states | 5 to 31 |
-| engine states | 17 safe, 4 full and 13 projected, 3 of these constrained | `dijkstra_mutex::three`, 90,882 states | 126 to 6,333 |
-| engine states, loaded in pieces | `bcast_byz::no_bcast` (projected) | 45 states | 1,690 |
-| v1.0.1 symbolic proof | `simple::five` (full), `real_time_hour_clock::mc` | 723 states | 65 and 17 |
+| engine trace | 4 full violations | `klotski`, 117 states | 5 to 32 |
+| engine states | 19 safe, 5 full and 14 projected, 3 of these constrained | `dijkstra_mutex::three`, 90,882 states | 10 to 6,333 |
+| engine states, loaded in pieces | `bcast_byz::no_bcast` (projected) | 45 states | 1,643 |
 
 `quicksort::three_values` and `voting::three_ballots` have no costs in the ledger. Their proofs and
 audits are complete, but the run was stopped during a later model, before it wrote its costs. Their
@@ -35,7 +34,6 @@ the loader, every successor and every predicate from the source graph.
 | slot 0 under constraints | `V11Hint` | the constraints stop this step, and its target breaks no invariant |
 | cuts of the initial states | `V11Hint` | each piece is what `init` gives for its values, and the pieces meet end to end |
 | places of trace steps | `V11Hint` | the successor at the place equals the next state |
-| rows and layout | `V11Induct`, `V11Hint` | the bridge equations of v1.0.1, and agreement at each row |
 
 The engine writes a state set only for a model that refines another one. `engine.py` therefore
 runs it on a scratch copy in which the model refines a specification with one state. The copy
@@ -65,26 +63,12 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 - `V11Span`: checks a trace in spans of consecutive steps that join only end to end. A trace may
   have no step. `replayed` concludes `Violation`. `replayedC` also checks that the constraints let the
   whole trace through, and concludes `ViolationC`.
-- `V11Induct`: `Induct.inductionSafe` proves `Safe` from any invariant of v1.1 values.
-  `Induct.agrees` carries a v1.0.1 symbolic proof over through `V11Agree`.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.
 
 There is one trace reader, `V11Witness`. `V11Hint` writes what it reads as a certificate, and
 proof files read only the certificate. The audit refuses a root that imports either module.
-
-## The symbolic bridge
-
-`simple::five` and `real_time_hour_clock::mc` have v1.0.1 proofs by the scatter and timer rules.
-Those rules already show, for every row, what the v1.0 step does. `Steps` packages that fact, one
-definition for each rule and none for a model, and `Induct.agrees` compares it with the v1.1 step
-at each row. The v1.0 reader is not run once for each state, which is what made the certificates
-in `v11/` slow.
-
-The v1.0 half stays symbolic. The v1.1 half is still checked row by row, so the cost grows with
-the number of states. A rule that covers all rows of v1.1 at once would need its own proof about
-the v1.1 evaluator, and none is attempted here.
 
 ## Running
 
@@ -113,7 +97,9 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
   induction on v1.1 itself. The engine stops at 2,001 states, and `prove.py` counts again what the
   engine wrote. The 17 proofs over the cap, up to `dijkstra_mutex::three` with 90,882 states, were
   finished before it was set. They are kept, not run again.
-- Rows with outcome `deferred` in the ledger are not proved here. Their state counts are the engine's:
+- Rows with outcome `deferred` in the ledger are not proved here. [`v11_sym`](../v11_sym/README.md)
+  has since proved five of these: `chameneos::four`, `simple_regular::eight` and all of `acp_sb` but
+  `valid`. The state counts are the engine's:
 
   | Deferred to symbolic induction | States |
   |---|---|
@@ -150,13 +136,11 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
   initial states.
 - Under constraints a trace counts only if they let every state of it through, the last one included.
   The engine can end its trace in a state that they exclude, and then `V11Hint` refuses the trace.
-- `prepare` refuses `step_constraints`, so no model with one is proved. `controls.py` tests the slots
-  and traces of such models on contexts that it makes with the loader.
+- No model here has `step_constraints`. `controls.py` tests the slots and traces of such models on
+  contexts that it makes with the loader.
 - `V11Load` needs an `init` that comes to a choice before any guard or branch.
 - The cost is evaluation, about 0.02 to 0.5 CPU seconds a state. Slots remove the lookup and do
   not make the evaluator faster.
 - Every corpus trace proved here ends in a broken invariant. The check also takes deadlocks, which one
   control exercises, and faults, which none does.
-- A symbolic rule takes part only if its rows are integers and tables of integers or bare
-  constructors, and if v1.0.1 has the rule.
 - `expect`, liveness, step properties and refinement are outside `Safe`, as in `v11/`.

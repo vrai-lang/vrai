@@ -39,7 +39,7 @@ is covered and `s_01` the proof about its root alone. -/
 def piece (kind at_ : String) : Name := .mkSimple (kind ++ "_" ++ at_)
 
 /-- What the commands need to know about a kind of table: how to write one node, and which
-theorems turn a computed check into a proof. `V11Induct` has a third kind. -/
+theorems turn a computed check into a proof. -/
 structure Kind where
   /-- The namespace of `Covered`, `Covered.node`, `covered` and `cover`. -/
   space : Name

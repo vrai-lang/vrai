@@ -17,8 +17,8 @@ spock/specs/elevator.spock	safety_small	-	4122 states, v11/ proves it already, n
 spock/specs/elevator.spock	liveness_medium	-	4122 states, v11/ proves it already, not run again here
 spock/specs/quicksort.spock	three_values	kept	4548 states, proved in Wave 9 (1ef08dce4), over the cap of 2000, not run again
 spock/specs/coffee_can.spock	hundred_beans	kept	5150 states, proved in Wave 9 (1ef08dce4), over the cap of 2000, not run again
-spock/specs/simple.spock	five	symbolic	723 states
-spock/specs/real_time_hour_clock.spock	mc	symbolic	216 states
+spock/specs/simple.spock	five	states	723 states
+spock/specs/real_time_hour_clock.spock	mc	states	216 states
 spock/specs/voting.spock	three_ballots	kept	6752 states, proved in Wave 9 (1ef08dce4), over the cap of 2000, not run again
 spock/specs/vote_proof.spock	three_acceptors	-	6962 states, cut off to pivot to Wave 10, deferred to symbolic induction
 spock/specs/history_read_index.spock	flat	kept	10872 states, proved in Wave 9 (1ef08dce4), over the cap of 2000, not run again

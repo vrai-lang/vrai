@@ -1,4 +1,4 @@
-import V11Induct
+import V11Slice
 import V11Witness
 import V11Load
 import Std.Data.TreeMap
@@ -152,22 +152,12 @@ def writePieces (graph model : String) (count : Nat) : IO UInt32 := do
   IO.println s!"piece\t{i}\t{n}\t{a}\t{k}"
   return 0
 
-/-- `rule <graph> <model> <engine.json>` is `table`, and says which symbolic rule of v1.0.1
-selects the model. -/
-def writeRule (graph model engine : String) : IO UInt32 := do
-  let .ok c := F0.Canonical.read (← graphFile graph) model | throw (.userError "v1.0 does not load")
-  if (TupleProof.Scatter.select c).isSome then IO.println "rule\tscatter"
-  else if (TupleProof.Timer.select c).isSome then IO.println "rule\ttimer"
-  else throw (.userError "no symbolic rule selects the model")
-  writeTable graph model engine
-
 def main : List String → IO UInt32
   | ["table", graph, model, engine] => writeTable graph model engine
   | ["slots", graph, model, depth, first, count] =>
     writeSlots graph model depth.toNat! first.toNat! count.toNat!
   | ["trace", graph, model, report] => writeTrace graph model report
   | ["pieces", graph, model, count] => writePieces graph model count.toNat!
-  | ["rule", graph, model, engine] => writeRule graph model engine
-  | _ => throw (.userError "usage: table|rule GRAPH MODEL ENGINE | pieces GRAPH MODEL COUNT | trace GRAPH MODEL REPORT | slots GRAPH MODEL DEPTH FIRST COUNT")
+  | _ => throw (.userError "usage: table GRAPH MODEL ENGINE | pieces GRAPH MODEL COUNT | trace GRAPH MODEL REPORT | slots GRAPH MODEL DEPTH FIRST COUNT")
 
 end F0.V11.Hint

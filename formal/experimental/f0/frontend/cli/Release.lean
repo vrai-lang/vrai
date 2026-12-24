@@ -1,4 +1,4 @@
-import Pilot
+import Report
 import V11Slice
 import V11Span
 import V11FastC
@@ -46,13 +46,6 @@ def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   for n in expected do
     unless used.contains n do throwError "missing proof dependency {n}"
 
-def engine : Pilot.Strategy → Name
-  | .tuple _ => ``TupleProof.establishContext
-  | .map _ => ``TupleProof.FiniteMap.establishContext
-  | .dispatch _ => ``TupleProof.Dispatch.establishContext
-  | .scatter => ``TupleProof.Scatter.establish
-  | .timer => ``TupleProof.Timer.establish
-
 /-- What a symbolic proof goes through: the source around its unlisted starts, those starts, and the
     step. -/
 def symbolicNeeds : List Name := [``F0.V11.Sym.safe, ``F0.V11.Sym.init_sound, ``F0.V11.Sym.check_sound,
@@ -68,20 +61,16 @@ def field (name : String) : IO String := do
 
 /-- The statement this job may publish, from the inputs and the evidence. -/
 elab "claim%" : term => do
-  let stx ← match ← field "semantics" with
-    | "v1.1" => do
-      let failure ← match ← Report.evidence with
-        | .replay => pure (← F0.V11.certificate "cert.json").failure
-        | .symbolic => pure none
-      let out ← match failure with
-        | none => `(.safe)
-        | some _ => `(.violation (trace% "cert.json") (failure% "cert.json"))
-      `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
-        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
-    | "v1.0.1" => `(SourceDraft.Claim (inputGraph% "graph.json") modelName%
-        (Pilot.scope (SourceDraft.omitted $(mkIdent `Job.context.plan))) []
-        $(mkIdent `Job.context.plan.pending) .safe)
-    | other => throwError "unknown semantics {other}"
+  let said ← field "semantics"
+  unless said == "v1.1" do throwError "unknown semantics {said}"
+  let failure ← match ← Report.evidence with
+    | .replay => pure (← F0.V11.certificate "cert.json").failure
+    | .symbolic => pure none
+  let out ← match failure with
+    | none => `(.safe)
+    | some _ => `(.violation (trace% "cert.json") (failure% "cert.json"))
+  let stx ← `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
+    (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
   Term.elabTerm stx (some (.sort .zero))
 
 /-- Rebuild the packet from the inputs and the evidence. A file that says
@@ -90,38 +79,29 @@ def release (root : Name) : Inspect Unit := do
   let model ← Report.model
   let (plan,filters) ← Report.plan
   let scope := Report.scope plan filters
-  let (packet,needs,excluded) : Report.Packet × List Name × List Name ← match ← field "semantics" with
-    | "v1.1" => do
-      let evidence ← Report.evidence
-      let (strategy,failure,states) ← match evidence with
-        | .replay => do
-          let c ← F0.V11.certificate "cert.json"
-          pure ("replay", c.failure, c.states.length)
-        | .symbolic => do
-          unless Report.eligible model filters (← Report.attempt) do
-            throwError "no certificate, and no symbolic proof for this source"
-          pure ("symbolic", none, 0)
-      let needs := match Report.route evidence scope failure states, failure, filters with
-        | .slots, _, _ => [``F0.V11.Fast.safe]
-        | .slotsC, _, _ => [``F0.V11.FastC.safe]
-        | .spans, _, _ => [``F0.V11.replayed]
-        | .spansC, _, _ => [``F0.V11.replayedC]
-        | .symbolic, _, _ => symbolicNeeds
-        | .whole, some _, _ => [``F0.V11.broken_sound]
-        | .whole, none, [] => [``F0.V11.closed_safe]
-        | .whole, none, _ => [``F0.V11.closedC]
-      pure (⟨model,"v1.1",strategy,scope,failure,states⟩,
-        [``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs,
-        match evidence with | .symbolic => closures | .replay => [])
-    | _ => do
-      let some s := Pilot.strategy (← Pilot.select) | throwError "no symbolic rule"
-      pure (⟨model,"v1.0.1",s.name,scope,none,0⟩,
-        [engine s, ``SourceDraft.Claim, ``SourceDraft.fromCanonical, ``F0.Canonical.read,
-          ``F0.Canonical.Context.diagnostic, ``F0.Canonical.Reached, ``F0.Canonical.Context.path],
-        [``F0.Canonical.finiteSafe, ``F0.Canonical.finiteViolation, ``F0.Canonical.closure])
+  let evidence ← Report.evidence
+  let (strategy,failure,states) ← match evidence with
+    | .replay => do
+      let c ← F0.V11.certificate "cert.json"
+      pure ("replay", c.failure, c.states.length)
+    | .symbolic => do
+      unless Report.eligible model filters (← Report.attempt) do
+        throwError "no certificate, and no symbolic proof for this source"
+      pure ("symbolic", none, 0)
+  let needs := match Report.route evidence scope failure states, failure, filters with
+    | .slots, _, _ => [``F0.V11.Fast.safe]
+    | .slotsC, _, _ => [``F0.V11.FastC.safe]
+    | .spans, _, _ => [``F0.V11.replayed]
+    | .spansC, _, _ => [``F0.V11.replayedC]
+    | .symbolic, _, _ => symbolicNeeds
+    | .whole, some _, _ => [``F0.V11.broken_sound]
+    | .whole, none, [] => [``F0.V11.closed_safe]
+    | .whole, none, _ => [``F0.V11.closedC]
+  let packet : Report.Packet := ⟨model,"v1.1",strategy,scope,failure,states⟩
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
-  audit root needs excluded
+  audit root ([``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
+    (match evidence with | .symbolic => closures | .replay => [])
   IO.FS.writeFile "audited.json" actual
 
 end Release

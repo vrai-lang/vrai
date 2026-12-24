@@ -29,10 +29,10 @@ discharged, and `expect` never supplies evidence.
 | Semantics | Statement | Used for |
 | --- | --- | --- |
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
-| `v1.0.1` | `SourceDraft.Claim` | Transitional. An older symbolic rule for a model past the cap that has no v1.1 hint |
 
-Both name the omitted settings, the constraints and the open refinements, so
-the theorem itself says what the JSON says.
+It names the omitted settings, the constraints and the open refinements, so
+the theorem itself says what the JSON says. No other value is accepted. The
+v1.0.1 claims of earlier versions are gone, with the rules that proved them.
 
 ## No verdict against the engine
 
@@ -76,7 +76,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 106 shared modules, up to four at a time, under
+The first invocation builds 72 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -93,10 +93,9 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 4. A state set from the engine is replayed, with or without constraints. Lean
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
-6. **Transitional.** If the model has more than 2,000 states and a v1.0.1 rule
-   applies, the rule is used and the result says `v1.0.1`. No model of the
-   corpus gets here, and the two exercises that did now have a v1.1 proof. A
-   lower `--experimental-source-limit` does not lead here.
+
+A model with more than 2,000 states and no symbolic hint gets
+`limit: state count`.
 
 A replayed closure has at most 2,000 states, with or without constraints, and a
 search in Lean stops there too. `--experimental-source-limit` can lower this but
@@ -130,8 +129,7 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
   12 processes at once. A search tree becomes up to 64 subtrees, four at a
   time, because each needs more memory. `Slots` modules write the hints for the
-  slices and are not imported. [Symbolic](Symbolic.lean) is the whole of
-  `Verify` for a symbolic rule. No proof imports a search, the module that
+  slices and are not imported. No proof imports a search, the module that
   writes hints or the reader of engine traces.
 * [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
   restate the claim from them and check the theorem against it. It rebuilds
@@ -222,9 +220,10 @@ Each worker can start twelve Lean processes. Use 1 for both on a small machine.
 * The harness checks unsigned JSON and exit status and rejects diagnostics on
   stderr. Every conclusion must equal the one in the
   [v1.1 ledger](../v11/v11_coverage.tsv) or the
-  [ledger of large models](../v11_cert/v11_cert_coverage.tsv): status, omitted
-  settings, constraints, diagnosis and trace length. A conclusion about a model
-  that neither ledger decides is reported as such.
+  [ledger of large models](../v11_cert/v11_cert_coverage.tsv) or that of the
+  [symbolic proofs](../v11_sym/results.tsv): status, omitted settings,
+  constraints, diagnosis and trace length. A conclusion about a model that none
+  of them decides is reported as such.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.
 * The report then asks the ordinary check of the same binary about every
   conclusion and every `engine refused` row, and requires agreement. It also
@@ -292,7 +291,7 @@ The CLI parses files directly.
   verified-full-constrained with it. If the constraint excludes a state that
   breaks the invariant, there is no verdict. The theorem is rejected as a
   claim with an empty or another constraint slot, as `F0.V11.Safe` and as the
-  v1.0.1 claim. A packet that drops the constraint or names other semantics
+  claim of v1.0.1. A packet that drops the constraint or names other semantics
   is refused.
 * **Hints.** A correct closure, in any order, a correct trace and an engine
   report are accepted under a search budget of one state. A missing or altered
@@ -311,26 +310,25 @@ The CLI parses files directly.
   default engine finds a violation in seven. The CLI refutes two of these,
   returns unverified for five and verifies the eighth. See
   [shared names](../canonical/README.md#shared-names-v101).
-* **Gates.** On seven roots of both semantics the counts of `Release`
-  equal those of the shared audit for that semantics.
+* **Registered mutants.** `simple::eight` gets a row for its own text and for three
+  changed ones. With a weaker invariant or a publish that writes 0 it is
+  unverified, `no symbolic ...`. With a read from the other neighbour it is the
+  same ring the other way round, and it is proved like the unchanged source.
+* **Past the cap without a row.** Copies of `simple` with N = 8 and of `stock_ledger`
+  with 70,000 units, whose text no row matches, get `limit: state count`.
+* **Gates.** On five roots the counts of `Release` equal those of the shared
+  audit.
 
 No control issues a receipt.
 
-`simple::five` and `real_time_hour_clock::mc` are replayed in v1.1, although a
-v1.0.1 rule applies to both. Below their 723 and 216 states a limit gives
-`limit: state count` and never the old statement. The v1.0.1 rules themselves
-are still exercised, on copies of `simple` and `stock_ledger` past the cap whose
-text no registry row matches. Mutants lose the conclusion:
+`simple::five` and `real_time_hour_clock::mc` are replayed. Below their 723 and
+216 states a limit gives `limit: state count`. Mutants lose the conclusion:
 
-| Mutant | CLI result | Symbolic rule forced |
-| --- | --- | --- |
-| `simple`, publication conjunct replaced by true | unverified at a limit of 512 | kernel rejects the request equation |
-| `simple`, publish writes 0 | refuted, slot 2, 2 states | kernel rejects the step equation |
-| `simple`, read from the other neighbour | not run | kernel rejects the step equation |
-| `real_time_hour_clock`, hour 12 wraps to 0 | refuted, slot 0, 3 states | kernel rejects the step equation |
-
-The last column bypasses selection. The unchanged sources pass in the same
-harness.
+| Mutant | CLI result |
+| --- | --- |
+| `simple`, publication conjunct replaced by true | unverified at a limit of 512 |
+| `simple`, publish writes 0 | refuted, slot 2, 2 states |
+| `real_time_hour_clock`, hour 12 wraps to 0 | refuted, slot 0, 3 states |
 
 ## Measured results
 

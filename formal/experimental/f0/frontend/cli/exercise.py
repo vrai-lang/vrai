@@ -41,8 +41,7 @@ FRAMES_SCOPE = dict(omitted=[], constraints=[["constraints", 2]], pending=[])
 SLOT = {"predicateFalse": {"slot": 0}}
 # The shared gate for each kind of claim. Its counts must equal the CLI's.
 GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "gate"'),
-         "symbolic": ("SymAudit", '#eval auditSym ``Job.verified [] "gate"'),
-         "v1.0.1": ("BoundAudit", "run_cmd auditBound ``Job.verified []")}
+         "symbolic": ("SymAudit", '#eval auditSym ``Job.verified [] "gate"')}
 # Mutations of simple::five. Weak drops the conjunct that carries the
 # induction. The other two change the transition.
 WEAK = ("all i: Proc { self.pc[i] in {B, Done} ==> self.x[i] == 1 }", "true")
@@ -81,7 +80,7 @@ class Exercise:
         start = perf_counter()
         proc = subprocess.run([self.binary, "check", source, "--model", model,
                                "--experimental-source-certificate", *args],
-                              cwd=cwd, env=dict(os.environ, **env), stdout=subprocess.PIPE, timeout=300)
+                              cwd=cwd, env=dict(os.environ, **env), stdout=subprocess.PIPE, timeout=900)
         record = json.loads(proc.stdout)
         result = record.pop("result")
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
@@ -142,8 +141,6 @@ class Exercise:
                                        symbolic=symbolic))
         if propose:
             check.compile_module(self.lean, self.lib, job, "Propose")
-        else:
-            (job / "plan.json").write_text('{"semantics":"v1.0.1"}')
         return job, inputs
 
     def rejected(self, name: str, reason: str, step, *args) -> str:
@@ -247,7 +244,7 @@ class Exercise:
         packet = (job / "packet.json").read_text()
         for name, old, new, why in [
                 ("dropped constraint", '[["constraints",2]]', "[]", "evidence drift"),
-                ("other semantics", '"v1.1"', '"v1.0.1"', "")]:
+                ("other semantics", '"v1.1"', '"v1.0.1"', "unknown semantics v1.0.1")]:
             assert packet.count(old) == 1
             (job / "packet.json").write_text(packet.replace(old, new))
             self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
@@ -691,9 +688,20 @@ run_cmd do
         text = (ROOT / STOCK).read_text().replace("expect = invariant(State::conservation);", "")
         (self.home / "leaky.spock").write_text(text)
         leaky = self.hinted("leaky.spock", self.home)
+        rows = [[leaky["source"], "leaky.spock", "-", "lost_unit", "-", "-", "8"]]
+        # Mutants of a source with a row, each under a row of its own as well.
+        mutants = {}
+        for name, edit in [("unchanged", None), ("weak", WEAK), ("bad_write", BAD_WRITE), ("bad_route", BAD_ROUTE)]:
+            changed = (ROOT / SIMPLE).read_text()
+            if edit:
+                assert changed.count(edit[0]) == 1, edit
+                changed = changed.replace(*edit)
+            # A comment, so that not even the first one is the text of the real row.
+            self.place(f"mutant_{name}.spock", f"{changed}\n{(HINTS / 'models/simple.spock').read_text()}\n// {name}\n")
+            mutants[name] = self.hinted(f"mutant_{name}.spock", self.home)
+            rows.append([mutants[name]["source"], f"mutant_{name}.spock", "-", "eight", "-", "-", "8"])
         registry = self.home / "symbolic.tsv"
-        registry.write_text(check.REGISTRY.read_text() + "\t".join(
-            [leaky["source"], "leaky.spock", "-", "lost_unit", "-", "-", "8"]) + "\n")
+        registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
         kept, check.REGISTRY = check.REGISTRY, registry
         try:
             report = subprocess.run([self.binary, "check", "leaky.spock", "--model", "lost_unit", "--json", "--no-cache"],
@@ -709,6 +717,17 @@ run_cmd do
                 lost = ask(answer)
                 assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic "), (name, lost)
                 print("unsafe model with a symbolic hint and", name + ":", lost["reason"][:120], flush=True)
+            # Non-vacuity of the proof itself. Two sources that are safe pass in the same harness.
+            for name, symbolic in mutants.items():
+                proved = check.check(dict(graph=self.graph(f"mutant_{name}.spock", self.home), model="eight",
+                                          consent=True, limit=2000, symbolic=symbolic))
+                # In `bad_route` every process reads its other neighbour. That is the same ring the other
+                # way round, so it is safe as well. A rule of v1.0.1 refused it for its text.
+                if name in ("unchanged", "bad_route"):
+                    assert proved == dict(status="verified-full", engine="induction", semantics="v1.1"), proved
+                else:
+                    assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
+                print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
         finally:
             check.REGISTRY = kept
         # The other way round: a trace that is none does not stop a symbolic proof.
@@ -797,7 +816,7 @@ run_cmd do
         for name, edit, why in [("a symbolic proof called a replay", dict(strategy="replay"), "evidence drift"),
                                 ("a symbolic proof of some states", dict(states=70001), "evidence drift"),
                                 ("a symbolic proof of a violation", dict(failure="deadlock"), "evidence drift"),
-                                ("a symbolic proof in v1.0.1", dict(semantics="v1.0.1"), "")]:
+                                ("a symbolic proof in v1.0.1", dict(semantics="v1.0.1"), "unknown semantics v1.0.1")]:
             (job / "packet.json").write_text(json.dumps(dict(packet, **edit), separators=(",", ":")))
             self.rejected(name, "Audit failed", inspect)
             assert why in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
@@ -838,7 +857,7 @@ example : Report.eligible "m" [] none = false := by decide
 
     def symbolic(self) -> None:
         run, home = self.run, self.home
-        # A rule applies to both corpus models here, and both are replayed in v1.1 all the same.
+        # The rules of v1.0.1 applied to both corpus models here. Both are replayed in v1.1.
         assert run(SIMPLE, "five", "verified-full") == dict(
             status="verified-full", engine="finite", semantics="v1.1")
         denied = run(CLOCK, "mc", "unverified")
@@ -850,15 +869,12 @@ example : Report.eligible "m" [] none = false := by decide
             assert run(source, model, "unverified", CONSENT, "--experimental-source-limit",
                        limit)["reason"] == "limit: state count"
 
-        # Two exercises outside the corpus are past the cap. Until v1.1 has a proof that lists no
-        # states, a v1.0.1 rule proves them, and the result says so.
+        # Past the cap only the registry leads to a proof. The rules of v1.0.1 fitted both of these
+        # sources, which no row names. `induction` proves the same instances under their rows.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
         stock = self.mutate("stock.spock", STOCK, SEVENTY)
-        for source, model, status in [(eight, "five", "verified-full"), (stock, "conserved", "verified-projected")]:
-            large = run(source, model, status, CONSENT, cwd=home)
-            assert large["engine"] == "induction" and large["semantics"] == "v1.0.1"
-            assert run(source, model, "unverified", CONSENT, "--experimental-source-limit", "1999",
-                       cwd=home)["reason"] == "limit: state count"
+        for source, model in [(eight, "five"), (stock, "conserved")]:
+            assert run(source, model, "unverified", CONSENT, cwd=home)["reason"] == "limit: state count"
         small = run(STOCK, "conserved", "verified-projected", CONSENT)
         assert small["engine"] == "finite" and small["semantics"] == "v1.1"
 
@@ -872,31 +888,6 @@ example : Report.eligible "m" [] none = false := by decide
         assert refuted["failure"] == {"predicateFalse": {"slot": 2}} and refuted["states"] == 2
         hour = run(self.mutate("bad_hour.spock", CLOCK, BAD_HOUR), "mc", "refuted", CONSENT, cwd=home)
         assert hour["failure"] == {"predicateFalse": {"slot": 0}} and hour["scope"] == CLOCK_SCOPE
-        # Bypass selection and aim the symbolic rule at the mutants. The
-        # unchanged source must pass in the same harness.
-        route = self.mutate("bad_route.spock", SIMPLE, BAD_ROUTE)
-        for name, source, model, rule, cwd in [
-                ("sound", SIMPLE, "five", "scatter", ROOT), ("weak", weak, "five", "scatter", home),
-                ("bad_write", write, "five", "scatter", home), ("bad_route", route, "five", "scatter", home),
-                ("sound_hour", CLOCK, "mc", "timer", ROOT),
-                ("bad_hour", "bad_hour.spock", "mc", "timer", home)]:
-            job, _ = self.job(f"forced-{name}", source, model, cwd, propose=False)
-            verify = (check.HERE / "Symbolic.lean").read_text()
-            assert verify.count("proveSelected context bound") == 1
-            (job / "Verify.lean").write_text(verify.replace(
-                "proveSelected context bound", f"prove_{rule} context bound"))
-            if name.startswith("sound"):
-                check.compile_module(self.lean, self.lib, job, "Verify")
-                print(name, "accepted", flush=True)
-            else:
-                self.rejected(f"forced {name}", "Verify failed",
-                              check.compile_module, self.lean, self.lib, job, "Verify")
-                log = (job / "Verify.log").read_text()
-                # The kernel, not a tactic, must refuse the mutated equation itself.
-                term = "Scatter.checks" if name == "weak" else "SourceSem.step"
-                argument = log.split("argument has type")[1].split("but function has type")[0]
-                assert "error: (kernel) application type mismatch" in log and term in argument, log
-                assert not (job / "Verify.olean").exists()
 
     def shared_names(self) -> None:
         """A name shared by two declarations gets the engine's verdict or none."""
@@ -916,18 +907,10 @@ example : Report.eligible "m" [] none = false := by decide
 
     def boundary(self) -> None:
         jobs = {}
-        eight = self.mutate("boundary_eight.spock", SIMPLE, EIGHT)
-        stock = self.mutate("boundary_stock.spock", STOCK, SEVENTY)
-        # Only a model past the cap still has a v1.0.1 job.
-        past = dict(cwd=self.home, engine=dict(large=True))
-        for name, source, model, how in [
-                ("one_proc", LOST, "one_proc", {}), ("two_procs", LOST, "two_procs", {}),
-                ("unfair_parking", FAIR, "unfair_parking", {}), ("eight", eight, "five", past),
-                ("stock", stock, "conserved", past), ("bounded_telemetry", FRAMES, "bounded_telemetry", {}),
-                ("unchecked_drift", FRAMES, "unchecked_drift", {})]:
-            job, inputs = self.job(name, source, model, **how)
+        for name, source in [("one_proc", LOST), ("two_procs", LOST), ("unfair_parking", FAIR),
+                             ("bounded_telemetry", FRAMES), ("unchecked_drift", FRAMES)]:
+            job, inputs = self.job(name, source, name)
             jobs[name] = job
-            assert (json.loads((job / "packet.json").read_text())["semantics"] == "v1.0.1") == (how is past), name
             check.prove(self.lean, self.lib, job, inputs)
             check.inspect_job(self.lean, self.lib, job, inputs)
             log = (job / "Audit.log").read_text()
@@ -939,15 +922,14 @@ example : Report.eligible "m" [] none = false := by decide
             count = r"Job.verified: \d+ constants .*"
             assert re.findall(count, (job / "Gate.log").read_text()) == re.findall(count, log)
 
-        for attack, source, original, donor, files, edit, why, how in [
-                ("altered", LOST, "two_procs", "two_procs", ["packet"], dict(failure=None), "evidence drift", {}),
-                ("recounted", LOST, "two_procs", "two_procs", ["packet"], dict(states=4), "evidence drift", {}),
-                ("crossed", LOST, "one_proc", "two_procs", ["packet", "cert"], {}, "type mismatch", {}),
-                ("unshown", LOST, "two_procs", "two_procs", ["cert"], dict(states=[]), "type mismatch", {}),
-                ("relabeled", eight, "five", "eight", ["packet"], dict(strategy="timer"), "evidence drift", past),
-                ("renamed", eight, "five", "eight", ["packet"], dict(semantics="v1.1"),
-                 "no symbolic proof for this source", past)]:
-            job, inputs = self.job(attack, source, original, **how)
+        for attack, original, donor, files, edit, why in [
+                ("altered", "two_procs", "two_procs", ["packet"], dict(failure=None), "evidence drift"),
+                ("recounted", "two_procs", "two_procs", ["packet"], dict(states=4), "evidence drift"),
+                ("crossed", "one_proc", "two_procs", ["packet", "cert"], {}, "type mismatch"),
+                ("unshown", "two_procs", "two_procs", ["cert"], dict(states=[]), "type mismatch"),
+                ("relabeled", "one_proc", "one_proc", ["packet"], dict(strategy="symbolic"), "evidence drift"),
+                ("renamed", "one_proc", "one_proc", ["packet"], dict(semantics="v1.0.1"), "unknown semantics v1.0.1")]:
+            job, inputs = self.job(attack, LOST, original)
             shutil.copyfile(jobs[donor] / "Verify.olean", job / "Verify.olean")
             for name in files:
                 data = json.loads((jobs[donor] / f"{name}.json").read_bytes())

@@ -18,29 +18,24 @@ SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
     ("../../../../Surface/Surface", "Syntax Json"),
     ("../../../scope", "ScopeIdentity"),
-    ("../../../semantics", "SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemQuote"),
+    ("../../../semantics", "SemObservation SemValue SemFrame SemEval SemSystem SemQuote"),
     ("../../../f0029", "B0V1Inventory"),
-    ("../..", "F0Graph F0Input F0Fragment F0Induction F0Obligations F0Discharge"),
+    ("../..", "F0Graph F0Input"),
     ("../admission", "Frontend Admission Projection Compatibility"),
     ("../modules", "ModuleScope ModuleWalk ModuleResolve"),
     ("../models", "ModelCompose"),
     ("../census/integrated", "Integrated"),
     ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
     ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
-    ("../canonical", "Canonical CanonicalAgreement CanonicalEngines CanonicalQuote"),
-    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
-    ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
+    ("../canonical", "Canonical CanonicalQuote"),
+    ("../contract-design", "SourceStatement"),
     ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
                "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit"),
     ("../statement_v11", "SourceStatementV11"),
-    ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
-                      "TupleEnum TupleEnumProof TupleBatch TupleScatter TupleScatterProof "
-                      "TupleTimer TupleTimerProof TupleSymbolic"),
-    ("../census/induction", "CanonicalInduction"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Induct V11Hint V11FastAudit"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Hint V11FastAudit"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymRead "
                    "SymAudit SymHint"),
-    (".", "Report SymReport PilotData Pilot Select Release"),
+    (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
 REGISTRY = HERE / "symbolic.tsv"
@@ -376,9 +371,6 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         (job / (name + ".lean")).write_bytes(inputs[name + ".lean"])
 
     plan = json.loads((job / "plan.json").read_bytes())
-    if plan["semantics"] == "v1.0.1":
-        emit("Verify", (HERE / "Symbolic.lean").read_text())
-        return compile_module(lean, lib, job, "Verify")
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     subject = (HERE / "Subject.lean").read_text()
     if plan["route"] != "whole":
@@ -454,12 +446,12 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     projected, constrained = bool(scope["omitted"]), bool(scope["constraints"])
     if (scope["pending"] and not projected) or (projected and inputs["consent"] != b"yes"):
         raise Refusal("projection consent required")
-    if constrained and packet["semantics"] != "v1.1":
-        raise Refusal("hidden constraints")
-    if packet["semantics"] == "v1.1" and packet["strategy"] == "replay" and packet["states"] > 0:
+    if packet["semantics"] != "v1.1":
+        raise Refusal("unknown semantics")
+    if packet["strategy"] == "replay" and packet["states"] > 0:
         engine = "finite"
-    elif packet["failure"] is None and packet["states"] == 0 and (
-            packet["semantics"] == "v1.0.1" or (packet["strategy"] == "symbolic" and listed(inputs))):
+    elif (packet["strategy"] == "symbolic" and packet["failure"] is None and packet["states"] == 0
+            and listed(inputs)):
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")

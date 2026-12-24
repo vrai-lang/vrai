@@ -83,14 +83,14 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/statement_v11", "SourceStatementV11"),
     ),
     "v11-cert": (
-        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Induct V11Hint V11FastAudit"),
+        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Hint V11FastAudit"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct "
                              "SymRead SymAudit SymHint"),
     ),
     "cli": (
-        ("frontend/cli", "Report SymReport PilotData Pilot Select Release"),
+        ("frontend/cli", "Report SymReport Select Release"),
     ),
 }
 
@@ -101,13 +101,10 @@ LAYERS: dict[str, tuple[str, ...]] = {
     "canonical": ("base", "frontend", "canonical"),
     "finite": ("base", "frontend", "canonical", "finite"),
     "induction": ("base", "f0-core", "frontend", "canonical", "finite", "statement", "induction"),
-    "v11": ("base", "frontend", "canonical", "finite", "statement", "v11"),
-    "v11-cert": ("base", "f0-core", "frontend", "canonical", "finite", "statement", "induction", "v11",
-                 "v11-cert"),
-    "v11-sym": ("base", "f0-core", "frontend", "canonical", "finite", "statement", "induction", "v11",
-                "v11-cert", "v11-sym"),
-    "cli": ("base", "f0-core", "frontend", "canonical", "finite", "statement", "induction", "v11",
-            "v11-cert", "v11-sym", "cli"),
+    "v11": ("base", "frontend", "canonical", "statement", "v11"),
+    "v11-cert": ("base", "frontend", "canonical", "statement", "v11", "v11-cert"),
+    "v11-sym": ("base", "frontend", "canonical", "statement", "v11", "v11-cert", "v11-sym"),
+    "cli": ("base", "frontend", "canonical", "statement", "v11", "v11-cert", "v11-sym", "cli"),
 }
 
 

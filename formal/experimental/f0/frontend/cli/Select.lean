@@ -1,4 +1,4 @@
-import Pilot
+import Report
 import V11Search
 import V11Hint
 import SymHint
@@ -116,16 +116,6 @@ def symbolic (scope : Report.Scope) (a : Report.Attempt) : IO Unit := do
   finish ⟨a.model,"v1.1","symbolic",scope,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope none 0).name)]
 
-/-- **Transitional.** A v1.0.1 rule may prove a model that is past the cap and has no symbolic hint,
-    and the packet says v1.0.1. No model of the corpus gets here. A lower limit that the user asks
-    for does not lead here, so no model that v1.1 can replay gets a v1.0.1 claim. -/
-def past (g : Surface.Graph) (model : String) (scope : Report.Scope) (limit : Nat) : IO Unit := do
-  let rule := if limit < replayable then none
-    else (F0.Canonical.read g model).toOption.bind Pilot.strategy
-  match rule with
-  | some s => finish ⟨model,"v1.0.1",s.name,scope,none,0⟩
-  | none => refuse "limit: state count"
-
 def propose : IO Unit := do
   let g ← Report.input
   let model ← Report.model
@@ -171,13 +161,13 @@ def propose : IO Unit := do
   -- The engine's state set saves a search too.
   if let some (cert,ms) ← reached model scope c found then return ← certify scope cert ms
   -- The engine passed the budget, so a search would pass it as well.
-  if (found.getObjVal? "large").isOk then return ← past g model scope limit
+  if (found.getObjVal? "large").isOk then refuse "limit: state count"
   let start ← IO.monoMsNow
   match F0.V11.Search.explore c (min limit replayable) with
   | .closed vs => certify scope ⟨model,none,vs⟩ ((← IO.monoMsNow) - start)
   | .failed tr f _ => certify scope ⟨model,some f,tr⟩ 0
   | .gap why _ => refuse s!"unsupported: {F0.V11.Search.gapText why}"
   | .hidden _ => refuse "hidden: the constraints exclude a state that breaks an invariant"
-  | .large _ => past g model scope limit
+  | .large _ => refuse "limit: state count"
 
 end Select

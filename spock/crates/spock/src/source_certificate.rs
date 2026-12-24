@@ -52,9 +52,6 @@ enum Disposition {
 enum Semantics {
     #[serde(rename = "v1.1")]
     Current,
-    /// The older symbolic rules only.
-    #[serde(rename = "v1.0.1")]
-    Frozen,
 }
 
 /// The distinct states that the engine may visit while it looks for a counterexample.
