@@ -55,7 +55,43 @@ class CacheBuildUnitTests(unittest.TestCase):
         k2 = cb.compute_module_key("leanA", ["-j1", "-M4096"], "Mod", "src1", {"Dep": "d2"})
         k3 = cb.compute_module_key("leanA", ["-j1", "-M8192"], "Mod", "src1", {"Dep": "d1"})
         k4 = cb.compute_module_key("leanB", ["-j1", "-M4096"], "Mod", "src1", {"Dep": "d1"})
-        self.assertEqual(len({k1, k2, k3, k4}), 4)
+        k5 = cb.compute_module_key("leanA", ["-j1", "-M4096"], "Mod", "src1", {"Dep": "d1"}, {"cert.json": "c1"})
+        k6 = cb.compute_module_key("leanA", ["-j1", "-M4096"], "Mod", "src1", {"Dep": "d1"}, {"cert.json": "c2"})
+        self.assertEqual(len({k1, k2, k3, k4, k5, k6}), 6)
+
+    def test_header_imports_misses_none_and_stops_at_the_first_command(self) -> None:
+        text = ("/- import No /- nested -/ -/ module\npublic import A.B import all C\n"
+                "meta import D -- import No\nimport E--x\n/-! import No -/\ndef x := 1\nimport No\n")
+        self.assertEqual(cb.header_imports(text), ["A.B", "C", "D", "E"])
+        for unread in ("import «A»\n", "import\n", "/- import A\n"):
+            with self.subTest(unread), self.assertRaises(cb.CacheError):
+                cb.header_imports(unread)
+
+    def test_toolchain_digest_covers_the_libraries_behind_the_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parts = {name: root / name for name in ("bin/lean", "lib/libc++.so.1", "lib/lean/libleanshared.so",
+                                                    "lib/lean/Init/Core.olean", "lib/lean/Init/Core.olean.private")}
+            for path in parts.values():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"one")
+            seen = {cb.toolchain_sha256(root / "bin/lean")}
+            for name, path in parts.items():
+                for memo in (None, root / "memo"):
+                    self.assertIn(cb.toolchain_sha256(root / "bin/lean", memo), seen)
+                path.write_bytes(b"two")  # the same size, so only the content and the times change
+                changed = cb.toolchain_sha256(root / "bin/lean")
+                self.assertNotIn(changed, seen, name)
+                self.assertEqual(cb.toolchain_sha256(root / "bin/lean", root / "memo"), changed, name)
+                seen.add(changed)
+
+    def test_goals_take_only_what_they_need(self) -> None:
+        layer = cb.resolve_layer("v11-sym")
+        needed = cb.import_closure(layer, ["SymInduct"])
+        self.assert_closed("SymInduct", needed)
+        self.assertNotIn("SymHint", needed)
+        with self.assertRaises(cb.CacheError):
+            cb.import_closure(layer, ["Nowhere"])
 
 
 class CacheBuildIntegrationTests(unittest.TestCase):
