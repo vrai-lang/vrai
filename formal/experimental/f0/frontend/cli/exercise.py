@@ -35,6 +35,7 @@ SEATS = "spock/examples/seat_reservations.spock"
 IDIOMS = "spock/specs/history_idioms.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
+BEANS = "spock/specs/coffee_can.spock"
 HINTS = check.HERE.parent / "v11_sym"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
@@ -657,6 +658,25 @@ run_cmd do
         assert run(SEATS, "first_booking_wins", "verified-full") == dict(
             status="verified-full", engine="finite", semantics="v1.1", step_properties=SEATS_KEPT)
         assert run(BARRIER, "six", "verified-full")["step_properties"] == dict(position=3, names=["barrier_property"])
+        # Consent comes before any load, and a job that runs out of time still names its scope. This model has
+        # so many starts that Lean needs a minute to load them.
+        beans = self.graph(BEANS)
+        asked = dict(graph=beans, model="thousand_beans", limit=1)
+        job = self.home / "jobs/beans"
+        job.mkdir(parents=True)
+        check.stage(job, dict(asked, consent=False))
+        self.rejected("an omission before the load", "Propose failed", check.compile_module, self.lean, self.lib, job,
+                      "Propose", 20)
+        assert (job / "refusal").read_text() == "projection consent required"
+        (job / "consent").write_bytes(b"yes")
+        (job / "scope.json").unlink()
+        try:
+            check.compile_module(self.lean, self.lib, job, "Propose", 5)
+        except subprocess.TimeoutExpired:
+            assert json.loads((job / "scope.json").read_text())["omitted"] == [["fairness", 5], ["properties", 6]]
+            print("a load out of time names its scope", flush=True)
+        else:
+            raise AssertionError("thousand_beans loaded in five seconds")
         # The setting is no omission any more. The other one still needs consent.
         scope = dict(omitted=[["expect", 7]], constraints=[], pending=[])
         denied = run(SEATS, "booking_overwritten", "unverified")

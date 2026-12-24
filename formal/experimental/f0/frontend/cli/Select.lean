@@ -255,6 +255,9 @@ def propose : IO Unit := do
   let attempt ← Report.attempt
   let sets := F0.V11.listing plan model matches .ok (some _)
   let narrow := Report.scope plan filters false
+  -- Loading can take long. Any claim below omits at least this much, so consent is asked for first, and
+  -- a job that runs out of time still says what it was about.
+  settle (Report.scope plan filters sets)
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
   -- trace is worth it: a violation comes before any proof of safety.
   if let some a := attempt then
@@ -273,7 +276,6 @@ def propose : IO Unit := do
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
-      settle (Report.scope plan filters sets)
       let why := F0.V11.Search.describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
   let states : Subject := ⟨g,model,narrow,c,none⟩
@@ -283,13 +285,10 @@ def propose : IO Unit := do
     settle narrow
     replay states limit hint found fun why => refuse s!"unsupported: {why}"
   if !sets then
-    settle narrow
     replay states limit hint found narrower
   else match F0.V11.readS g model with
     | .ok s =>
-      let scope := Report.scope plan filters true
-      settle scope
-      replay ⟨g,model,scope,c,some s⟩ limit hint found narrower
+      replay ⟨g,model,Report.scope plan filters true,c,some s⟩ limit hint found narrower
     | .error why => narrower (F0.V11.Search.describe why)
 
 end Select
