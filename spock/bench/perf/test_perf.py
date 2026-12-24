@@ -132,5 +132,51 @@ class EngineRoot(unittest.TestCase):
             self.assertFalse(perf.complete_exact(bad, self.MODEL["spec"], "x"), bad)
 
 
+class ShardedLoad(unittest.TestCase):
+    def test_merged_shards_enforce_global_geomean_and_reject_duplicates(self):
+        import json
+        import subprocess
+        import tempfile
+
+        engines = [{"name": "upstream"}, {"name": "head"}]
+        s0 = {"engines": engines, "points": [
+            {"model": "m0", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+            {"model": "m2", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+        ]}
+        s1 = {"engines": engines, "points": [
+            {"model": "m1", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+            {"model": "m3", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            p0 = os.path.join(tmp, "s0.json")
+            p1 = os.path.join(tmp, "s1.json")
+            out = os.path.join(tmp, "merged.json")
+            with open(p0, "w") as f:
+                json.dump(s0, f)
+            with open(p1, "w") as f:
+                json.dump(s1, f)
+            base_cmd = [
+                sys.executable, "-B", os.path.join(os.path.dirname(__file__), "perf.py"),
+                "--engine", "upstream=/bin/true", "--engine", "head=/bin/true",
+                "--models", os.path.join(os.path.dirname(__file__), "models.txt"),
+            ]
+            # Global geomean (+8.0% > +5.0%) fails across merged shards and writes merged output.
+            res = subprocess.run(
+                base_cmd + ["--load", p0, "--load", p1, "--out", out, "--check", "--gate", "head"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("geomean +8.0%", res.stdout)
+            with open(out) as f:
+                self.assertEqual(len(json.load(f)["points"]), 4)
+            # Duplicate model across shards is rejected.
+            dup = subprocess.run(
+                base_cmd + ["--load", p0, "--load", p0, "--check", "--gate", "head"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(dup.returncode, 0)
+            self.assertIn("duplicate point", dup.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

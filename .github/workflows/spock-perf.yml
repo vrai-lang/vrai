@@ -188,7 +188,11 @@ jobs:
   perf:
     needs: build
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - *mask-cache
       - uses: actions/checkout@v5
@@ -218,9 +222,36 @@ jobs:
             cat "$dir/PROVENANCE" >> spock/provenance.txt
           done
           cat spock/provenance.txt
-      - name: Compare exact searches against stock Spock 0.18
+      - name: Compare exact searches against stock Spock 0.18 (shard ${{ matrix.shard }}/2)
         working-directory: spock/bench/perf
-        run: just exact
+        run: just exact-shard "${{ matrix.shard }}" 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock-perf-shard-${{ matrix.shard }}
+          path: |
+            spock/perf-shard-${{ matrix.shard }}.json
+            spock/provenance.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  perf-check:
+    needs: perf
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: spock-perf-shard-*
+          path: shards
+      - name: Verify shard provenance and enforce 14-model regression gate
+        working-directory: spock/bench/perf
+        run: |
+          cmp ../../shards/spock-perf-shard-0/provenance.txt ../../shards/spock-perf-shard-1/provenance.txt
+          cp ../../shards/spock-perf-shard-0/provenance.txt ../../spock/provenance.txt
+          just exact-merge 2
       - if: always() && hashFiles('spock/perf.md') != ''
         run: |
           { echo "## spock vs upstream leostera/spock $UPSTREAM_REF"; cat spock/perf.md; } \
@@ -236,7 +267,7 @@ jobs:
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/spock-perf.yml@')
-    needs: [build, perf]
+    needs: [build, perf, perf-check]
     permissions:
       actions: read
       contents: read
