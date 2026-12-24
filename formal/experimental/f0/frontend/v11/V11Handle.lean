@@ -13,11 +13,15 @@ the substitution forgets what it needs: once `any Counter` is `Cell`, an action 
 handler is as good as one that does not. The rules are those of the Rust front end, or stricter:
 
 - only the operations of the effect touch an instance. No action, invariant or function of the client
-  reads it, compares it, names its handler or takes a whole state apart;
+  reads it, compares it, names its handler or takes a whole state apart. That holds of both states of a step
+  predicate, the only function with two;
 - an instance is used once on every path. What an operation returns replaces its receiver, and goes back to
   the field, and to the key, that the receiver came from;
 - constructors run in the `init` of the model and nowhere else;
 - after an operation nothing may disable the step. `V11HandleCommit` proves what that gives.
+
+A spec of the same file may be refined. Neither the spec nor its state names a handler, and a map is a function of
+the state like any other, so it reads ordinary fields alone.
 
 What this file has no reading for is refused, with a reason. A refusal is no verdict.
 -/
@@ -185,6 +189,8 @@ structure World where
   effects : List Effect
   /-- Every struct that implements an effect, also one that this model does not bind. -/
   handlers : List String
+  /-- Those that implement one effect only. Their operations keep their names apart without it. -/
+  single : List String
   bindings : List Binding
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
@@ -192,6 +198,9 @@ structure World where
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
+  /-- The functions of the state that a model of the file lists in `step_properties` or
+  `step_constraints`. -/
+  steps : List String
 
 /-- The names that nothing but the rules below may write. -/
 def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
@@ -221,6 +230,29 @@ def World.pure (w : World) (hidden : List String) (x : Node) : Bool :=
     | _ => true) &&
   (names x).all fun y => !w.secret.contains y && !hidden.contains y && y != "Self" &&
     y != "enabled" && y != "steps_to" && y != "one_of"
+
+/-- What is read from the state that a step leads to, by the name `y` that a step predicate gives it: a field
+or a function, with the arguments. -/
+def projected (y : String) : Node → Option (Ident × Bool × List Node)
+  | .expr (.mk (.field (.mk (.path ⟨[x], _⟩) _) f) _) => if x.text == y then some (f, false, []) else none
+  | .expr (.mk (.method (.mk (.path ⟨[x], _⟩) _) f xs) _) =>
+    if x.text == y then some (f, true, xs.map ofArg) else none
+  | _ => none
+
+/-- `y` is a parameter of a closure, whose name no other rule sees. -/
+def hides (y : String) : Node → Bool
+  | .expr (.mk (.closure ps _) _) => ps.any fun | .mk x _ _ => x.text == y
+  | _ => false
+
+/-- The code of a step predicate, where `y` is the state that the step leads to. It is as opaque as `self`:
+only its fields without instances and its functions can be read. Every other use of the name is refused, and
+nothing inside may take it. So `y` is the parameter wherever it occurs. -/
+def World.both (w : World) (y : String) : Nat → Node → Bool
+  | 0, _ => false
+  | n + 1, x => match projected y x with
+    | some (f, false, _) => (w.slot? f.text).isNone
+    | some (m, true, xs) => !w.actions.contains m.text && xs.all (w.both y n)
+    | none => w.pure [y] x && !hides y x && (parts x).all (w.both y n)
 
 def slotOf (f : FieldDecl) : Option Slot :=
   match f.ty with
@@ -521,10 +553,21 @@ def ofFn (f : FnItem) : List Node := f.params.map ofParam ++ .type f.ret :: ofBl
 
 def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
 
+/-- The name of the second state, if `f` is `fn(self, next: State) -> Bool` and a model lists it as a step
+predicate. No other function takes a second state. -/
+def World.second? (w : World) (f : FnItem) : Option String :=
+  match f.kind, f.selfParam, f.params with
+  | .fn, some _, [.mk y t _] =>
+    if w.steps.contains f.name.text && (plain? t == some "Self" || plain? t == some w.owner) &&
+        plain? f.ret == some "Bool" then some y.text else none
+  | _, _, _ => none
+
 def World.client (w : World) (f : FnItem) : Check Unit := do
   let x := f.name.text
   ensure (!f.isSpec && f.typeParams.isEmpty) s!"generic {x}"
   let s : Walk ← (f.params.map paramName).foldlM Walk.bind {}
+  if let some y := w.second? f then
+    return ← ensure ((ofBlock f.body).all (w.both y deep)) s!"{x} reads a handler, a state or an action"
   for p in f.params do s.pure w s!"a parameter of {x}" (ofParam p)
   match f.kind with
   | .fn => do
@@ -540,7 +583,12 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
 def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .test _ | .model _ => return
   | .use _ => throw "effects with imports"
-  | .spec s => throw s!"spec {s.name.text}"
+  -- The state of a spec, its actions and its functions are declarations like any other.
+  | .spec s => do
+    ensure (s.entries.all fun | .set .. | .const .. | .atoms .. => true | _ => false) s!"a binding in {s.name.text}"
+    clean s!"spec {s.name.text}" w.outside <| s.entries.flatMap fun
+      | .set _ e _ | .const _ e _ => [.expr e]
+      | _ => []
   | .interface i => throw s!"interface {i.name.text}"
   | .const c => clean c.name.text w.outside (.type c.ty :: c.value.toList.map .expr)
   | .type t => clean t.name.text w.outside <| match t.def_ with
@@ -591,6 +639,26 @@ def pathAt (es : List ModelEntry) (key : String) : Check (String × String) := d
   let some (o, f) := SourceSem.pair e | throw s!"{key} is no path"
   return (o.text, f.text)
 
+/-- The functions of `owner` that some model of the file lists as step predicates, as Rust collects them. A
+function that this model does not list is checked like the others, and nothing here calls it. -/
+def stepsOf (owner : String) (items : List Item) : List String :=
+  items.flatMap fun
+    | .model x => x.entries.flatMap fun
+      | .set k v _ => if k.text == "step_properties" || k.text == "step_constraints" then
+          (match v with | .mk (.seq xs) _ => xs | v => [v]).filterMap fun e => match SourceSem.pair e with
+            | some (o, f) => if o.text == owner then some f.text else none
+            | none => none
+        else []
+      | _ => []
+    | _ => []
+
+/-- A request names a spec of this file by itself, and a map with its owner. What each has to be is for
+`World.item` and for the reader of the requests. -/
+def isLocal (items : List Item) (r : Refinement) : Bool :=
+  match texts r.spec, texts r.map with
+  | [s], [_, _] => items.any fun | .spec x => x.name.text == s | _ => false
+  | _, _ => false
+
 def traitsOf (items : List Item) : List TraitItem :=
   items.filterMap fun | .trait t => some t | _ => none
 
@@ -607,9 +675,11 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
     | .impl i => i.traitPath.map fun p => (texts p, i.ty.text)
     | _ => none
   let handlers := (impls.map (·.2)).eraseDups
+  let single := handlers.filter fun h => Nat.beq (impls.countP (·.2 == h)) 1
   ensure (handlers.all fun h => structs.any (·.name.text == h)) "a handler that is no struct"
   ensure x.base.isNone "a model with a base"
-  ensure (x.entries.all fun | .spec .. | .refines .. => false | _ => true) "a spec or a refinement"
+  ensure (x.entries.all fun | .spec .. => false | .refines rs _ => rs.all (isLocal items) | _ => true)
+    "a spec of another file"
   let bindings ← bindingsOf x.entries
   ensure (distinct (bindings.map (·.effect))) "an effect bound twice"
   ensure (distinct (bindings.map (·.handler))) "a handler bound twice"
@@ -625,11 +695,12 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   ensure (slots.all fun s => effects.any (·.name == s.effect)) "a field of no effect"
   ensure (distinct (state.fields.map (·.name.text))) "a field declared twice"
   return {
-    effects, handlers, bindings, owner, init, slots
+    effects, handlers, single, bindings, owner, init, slots
     actions := items.flatMap fun
       | .impl i => if i.traitPath.isNone && i.ty.text == owner then
           (i.items.filter (·.kind == .action)).map (·.name.text) else []
-      | _ => [] }
+      | _ => []
+    steps := stepsOf owner items }
 
 /-! ## The substitution -/
 
@@ -683,13 +754,16 @@ def World.body (w : World) (f : FnItem) : FnItem :=
   | .action, .mk ss e a => { f with body := .mk (ss.flatMap w.stmt) (w.tail deep e) a }
   | .fn, _ => f
 
-/-- What becomes of a declaration. An effect goes, since the handlers now stand in its place. -/
+/-- What becomes of a declaration. An effect goes, since the handlers now stand in its place. A handler that this
+model does not bind stays as well, and no step reaches it. The linker of a file with specs reads no
+`impl I for H`, so that one also stops being about the effect. -/
 def World.image (w : World) (m : String) : Item → Option Item
   | .trait _ => none
   | .struct s => some <| .struct <| if s.name.text == w.owner then
       { s with fields := s.fields.map fun f => { f with ty := w.fieldType f.ty } } else s
   | .impl i => some <| .impl <| match i.traitPath with
-    | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) then
+    | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
+        w.single.contains i.ty.text then
         { i with traitPath := none } else i
     | none => if i.ty.text == w.owner then { i with items := i.items.map w.body } else i
   | .model x => some <| .model <| if x.name.text == m then
