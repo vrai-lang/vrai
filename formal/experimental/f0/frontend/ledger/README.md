@@ -1,48 +1,45 @@
-# One ledger for Wave 9
+# One ledger for the v1.1 frontend
 
 [coverage.tsv](coverage.tsv) has one row for each of the 294 identities. `just write` joins it from
-the ledgers of the three lanes, and `just check` fails if it is stale. No proof was run to make it.
-Each row repeats what a lane established and names the lane.
+the ledgers of the three proof lanes and the CLI, and `just check` fails if it is stale. No proof was
+run to make it. Each row repeats what a lane established and names the lane.
 
-| Lane | Commit | Ledger | SHA-256 of the evidence manifest |
+| Lane | Ledger | Run at | SHA-256 of the evidence manifest |
 |---|---|---|---|
-| W9-1, search in Lean | `98f8848b4` | [v11](../v11/v11_coverage.tsv) | `dd7e976a94a4eecb2086beed9e46348f32328405f8e2628e716ef9f615ebd1cf` |
-| W9-2, states and traces of the engine | `1ef08dce4` | [v11_cert](../v11_cert/v11_cert_coverage.tsv) | `04cf3e96025f01b92f1efbad0b539c0d957b1ef8501a8e18ea311b50274d67e4` |
-| W9-3, the CLI | `7820a257d` | [corpus](../cli/corpus.tsv) | see [its README](../cli/README.md#measured-results) |
+| `v11`, search in Lean | [v11](../v11/v11_coverage.tsv) | `98f8848b4` | `dd7e976a94a4eecb2086beed9e46348f32328405f8e2628e716ef9f615ebd1cf` |
+| the same, 13 models that it could not read before | | `c4e124911` | `1d00320ffe3e7c5b8b22cf5de7a8493ea727976d3741d6fd32106107d9a3ade6` |
+| `v11_cert`, states and traces of the engine | [v11_cert](../v11_cert/v11_cert_coverage.tsv) | `1ef08dce4` | `04cf3e96025f01b92f1efbad0b539c0d957b1ef8501a8e18ea311b50274d67e4` |
+| the same, the 7 models that `just prove` still runs | | `2a30d4940` | `06720dac13764a102df3b17e2a1d9c25fc8900de14153a7ad71618c15da93315` |
+| `v11_sym`, symbolic induction | [results](../v11_sym/results.tsv) | `d5fcf8d68` | see [its README](../v11_sym/README.md) |
+| the CLI | [corpus](../cli/corpus.tsv) | `2a30d4940` | see [its README](../cli/README.md#measured-results) |
 
-| Count | Value | Meaning |
-|---|---:|---|
-| `L9` | **209** | Outcomes that Lean's kernel accepted: 170 safe and 39 violations. 185 from W9-1 alone, 10 from W9-2 alone, 14 from both |
-| `F9` | **50** | Those that leave out no setting |
-| `C9` | **148** | Conclusions of the CLI, as measured at `7820a257d`. See below |
-| `R9` | **39** | Models that v1.1 refuses to read |
+| Count | Value | Wave 9 | Meaning |
+|---|---:|---:|---|
+| `L10` | **221** | 209 | Outcomes that Lean's kernel accepted: 182 safe and 39 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 14 from both, 10 from `v11_sym` |
+| `F10` | **53** | 50 | Those that leave out no setting |
+| `C10` | **178** | 148 | Conclusions of the CLI, all 294 run |
+| `R10` | **27** | 39 | Models that no lane reads |
 
 The other 46 only load (41) or exhaust memory or stack (5). All 52 outcomes of v1.0.1 hold, each with
 a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
 failures are equal, and no conclusion of the CLI contradicts Lean. `merge.py` stops otherwise.
+
+`v11_sym` has two more proofs, `stock_ledger::large` and `simple::eight`. Their models are not among
+the 294, so they do not count here.
 
 ## The cap of 2,000 states
 
 No closure of more than 2,000 states is replayed any more. The column `over_cap` says what that means
 for a row:
 
-- `kept`, 38 rows: a closure over the cap that Wave 9 had finished. It counts, and is not run again.
-- `deferred`, 45 rows: over the cap and unfinished. It needs a proof that does not list the states.
+- `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
+  not run again. The CLI concludes none of them.
+- `symbolic`, 10 rows: a proof that lists no states. The CLI concludes all of them.
+- `deferred`, 45 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of
 time. The engine counts 195 states.
 
 `states` is `>n` where counting stopped. For six models no lane recorded a count, so
 [bounds.tsv](bounds.tsv) has one from `spock check --max-distinct 20000`. It decides only between
-`deferred` and nothing.
-
-## What `C9` does not say
-
-The CLI was measured with a cap of 20,000 states and with the admission rules of Wave 8. The merged
-CLI differs in two ways, and the corpus was not run again:
-
-- It leaves 20 of the 148 conclusions unverified, because they are closures over the new cap. So 128 of
-  them are still within its reach.
-- It reads the models that W9-1 admits. What it concludes about them is not measured.
-
-[#655](https://github.com/vrai-lang/vrai/issues/655) tracks a new measurement.
+`deferred` and nothing. The 219 million states of `ewd998::four` are the figure in the notes of the spec.

@@ -1,4 +1,4 @@
-import V11Constrain
+import V11ConstrainCert
 
 /-!
 # Failing closed
@@ -43,7 +43,7 @@ theorem silent_of_refused {g m why} (h : refusedFor g m why = true) : Silent g m
 /-- There are initial states, and each is a gap or is not admitted. -/
 def stuck (c : Context) : Bool :=
   !c.base.starts.isEmpty && c.base.starts.all fun v =>
-    !admitted c v || match c.base.look v with | .gap _ => true | _ => false
+    !admitted c none v || match c.base.look v with | .gap _ => true | _ => false
 
 theorem path_start {p : Program} : ∀ {tr}, p.path tr → ∃ v ∈ tr, v ∈ p.starts
   | [], h => h.elim
@@ -56,7 +56,7 @@ theorem path_start {p : Program} : ∀ {tr}, p.path tr → ∃ v ∈ tr, v ∈ p
 theorem silent_of_stuck {g m c} (bound : readC g m = .ok c) (h : stuck c = true) :
     Silent g m := by
   simp only [stuck, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-  have no : ∀ v ∈ c.base.starts, c.base.admits c.filters v = .ok true →
+  have no : ∀ v ∈ c.base.starts, c.lets none v = .ok true →
       ∀ f, c.base.diagnostic v ≠ .ok f := by
     intro v m ok f e
     rcases h.2 v m with k | k
@@ -70,7 +70,7 @@ theorem silent_of_stuck {g m c} (bound : readC g m = .ok c) (h : stuck c = true)
   · intro safe
     obtain ⟨d, b, s⟩ := safe
     cases Except.ok.inj (b.1.symm.trans bound)
-    by_cases k : c.filters = []
+    by_cases k : c.constraints = []
     · cases e : c.base.starts with
       | nil => simp [e] at h
       | cons v vs =>
@@ -79,7 +79,7 @@ theorem silent_of_stuck {g m c} (bound : readC g m = .ok c) (h : stuck c = true)
           obtain ⟨p, ks⟩ := c
           cases k
           exact s
-        exact no v m (by rw [k]; rfl) _ (plain v (.start m))
+        exact no v m (by simp [Context.lets, Context.filters, k, Program.admits, Program.meets]) _ (plain v (.start m))
     · obtain ⟨⟨v, m, ok⟩, _, clean⟩ := (Context.filtered k).mp s
       exact no v m ok _ (clean v (.start m ok)).1
   · rintro tr f ⟨d, b, s, ok⟩
@@ -88,7 +88,7 @@ theorem silent_of_stuck {g m c} (bound : readC g m = .ok c) (h : stuck c = true)
     | nil => exact s
     | cons w rest =>
       obtain ⟨v, m, start⟩ := path_start s.1
-      have admit := ok v m
+      have admit := Context.lets_none.trans (Context.passes_admits ok v m)
       rcases List.mem_cons.mp m with rfl | m
       · exact no _ start admit _ s.2.2
       · exact no v start admit _ (s.2.1 v m)

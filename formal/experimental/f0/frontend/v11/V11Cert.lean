@@ -1,4 +1,5 @@
 import V11Quote
+import V11ConstrainCert
 import V11Agree
 
 /-!
@@ -177,8 +178,9 @@ elab "oldkey% " path:str at_:str : term => do
 elab "program% " path:str model:str : term => do
   return toExpr (← contextFile path.getString model.getString).base
 
+/-- Every constraint of the model, of either kind, in source order. -/
 elab "filters% " path:str model:str : term => do
-  return toExpr (← contextFile path.getString model.getString).filters
+  return toExpr (← contextFile path.getString model.getString).constraints
 
 elab "tree% " path:str : term => do return toExpr (build (← certificate path.getString).states)
 

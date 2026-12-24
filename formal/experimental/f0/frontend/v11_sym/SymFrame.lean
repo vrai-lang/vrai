@@ -1,0 +1,454 @@
+import SymTotal
+
+/-!
+# Skeletons, assignments and conjuncts that a step left alone
+
+`assign σ ρ` gives each cell of a pattern the value of a term over other cells. `Cube.seats` checks
+that such an assignment satisfies the pattern's cube, facts included, and `Cube.fits` that the
+pattern then is a given term.
+
+A `Frame` is one predicate decided on one pattern without reading its `any` cells. By `frame_sound`
+the predicate has the same value on two states that agree on every other cell. So a conjunct of an
+invariant that held before a step still holds after it, if the step changed only `any` cells.
+-/
+
+namespace F0.V11.Sym
+open SourceSem (Res Gap)
+
+/-- A cell without a term is `false`, a value that no check relies on. -/
+def assign (σ : List Sv) (ρ : Nat → V) : Nat → V := fun i =>
+  match nth σ i with
+  | some s => s.inst ρ
+  | none => .bool false
+
+/-- A linear form over the pattern's cells, as one over the cells of the terms. -/
+def Cube.formOf (c : Cube) (σ : List Sv) (k : Int) : List (Int × Nat) → Option Atom
+  | [] => some (.const k)
+  | (a, i) :: ts => match nth σ i with
+    | some s => match s.form c, c.formOf σ k ts with
+      | some x, some y => some ((x.scale a).add y)
+      | _, _ => none
+    | none => none
+
+theorem formOf_sound {c : Cube} {ρ σ k} (sat : c.Sat ρ) : ∀ {ts x}, c.formOf σ k ts = some x →
+    x.eval ρ = k + tsum (assign σ ρ) ts
+  | [], _, h => by cases h; simp [const_eval, tsum]
+  | (a, i) :: ts, _, h => by
+    unfold Cube.formOf at h
+    split at h <;> try contradiction
+    rename_i s e
+    split at h <;> cases h
+    rename_i x y hx hy
+    have : num (assign σ ρ i) = x.eval ρ := by simp only [assign, e, form_sound sat hx, num]
+    simp only [add_eval, scale_eval, tsum, this, formOf_sound sat hy]
+    omega
+
+def isTrue : Sx Bool → Bool
+  | .ok true => true
+  | _ => false
+
+theorem isTrue_iff {r} : isTrue r = true ↔ r = .ok true := by
+  unfold isTrue; split <;> simp_all
+
+/-- The two terms are equal on every assignment. -/
+def Cube.equal (c : Cube) (a b : Sv) : Bool := isTrue (c.same sameDepth a b)
+
+theorem equal_sound {c : Cube} {ρ a b} (sat : c.Sat ρ) (h : c.equal a b = true) :
+    a.inst ρ = b.inst ρ := by
+  have t := same_tells (n := sameDepth) (a := a) (b := b) sat
+  rw [isTrue_iff.mp h] at t
+  exact t.mp rfl
+
+mutual
+/-- The pattern with `σ` for its cells is this term. -/
+def Cube.fits (c : Cube) (σ : List Sv) : Sv → Sv → Bool
+  | .val v, s => c.equal (.val v) s
+  | .cell i, s => match nth σ i with
+    | some t => c.equal t s
+    | none => false
+  | .con t as, s => match s.fields c with
+    | some (u, ss) => Nat.beq t u && c.fitAll σ as ss
+    | none => false
+  | .list xs, s => match s.elems c with
+    | some ss => c.fitAll σ xs ss
+    | none => false
+  | .lin k ts, s => match c.formOf σ k ts with
+    | some x => c.equal x.term s
+    | none => false
+def Cube.fitAll (c : Cube) (σ : List Sv) : List Sv → List Sv → Bool
+  | [], [] => true
+  | p :: ps, s :: ss => c.fits σ p s && c.fitAll σ ps ss
+  | _, _ => false
+end
+
+mutual
+theorem fits_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) : ∀ {p s : Sv}, c.fits σ p s = true →
+    p.inst (assign σ ρ) = s.inst ρ
+  | .val v, s, h => equal_sound (a := .val v) sat h
+  | .cell i, s, h => by
+    unfold Cube.fits at h
+    split at h
+    · rename_i t e
+      simp only [Sv.inst, assign, e]
+      exact equal_sound sat h
+    · cases h
+  | .con t as, s, h => by
+    unfold Cube.fits at h
+    split at h
+    · rename_i e
+      simp only [Bool.and_eq_true] at h
+      rw [fields_sound sat e, Sv.inst, Nat.eq_of_beq_eq_true h.1, fitAll_sound sat h.2]
+    · cases h
+  | .list xs, s, h => by
+    unfold Cube.fits at h
+    split at h
+    · rename_i e
+      rw [elems_sound sat e, Sv.inst, fitAll_sound sat h]
+    · cases h
+  | .lin k ts, s, h => by
+    unfold Cube.fits at h
+    split at h
+    · rename_i x e
+      rw [← equal_sound sat h, term_inst, formOf_sound sat e, Sv.inst]
+    · cases h
+theorem fitAll_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) : ∀ {ps ss : List Sv},
+    c.fitAll σ ps ss = true → insts (assign σ ρ) ps = insts ρ ss
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | p :: ps, s :: ss, h => by
+    simp only [Cube.fitAll, Bool.and_eq_true] at h
+    simp only [insts, fits_sound sat h.1, fitAll_sound sat h.2]
+end
+
+/-- Every value that the term can have is in the domain. -/
+def Cube.inDom (c : Cube) (d : Dom) (s : Sv) : Bool :=
+  match d with
+  | .any => true
+  | .int => (s.form c).isSome
+  | .fin vs => match s.head c with
+    | .cell i => match nth c.doms i with
+      | some (.fin ws) => ws.all fun w => mem w vs
+      | _ => false
+    | s => match s.known c with
+      | some v => mem v vs
+      | none => false
+
+theorem inDom_sound {c : Cube} {ρ d s} (sat : c.Sat ρ) (h : c.inDom d s = true) : d.Has (s.inst ρ) := by
+  unfold Cube.inDom at h
+  split at h
+  · trivial
+  · obtain ⟨a, e⟩ := Option.isSome_iff_exists.mp h
+    exact ⟨_, form_sound sat e⟩
+  · rw [← head_inst sat]
+    split at h
+    · rename_i i e
+      split at h
+      · rename_i ws k
+        rw [e]
+        exact mem_iff.mp (List.all_eq_true.mp h _ (sat.1 i _ k))
+      · cases h
+    · split at h
+      · rename_i e
+        rw [known_sound sat e]
+        exact mem_iff.mp h
+      · cases h
+
+/-- The terms satisfy the pattern's cube: one for each cell, in its domain, and every fact holds. -/
+def Cube.seats (c : Cube) (σ : List Sv) (pat : Cube) : Bool :=
+  zipAll c.inDom pat.doms σ && pat.facts.all fun a => match c.formOf σ a.k a.ts with
+    | some x => c.entails x
+    | none => false
+
+theorem zipAll_nth {α β} {f : α → β → Bool} : ∀ {as bs}, zipAll f as bs = true → ∀ {i a},
+    nth as i = some a → ∃ b, nth bs i = some b ∧ f a b = true
+  | [], _, _, _, _, e => by cases e
+  | _ :: _, [], h, _, _, _ => by cases h
+  | x :: as, y :: bs, h, i, a, e => by
+    simp only [zipAll, Bool.and_eq_true] at h
+    cases i with
+    | zero => cases e; exact ⟨y, rfl, h.1⟩
+    | succ i => exact zipAll_nth h.2 e
+
+theorem seats_sound {c pat : Cube} {ρ σ} (sat : c.Sat ρ) (h : c.seats σ pat = true) :
+    pat.Sat (assign σ ρ) := by
+  simp only [Cube.seats, Bool.and_eq_true, List.all_eq_true] at h
+  constructor
+  · intro i d e
+    obtain ⟨s, k, m⟩ := zipAll_nth h.1 e
+    simp only [assign, k]
+    exact inDom_sound sat m
+  · intro a m
+    have := h.2 a m
+    split at this
+    · rename_i x e
+      have := entails_sound sat this
+      simp only [Atom.Holds, Atom.eval] at *
+      rw [← formOf_sound sat e]; exact this
+    · cases this
+
+/-! ## Frames -/
+
+/-- Predicate `f` of a table, decided on a pattern. The leaves claim nothing: the check is that the
+evaluator decides there. -/
+structure Frame where
+  table : Table
+  f : Nat
+  doms : List Dom
+  pat : Sv
+  tree : Case Unit
+
+def Frame.cube (r : Frame) : Cube := ⟨r.doms, []⟩
+
+/-- The evaluator gives a known value or a fault. -/
+def known (c : Cube) (r : Sr) : Bool :=
+  match r with
+  | .ok s => (s.known c).isSome
+  | .fault => true
+  | .need _ => false
+
+/-- The tree decides the predicate. No hypothesis is in scope. -/
+def Frame.decides (T : Tables) (r : Frame) : Bool :=
+  Case.check T (fun x _ => known x.cube (sev (T r.table) x.cube budget [r.pat] (.call r.f [.var 0])))
+    deep ⟨r.cube, []⟩ r.tree
+
+/-- Two assignments that differ only on `any` cells. -/
+def Agree (c : Cube) (ρ ρ' : Nat → V) : Prop := ∀ i, nth c.doms i ≠ some .any → ρ i = ρ' i
+
+theorem agree_tsum {c : Cube} {ρ ρ'} (agree : Agree c ρ ρ') : ∀ {ts}, c.terms ts = true →
+    tsum ρ ts = tsum ρ' ts
+  | [], _ => rfl
+  | (a, i) :: ts, h => by
+    simp only [Cube.terms, Bool.and_eq_true] at h
+    have : nth c.doms i ≠ some .any := fun e => by
+      have := h.1
+      unfold Cube.int at this
+      rw [e] at this
+      cases this
+    simp only [tsum, agree i this, agree_tsum agree h.2]
+
+/-- Both assignments go to the same case. -/
+theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []⟩ = some xs)
+    (sat : c.Sat ρ) (sat' : c.Sat ρ') (agree : Agree c ρ ρ') :
+    ∃ d : Cube, ⟨d, []⟩ ∈ xs ∧ d.Sat ρ ∧ d.Sat ρ' ∧ Agree d ρ ρ' := by
+  cases m with
+  | split i =>
+    simp only [Move.open] at h
+    split at h <;> cases h
+    rename_i vs d
+    have same : ρ i = ρ' i := agree i (by rw [d]; simp)
+    refine ⟨c.fix i (ρ i), List.mem_map_of_mem (f := fun v => (⟨c.fix i v, []⟩ : Ctx)) (sat.1 i _ d),
+      sat_fix sat, same ▸ sat_fix sat', fun j k => ?_⟩
+    by_cases ij : i = j
+    · exact ij ▸ same
+    · refine agree j fun e => k ?_
+      simp only [Cube.fix, nth_get, List.getElem?_set, ij, ite_false]
+      rw [← nth_get, e]
+  | ask a =>
+    simp only [Move.open] at h
+    split at h <;> cases h
+    rename_i w
+    have same : a.eval ρ = a.eval ρ' := by simp only [Atom.eval, agree_tsum agree w]
+    by_cases k : a.Holds ρ
+    · exact ⟨_, List.mem_cons_self, sat_know sat k, sat_know sat' (by unfold Atom.Holds; rw [← same]; exact k), agree⟩
+    · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, sat_know sat (neg_holds.mpr k),
+        sat_know sat' (neg_holds.mpr (by unfold Atom.Holds; rw [← same]; exact k)), agree⟩
+  | vacuous i => cases h
+  | «absurd» ws =>
+    simp only [Move.open] at h
+    split at h <;> cases h
+    rename_i r
+    exact absurd sat (farkas r)
+  | part i j => cases h
+
+theorem known_same {c : Cube} {ρ ρ' p n env e} (sat : c.Sat ρ) (sat' : c.Sat ρ')
+    (h : known c (sev p c n env e) = true) :
+    eval p n (env.map (Sv.inst ρ)) e = eval p n (env.map (Sv.inst ρ')) e := by
+  cases r : sev p c n env e with
+  | ok s =>
+    rw [r] at h
+    obtain ⟨v, k⟩ := Option.isSome_iff_exists.mp h
+    rw [sev_ok sat r, sev_ok sat' r, known_sound sat k, known_sound sat' k]
+  | fault => rw [sev_fault sat r, sev_fault sat' r]
+  | need => rw [r] at h; cases h
+
+theorem decides_same {T : Tables} {p n env e ρ ρ'} : ∀ {k c} {t : Case Unit},
+    Case.check T (fun x _ => known x.cube (sev p x.cube n env e)) k ⟨c, []⟩ t = true →
+    c.Sat ρ → c.Sat ρ' → Agree c ρ ρ' →
+    eval p n (env.map (Sv.inst ρ)) e = eval p n (env.map (Sv.inst ρ')) e
+  | 0, _, _, h, _, _, _ => by cases h
+  | _ + 1, _, .leaf _, h, sat, sat', _ => known_same sat sat' h
+  | k + 1, c, .move m kids, h, sat, sat', agree => by
+    simp only [Case.check] at h
+    split at h
+    · rename_i xs e
+      obtain ⟨d, m, s, s', a⟩ := open_same e sat sat' agree
+      obtain ⟨t, h⟩ := zipAll_mem h _ m
+      exact decides_same h s s' a
+    · cases h
+
+/-- The predicate reads no `any` cell, so it cannot tell the two states apart. -/
+theorem frame_sound {T : Tables} {r : Frame} {ρ ρ'} (h : r.decides T = true) (sat : r.cube.Sat ρ)
+    (sat' : r.cube.Sat ρ') (agree : Agree r.cube ρ ρ') :
+    eval (T r.table) budget [r.pat.inst ρ] (.call r.f [.var 0]) =
+      eval (T r.table) budget [r.pat.inst ρ'] (.call r.f [.var 0]) :=
+  decides_same (env := [r.pat]) h sat sat' agree
+
+/-! ## Predicates of a state -/
+
+theorem call_body {p n f w} : eval p (n + 2) [] (.call f [.lit w]) = match nth p.funcs f with
+    | some b => eval p (n + 1) [w] b
+    | none => bad "function" := rfl
+
+/-- Predicate `f` of a table gives `b` on `w`, asked as the loader and `Program.slots` ask. -/
+def Tests (T : Tables) (tb : Table) (f : Nat) (b : Bool) (w : V) : Prop :=
+  eval (T tb) budget [] (.call f [.lit w]) = .ok (.bool b)
+
+theorem call_lit {p n f w} : eval p (n + 2) [] (.call f [.lit w]) = eval p (n + 2) [w] (.call f [.var 0]) :=
+  rfl
+
+theorem tests_iff {T tb f b w} :
+    Tests T tb f b w ↔ eval (T tb) budget [w] (.call f [.var 0]) = .ok (.bool b) := by
+  unfold Tests
+  rw [show budget = 1022 + 2 from rfl, call_lit]
+
+/-- What a predicate of a state looks like as a hypothesis. -/
+def testHyp (tb : Table) (f : Nat) (b : Bool) (s : Sv) : Hyp := ⟨tb, budget, [s], .call f [.var 0], b⟩
+
+theorem testHyp_iff {T ρ tb f b s} : (testHyp tb f b s).Holds T ρ ↔ Tests T tb f b (s.inst ρ) :=
+  tests_iff.symm
+
+/-- Why a predicate has a value on a term. -/
+inductive Why where
+  /-- Evaluate it, case by case. -/
+  | case (t : Case Unit)
+  /-- Prove it part by part. A tree for the whole predicate would multiply the cases of its conjuncts. -/
+  | parts (t : Total)
+  /-- A hypothesis says so of an equal argument, with no more fuel than is asked for. -/
+  | hyp (i : Nat)
+  /-- A hypothesis says so of a state from which this one differs only at the frame's `any` cells.
+  Each pair has what the frame's cell is before and after. -/
+  | same (i : Nat) (frame : Nat) (cells : List (Sv × Sv))
+
+/-- The hypothesis is the same function of the same table, applied to an equal value. -/
+def Hyp.says (T : Tables) (c : Cube) (h : Hyp) (tb : Table) (f : Nat) (b : Bool) (s : Sv) : Bool :=
+  tb.same h.table && (beqBool h.value b && match h.fuel, h.body with
+    | n + 1, .call g args => Nat.beq f g && (Nat.ble (n + 1) budget &&
+        match sEvals (sev (T h.table) c n h.env) args with
+        | .ok [a] => c.equal a s
+        | _ => false)
+    | _, _ => false)
+
+theorem says_sound {T c ρ} {h : Hyp} {tb f b s} (sat : c.Sat ρ) (e : h.says T c tb f b s = true)
+    (holds : h.Holds T ρ) : Tests T tb f b (s.inst ρ) := by
+  obtain ⟨tb', fuel, env, body, value⟩ := h
+  simp only [Hyp.says, Bool.and_eq_true] at e
+  obtain ⟨t, v, e⟩ := e
+  cases table_same t
+  cases beqBool_iff.mp v
+  split at e
+  · rename_i n g args
+    simp only [Bool.and_eq_true] at e
+    obtain ⟨fg, le, e⟩ := e
+    cases Nat.eq_of_beq_eq_true fg
+    split at e
+    · rename_i a vals
+      have a' := evals_agrees (es := args)
+        fun e => sev_agrees (p := T tb) (n := n) (env := env) (e := e) sat
+      rw [vals] at a'
+      change (evals (eval (T tb) n _) args).bind _ = _ at holds
+      rw [show evals _ _ = _ from a'] at holds
+      simp only [insts, equal_sound sat e] at holds
+      unfold Tests
+      rw [show budget = 1022 + 2 from rfl, call_body]
+      simp only [Res.bind] at holds
+      split at holds
+      · rename_i b' e
+        rw [e]
+        exact eval_mono (p := T tb) (Nat.le_of_succ_le_succ (Nat.ble_eq.mp le)) holds (by nofun)
+      · cases holds
+    · cases e
+  · cases e
+
+/-- A cell of the frame after the step: free if it is `any`, else what it was. -/
+def after : List Dom → List (Sv × Sv) → List Sv
+  | .any :: ds, (_, b) :: cs => b :: after ds cs
+  | _ :: ds, (a, _) :: cs => a :: after ds cs
+  | _, _ => []
+
+theorem after_agree {ρ} : ∀ {ds cs}, Agree ⟨ds, []⟩ (assign (cs.map (·.1)) ρ) (assign (after ds cs) ρ) ∨
+    cs.length ≠ ds.length
+  | [], [] => .inl fun _ _ => rfl
+  | [], _ :: _ => .inr (by simp)
+  | _ :: _, [] => .inr (by simp)
+  | d :: ds, (a, b) :: cs => by
+    rcases after_agree (ds := ds) (cs := cs) (ρ := ρ) with h | h
+    · refine .inl fun i k => ?_
+      cases i with
+      | zero => cases d <;> first | rfl | exact absurd rfl k
+      | succ i =>
+        have := h i k
+        cases d <;> exact this
+    · exact .inr (by simpa using h)
+
+def Why.check (T : Tables) (frames : List Frame) (x : Ctx) (tb : Table) (f : Nat) (b : Bool) (s : Sv) :
+    Why → Bool
+  | .case t => Case.check T (fun x _ => match
+      (sev (T tb) x.cube budget [s] (.call f [.var 0])).bind (Sv.truth x.cube) with
+      | .ok r => beqBool r b
+      | _ => false) deep x t
+  | .parts t => t.check T tb deep (some b) x budget [s] (.call f [.var 0])
+  | .hyp i => match nth x.hyps i with
+    | some h => h.says T x.cube tb f b s
+    | none => false
+  | .same i j cells => match nth x.hyps i, nth frames j with
+    | some ⟨tb', n, [old], .call g [.var 0], b'⟩, some r =>
+      tb.same tb' && (tb.same r.table && (Nat.beq f g && (Nat.beq f r.f && (Nat.beq n budget &&
+        (beqBool b' b && (Nat.beq cells.length r.doms.length &&
+          (x.cube.seats (cells.map (·.1)) r.cube && (x.cube.seats (after r.doms cells) r.cube &&
+            (x.cube.fits (cells.map (·.1)) r.pat old && x.cube.fits (after r.doms cells) r.pat s)))))))))
+    | _, _ => false
+
+theorem why_sound {T : Tables} {frames : List Frame} {x tb f b s ρ} {w : Why}
+    (all : ∀ r ∈ frames, r.decides T = true) (v : x.Valid T ρ)
+    (h : w.check T frames x tb f b s = true) : Tests T tb f b (s.inst ρ) := by
+  cases w with
+  | case t =>
+    refine case_sound (P := Tests T tb f b (s.inst ρ)) (fun y _ v h => ?_) v h
+    have one := truth_cases v.sat
+      (sev_agrees (p := T tb) (n := budget) (env := [s]) (e := .call f [.var 0]) v.sat)
+    split at h
+    · rename_i e
+      rw [e] at one
+      rw [tests_iff, ← beqBool_iff.mp h]
+      exact one
+    · cases h
+  | parts t =>
+    obtain ⟨r, e, w⟩ := total_sound (t := t) h ρ v
+    cases beqBool_iff.mp w
+    exact tests_iff.mpr e
+  | hyp i =>
+    simp only [Why.check] at h
+    split at h
+    · rename_i e; exact says_sound v.sat h (v.hyps _ (nth_mem e))
+    · cases h
+  | same i j cells =>
+    simp only [Why.check] at h
+    split at h
+    · rename_i tb' n old g b' r e k
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨t1, t2, f1, f2, n1, b1, len, s1, s2, p1, p2⟩ := h
+      cases table_same t1
+      cases Nat.eq_of_beq_eq_true f1
+      cases Nat.eq_of_beq_eq_true n1
+      cases beqBool_iff.mp b1
+      have before : Tests T tb f b (old.inst ρ) := tests_iff.mpr (v.hyps _ (nth_mem e))
+      have agree := (after_agree (ds := r.doms) (cs := cells) (ρ := ρ)).resolve_right
+        (fun ne => ne (Nat.eq_of_beq_eq_true len))
+      have same := frame_sound (all r (nth_mem k)) (seats_sound v.sat s1) (seats_sound v.sat s2) agree
+      rw [fits_sound v.sat p1, fits_sound v.sat p2, ← table_same t2, ← Nat.eq_of_beq_eq_true f2] at same
+      rw [tests_iff, ← same]
+      exact tests_iff.mp before
+    · cases h
+
+end F0.V11.Sym

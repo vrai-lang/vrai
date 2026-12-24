@@ -1,8 +1,8 @@
 entry	model	method	outcome	scope	exclusions	constraints	starts	states	failure	parts	proved_s	wall_s	cpu_s	audit_roots	detail
-spock/specs/stale_shrink.spock	patient_too_short	trace	violation	full	-	-	-	10	false:2	1	21.9	30.6	4.9	1	-
-spock/specs/stale_shrink.spock	tie_break_cascade	trace	violation	full	-	-	-	16	false:2	2	22.8	32.1	5.2	1	-
-spock/specs/die_hardest.spock	five_three_three	trace	violation	full	-	-	-	12	false:0	1	19.3	26.0	4.5	1	-
-spock/specs/sliding_puzzles.spock	klotski	trace	violation	full	-	-	-	117	false:1	10	152.9	160.9	30.8	1	-
+spock/specs/stale_shrink.spock	patient_too_short	trace	violation	full	-	-	-	10	false:2	1	26.9	34.8	5.0	1	-
+spock/specs/stale_shrink.spock	tie_break_cascade	trace	violation	full	-	-	-	16	false:2	2	30.4	37.8	5.4	1	-
+spock/specs/die_hardest.spock	five_three_three	trace	violation	full	-	-	-	12	false:0	1	23.4	32.7	4.7	1	-
+spock/specs/sliding_puzzles.spock	klotski	trace	violation	full	-	-	-	117	false:1	10	215.7	221.6	31.6	1	-
 spock/specs/nbacc_ray97.spock	two	states	safe	full	-	-	16	3016	-	64	1513.0	1526.1	446.7	1	-
 spock/specs/voucher_transaction.spock	transfer	-	deferred	full	-	-	-	4200	-	-	-	-	-	-	v11/ proves it already, not run again here
 spock/specs/voucher_transaction.spock	cancel	states	safe	full	-	-	1	4199	-	128	2111.7	2122.3	644.0	1	-
@@ -17,15 +17,15 @@ spock/specs/elevator.spock	safety_small	-	deferred	projected	fairness@7	-	-	4122
 spock/specs/elevator.spock	liveness_medium	-	deferred	projected	properties@7,fairness@8	-	-	4122	-	-	-	-	-	-	v11/ proves it already, not run again here
 spock/specs/quicksort.spock	three_values	states	safe	projected	properties@6,fairness@7	-	120	4548	-	256	-	-	-	1	cost not recorded, the run was stopped during a later model
 spock/specs/coffee_can.spock	hundred_beans	states	safe	projected	step_properties@4,fairness@5,properties@6	-	5150	5150	-	16	991.5	1001.3	126.1	1	-
-spock/specs/simple.spock	five	symbolic	safe	full	-	-	1	723	-	8	125.7	134.1	65.2	1	-
-spock/specs/real_time_hour_clock.spock	mc	symbolic	safe	projected	properties@6	-	72	216	-	4	163.5	170.2	17.1	1	-
+spock/specs/simple.spock	five	states	safe	full	-	-	1	723	-	16	98.3	107.9	51.3	1	-
+spock/specs/real_time_hour_clock.spock	mc	states	safe	projected	properties@6	-	72	216	-	1	123.2	129.7	10.2	1	-
 spock/specs/voting.spock	three_ballots	states	safe	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	1	6752	-	256	-	-	-	1	cost not recorded, the run was stopped during a later model
 spock/specs/vote_proof.spock	three_acceptors	-	deferred	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	-	6962	-	-	-	-	-	-	cut off to pivot to Wave 10, deferred to symbolic induction
 spock/specs/history_read_index.spock	flat	states	safe	full	-	-	1	10872	-	16	2949.0	2957.7	611.5	1	-
 spock/specs/stale_shrink.spock	patient	states	safe	full	-	-	1	16848	-	512	3872.8	3886.6	1207.6	1	-
 spock/specs/chameneos.spock	four	-	deferred	full	-	-	-	34534	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
 spock/specs/stale_shrink.spock	patient_waits_twice	-	deferred	full	-	-	-	43348	-	-	-	-	-	-	over the cap of 2000, deferred to symbolic induction
-spock/specs/bcast_byz.spock	no_bcast	pieces	safe	projected	properties@7	-	45	45	-	4	1977.1	1984.9	1690.1	1	-
+spock/specs/bcast_byz.spock	no_bcast	pieces	safe	projected	properties@7	-	45	45	-	4	1372.8	1376.3	1643.2	1	-
 spock/specs/braf.spock	braf	states	safe	projected	step_properties@8,symmetry@10,refines@9:spock/specs/random_access_file.spock#main:State::as_raf	-	1	6376	-	128	663.3	664.7	4206.4	1	-
 spock/specs/disruptor_spmc.spock	spmc	states	safe	projected	properties@9,fairness@10	constraints@8	1	8496	-	32	673.5	674.6	789.5	1	-
 spock/specs/flash_with_mutex.spock	mc	states	safe	projected	symmetry@5	-	4	8096	-	64	725.4	731.7	1351.9	1	-

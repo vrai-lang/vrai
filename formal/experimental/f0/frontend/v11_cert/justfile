@@ -13,7 +13,7 @@ prove build out lean dump spock:
 prove-some build out lean dump spock +models:
     python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}" {{models}}
 
-# Break hints, slices, traces, rows and audits in turn.
+# Break hints, slices, traces and audits in turn.
 controls build out lean dump spock:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 

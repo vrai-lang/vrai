@@ -26,29 +26,47 @@ structure Packet where
   states : Nat
   deriving ToJson
 
-/-- How the kernel replays an outcome of v1.1. The proposal and the audit both ask here, so a job
+/-- What a job of v1.1 rests on. -/
+inductive Evidence where
+  /-- `cert.json`: a closure or a trace, which the kernel replays. -/
+  | replay
+  /-- An invariant over symbolic states. There is no `cert.json`. -/
+  | symbolic
+
+/-- How the kernel proves an outcome of v1.1. The proposal and the audit both ask here, so a job
     cannot choose its own final theorem. -/
 inductive Route where
-  /-- `V11Replay` and `V11Constrain`: a search tree, or a trace in one piece. -/
+  /-- `V11Replay` and `V11ConstrainCert`: a search tree, or a trace in one piece. -/
   | whole
   /-- `V11Fast`: a closure whose successors are found by slot. -/
   | slots
+  /-- `V11FastC`: the same within constraints. -/
+  | slotsC
   /-- `V11Span`: a trace in spans of consecutive steps. -/
   | spans
+  /-- The same, and the constraints admit the whole trace. -/
+  | spansC
+  /-- `SymInduct`: no state is listed. -/
+  | symbolic
   deriving BEq
 
 def Route.name : Route → String
   | .whole => "whole"
   | .slots => "slots"
+  | .slotsC => "slotsC"
   | .spans => "spans"
+  | .spansC => "spansC"
+  | .symbolic => "symbolic"
 
-/-- Up to about 32 states both ways cost the same. Past that slots need less time and far less
-    memory. Constraints need `V11Constrain`, which has neither slots nor spans. -/
-def route (scope : Scope) (failure : Option SourceSem.Failure) (states : Nat) : Route :=
-  if !scope.constraints.isEmpty then .whole else
-  match failure with
-  | none => if states > 32 then .slots else .whole
-  | some _ => if states > 1 then .spans else .whole
+/-- Up to about 32 states both ways to replay a closure cost the same. Past that slots need less
+    time and far less memory. -/
+def route (evidence : Evidence) (scope : Scope) (failure : Option SourceSem.Failure) (states : Nat) :
+    Route :=
+  let held := !scope.constraints.isEmpty
+  match evidence, failure with
+  | .symbolic, _ => .symbolic
+  | .replay, none => if states ≤ 32 then .whole else if held then .slotsC else .slots
+  | .replay, some _ => if states ≤ 1 then .whole else if held then .spansC else .spans
 
 def scope (p : F0.Loading.Plan) (filters : List F0.V11.Filter) : Scope :=
   ⟨omitted p, SourceStatementV11.slots filters, p.pending.map fun r =>
@@ -59,6 +77,26 @@ def model : IO String := IO.FS.readFile "model"
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))
+
+def evidence : IO Evidence :=
+  return if ← System.FilePath.pathExists "cert.json" then .replay else .symbolic
+
+/-- What `check.py` staged from the registry of symbolic hints. It says which proof to attempt.
+    It says nothing about the model. -/
+structure Attempt where
+  model : String
+  /-- The model of `hint_graph.json` whose invariants are the hint. -/
+  hint : String
+  options : List String
+  deriving FromJson
+
+def attempt : IO (Option Attempt) := do
+  IO.ofExcept (Json.parse (← IO.FS.readFile "symbolic.json") >>= fromJson?)
+
+/-- Whether the job may rest on a symbolic proof: the registry has a hint for this model, and no
+    step constraint, for which there is no rule. -/
+def eligible (model : String) (filters : List F0.V11.Filter) (a : Option Attempt) : Bool :=
+  a.any (·.model == model) && filters.all (·.kind matches .state)
 
 /-! Literals for the statement, each read from the inputs of the job. -/
 

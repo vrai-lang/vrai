@@ -1,3 +1,4 @@
+import V11Constrain
 import V11Replay
 
 /-!
@@ -106,10 +107,9 @@ def ends (p : Program) (tr : List V) (f : Failure) : Bool :=
   | w :: _ => (match p.look w with | .ok (_, some g) => decide (g = f) | _ => false)
   | [] => false
 
-/-- Every step of the trace, a start and a failure at its two ends: a violation. -/
-theorem replayed {g m scope p f} {tr : List V} {n : Nat} (bound : Bound g m scope p)
-    (steps : Span p tr 0 n) (all : Nat.beq tr.length (n + 1) = true) (h : ends p tr f = true) :
-    Violation g m scope tr f := by
+/-- Every step of the trace, a start and a failure at its two ends: a violation of the raw model. -/
+theorem spanned {p : Program} {f} {tr : List V} {n : Nat} (steps : Span p tr 0 n)
+    (all : Nat.beq tr.length (n + 1) = true) (h : ends p tr f = true) : p.Violation tr f := by
   have len := Nat.eq_of_beq_eq_true all
   simp only [ends, Bool.and_eq_true] at h
   have path := spans_path (p := p) (tr := tr)
@@ -118,7 +118,6 @@ theorem replayed {g m scope p f} {tr : List V} {n : Nat} (bound : Bound g m scop
       split at k
       · rename_i s e; exact ⟨s, e, mem_iff.mp k⟩
       · cases k)
-  refine ⟨p, bound, ?_⟩
   cases tr with
   | nil => cases len
   | cons w rest =>
@@ -129,5 +128,17 @@ theorem replayed {g m scope p f} {tr : List V} {n : Nat} (bound : Bound g m scop
     split at k
     · rename_i e; rw [e, of_decide_eq_true k]
     · cases k
+
+theorem replayed {g m scope p f} {tr : List V} {n : Nat} (bound : Bound g m scope p)
+    (steps : Span p tr 0 n) (all : Nat.beq tr.length (n + 1) = true) (h : ends p tr f = true) :
+    Violation g m scope tr f := ⟨p, bound, spanned steps all h⟩
+
+/-- The same under constraints. The spans are those of the raw model, and `passes` then judges every
+state of the whole trace from the one before it. So a trace that a constraint stops, or on which one
+faults, is no counterexample, and no span can leave a state out of that check. -/
+theorem replayedC {g m scope c f} {tr : List V} {n : Nat} (bound : BoundC g m scope c)
+    (steps : Span c.base tr 0 n) (all : Nat.beq tr.length (n + 1) = true)
+    (h : ends c.base tr f = true) (kept : c.passes tr = true) : ViolationC g m scope tr f :=
+  ⟨c, bound, spanned steps all h, kept⟩
 
 end F0.V11

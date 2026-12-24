@@ -1,0 +1,54 @@
+// Models beside `test` items. A `test` tells a driver how to run a model. No model reads one.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action up(self) -> State {
+        require self.x < 2;
+        State { x: self.x + 1 }
+    }
+
+    fn small(self) -> Bool {
+        self.x <= 2
+    }
+
+    fn below_two(self) -> Bool {
+        self.x < 2
+    }
+}
+
+model steady {
+    init = State::zero;
+    next = State::up;
+    invariants = [State::small];
+    deadlock = false;
+}
+
+model climbs {
+    init = State::zero;
+    next = State::up;
+    invariants = [State::below_two];
+    deadlock = false;
+}
+
+test steady_run {
+    model = steady;
+    mode = dst;
+    runtime = wasm;
+    entry = "target/steady.wasm";
+    seeds = 10;
+    steps = 5;
+    coverage = strict;
+}
+
+test steady_bug {
+    ..steady_run;
+    args = ["--bug"];
+    expect = diverges;
+}

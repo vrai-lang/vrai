@@ -704,12 +704,15 @@ enum Mode<'r> {
     /// History stage, optionally rooted at a previous stage's witnesses.
     #[cfg(feature = "experimental-history-goals")]
     CoverFrom(&'r crate::history::Seeds<'r>),
-    /// [`Mode::Check`], then the reachable states ([`crate::check_states`]).
+    /// [`Mode::Check`], then the states it kept ([`crate::check_states`]).
     #[cfg(feature = "experimental-state-set")]
     States {
         limit: usize,
-        found: &'r Mutex<Option<crate::cert::Nodes>>,
+        found: &'r Mutex<Option<crate::StateSet>>,
     },
+    /// Explore nothing, and don't run `init` either ([`crate::compiles`]).
+    #[cfg(feature = "experimental-state-set")]
+    Compile,
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
     /// Explore nothing: take many walks, one after another ([`crate::walks`]).
@@ -755,14 +758,20 @@ pub(crate) fn certify(
     checked(program, options, backend, mode, None, false).0
 }
 
-/// [`crate::check_states`]: the check, and if it passes, the states it found.
+/// [`crate::compiles`]: what the check says before it looks at a state.
+#[cfg(feature = "experimental-state-set")]
+pub(crate) fn compiles(program: &Program, options: &Options, backend: Backend) -> Outcome {
+    checked(program, options, backend, Mode::Compile, None, true).0.outcome
+}
+
+/// [`crate::check_states`]: the check, and if it passes, the states it kept.
 #[cfg(feature = "experimental-state-set")]
 pub(crate) fn check_states(
     program: &Program,
     options: &Options,
     backend: Backend,
     limit: usize,
-) -> (Report, Option<crate::cert::Nodes>) {
+) -> (Report, Option<crate::StateSet>) {
     let found = Mutex::new(None);
     let mode = Mode::States { limit, found: &found };
     let report = checked(program, options, backend, mode, None, true).0;
@@ -1948,6 +1957,11 @@ fn run(
         compiled.symmetry = None;
         compiled.view = None;
     }
+    // Everything that the engine refuses without looking at a state is refused by now.
+    #[cfg(feature = "experimental-state-set")]
+    if matches!(mode, Mode::Compile) {
+        return (report(0, 0, 0, Outcome::Ok), false, None);
+    }
     let vars = compiled.vars;
     let seen = seen_set(program, &compiled, &store, workers, options.expected_distinct);
     let shared = Shared {
@@ -2172,18 +2186,19 @@ fn run(
                     && search.distinct <= limit
                     && shared.compiled.symmetry.is_none()
                     && program.model.view.is_none()
-                    && program.model.constraints.is_empty()
-                    && program.model.step_constraints.is_empty()
                 {
-                    // Encoded one at a time, while the seen set is still alive.
-                    let mut states = crate::cert::Nodes::new();
+                    // Encoded one at a time, while the seen set is still alive. A state that the
+                    // constraints exclude was checked but never stored, so it isn't here.
+                    let mut nodes = crate::cert::Nodes::new();
                     for id in search.frontiers.iter().flat_map(|level| level.iter()) {
-                        states.push(&Value::Struct(program.state, search.values(*id).fields));
+                        nodes.push(&Value::Struct(program.state, search.values(*id).fields));
                     }
-                    if states.len() == search.distinct
+                    if nodes.len() == search.distinct
                         && let Ok(mut found) = found.lock()
                     {
-                        *found = Some(states);
+                        let constrained = !program.model.constraints.is_empty()
+                            || !program.model.step_constraints.is_empty();
+                        *found = Some(crate::StateSet { constrained, nodes });
                     }
                 }
                 report.search = Some(search.stats());

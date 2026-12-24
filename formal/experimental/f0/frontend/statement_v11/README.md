@@ -11,12 +11,21 @@ receipt or policy accepts it.
 * `scope` is `Full`, or lists every setting that the outcome does not cover,
   such as fairness, properties, `rankings` or `expect`, an empty list too.
   `Full` means that nothing but the constraints was taken out of the model.
-* `constraints` lists the occurrences of the state constraints in force.
+* `constraints` lists the constraints in force in source order, each by its
+  setting, `constraints` or `step_constraints`, and the position of that
+  setting. State constraints judge a step before step constraints do, whichever
+  setting the source writes first.
 * `pending` lists the refinement requests, which stay open.
 * `outcome` is `safe`, or `violation` with a trace and a failure.
 
 `terminal` and `deadlock = false` are neither omitted nor constraints. They are
 part of the model that the outcome is about, like its invariants.
+
+A `test` item is not in `scope` either. It is a declaration of the source beside
+its models, not a setting of one. It tells a driver how to run a model against
+an implementation, and a claim says nothing about such a run, whatever the test
+expects. `graph` still holds every `test` as it is written. Only the loader
+passes over them.
 
 Parsing and type checking of the source text are not part of a claim.
 
@@ -24,7 +33,7 @@ Parsing and type checking of the source text are not part of a claim.
 |---|---|
 | `claim_plain` | With no constraints, the outcome is `F0.V11.Safe` or `F0.V11.Violation` |
 | `claim_constraints` | Two claims about one model have the same scope, constraints and requests, so no claim can drop or change one |
-| `Claim.filters` | The constraints named are the ones the program applies |
+| `claim_slots` | The constraints named are the ones the program applies, in the same order and of the same kind. `F0.V11.attached` adds that each runs the function its source entry names |
 | `claim_exclusive` | No model has both outcomes |
 | `recover_full` | A claim that omits nothing leaves no request open and has the `Full` outcome |
 | `claim` | Turns a proof about the program into a claim, once the kernel has checked its description |
@@ -32,6 +41,15 @@ Parsing and type checking of the source text are not part of a claim.
 `Setting`, `Scope` and `omitted` come from the v1.0 draft in
 `../contract-design/SourceStatement.lean`, which is pinned and unchanged. The
 rules for constraints are in `../v11/V11Constrain.lean`.
+
+`p1.json` lists every file under the statement with its digest: 8 of v1.1 and 29
+that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
+`../v11` compares the list with the sources and a build. It is unsigned and
+inactive.
+
+The statement imports no certificate, state tree or search. What checks those is
+in `../v11/V11Replay.lean` and `../v11/V11ConstrainCert.lean`, which nothing here
+may import. `just controls` in `../v11` tests that.
 
 `just build` and `just prove` in `../v11` compile the statement and prove a
 claim for every outcome in the ledger.

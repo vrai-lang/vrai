@@ -1,4 +1,5 @@
 import V11Constrain
+import V11Replay
 import SemQuote
 import Lean.Elab.Command
 
@@ -115,6 +116,8 @@ instance : ToExpr Act := ⟨Act.quote, act⟩
 
 deriving instance ToExpr for Prog
 deriving instance ToExpr for Program
+deriving instance ToExpr for FilterKind
+deriving instance ToExpr for Filter
 deriving instance ToExpr for Constraint
 deriving instance ToExpr for Context
 

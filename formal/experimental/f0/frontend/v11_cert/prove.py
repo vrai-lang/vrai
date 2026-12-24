@@ -67,8 +67,7 @@ class Case:
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], method=row["method"], exclusions=scope, constraints=constraints,
             scope="full" if scope == "-" else "projected")
-        start = {"trace": self.trace, "states": self.states, "pieces": self.states,
-                 "symbolic": self.symbolic}
+        start = {"trace": self.trace, "states": self.states, "pieces": self.states}
         self.task("start", [], start[row["method"]], 1e6)
 
     # Running
@@ -172,6 +171,8 @@ example : {self.statement(outcome)} := _root_.result
         found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
         if found["scope"][0] != self.scope:
             raise ValueError(("scope differs from the ledger", found["scope"]))
+        if (found["constraints"][0] or "-") != self.constraints:
+            raise ValueError(("constraints differ from the ledger", found["constraints"]))
         steps = int(found["trace"][0]) - 1
         places = json.loads((self.dir / "places.json").read_text())
         self.record.update(states=steps + 1, failure=":".join(map(str, json.loads(found["trace"][1]))))
@@ -189,33 +190,35 @@ def failure : SourceSem.Failure := failure% "cert.json"
         joined = "span0" if cuts else "Span.none"  # an initial state can fail
         for i, n in cuts[1:]:
             joined = f"(Span.join (n := {i}) (k := {n}) {joined} span{i})"
+        under = self.constraints != "-"
+        checked = f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%"
+        bound = self.BOUNDC if under else self.BOUND
         proof = self.result("The engine's trace is a violation: it starts, steps and fails as stated.",
-                            ".violation trace failure", "violationC_of_violation (replayed "
-                            f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%)")
+                            ".violation trace failure", f"replayedC {checked} kernel_rfl%" if under
+                            else f"violationC_of_violation (replayed {checked})")
         self.parts = max(1, len(cuts))
         if len(cuts) <= 2:
-            self.module("Proof", ["start"], data + self.BOUND + "".join(span(*c) for c in cuts) + proof)
+            self.module("Proof", ["start"], data + bound + "".join(span(*c) for c in cuts) + proof)
         else:
             self.module("Data", ["start"], data)
-            self.module("Loaded", ["Data"], f"import Data\n{HEADER}\n{self.BOUND}", 2)
+            self.module("Loaded", ["Data"], f"import Data\n{HEADER}\n{bound}", 2)
             for i, n in cuts:
                 self.module(f"Span{i}", ["Data"], f"import Data\n{HEADER}{span(i, n)}", 1)
             self.module("Proof", ["Loaded", *(f"Span{i}" for i, _ in cuts)],
                         "import Loaded\n" + "".join(f"import Span{i}\n" for i, _ in cuts) + HEADER + proof)
-        self.audit(".violation trace failure", ["F0.V11.replayed"],
+        self.audit(".violation trace failure", ["F0.V11.replayedC" if under else "F0.V11.replayed"],
                    'example : trace = (trace% "cert.json") := rfl\n'
                    'example : failure = (failure% "cert.json") := rfl\n')
         self.record["claims"] = "violation"
         return True
 
-    def table(self, verb: str = "table") -> tuple[int, float, str]:
-        """The engine's states as a table. Returns their number, a guess at kernel seconds and,
-        for the verb `rule`, the symbolic rule."""
+    def table(self) -> tuple[int, float]:
+        """The engine's states as a table. Returns their number and a guess at kernel seconds."""
         why = engine["states"](self.spock, ROOT / self.row["entry"], self.row["model"], self.dir)
         if why:
             raise RuntimeError(why)
         capped(self.dir / "engine.json")
-        lines = self.hint("table", verb, "graph.json", self.row["model"], "engine.json")
+        lines = self.hint("table", "table", "graph.json", self.row["model"], "engine.json")
         found = {x[0]: x[1:] for x in (line.split("\t") for line in lines.splitlines())}
         if found["scope"][0] != self.scope:
             raise ValueError(("scope differs from the ledger", found["scope"]))
@@ -223,11 +226,11 @@ def failure : SourceSem.Failure := failure% "cert.json"
             raise ValueError(("constraints differ from the ledger", found["constraints"]))
         count, starts, micros = map(int, found["table"])
         self.record.update(states=count, starts=starts, failure="-")
-        return count, count * micros / 1000 * KERNEL_RATE, found.get("rule", [""])[0]
+        return count, count * micros / 1000 * KERNEL_RATE
 
     def states(self) -> bool:
         """The engine's reachable set, checked for closure slice by slice."""
-        count, seconds, _ = self.table()
+        count, seconds = self.table()
         depth = 0
         while depth < 10 and seconds / 2 ** depth > PART_SECONDS and count > 2 ** (depth + 4):
             depth += 1
@@ -301,58 +304,6 @@ theorem bound : Bound graph model scope program :=
   Loads.bound (raw := raw) around (ran first_choice {last} kernel_rfl% kernel_rfl%)
     kernel_rfl% kernel_rfl% kernel_rfl%
 """, 1e6)
-        return True
-
-    def symbolic(self) -> bool:
-        """The v1.0.1 symbolic proof, carried over by agreement on the engine's states."""
-        count, seconds, rule = self.table("rule")
-        depth = 0
-        while depth < 5 and count > 100 * 2 ** depth:
-            depth += 1
-        slices = v11["turns"](depth)
-        inner = [at for d in reversed(range(depth)) for at in v11["turns"](d)]
-        self.parts = len(slices)
-        self.task("slots", ["start"], lambda: self.seats(depth, 0, len(slices)), 1e5)
-        space, bridge = {"scatter": ("Scatter", "scatter_kernel context layout"),
-                         "timer": ("Timer", "timer_kernel")}[rule]
-        header = HEADER + "open F0.V11.Induct\n"
-        self.module("Data", ["start"], f"""import V11Induct
-{BASE}{header}{self.subject()}
-theorem reads : (F0.Canonical.read graph model).toOption.isSome = true := kernel_rfl%
-def context : F0.Canonical.Context := (F0.Canonical.read graph model).toOption.get reads
-def layout : TupleProof.{space}.Layout := {rule}Layout% "graph.json" "{self.row["model"]}"
-
-/-- The v1.0.1 rule's own equations, for every row. -/
-theorem bridge : TupleProof.{space}.Bridge layout context := by {bridge}
-def steps : Steps context := {rule} bridge
-rows "cert.json"
-""", 1e5)
-        self.module("Loaded", ["Data"], f"""import Data
-{header}
-{self.BOUND}theorem old : F0.Canonical.Bound graph model scope context := ⟨kernel_rfl%, kernel_rfl%⟩
-
-/-- The v1.0.1 symbolic proof. No state is listed. -/
-theorem prior : F0.Canonical.Safe graph model scope := TupleProof.{space}.establish old bridge
-""", 1e4)
-        for i, at in enumerate(slices):
-            self.module(f"Slice{i}", ["Data", "slots"], f'import Data\n{header}\nrowslice '
-                        f'"slots_{at}.json" "{at}"\n', seconds / len(slices))
-        joins = "".join(f"theorem c_{at} : Covered steps program t_ t_{at} := "
-                        f"Covered.node c_{at}0 s_{at} c_{at}1\n" for at in inner)
-        self.module("Proof", ["Loaded", *(f"Slice{i}" for i in range(len(slices)))],
-                    "import Loaded\n" + "".join(f"import Slice{i}\n" for i in range(len(slices))) +
-                    header + f"""
-{joins}
-/-- Both versions take the same steps on everything v1.0 reaches. -/
-theorem agreed : Agrees graph model scope :=
-  agrees old bound prior steps (ns := (starts% "starts.json")) kernel_rfl% c_
-""" + self.result("So the v1.0.1 proof holds of v1.1 as well.", ".safe",
-                  "safeC_of_safe (agreed.safe_iff.mp prior)"))
-        self.audit(".safe",
-                   ["F0.Canonical.read", "F0.V11.Induct.agrees",
-                    f"TupleProof.{space}.establish"],
-                   "example : Agrees graph model scope := _root_.agreed\n")
-        self.record["claims"] = "safe"
         return True
 
     def finish(self) -> dict[str, str]:

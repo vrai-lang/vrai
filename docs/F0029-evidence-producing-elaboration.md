@@ -176,4 +176,4 @@ that context and universal completeness remain open.
 
 Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
-- [#655](https://github.com/vrai-lang/vrai/issues/655): the experimental source check has not been measured on the corpus since a replayed closure was capped at 2,000 states.
+- [#657](https://github.com/vrai-lang/vrai/issues/657): the second v1.1 linker repeats most of the pinned module walk, so the two can drift apart.

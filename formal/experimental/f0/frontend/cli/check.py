@@ -18,38 +18,41 @@ SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
     ("../../../../Surface/Surface", "Syntax Json"),
     ("../../../scope", "ScopeIdentity"),
-    ("../../../semantics", "SemObservation SemValue SemFrame SemEval SemSystem SemCheck SemQuote"),
+    ("../../../semantics", "SemObservation SemValue SemFrame SemEval SemSystem SemQuote"),
     ("../../../f0029", "B0V1Inventory"),
-    ("../..", "F0Graph F0Input F0Fragment F0Induction F0Obligations F0Discharge"),
+    ("../..", "F0Graph F0Input"),
     ("../admission", "Frontend Admission Projection Compatibility"),
     ("../modules", "ModuleScope ModuleWalk ModuleResolve"),
     ("../models", "ModelCompose"),
     ("../census/integrated", "Integrated"),
     ("../loading", "LoadingPlan LoadingFrame LoadingBounds LoadingStart"),
     ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
-    ("../canonical", "Canonical CanonicalAgreement CanonicalEngines CanonicalQuote"),
-    ("../finite", "FiniteCheck ExpandedCheck BoundCheck BoundData BoundSearch BoundAudit"),
-    ("../contract-design", "SourceStatement SourceFamily SourceAdapters"),
-    ("../v11", "V11Value V11Core V11Elab V11Admit V11System V11Replay V11Constrain V11Agree V11Quote V11Cert "
-               "V11Witness V11Search V11Audit"),
+    ("../canonical", "Canonical CanonicalQuote"),
+    ("../contract-design", "SourceStatement"),
+    ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
+               "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit"),
     ("../statement_v11", "SourceStatementV11"),
-    ("../../generic", "TupleIR TupleRead TupleProof TupleDischarge TupleMap MapRead MapProof MapDischarge "
-                      "TupleEnum TupleEnumProof TupleBatch TupleScatter TupleScatterProof "
-                      "TupleTimer TupleTimerProof TupleSymbolic"),
-    ("../census/induction", "CanonicalInduction"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Induct V11Hint"),
-    (".", "Report PilotData Pilot Select Release"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Hint V11FastAudit"),
+    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymRead "
+                   "SymAudit SymHint"),
+    (".", "Report SymReport Select Release"),
 )
+# Which sources get a symbolic proof, and from which hint.
+REGISTRY = HERE / "symbolic.tsv"
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
 
 # CPU seconds that one Lean process may use.
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
+# The same for a proposal with a symbolic hint. It searches for a certificate, in the interpreter.
+WRITER_SECONDS = 900
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.
 SMALL = max(1, min(12, (os.cpu_count() or 1) * 3 // 4))
+# A piece of a symbolic proof can need 2 GB.
+HEAVY = max(1, SMALL // 2)
 # Rough kernel seconds per millisecond of search, and the seconds one part
 # should take. They only divide the kernel's work, into at most 2 ** DEPTH parts.
 KERNEL_RATE = 0.03
@@ -96,14 +99,14 @@ def schedule(deps: dict[str, set[str]], run: Callable[[str], None], workers: int
                 waiting.cancel()
 
 
-def compile_module(lean: Path, lib: Path, job: Path, name: str) -> None:
+def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> None:
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
     # The library is checked in, so its needs are known. A model's are not.
     memory = 4096 if job == lib else 8192
     cmd = [lean, "-j1", "-s65536", f"-M{memory}", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
     # The budget is CPU time, so that a busy host changes no result. Elapsed time only stops a
     # process that hangs.
-    seconds = LIBRARY_SECONDS if job == lib else JOB_SECONDS
+    seconds = LIBRARY_SECONDS if job == lib else budget or JOB_SECONDS
     timeout = 20 * seconds
     if job != lib:
         # The optional override can only reduce the time that a phase may take.
@@ -174,7 +177,32 @@ def library(lean: Path) -> Path:
     return lib
 
 
+def registered(source: str, model: str) -> dict[str, str] | None:
+    """The registry's row for a source with this SHA-256. It chooses a proof to attempt, and no more."""
+    lines = REGISTRY.read_text().splitlines()
+    rows = [dict(zip(lines[0].split("\t"), line.split("\t"), strict=True)) for line in lines[1:]]
+    found = [row for row in rows if (row["source"], row["model"]) == (source, model)]
+    if len(found) > 1:
+        raise Refusal("symbolic registry")
+    return found[0] if found else None
+
+
+def attempted(request: dict) -> tuple[dict | None, dict]:
+    """What a job reads about its symbolic hint, and the graph of the hint."""
+    asked = request.get("symbolic")
+    if asked is None:
+        return None, {}
+    row = registered(asked["source"], request["model"])
+    if row is None:
+        raise Refusal("no symbolic hint for this source")
+    hint = request["model"] if row["hint"] == "-" else row["hint"].split("::")[1]
+    options = [] if row["options"] == "-" else row["options"].split()
+    return dict(source=asked["source"], model=request["model"], hint=hint, options=options,
+                each=int(row["each"])), asked["graph"] or request["graph"]
+
+
 def stage(job: Path, request: dict) -> dict[str, bytes]:
+    attempt, hint_graph = attempted(request)
     inputs = {
         "graph.json": json.dumps(request["graph"], ensure_ascii=False).encode(),
         "model": request["model"].encode(),
@@ -182,6 +210,8 @@ def stage(job: Path, request: dict) -> dict[str, bytes]:
         "consent": b"yes" if request["consent"] else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
         "engine.json": json.dumps(request.get("engine")).encode(),
+        "symbolic.json": json.dumps(attempt).encode(),
+        "hint_graph.json": json.dumps(hint_graph, ensure_ascii=False).encode(),
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
@@ -229,21 +259,25 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
 
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
-    depth, paths = plan["depth"], turns(plan["depth"])
-    joins = "".join(f"theorem c_{at} : Covered program t_ t_{at} := Covered.node c_{at}0 s_{at} c_{at}1\n"
+    depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
+    verb, space, of = ("slicec", "FastC", "context") if held else ("slice", "Fast", "program")
+    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+                    f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
-    table, proof = 'table "cert.json"\n', joins + (
-        'theorem starts : hits t_ program.starts (starts% "starts.json") = true := kernel_rfl%\n' +
-        CLAIM.format(outcome=".safe", proof="safeC_of_safe (F0.V11.Fast.safe bound starts c_)"))
+    first, safe = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
+                   ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
+    table, bound = 'table "cert.json"\n', BOUND[True] if held else FAST
+    proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
+             CLAIM.format(outcome=".safe", proof=safe))
     if depth == 0:
-        return {"Verify": (set(), table + FAST + 'slice "slots_.json" ""\n' + proof)}
+        return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + proof)}
     count = min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
-    modules = {"Subject": (set(), table), "Bound": ({"Subject"}, FAST)}
+    modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots (← Report.model) {depth} {a} {b - a}\n")
         for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'slice "slots_{at}.json" "{at}"\n')
+            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n')
     modules["Verify"] = ({"Bound"} | {f"Part{at}" for at in paths}, proof)
     return modules
 
@@ -255,26 +289,78 @@ def failure : SourceSem.Failure := failure% "cert.json"
 
 def spans(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A trace in spans of consecutive steps, joined end to end."""
-    steps = plan["states"] - 1
+    steps, held = plan["states"] - 1, plan["constrained"]
+    of, bound = ("context.base", BOUND[True]) if held else ("program", FAST)
     count = max(1, min(SMALL, steps, round(plan["ms"] * KERNEL_RATE / SPAN_SECONDS)))
     cuts = [i * steps // count for i in range(count + 1)]
-    parts = {f"Part{i}": f"theorem span{i} : Span program trace {a} {b - a} := "
+    parts = {f"Part{i}": f"theorem span{i} : Span {of} trace {a} {b - a} := "
                          f"span (ns := placesOf% {a} {b - a}) kernel_rfl%\n"
              for i, (a, b) in enumerate(zip(cuts, cuts[1:]))}
     joined = "span0"
     for i, (a, b) in list(enumerate(zip(cuts, cuts[1:])))[1:]:
         joined = f"(Span.join (n := {a}) (k := {b - a}) {joined} span{i})"
-    proof = CLAIM.format(outcome=".violation trace failure", proof="violationC_of_violation "
-                         f"(replayed (n := {steps}) bound {joined} kernel_rfl% kernel_rfl%)")
+    checked = f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%"
+    # The last premise is that the constraints admit the whole trace.
+    proof = CLAIM.format(outcome=".violation trace failure", proof=f"replayedC {checked} kernel_rfl%" if held
+                         else f"violationC_of_violation (replayed {checked})")
     if count == 1:
-        return {"Verify": (set(), TRACE + FAST + parts["Part0"] + proof)}
-    return {"Subject": (set(), TRACE), "Bound": ({"Subject"}, FAST),
+        return {"Verify": (set(), TRACE + bound + parts["Part0"] + proof)}
+    return {"Subject": (set(), TRACE), "Bound": ({"Subject"}, bound),
             **{name: ({"Subject"}, body) for name, body in parts.items()},
             "Verify": ({"Bound", *parts}, proof)}
 
 
+def neighbours(lemma: str, names: list[str]) -> str:
+    """One proof from those of neighbours, joined from the left."""
+    whole = names[0]
+    for name in names[1:]:
+        whole = f"({lemma} {whole} {name})"
+    return whole
+
+
+def symbolic(cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
+    """A proof that lists no state: the source around its starts, then the pieces of the two checks.
+    `cert` says where to cut. The joins hold only if the pieces cover everything."""
+    modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
+  aroundC asked kernel_rfl% fun _ => kernel_rfl%
+theorem same_scope : context.base.scope = scope := kernel_rfl%
+theorem first_start : startRest context place pick = true := kernel_rfl%
+""")}
+
+    def theorems(name: str, claims: list[str]) -> list[str]:
+        texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
+        for i in range(0, len(texts), each):
+            modules[f"Part{len(modules) - 2}"] = ({"Subject"}, "".join(texts[i:i + each]))
+        return [f"{name}{i}" for i in range(len(texts))]
+
+    def frames(name: str, of: str, ranges: list) -> str:
+        names = theorems(name, [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges])
+        return neighbours("decided_join", names) if names else "kernel_rfl%"
+
+    def pieces(name: str, run: str, args: str, ranges: list) -> str:
+        """Ranges of groups, each with ranges of parts."""
+        names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
+                                     for a, (b, parts) in ranges for p, q in parts]))
+        return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
+                                            for _, (_, parts) in ranges])
+
+    begun = (frames("startframe", "startFrames", cert["startFrameParts"]),
+             pieces("first", "startRun", "context hint place startFrames start startSubs", cert["startParts"]))
+    done = (frames("frame", "step.frames", cert["frameParts"]),
+            pieces("own", "stepOwn", "context hint step", cert["ownParts"]),
+            pieces("step", "stepRun", "context hint step", cert["stepParts"]))
+    modules["Verify"] = (modules.keys() - {"Subject"}, f"""
+theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
+  startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
+theorem steps : stepCheck context hint step = true :=
+  stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
+""" + CLAIM.format(outcome=".safe", proof="Sym.safe hint around same_scope starts steps"))
+    return modules
+
+
 def counterexample(plan: dict) -> str:
-    return TRACE + CLAIM.format(outcome=".violation trace failure", proof="violationC bound kernel_rfl%" if plan["constrained"]
+    held = plan["constrained"]
+    return TRACE + CLAIM.format(outcome=".violation trace failure", proof="violationC bound kernel_rfl%" if held
                    else "violationC_of_violation (violation bound kernel_rfl%)")
 
 
@@ -285,19 +371,23 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         (job / (name + ".lean")).write_bytes(inputs[name + ".lean"])
 
     plan = json.loads((job / "plan.json").read_bytes())
-    if plan["semantics"] == "v1.0.1":
-        emit("Verify", (HERE / "Symbolic.lean").read_text())
-        return compile_module(lean, lib, job, "Verify")
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     subject = (HERE / "Subject.lean").read_text()
     if plan["route"] != "whole":
-        modules = slices(plan) if plan["route"] == "slots" else spans(plan)
-        # `V11Slice` writes its terms about a constant of this name. No constraints, no context.
-        whole = "def context : Context := contextOf%\n"
-        if subject.count(whole) != 1:
-            raise Refusal("subject template")
-        subject = subject.replace(whole, "def _root_.program : Program := programOf%\n")
-        opened = "open F0.V11.Fast\n" if plan["route"] == "slots" else ""
+        opened, workers = "", SMALL
+        if plan["route"] == "symbolic":
+            each = json.loads(inputs["symbolic.json"])["each"]
+            modules = symbolic(json.loads((job / "sym.json").read_bytes()), each)
+            subject = (HERE / "SymSubject.lean").read_text()
+            opened, workers = "open F0.V11.Sym F0.V11.Loads\n", HEAVY
+        else:
+            modules = slices(plan) if plan["route"].startswith("slots") else spans(plan)
+            # `V11Slice` writes its terms about a constant of this name. No constraints, no context.
+            whole = "def context : Context := contextOf%\n"
+            if subject.count(whole) != 1:
+                raise Refusal("subject template")
+            subject = subject.replace(whole, "def _root_.context : Context := contextOf%\n" if plan["constrained"]
+                                      else "def _root_.program : Program := programOf%\n")
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
@@ -306,7 +396,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
             emit(name, (head or subject) + wrap(opened + body))
         return schedule({name: needs for name, (needs, _) in modules.items()},
-                        lambda name: compile_module(lean, lib, job, name), SMALL)
+                        lambda name: compile_module(lean, lib, job, name), workers)
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = BOUND[plan["constrained"]] + data
     if len(parts) <= 1:
@@ -336,6 +426,12 @@ def scope_at(job: Path) -> dict:
     return scope
 
 
+def listed(inputs: dict[str, bytes]) -> bool:
+    """Whether the registry has a symbolic hint for the source of this job, read once more."""
+    attempt = json.loads(inputs["symbolic.json"])
+    return attempt is not None and registered(attempt["source"], inputs["model"].decode()) is not None
+
+
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
     compile_module(lean, lib, job, "Audit")
     raw = (job / "audited.json").read_bytes()
@@ -350,11 +446,12 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     projected, constrained = bool(scope["omitted"]), bool(scope["constraints"])
     if (scope["pending"] and not projected) or (projected and inputs["consent"] != b"yes"):
         raise Refusal("projection consent required")
-    if constrained and packet["semantics"] != "v1.1":
-        raise Refusal("hidden constraints")
-    if packet["semantics"] == "v1.1" and packet["strategy"] == "replay" and packet["states"] > 0:
+    if packet["semantics"] != "v1.1":
+        raise Refusal("unknown semantics")
+    if packet["strategy"] == "replay" and packet["states"] > 0:
         engine = "finite"
-    elif packet["semantics"] == "v1.0.1" and packet["failure"] is None:
+    elif (packet["strategy"] == "symbolic" and packet["failure"] is None and packet["states"] == 0
+            and listed(inputs)):
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
@@ -385,7 +482,7 @@ def attempt(lean: Path, lib: Path, request: dict) -> dict:
         job = Path(directory)
         inputs = stage(job, request)
         try:
-            compile_module(lean, lib, job, "Propose")
+            compile_module(lean, lib, job, "Propose", WRITER_SECONDS if request.get("symbolic") else None)
             prove(lean, lib, job, inputs)
             return inspect_job(lean, lib, job, inputs)
         except subprocess.TimeoutExpired:
@@ -393,6 +490,8 @@ def attempt(lean: Path, lib: Path, request: dict) -> dict:
             return dict(status="unverified", reason="resource timeout", scope=scope)
         except Refusal as error:
             reason = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
+            if (job / "sym.json").exists() and UNPROVED.fullmatch(reason):
+                reason = f"no symbolic proof: {reason}"
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
