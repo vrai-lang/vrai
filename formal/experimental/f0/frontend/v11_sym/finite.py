@@ -8,7 +8,7 @@ import subprocess
 from typing import Any
 
 LIMIT = 2000
-MEMORY = 6000  # MB. A proof by states needs more than a symbolic one.
+MEMORY = 8000  # MB, as in prove.py
 
 
 def explore(model: Any, graph: str = "graph.json", cert: str = "finite.json") -> tuple[str, dict[str, list[str]]]:

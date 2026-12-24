@@ -33,7 +33,7 @@ ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 # The corpus sources and graphs, as every lane pins them.
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
-MEMORY = 2000  # MB for each process that checks a proof
+MEMORY = 8000  # MB for each process that checks a proof
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model

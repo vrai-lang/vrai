@@ -71,7 +71,7 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
         copy.write_bytes(text)
         start = time.monotonic()
         with log.open("wb") as f:
-            code = subprocess.run([lean, "-j2", "-s65536", "-M6000", "-DwarningAsError=true",
+            code = subprocess.run([lean, "-j2", "-s65536", "-M8000", "-DwarningAsError=true",
                                    "-o", target, copy], cwd=src, env=env, stdout=f,
                                   stderr=subprocess.STDOUT).returncode
         print(f"{module} {time.monotonic() - start:.1f}s", flush=True)
