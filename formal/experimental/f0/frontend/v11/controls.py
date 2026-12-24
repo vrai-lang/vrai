@@ -484,6 +484,30 @@ SOURCES += [
           "fn more(b: Crate) -> Bool { exists c in b.elements() { c == Black } }", BLACK),
 ]
 
+CLIMBS = "    step_properties = [State::rises];\n}\n\n// Holds: no property"
+
+
+def owed(name: str, setting: str, why: str = "invalid or unsupported: step_properties") -> tuple:
+    return (name, CONTROLS / "step_props.spock", "climbs", CLIMBS,
+            CLIMBS.replace("step_properties = [State::rises];", setting), why)
+
+
+SOURCES += [
+    owed("a step property of one state", "step_properties = [State::small];"),
+    owed("a step property that borrows self", "step_properties = [State::lent];"),
+    owed("a step property that returns an Int", "step_properties = [State::level];"),
+    owed("a step property on an Int", "step_properties = [State::above];"),
+    owed("a step property that is an action", "step_properties = [State::jump];"),
+    owed("a step property of another type", "step_properties = [Other::rises];"),
+    owed("an unknown step property", "step_properties = [State::climbs];"),
+    owed("a step property that is no path", "step_properties = [rises];"),
+    owed("no list of step properties", "step_properties = State::rises;"),
+    owed("a step property listed twice", "step_properties = [State::rises, State::rises];"),
+    owed("a step property after a good one", "step_properties = [State::rises, State::small];"),
+    owed("two step property settings", "step_properties = [State::rises]; step_properties = [State::falls];",
+         "models: F0.Models.Error.duplicateEntry"),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
@@ -693,37 +717,42 @@ def witness_control(spec: tuple) -> tuple[str, str, str]:
     return name, "ok" if good else "FAILED", found
 
 
-def theorems() -> list[tuple[str, str, str]]:
-    """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
-    d = OUT / "theorems"
+def theorems(module: str, space: str, sources: tuple[str, ...]) -> list[tuple[str, str, str]]:
+    """Compile a file of theorems on fresh exports, and audit every theorem in it."""
+    d = OUT / module
     d.mkdir()
-    for name in ("constrained", "nat", "terminal", "omitted", "stepped", "linked", "driven"):
+    for name in sources:
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
-    text = (HERE / "V11Controls.lean").read_text()
+    text = (HERE / f"{module}.lean").read_text()
     names = [n for n in re.findall(r"^theorem (\w+)", text, re.M)]
-    code, out = lean(d, "V11Controls", text)
+    code, out = lean(d, module, text)
     if code:
-        return [("theorems", "FAILED", out[:300])]
-    code, out = lean(d, "TheoremsAudit", "import V11Controls\nimport V11Audit\n" + "".join(
-        f'#eval auditRoot ``F0.V11.Controls.{n} [] "{n}"\n' for n in names))
-    seen = set(re.findall(r"AUDIT F0\.V11\.Controls\.(\w+): .* legacy 0/0, search 0/0", out))
+        return [(f"theorems of {module}", "FAILED", out[:300])]
+    code, out = lean(d, "TheoremsAudit", f"import {module}\nimport V11Audit\n" + "".join(
+        f'#eval auditRoot ``F0.V11.{space}.{n} [] "{n}"\n' for n in names))
+    seen = set(re.findall(rf"AUDIT F0\.V11\.{space}\.(\w+): .* legacy 0/0, search 0/0", out))
     return [(f"theorem: {n}", "ok" if code == 0 and n in seen else "FAILED", "audited" if n in seen else out[:200])
             for n in names if not n.endswith("Bound")]
 
+
+# Each file of theorems, its namespace, and the controls it reads.
+THEOREMS = [("V11Controls", "Controls", ("constrained", "nat", "terminal", "omitted", "stepped", "linked", "driven")),
+            ("V11StepControls", "StepControls", ("step_props",))]
 
 # The modules of this directory that give a claim its meaning. None of them checks a certificate.
 MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain"]
 
 
 def statement() -> list[tuple[str, str, str]]:
-    """The statement rests on no proof checker, and the check notices one that is added."""
+    """Neither statement rests on a proof checker, and the check notices one that is added."""
     d = OUT / "statement"
     d.mkdir()
-    allowed = ", ".join(f"`{m}" for m in MEANING)
 
-    def check(name: str, extra: str = "") -> tuple[int, str]:
-        return lean(d, name, f"""import SourceStatementV11
+    def check(name: str, extra: str = "", root: str = "SourceStatementV11",
+              meaning: list[str] = MEANING) -> tuple[int, str]:
+        allowed = ", ".join(f"`{m}" for m in meaning)
+        return lean(d, name, f"""import {root}
 {extra}import Lean.Elab.Command
 open Lean
 run_cmd
@@ -768,6 +797,13 @@ run_cmd
         code, out = check(f"With{module}", f"import {module}\n")
         seen = "the statement rests on" in out and module in out
         rows.append((f"the statement with {module}", "ok" if code and seen else "FAILED", line(out, "rests on")))
+    steps = ("StepStatementV11", [*MEANING, "V11Step"])
+    code, out = check("StepStatement", "", *steps)
+    rows.append(("the step statement rests on no proof checker", "ok" if code == 0 else "FAILED",
+                 line(out, "rests on")))
+    code, out = check("WithV11StepCert", "import V11StepCert\n", *steps)
+    seen = "the statement rests on" in out and "V11StepCert" in out
+    rows.append(("the step statement with V11StepCert", "ok" if code and seen else "FAILED", line(out, "rests on")))
     return rows
 
 
@@ -906,14 +942,15 @@ def main() -> None:
     OUT.mkdir()
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
                     | {(CONTROLS / f"{s}.spock", m) for s, m in PROVED_MODELS})
-    with ThreadPoolExecutor(7) as pool:
-        certificate, proved, meaning = map(pool.submit, (certificates, theorems, statement))
+    with ThreadPoolExecutor(8) as pool:
+        certificate, meaning = map(pool.submit, (certificates, statement))
+        proved = [pool.submit(theorems, *t) for t in THEOREMS]
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
         runs = [pool.submit(runtime_control, s) for s in RUNS]
         rows = [f.result() for f in bases + sources + runs + witnesses]
-        rows += proved.result() + certificate.result() + meaning.result()
+        rows += [row for f in proved for row in f.result()] + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])

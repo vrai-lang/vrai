@@ -1,0 +1,205 @@
+// Step properties. 4 is reached from 1, from 2 and from 3, and steps to itself, so a property can hold of
+// one step to it, fail on another and fault on the third. V11StepControls.lean says what each model
+// means here. edges.py compares that with the Rust engine.
+
+struct State {
+    x: Int,
+}
+
+struct Other {
+    x: Int,
+}
+
+impl Other {
+    fn rises(self, next: Other) -> Bool {
+        self.x <= next.x
+    }
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action fan(self) -> State {
+        any y in self.after() { State { x: y } }
+    }
+
+    fn after(self) -> Set<Int> {
+        if self.x == 0 { {1, 2, 3} } else { {4} }
+    }
+
+    fn small(self) -> Bool {
+        self.x <= 4
+    }
+
+    fn below_four(self) -> Bool {
+        self.x < 4
+    }
+
+    fn rises(self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    fn falls(self, next: State) -> Bool {
+        self.x >= next.x
+    }
+
+    fn not_from_two(self, next: State) -> Bool {
+        self.x != 2
+    }
+
+    fn not_from_three(self, next: State) -> Bool {
+        self.x != 3
+    }
+
+    fn never_four(self, next: State) -> Bool {
+        next.x != 4
+    }
+
+    // False on every step from a state to itself.
+    fn moves(self, next: State) -> Bool {
+        self.x != next.x
+    }
+
+    // Divides by zero on every step from a state to itself.
+    fn faults_on_a_stutter(self, next: State) -> Bool {
+        10 / (next.x - self.x) > 0
+    }
+
+    // Divides by zero on the step from 3 to 4, and only there.
+    fn faults_from_three(self, next: State) -> Bool {
+        self.x != 3 || 10 / (next.x - 4) == 0
+    }
+
+    // 2^13 subsets, past the budget of 4096. The engine has no such budget.
+    fn wide(self, next: State) -> Bool {
+        (0..13).subsets().len() > 0
+    }
+
+    // Each of these has another signature than a step property.
+    fn level(self, next: State) -> Int {
+        next.x
+    }
+
+    fn above(self, next: Int) -> Bool {
+        self.x < next
+    }
+
+    fn lent(&self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    action jump(self, next: State) -> State {
+        next
+    }
+}
+
+// Holds.
+model climbs {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_properties = [State::rises];
+}
+
+// Holds: no property is asked about the step from 4 to itself.
+model still {
+    ..climbs;
+    step_properties = [State::moves, State::faults_on_a_stutter];
+}
+
+// The constraint excludes 4, and the steps to it still fail.
+model outside {
+    ..climbs;
+    constraints = [State::below_four];
+    step_properties = [State::never_four];
+}
+
+model outside_step {
+    ..climbs;
+    step_constraints = [State::never_four];
+    step_properties = [State::never_four];
+}
+
+// Holds, on the steps to the excluded state too.
+model outside_holds {
+    ..climbs;
+    constraints = [State::below_four];
+}
+
+// The step from 1 finds 4 first. The one from 2 fails.
+model shared {
+    ..climbs;
+    step_properties = [State::not_from_two];
+}
+
+// With the source and the target turned round this would hold.
+model falling {
+    ..climbs;
+    step_properties = [State::falls];
+}
+
+model ordered {
+    ..climbs;
+    step_properties = [State::rises, State::not_from_two, State::never_four];
+}
+
+model faulting {
+    ..climbs;
+    step_properties = [State::faults_from_three];
+}
+
+model fault_first {
+    ..climbs;
+    step_properties = [State::faults_from_three, State::not_from_three];
+}
+
+model false_first {
+    ..climbs;
+    step_properties = [State::not_from_three, State::faults_from_three];
+}
+
+// 4 breaks the invariant, and that comes before the property.
+model bad_state {
+    ..climbs;
+    invariants = [State::below_four];
+    step_properties = [State::never_four];
+}
+
+model bad_outside {
+    ..climbs;
+    invariants = [State::below_four];
+    constraints = [State::below_four];
+    step_properties = [State::never_four];
+}
+
+// The step constraint faults on the only step that breaks the property.
+model unanswered {
+    ..climbs;
+    step_constraints = [State::faults_from_three];
+    step_properties = [State::not_from_three];
+}
+
+model too_wide {
+    ..climbs;
+    step_properties = [State::wide];
+}
+
+model wide_last {
+    ..climbs;
+    step_properties = [State::never_four, State::wide];
+}
+
+// Holds, and sets no property.
+model free {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+}
+
+// Holds, and lists none.
+model empty {
+    ..climbs;
+    step_properties = [];
+}
