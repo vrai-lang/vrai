@@ -67,6 +67,9 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   constraints (`Fast.inside`, `FastC.inside`), so `Held` of `v11/V11StepCert` over the same table gives `SafeS`.
   `heldslice` proves it slice by slice, and only `Held.node` joins them. It also has the certificate of a
   failing step, which the older format cannot hold. The [CLI](../cli/TASKS_W11C.md) uses it. `prove.py` does not.
+- `V11RefineFast`: refinement maps beside these closures, in the same way. `mapslice` proves every state and every
+  raw step out of a slice, and the starts are a check of their own. It also has the certificate of a request that
+  fails. The [CLI](../cli/TASKS_W12C.md) uses it. `prove.py` does not.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.

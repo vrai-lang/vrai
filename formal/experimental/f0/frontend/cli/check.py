@@ -30,9 +30,10 @@ GROUPS = (
     ("../canonical", "Canonical CanonicalQuote"),
     ("../contract-design", "SourceStatement"),
     ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
-               "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote"),
-    ("../statement_v11", "SourceStatementV11 StepStatementV11"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11Load V11Hint V11FastAudit"),
+               "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote "
+               "V11Refine V11RefineCert V11RefineQuote V11RefineSearch"),
+    ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymEdge "
                    "SymRead SymAudit SymHint"),
     (".", "Report SymReport Select Release"),
@@ -239,15 +240,33 @@ STEP_CLAIM = """theorem verified : StepStatementV11.Claim subject model scope% s
     (pendingOf subject model) ({outcome}) :=
   StepStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
 """
+# The same for a claim with the requests of `refines`. It is about the steps as well, whether or not the model has
+# step properties, so `plan["steps"]` holds too. `bound` is about everything and `step_bound` about the steps.
+MAPPED = "def mapped : RefineContext := mappedOf% stepped\n"
+MAP_BOUND = """theorem bound : BoundR subject model .finite scope mapped := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound
+"""
+MAP_CLAIM = """theorem verified : RefineStatementV11.Claim subject model .finite scope% slots% listing% standings%
+    (RefineStatementV11.pendingOf subject model .finite ({outcome})) ({outcome}) :=
+  RefineStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
+OPENS = "theorem opens : opensAll mapped = true := kernel_rfl%\n"
 
 
 def claimed(plan: dict, outcome: str, proof: str) -> str:
-    return (STEP_CLAIM if plan["steps"] else CLAIM).format(outcome=outcome, proof=proof)
+    claim = MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM
+    return claim.format(outcome=outcome, proof=proof)
 
 
 def bounded(plan: dict, plain: str) -> str:
-    """The theorem `bound`. `plain` is the one for a model without constraints or step properties."""
-    return STEP_BOUND if plan["steps"] else BOUND[True] if plan["constrained"] else plain
+    """The theorem `bound`. `plain` is the one for a model without constraints whose steps are not judged."""
+    return (MAP_BOUND if plan["maps"] else STEP_BOUND if plan["steps"] else
+            BOUND[True] if plan["constrained"] else plain)
+
+
+def step_bound(plan: dict) -> str:
+    """The proof about the model and its steps, for a claim that is about both."""
+    return "step_bound" if plan["maps"] else "bound"
 
 
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
@@ -278,6 +297,15 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
             parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
         join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
                         f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
+    if plan["maps"]:
+        # And once more, for the requests at their states and on their raw steps.
+        proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
+        data += OPENS
+        for at in turns(depth):
+            parts[f"Part{at}"] += (f"theorem m{at} : Refines mapped t t{at} := "
+                                   f"(kernel_rfl% : t{at}.every (goodR mapped t) = true)\n")
+        join += "".join(f"theorem m{at} : Refines mapped t t{at} := Refines.node m{at}0 "
+                        f"(kernel_rfl% : goodR mapped t v{at} = true) m{at}1\n" for at in inner)
     return data, parts, join + claimed(plan, ".safe", proof)
 
 
@@ -296,6 +324,11 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                          for d in reversed(range(depth)) for at in turns(d))
         safe = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
+    if plan["maps"]:
+        joins += "".join(f"theorem m_{at} : Refines mapped t_ t_{at} := Refines.node m_{at}0 n_{at} m_{at}1\n"
+                         for d in reversed(range(depth)) for at in turns(d)) + OPENS
+        safe = "FastC.safeR bound starts c_ h_ opens m_" if held else "Fast.safeR bound rfl starts c_ h_ opens m_"
+        steady = lambda at: f'heldslice "{at}"\nmapslice "{at}"\n'  # noqa: E731
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
              claimed(plan, ".safe", safe))
     if depth == 0:
@@ -318,7 +351,7 @@ def failure : SourceSem.Failure := failure% "cert.json"
 
 def states_of(plan: dict) -> str:
     """What `bound` says about the states."""
-    return "(boundC_of_boundS bound)" if plan["steps"] else "bound"
+    return f"(boundC_of_boundS {step_bound(plan)})" if plan["steps"] else "bound"
 
 
 def spans(plan: dict) -> dict[str, tuple[set[str], str]]:
@@ -432,7 +465,14 @@ def edge(plan: dict) -> dict[str, tuple[set[str], str]]:
     and no other statement fits."""
     return {"Verify": (set(), """def trace : List V := edgeTrace% "edge.json"
 def failure : StepFailure := edgeFailure% "edge.json"
-""" + STEP_BOUND + claimed(plan, ".stepViolation trace failure", "violationS bound kernel_rfl%"))}
+""" + bounded(plan, "") + claimed(plan, ".stepViolation trace failure", f"violationS {step_bound(plan)} kernel_rfl%"))}
+
+
+def failed_map(plan: dict) -> dict[str, tuple[set[str], str]]:
+    """A trace that ends where a request of `refines` fails. Again no other statement fits."""
+    return {"Verify": (set(), """def trace : List V := mapTrace% "map.json"
+def failure : RefineFailure := mapFailure% "map.json"
+""" + bounded(plan, "") + claimed(plan, ".refinementViolation trace failure", "violationR bound kernel_rfl%"))}
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -448,7 +488,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if subject.count(whole) != 1:
         raise Refusal("subject template")
     if plan["steps"]:
-        subject = subject.replace(whole, whole + STEPPED)
+        subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else ""))
     if plan["route"] != "whole":
         opened, workers = "", SMALL
         if plan["route"] == "symbolic":
@@ -462,14 +502,16 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", HEAVY
         else:
             modules = (slices(plan) if plan["route"].startswith("slots") else
-                       edge(plan) if plan["route"] == "edge" else spans(plan))
-            # `V11Slice` and `V11StepFast` write their terms about constants of these names. No constraints
-            # and no step properties, no context.
+                       edge(plan) if plan["route"] == "edge" else
+                       failed_map(plan) if plan["route"] == "map" else spans(plan))
+            # `V11Slice`, `V11StepFast` and `V11RefineFast` write their terms about constants of these names. No constraints
+            # and no judged steps, no context.
             named = ("def _root_.context : Context := contextOf%\n" if plan["constrained"] else
                      "def _root_.program : Program := programOf%\n")
             if plan["steps"] and not plan["constrained"]:
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
+            subject = subject.replace("def mapped", "def _root_.mapped")
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
@@ -541,6 +583,9 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if packet["steps"] is not None:
         # The claim covers these, so `scope` does not list them as omitted.
         result["step_properties"] = packet["steps"]
+    if packet["refinements"] is not None:
+        # Every request with what became of it. `scope` lists the open ones as pending.
+        result["refinements"] = packet["refinements"]
     if packet["failure"] is not None:
         return dict(result, status="refuted", failure=packet["failure"], states=packet["states"])
     if projected:

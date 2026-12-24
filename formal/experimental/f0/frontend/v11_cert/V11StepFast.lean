@@ -82,11 +82,11 @@ theorem Tree.safeSC {g m scope s} {all : Tree} (bound : BoundS g m scope s)
 namespace Fast
 open Lean Elab Command
 
-/-- `heldslice "01"` proves `h_01`: every step from the states of `t_01` satisfies the properties of
-`stepped`. It also proves `r_` for the state that separates this slice from the next. `table` has named
-the pieces, and only `Held.node` joins them, so none can be left out. -/
-elab "heldslice " path:str : command => do
-  let context := mkConst `stepped
+/-- A second check on the slices that `table` has named: `good` holds for every state of one. `h_` proves
+that of a slice, in the form `type`, and `r_` that of the state between two. Only `node` joins them, so
+none can be left out. -/
+def everySlice (h r path : String) (type : Expr → Expr) (good : Expr) (node : Array Expr → Expr) :
+    CommandElabM Unit := do
   let truth (e : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) e (mkConst ``true)
   let add (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
@@ -95,23 +95,29 @@ elab "heldslice " path:str : command => do
     add kind at_ type <| mkApp2 (mkConst ``id [0]) (truth check)
       (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true))
   let root (at_ : String) : CommandElabM Unit := do
-    let check := mkApp2 (mkConst ``StepContext.heldAt) context (mkConst (piece "v" at_))
-    prove "r" at_ (truth check) check
+    let check := mkApp good (mkConst (piece "v" at_))
+    prove r at_ (truth check) check
   let rec go (at_ : String) (depth : Nat) : CommandElabM Unit := do
     let t := mkConst (piece "t" at_)
-    let type := mkApp2 (mkConst ``Held) context t
     match depth, (← getEnv).contains (piece "v" at_) with
     | depth + 1, true =>
       go (at_ ++ "0") depth
       root at_
       go (at_ ++ "1") depth
-      add "h" at_ type <| mkAppN (mkConst ``Held.node) #[context, mkConst (piece "t" (at_ ++ "0")),
-        mkConst (piece "v" at_), mkConst (piece "t" (at_ ++ "1")), mkConst (piece "h" (at_ ++ "0")),
-        mkConst (piece "r" at_), mkConst (piece "h" (at_ ++ "1"))]
+      add h at_ (type t) <| node #[mkConst (piece "t" (at_ ++ "0")), mkConst (piece "v" at_),
+        mkConst (piece "t" (at_ ++ "1")), mkConst (piece h (at_ ++ "0")), mkConst (piece r at_),
+        mkConst (piece h (at_ ++ "1"))]
     | 0, true => throwError "a table deeper than 64"
-    | _, false => prove "h" at_ type (mkApp2 (mkConst ``Tree.every) (mkApp (mkConst ``StepContext.heldAt) context) t)
-  go path.getString 64
-  if let some mid := separator path.getString then root mid
+    | _, false => prove h at_ (type t) (mkApp2 (mkConst ``Tree.every) good t)
+  go path 64
+  if let some mid := separator path then root mid
+
+/-- `heldslice "01"` proves `h_01`: every step from the states of `t_01` satisfies the properties of
+`stepped`. It also proves `r_` for the state that separates this slice from the next. -/
+elab "heldslice " path:str : command => do
+  let context := mkConst `stepped
+  everySlice "h" "r" path.getString (mkApp2 (mkConst ``Held) context) (mkApp (mkConst ``StepContext.heldAt) context)
+    fun parts => mkAppN (mkConst ``Held.node) (#[context] ++ parts)
 
 end Fast
 

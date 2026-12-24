@@ -1,12 +1,12 @@
 import Report
-import V11Search
+import V11RefineSearch
 import V11Hint
 import SymHint
 
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
 namespace Select
 open Lean
-open F0.V11 (Certificate StepCertificate StepContext StepFailure V)
+open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailure RefineContext RefineFailure Obligation V)
 
 /-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
     raises it. A larger model needs a proof that does not list its states. -/
@@ -21,11 +21,20 @@ def refuse {α} (reason : String) : IO α := do
 
 def write (name : String) (j : Json) : IO Unit := IO.FS.writeFile name j.compress
 
-/-- Write the packet, and a plan that only divides the kernel's work. -/
+/-- Settles what the claim covers. An omission needs consent. -/
+def settle (scope : Report.Scope) : IO Unit := do
+  write "scope.json" (toJson scope)
+  if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
+    refuse "projection consent required"
+
+/-- Write the packet, and a plan that only divides the kernel's work. What a claim leaves open depends on its
+    outcome, so its scope is settled here once more. -/
 def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := []) : IO Unit := do
+  settle p.scope
   write "packet.json" (toJson p)
   let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
-    ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome), ("states",p.states), ("ms",ms)]
+    ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome),
+    ("maps",p.refinements.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
@@ -43,15 +52,28 @@ partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
 structure Subject where
   graph : Surface.Graph
   model : String
-  scope : Report.Scope
+  plan : F0.Loading.Plan
+  filters : List F0.V11.Filter
   context : F0.V11.Context
-  /-- The step properties, if the claim covers them. -/
+  /-- The steps, if the claim is about them: for step properties, for `refines`, or for both. -/
   steps : Option StepContext
+  /-- Every request of `refines` and what the judged ones run, if the claim has them. Then `steps` is not
+      none. -/
+  maps : Option (RefineContext × List Obligation) := none
 
 def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.setting)
 
+/-- What a claim with this outcome covers. -/
+def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :=
+  match s.maps with
+  | none => Report.scope s.plan s.filters s.steps.isSome
+  | some (_, asked) => Report.scopeOf s.plan s.filters asked failure
+
+def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : Report.Packet :=
+  ⟨s.model,"v1.1","replay",s.scope failure,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
+
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
-    clean, or has a step that is not. -/
+    clean, or has a step that is not. A target may be any state, so every one is looked at. -/
 def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat) := do
   let n := states.size
   let few := (List.range most).filterMap fun i => if i < n then states[i * n / min n most]? else none
@@ -59,6 +81,7 @@ def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat)
   for v in few do
     let .ok (_, none) := s.context.base.look v | return none
     if let some judge := s.steps then unless judge.heldAt v do return none
+    if let some (maps, _) := s.maps then unless F0.V11.goodR maps .leaf v do return none
   return some (((← IO.monoMsNow) - start + 1) * n / max 1 few.length)
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
@@ -68,36 +91,42 @@ def slots (model : String) (depth first count : Nat) : IO Unit := do
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (scope : Report.Scope) (cert : Certificate) (ms : Nat)
-    (steps : Option F0.V11.Listing := none) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > replayable then refuse "limit: state count"
   write "cert.json" cert.toJson
-  let route := Report.route .replay scope steps.isSome cert.failure.isSome n
-  let finish := fun ms more => finish ⟨cert.model,"v1.1","replay",scope,steps,cert.failure.map .state,n⟩ ms
-    (("route",toJson route.name) :: more)
+  let packet := s.packet (cert.failure.map .state) n
+  let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n
+  let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole | .spans | .spansC | .edge | .symbolic => finish ms []
+  | .whole | .spans | .spansC | .edge | .map | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots cert.model 0 0 1
-    finish ms [("depth",toJson depth)]
+    finish [("depth",toJson depth)]
 
 /-- A trace whose last step fails. It has a file and a statement of its own. -/
 def certifyStep (s : Subject) (cert : StepCertificate) : IO Unit := do
-  unless s.steps.isSome do refuse "a failing step without step properties"
+  unless s.listing.isSome do refuse "a failing step without step properties"
   write "edge.json" cert.toJson
-  finish ⟨s.model,"v1.1","replay",s.scope,s.listing,some (.step cert.failure),cert.states.length⟩ 0
-    [("route",toJson Report.Route.edge.name)]
+  finish (s.packet (some (.step cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.edge.name)]
+
+/-- A trace that ends where a request of `refines` fails. So has this. -/
+def certifyMap (s : Subject) (cert : RefineCertificate) : IO Unit := do
+  unless s.maps.isSome do refuse "a failing request without requests"
+  write "map.json" cert.toJson
+  finish (s.packet (some (.map cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.map.name)]
 
 inductive Proposal where
   | states (cert : Certificate) (ms : Nat)
   | step (cert : StepCertificate)
+  | map (cert : RefineCertificate)
 
 def Proposal.certify (s : Subject) : Proposal → IO Unit
-  | .states cert ms => Select.certify s.scope cert ms s.listing
+  | .states cert ms => Select.certify s cert ms
   | .step cert => certifyStep s cert
+  | .map cert => certifyMap s cert
 
 /-- The failure of the last step of a trace, checked as the kernel will. -/
 def lastStep (s : StepContext) (tr : List V) : Option StepFailure :=
@@ -106,6 +135,14 @@ def lastStep (s : StepContext) (tr : List V) : Option StepFailure :=
     | .ok (some f) => if F0.V11.brokenS s tr f then some f else none
     | _ => none
   | _ => none
+
+/-- The request that fails at the end of a trace, checked as the kernel will. -/
+def lastMap (c : RefineContext) (tr : List V) : Option RefineFailure :=
+  let found := match tr with
+    | [v] => match c.opens v with | .ok k => k.map RefineFailure.start | _ => none
+    | w :: v :: _ => match c.moves ⟨v,w⟩ with | .ok k => k.map RefineFailure.step | _ => none
+    | [] => none
+  found.filter (F0.V11.brokenR c tr)
 
 /-- A certificate from outside. Its states may come in any order. Whether they
     are closed, or the trace real, is for the kernel to say. -/
@@ -123,13 +160,16 @@ def certificate (model : String) (most : Nat) (j : Json) : Except String Certifi
 
     The engine judges a step before it looks at its target, so a last step that fails comes first, even
     if the target fails as well. The trace of a property that faults ends at the source, and then the
-    target is one of its successors. What the report calls the failure is not read. So a failed
-    refinement, which the engine reports as a step property too, is none here. -/
+    target is one of its successors. A request of `refines` comes after both, as in `Search.siftR`: it is judged
+    only if the target is sound. Then the constraints may exclude the target. What the report calls the
+    failure is not read. -/
 def engine (s : Subject) (path : String) : IO (Except String Proposal) := do
   try
     let c := s.context
     let tr ← F0.V11.engineTrace s.graph s.model path
     if let some f := s.steps.bind (lastStep · tr) then return .ok (.step ⟨s.model,f,tr⟩)
+    if tr.head?.any c.base.sound then
+      if let some f := s.maps.bind (lastMap ·.1 tr) then return .ok (.map ⟨s.model,f,tr⟩)
     unless c.constraints.isEmpty || c.passes tr do return .error "the constraints stop the trace"
     let v :: rest := tr | return .error "empty trace"
     let .ok (ws, failure) := c.base.look v | return .error "the trace does not end in a failure"
@@ -139,7 +179,8 @@ def engine (s : Subject) (path : String) : IO (Except String Proposal) := do
         return match found with
           | some cert => .ok (.step cert)
           | none => .error "the trace does not end in a failure"
-    let some ms ← sample s rest.toArray 4 | return .error "the trace goes past a failure"
+    -- A state that fails needs no word on the requests before it.
+    let some ms ← sample { s with maps := none } rest.toArray 4 | return .error "the trace goes past a failure"
     return .ok (.states ⟨s.model,some f,tr⟩ ms)
   catch e => return .error e.toString
 
@@ -151,7 +192,7 @@ def reached (s : Subject) (j : Json) : IO (Option Proposal) := do
   let held := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
   if held == s.context.constraints.isEmpty then return none
   if states.isEmpty || states.length > replayable then return none
-  let states := if Report.route .replay s.scope s.steps.isSome false states.length == .whole
+  let states := if Report.route .replay (s.scope none) s.steps.isSome false states.length == .whole
     then states.toArray.qsort fun v w => v.cmp w == .lt else states.toArray
   return (← sample s states).map (.states ⟨s.model,none,states.toList⟩ ·)
 
@@ -204,14 +245,24 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (a : Report.
   let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
   try discard <| F0.V11.Sym.Make.main (files ++ a.options)
   catch e => refuse s!"no symbolic certificate: {e}"
-  finish ⟨a.model,"v1.1","symbolic",scope,steps,none,0⟩ 0
+  finish ⟨a.model,"v1.1","symbolic",scope,steps,none,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
-/-- Settles what the claim covers, before any work on it. An omission needs consent. -/
-def settle (scope : Report.Scope) : IO Unit := do
-  write "scope.json" (toJson scope)
-  if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
-    refuse "projection consent required"
+/-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
+    the states and the step properties may still fail later. No claim calls the model safe then, not even
+    one that leaves that request open. -/
+def searchMaps (s : Subject) (maps : RefineContext) (limit : Nat) : IO (Found ⊕ RefineCertificate) := do
+  match F0.V11.Search.exploreR maps limit with
+  | .closed vs => return .inl (.states (.closed vs))
+  | .state tr f => return .inl (.states (.failed tr f tr.length))
+  | .property tr f => return .inl (.step tr f)
+  | .refinement tr f => return .inr ⟨s.model,f,tr⟩
+  | .hidden tr => return .inl (.states (.hidden tr))
+  | .large n => return .inl (.states (.large n))
+  | .gap why => match explore s limit with
+    | .states (.closed _) =>
+      refuse s!"unsupported refinement: {if why == "refinement faults" then "a map or a spec faults" else why}"
+    | found => return .inl found
 
 /-- A replay of what was supplied or found, or else a search. `narrower` is the same without the step
     properties, for a model on which one of them has no verdict. -/
@@ -223,6 +274,11 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String �
         unless cert.model == s.model do throw "another model"
         if cert.states.length > replayable then throw "too many states"
         return .step cert
+      else if (hint.getObjVal? "refinement").isOk then pure do
+        let cert ← RefineCertificate.ofJson hint
+        unless cert.model == s.model do throw "another model"
+        if cert.states.length > replayable then throw "too many states"
+        return .map cert
       -- Without a search there is no time to go by. Two milliseconds a state is typical.
       else pure ((certificate s.model replayable hint).map fun cert => .states cert (2 * cert.states.length))
     match read with
@@ -238,14 +294,39 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String �
   -- The engine passed the budget, so a search would pass it as well.
   if (found.getObjVal? "large").isOk then refuse "limit: state count"
   let start ← IO.monoMsNow
-  match explore s (min limit replayable) with
-  | .step tr f => certifyStep s ⟨s.model,f,tr⟩
-  | .gap why => narrower (F0.V11.Search.gapText why)
-  | .states (.closed vs) => certify s.scope ⟨s.model,none,vs⟩ ((← IO.monoMsNow) - start) s.listing
-  | .states (.failed tr f _) => certify s.scope ⟨s.model,some f,tr⟩ 0 s.listing
-  | .states (.gap why _) => refuse s!"unsupported: {F0.V11.Search.gapText why}"
-  | .states (.hidden _) => refuse "hidden: the constraints exclude a state that breaks an invariant"
-  | .states (.large _) => refuse "limit: state count"
+  let limit := min limit replayable
+  let ended ← match s.maps with
+    | none => pure (.inl (explore s limit))
+    | some (maps, _) => searchMaps s maps limit
+  match ended with
+  | .inr cert => certifyMap s cert
+  | .inl (.step tr f) => certifyStep s ⟨s.model,f,tr⟩
+  | .inl (.gap why) => narrower (F0.V11.Search.gapText why)
+  | .inl (.states (.closed vs)) => certify s ⟨s.model,none,vs⟩ ((← IO.monoMsNow) - start)
+  | .inl (.states (.failed tr f _)) => certify s ⟨s.model,some f,tr⟩ 0
+  | .inl (.states (.gap why _)) => refuse s!"unsupported: {F0.V11.Search.gapText why}"
+  | .inl (.states (.hidden _)) => refuse "hidden: the constraints exclude a state that breaks an invariant"
+  | .inl (.states (.large _)) => refuse "limit: state count"
+
+/-- The least that any claim by a state set or a trace leaves open: at best it decides every request. The
+    standings need a load, and this does not. -/
+def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (sets : Bool) : IO Report.Scope := do
+  if plan.pending.isEmpty then return Report.scope plan filters sets
+  match F0.V11.requests g model with
+  | .ok qs => return Report.scopeOf plan filters (qs.map (⟨·,.selected⟩)) none
+  | .error why => refuse s!"unsupported source: {why}"
+
+/-- A model with what the claim is about beside its states. -/
+def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (steps : StepContext) : IO Subject := do
+  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none⟩
+  if plan.pending.isEmpty then return { s with steps := if steps.setting.isSome then some steps else none }
+  match F0.V11.placed g model .finite with
+  | .ok xs =>
+    let maps : RefineContext := ⟨steps,xs.map fun x => (x.1.request.at_,x.1.standing),xs.filterMap (·.2)⟩
+    return { s with maps := some (maps,xs.map (·.1)) }
+  | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
 
 def propose : IO Unit := do
   let g ← Report.input
@@ -259,22 +340,24 @@ def propose : IO Unit := do
   let attempt ← Report.attempt
   let listing := (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
-  let narrow := Report.scope plan filters false
-  -- Loading can take long. Any claim below omits at least this much, so consent is asked for first, and
-  -- a job that runs out of time still says what it was about.
-  settle (Report.scope plan filters sets)
+  -- A claim has to be about the steps if the model sets step properties or `refines`.
+  let stepped := sets || !plan.pending.isEmpty
+  -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
+  settle (← least g model plan filters sets)
+  -- A job that ends without an outcome still says what it was about. It has decided no request.
+  write "scope.json" (toJson (Report.scope plan filters sets))
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
   -- trace is worth it: a violation comes before any proof of safety.
   if let some a := attempt then
     if hint.isNull && Report.eligible model filters attempt then
       if (found.getObjVal? "trace").isOk then
-        let steps := if sets then (F0.V11.readS g model).toOption else none
-        let scope := Report.scope plan filters steps.isSome
-        if let .ok c := F0.V11.readC g model then
-          let s : Subject := ⟨g,model,scope,c,steps⟩
-          if let .ok proposal ← engine s "engine.json" then
-            settle scope
-            return ← proposal.certify s
+        let s ← match F0.V11.readS g model with
+          | .ok steps => some <$> subject g model plan filters steps
+          | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
+              (⟨g,model,plan,filters,c,none,none⟩ : Subject))
+        if let some s := s then
+          if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
+      -- A proof by induction judges no request, so its claim leaves all of them open.
       let steps := if judges a then listing else none
       let scope := Report.scope plan filters steps.isSome
       settle scope
@@ -284,17 +367,17 @@ def propose : IO Unit := do
     | .error why =>
       let why := F0.V11.Search.describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
-  let states : Subject := ⟨g,model,narrow,c,none⟩
-  -- A claim that leaves the step properties out, and says so. Without consent there is none.
+  let states : Subject := ⟨g,model,plan,filters,c,none,none⟩
+  -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
+  -- request is about the steps that the step properties are about. Without consent there is none.
   let narrower (why : String) : IO Unit := do
     if (← IO.FS.readFile "consent") != "yes" then refuse s!"unsupported step property: {why}"
-    settle narrow
+    settle (states.scope none)
     replay states limit hint found fun why => refuse s!"unsupported: {why}"
-  if !sets then
+  if !stepped then
     replay states limit hint found narrower
   else match F0.V11.readS g model with
-    | .ok s =>
-      replay ⟨g,model,Report.scope plan filters true,c,some s⟩ limit hint found narrower
+    | .ok s => replay (← subject g model plan filters s) limit hint found narrower
     | .error why => narrower (F0.V11.Search.describe why)
 
 end Select
