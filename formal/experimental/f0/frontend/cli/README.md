@@ -461,9 +461,9 @@ No control issues a receipt.
 ## Measured results
 
 The sweep below is older than refinement maps, and so is [corpus.tsv](corpus.tsv). Nine of its rows differ now, those
-of the replayed models with a refinement that the proof judges. [TASKS_W12C.md](TASKS_W12C.md) has them. It is older than handlers, assumptions, generic functions and floats too. 20 rows
-of corpus.tsv were run again for those, and 16 that had no conclusion have one: 6 verified-full, 3 refuted and 7
-assumptions-checked. The counts below are without them. [TASKS_W13C.md](TASKS_W13C.md) lists them.
+of the replayed models with a refinement that the proof judges. [TASKS_W12C.md](TASKS_W12C.md) has them. Both are older than handlers, assumptions, generic functions and floats too.
+16 models without a conclusion here have one now: 6 verified-full, 3 refuted and 7 assumptions-checked.
+[TASKS_W13C.md](TASKS_W13C.md) has them.
 
 The CLI reaches 186 conclusions on the 294 identities, with the default limits. The rows
 come from two runs. 286 are from a run of all 294 models at `10a5e4b1a`. The other

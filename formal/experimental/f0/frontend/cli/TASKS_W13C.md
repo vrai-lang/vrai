@@ -37,8 +37,9 @@ Experimental and unsigned. Wave 13C connects four lanes to the binary, the CLI a
 
 ## The 20 rows
 
-From `just corpus-some` with four workers. It replaced these rows of [corpus.tsv](corpus.tsv) and no other. The ordinary
-check by the same binary agrees with all 16 conclusions. All were unverified before.
+From `just corpus-some` with four workers. The ordinary check by the same binary agrees with all 16 conclusions. All were
+unverified before. [corpus.tsv](corpus.tsv) and [the ledger](../ledger/README.md) are not updated here, because
+`ledger/merge.py check` wants both to say the same. That is left to the integration onto `origin/main`, after #668 lands.
 
 | Model | Result | |
 | --- | --- | --- |
@@ -94,4 +95,5 @@ gets past the reader and fails in the kernel. `v11/controls/float/meaning.spock`
 - `token_ring`: effects in several files, and a module that is a declaration.
 - Quotients, conversions, `sqrt` and other float methods, and floats in a set or a key.
 - Step properties of handled and generic models, and refinements of handled ones.
+- The rows of `corpus.tsv` and `ledger/coverage.tsv` for the 20 models above, at the integration.
 - A sweep of all 294 models. The counts in [README.md](README.md#measured-results) are from before this wave.
