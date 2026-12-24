@@ -14,9 +14,9 @@
 # `head-unpacked` (SPOCK_PACK=0) is timed too, so packing's own cost stays visible; only its
 # answers are checked.
 #
-# Merge groups and pushes to main run it through gate.yml (whose `spock-perf` git pathspec
-# holds its paths: the engine, the front end, the corpus, the harness), and nightly.yml runs
-# it daily. Move UPSTREAM_REF only when spock/ merges a newer upstream, in that merge.
+# Pushes to main run it through gate.yml (whose `spock-perf` git pathspec holds its paths:
+# the engine, the front end, the corpus, the harness), and nightly.yml runs it daily.
+# Move UPSTREAM_REF only when spock/ merges a newer upstream, in that merge.
 name: spock-perf
 on:
   workflow_call:
@@ -89,9 +89,8 @@ jobs:
           ref: ${{ env.UPSTREAM_REF }}
           fetch-depth: 0
           path: spock
-      # Reuse the release spock binary already built by Gate's spock-bins job (or build once on a miss).
-      - uses: ./.github/actions/spock-bins
-        if: matrix.build == 'head'
+      - name: Install Rust 1.97 toolchain
+        run: rustup toolchain install 1.97 --profile minimal
       # Stock must be built from the pinned checkout even on a cache hit (043215562 / #319).
       - name: Cache stock crate downloads only
         if: matrix.build == 'upstream'
@@ -100,7 +99,9 @@ jobs:
           path: ~/.cargo/registry/cache
           key: spock-perf-crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('spock/Cargo.lock') }}
       - uses: Swatinem/rust-cache@v2
-        if: matrix.build == 'before'
+        if: matrix.build != 'upstream'
+        env:
+          RUSTUP_TOOLCHAIN: "1.97"
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
@@ -115,10 +116,7 @@ jobs:
             test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
             target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
           fi
-          rustup toolchain install 1.97 --profile minimal
-          if [[ "${{ matrix.build }}" != head || ! -x "$target/release/spock" ]]; then
-            cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
-          fi
+          cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
           digest=$(sha256sum < "$target/release/spock" | cut -d' ' -f1)
           echo "release=$target/release" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -169,7 +167,11 @@ jobs:
   perf:
     needs: build
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - *mask-cache
       - uses: actions/checkout@v5
@@ -199,9 +201,36 @@ jobs:
             cat "$dir/PROVENANCE" >> spock/provenance.txt
           done
           cat spock/provenance.txt
-      - name: Compare exact searches against stock Spock 0.18
+      - name: Compare exact searches against stock Spock 0.18 (shard ${{ matrix.shard }}/2)
         working-directory: spock/bench/perf
-        run: just exact
+        run: just exact-shard "${{ matrix.shard }}" 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock-perf-shard-${{ matrix.shard }}
+          path: |
+            spock/perf-shard-${{ matrix.shard }}.json
+            spock/provenance.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  perf-check:
+    needs: perf
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: spock-perf-shard-*
+          path: shards
+      - name: Verify shard provenance and enforce 14-model regression gate
+        working-directory: spock/bench/perf
+        run: |
+          cmp ../../../shards/spock-perf-shard-0/provenance.txt ../../../shards/spock-perf-shard-1/provenance.txt
+          cp ../../../shards/spock-perf-shard-0/provenance.txt ../../provenance.txt
+          just exact-merge 2
       - if: always() && hashFiles('spock/perf.md') != ''
         run: |
           { echo "## spock vs upstream leostera/spock $UPSTREAM_REF"; cat spock/perf.md; } \
@@ -217,7 +246,7 @@ jobs:
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/spock-perf.yml@')
-    needs: [build, perf]
+    needs: [build, perf, perf-check]
     permissions:
       actions: read
       contents: read

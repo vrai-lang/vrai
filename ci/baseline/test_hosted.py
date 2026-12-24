@@ -315,7 +315,10 @@ class HostedWorkflow(unittest.TestCase):
         doc = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
                           "puts JSON.generate(YAML.safe_load(File.read(ARGV.first)))", str(workflow)]))
         events = doc.get("on", doc.get("true"))
-        self.assertIn("pull_request", events)
+        self.assertIn("push", events)
+        self.assertIn("schedule", events)
+        self.assertIn("workflow_dispatch", events)
+        self.assertNotIn("pull_request", events)
         filter_step = next(s for s in doc["jobs"]["changes"]["steps"] if s.get("id") == "filter")
         script = filter_step["run"]
         stage = ROOT / "formal/experimental/f0029"

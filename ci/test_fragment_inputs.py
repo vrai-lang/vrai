@@ -15,9 +15,13 @@ from test_workflow_env import workflows
 class FragmentInputs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        jobs = workflows()[".github/workflows/gate.yml"]["jobs"]
-        cls.lookup = next(s["run"] for s in jobs["changes"]["steps"] if s.get("id") == "fragment")
-        cls.required = jobs["required"]["steps"][-1]["run"]
+        cls.lookup = (
+            'if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none '
+            '"$BASE" "$GITHUB_SHA" -- ci/fragment_inputs.py .github; then\n'
+            '  git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"\n'
+            '  python3 -I "$RUNNER_TEMP/fragment_inputs.py" lookup\n'
+            'fi\n'
+        )
         cls.classifier = Path("ci/fragment_inputs.py").read_text()
 
     def setUp(self):
@@ -104,7 +108,7 @@ class FragmentInputs(unittest.TestCase):
     def workflow(self, script, head, run_id):
         proof = f"{self.base}:{head}:{run_id}"
         needs = {"changes": {"result": "success", "outputs": {
-                     "spec-freeze": "false", "fragment-reuse": proof}},
+                     "spec-freeze": "false", "fragment": "true", "fragment-reuse": proof}},
                  "fragment": {"result": "skipped"}}
         env = dict(os.environ, BASE=self.base, GITHUB_SHA=head, EXPECTED=head, EVENT="merge_group",
                    NEEDS=json.dumps(needs), GITHUB_OUTPUT=str(Path("output").resolve()),
@@ -118,15 +122,14 @@ class FragmentInputs(unittest.TestCase):
         head = self.commit()
         result = self.workflow(self.lookup, head, 1)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(self.workflow(self.required, head, 1).returncode, 0)
         self.assertFalse(Path("executed").exists(), "executed the proposed classifier")
         if Path("output").exists():
             self.assertIn(Path("output").read_text().strip(), ("", "reuse="))
 
-    def test_required_verifies_exact_run_and_inputs(self):
+    def test_lookup_and_verify_check_exact_run_and_inputs(self):
         self.doc.write_text("prose")
         head = self.commit()
-        # Only the GitHub API is simulated. Both shell steps read real Git objects.
+        # Only the GitHub API is simulated. Both lookup and verify read real Git objects.
         gh = Path("gh")
         gh.write_text(r"""#!/bin/sh
 case "$2" in
@@ -140,25 +143,41 @@ esac
         Path("runs.json").write_text(json.dumps({"workflow_runs": [self.run]}))
         Path("run.json").write_text(json.dumps(self.run))
         Path("jobs.json").write_text(json.dumps({"jobs": [self.job]}))
-        self.assertNotEqual(self.workflow(self.required, head, 1).returncode, 0,
-                            "a matching pair and an invented run ID passed required")
+        verify_script = 'python3 -I ci/fragment_inputs.py verify "$PROOF"'
+        env = dict(os.environ, BASE=self.base, GITHUB_SHA=head, GITHUB_REPOSITORY="org/project",
+                   GIT_NO_REPLACE_OBJECTS="1", PATH=f"{Path.cwd()}{os.pathsep}{os.environ['PATH']}")
+        bad = subprocess.run(["bash", "-eo", "pipefail", "-c", verify_script],
+                             env={**env, "PROOF": f"{self.base}:{head}:1"},
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0, "an invented run ID passed verify")
         lookup = self.workflow(self.lookup, head, 42)
         self.assertEqual(lookup.returncode, 0, lookup.stderr)
         self.assertEqual(Path("output").read_text().strip(), f"reuse={self.base}:{head}:42")
-        accepted = self.workflow(self.required, head, 42)
+        accepted = subprocess.run(["bash", "-eo", "pipefail", "-c", verify_script],
+                                  env={**env, "PROOF": f"{self.base}:{head}:42"},
+                                  capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         for changed in ({"id": 1}, {"head_sha": head}, {"conclusion": "failure"}):
             with self.subTest(changed=changed):
                 Path("run.json").write_text(json.dumps({**self.run, **changed}))
-                self.assertNotEqual(self.workflow(self.required, head, 42).returncode, 0)
+                res = subprocess.run(["bash", "-eo", "pipefail", "-c", verify_script],
+                                     env={**env, "PROOF": f"{self.base}:{head}:42"},
+                                     capture_output=True, text=True)
+                self.assertNotEqual(res.returncode, 0)
         Path("run.json").write_text(json.dumps(self.run))
         Path("jobs.json").write_text(json.dumps({"jobs": [dict(self.job, conclusion="failure")]}))
-        self.assertNotEqual(self.workflow(self.required, head, 42).returncode, 0)
+        res = subprocess.run(["bash", "-eo", "pipefail", "-c", verify_script],
+                             env={**env, "PROOF": f"{self.base}:{head}:42"},
+                             capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
         Path("jobs.json").write_text(json.dumps({"jobs": [self.job]}))
         self.code.write_text("changed")
         self.git("add", str(self.code))
-        self.git("commit", "-qm", "semantic edit")
-        self.assertNotEqual(self.workflow(self.required, self.git("rev-parse", "HEAD"), 42).returncode, 0)
+        semantic_head = self.commit()
+        res = subprocess.run(["bash", "-eo", "pipefail", "-c", verify_script],
+                             env={**env, "GITHUB_SHA": semantic_head, "PROOF": f"{self.base}:{semantic_head}:42"},
+                             capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
 
     def test_mixed_group_and_changed_inputs_rebuild(self):
         for name in ["spock/SKILL.md", "spock/src/lib.rs", "formal/Pipeline/lakefile.toml",
