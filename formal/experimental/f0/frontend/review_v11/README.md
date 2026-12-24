@@ -9,18 +9,15 @@ imports its helpers without changing it.
 
 ## Why this is rc0
 
-`v11/V11Constrain.lean` imports `V11Replay`, so the statement's import closure still contains a
-certificate checker. #577 exists to prevent that. No constant that `Claim` reaches comes from
-`V11Replay`, but its file could change the claim without a change here, so rc0 pins it and lists it
-as `blocked`. W10-1 moves the certificates to `V11ConstrainCert`. After its last semantic commit the
-packet is regenerated as `v1.1.0-rc1`. The scripts refuse a release candidate with a blocked module,
-and an rc0 without one.
+The statement is not frozen. rc0 describes it at `d5fcf8d68`, after W10-1 moved the certificates to
+`V11ConstrainCert`. Its import closure has no certificate, search or hint any more, and the scripts
+refuse one that does. W10-1 has changed the meaning since: it admits `step_constraints` and adds the
+module `V11Link`. When that is integrated, the packet is regenerated as `v1.1.0-rc1`.
 
 ## What to read
 
 Start at [SourceStatementV11.lean](../statement_v11/SourceStatementV11.lean). Its roots are `Claim`,
-`claim`, `claim_plain`, `claim_constraints`, `Claim.filters`, `claim_exclusive` and `recover_full`.
-W10-1 replaces `Claim.filters` by `claim_slots`.
+`claim`, `claim_plain`, `claim_constraints`, `claim_slots`, `claim_exclusive` and `recover_full`.
 
 | Layer | Files | Rule |
 | --- | --- | --- |

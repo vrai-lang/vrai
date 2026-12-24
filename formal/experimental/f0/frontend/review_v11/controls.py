@@ -36,7 +36,7 @@ def refuse(name: str, check: str, step: Callable[[], object], detail: str = "") 
 
 def closures(policy: packet.Profile, listed: dict[str, str]) -> None:
     """The import closure of the statement, apart from anything a root uses."""
-    def changed(module: str, *imports: str, groups: dict | None = None, policy: packet.Profile = policy):
+    def changed(module: str, *imports: str, groups: dict | None = None):
         """Check the closure as if `module` imported more. A module that is not written yet is empty."""
         def read(name: str) -> str:
             text = "" if name in imports and packet.library.locate(name) is None else packet.source(name)
@@ -45,24 +45,20 @@ def closures(policy: packet.Profile, listed: dict[str, str]) -> None:
 
     changed(policy.statement)()
     new = [m for m, group in listed.items() if group == "new"]
-    proof = ["V11ConstrainCert", "V11Search", "V11Hint", "SymSound", "SymHint", "V11Fast", "V11FastC", "V11Cert", "Select"]
+    proof = ["V11Replay", "V11ConstrainCert", "V11Search", "V11Hint", "SymSound", "SymHint", "V11Fast", "V11FastC", "V11Cert", "Select"]
     for i, module in enumerate(proof):
         host = new[i % len(new)]
         refuse(f"{host} imports {module}", "proof-side module", changed(host, module), module)
-        # Listing the module does not help, under any group but the one that a release cannot have.
+        # Listing the module does not help.
         refuse(f"{module} listed as new", "proof-side module",
                changed(host, module, groups=listed | {module: "new"}), module)
-    release = packet.profile((packet.HERE / "profile.conf").read_text().replace("-rc0", "-rc1"))
-    for module in [m for m, group in listed.items() if group == "blocked"]:
-        refuse(f"{module} in a release candidate", "proof-side module", changed(policy.statement, policy=release), module)
     refuse("an unlisted module", "unlisted module", changed(new[0], "CanonicalEngines"), "CanonicalEngines")
-    for module, group in listed.items():
+    for module in listed:
         rest = {m: g for m, g in listed.items() if m != module}
-        check = "proof-side module" if group == "blocked" else "unlisted module"
-        refuse(f"{module} not listed", check, changed(policy.statement, groups=rest), module)
+        refuse(f"{module} not listed", "unlisted module", changed(policy.statement, groups=rest), module)
     refuse("a listed module outside the closure", "absent module",
            changed(policy.statement, groups=listed | {"SourceFamily": "reused-P0"}), "SourceFamily")
-    for module, group in [("V11Core", "reused-P0"), ("SemFrame", "new"), ("V11Core", "blocked")]:
+    for module, group in [("V11Core", "reused-P0"), ("SemFrame", "new"), ("V11Core", "P0")]:
         refuse(f"{module} listed as {group}", "wrong group", changed(policy.statement, groups=listed | {module: group}), module)
 
 
@@ -95,10 +91,6 @@ def files(out: Path, policy: packet.Profile) -> None:
     refuse("no review queue in the profile", "empty review queue", lambda: packet.check_status(pins, empty))
     refuse("no review queue in the pins", "empty review queue", lambda: packet.check_status(edited(queue=[]), policy))
     refuse("another version", "version", lambda: packet.check_status(edited(version="v1.0.1"), policy))
-    release = packet.profile(text.replace("-rc0", "-rc1"))
-    if pins["blocked"]:
-        refuse("a release candidate with a blocked module", "blocked",
-               lambda: packet.check_status(edited(version="v1.1.0-rc1"), release))
 
     rows = packet.statements((out / "statements.tsv").read_text())
     packet.check_types(rows, rows)
@@ -151,11 +143,11 @@ def declarations(out: Path, scratch: Path) -> None:
         "fourth axiom", root, "axiom extra (p : Prop) : p → p\n" + PREMISE.format(premise="", proof="extra _ h")),
            "unexpected axiom extra")
     for name, premise, imports, term in [
-            ("a tree premise", "(_ : F0.V11.Tree)", "", "F0.V11.Tree"),
+            ("a tree premise", "(_ : F0.V11.Tree)", "import V11Replay", "F0.V11.Tree"),
             ("a certificate premise", "(_ : F0.V11.Certificate)", "import V11Cert", "F0.V11.Certificate"),
-            ("a closure premise", CLOSED + "(_ : F0.V11.CleanC c t t)", "", "F0.V11.Tree"),
+            ("a closure premise", CLOSED + "(_ : F0.V11.CleanC c t t)", "import V11ConstrainCert", "F0.V11.Tree"),
             ("a closure check on a list", "(c : F0.V11.Context) (vs : List F0.V11.V) (f : SourceSem.Failure) "
-                                          "(_ : F0.V11.brokenC c vs f = true)", "", "F0.V11.brokenC")]:
+                                          "(_ : F0.V11.brokenC c vs f = true)", "import V11ConstrainCert", "F0.V11.brokenC")]:
         refuse(name, "lean", lambda: inspect(name, root, PREMISE.format(premise=premise, proof="h"), imports),
                f"proof-side premise {term}")
     refuse("a root that is not there", "lean", lambda: inspect("missing root", root), "missing root")

@@ -36,7 +36,7 @@ theorem undescribed (h : described g m scope ks (pending.map (·.position)) = fa
 /-- A model that gives no program has no claim, whatever is said about it. -/
 theorem unread (h : (readC g m).toOption.isNone = true) : ¬ Claim g m scope ks pending out := by
   intro c
-  obtain ⟨_, r, _⟩ := c.filters
+  obtain ⟨_, r, _⟩ := claim_slots c
   rw [r] at h
   cases h
 

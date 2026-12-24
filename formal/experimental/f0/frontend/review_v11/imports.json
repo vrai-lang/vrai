@@ -99,7 +99,7 @@
       "Canonical"
     ],
     "V11Constrain": [
-      "V11Replay"
+      "V11System"
     ],
     "V11Core": [
       "SemFrame",
@@ -107,9 +107,6 @@
     ],
     "V11Elab": [
       "V11Core"
-    ],
-    "V11Replay": [
-      "V11System"
     ],
     "V11System": [
       "V11Admit",
@@ -126,41 +123,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5807,
-      "modules": [
-        "Admission",
-        "Canonical",
-        "Frontend",
-        "Integrated",
-        "LoadingPlan",
-        "ModelCompose",
-        "ModuleResolve",
-        "ModuleScope",
-        "ModuleWalk",
-        "ScopeIdentity",
-        "SemEval",
-        "SemFrame",
-        "SemObservation",
-        "SemSystem",
-        "SemValue",
-        "SourceStatement",
-        "SourceStatementV11",
-        "Surface.Syntax",
-        "V11Admit",
-        "V11Constrain",
-        "V11Core",
-        "V11Elab",
-        "V11System",
-        "V11Value"
-      ]
-    },
-    "SourceStatementV11.Claim.filters": {
-      "axioms": [
-        "Classical.choice",
-        "Quot.sound",
-        "propext"
-      ],
-      "constants": 5835,
+      "constants": 5857,
       "modules": [
         "Admission",
         "Canonical",
@@ -194,7 +157,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 6138,
+      "constants": 6180,
       "modules": [
         "Admission",
         "Canonical",
@@ -229,7 +192,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5818,
+      "constants": 5868,
       "modules": [
         "Admission",
         "Canonical",
@@ -263,7 +226,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5841,
+      "constants": 5876,
       "modules": [
         "Admission",
         "Canonical",
@@ -297,7 +260,41 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 6030,
+      "constants": 6148,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim_slots": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 6034,
       "modules": [
         "Admission",
         "Canonical",
@@ -331,7 +328,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5811,
+      "constants": 5861,
       "modules": [
         "Admission",
         "Canonical",

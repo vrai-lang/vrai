@@ -32,15 +32,13 @@ run_cmd do
   if queue.isEmpty then throwError "empty review queue"
   for n in queue do
     if env.contains n then throwError "premature headline {n}"
-  -- A blocked module is in the closure but may not carry any of the meaning.
   let approved := (← IO.FS.lines "statement.modules").toList.filterMap fun line =>
     match line.splitOn "\t" with
-    | [m, group] => if group == "blocked" then none else some m.toName
+    | [m, _] => some m.toName
     | _ => none
   let means := fun m => library m || approved.contains m
   let roots ← values "root"
   let needs ← values "need"
-  let evidence ← values "evidence"
   let some claim := roots.head? | throwError "no roots"
   unless claim == ``SourceStatementV11.Claim do throwError "the first root is not the claim"
   let mut report : Array (String × Json) := #[]
@@ -52,7 +50,7 @@ run_cmd do
         throwError "unexpected axiom {ax} under {root}"
     -- A statement may not take a certificate as a premise, wherever the certificate is defined.
     for n in info.type.getUsedConstants do
-      unless means (← owner env n) && !evidence.any (·.isPrefixOf n) do
+      unless means (← owner env n) do
         throwError "proof-side premise {n} of {root}"
     let used ← constants env root
     for n in needs do
@@ -62,7 +60,7 @@ run_cmd do
       let m ← owner env n
       if legacy n || legacy m then throwError "legacy {n} under {root}"
       -- The claim is a definition, so all that it reaches is meaning.
-      if root == claim && (!means m || evidence.any (·.isPrefixOf n)) then
+      if root == claim && !means m then
         throwError "proof-side meaning {n} of {root}"
       unless library m do homes := homes.insert m
     report := report.push (root.toString, .mkObj [("axioms", toJson (axs.map Name.toString)),

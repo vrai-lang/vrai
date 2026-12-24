@@ -64,10 +64,6 @@ class Profile:
         """Whether the module is on the proof side, where no statement may look."""
         return any(module.startswith(p[:-1]) if p.endswith("*") else module == p for p in self.proof)
 
-    @property
-    def draft(self) -> bool:
-        return self.version.endswith("-rc0")
-
 
 def profile(text: str) -> Profile:
     rows = [line.split(" ", 1) for line in text.splitlines() if line and not line.startswith("#")]
@@ -115,7 +111,7 @@ def pinned() -> dict[str, str]:
 
 
 def check_closure(graph: Graph, listed: dict[str, str], policy: Profile) -> None:
-    if proof := [m for m in sorted(graph) if policy.proves(m) and not (policy.draft and listed.get(m) == "blocked")]:
+    if proof := [m for m in sorted(graph) if policy.proves(m)]:
         raise Finding("proof-side module", proof)
     if missing := sorted(graph.keys() - listed.keys()):
         raise Finding("unlisted module", missing)
@@ -123,7 +119,7 @@ def check_closure(graph: Graph, listed: dict[str, str], policy: Profile) -> None
         raise Finding("absent module", absent)
     old = pinned()
     for module, group in listed.items():
-        right = "blocked" if policy.proves(module) else "reused-P0" if path_of(module) in old else "new"
+        right = "reused-P0" if path_of(module) in old else "new"
         if group != right:
             raise Finding("wrong group", f"{module} is {right}, not {group}")
 
@@ -136,8 +132,6 @@ def check_status(pins: dict, policy: Profile) -> None:
         raise Finding("empty review queue" if not policy.headlines or not pins["queue"] else "review queue")
     if pins["version"] != policy.version or not re.fullmatch(r"v1\.1\.0-rc\d+", policy.version):
         raise Finding("version", pins["version"])
-    if bool(pins["blocked"]) != policy.draft:
-        raise Finding("blocked", f"{policy.version} with blocked modules {pins['blocked']}")
 
 
 def check_inputs(pins: dict, read: Callable[[str], bytes] = lambda path: (ROOT / path).read_bytes()) -> None:
@@ -185,13 +179,12 @@ def lean(lib: Path, job: Path, name: str) -> None:
 def proposal(out: Path, policy: Profile, listed: dict[str, str], graph: Graph) -> dict:
     """The pins that this build would have. Digests are those of the copies that were compiled."""
     old = pinned()
-    inputs = {path_of(m): dict(group="blocked" if listed[m] == "blocked" else listed[m],
-                               sha256=digest(out / "src" / (m.replace(".", "/") + ".lean"))) for m in graph}
+    inputs = {path_of(m): dict(group=listed[m], sha256=digest(out / "src" / (m.replace(".", "/") + ".lean")))
+              for m in graph}
     # Four inputs of v1.0.1 are not under this statement. They stay pinned.
     inputs |= {path: dict(group="P0", sha256=digest(ROOT / path)) for path in old.keys() - inputs.keys()}
     return dict(
-        version=policy.version, status=policy.status, queue=policy.headlines,
-        blocked=sorted(m for m, group in listed.items() if group == "blocked"), inputs=inputs,
+        version=policy.version, status=policy.status, queue=policy.headlines, inputs=inputs,
         frozen={FROZEN + name: digest(ROOT / FROZEN / name) for name in ("b0_safe.inventory", "b0_bad.inventory")},
         audit={name: digest(out / name) for name in AUDITED})
 
@@ -215,8 +208,8 @@ def build(out: Path) -> None:
     policy, listed = profile((HERE / "profile.conf").read_text()), groups((HERE / "statement.modules").read_text())
     graph = closure(policy.statement)
     check_closure(graph, listed, policy)
-    # `V11Cert` and `CanonicalQuote` are for the controls alone.
-    library.build(out, LEAN, [policy.statement, "B0V1Inventory", "V11Cert", "CanonicalQuote"])
+    # The last three are for the controls alone.
+    library.build(out, LEAN, [policy.statement, "B0V1Inventory", "V11ConstrainCert", "V11Cert", "CanonicalQuote"])
     for name in ("statement.modules", "profile.conf", "Inspect.lean", "Refusals.lean", "README.md"):
         shutil.copyfile(HERE / name, out / name)
     for name in ("Inspect", "Refusals"):
@@ -240,7 +233,7 @@ def build(out: Path) -> None:
     shutil.copyfile(HERE / "pins.json", out / "pins.json")
     packed = sorted([*AUDITED, "pins.json", "README.md"])
     (out / "SHA256SUMS").write_text("".join(f"{digest(out / name)}  {name}\n" for name in packed))
-    print(f"{policy.version} matches its pins, {policy.status}. Blocked: {', '.join(found['blocked']) or 'nothing'}")
+    print(f"{policy.version} matches its pins, {policy.status}")
     print(f"{digest(out / 'SHA256SUMS')}  SHA256SUMS")
 
 
