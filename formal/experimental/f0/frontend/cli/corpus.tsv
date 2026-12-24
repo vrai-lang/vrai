@@ -82,11 +82,11 @@ spock/specs/async_termination_detection.spock	four	unverified	-	-	"[[""fairness"
 spock/specs/asynch_interface.spock	three_data	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1355	78044
 spock/specs/bakery.spock	two_procs	verified-full	induction	v1.1	[]	[]	[]	-	null	-	-	62981	-
 spock/specs/barrier.spock	six	verified-full	finite	v1.1	[]	[]	[]	"{""names"": [""barrier_property""], ""position"": 3}"	null	-	-	8322	65186
-spock/specs/barriers.spock	six	unverified	-	-	"[[""refines"", 6]]"	[]	"[[6, [""spock/specs/barrier.spock#main""], [""State"", ""as_barrier""]]]"	-	null	-	limit: state count	580	-
+spock/specs/barriers.spock	six	unverified	-	-	"[[""refines"", 6]]"	[]	"[[6, [""spock/specs/barrier.spock#main""], [""State"", ""as_barrier""]]]"	-	null	-	resource timeout	3095758	-
 spock/specs/bcast_byz.spock	four	unverified	-	-	"[[""properties"", 7], [""fairness"", 8]]"	[]	[]	-	null	-	limit: state count	925	-
 spock/specs/bcast_byz.spock	no_bcast	unverified	-	-	"[[""properties"", 7]]"	[]	[]	-	null	-	resource limit	63244	-
 spock/specs/bcast_folklore.spock	four	unverified	-	-	"[[""properties"", 7], [""fairness"", 8]]"	[]	[]	-	null	-	limit: state count	936	-
-spock/specs/binary_search.spock	five_values	unverified	-	-	"[[""properties"", 6], [""fairness"", 7]]"	[]	[]	-	null	-	limit: state count	1194	-
+spock/specs/binary_search.spock	five_values	unverified	-	-	"[[""properties"", 6], [""fairness"", 7]]"	[]	[]	-	null	-	resource timeout	3119790	-
 spock/specs/bosco.spock	four	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	993	-
 spock/specs/boulanger.spock	three_procs	unverified	-	-	[]	"[[""constraints"", 5]]"	[]	-	null	-	limit: state count	661	-
 spock/specs/braf.spock	braf	unverified	-	-	"[[""step_properties"", 8], [""refines"", 9], [""symmetry"", 10]]"	[]	"[[9, [""spock/specs/random_access_file.spock#main""], [""State"", ""as_raf""]]]"	-	null	-	limit: state count	3480	-
@@ -142,7 +142,7 @@ spock/specs/ewd840.spock	json	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1939
 spock/specs/ewd998.spock	small	verified-projected	induction	v1.1	"[[""fairness"", 5], [""inductive"", 8]]"	"[[""constraints"", 9]]"	[]	-	null	-	-	29692	-
 spock/specs/ewd998.spock	small_live	verified-projected	induction	v1.1	"[[""fairness"", 5], [""inductive"", 8], [""properties"", 11], [""refines"", 12], [""rankings"", 13]]"	"[[""constraints"", 9]]"	"[[12, [""spock/specs/async_termination_detection.spock#main""], [""State"", ""as_td""]]]"	-	null	-	-	25089	-
 spock/specs/ewd998.spock	four	verified-projected	induction	v1.1	"[[""fairness"", 5], [""inductive"", 8], [""properties"", 10], [""refines"", 11], [""rankings"", 12]]"	"[[""constraints"", 9]]"	"[[11, [""spock/specs/async_termination_detection.spock#main""], [""State"", ""as_td""]]]"	-	null	-	-	121776	-
-spock/specs/ewd998.spock	five	verified-projected	induction	v1.1	"[[""fairness"", 5], [""inductive"", 8], [""refines"", 10], [""properties"", 11], [""rankings"", 12]]"	"[[""constraints"", 9]]"	"[[10, [""spock/specs/async_termination_detection.spock#main""], [""State"", ""as_td""]]]"	-	null	-	-	783953	-
+spock/specs/ewd998.spock	five	verified-projected	induction	v1.1	"[[""fairness"", 5], [""inductive"", 8], [""refines"", 10], [""properties"", 11], [""rankings"", 12]]"	"[[""constraints"", 9]]"	"[[10, [""spock/specs/async_termination_detection.spock#main""], [""State"", ""as_td""]]]"	-	null	-	-	2242438	-
 spock/specs/ewd998.spock	six	unverified	-	-	"[[""fairness"", 5], [""inductive"", 8], [""refines"", 10], [""properties"", 11], [""rankings"", 12]]"	"[[""constraints"", 9]]"	"[[10, [""spock/specs/async_termination_detection.spock#main""], [""State"", ""as_td""]]]"	-	null	-	limit: state count	2667	-
 spock/specs/ewd998_chan.spock	three	unverified	-	-	"[[""fairness"", 9], [""refines"", 10]]"	"[[""constraints"", 8]]"	"[[10, [""spock/specs/ewd998.spock#main""], [""State"", ""as_ewd998""]]]"	-	null	-	limit: state count	838	-
 spock/specs/ewd998_chan.spock	trace	unverified	-	-	-	-	-	-	null	-	unsupported source: unknown: log	786	-
@@ -158,7 +158,7 @@ spock/specs/flash_with_mutex.spock	mc	unverified	-	-	"[[""symmetry"", 5]]"	[]	[]
 spock/specs/flash_with_mutex.spock	live	unverified	-	-	"[[""properties"", 4], [""fairness"", 5]]"	[]	[]	-	null	-	limit: state count	696	-
 spock/specs/game_of_life.spock	four_by_four	unverified	-	-	[]	[]	[]	-	null	-	unsupported source: gap: set budget	669	-
 spock/specs/german_cmp_with_mutex.spock	two_nodes	unverified	-	-	"[[""symmetry"", 4]]"	[]	[]	-	null	-	limit: state count	551	-
-spock/specs/german_control.spock	two_nodes	verified-projected	finite	v1.1	"[[""refines"", 4], [""symmetry"", 5]]"	[]	"[[4, [""spock/specs/german_cmp_with_mutex.spock#main""], [""State"", ""as_cmp""]]]"	-	null	-	-	14675	-
+spock/specs/german_control.spock	two_nodes	verified-projected	finite	v1.1	"[[""symmetry"", 5]]"	[]	[]	-	null	-	-	129054	-
 spock/specs/german_data.spock	two_nodes	unverified	-	-	"[[""refines"", 5], [""symmetry"", 6]]"	[]	"[[5, [""spock/specs/german_control.spock#main""], [""State"", ""as_control""]]]"	-	null	-	limit: state count	643	-
 spock/specs/hanoi.spock	five_disks	refuted	finite	v1.1	[]	[]	[]	-	"{""predicateFalse"": {""slot"": 1}}"	32	-	2712	-
 spock/specs/hanoi.spock	three_disks	refuted	finite	v1.1	[]	[]	[]	-	"{""predicateFalse"": {""slot"": 1}}"	8	-	1912	-
@@ -185,9 +185,9 @@ spock/specs/hour_clock.spock	hc2	verified-full	finite	v1.1	[]	[]	[]	"{""names"":
 spock/specs/hour_clock.spock	live	verified-projected	finite	v1.1	"[[""fairness"", 2], [""properties"", 3]]"	[]	[]	-	null	-	-	1433	39390
 spock/specs/huang.spock	five	unverified	-	-	"[[""properties"", 6], [""fairness"", 7]]"	"[[""constraints"", 5]]"	[]	-	null	-	limit: state count	1945	-
 spock/specs/increment_abstract.spock	two_threads	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1487	37715
-spock/specs/increment_locked.spock	two_threads	verified-projected	finite	v1.1	"[[""refines"", 2]]"	[]	"[[2, [""spock/specs/increment_abstract.spock#main""], [""State"", ""as_abstract""]], [2, [""spock/specs/increment_racy.spock#main""], [""State"", ""as_racy""]]]"	-	null	-	-	3781	-
-spock/specs/increment_racy.spock	two_threads	verified-projected	finite	v1.1	"[[""refines"", 2]]"	[]	"[[2, [""spock/specs/increment_abstract.spock#main""], [""State"", ""as_abstract""]]]"	-	null	-	-	2259	102694
-spock/specs/increment_seq.spock	seq_threads	verified-projected	finite	v1.1	"[[""refines"", 2]]"	[]	"[[2, [""spock/specs/increment_abstract.spock#main""], [""State"", ""as_abstract""]], [2, [""spock/specs/increment_racy.spock#main""], [""State"", ""as_racy""]]]"	-	null	-	-	3936	-
+spock/specs/increment_locked.spock	two_threads	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	16680	-
+spock/specs/increment_racy.spock	two_threads	refuted	finite	v1.1	[]	[]	[]	-	"{""refinementStep"": {""index"": 0, ""position"": 2}}"	5	-	7637	-
+spock/specs/increment_seq.spock	seq_threads	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	23297	-
 spock/specs/inner_sequential.spock	mc	unverified	-	-	"[[""properties"", 9], [""fairness"", 10]]"	"[[""constraints"", 8]]"	[]	-	null	-	limit: state count	626	-
 spock/specs/inner_serial.spock	mc	unverified	-	-	"[[""properties"", 9], [""fairness"", 10]]"	"[[""constraints"", 8]]"	[]	-	null	-	resource limit	119084	-
 spock/specs/internal_memory.spock	two_procs	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	694	-
@@ -199,7 +199,7 @@ spock/specs/lamport_mutex.spock	three_procs	unverified	-	-	[]	"[[""constraints""
 spock/specs/least_circular_substring.spock	small	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	614	-
 spock/specs/least_circular_substring.spock	medium	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	1673	-
 spock/specs/lock.spock	two_procs	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1832	68802
-spock/specs/lock_hs.spock	two_procs	verified-projected	finite	v1.1	"[[""inductive"", 3], [""refines"", 4]]"	[]	"[[4, [""spock/specs/lock.spock#main""], [""State"", ""as_lock""]], [4, [""spock/specs/peterson.spock#main""], [""State"", ""as_peterson""]]]"	-	null	-	-	6607	-
+spock/specs/lock_hs.spock	two_procs	verified-projected	finite	v1.1	"[[""inductive"", 3]]"	[]	[]	-	null	-	-	38240	-
 spock/specs/lost_update.spock	two_procs	refuted	finite	v1.1	[]	[]	[]	-	"{""predicateFalse"": {""slot"": 0}}"	5	-	1555	39782
 spock/specs/lost_update.spock	one_proc	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1466	38467
 spock/specs/majority.spock	three_values	unverified	-	-	"[[""fairness"", 6]]"	[]	[]	-	null	-	limit: state count	609	-
@@ -212,15 +212,15 @@ spock/specs/nbacg_guer01.spock	three	unverified	-	-	"[[""properties"", 4], [""fa
 spock/specs/packet_sequence.spock	wrapped	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2243	-
 spock/specs/packet_sequence.spock	no_reuse	refuted	finite	v1.1	"[[""expect"", 4]]"	[]	[]	-	"{""predicateFalse"": {""slot"": 2}}"	3	-	2193	-
 spock/specs/par_reach.spock	mc	verified-projected	finite	v1.1	"[[""fairness"", 10], [""refines"", 11]]"	[]	"[[11, [""spock/specs/reachable.spock#main""], [""State"", ""as_reachable""]]]"	-	null	-	-	8012	-
-spock/specs/paxos.spock	one_acceptor	verified-projected	finite	v1.1	"[[""refines"", 10], [""symmetry"", 11]]"	[]	"[[10, [""spock/specs/voting.spock#main""], [""State"", ""as_voting""]]]"	-	null	-	-	11642	-
+spock/specs/paxos.spock	one_acceptor	verified-projected	finite	v1.1	"[[""symmetry"", 11]]"	[]	[]	-	null	-	-	47412	-
 spock/specs/paxos.spock	three_acceptors	unverified	-	-	"[[""refines"", 10]]"	[]	"[[10, [""spock/specs/voting.spock#main""], [""State"", ""as_voting""]]]"	-	null	-	limit: state count	728	-
 spock/specs/paxos.spock	three_ballots	unverified	-	-	"[[""refines"", 10]]"	[]	"[[10, [""spock/specs/voting.spock#main""], [""State"", ""as_voting""]]]"	-	null	-	limit: state count	716	-
 spock/specs/paxos_commit.spock	two_rms	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	618	-
 spock/specs/pcon_proof.spock	mc	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	744	-
 spock/specs/pcr_clean.spock	five	verified-full	finite	v1.1	[]	[]	[]	"{""names"": [""preservation_property""], ""position"": 5}"	null	-	-	3265	79913
 spock/specs/pcr_product.spock	five	verified-projected	finite	v1.1	"[[""properties"", 9], [""fairness"", 10], [""refines"", 11]]"	[]	"[[11, [""spock/specs/pcr_stages.spock#main""], [""State"", ""as_stages""]]]"	-	null	-	-	9704	-
-spock/specs/pcr_stages.spock	five	verified-projected	finite	v1.1	"[[""fairness"", 6], [""properties"", 8], [""refines"", 9]]"	[]	"[[9, [""spock/specs/pcr_clean.spock#main""], [""State"", ""as_clean""]]]"	-	null	-	-	3911	74840
-spock/specs/peterson.spock	two_procs	verified-projected	finite	v1.1	"[[""refines"", 3]]"	[]	"[[3, [""spock/specs/lock.spock#main""], [""State"", ""as_lock""]]]"	-	null	-	-	3556	43344
+spock/specs/pcr_stages.spock	five	verified-projected	finite	v1.1	"[[""fairness"", 6], [""properties"", 8]]"	[]	[]	-	null	-	-	19674	-
+spock/specs/peterson.spock	two_procs	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	20196	-
 spock/specs/prisoner.spock	three	verified-projected	finite	v1.1	"[[""properties"", 5], [""fairness"", 6]]"	[]	[]	-	null	-	-	3751	-
 spock/specs/prisoner.spock	three_light_unknown	verified-projected	finite	v1.1	"[[""properties"", 5], [""fairness"", 6]]"	[]	[]	-	null	-	-	4513	-
 spock/specs/prisoner.spock	solo	verified-projected	finite	v1.1	"[[""properties"", 5], [""fairness"", 6]]"	[]	[]	-	null	-	-	2772	-
@@ -232,7 +232,7 @@ spock/specs/quicksort.spock	three_values	unverified	-	-	"[[""properties"", 6], [
 spock/specs/random_access_file.spock	small	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	18462	-
 spock/specs/reachability_test.spock	all_graphs	unverified	-	-	[]	[]	[]	-	null	-	unsupported source: gap: init	2995	-
 spock/specs/reachable.spock	mc	verified-projected	finite	v1.1	"[[""fairness"", 5], [""properties"", 7]]"	[]	[]	-	null	-	-	3985	-
-spock/specs/readers_writers.spock	three	unverified	-	-	"[[""fairness"", 4], [""properties"", 5]]"	[]	[]	-	null	-	limit: state count	501	-
+spock/specs/readers_writers.spock	three	verified-projected	induction	v1.1	"[[""fairness"", 4], [""properties"", 5]]"	[]	[]	-	null	-	-	1435328	-
 spock/specs/real_time_hour_clock.spock	mc	verified-projected	finite	v1.1	"[[""properties"", 6]]"	[]	[]	-	null	-	-	9573	-
 spock/specs/recovery_choices.spock	recoverable	verified-projected	finite	v1.1	"[[""properties"", 3]]"	[]	[]	-	null	-	-	1427	32040
 spock/specs/recovery_choices.spock	no_rollback	verified-projected	finite	v1.1	"[[""properties"", 3], [""expect"", 5]]"	[]	[]	-	null	-	-	1459	76262
@@ -281,7 +281,7 @@ spock/specs/two_phase.spock	three_rms	verified-full	finite	v1.1	[]	[]	[]	-	null	
 spock/specs/two_phase_btm.spock	three_rms	verified-projected	finite	v1.1	"[[""fairness"", 6]]"	[]	[]	-	null	-	-	21724	-
 spock/specs/two_phase_handshake.spock	mc	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	1296	72011
 spock/specs/vote_proof.spock	three_acceptors	unverified	-	-	"[[""refines"", 8]]"	[]	"[[8, [""spock/specs/consensus.spock#main""], [""State"", ""as_consensus""]]]"	-	null	-	limit: state count	544	-
-spock/specs/voting.spock	three_acceptors	verified-projected	finite	v1.1	"[[""refines"", 8], [""symmetry"", 9]]"	[]	"[[8, [""spock/specs/consensus.spock#main""], [""State"", ""as_consensus""]]]"	-	null	-	-	39939	-
+spock/specs/voting.spock	three_acceptors	verified-projected	finite	v1.1	"[[""symmetry"", 9]]"	[]	[]	-	null	-	-	266045	-
 spock/specs/voting.spock	three_ballots	unverified	-	-	"[[""refines"", 8]]"	[]	"[[8, [""spock/specs/consensus.spock#main""], [""State"", ""as_consensus""]]]"	-	null	-	limit: state count	968	-
 spock/specs/voucher_life_cycle.spock	three_vouchers	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2869	42545
 spock/specs/voucher_transaction.spock	issue	verified-projected	induction	v1.1	"[[""refines"", 10]]"	[]	"[[10, [""spock/specs/voucher_life_cycle.spock#main""], [""State"", ""as_life_cycle""]]]"	-	null	-	-	254305	-
