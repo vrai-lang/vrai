@@ -82,8 +82,8 @@ jobs:
           workspaces: spock
       - working-directory: spock
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked -p spock-cli
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build -q --release --locked -p spock-cli
       - uses: actions/upload-artifact@v4
         with:
           name: spock
@@ -111,7 +111,7 @@ jobs:
       - name: measure the clean implementation
         working-directory: testbed
         run: |
-          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
           chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
           d=../self/$CONFIG
           export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"
@@ -162,7 +162,7 @@ jobs:
         env:
           EVAL_MUTANT_TIMEOUT: ${{ inputs.mutant_timeout }}
         run: |
-          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
           chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
           d=../self/$CONFIG
           export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"

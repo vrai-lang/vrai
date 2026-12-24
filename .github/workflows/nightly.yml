@@ -158,7 +158,7 @@ jobs:
         with:
           key: ${{ startsWith(matrix.shard, 'walk') && 'spockwalk' || 'pipeline' }}
           save: "false"
-      - run: rustup toolchain install 1.97 --profile minimal --no-self-update
+      - run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
       - run: just experimental-rule-mutation "${{ matrix.shard }}" "$RUNNER_TEMP/rules.jsonl"
       - uses: actions/upload-artifact@v4
         if: always()

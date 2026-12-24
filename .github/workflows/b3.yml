@@ -85,7 +85,7 @@ jobs:
           save: "off"
       - name: Install toolchains
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
       - name: Check one deadlock receipt, four refusals and five historical proofs
         run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"

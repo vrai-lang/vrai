@@ -38,8 +38,8 @@ replay:
 
     # The pinned suite regenerates the witnesses and tries each one against
     # both implementations. Only the omitted guard may take the disabled call.
-    rustup toolchain install 1.97 --profile minimal
-    cargo +1.97 test --locked --manifest-path testbed/Cargo.toml -p membership-driver \
+    rustup toolchain install 1.100.1 --profile minimal
+    cargo +1.100.1 test --locked --manifest-path testbed/Cargo.toml -p membership-driver \
         --test negated_guards -- --ignored --format pretty --color never | tee "$out/driver.log"
     grep -Fx 'test generated_refusals_pass_the_enforcing_implementation_and_catch_the_one_that_omits_the_guard ... ok' "$out/driver.log"
     grep -Fx 'test a_guard_no_state_can_refuse_gets_no_case_from_a_complete_search ... ok' "$out/driver.log"

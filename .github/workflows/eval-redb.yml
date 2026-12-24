@@ -75,8 +75,8 @@ jobs:
           workspaces: spock
       - working-directory: spock
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked -p spock-cli
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build -q --release --locked -p spock-cli
       - uses: actions/upload-artifact@v4
         with:
           name: spock
@@ -113,7 +113,7 @@ jobs:
         env:
           C: ${{ toJSON(matrix.c) }}
         run: |
-          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
           chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock
           features=$(jq -r '.features // ""' <<<"$C")
           flags=""; [ -n "$features" ] && flags="--no-default-features --features $features"

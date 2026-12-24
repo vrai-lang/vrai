@@ -89,8 +89,8 @@ jobs:
           ref: ${{ env.UPSTREAM_REF }}
           fetch-depth: 0
           path: spock
-      - name: Install Rust 1.97 toolchain
-        run: rustup toolchain install 1.97 --profile minimal
+      - name: Install Rust 1.100.1 toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
       # Stock must be built from the pinned checkout even on a cache hit (043215562 / #319).
       - name: Cache stock crate downloads only
         if: matrix.build == 'upstream'
@@ -101,7 +101,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: matrix.build != 'upstream'
         env:
-          RUSTUP_TOOLCHAIN: "1.97"
+          RUSTUP_TOOLCHAIN: "1.100.1"
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
@@ -116,13 +116,13 @@ jobs:
             test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
             target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
           fi
-          cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
+          cargo +1.100.1 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
           digest=$(sha256sum < "$target/release/spock" | cut -d' ' -f1)
           echo "release=$target/release" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             git rev-parse HEAD
-            rustc +1.97 -Vv
+            rustc +1.100.1 -Vv
             sha256sum Cargo.lock
             printf '%s  spock\n' "$digest"
           } > "$target/release/PROVENANCE"

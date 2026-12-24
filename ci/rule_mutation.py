@@ -118,7 +118,7 @@ def parity(output: str, code: int) -> str | None:
     raise ValueError(f"no decisive packed comparison: {output[-1200:]}")
 
 
-CARGO = ["cargo", "+1.97", "build", "--profile", "gate", "--locked"]
+CARGO = ["cargo", "+1.100.1", "build", "--profile", "gate", "--locked"]
 DUMP = Path("target/gate/examples")
 FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
         "specs_increment_seq__seq_threads", "specs_lost_update__two_procs",
@@ -343,7 +343,7 @@ def packed(root: Path, replay: dict[str, bool]):
     (tests / "rule_cpu.rs").write_text(staged)
 
     def compare(out: Path):
-        log = build(spock, ["cargo", "+1.97", "test", "--profile", "gate", "--locked",
+        log = build(spock, ["cargo", "+1.100.1", "test", "--profile", "gate", "--locked",
                             "-p", "spock_gpu", "--test", "rule_cpu", "--no-run",
                             "--message-format=json-render-diagnostics"], 1200)
         # Run only the just-built libtest. A compiler exit 101 cannot be a kill.

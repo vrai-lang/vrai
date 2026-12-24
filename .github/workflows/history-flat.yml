@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: extractions/setup-just@v3
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: just history-ladder
       - run: just history-goals-test
       - run: just history-carriers
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: extractions/setup-just@v3
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: just history-cases
       - run: just history-cli
 

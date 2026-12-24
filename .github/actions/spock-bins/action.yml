@@ -19,8 +19,8 @@ runs:
         cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
         # ls-tree includes names and blob hashes for optional config files when present.
         digest="$(git ls-tree -z HEAD -- spock tools/spock .github/actions/spock-bins \
-          spock.toml .cargo/config.toml .cargo/config | sha256sum | cut -c1-40)"
-        echo "key=spock-bins-v1-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$digest" >> "$GITHUB_OUTPUT"
+          .github/actions/forge spock.toml .cargo/config.toml .cargo/config | sha256sum | cut -c1-40)"
+        echo "key=spock-bins-v1-rust1.100.1-${ImageOS:-unknown}-${{ runner.arch }}-$digest" >> "$GITHUB_OUTPUT"
     - id: restore
       uses: actions/cache/restore@v4
       with:
@@ -31,29 +31,37 @@ runs:
           spock/target/release/examples/walk_dump
         key: ${{ steps.key.outputs.key }}
     - if: steps.restore.outputs.cache-hit != 'true'
-      name: install Rust 1.97 toolchain
-      shell: bash
-      run: rustup toolchain install 1.97 --profile minimal
+      id: forge
+      uses: ./.github/actions/forge
+      with:
+        key: spock-bins-dumpers
     - if: steps.restore.outputs.cache-hit != 'true'
       uses: Swatinem/rust-cache@v2
       env:
-        RUSTUP_TOOLCHAIN: "1.97"
+        RUSTUP_TOOLCHAIN: "1.100.1"
       with:
         workspaces: spock
         key: spock-bins
         shared-key: spock-bins
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - if: steps.restore.outputs.cache-hit != 'true'
-      name: build spock and the dumpers
+      name: build spock (stock LLVM) and dumpers (forge)
       working-directory: spock
       shell: bash
       run: |
-        cargo +1.97 build -q --release --locked --bin spock
-        cargo +1.97 build -q --profile gate --locked \
+        # Keep the release spock binary on stock LLVM in spock/target.
+        cargo +1.100.1 build -q --release --locked --bin spock
+        # Build the corpus dumpers with forge in an isolated target dir (never mix cargo + forge in one target/).
+        CARGO_TARGET_DIR="$PWD/target-forge" RUSTUP_TOOLCHAIN="1.100.1" \
+          forge build -q --profile gate --locked \
           -p spock_types --example ir_dump --example ast_dump \
           -p spock_engine --example walk_dump
         mkdir -p target/release/examples
-        cp target/gate/examples/ir_dump target/gate/examples/ast_dump target/gate/examples/walk_dump target/release/examples/
+        cp target-forge/gate/examples/ir_dump target-forge/gate/examples/ast_dump target-forge/gate/examples/walk_dump target/release/examples/
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: ./.github/actions/forge-save
+      with:
+        key: ${{ steps.forge.outputs.cache-primary-key }}
     - if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
