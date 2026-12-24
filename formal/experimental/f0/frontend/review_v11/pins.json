@@ -2,9 +2,9 @@
   "audit": {
     "Inspect.lean": "a0add4cbad25bf592ca8a06bf057ccb98bff69a35a0c3547afde341286eee471",
     "Refusals.lean": "8179883444c8bb5f6627c0e1d5fc9cd10a780bbff50a4dfefe9dd90b245fd80a",
-    "imports.json": "a4221482183436f7a992941ae571b97061cbf2c0091c1295b8fc030a3ef35d05",
-    "profile.conf": "f66272a94829d9e130130ee0e6831152da02315c215402431d97a9fe2fb3745e",
-    "statement.modules": "d5f13dac156da6b3ba56c41293a075569e2709837d9d6a6708fab0fcc71c0c2f",
+    "imports.json": "b64af5b79ef15cba1997756a474ce862b3eb3f4d5cf77ae9e99f47d25e90f879",
+    "profile.conf": "fc0245db77e8b556f71e9a37bccfb8103bc2454c476fca921272179cb6926011",
+    "statement.modules": "6c6cf40cd2aa9ccf5956f7d569ace2e3284578eb64ac07999a63b4524929cffd",
     "statements.tsv": "5438b6044361fe8bc937baaf9fdaf8bbab097671a21b76d11aaac37ae0ca0da7"
   },
   "frozen": {
@@ -118,11 +118,11 @@
     },
     "formal/experimental/f0/frontend/v11/V11Admit.lean": {
       "group": "new",
-      "sha256": "223073ceed2a6698288118c3293270151076f7950fc3b432ecea3753dcd95970"
+      "sha256": "cc830f318478bc5f0ab60c5dc2a9aa81fbeac520404d99ce1d9a29507ed0ac2c"
     },
     "formal/experimental/f0/frontend/v11/V11Constrain.lean": {
       "group": "new",
-      "sha256": "633b5c29ae440c432fc832c5204b87435da3fc61971d903e914c27ab050cbaa4"
+      "sha256": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785"
     },
     "formal/experimental/f0/frontend/v11/V11Core.lean": {
       "group": "new",
@@ -130,11 +130,15 @@
     },
     "formal/experimental/f0/frontend/v11/V11Elab.lean": {
       "group": "new",
-      "sha256": "18a4c428771d065b6e46dcc59bc5786f28ab997c3b28b869835564cc7cf6187d"
+      "sha256": "2915c917f3271f9cca362fbf32cd25f80dd829f13a29fea07e8a8085410b9fbf"
+    },
+    "formal/experimental/f0/frontend/v11/V11Link.lean": {
+      "group": "new",
+      "sha256": "d884f3dd6acab127e0012aa84c04164d5856df3b631dc06b3c510b0a1276f6b1"
     },
     "formal/experimental/f0/frontend/v11/V11System.lean": {
       "group": "new",
-      "sha256": "1aef038cee5cc48f763fe48caad436438b5e9dd099f8f012b364504f21a566ac"
+      "sha256": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a"
     },
     "formal/experimental/f0/frontend/v11/V11Value.lean": {
       "group": "new",
@@ -177,5 +181,5 @@
     "SourceStatementV11.verified"
   ],
   "status": "unsigned, inactive",
-  "version": "v1.1.0-rc0"
+  "version": "v1.1.0-rc1"
 }

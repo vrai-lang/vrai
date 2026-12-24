@@ -176,9 +176,9 @@ model main {{
 }}
 """
 STATES, STEPS = "constraints = [State::small];", "step_constraints = [State::near];"
-# Commit C of W10-1 admits `step_constraints`. Until then those sources have no description at all,
-# the right one included. Then this becomes True, and the wrong orders must still be refused.
-STEPS_ADMITTED = False
+# The reader admits `step_constraints`, so a source with both kinds of constraint has one right
+# description, and the kernel says so before it refuses the wrong orders. If False, there is none.
+STEPS_ADMITTED = True
 # Every assumption-only model of the corpus.
 ASSUMING = [("car_talk_puzzle", "model_1"), ("car_talk_puzzle", "model_2"), ("reachability_test", "all_graphs"),
             ("simple_math", "seven_values"), ("stones", "forty_pounds"), ("sums_even", "mc"),

@@ -1,18 +1,21 @@
 # Unsigned v1.1 statement packet for #577
 
-**Status: unsigned, inactive. This is `v1.1.0-rc0`, a scaffold and not a candidate for signature.**
+**Status: unsigned, inactive. This is `v1.1.0-rc1`, the candidate that Wave 10 leaves for a reviewer.**
 Only a human signs. No script here can sign, activate or change a pin.
 
 The packet collects what a reviewer has to read before `SourceStatementV11.Claim` can be called a
 reviewed statement. It sits beside [`review/`](../review/README.md), the unsigned v1.0.1 packet, and
 imports its helpers without changing it.
 
-## Why this is rc0
+## What rc1 describes
 
-The statement is not frozen. rc0 describes it at `d5fcf8d68`, after W10-1 moved the certificates to
-`V11ConstrainCert`. Its import closure has no certificate, search or hint any more, and the scripts
-refuse one that does. W10-1 has changed the meaning since: it admits `step_constraints` and adds the
-module `V11Link`. When that is integrated, the packet is regenerated as `v1.1.0-rc1`.
+rc1 is the statement of the integrated Wave 10 tree. Its import closure has 37 modules, the ones that
+[p1.json](../statement_v11/p1.json) lists: 29 that v1.0.1 already pins and 8 new ones. None of them is
+a certificate, a search or a hint, and the scripts refuse one that is. rc0 described the statement
+before it admitted `step_constraints` and before the second linker, `V11Link`.
+
+The statement can still change. Then this packet is regenerated under the next number, and nothing
+that was said about rc1 carries over.
 
 ## What to read
 
@@ -49,7 +52,9 @@ queue. [pins.json](pins.json) holds the digests.
   exclude. None of the omitted settings is established.
 * The Rust engine skips a successor equal to its source before it reads the step constraints. The
   Lean meaning checks every edge, so a step constraint that faults on such a step gives no verdict in
-  Lean. This matters once W10-1 admits `step_constraints`. At rc0 they are refused.
+  Lean.
+* A source of one file may declare `test` items. The reader passes over them, and `scope` does not list
+  them.
 
 Decisions by Josh, 2026-12-23:
 
@@ -83,6 +88,5 @@ by hand, after reading the difference. `just reproduce A B` builds twice and com
   order, leaves out an open refinement, or is Full although something is omitted. Nor is there one
   for any of the seven corpus models that only have assumptions.
 
-**Not covered until W10-1 admits `step_constraints`:** a model with both kinds of constraint has no
-claim at all now, so its controls cannot yet show that the right order is accepted.
-`STEPS_ADMITTED` in [controls.py](controls.py) turns that part on.
+A model with both kinds of constraint is described in either source order. The kernel first proves the
+right description, then refuses the other order, a changed kind and a dropped constraint.

@@ -96,7 +96,8 @@
     ],
     "Surface.Syntax": [],
     "V11Admit": [
-      "Canonical"
+      "Canonical",
+      "V11Link"
     ],
     "V11Constrain": [
       "V11System"
@@ -107,6 +108,9 @@
     ],
     "V11Elab": [
       "V11Core"
+    ],
+    "V11Link": [
+      "Integrated"
     ],
     "V11System": [
       "V11Admit",
@@ -123,7 +127,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5857,
+      "constants": 6054,
       "modules": [
         "Admission",
         "Canonical",
@@ -147,6 +151,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -157,7 +162,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 6180,
+      "constants": 6348,
       "modules": [
         "Admission",
         "Canonical",
@@ -182,6 +187,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -192,7 +198,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5868,
+      "constants": 6065,
       "modules": [
         "Admission",
         "Canonical",
@@ -216,6 +222,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -226,7 +233,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5876,
+      "constants": 6073,
       "modules": [
         "Admission",
         "Canonical",
@@ -250,6 +257,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -260,7 +268,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 6148,
+      "constants": 6316,
       "modules": [
         "Admission",
         "Canonical",
@@ -284,6 +292,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -294,7 +303,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 6034,
+      "constants": 6231,
       "modules": [
         "Admission",
         "Canonical",
@@ -318,6 +327,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
@@ -328,7 +338,7 @@
         "Quot.sound",
         "propext"
       ],
-      "constants": 5861,
+      "constants": 6058,
       "modules": [
         "Admission",
         "Canonical",
@@ -352,6 +362,7 @@
         "V11Constrain",
         "V11Core",
         "V11Elab",
+        "V11Link",
         "V11System",
         "V11Value"
       ]
