@@ -36,6 +36,19 @@ def turnOnly : Frame where
   pat := .con 0 [.cell 0, .cell 1, .cell 2]
   tree := .move (.split 1) [.leaf (), .leaf ()]
 
+/-- The same for the whole state, so that a reason may leave out the cells. -/
+def turnWide : Frame := { turnOnly with
+  doms := [.any, .any, .fin [.int 1, .int 2], .any]
+  pat := .con 0 [phases (.cell 0) (.cell 1), .cell 2, .cell 3]
+  tree := .move (.split 2) [.leaf (), .leaf ()] }
+
+/-- The same again, as if the predicate read the phases. -/
+def turnAll : Frame := { turnWide with
+  doms := [.fin [idle, waiting, critical], .fin [idle, waiting, critical], .fin [.int 1, .int 2], .any] }
+
+/-- Not decided: nobody asks for the turn. -/
+def turnOpen : Frame := { turnOnly with tree := .leaf () }
+
 def yes : Why := .case (.leaf ())
 def by3 (cell : Nat) (a b c : Case Unit) : Case Unit := .move (.split cell) [a, b, c]
 def by2 (cell : Nat) (a b : Case Unit) : Case Unit := .move (.split cell) [a, b]
@@ -66,6 +79,10 @@ def waits (o : Nat) (a b : Sv) : Landing := .leaf (.keep [yes] [a, b, .cell 2, .
   [.case (by3 o ok ok (by2 2 (if o = 1 then never 1 else ok) (if o = 1 then ok else never 1))),
    .same 2 0 [(phases (.cell 0) (.cell 1), phases a b), (.cell 2, .cell 2), (.cell 3, .cell 3)]])
 
+/-- `waits` with the cells of the landing, listed once. -/
+def waitsShort (o : Nat) (a b : Sv) (frame : Nat) : Landing := .leaf (.keep [yes] [a, b, .cell 2, .cell 3]
+  [.case (by3 o ok ok (by2 2 (if o = 1 then never 1 else ok) (if o = 1 then ok else never 1))), .same 2 frame []])
+
 def enters (o : Nat) (a b : Sv) : Landing :=
   .leaf (.keep [yes] [a, b, .cell 2, .cell 3] [.case (by3 o ok ok (never 1)), yes])
 
@@ -74,9 +91,9 @@ def leaves (limit : Int) (o : Nat) (a b : Sv) (turn : Int) : Landing :=
     .leaf (.keep [yes] [a, b, .val (.int turn), .lin 1 [(1, 3)]] [.case (by3 o ok ok ok), yes]),
     .leaf (.drop [] yes ok [.case (by3 o ok ok ok), yes])]
 
-def firstSteps (limit : Int) : Cert Landing :=
+def firstSteps (limit : Int) (waits : Landing := waits 1 (.val waiting) (.cell 1)) : Cert Landing :=
   .move (.split 0) [
-    .done (waits 1 (.val waiting) (.cell 1)),
+    .done waits,
     .move (.split 2) [.done (enters 1 (.val critical) (.cell 1)), .off],
     .done (leaves limit 1 (.val idle) (.cell 1) 2)]
 

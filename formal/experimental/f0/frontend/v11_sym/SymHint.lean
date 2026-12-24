@@ -280,7 +280,7 @@ stands alone, unless it can fault where `a` is false. -/
 partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (env : List Sv) (e : Core) :
     List Core :=
   let go := pieces q c shape
-  let safe := fun (es : List Core) => es.all fun e => !(faulty (sev q · budget [shape] e) 2000 c).1
+  let safe := fun (es : List Core) => es.all fun e => !(faulty (sev q · budget [shape] e) 100000 c).1
   let ev := sev q c 200 env
   match e with
   | .ite a b (.lit (.bool false)) =>
@@ -645,7 +645,7 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
     if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true j.h.shape && h.fuel == was.fuel then
       if let some r ← frameAt tb f place then
         let w := Why.same i r (olds.zip cells)
-        if w.check T (← j.frames.get).toList x tb f true s then return some w
+        if w.check T (← j.frames.get).toList x tb f true s then return some (.same i r [])
         if j.log then (← IO.getStderr).putStrLn "  its frame does not apply"
       else if j.log then (← IO.getStderr).putStrLn "  it has no frame"
   if let some t ← casesUpTo 200 ev x then return some (.case t)
@@ -833,6 +833,21 @@ partial def count (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make B
       return true
   | _ => return true
 
+/-- A heavy landing with its cases taken before the action returns, so that they can go into pieces. The
+state may then be another term: where a kid does not fit it, the search starts again. -/
+partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Landing) : Make (Cert Landing) := do
+  let j ← job
+  if Case.weight Land.weight l ≤ j.piece then return .done l
+  let (.move m kids, .ret e, k + 1) := (l, a, n) | return .done l
+  let ys := m.cases j.T x
+  if ys.length != kids.length then return .done l
+  let frames := (← j.frames.get).toList
+  .move m <$> (ys.zip kids).mapM fun (y, kid) => do
+    if let some d ← dead y then return .move d []
+    let .ok s := sev (j.T .model) y.cube k env e | stop "result" y
+    let kid ← if lands j.c j.h frames y s kid then pure kid else landing y s
+    lifted y n env a kid
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert Landing) := do
   let j ← job
   let T := j.T
@@ -856,7 +871,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | .need w => branch w what
   match a with
   | .ret e => on (ev e) "result" fun v => match s with
-    | [] => .done <$> landing x v
+    | [] => do lifted x n env a (← landing x v)
     | (m, env', b) :: s => acting x s m (v :: env') b
   | .require e a =>
     let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
@@ -1043,7 +1058,6 @@ partial def cut (most : Nat) (t : Cert (Case α)) : StateM (Array (Cert (Case α
     | .fresh k => .fresh <$> cut most k
     | .maps k => .maps <$> cut most k
     | .guard t k => .guard t <$> cut most k
-    | .done (.move m kids) => .move m <$> kids.mapM (cut most ∘ .done)
     | _ => behind
 
 /-- Neighbours that together weigh at most this much, as ranges. -/
@@ -1052,6 +1066,11 @@ def bunches (most : Nat) (weights : List Nat) : List (Nat × Nat) :=
     | (a, b, n) :: rest => if n + w ≤ most then (a, b + 1, n + w) :: rest else (i, i + 1, w) :: rs
     | [] => [(i, i + 1, w)]
   (ranges.map fun (a, b, _) => (a, b)).reverse
+
+/-- The cases of the source state, which is the same term in each. -/
+partial def ownCases {α} : Case α → Cert (Case α)
+  | .leaf a => .done (.leaf a)
+  | .move m kids => .move m (kids.map ownCases)
 
 /-- The certificate with holes, what fills them, and what to check together: ranges of groups, each with
 the ranges of its parts. Every piece checks the top again, and the top of its group. Groups as heavy as
@@ -1120,7 +1139,7 @@ def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String := I
       | some fs => cube := { cube with facts := cube.facts ++ fs }
       | none =>
         preds := preds ++ [(Table.hint, funcs.length)]
-        labels := labels ++ [s!"{f}: {text.take 160}"]
+        labels := labels ++ [s!"{f}: {text.take 1200}"]
         funcs := funcs ++ [e]
   (⟨shape, cube, { q.prog with funcs }, preds⟩, labels)
 
@@ -1165,6 +1184,7 @@ def main (args : List String) : IO UInt32 := do
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
            guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
+  if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let first ← start_ ()
   let start ← (acting nothing [] budget [] (.call init [])).run first
   IO.println s!"start\t{(← IO.monoMsNow) - begin_}"
@@ -1177,7 +1197,7 @@ def main (args : List String) : IO UInt32 := do
   let own ← (owning x).run second
   let frames ← second.frames.get
   let (run, subs, stepParts) := inPieces Land.weight opts.piece run
-  let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (.done own)
+  let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (ownCases own)
   let (start, startSubs, startParts) := inPieces Land.weight opts.piece start
   let step : StepCert := ⟨frames.toList, run, subs, own, ownSubs⟩
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"

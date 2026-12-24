@@ -149,11 +149,16 @@ theorem inRange_sound {T : Tables} {p : Program} {x s t ρ} (v : x.Valid T ρ)
   rw [isTrue_iff.mp h] at this
   exact this
 
+/-- `same` without cells stands for those of the whole state, which the landing has listed once. -/
+def Why.full (cells : List Sv) : Why → Why
+  | .same i j [] => .same i j (cells.zipIdx.map fun (s, k) => (.cell k, s))
+  | w => w
+
 def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Land → Bool
   | .keep ls cells ps =>
     let T := tables c.base.prog h
     allTrue T frames x s (limits c) ls && (x.cube.seats cells h.cube &&
-      (x.cube.fits cells h.shape s && allTrue T frames x s h.preds ps))
+      (x.cube.fits cells h.shape s && allTrue T frames x s h.preds (ps.map (Why.full cells))))
   | .drop before last range invs =>
     let T := tables c.base.prog h
     excluded T frames x s last (c.filters.map (·.pred)) before &&

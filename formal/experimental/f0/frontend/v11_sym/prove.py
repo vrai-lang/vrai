@@ -2,10 +2,14 @@
 
     python3 -B prove.py BUILD OUT LEAN DUMP WRITER [FILE::MODEL ...]
 
-BUILD holds a library made by build.py, and WRITER is the program made by native.py. OUT must not exist yet. `SymHint` proposes the skeleton, the
-predicates and the case analysis, and the kernel decides. Every result is a
-`SourceStatementV11.Claim`. A model counts only if its proof and its audit both compile. Without names,
-every model of targets.tsv runs, one after the other.
+BUILD holds a library made by build.py, and WRITER is the program made by native.py. OUT must not exist
+yet. `SymHint` proposes the skeleton, the predicates and the case analysis, and the kernel decides. Every
+result is a `SourceStatementV11.Claim`. A model counts only if its proof and its audit both compile.
+Without names, every model of targets.tsv runs, one after the other. A name may also be in open.tsv, which
+lists the models that are not proved.
+
+JOBS is the number of processes for the pieces of one model. With SAMPLE=n only n pieces of each run are
+checked, the time of the rest is projected, and nothing is proved.
 """
 import csv
 import hashlib
@@ -29,7 +33,7 @@ v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 # The corpus sources and graphs, as every lane pins them.
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
 MEMORY = 2000  # MB for each process that checks a proof
-SECONDS = 1800
+SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
@@ -166,9 +170,9 @@ class Model:
         self.record.update(zip(sizes[::2], sizes[1::2]), hint_s=f"{self.cpu - before:.1f}",
                            cert_kb=(self.dir / "cert.json").stat().st_size // 1000)
 
-    def prove(self) -> None:
-        self.hint()
-        model, before = self.row["model"], self.cpu
+    def data(self) -> None:
+        """The source and the certificate, as terms."""
+        model = self.row["model"]
         at = f'"graph.json" "{model}"'
         self.module("Data", f"""import SymRead
 import SourceStatementV11
@@ -191,6 +195,11 @@ def startSubs : Subs Landing := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
 def step : StepCert := sym% "cert.json" "step"
 """)
+
+    def prove(self) -> None:
+        self.hint()
+        before = self.cpu
+        self.data()
         self.module("Loaded", f"""import Data
 {HEADER}
 theorem around : AroundC graph model context place := aroundC asked kernel_rfl% fun _ => kernel_rfl%
@@ -247,25 +256,30 @@ example : {self.statement()} := _root_.result
         return {k: self.record.get(k, "-") for k in FIELDS}
 
 
+def named(row: dict[str, str]) -> str:
+    return f"{Path(row['entry']).stem}::{row['model']}"
+
+
 def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:6], strict=True)}
     wanted = set(sys.argv[6:])
     rows = v11["table"](HERE / "targets.tsv")
-    chosen = [r for r in rows if not wanted or f"{Path(r['entry']).stem}::{r['model']}" in wanted]
-    if wanted and len(chosen) != len(wanted):
-        raise SystemExit("not in targets.tsv")
+    if wanted:
+        rows = [r for r in rows + v11["table"](HERE / "open.tsv") if named(r) in wanted]
+        if len(rows) != len(wanted):
+            raise SystemExit("not in targets.tsv or open.tsv")
     paths["out"].mkdir(parents=True)
     start, failed = time.monotonic(), False
     with (paths["out"] / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
-        for row in chosen:
+        for row in rows:
             record = Model(row, paths).attempt()
             writer.writerow(record)
             f.flush()
             failed |= record["outcome"] != "safe"
-            print(*(f"{k}={record[k]}" for k in FIELDS[2:]), f"{Path(row['entry']).stem}::{row['model']}", flush=True)
+            print(*(f"{k}={record[k]}" for k in FIELDS[2:]), named(row), flush=True)
     print(f"wall {time.monotonic() - start:.0f}s")
     raise SystemExit(failed)
 

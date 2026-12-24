@@ -1,0 +1,60 @@
+impl State {
+    // What `iinv` leaves open. Without the first a ticket could pass MAX_NAT, and without the second
+    // every process could wait for a flag that nobody lowers.
+    fn strengthening(self) -> Bool {
+        all p: Proc {
+            self.max[p] < MAX_NAT && (self.pc[p] in {Ncs, W1, W2, Cs, Exit} ==> !self.flag[p])
+        }
+    }
+
+    // `iinv` in clauses, so that a case cites a small one. First what a process says of itself.
+    fn alone(self, i: Proc) -> Bool {
+        let pc = self.pc[i];
+        (pc in {Ncs, E1, E2} ==> self.num[i] == 0)
+            && (pc in {E4, W1, W2, Cs} ==> self.num[i] != 0)
+            && (pc in {E2, E3} ==> self.flag[i])
+            && (pc == W2 ==> self.nxt[i] != i)
+            && (pc in {E2, W1, W2} ==> !(i in self.unchecked[i]))
+    }
+
+    // i has looked at j, so `before(i, j)` holds.
+    fn past(self, i: Proc, j: Proc) -> Bool {
+        self.pc[i] == Cs || (self.pc[i] in {W1, W2} && !(j in self.unchecked[i]))
+    }
+
+    // The ticket that i waits for has changed.
+    fn changed(self, i: Proc, j: Proc) -> Bool {
+        self.pc[i] == W2 && self.nxt[i] == j && self.previous[i] != -1 && self.previous[i] != self.num[j]
+    }
+
+    // `before(i, j)` for each place of j, without `num[i] > 0`, which `alone` has.
+    fn choosing(self, i: Proc, j: Proc) -> Bool {
+        let n = self.num[i];
+        (self.pc[j] == E2
+            ==> i in self.unchecked[j] || self.max[j] >= n || (j > i && self.max[j] + 1 == n) || (n == 1 && i < j))
+            && (self.pc[j] == E3 ==> self.max[j] >= n || (j > i && self.max[j] + 1 == n) || (n == 1 && i < j))
+    }
+
+    fn holding(self, i: Proc, j: Proc) -> Bool {
+        (self.pc[j] in {E4, W1, W2} ==> ahead(self.num[i], i, self.num[j], j) || (self.num[i] == 1 && i < j))
+            && (self.pc[j] in {W1, W2} ==> i in self.unchecked[j] || (self.num[i] == 1 && i < j))
+            && (self.pc[j] == Cs ==> self.num[i] == 1 && i < j)
+    }
+
+    fn clauses(self) -> Bool {
+        all i: Proc { self.alone(i) }
+            && all i: Proc, j: Proc { i != j ==> (self.past(i, j) ==> self.choosing(i, j)) }
+            && all i: Proc, j: Proc { i != j ==> (self.past(i, j) ==> self.holding(i, j)) }
+            && all i: Proc, j: Proc { i != j ==> (self.changed(i, j) ==> self.holding(i, j)) }
+            && all i: Proc, j: Proc {
+                i != j ==> (self.pc[i] == W2 && self.nxt[i] == j
+                    && ((self.pc[j] == E2 && !(i in self.unchecked[j])) || self.pc[j] == E3)
+                    ==> self.max[j] >= self.num[i])
+            }
+    }
+}
+
+model hint {
+    ..three_procs;
+    invariants = [State::state_constraint, State::strengthening, State::clauses];
+}

@@ -245,6 +245,7 @@ CHECKS = [
 LIMIT = LIMITS["relay"]
 HINT, STEP = f"(hint {LIMIT})", f"(stepCert {LIMIT})"
 FIRST, SECOND = f"firstSteps {LIMIT}", f"secondSteps {LIMIT}"
+FRAMES = f"decided (tables context.base.prog {HINT}) [turnOnly, turnOpen] "
 AFTER = "(.con 0 [phases (.val waiting) (.cell 1), .cell 2, .cell 3])"
 
 
@@ -272,6 +273,11 @@ def parts(*subs: str) -> str:
 def halves(*subs: str) -> str:
     """The source state by itself, by the sign of a cell on which nothing in it depends."""
     return f"own := .move (.ask ⟨0, [(1, 3)]⟩) [.hole 0, .hole 1], ownSubs := [{', '.join(f'({x}, [])' for x in subs)}]"
+
+
+def short(frame: int) -> str:
+    return (f"frames := [turnOnly, turnWide, turnAll], run := .any [firstSteps {LIMIT} "
+            f"(waitsShort 1 (.val waiting) (.cell 1) {frame}), {SECOND}]")
 
 
 def piece(change: str, ranges: str) -> str:
@@ -318,6 +324,11 @@ RELAY = [
     ("a source state that cannot be", step("own := .off"), False),
     ("no reason for one invariant of the model", step("own := own [.case exclusive]"), False),
     ("no frame", step("frames := []"), False),
+    ("a reason with the cells of its landing", step(short(1)), True),
+    ("the same with a frame that reads a changed cell", step(short(2)), False),
+    ("a frame that is not decided", step("frames := [turnOnly, turnOpen]"), False),
+    ("the frames before it", FRAMES + "0 1", True),
+    ("the frame itself", FRAMES + "1 2", False),
     ("a disabled branch as proof of a step", step("own := own (live := .leaf (.pick [.at 0]))"), False),
     ("`terminal`, which the model does not set", step("own := own (live := .leaf (.terminal yes))"), False),
     ("a start under a step constraint", start().replace("context", STEPPED, 1), False),

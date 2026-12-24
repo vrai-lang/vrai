@@ -13,10 +13,23 @@ toy build out lean dump:
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
-# Prove and audit every model of targets.tsv, one process at a time. Writes OUT/results.tsv.
-prove build out lean dump:
-    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+# Compile the certificate writer. The program is OUT/symhint, which the recipes below take as `writer`.
+native build out lean:
+    python3 -B native.py "{{build}}" "{{out}}" "{{lean}}"
 
-# The same for some models, named as file::model.
-prove-some build out lean dump +models:
-    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+# Give two models a true invariant that is not inductive. The writer and the kernel must both refuse.
+weak build out lean dump writer:
+    python3 -B weak.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
+# JOBS=n checks n pieces of a model at a time.
+prove build out lean dump writer:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# The same for some models of targets.tsv or open.tsv, named as file::model.
+prove-some build out lean dump writer +models:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# Check only `n` pieces of each run of these models and project the time. This proves nothing.
+project n build out lean dump writer +models:
+    SAMPLE={{n}} python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
