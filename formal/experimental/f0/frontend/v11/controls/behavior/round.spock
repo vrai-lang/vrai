@@ -1,0 +1,25 @@
+type Hour = 0..=2;
+struct State { n: Hour, b: Bool }
+impl State {
+    action init() -> State { State { n: 0, b: false } }
+    action tick(self) -> State { State { ..self, n: (self.n + 1) % 3 } }
+    action flip(self) -> State { State { ..self, b: !self.b } }
+    action to(self, k: Hour) -> State { require (self.n + 1) % 3 == k; State { ..self, n: k } }
+    action next(self) -> State { any { self.tick(), self.flip() } }
+    fn settled(self) -> State { State { n: self.n, b: false } }
+}
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        weakly_fair(State::next, changes: fn(s: State) { s.n }),
+        all k: Hour { strongly_fair(fn(s: State) { s.to(k) }) },
+    ];
+}
+model round {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::flip)];
+    refines = [main via State::settled];
+}
