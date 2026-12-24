@@ -1,27 +1,30 @@
 import V11RefineFast
+import V11TemporalFast
 import V11AssumeFast
 import V11HandleQuote
 import V11SpecializeQuote
 import CanonicalQuote
 import LanguageStatementV11
+import TemporalStatementV11
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
 namespace Report
 open Lean
 open SourceDraft (Setting omitted)
-open F0.V11 (Obligation Standing)
+open F0.V11 (Obligation Occurrence Standing AskedT Loop V)
 
 deriving instance ToJson for SourceSem.Failure
 deriving instance ToJson for F0.V11.StepFailure
 deriving instance ToJson for F0.V11.Listing
 deriving instance ToJson for F0.V11.Occurrence
 
-/-- What fails: a state, the last step of a trace, or a request of `refines` where a trace ends. Each kind
-    has slots of its own. -/
+/-- What fails: a state, the last step of a trace, a request of `refines` where a trace ends, or a property on a
+    behavior that ends in a loop. Each kind has slots of its own. -/
 inductive Fault where
   | state (failure : SourceSem.Failure)
   | step (failure : F0.V11.StepFailure)
   | map (failure : F0.V11.RefineFailure)
+  | property (at_ : Occurrence)
 
 instance : ToJson Fault where
   toJson
@@ -29,13 +32,16 @@ instance : ToJson Fault where
     | .step f => toJson f
     | .map (.start k) => .mkObj [("refinementStart", toJson k)]
     | .map (.step k) => .mkObj [("refinementStep", toJson k)]
+    | .property k => .mkObj [("propertyFalse", toJson k)]
 
-/-- The outcome with this failure. What the claim covers does not depend on the trace. -/
+/-- The outcome with this failure. What the claim covers does not depend on the trace. A property that fails leaves
+    the same requests open as a state that does (`TemporalStatementV11.Outcome.older`). -/
 def outcome : Option Fault → RefineStatementV11.Outcome
   | none => .safe
   | some (.state f) => .violation [] f
   | some (.step f) => .stepViolation [] f
   | some (.map f) => .refinementViolation [] f
+  | some (.property _) => .violation [] .deadlock
 
 def gapText : SourceSem.Gap → String
   | .fuel => "fuel"
@@ -71,6 +77,42 @@ def entries (asked : List Obligation) (failure : Option Fault) : List Entry := a
   let (_, spec, map) := line o.request.pending
   ⟨o.request.at_, spec, map, o.standing, !(outcome failure).decides o⟩
 
+/-- What becomes of an entry of `properties`. Every other word than `selected` leaves it open. -/
+instance : ToJson AskedT where
+  toJson
+    | .selected _ => "selected"
+    | .constrained => "constrained"
+    | .reduced => "reduced"
+    | .unfair why => .mkObj [("unfair", gapText why)]
+    | .unsupported why => .mkObj [("unsupported", gapText why)]
+
+/-- An entry of `properties` as a result lists it, by its occurrence. It is `left` open if the outcome does not
+    decide it. A selected one can stay open: no proof was found, or another one fails. -/
+structure Property where
+  at_ : Occurrence
+  standing : AskedT
+  left : Bool
+
+instance : ToJson Property where
+  toJson e := .mkObj [("position",e.at_.position), ("index",e.at_.index), ("standing",toJson e.standing),
+    ("open",e.left)]
+
+/-- What a claim says of the properties. `request` is the digest of the very request that this job answers, so a
+    receipt for another one is known by it. `lasso` is the behavior on which a property fails, with its states by
+    name, first state first, and the place that the last one goes back to, or null if it stutters. -/
+structure Temporal where
+  request : String
+  properties : List Property
+  lasso : Option Json
+
+instance : ToJson Temporal where
+  toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null)]
+
+/-- Every property with what becomes of it, and an outcome about some of them. -/
+structure Judged where
+  answers : List (Occurrence × AskedT)
+  out : TemporalStatementV11.Outcome
+
 /-- Every setting of the model that the statement is about or leaves out. -/
 structure Scope where
   omitted : List Setting
@@ -98,7 +140,8 @@ instance : ToJson Generics where
     `steps` is the setting `step_properties` if the claim covers it. Then `scope` does not list it as
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
-    claim leaves all of them open. `states` counts the trace, or the closure that was replayed. It is 0 for
+    claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
+    is null for any other claim. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. -/
 structure Packet where
   model : String
@@ -109,6 +152,7 @@ structure Packet where
   generics : Option Generics
   steps : Option F0.V11.Listing
   refinements : Option (List Entry)
+  temporal : Option Temporal
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -121,6 +165,9 @@ inductive Evidence where
   | edge
   /-- `map.json`: a trace that ends where a request of `refines` fails. The kernel replays it. -/
   | map
+  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
+      with it. -/
+  | lasso
   /-- An invariant over symbolic states. There is no certificate of states. -/
   | symbolic
 
@@ -141,6 +188,8 @@ inductive Route where
   | edge
   /-- `V11RefineCert`: a trace that ends where a request fails, in one piece. -/
   | map
+  /-- `V11TemporalCert`: a fair behavior that ends in a loop, in one piece. -/
+  | lasso
   /-- `SymInduct`: no state is listed. -/
   | symbolic
   deriving BEq
@@ -153,6 +202,7 @@ def Route.name : Route → String
   | .spansC => "spansC"
   | .edge => "edge"
   | .map => "map"
+  | .lasso => "lasso"
   | .symbolic => "symbolic"
 
 /-- Up to about 32 states both ways to replay a closure cost the same. Past that slots need less
@@ -164,6 +214,7 @@ def route (evidence : Evidence) (scope : Scope) (steps failed : Bool) (states : 
   | .symbolic, _ => .symbolic
   | .edge, _ => .edge
   | .map, _ => .map
+  | .lasso, _ => .lasso
   | .replay, false => if states ≤ 32 then .whole else if held then .slotsC else .slots
   | .replay, true => if states ≤ 1 then .whole else if held || steps then .spansC else .spans
 
@@ -177,6 +228,13 @@ def scopeOf (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List O
     (failure : Option Fault) : Scope :=
   let left := RefineStatementV11.leaves (outcome failure) asked
   ⟨RefineStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left,
+    SourceStatementV11.slots filters, left.map (line ·.pending)⟩
+
+/-- The scope of a claim that decides a property. It covers the steps and has every request of `refines` as well. A
+    property that fails decides no request. -/
+def scopeT (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (j : Judged) : Scope :=
+  let left := RefineStatementV11.leaves j.out.older asked
+  ⟨TemporalStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left j.answers j.out,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
 /-- The graph of the source. -/
@@ -259,12 +317,54 @@ def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))
 
 def evidence : IO Evidence := do
-  let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map)].filterM fun (name, _) =>
-    System.FilePath.pathExists name
+  let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map), ("lasso.json",.lasso)].filterM
+    fun (name, _) => System.FilePath.pathExists name
   match there with
   | [] => return .symbolic
   | [(_, found)] => return found
   | _ => throw (IO.userError "two certificates")
+
+/-- The keys of the properties that a file has something for. -/
+def keys (path : String) : IO (List String) := do
+  let j ← F0.V11.fileJson path
+  let .ok (.obj all) := j.getObjVal? "properties" | throw (IO.userError s!"{path}: properties")
+  return all.toList.map (·.1)
+
+/-- Every property of the source in its order, with what becomes of it. -/
+def answers : IO (List (Occurrence × AskedT)) := do
+  match F0.V11.answers (← input) (← model) with
+  | .ok (_, as) => return as.map (·.brief)
+  | .error _ => throw (IO.userError "the properties have no meaning")
+
+/-- The one property of `lasso.json` and the behavior on which it fails. -/
+def lasso : IO (Occurrence × Loop V) := do
+  let [key] ← keys "lasso.json" | throw (IO.userError "a lasso is about one property")
+  let [(k, _)] := (← answers).filter (F0.V11.occurrenceKey ·.1 == key) | throw (IO.userError "a lasso without a property")
+  return (k, ← F0.V11.entry "lasso.json" key "lasso" F0.V11.Loop.ofJson)
+
+/-- What the evidence says of the properties: one fails (`lasso.json`), or some hold (`temporal.json`, beside a closed
+    set of states). Else the claim is an older one, and leaves all of them open. -/
+def judged : IO (Option Judged) := do
+  let proofs ← System.FilePath.pathExists "temporal.json"
+  match ← evidence with
+  | .lasso =>
+    if proofs then throw (IO.userError "proofs beside a lasso")
+    let (k, l) ← lasso
+    return some ⟨← answers, .refuted k l⟩
+  | .replay =>
+    unless proofs do return none
+    if (← F0.V11.certificate "cert.json").failure.isSome then throw (IO.userError "proofs beside a trace")
+    let keys ← keys "temporal.json"
+    let answers ← answers
+    let ks := (answers.map (·.1)).filter fun k => keys.contains (F0.V11.occurrenceKey k)
+    if ks.isEmpty || ks.length != keys.length then throw (IO.userError "a proof without a property")
+    return some ⟨answers, .holds ks⟩
+  | _ => if proofs then throw (IO.userError "proofs without a closure") else return none
+
+/-- What the packet says of the properties. `lasso` is the one of the evidence, by name. -/
+def temporal (j : Judged) (lasso : Option Json) : IO Temporal := do
+  let left := TemporalStatementV11.leaves j.out j.answers
+  return ⟨← IO.FS.readFile "request", j.answers.map fun (k, a) => ⟨k,a,left.contains k⟩, lasso⟩
 
 /-- The outcome that the evidence shows, and the number of its states. -/
 def shown : IO (Option Fault × Nat) := do
@@ -278,6 +378,9 @@ def shown : IO (Option Fault × Nat) := do
   | .map =>
     let c ← F0.V11.refineCertificate "map.json"
     return (some (.map c.failure), c.states.length)
+  | .lasso =>
+    let (k, l) ← lasso
+    return (some (.property k), l.states.length)
   | .symbolic => return (none, 0)
 
 /-- The step properties that the claim of this job covers. The packet only says whether it does. Both
@@ -292,12 +395,16 @@ def steps : IO (Option F0.V11.Listing) := do
 
 /-- Every request with its standing, read from the source again, if the claim of this job has them. The packet
     has no say in this. Only a symbolic proof has none, a claim that leaves the step properties out, and one about a
-    source with copies of its generic functions. -/
+    source with copies of its generic functions. A claim that decides a property always has them, also if there are
+    none. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  if plan.pending.isEmpty || (← evidence) matches .symbolic || (← generics).isSome then return none
+  let judged := (← judged).isSome
+  if (plan.pending.isEmpty && !judged) || (← evidence) matches .symbolic || (← generics).isSome then return none
   let set ← IO.ofExcept (F0.V11.listing plan (← model))
-  if set.isSome && (← steps).isNone then return none
+  if set.isSome && (← steps).isNone then
+    if judged then throw (IO.userError "properties without the step properties")
+    return none
   match F0.V11.placed (← input) (← model) .finite with
   | .ok xs => return some (xs.map (·.1))
   | .error _ => throw (IO.userError "the requests have no meaning")
@@ -307,7 +414,13 @@ def claimed : IO Scope := do
   let (plan, filters) ← plan
   match ← asked with
   | none => return scope plan filters (← steps).isSome
-  | some os => return scopeOf plan filters os (← shown).1
+  | some os => match ← judged with
+    | some j => return scopeT plan filters os j
+    | none => return scopeOf plan filters os (← shown).1
+
+/-- The requests as a packet lists them. It lists none if the model has none. -/
+def refinements (asked : Option (List Obligation)) (failure : Option Fault) : Option (List Entry) :=
+  (asked.filter (!·.isEmpty)).map (entries · failure)
 
 /-- What `check.py` staged from the registry of symbolic hints. It says which proof to attempt.
     It says nothing about the model. -/
@@ -361,6 +474,25 @@ elab "mappedOf% " s:term : term => do
   let c ← F0.V11.refineContextFile "graph.json" (← model) .finite
   return mkApp3 (mkConst ``F0.V11.RefineContext.mk)
     (← Elab.Term.elabTerm s (some (mkConst ``F0.V11.StepContext))) (toExpr c.standings) (toExpr c.refined)
+/-- `judgingOf% r`: the properties and the fairness of the model, beside what `r` says of its refinements. -/
+elab "judgingOf% " r:term : term => do
+  let c ← F0.V11.temporalContextFile "graph.json" (← model)
+  return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
+    (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext))) (toExpr c.fairness) (toExpr c.standings)
+    (toExpr c.judged)
+/-- Every property of the source, with what becomes of it. -/
+elab "answers%" : term => return toExpr (← answers)
+/-- The properties that hold, in the order of the source. -/
+elab "holding%" : term => do
+  let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
+  return toExpr ks
+/-- The property at one of those places. -/
+elab "holdingAt% " i:num : term => do
+  let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
+  let some k := ks[i.getNat]? | throwError "no such property"
+  return toExpr k
+elab "failingAt%" : term => return toExpr (← lasso).1
+elab "failingOn%" : term => return toExpr (← lasso).2
 /-- `placesOf% i n`: where each of the `n` steps from position `i` of the trace goes. A step that
     the model does not allow gets a place that the kernel refuses. -/
 elab "placesOf% " i:num n:num : term => do

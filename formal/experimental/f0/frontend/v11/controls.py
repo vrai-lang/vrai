@@ -827,7 +827,9 @@ run_cmd
     for what, root, meaning, checkers in (
             ("assumption", "AssumeStatementV11", assumed, ("V11AssumeCert", "V11AssumeSearch")),
             ("language", "LanguageStatementV11", [*assumed, *normal],
-             ("V11HandleCert", "V11HandleSearch", "V11SpecializeCert", "V11AssumeRules"))):
+             ("V11HandleCert", "V11HandleSearch", "V11SpecializeCert", "V11AssumeRules")),
+            ("temporal", "TemporalStatementV11", [*maps[1], "V11Temporal"],
+             ("V11TemporalCert", "V11TemporalQuote", "V11TemporalSearch"))):
         code, out = check(f"{what}Alone", "", root, meaning)
         rows.append((f"the {what} statement rests on no proof checker", "ok" if code == 0 else "FAILED",
                      line(out, "rests on")))

@@ -70,6 +70,9 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 - `V11RefineFast`: refinement maps beside these closures, in the same way. `mapslice` proves every state and every
   raw step out of a slice, and the starts are a check of their own. It also has the certificate of a request that
   fails. The [CLI](../cli/TASKS_W12C.md) uses it. `prove.py` does not.
+- `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
+  (`Fast.reached`), and `holdsT_of` adds one property to a proof of safety from any proof of that. The
+  [CLI](../cli/TASKS_W14C.md) uses it. `prove.py` does not.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.

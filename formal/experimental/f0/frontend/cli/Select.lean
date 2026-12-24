@@ -1,5 +1,6 @@
 import Report
 import V11RefineSearch
+import V11TemporalSearch
 import V11Hint
 import V11AssumeHint
 import SymHint
@@ -7,7 +8,7 @@ import SymHint
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
 namespace Select
 open Lean
-open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailure RefineContext RefineFailure Obligation V)
+open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailure RefineContext RefineFailure TemporalContext Obligation Occurrence Loop V)
 
 /-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
     raises it. A larger model needs a proof that does not list its states. -/
@@ -33,9 +34,14 @@ def settle (scope : Report.Scope) : IO Unit := do
 def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := []) : IO Unit := do
   settle p.scope
   write "packet.json" (toJson { p with scope := ← Report.settled p.scope })
+  -- A claim that decides a property is about the steps and the requests as well, also if there are none.
+  let judged := p.temporal.isSome
+  let holding := if p.failure.isSome then [] else
+    ((p.temporal.map (·.properties)).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
   let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
-    ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome),
-    ("maps",p.refinements.isSome), ("handled",p.handlers.isSome), ("generic",p.generics.isSome), ("states",p.states), ("ms",ms)]
+    ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged),
+    ("maps",p.refinements.isSome || judged), ("temporal",judged), ("holding",toJson holding),
+    ("handled",p.handlers.isSome), ("generic",p.generics.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
@@ -65,17 +71,24 @@ structure Subject where
   handlers : Option (List F0.V11.Handle.Binding) := none
   /-- The copies of its generic functions. Then `graph` is its first-order form. -/
   generics : Option Report.Generics := none
+  /-- What the claim says of the properties, if it decides one. Then `steps` and `maps` are there too. -/
+  judged : Option Report.Judged := none
+  /-- The behavior on which one of them fails, by name. -/
+  lasso : Option Json := none
 
 def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.setting)
 
 /-- What a claim with this outcome covers. -/
 def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :=
-  match s.maps with
-  | none => Report.scope s.plan s.filters s.steps.isSome
-  | some (_, asked) => Report.scopeOf s.plan s.filters asked failure
+  match s.maps, s.judged with
+  | none, _ => Report.scope s.plan s.filters s.steps.isSome
+  | some (_, asked), none => Report.scopeOf s.plan s.filters asked failure
+  | some (_, asked), some j => Report.scopeT s.plan s.filters asked j
 
-def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : Report.Packet :=
-  ⟨s.model,"v1.1","replay",s.scope failure,s.handlers,s.generics,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
+def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : IO Report.Packet := do
+  let temporal ← s.judged.mapM (Report.temporal · s.lasso)
+  return ⟨s.model,"v1.1","replay",s.scope failure,s.handlers,s.generics,s.listing,
+    Report.refinements (s.maps.map (·.2)) failure,temporal,failure,states⟩
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
     clean, or has a step that is not. A target may be any state, so every one is looked at. -/
@@ -100,11 +113,11 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > replayable then refuse "limit: state count"
   write "cert.json" cert.toJson
-  let packet := s.packet (cert.failure.map .state) n
+  let packet ← s.packet (cert.failure.map .state) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole | .spans | .spansC | .edge | .map | .symbolic => finish []
+  | .whole | .spans | .spansC | .edge | .map | .lasso | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
@@ -115,13 +128,26 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
 def certifyStep (s : Subject) (cert : StepCertificate) : IO Unit := do
   unless s.listing.isSome do refuse "a failing step without step properties"
   write "edge.json" cert.toJson
-  finish (s.packet (some (.step cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.edge.name)]
+  finish (← s.packet (some (.step cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.edge.name)]
 
 /-- A trace that ends where a request of `refines` fails. So has this. -/
 def certifyMap (s : Subject) (cert : RefineCertificate) : IO Unit := do
   unless s.maps.isSome do refuse "a failing request without requests"
   write "map.json" cert.toJson
-  finish (s.packet (some (.map cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.map.name)]
+  finish (← s.packet (some (.map cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.map.name)]
+
+/-- What a file has for some properties, by their places. -/
+def forProperties (s : Subject) (kind : String) (all : List (Occurrence × Json)) : Json :=
+  .mkObj [("policy",F0.V11.policy), ("model",s.model),
+    ("properties",.mkObj (all.map fun (k, j) => (F0.V11.occurrenceKey k, .mkObj [(kind,j)])))]
+
+/-- A fair behavior on which a property fails. False if it cannot be reported by name. -/
+def certifyLasso (s : Subject) (answers : List (Occurrence × F0.V11.AskedT)) (k : Occurrence) (l : Loop V) : IO Bool := do
+  let .ok named := F0.V11.lassoReport s.graph s.model l | return false
+  write "lasso.json" (forProperties s "lasso" [(k,l.toJson)])
+  let s := { s with judged := some ⟨answers,.refuted k l⟩, lasso := some named }
+  finish (← s.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.lasso.name)]
+  return true
 
 inductive Proposal where
   | states (cert : Certificate) (ms : Nat)
@@ -250,7 +276,7 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (a : Report.
   let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
   try discard <| F0.V11.Sym.Make.main (files ++ a.options)
   catch e => refuse s!"no symbolic certificate: {e}"
-  finish ⟨a.model,"v1.1","symbolic",scope,none,none,steps,none,none,0⟩ 0
+  finish ⟨a.model,"v1.1","symbolic",scope,none,none,steps,none,none,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
@@ -313,19 +339,92 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String �
   | .inl (.states (.hidden _)) => refuse "hidden: the constraints exclude a state that breaks an invariant"
   | .inl (.states (.large _)) => refuse "limit: state count"
 
-/-- The least that any claim by a state set or a trace leaves open: at best it decides every request. The
-    standings need a load, and this does not. -/
+/-- What the engine says of the properties, which only chooses what to attempt: a word for each of them in the order
+    of the source, and the lasso of the first that fails, with its place there. -/
+structure Said where
+  answers : List String
+  lasso : Option (Nat × Json)
+
+def said (found : Json) : Option Said := do
+  let j ← (found.getObjVal? "temporal").toOption
+  let answers ← (j.getObjValAs? (List String) "answers").toOption
+  let lasso := do
+    let l ← (j.getObjVal? "lasso").toOption
+    pure ((← (l.getObjValAs? Nat "index").toOption),l)
+  pure ⟨answers,lasso⟩
+
+/-- The least that any claim by a state set or a trace leaves open: at best it decides every request, and every
+    property if the engine has a word on them (`words`). The standings need a load, and this does not. -/
 def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
-    (sets : Bool) : IO Report.Scope := do
+    (sets words : Bool) : IO Report.Scope := do
+  let asked : List Obligation ← if plan.pending.isEmpty then pure [] else match F0.V11.requests g model with
+    | .ok qs => pure (qs.map (⟨·,.selected⟩))
+    | .error why => refuse s!"unsupported source: {why}"
+  if words then
+    if let .ok (q :: qs) := F0.V11.queries plan then
+      let ks := (q :: qs).map (·.at_)
+      return Report.scopeT plan filters asked ⟨ks.map (·,.selected []),.holds ks⟩
   if plan.pending.isEmpty then return Report.scope plan filters sets
-  match F0.V11.requests g model with
-  | .ok qs => return Report.scopeOf plan filters (qs.map (⟨·,.selected⟩)) none
-  | .error why => refuse s!"unsupported source: {why}"
+  return Report.scopeOf plan filters asked none
+
+/-- The most arcs of a product that the kernel is asked to compute, which it does in one piece. Proofs of 300 arcs
+    pass here, and one of 3,800 runs out of memory. The claim without the property is there either way. -/
+def arcs : Nat := 1000
+
+/-- The most states that a proof is searched for, which looks at each of them many times. A model with 305 passes here,
+    and one with 1,236 takes all of the budget. It is no time, so that a busy host gives the same claim. -/
+def searchable : Nat := 512
+
+/-- A claim that decides a property, if there is one to be had: a fair behavior on which the first of them fails, or
+    a proof for each that holds. Only one that the engine has the same word for is attempted, except that a behavior
+    found here against its word goes out too, and then the binary withholds it. False leaves the job to the older
+    claims, which leave every property open. -/
+def temporal (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (found : Json) : IO Bool := do
+  let some said := said found | return false
+  let .ok c := F0.V11.readT g model | return false
+  let .ok asked := F0.V11.placed g model .finite | return false
+  unless said.answers.length == c.standings.length do return false
+  let places := (c.standings.map (·.1)).zip said.answers
+  let word := fun (k : Occurrence) => ((places.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
+  let s : Subject := { graph := g, model, plan, filters, context := c.refined.steps.context, steps := some c.refined.steps, maps := some (c.refined,asked.map (·.1)) }
+  let states := match F0.V11.Hint.engineStates g model found with
+    | .ok vs => if vs.length > replayable then [] else vs
+    | .error _ => []
+  for j in c.judged do
+    unless word j.at_ == "fails" do continue
+    let given := said.lasso.filter fun (i, _) => (c.standings[i]?).any fun x => decide (x.1 = j.at_)
+    let lasso := match given with
+      | some (_, l) => (F0.V11.engineLasso g model l).toOption.filter (c.refutes j)
+      -- The engine shows a prefix for a part about one state. The behavior is found here then.
+      | none => match F0.V11.Search.judge c states (.ok .leaf) j with
+        | .refuted l => if states.isEmpty then none else some l
+        | _ => none
+    if let some l := lasso then
+      if ← certifyLasso s c.standings j.at_ l then return true
+  if states.isEmpty || states.length > searchable || !c.judged.any (word ·.at_ == "holds") then return false
+  let some ms ← sample s states.toArray | return false
+  let ways := F0.V11.Search.waysOf c states
+  let mut proofs : List (Occurrence × Json) := []
+  for j in c.judged do
+    unless word j.at_ == "holds" do continue
+    match F0.V11.Search.judge c states ways j with
+    | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+    | .refuted l => return ← certifyLasso s c.standings j.at_ l
+    | _ => pure ()
+  if proofs.isEmpty then return false
+  write "temporal.json" (forProperties s "proof" proofs)
+  let s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
+  -- A search tree must be in order. Slots work in any order.
+  let states := if Report.route .replay (s.scope none) true false states.length == .whole
+    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
+  certify s ⟨model,none,states⟩ ms
+  return true
 
 /-- A model with what the claim is about beside its states. -/
 def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (steps : StepContext) : IO Subject := do
-  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none,none,none⟩
+  let s : Subject := { graph := g, model, plan, filters, context := steps.context, steps := some steps }
   if plan.pending.isEmpty then return { s with steps := if steps.setting.isSome then some steps else none }
   match F0.V11.placed g model .finite with
   | .ok xs =>
@@ -379,8 +478,10 @@ def propose : IO Unit := do
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
   let stepped := sets || (!rewritten && !plan.pending.isEmpty)
+  -- A claim about a property comes from the engine's word alone. A model with constraints has none.
+  let words := hint.isNull && !rewritten && filters.isEmpty && (said found).isSome
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
-  settle (← if rewritten then pure (Report.scope plan filters false) else least g model plan filters sets)
+  settle (← if rewritten then pure (Report.scope plan filters false) else least g model plan filters sets words)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
@@ -391,7 +492,7 @@ def propose : IO Unit := do
         let s ← match F0.V11.readS g model with
           | .ok steps => some <$> subject g model plan filters steps
           | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
-              (⟨g,model,plan,filters,c,none,none,none,none⟩ : Subject))
+              ({ graph := g, model, plan, filters, context := c, steps := none } : Subject))
         if let some s := s then
           if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
       -- A proof by induction judges no request, so its claim leaves all of them open.
@@ -399,12 +500,14 @@ def propose : IO Unit := do
       let scope := Report.scope plan filters steps.isSome
       settle scope
       return ← symbolic scope steps a
+  if words then
+    if ← temporal g model plan filters found then return
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
       let why := F0.V11.Search.describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
-  let states : Subject := ⟨g,model,plan,filters,c,none,none,handlers,generics⟩
+  let states : Subject := { graph := g, model, plan, filters, context := c, steps := none, handlers, generics }
   -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
   -- request is about the steps that the step properties are about. Without consent there is none.
   let narrower (why : String) : IO Unit := do

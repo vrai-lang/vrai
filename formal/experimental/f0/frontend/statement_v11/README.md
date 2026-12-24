@@ -70,6 +70,22 @@ three places:
 A model whose step fails can also have a state that fails, and then both violation
 claims hold.
 
+## With temporal properties
+
+`TemporalStatementV11.lean` covers `properties` and `fairness`. It takes `RefineStatementV11` as it is and adds the list
+`asked`, with every entry of `properties` and its standing, and two outcomes: `holds ks` names the entries that are proved,
+and `refuted k l` names one entry and the fair behavior on which it fails.
+
+| Theorem | Says |
+|---|---|
+| `properties_retained`, `fairness_retained` | `properties` is an omission as long as an entry is open, and `fairness` as long as an entry or a refinement is |
+| `expect_retained`, `others_retained` | Every other setting stays as in `RefineStatementV11` |
+| `claim_states`, `claim_below` | An outcome about states is the older claim, and `holds` gives the older safe claim |
+| `open_refuted` | `refuted` leaves every other entry and every refinement open |
+| `claim_exclusive` | No entry holds in one claim and fails in another |
+
+[TASKS_TEMPORAL.md](../v11/TASKS_TEMPORAL.md) has the meaning of the formulas and of fairness.
+
 ## Handled models and copies of generic functions
 
 `LanguageStatementV11.lean` is the one claim about a source that the language features of Wave 13 need. `Claim graph model
@@ -91,7 +107,7 @@ scope, and neither statement can be turned into the other.
 that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
-two more, the statement itself and `../v11/V11Step.lean`.
+two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and
