@@ -29,6 +29,14 @@ diagnose build out lean dump writer:
 edges build out lean dump writer:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
+# Models with step constraints, against their state sets. Then the certificate of one model given to another.
+constraints build out lean dump writer:
+    python3 -B constraints.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Refinement maps, against their state sets. Then broken maps, starts, tables and hints. No certificate may pass.
+refines build out lean dump writer:
+    python3 -B refines.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
 # Break the source of targets that count. No certificate may pass, and a small model must reach a failure.
 mutants build out lean dump writer *models:
     python3 -B mutants.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}

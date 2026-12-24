@@ -1,0 +1,7 @@
+// invariants: State::early
+// For `early_outside` of v11/controls/refine/low.spock, whose constraint excludes 2.
+impl State {
+    fn early(self) -> Bool {
+        0 <= self.x && self.x <= 1
+    }
+}

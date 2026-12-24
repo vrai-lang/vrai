@@ -26,8 +26,9 @@ structure Hint where
   preds : List (Table × Nat)
   /-- What the step properties run on. `Sym.safeS` asks that it is the table which the source gives. -/
   steps : Prog := ⟨[], [], []⟩
-  /-- Forms over the cells whose half gets a cell of its own while a step is followed. -/
-  halves : List Atom := []
+  /-- Forms over the cells, each with a positive divisor. The quotient gets a cell of its own while a step is
+  followed. -/
+  quots : List (Int × Atom) := []
 
 def tables (p : Prog) (h : Hint) : Tables
   | .model => p
@@ -37,8 +38,7 @@ def tables (p : Prog) (h : Hint) : Tables
 def Hint.Inv (T : Tables) (h : Hint) (v : V) : Prop :=
   (∃ ρ, h.cube.Sat ρ ∧ h.shape.inst ρ = v) ∧ ∀ a ∈ h.preds, Tests T a.1 a.2 true v
 
-/-- Kept and invariant, or excluded and harmless. `c.lets` judges a start, or a step from a source. The
-checks below refuse a context with step constraints, so for them the source makes no difference. -/
+/-- Kept and invariant, or excluded and harmless. `c.lets` judges a start, or a step from a source. -/
 def Enters (c : Context) (I : V → Prop) (from_ : Option V) (w : V) : Prop :=
   (c.lets from_ w = .ok true ∧ I w) ∨ (c.lets from_ w = .ok false ∧ c.base.sound w = true)
 
@@ -105,6 +105,12 @@ inductive Land where
   /-- Some constraints hold and the next one is false. The range check and every invariant of the
   model hold. The hint's predicates are not asked for. -/
   | drop (before : List Why) (last : Why) (range : Case Unit) (invs : List Why)
+  /-- The state constraints hold of the target and then every step constraint of the step. The rest is as in
+  `keep`. -/
+  | cross (limits : List Why) (steps : List Total) (cells : List Sv) (preds : List Why)
+  /-- The state constraints hold, some step constraints too, and the next one is false. The rest is as in
+  `drop`. -/
+  | bar (limits : List Why) (before : List Total) (last : Total) (range : Case Unit) (invs : List Why)
 
 def allTrue (T : Tables) (frames : List Frame) (x : Ctx) (s : Sv) (fs : List (Table × Nat))
     (ws : List Why) : Bool := zipAll (fun a w => w.check T frames x a.1 a.2 true s) fs ws
@@ -168,6 +174,8 @@ def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Lan
     let T := tables c.base.prog h
     excluded T frames x s last (c.filters.map (·.pred)) before &&
       (inRange T c.base x s range && allTrue T frames x s (native c.base.invariants) invs)
+  -- A start and a step without step constraints have no such answer.
+  | .cross .. | .bar .. => false
 
 /-- Cases first, then one answer in each. -/
 abbrev Landing := Case Land
@@ -175,7 +183,9 @@ abbrev Landing := Case Land
 def lands (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Landing) : Bool :=
   Case.check (tables c.base.prog h) (fun x l => land c h frames x s l) deep x t
 
-theorem lands_sound {c : Context} {h : Hint} {frames from_} (stepless : c.steps = [])
+/-- `flat`: only the state constraints matter, since there is no source or no step constraint. -/
+theorem lands_sound {c : Context} {h : Hint} {frames from_}
+    (flat : ∀ w, c.lets from_ w = c.base.admits c.filters w)
     (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
     GoalSound (tables c.base.prog h) (lands c h frames)
       (Enters c (h.Inv (tables c.base.prog h)) from_) := by
@@ -186,17 +196,127 @@ theorem lands_sound {c : Context} {h : Hint} {frames from_} (stepless : c.steps 
   | keep ls cells ps =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨lim, seats, fits, ps⟩ := ok
-    refine .inl ⟨(Context.lets_stepless stepless _ _).trans
+    refine .inl ⟨(flat _).trans
       (admits_true (T := tables c.base.prog h) rfl fun k m => ?_), ?_, allTrue_sound all v ps⟩
     · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
     · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
   | drop before last range invs =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨out, range, invs⟩ := ok
-    exact .inr ⟨(Context.lets_stepless stepless _ _).trans
+    exact .inr ⟨(flat _).trans
         (excluded_sound (T := tables c.base.prog h) rfl all v out),
       sound_of_slots (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
         (of_native (allTrue_sound all v invs)))⟩
+  | cross => cases ok
+  | bar => cases ok
+
+/-! ## A step under step constraints
+
+The state constraints come first and are asked of the target alone. Then come the step constraints, in order, on
+the source and the target. Nothing is asked after the first that is false. -/
+
+/-- The step constraint is `b` of the step from `a` to `s`. -/
+def stepIs (T : Tables) (x : Ctx) (a s : Sv) (b : Bool) (k : Constraint) (t : Total) : Bool :=
+  t.check T .model deep (some b) x budget [a, s] (.call k.pred [.var 0, .var 1])
+
+/-- The step constraints before the first false one hold, and that one is false. -/
+def barred (T : Tables) (x : Ctx) (a s : Sv) (last : Total) : List Constraint → List Total → Bool
+  | k :: ks, t :: ts => stepIs T x a s true k t && barred T x a s last ks ts
+  | k :: _, [] => stepIs T x a s false k last
+  | [], _ => false
+
+def landFrom (c : Context) (h : Hint) (frames : List Frame) (a : Sv) (x : Ctx) (s : Sv) : Land → Bool
+  | .cross ls ts cells ps => land c h frames x s (.keep ls cells ps) &&
+      zipAll (stepIs (tables c.base.prog h) x a s true) c.steps ts
+  | .bar ls before last range invs =>
+    let T := tables c.base.prog h
+    allTrue T frames x s (limits c) ls && (barred T x a s last c.steps before &&
+      (inRange T c.base x s range && allTrue T frames x s (native c.base.invariants) invs))
+  | .drop before last range invs => land c h frames x s (.drop before last range invs)
+  | .keep .. => false
+
+/-- The same of a source and a target in a pair, in cases. -/
+def landsFrom (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (p : Sv) (t : Landing) : Bool :=
+  match p.fields x.cube with
+  | some (_, [a, s]) => Case.check (tables c.base.prog h) (fun x l => landFrom c h frames a x s l) deep x t
+  | _ => false
+
+theorem holds_pair {p : Program} {f v w b}
+    (h : eval p.prog budget [v, w] (.call f [.var 0, .var 1]) = .ok (.bool b)) : p.holds f [v, w] = .ok b := by
+  have same : eval p.prog budget [] (.call f ([v, w].map .lit)) =
+      eval p.prog budget [v, w] (.call f [.var 0, .var 1]) := by
+    rw [show budget = 1022 + 2 from rfl]
+    rfl
+  simp only [Program.holds, same, h]
+
+theorem stepIs_sound {T : Tables} {p : Program} {x a s b k t ρ} (same : T .model = p.prog) (v : x.Valid T ρ)
+    (h : stepIs T x a s b k t = true) : p.holds k.pred [a.inst ρ, s.inst ρ] = .ok b := by
+  obtain ⟨r, e, w⟩ := total_sound h ρ v
+  cases beqBool_iff.mp w
+  rw [same] at e
+  exact holds_pair e
+
+theorem meets_true {p : Program} {vs} : ∀ {ks : List Constraint}, (∀ k ∈ ks, p.holds k.pred vs = .ok true) →
+    p.meets vs ks = .ok true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [Program.meets, h k List.mem_cons_self]
+    exact meets_true fun j m => h j (List.mem_cons_of_mem _ m)
+
+theorem barred_sound {T : Tables} {p : Program} {x a s last ρ} (same : T .model = p.prog) (v : x.Valid T ρ) :
+    ∀ {ks ts}, barred T x a s last ks ts = true → p.meets [a.inst ρ, s.inst ρ] ks = .ok false
+  | [], _, h => by cases h
+  | k :: ks, [], h => by simp only [Program.meets, stepIs_sound same v h]
+  | k :: ks, t :: ts, h => by
+    simp only [barred, Bool.and_eq_true] at h
+    simp only [Program.meets, stepIs_sound same v h.1]
+    exact barred_sound same v h.2
+
+theorem lets_from {c : Context} {v w b} (ok : c.base.admits c.filters w = .ok true)
+    (h : c.base.meets [v, w] c.steps = .ok b) : c.lets (some v) w = .ok b := by
+  simp only [Context.lets, ok, h]
+
+theorem landFrom_sound {c : Context} {h : Hint} {frames x a s l ρ}
+    (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) (v : x.Valid (tables c.base.prog h) ρ)
+    (ok : landFrom c h frames a x s l = true) :
+    Enters c (h.Inv (tables c.base.prog h)) (some (a.inst ρ)) (s.inst ρ) := by
+  have admitted : ∀ {ls}, allTrue (tables c.base.prog h) frames x s (limits c) ls = true →
+      c.base.admits c.filters (s.inst ρ) = .ok true := fun lim =>
+    admits_true (T := tables c.base.prog h) rfl fun k m =>
+      of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
+  cases l with
+  | keep => cases ok
+  | cross ls ts cells ps =>
+    simp only [landFrom, land, Bool.and_eq_true] at ok
+    obtain ⟨⟨lim, seats, fits, ps⟩, steps⟩ := ok
+    refine .inl ⟨lets_from (admitted lim) (meets_true fun k m => ?_),
+      ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩, allTrue_sound all v ps⟩
+    obtain ⟨t, h⟩ := zipAll_mem steps k m
+    exact stepIs_sound rfl v h
+  | bar ls before last range invs =>
+    simp only [landFrom, Bool.and_eq_true] at ok
+    obtain ⟨lim, out, range, invs⟩ := ok
+    exact .inr ⟨lets_from (admitted lim) (barred_sound rfl v out),
+      sound_of_slots (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
+        (of_native (allTrue_sound all v invs)))⟩
+  | drop before last range invs =>
+    simp only [landFrom, land, Bool.and_eq_true] at ok
+    obtain ⟨out, range, invs⟩ := ok
+    have no := excluded_sound (T := tables c.base.prog h) rfl all v out
+    exact .inr ⟨by simp only [Context.lets, no],
+      sound_of_slots (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
+        (of_native (allTrue_sound all v invs)))⟩
+
+theorem landsFrom_sound {c : Context} {h : Hint} {frames}
+    (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
+    GoalSound (tables c.base.prog h) (landsFrom c h frames) fun p =>
+      ∃ i v w, p = .con i [v, w] ∧ Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
+  intro x p t ρ v ok
+  unfold landsFrom at ok
+  split at ok
+  · rename_i i a s e
+    exact ⟨i, _, _, fields_sound v.sat e, case_sound (fun _ _ v ok => landFrom_sound all v ok) v ok⟩
+  · cases ok
 
 /-! ## One path through an action -/
 
@@ -207,6 +327,10 @@ inductive Pick where
   | map (is : List Nat)
   /-- An element that `cover` knows to be there. -/
   | member (i : Nat)
+  /-- An element of a domain of known values, by a term that has only such values. -/
+  | term (s : Sv)
+  /-- An element of `maps(keys, values)`: for each key a term that has only such values. -/
+  | terms (ss : List Sv)
 
 def choose (vs : List V) : List Nat → Option (List V)
   | [] => some []
@@ -222,6 +346,28 @@ def pickMap (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) (is : Lis
       | some ks, some vs => match choose vs is with
         | some xs => if Nat.beq xs.length ks.length then some (.list (List.zipWith pairOf ks xs)) else none
         | none => none
+      | _, _ => none
+    | _ => none
+  | _, _ => none
+
+/-- The entries of a map, from known keys to terms. -/
+def pairs : List V → List Sv → List Sv
+  | k :: ks, s :: ss => .con 0 [.val k, s] :: pairs ks ss
+  | _, _ => []
+
+theorem pairs_inst {ρ : Nat → V} : ∀ {ks ss}, insts ρ (pairs ks ss) = List.zipWith pairOf ks (insts ρ ss)
+  | [], _ => by simp [pairs, insts]
+  | _ :: _, [] => by simp [pairs, insts]
+  | k :: ks, s :: ss => by
+    simp only [pairs, insts, Sv.inst, pairs_inst (ks := ks), List.zipWith_cons_cons, pairOf]
+
+/-- The map that such terms make, at the fuel `n` of the domain. -/
+def termMap (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) (ss : List Sv) : Option Sv :=
+  match n, d with
+  | m + 1, .op .maps args => match sEvals (sev p c m env) args with
+    | .ok [k, v] => match values c k, values c v with
+      | some ks, some vs => if Nat.beq ss.length ks.length && ss.all (c.inDom [] (.fin vs)) then
+          some (.list (pairs ks ss)) else none
       | _, _ => none
     | _ => none
   | _, _ => none
@@ -258,6 +404,14 @@ def followAct (p : Prog) (c : Cube) (rec : Follower) (s : Stack) (n : Nat) (env 
       | some k => match nth k.has i with
         | some v => rec s n (.val v :: env) a ps
         | none => none
+      | none => none
+    | .term t :: ps => match sElements c (sev p c n env d) with
+      | .ok ss => match knowns c ss with
+        | some vs => if c.inDom [] (.fin vs) t then rec s n (t :: env) a ps else none
+        | none => none
+      | _ => none
+    | .terms ts :: ps => match termMap p c n env d ts with
+      | some m => rec s n (m :: env) a ps
       | none => none
     | [] => none
   | .arms as => match ps with
@@ -356,6 +510,32 @@ theorem pickMap_sound {p : Prog} {c : Cube} {ρ n env d is w} (sat : c.Sat ρ)
   simp only [insts, values_sound sat hk, values_sound sat hv]
   rfl
 
+theorem termMap_sound {p : Prog} {c : Cube} {ρ n env d ss w} (sat : c.Sat ρ)
+    (h : termMap p c n env d ss = some w) : ∃ ks vs xs,
+      eval p n (env.map (Sv.inst ρ)) d = opMaps ks vs ∧ xs.length = ks.length ∧ (∀ x ∈ xs, x ∈ vs) ∧
+        w.inst ρ = .list (List.zipWith pairOf ks xs) := by
+  unfold termMap at h
+  split at h <;> try contradiction
+  rename_i m args
+  split at h <;> try contradiction
+  rename_i k u r
+  split at h <;> try contradiction
+  rename_i ks vs hk hv
+  split at h <;> cases h
+  rename_i ok
+  simp only [Bool.and_eq_true, List.all_eq_true] at ok
+  refine ⟨ks, vs, insts ρ ss, ?_, by rw [insts_length]; exact Nat.eq_of_beq_eq_true ok.1, fun x m => ?_,
+    by rw [Sv.inst, pairs_inst]⟩
+  · have a' := evals_agrees (es := args) fun e => sev_agrees (p := p) (n := m) (env := env) (e := e) sat
+    rw [r] at a'
+    change (evals (eval p m _) args).bind (apply .maps) = _
+    rw [show evals _ _ = _ from a']
+    simp only [insts, values_sound sat hk, values_sound sat hv]
+    rfl
+  · rw [insts_map] at m
+    obtain ⟨s, at_, rfl⟩ := List.mem_map.mp m
+    exact inDom_sound (σ := []) sat (ok.2 s at_)
+
 theorem gives_maps {f : V → Run} {P ks vs xs} (len : xs.length = ks.length) (all : ∀ x ∈ xs, x ∈ vs)
     (h : Gives (f (.list (List.zipWith pairOf ks xs))) P) :
     Gives (Run.after (elements (opMaps ks vs)) (runs f)) P := by
@@ -436,6 +616,23 @@ theorem followAct_sound {p : Prog} {c : Cube} {rec : Follower} (ih : Follows p c
       change Gives (Run.after (elements (eval p n _ d)) _) _
       rw [val]
       exact gives_runs (has v (nth_mem m)) (ih (env := .val v :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i ss k
+      split at h <;> try contradiction
+      rename_i vs known
+      split at h <;> try contradiction
+      rename_i dom
+      have d' := elements_agrees sat (sev_agrees (p := p) (n := n) (env := env) (e := d) sat)
+      rw [k] at d'
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [show elements _ = _ from d', knowns_sound sat known]
+      exact gives_runs (inDom_sound (σ := []) sat dom) (ih (env := _ :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i m k
+      obtain ⟨ks, vs, xs, dom, len, all, e⟩ := termMap_sound sat k
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [dom]
+      exact gives_maps len all (e ▸ ih (env := m :: env) sat h)
   | arms as =>
     simp only [followAct] at h
     split at h <;> try contradiction
@@ -490,14 +687,13 @@ def nothing : Ctx := ⟨⟨[], []⟩, []⟩
 theorem nothing_valid {T ρ} : nothing.Valid T ρ :=
   ⟨⟨fun _ _ h => (by cases h), fun _ m => (by cases m)⟩, fun _ m => (by cases m)⟩
 
-/-- The path `pick` ends in a state that the constraints admit. None of them judges a step. -/
+/-- The path `pick` ends in a state that the constraints admit. A step constraint judges no start. -/
 def startRest (c : Context) (i : Nat) (pick : List Pick) : Bool :=
-  c.steps.isEmpty &&
-    match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
-    | some s => match s.known nothing.cube with
-      | some v => holds (c.lets none v)
-      | none => false
+  match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
+  | some s => match s.known nothing.cube with
+    | some v => holds (c.lets none v)
     | none => false
+  | none => false
 
 /-- The frames from `a` up to `b` are what they say. -/
 def decided (T : Tables) : List Frame → Nat → Nat → Bool
@@ -569,9 +765,9 @@ theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
     ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
       (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
       ∃ v ∈ raw, c.lets none v = .ok true := by
-  simp only [startCheck, startRest, Bool.and_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨⟨stepless, path⟩, all, cover⟩ := ok
-  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless (decided_all all))
+  simp only [startCheck, startRest, Bool.and_eq_true] at ok
+  obtain ⟨path, all, cover⟩ := ok
+  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound (fun _ => Context.lets_none) (decided_all all))
     (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran

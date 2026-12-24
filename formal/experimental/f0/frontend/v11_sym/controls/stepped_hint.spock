@@ -1,0 +1,7 @@
+// invariants: State::inside
+// For the models of v11/controls/stepped.spock and of v11/controls/refine/low.spock. The states are 0 to 4.
+impl State {
+    fn inside(self) -> Bool {
+        0 <= self.x && self.x <= 4
+    }
+}
