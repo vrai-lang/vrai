@@ -1,0 +1,36 @@
+// The specs that cases.spock refines.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action any_start() -> State {
+        any y in 0..4 { State { x: y } }
+    }
+
+    action anywhere(self) -> State {
+        any y in 0..4 { State { x: y } }
+    }
+
+    action nowhere(self) -> State {
+        require false;
+        self
+    }
+}
+
+spec free {
+    init = State::any_start;
+    next = State::anywhere;
+}
+
+spec fair {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::anywhere)];
+}
+
+spec still {
+    init = State::any_start;
+    next = State::nowhere;
+}
