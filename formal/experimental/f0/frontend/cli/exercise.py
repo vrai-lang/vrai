@@ -1562,10 +1562,13 @@ model huge_illegal { ..capped; refines = [high::huge via State::same, high::coun
         other, _ = self.job("inductive-other", self.added(SIMPLE), "eight", self.home,
                             symbolic=self.hinted("simple.spock", self.home))
         foreign = json.loads((other / "sym.json").read_text())
+        # A hint is its shape, its facts, its predicate, the predicates that this one calls, and more.
+        head, called, tail = cert["hint"][:4], cert["hint"][4], cert["hint"][5:]
+        assert called, cert["hint"]
 
         for name, edit in [("another model's certificate", foreign),
                            ("another model's step", dict(cert, step=foreign["step"])),
-                           ("no predicates", dict(cert, hint=[*cert["hint"][:-2], [], cert["hint"][-1]]))]:
+                           ("no predicates", dict(cert, hint=[*head, [], *tail]))]:
             broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, symbolic=hint)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
@@ -1691,7 +1694,7 @@ example : Report.eligible "m" [] none = false := by decide
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
         rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 20
+        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 23
         for row in rows:
             text = "\n".join([(ROOT / row["entry"]).read_text(),
                               *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
