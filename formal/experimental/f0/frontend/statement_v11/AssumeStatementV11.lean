@@ -9,6 +9,10 @@ claim of `SourceStatementV11`, `StepStatementV11` or `RefineStatementV11` is abo
 here is about the list of assumptions and nothing else. It has no scope, no trace and no safety, so it is never
 `Full`, and it is no claim of the other statements in disguise (`claim_no_states`).
 
+An outcome is what the assumptions mean by `evalU`, where a range and `maps` have all their elements. What the
+evaluator finds under its budgets is always that (`AssumeA.meant`), and where it stops at a budget a claim needs a
+proof that the evaluator does not give.
+
 Parsing and type checking of the source text are not part of a claim.
 -/
 
@@ -35,7 +39,7 @@ structure Describes (g : Graph) (m : String) (assumptions : List (Occurrence × 
 
 def Claim (g : Graph) (m : String) (assumptions : List (Occurrence × String)) (omitted : List Setting)
     (out : Outcome) : Prop :=
-  ∃ c, Describes g m assumptions omitted c ∧ c.Gives out
+  ∃ c, Describes g m assumptions omitted c ∧ c.GivesU out
 
 /-! ## What a claim says of its source -/
 
@@ -46,7 +50,7 @@ theorem claim_fixed {g m as bs xs ys out out'} (a : Claim g m as xs out) (b : Cl
   obtain ⟨c, d, h⟩ := a
   obtain ⟨c', d', h'⟩ := b
   cases Except.ok.inj (d.read.symm.trans d'.read)
-  exact ⟨d.assumptions.trans d'.assumptions.symm, d.omissions.trans d'.omissions.symm, h.unique h'⟩
+  exact ⟨d.assumptions.trans d'.assumptions.symm, d.omissions.trans d'.omissions.symm, GivesBy.unique h h'⟩
 
 /-- **The list of a claim is that of the source**: every entry, in its order, at the places 0, 1, 2 and so on of
 the one setting. Each is run by the body that its own declaration compiles to. -/
@@ -78,7 +82,7 @@ theorem claim_some {g m as xs out} (h : Claim g m as xs out) : as ≠ [] := by
 /-- The index of a failure is one of the list. -/
 theorem claim_index {g m as xs i} (h : Claim g m as xs (.assumptionFalse i) ∨ Claim g m as xs (.assumptionFault i)) :
     ∃ x, as[i]? = some x := by
-  have inside : ∀ {c v}, Describes g m as xs c → c.At i v → ∃ x, as[i]? = some x := by
+  have inside : ∀ {c v}, Describes g m as xs c → c.AtU i v → ∃ x, as[i]? = some x := by
     rintro c v d ⟨a, here, _⟩
     exact ⟨entry a, by rw [d.assumptions, List.getElem?_map, here]; rfl⟩
   rcases h with ⟨_, d, _, at_⟩ | ⟨_, d, _, at_⟩
@@ -99,7 +103,7 @@ theorem claim_no_states {g m as xs out} (h : Claim g m as xs out) :
     (∀ scope ks ps pending o, ¬ StepStatementV11.Claim g m scope ks ps pending o) ∧
     ∀ route scope ks ps rs pending o, ¬ RefineStatementV11.Claim g m route scope ks ps rs pending o := by
   obtain ⟨c, d, gives⟩ := h
-  obtain ⟨safeC, badC, safeS, badS, safeR, badR⟩ := assumeA_stateless ⟨c, d.read, gives⟩
+  obtain ⟨safeC, badC, safeS, badS, safeR, badR⟩ := assumeU_stateless ⟨c, d.read, gives⟩
   refine ⟨?_, ?_, ?_⟩
   · rintro scope ks pending o ⟨_, _, _, v⟩
     cases o with
@@ -118,12 +122,16 @@ theorem claim_no_states {g m as xs out} (h : Claim g m as xs out) :
     | refinementViolation => exact badR _ _ _ _ v
 
 /-- A claim is a result of `V11Assume`, and each result has exactly one claim. -/
-theorem claim_iff {g m out} : AssumeA g m out ↔ ∃ as xs, Claim g m as xs out := by
+theorem claim_iff {g m out} : AssumeU g m out ↔ ∃ as xs, Claim g m as xs out := by
   constructor
   · rintro ⟨c, read, gives⟩
     exact ⟨_, _, c, ⟨read, rfl, rfl⟩, gives⟩
   · rintro ⟨_, _, c, d, gives⟩
     exact ⟨c, d.read, gives⟩
+
+/-- **What the evaluator finds is what a claim says.** So no proof of a claim can go against it. -/
+theorem claim_evaluated {g m as xs out out'} (h : Claim g m as xs out) (k : AssumeA g m out') : out = out' := by
+  exact assumeU_unique (claim_iff.mpr ⟨as, xs, h⟩) k.meant
 
 /-! ## Claims from proofs -/
 
@@ -131,11 +139,15 @@ theorem claim_iff {g m out} : AssumeA g m out ↔ ∃ as xs, Claim g m as xs out
 def describes (c : AssumeContext) (assumptions : List (Occurrence × String)) (omitted : List Setting) : Bool :=
   decide (assumptions = c.assumptions.map entry) && decide (omitted = uncovered c)
 
-theorem claim {g m as xs c out} (read : readA g m = .ok c) (d : describes c as xs = true) (h : AssumeA g m out) :
+theorem claimU {g m as xs c out} (read : readA g m = .ok c) (d : describes c as xs = true) (h : AssumeU g m out) :
     Claim g m as xs out := by
   simp only [describes, Bool.and_eq_true, decide_eq_true_eq] at d
   obtain ⟨c', read', gives⟩ := h
   cases Except.ok.inj (read.symm.trans read')
   exact ⟨c, ⟨read, d.1, d.2⟩, gives⟩
+
+/-- The same from what the evaluator finds. -/
+theorem claim {g m as xs c out} (read : readA g m = .ok c) (d : describes c as xs = true) (h : AssumeA g m out) :
+    Claim g m as xs out := claimU read d h.meant
 
 end AssumeStatementV11

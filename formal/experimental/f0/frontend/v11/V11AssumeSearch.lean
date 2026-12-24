@@ -18,13 +18,15 @@ def answerText : Pred → String
   | .gap g => s!"gap: {gapText g}"
 
 /-- `search <graph> <model>` prints the setting that no result covers, one line for each assumption in list order,
-up to the first that is not true, and then the result. With `all` it evaluates every one. It exits with 0 only
-if there is a result. -/
+up to the first that is not true, and then the result. With `all` it evaluates every one. With `meant` it uses
+`evalU`, which lists a range or tables of any size, so do not ask it for a range of 2^62. It exits with 0 only if
+there is a result. -/
 def mainA (args : List String) : IO UInt32 := do
-  let (graph, model, all) ← match args with
-    | [g, m] => pure (g, m, false)
-    | [g, m, "all"] => pure (g, m, true)
-    | _ => throw (.userError "usage: graph model [all]")
+  let (graph, model, all, meant) ← match args with
+    | [g, m] => pure (g, m, false, false)
+    | [g, m, "all"] => pure (g, m, true, false)
+    | [g, m, "meant"] => pure (g, m, false, true)
+    | _ => throw (.userError "usage: graph model [all | meant]")
   let c ← match readA (← graphFile graph) model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
@@ -35,7 +37,7 @@ def mainA (args : List String) : IO UInt32 := do
   for a in c.assumptions do
     unless open_ || all do break
     let begin_ ← IO.monoMsNow
-    let r := c.answer a
+    let r := if meant then c.answerU a else c.answer a
     let text := answerText r
     IO.println s!"assumption\t{a.at_.position}.{a.at_.index}\t{a.name}\t{text}\t{(← IO.monoMsNow) - begin_}"
     (← IO.getStdout).flush

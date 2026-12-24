@@ -60,7 +60,7 @@ theorem AssumeContext.shows_sound {c : AssumeContext} {out} : ∀ {as ls done k}
   | [], [], done, k, all, len, any, before, h => by
     cases of_decide_eq_true h
     rw [List.append_nil] at all
-    exact ⟨any, by rw [all, len]; exact before⟩
+    exact ⟨any, show c.Before c.assumptions.length by rw [all, len]; exact before⟩
   | [], _ :: _, _, _, _, _, _, _, h => by cases h
   | _ :: _, [], _, _, _, _, _, _, h => by cases h
   | a :: as, l :: ls, done, k, all, len, any, before, h => by

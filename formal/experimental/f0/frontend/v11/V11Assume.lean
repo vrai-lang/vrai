@@ -1,4 +1,5 @@
 import V11Refine
+import V11AssumeEval
 
 /-!
 # Models that check only their assumptions
@@ -13,7 +14,10 @@ As in the Rust lowering and engine (`lower.rs::no_states`, `search.rs::assumptio
 - each entry names a `fn() -> Bool`. An entry that is there twice is two assumptions;
 - they are evaluated in list order, in no state, and the first that is false or undefined decides.
 
-A gap in one that has to be evaluated is no result, and exhausted fuel or a set past its budget is a gap.
+There are two results. `AssumeA` is what the evaluator of `V11Core` comes to, where exhausted fuel or a set past its
+budget is a gap, and a gap in an assumption that has to be evaluated is no result. `AssumeU` is what the source means
+by `evalU`, where a range and `maps` have no budget. Every `AssumeA` is an `AssumeU` (`AssumeA.meant`), so the second
+only adds results where the first has none. Fuel and sets of subsets are gaps in both.
 
 This file is a part of the statement. What checks a proposal is in `V11AssumeCert`, and nothing here may
 import it.
@@ -140,64 +144,138 @@ inductive AssumeOutcome where
   | assumptionFault (index : Nat)
   deriving DecidableEq
 
-/-- What one assumption evaluates to, in no state. -/
+/-- What one assumption evaluates to, in no state, under the budgets of `V11Core`. -/
 def AssumeContext.answer (c : AssumeContext) (a : Assumption) : Pred :=
   predOf (eval c.prog budget [] (.call a.pred []))
 
-/-- The entry at place `i` evaluates to `v`. -/
-def AssumeContext.At (c : AssumeContext) (i : Nat) (v : Verdict) : Prop :=
-  ∃ a, c.assumptions[i]? = some a ∧ c.answer a = .verdict v
+/-- What it means, in no state: a range and `maps` have all their elements, however many. -/
+def AssumeContext.answerU (c : AssumeContext) (a : Assumption) : Pred :=
+  predOf (evalU c.prog budget [] (.call a.pred []))
+
+/-! `ans` says what an assumption comes to, and is one of the two above. -/
+
+/-- The entry at place `i` comes to `v`. -/
+def AtBy (ans : Assumption → Pred) (as : List Assumption) (i : Nat) (v : Verdict) : Prop :=
+  ∃ a, as[i]? = some a ∧ ans a = .verdict v
 
 /-- The entries before place `i` are true. -/
-def AssumeContext.Before (c : AssumeContext) (i : Nat) : Prop := ∀ j, j < i → c.At j .holds
+def BeforeBy (ans : Assumption → Pred) (as : List Assumption) (i : Nat) : Prop :=
+  ∀ j, j < i → AtBy ans as j .holds
 
-def AssumeContext.Gives (c : AssumeContext) : AssumeOutcome → Prop
-  | .assumptionsChecked => c.assumptions ≠ [] ∧ c.Before c.assumptions.length
-  | .assumptionFalse i => c.Before i ∧ c.At i .fails
-  | .assumptionFault i => c.Before i ∧ c.At i .faults
+def GivesBy (ans : Assumption → Pred) (as : List Assumption) : AssumeOutcome → Prop
+  | .assumptionsChecked => as ≠ [] ∧ BeforeBy ans as as.length
+  | .assumptionFalse i => BeforeBy ans as i ∧ AtBy ans as i .fails
+  | .assumptionFault i => BeforeBy ans as i ∧ AtBy ans as i .faults
 
-/-- The model is read as one without states, and its assumptions come to `out`. -/
+def AssumeContext.At (c : AssumeContext) : Nat → Verdict → Prop := AtBy c.answer c.assumptions
+def AssumeContext.Before (c : AssumeContext) : Nat → Prop := BeforeBy c.answer c.assumptions
+def AssumeContext.Gives (c : AssumeContext) : AssumeOutcome → Prop := GivesBy c.answer c.assumptions
+
+def AssumeContext.AtU (c : AssumeContext) : Nat → Verdict → Prop := AtBy c.answerU c.assumptions
+def AssumeContext.BeforeU (c : AssumeContext) : Nat → Prop := BeforeBy c.answerU c.assumptions
+def AssumeContext.GivesU (c : AssumeContext) : AssumeOutcome → Prop := GivesBy c.answerU c.assumptions
+
+/-- The model is read as one without states, and the evaluator finds `out` under its budgets. -/
 def AssumeA (g : Graph) (m : String) (out : AssumeOutcome) : Prop :=
   ∃ c, readA g m = .ok c ∧ c.Gives out
 
+/-- The model is read as one without states, and `out` is what its assumptions mean. -/
+def AssumeU (g : Graph) (m : String) (out : AssumeOutcome) : Prop :=
+  ∃ c, readA g m = .ok c ∧ c.GivesU out
+
 /-! ## There is at most one result -/
 
-theorem AssumeContext.At.unique {c : AssumeContext} {i v w} (a : c.At i v) (b : c.At i w) : v = w := by
+theorem AtBy.unique {ans as i v w} (a : AtBy ans as i v) (b : AtBy ans as i w) : v = w := by
   obtain ⟨x, hx, ax⟩ := a
   obtain ⟨y, hy, ay⟩ := b
   cases hx.symm.trans hy
   cases ax.symm.trans ay
   rfl
 
-theorem AssumeContext.At.lt {c : AssumeContext} {i v} (a : c.At i v) : i < c.assumptions.length := by
+theorem AtBy.lt {ans as i v} (a : AtBy ans as i v) : i < as.length := by
   obtain ⟨_, h, _⟩ := a
   exact (List.getElem?_eq_some_iff.mp h).1
 
 /-- A result that stops at `i` does not stop at another place, or for another reason. -/
-theorem AssumeContext.first_unique {c : AssumeContext} {i j v w} (a : c.Before i) (b : c.At i v)
-    (a' : c.Before j) (b' : c.At j w) (hv : v ≠ .holds) (hw : w ≠ .holds) : i = j ∧ v = w := by
+theorem BeforeBy.first_unique {ans as i j v w} (a : BeforeBy ans as i) (b : AtBy ans as i v)
+    (a' : BeforeBy ans as j) (b' : AtBy ans as j w) (hv : v ≠ .holds) (hw : w ≠ .holds) : i = j ∧ v = w := by
   rcases Nat.lt_trichotomy i j with h | rfl | h
   · exact absurd (b.unique (a' i h)) hv
   · exact ⟨rfl, b.unique b'⟩
   · exact absurd (b'.unique (a j h)) hw
 
-theorem AssumeContext.Gives.unique {c : AssumeContext} {x y} (a : c.Gives x) (b : c.Gives y) : x = y := by
+theorem GivesBy.unique {ans as x y} (a : GivesBy ans as x) (b : GivesBy ans as y) : x = y := by
   cases x <;> cases y
   · rfl
   · exact absurd (b.2.unique (a.2 _ b.2.lt)) nofun
   · exact absurd (b.2.unique (a.2 _ b.2.lt)) nofun
   · exact absurd (a.2.unique (b.2 _ a.2.lt)) nofun
-  · rw [(first_unique a.1 a.2 b.1 b.2 nofun nofun).1]
-  · exact absurd (first_unique a.1 a.2 b.1 b.2 nofun nofun).2 nofun
+  · rw [(a.1.first_unique a.2 b.1 b.2 nofun nofun).1]
+  · exact absurd (a.1.first_unique a.2 b.1 b.2 nofun nofun).2 nofun
   · exact absurd (a.2.unique (b.2 _ a.2.lt)) nofun
-  · exact absurd (first_unique a.1 a.2 b.1 b.2 nofun nofun).2 nofun
-  · rw [(first_unique a.1 a.2 b.1 b.2 nofun nofun).1]
+  · exact absurd (a.1.first_unique a.2 b.1 b.2 nofun nofun).2 nofun
+  · rw [(a.1.first_unique a.2 b.1 b.2 nofun nofun).1]
 
 theorem assumeA_unique {g m x y} (a : AssumeA g m x) (b : AssumeA g m y) : x = y := by
   obtain ⟨c, r, h⟩ := a
   obtain ⟨d, s, k⟩ := b
   cases Except.ok.inj (r.symm.trans s)
-  exact h.unique k
+  exact GivesBy.unique h k
+
+theorem assumeU_unique {g m x y} (a : AssumeU g m x) (b : AssumeU g m y) : x = y := by
+  obtain ⟨c, r, h⟩ := a
+  obtain ⟨d, s, k⟩ := b
+  cases Except.ok.inj (r.symm.trans s)
+  exact GivesBy.unique h k
+
+/-- An entry without a verdict, after entries that are true, leaves the list without a result. -/
+theorem BeforeBy.unverified {ans as i a g} (before : BeforeBy ans as i) (here : as[i]? = some a)
+    (gap : ans a = .gap g) : ∀ o, ¬ GivesBy ans as o := by
+  have none : ∀ v, ¬ AtBy ans as i v := by
+    rintro v ⟨b, hb, e⟩
+    cases here.symm.trans hb
+    cases gap.symm.trans e
+  have inside := (List.getElem?_eq_some_iff.mp here).1
+  have stops : ∀ {j v}, BeforeBy ans as j → AtBy ans as j v → v ≠ .holds → False := by
+    intro j v first at_ bad
+    rcases Nat.lt_trichotomy i j with h | rfl | h
+    · exact none _ (first i h)
+    · exact none _ at_
+    · exact bad (at_.unique (before j h))
+  intro o h
+  cases o with
+  | assumptionsChecked => exact none _ (h.2 i inside)
+  | assumptionFalse => exact stops h.1 h.2 nofun
+  | assumptionFault => exact stops h.1 h.2 nofun
+
+/-! ## What the evaluator finds is what the source means -/
+
+theorem AtBy.mono {ans ans' as i v} (h : ∀ a v, ans a = .verdict v → ans' a = .verdict v) (k : AtBy ans as i v) :
+    AtBy ans' as i v := by
+  obtain ⟨a, here, is⟩ := k
+  exact ⟨a, here, h a v is⟩
+
+theorem GivesBy.mono {ans ans' as o} (h : ∀ a v, ans a = .verdict v → ans' a = .verdict v)
+    (k : GivesBy ans as o) : GivesBy ans' as o := by
+  cases o with
+  | assumptionsChecked => exact ⟨k.1, fun j hj => (k.2 j hj).mono h⟩
+  | assumptionFalse => exact ⟨fun j hj => (k.1 j hj).mono h, k.2.mono h⟩
+  | assumptionFault => exact ⟨fun j hj => (k.1 j hj).mono h, k.2.mono h⟩
+
+theorem AssumeContext.answer_meant {c : AssumeContext} {a v} (h : c.answer a = .verdict v) :
+    c.answerU a = .verdict v := by
+  unfold AssumeContext.answer at h
+  unfold AssumeContext.answerU
+  rcases eval_under (p := c.prog) (n := budget) (env := []) (e := .call a.pred []) with ⟨g, k⟩ | k
+  · rw [k] at h
+    cases h
+  · rw [← k]
+    exact h
+
+/-- **Agreement.** A result under the budgets is the result that the source means, a failure at its place included. -/
+theorem AssumeA.meant {g m out} (h : AssumeA g m out) : AssumeU g m out := by
+  obtain ⟨c, r, k⟩ := h
+  exact ⟨c, r, GivesBy.mono (fun _ _ => AssumeContext.answer_meant) k⟩
 
 /-! ## The loop of the engine -/
 
@@ -228,6 +306,7 @@ theorem AssumeContext.scan_sound {c : AssumeContext} : ∀ {as k done r}, c.assu
     | some o => c.Gives o
   | [], k, done, r, all, len, before, h => by
     cases h
+    show c.Before c.assumptions.length
     rw [all, List.append_nil, len]
     exact before
   | a :: as, k, done, r, all, len, before, h => by
@@ -298,29 +377,14 @@ theorem AssumeContext.scan_fault {c : AssumeContext} : ∀ {as k}, c.scan k as �
 
 /-- **A gap is no result.** Whether it is fuel, a budget or a construct without a meaning, no outcome holds. -/
 theorem AssumeContext.unverified {c : AssumeContext} {i a g} (before : c.Before i)
-    (here : c.assumptions[i]? = some a) (gap : c.answer a = .gap g) : ∀ o, ¬ c.Gives o := by
-  have none : ∀ v, ¬ c.At i v := by
-    rintro v ⟨b, hb, e⟩
-    cases here.symm.trans hb
-    cases gap.symm.trans e
-  have inside := (List.getElem?_eq_some_iff.mp here).1
-  have stops : ∀ {j v}, c.Before j → c.At j v → v ≠ .holds → False := by
-    intro j v first at_ bad
-    rcases Nat.lt_trichotomy i j with h | rfl | h
-    · exact none _ (first i h)
-    · exact none _ at_
-    · exact bad (at_.unique (before j h))
-  intro o h
-  cases o with
-  | assumptionsChecked => exact none _ (h.2 i inside)
-  | assumptionFalse => exact stops h.1 h.2 nofun
-  | assumptionFault => exact stops h.1 h.2 nofun
+    (here : c.assumptions[i]? = some a) (gap : c.answer a = .gap g) : ∀ o, ¬ c.Gives o :=
+  BeforeBy.unverified before here gap
 
 /-- The loop and the meaning agree: it gives exactly the outcomes that hold. -/
 theorem AssumeContext.judge_iff {c : AssumeContext} {o} : c.judge = .ok o ↔ c.Gives o := by
   refine ⟨judge_sound, fun h => ?_⟩
   cases e : c.judge with
-  | ok o' => rw [(judge_sound e).unique h]
+  | ok o' => rw [GivesBy.unique (judge_sound e) h]
   | fault =>
     unfold AssumeContext.judge at e
     split at e
@@ -799,7 +863,7 @@ theorem readA_stateless {g m c} (h : readA g m = .ok c) : ∀ d, readC g m ≠ .
   simp [stateless, name] at this
 
 /-- So a result here excludes every verdict about states, steps and refinements, in any scope. -/
-theorem assumeA_stateless {g m out} (h : AssumeA g m out) :
+theorem assumeU_stateless {g m out} (h : AssumeU g m out) :
     (∀ scope, ¬ SafeC g m scope) ∧ (∀ scope tr f, ¬ ViolationC g m scope tr f) ∧
     (∀ scope, ¬ SafeS g m scope) ∧ (∀ scope tr f, ¬ ViolationS g m scope tr f) ∧
     (∀ route scope, ¬ SafeR g m route scope) ∧ ∀ route scope tr f, ¬ ViolationR g m route scope tr f := by
@@ -809,5 +873,11 @@ theorem assumeA_stateless {g m out} (h : AssumeA g m out) :
     fun _ ⟨_, b, _⟩ => none _ (boundC_of_boundS b).1, fun _ _ _ ⟨_, b, _⟩ => none _ (boundC_of_boundS b).1,
     fun _ _ ⟨_, b, _⟩ => none _ (boundC_of_boundS (boundS_of_boundR b)).1,
     fun _ _ _ _ ⟨_, b, _⟩ => none _ (boundC_of_boundS (boundS_of_boundR b)).1⟩
+
+theorem assumeA_stateless {g m out} (h : AssumeA g m out) :
+    (∀ scope, ¬ SafeC g m scope) ∧ (∀ scope tr f, ¬ ViolationC g m scope tr f) ∧
+    (∀ scope, ¬ SafeS g m scope) ∧ (∀ scope tr f, ¬ ViolationS g m scope tr f) ∧
+    (∀ route scope, ¬ SafeR g m route scope) ∧ ∀ route scope tr f, ¬ ViolationR g m route scope tr f :=
+  assumeU_stateless h.meant
 
 end F0.V11

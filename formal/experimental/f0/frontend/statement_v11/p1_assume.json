@@ -37,6 +37,7 @@
   "Surface.Syntax": "reused-P0",
   "V11Admit": "new",
   "V11Assume": "new",
+  "V11AssumeEval": "new",
   "V11Constrain": "new",
   "V11Core": "new",
   "V11Elab": "new",
@@ -149,7 +150,7 @@
   },
   "formal/experimental/f0/frontend/statement_v11/AssumeStatementV11.lean": {
    "group": "new",
-   "sha256": "11e70810310d148a91a3570a48a1d99e9ce2e6a4de46b9ada87e518818af14dc"
+   "sha256": "bf56f0457d11dfbffebe9793b088d6c23fd2ee4382ffe01c474bdba35eee54b0"
   },
   "formal/experimental/f0/frontend/statement_v11/RefineStatementV11.lean": {
    "group": "new",
@@ -169,7 +170,11 @@
   },
   "formal/experimental/f0/frontend/v11/V11Assume.lean": {
    "group": "new",
-   "sha256": "acd4050164932b458337451f434fd80c7f247b3a509aef4db2cee03da13c3cff"
+   "sha256": "f1bcc2e465980bdb8e73d347aba1db3d4cb790e9e34a51459578508b96422807"
+  },
+  "formal/experimental/f0/frontend/v11/V11AssumeEval.lean": {
+   "group": "new",
+   "sha256": "e9e170677f122c161658e1ba063b02ce4bc74cf06c8be4eee7abb23ad9e3c2bf"
   },
   "formal/experimental/f0/frontend/v11/V11Constrain.lean": {
    "group": "new",

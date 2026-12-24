@@ -1,5 +1,5 @@
 import V11RefineQuote
-import V11Assume
+import V11AssumeRules
 
 /-!
 # Quoting models without states
@@ -71,6 +71,69 @@ elab "body% " path:str model:str i:num "[" picks:num,* "]" : term => do
 elab "values% " path:str model:str i:num "[" picks:num,* "]" start:num count:num : term => do
   let q ← quantifierFile path.getString model.getString i.getNat (numbers picks)
   return toExpr ((q.values.drop start.getNat).take count.getNat)
+
+/-! ## Comprehensions of a function
+
+A proof by `sift` needs the filter and the columns as literals. `f` is a place in the table of functions, and
+`picks` are places of the entries that are filled in, one for each key from the first on. -/
+
+/-- The first comprehension in `e` that no binder is around, with its fuel. -/
+def collectIn : Nat → Core → Option (Nat × Core × Core)
+  | n, .collect d b => some (n, d, b)
+  | n + 1, .op _ es => es.findSome? (collectIn n)
+  | _, _ => none
+
+def collectFile (path model : String) (f fuel : Nat) : TermElabM (AssumeContext × Nat × Core × Core) := do
+  let c ← assumeContextFile path model
+  let some b := nth c.prog.funcs f | throwError "no such function"
+  let some (n + 1, d, b) := collectIn fuel b | throwError "no comprehension in function {f}"
+  return (c, n, d, b)
+
+/-- The columns of the comprehension over tables in a function. -/
+def columnsFile (path model : String) (f : Nat) : TermElabM (List (List V)) := do
+  let (c, n, d, _) ← collectFile path model f budget
+  let .op .maps [ks, vs] := d | throwError "no tables in function {f}"
+  match evalU c.prog n [] ks, evalU c.prog n [] vs with
+  | .ok (.list ks), .ok (.list vs) => return columnsOf ks vs
+  | _, _ => throwError "keys and values of function {f}"
+
+/-- The body of the comprehension in a function, which gives a list for each element of the domain. -/
+elab "keep% " path:str model:str f:num : term => do
+  let (_, _, _, b) ← collectFile path.getString model.getString f.getNat budget
+  return toExpr b
+
+/-- Its domain. -/
+elab "comprehended% " path:str model:str f:num : term => do
+  let (_, _, d, _) ← collectFile path.getString model.getString f.getNat budget
+  return toExpr d
+
+/-- An operand of the operator that a function is. -/
+elab "operand% " path:str model:str f:num i:num : term => do
+  let c ← assumeContextFile path.getString model.getString
+  let some (.op _ es) := nth c.prog.funcs f.getNat | throwError "function {f.getNat} is no operator"
+  let some e := es[i.getNat]? | throwError "no such operand"
+  return toExpr e
+
+/-- The entries of the key at place `i`. -/
+elab "column% " path:str model:str f:num i:num : term => do
+  let some column := (← columnsFile path.getString model.getString f.getNat)[i.getNat]? | throwError "no such key"
+  return toExpr column
+
+/-- The entry at place `j` of the key at place `i`. -/
+elab "entry% " path:str model:str f:num i:num j:num : term => do
+  let columns ← columnsFile path.getString model.getString f.getNat
+  let some entry := columns[i.getNat]?.bind (·[j.getNat]?) | throwError "no such entry"
+  return toExpr entry
+
+/-- What the comprehension keeps of the tables that start with the picked entries. `fuel` is that of the body of the
+function. -/
+elab "kept% " path:str model:str f:num fuel:num "[" picks:num,* "]" : term => do
+  let (c, n, _, b) ← collectFile path.getString model.getString f.getNat fuel.getNat
+  let columns ← columnsFile path.getString model.getString f.getNat
+  let picked := (columns.zip (numbers picks)).filterMap fun (column, i) => column[i]?
+  match sift (fun t => evalU c.prog n [t] b) (columns.drop picked.length) picked with
+  | .ok xs => return toExpr xs
+  | _ => throwError "a fault or a gap"
 
 /-- The function at place `i` of the list, in the table. -/
 elab "pred% " path:str model:str i:num : term => do
