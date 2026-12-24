@@ -159,8 +159,9 @@ The registry chooses which proof is attempted. It never says what the model
 means. The theorem is about the graph that the binary parsed, without the hint,
 and the audit works out the claim and the eligibility from the inputs again.
 
-* The binary checks consent, loads and compiles the model, and sends the graph of
-  the hint beside that of the source. It runs neither `init` nor a search.
+* The binary loads and compiles the model, and sends the graph of the hint and the
+  consent beside the graph of the source. It runs neither `init` nor a search.
+  `Select` and `check.py` check the consent.
 * `Propose` writes `sym.json` and there is no `cert.json`. The packet has the
   strategy `symbolic` and no states. If a job has both files, or a replay has
   none, the audit refuses it.
@@ -312,7 +313,8 @@ The CLI parses files directly.
   [shared names](../canonical/README.md#shared-names-v101).
 * **Registered mutants.** `simple::eight` gets a row for its own text and for three
   changed ones. With a weaker invariant or a publish that writes 0 it is
-  unverified, `no symbolic ...`. With a read from the other neighbour it is the
+  unverified, `no symbolic ...`, and the kernel rejects the certificate of the
+  unchanged source for it. With a read from the other neighbour it is the
   same ring the other way round, and it is proved like the unchanged source.
 * **Past the cap without a row.** Copies of `simple` with N = 8 and of `stock_ledger`
   with 70,000 units, whose text no row matches, get `limit: state count`.
@@ -332,66 +334,42 @@ No control issues a receipt.
 
 ## Measured results
 
-**These results are those of `7820a257d`, before the cap became 2,000 states and before
-v1.1 admitted more models.** The default limit was 20,000 then. The corpus was not
-run again. 20 of the 148 conclusions are closures of more than 2,000 states,
-which this version leaves unverified. The [merged ledger](../ledger/README.md)
-keeps them and marks them `kept`. What the CLI concludes about the models
-admitted since is not measured.
-
-The CLI reaches 148 conclusions on the 294 identities, up from 144. Six models
-were not run to the end, so 288 have a result. The run used the default limits.
-"The ledgers" below are those of Wave 8.
+The CLI reaches 178 conclusions on the 294 identities. This is a run of
+`2a30d4940` with the default limits, and no model was left out.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 27 |
-| verified-full-constrained | 3 |
-| verified-projected | 94 |
-| refuted | 24 |
-| unverified | 140 |
-| not-run | 6 |
+| verified-full | 28 |
+| verified-full-constrained | 2 |
+| verified-projected | 111 |
+| refuted | 37 |
+| unverified | 116 |
 
-The four new conclusions are closures from the engine's state set:
+All 178 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md).
+Ten are symbolic proofs, 18 are about models with constraints. The ordinary
+check by the same binary agrees with 174: 141 outright, 30 where it fails a
+setting that the result lists as omitted, and 3 where it counts fewer states
+because it reduces by symmetry. It was not asked about the other four, the
+models of `ewd998`, whose states are over a million or were never counted.
 
-| Model | States | Minutes | In a ledger |
-| --- | ---: | ---: | --- |
-| `coffee_can::hundred_beans` | 5,150 | 6 | yes |
-| `braf::braf` | 6,376 | 64 | no |
-| `bcast_byz::four` | 14,424 | 82 | no |
-| `allocator_implementation::three_clients` | 17,701 | 41 | no |
+The ledger has 221 outcomes. The other 43 have no conclusion here:
 
-The two ledgers together have 156 outcomes. The CLI reaches 145 of them, and the
-three above that neither has. All 145 equal the ledgers. The ordinary check by
-the same binary agrees with all 148: 124 outright, 19 where it fails a setting
-that the result lists as omitted, and 5 where it counts fewer states because it
-reduces by symmetry. The other 11 outcomes of the ledgers are missing for
-three reasons:
-
+* 38 are closures of more than 2,000 states, which this version does not replay.
+  The ledger marks them `kept`.
 * Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
-* `chameneos::four` and `stale_shrink::patient_waits_twice` have more than
-  20,000 states, so the default limit stops them.
-* `history_read_index::flat`, `quicksort::three_values`, `stale_shrink::patient`,
-  `vote_proof::three_acceptors` and `voting::three_ballots` were not run to the
-  end. The sweep was stopped here, because large closures take from minutes to
-  more than an hour each. `v11_cert` proves all five, but whether the CLI does is not
-  measured.
+* `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
+  loading it in pieces, which the CLI does not do.
 
-The sixth model that was not run to the end is `flash_with_mutex::mc`, with 8,096
-states. No ledger decides it. These six have the status `not-run` in
-[corpus.tsv](corpus.tsv), which is not a result of the CLI.
+The unverified identities comprise 83 state limits, 23 unsupported sources, 7
+engine refusals, 2 resource limits and 1 timeout. Another run on a quiet host
+might decide the timeout, `coffee_can::three_thousand_beans`, differently.
 
-146 conclusions are v1.1 claims. In that run `simple::five` and
-`real_time_hour_clock::mc` used a symbolic rule and v1.0.1. They no longer do,
-see [below](#the-two-former-v101-models). [corpus.tsv](corpus.tsv) still has the old rows. Eleven conclusions are about models with
-constraints. In the v1.1 ledger four counterexamples rest on an engine trace,
-because the search alone passes its budget.
+The last measurement, of `7820a257d` with a limit of 20,000 states, had 148
+conclusions. 20 of them were closures over the present cap and are gone. The
+other 128 have the same status, and 50 are new.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
-`order_pipeline::unchecked_discount`. No verdict flipped. The unverified
-identities comprise 89 unsupported sources, 41 state limits, 7 engine refusals,
-2 timeouts and 1 memory limit. The ledgers have no outcome for the models that
-timed out or ran out of memory.
+`order_pipeline::unchecked_discount`. No verdict flipped.
 
 ### Latency
 
@@ -399,8 +377,9 @@ timed out or ran out of memory.
 the one minute load average was mostly above 100 and at times above 300. Compare the two sides of a pair,
 not these times with those of another run or an earlier version of this file.
 
-The warm rows are a paired run. For each of the 47 reviewed models the CLI at
-5e0f8e4c4 and this one ran back to back, one process tree at a time, with the
+The comparisons of this section and the next are older than the sweep above. "This
+version" is the one that introduced what is compared. The warm rows are a paired
+run. For each of the 47 reviewed models the CLI at 5e0f8e4c4 and this one ran back to back, one process tree at a time, with the
 order alternating. Both binaries have the optimized profile.
 
 | Warm, paired | p50 seconds | p95 seconds | Sum seconds |
@@ -461,22 +440,11 @@ needs 2 and 8:
 | `bakery::two_procs` | verified-full | 134.3 | 225.6 |
 | `ewd998::five` | verified-projected | 728.6 | 1242.9 |
 
-#### The two former v1.0.1 models
 
-Both now have a v1.1 claim, and the corpus has no other model that could get a
-v1.0.1 one. A rule needs a model past the cap that the v1.0.1 reader accepts. Of
-the 83 corpus models past the cap it reads 10, and no rule applies to those.
-`ba7cbc8d0` and this version ran in turn, twice each, at a load of 66 to 77, with
-a warm library. Each cell has both runs:
+#### Cold and warm in the last sweep
 
-| Model | States | `ba7cbc8d0`, seconds | This version, seconds | CPU before | CPU now |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `simple::five` | 723 | 4.6, 4.2 | 25.5, 19.7 | 3.1, 3.0 | 66.6, 67.7 |
-| `real_time_hour_clock::mc` | 216 | 5.1, 3.9 | 8.1, 8.7 | 3.5, 3.4 | 10.5, 10.5 |
-
-This is the price of replaying every state. Symbolic induction in v1.1 should
-win it back.
-
-A cold run, which builds the library first, had a p50 of 308.5 seconds and a
-p95 of 427.0, with several models at a time beside other work. Cold and warm results were
-identical for all 47.
+The sweep above took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
+warm p50 of 4.9 seconds and a p95 of 11.1. A cold run, which builds the library
+first, had a p50 of 100.0 seconds and a p95 of 206.8, with four models at a time.
+Before the v1.0.1 rules and their modules were deleted it was 308.5 and 427.0, at another load.
+Cold and warm results were identical for all 47.

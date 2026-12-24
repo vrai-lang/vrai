@@ -77,7 +77,7 @@ spock/specs/acp_sb.spock	decision_reached_no_fault	loaded	projected	fairness@3,p
 spock/specs/acp_sb.spock	abort_implies_no_vote	violation	projected	fairness@3	-	8	3	search	false:0	-	-	1	122	17.0	2	-
 spock/specs/acp_sb.spock	ac5	loaded	projected	fairness@3,properties@4	-	8	-	search	-	-	-	1	-	9.6	1	large 9002
 spock/specs/allocator_implementation.spock	three_clients	loaded	projected	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	-	1	-	search	-	-	-	1	-	14.3	1	large 9002
-spock/specs/alternating_bit.spock	two_data	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: unsupported destructuring
+spock/specs/alternating_bit.spock	two_data	safe	projected	fairness@6,properties@7,refines@8:spock/specs/ab_correctness.spock#main:State::as_correctness	constraints@5	8	240	search	-	-	-	2	786	85.7	2	-
 spock/specs/async_termination_detection.spock	four	safe	projected	fairness@4,properties@8	constraints@7	17	4097	search	-	-	-	128	43735	1105.6	2	-
 spock/specs/asynch_interface.spock	three_data	safe	full	-	-	6	12	search	-	safe	proved	1	4	11.3	3	-
 spock/specs/bakery.spock	two_procs	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	search timeout
@@ -128,8 +128,8 @@ spock/specs/dining_philosophers_pcal.spock	five	safe	projected	properties@5,fair
 spock/specs/disruptor_mpmc.spock	mpmc	loaded	projected	fairness@9	constraints@8	1	-	search	-	-	-	1	-	6.7	1	large 9001
 spock/specs/disruptor_mpmc.spock	mpmc_liveliness	loaded	projected	properties@9,fairness@10	constraints@8	1	-	search	-	-	-	1	-	5.9	1	large 9002
 spock/specs/disruptor_spmc.spock	spmc	safe	projected	properties@9,fairness@10	constraints@8	1	8496	search	-	-	-	128	72297	8020.3	2	-
-spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: declaration
-spock/specs/dst/spock_check_dst.spock	spock_check_dst	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: declaration
+spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	loaded	projected	step_properties@3	-	1	-	search	-	-	-	1	-	8.8	1	large 2001
+spock/specs/dst/spock_check_dst.spock	spock_check_dst	loaded	projected	step_properties@3	-	1	-	search	-	-	-	1	-	9.1	1	large 2002
 spock/specs/echo.spock	three_nodes	safe	full	-	-	1	75	search	-	-	-	1	354	16.5	2	-
 spock/specs/elevator.spock	safety_small	safe	projected	fairness@7	-	64	4122	search	-	-	-	64	29093	2247.8	2	-
 spock/specs/elevator.spock	liveness_medium	safe	projected	properties@7,fairness@8	-	64	4122	search	-	-	-	64	28385	2888.1	2	-
@@ -144,8 +144,8 @@ spock/specs/ewd998.spock	small_live	loaded	projected	fairness@5,inductive@8,prop
 spock/specs/ewd998.spock	four	loaded	projected	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1024	-	search	-	-	-	1	-	48.7	1	large 9003
 spock/specs/ewd998.spock	five	loaded	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	5120	-	search	-	-	-	1	-	163.0	1	large 9007
 spock/specs/ewd998.spock	six	resource	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	24576	-	search	-	-	-	1	-	202.1	0	Data: kernel memory
-spock/specs/ewd998_chan.spock	three	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: nested pattern
-spock/specs/ewd998_chan.spock	trace	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: nested pattern
+spock/specs/ewd998_chan.spock	three	loaded	projected	fairness@9,refines@10:spock/specs/ewd998.spock#main:State::as_ewd998	constraints@8	192	-	search	-	-	-	1	-	112.8	1	large 2003
+spock/specs/ewd998_chan.spock	trace	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: unknown: log
 spock/specs/ewd998_pcal.spock	three	loaded	projected	fairness@9,refines@10:spock/specs/ewd998.spock#safety:State::as_ewd998	constraints@8	8	-	search	-	-	-	1	-	33.1	1	large 9001
 spock/specs/fair_recovery.spock	plant	safe	full	-	-	1	4	search	-	safe	proved	1	2	24.7	3	-
 spock/specs/fair_recovery.spock	ordinary	safe	projected	properties@3	-	1	4	search	-	safe	proved	1	1	25.6	3	-
@@ -183,15 +183,15 @@ spock/specs/history_read_index.spock	flat	loaded	full	-	-	1	-	search	-	-	-	1	-	6
 spock/specs/hour_clock.spock	hc	safe	full	-	-	12	12	search	-	safe	proved	1	5	24.5	3	-
 spock/specs/hour_clock.spock	hc2	safe	projected	step_properties@2	-	12	12	search	-	safe	proved	1	4	16.8	3	-
 spock/specs/hour_clock.spock	live	safe	projected	fairness@2,properties@3	-	12	12	search	-	safe	proved	1	3	17.0	3	-
-spock/specs/huang.spock	five	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: reserved name
+spock/specs/huang.spock	five	loaded	projected	properties@6,fairness@7	constraints@5	1	-	search	-	-	-	1	-	17.0	1	large 2006
 spock/specs/increment_abstract.spock	two_threads	safe	full	-	-	1	4	search	-	safe	proved	1	1	15.2	3	-
 spock/specs/increment_locked.spock	two_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	1	9	search	-	-	-	1	5	17.7	2	-
 spock/specs/increment_racy.spock	two_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	-	1	13	search	-	safe	proved	1	5	27.9	3	-
 spock/specs/increment_seq.spock	seq_threads	safe	projected	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	1	9	search	-	-	-	1	5	18.6	2	-
 spock/specs/inner_sequential.spock	mc	safe	projected	properties@9,fairness@10	constraints@8	8	3528	search	-	-	-	64	28324	3460.2	2	-
 spock/specs/inner_serial.spock	mc	loaded	projected	properties@9,fairness@10	constraints@8	4	-	search	-	-	-	1	-	25.1	1	search timeout
-spock/specs/internal_memory.spock	two_procs	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: duplicate declaration
-spock/specs/internal_memory.spock	live	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: duplicate declaration
+spock/specs/internal_memory.spock	two_procs	loaded	full	-	-	8	-	search	-	-	-	1	-	18.0	1	large 2001
+spock/specs/internal_memory.spock	live	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: invalid or unsupported: properties
 spock/specs/key_value_store.spock	small	loaded	full	-	-	1	-	search	-	-	-	1	-	24.0	1	large 9004
 spock/specs/key_value_store.spock	medium	loaded	projected	symmetry@6	-	1	-	search	-	-	-	1	-	23.0	1	large 9001
 spock/specs/kvstore.spock	three_keys	safe	full	-	-	1	2641	search	-	-	-	8	5122	991.1	2	-
@@ -203,7 +203,7 @@ spock/specs/lock_hs.spock	two_procs	safe	projected	inductive@3,refines@4:spock/s
 spock/specs/lost_update.spock	two_procs	violation	full	-	-	1	5	search	false:0	violation	proved	1	7	43.8	3	-
 spock/specs/lost_update.spock	one_proc	safe	full	-	-	1	3	search	-	safe	proved	1	2	42.3	3	-
 spock/specs/majority.spock	three_values	safe	projected	fairness@6	-	1092	2733	search	-	-	-	32	10777	1082.1	2	-
-spock/specs/mc_reachability.spock	graph_7	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: unsupported destructuring
+spock/specs/mc_reachability.spock	graph_7	loaded	projected	fairness@6,properties@7	-	1	-	search	-	-	-	1	-	20.5	1	large 2002
 spock/specs/missionaries_and_cannibals.spock	three_each	violation	full	-	-	1	12	search	false:0	-	-	1	69	30.8	2	-
 spock/specs/multi_paxos.spock	small	loaded	projected	symmetry@8	-	1	-	search	-	-	-	1	-	67.8	1	large 9002
 spock/specs/multi_paxos.spock	mc	loaded	projected	symmetry@8	-	1	-	search	-	-	-	1	-	42.6	1	large 9002
@@ -273,8 +273,8 @@ spock/specs/stones.spock	forty_pounds	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: i
 spock/specs/sums_even.spock	mc	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: init
 spock/specs/sync_termination_detection.spock	seven	safe	projected	fairness@4,properties@7	-	129	129	search	-	-	-	1	326	209.7	2	-
 spock/specs/tcommit.spock	three_rms	safe	full	-	-	1	34	search	-	safe	proved	2	25	97.5	3	-
-spock/specs/tcp.spock	two_peers	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: restricted: step_constraints
-spock/specs/tlcmc.spock	graph_7	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: unsupported destructuring
+spock/specs/tcp.spock	two_peers	safe	projected	properties@5,fairness@8	constraints@6,step_constraints@7	2	1182	search	-	-	-	64	34263	2006.3	2	-
+spock/specs/tlcmc.spock	graph_7	loaded	projected	properties@13,fairness@14,refines@15:spock/specs/mc_reachability.spock#main:State::as_mcr	-	1	-	search	-	-	-	1	-	40.9	1	large 2001
 spock/specs/token_ring.spock	six	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: set budget
 spock/specs/transitive_closure.spock	up_to_three	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	gap: init
 spock/specs/two_phase.spock	three_rms	safe	full	-	-	1	288	search	-	-	-	1	292	116.6	2	-
@@ -288,8 +288,8 @@ spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/spec
 spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	1	4197	search	-	-	-	64	39479	4740.4	2	-
 spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	1	4199	search	-	-	-	64	40921	2499.5	2	-
 spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	1	4199	search	-	-	-	128	43354	5071.7	2	-
-spock/specs/write_through_cache.spock	two_procs	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: duplicate declaration
-spock/specs/write_through_cache.spock	live	refused	-	-	-	-	-	-	-	-	-	1	-	0.0	0	admission: modules: duplicate declaration
+spock/specs/write_through_cache.spock	two_procs	loaded	projected	refines@8:spock/specs/internal_memory.spock#main:State::as_internal	-	2	-	search	-	-	-	1	-	40.7	1	large 2001
+spock/specs/write_through_cache.spock	live	loaded	projected	fairness@7,refines@8:spock/specs/internal_memory.spock#live:State::as_internal,refines@8:spock/specs/internal_memory.spock#live_each:State::as_internal	-	2	-	search	-	-	-	1	-	39.1	1	large 2001
 spock/specs/yo_yo.spock	five_nodes	safe	projected	step_properties@5,properties@6,fairness@7	-	1	60	search	-	-	-	1	546	68.8	2	-
 spock/specs/yo_yo_pruning.spock	five_nodes	safe	projected	properties@5,fairness@6	-	1	102	search	-	-	-	4	1742	174.6	2	-
 spock/specs/yo_yo_pruning.spock	all_graphs	resource	projected	properties@5,fairness@6	-	728	-	search	-	-	-	1	-	189.9	0	Data: kernel memory

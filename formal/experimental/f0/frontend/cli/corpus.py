@@ -37,6 +37,8 @@ ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
 CURRENT = ledger("ledger/coverage.tsv")
+# The ordinary check lists every state. A symbolic proof may be of a model with more than this.
+SEARCHABLE = 1_000_000
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
         "refuted": 1, "unverified": 15}
 
@@ -59,7 +61,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
         assert result["reason"] and set(result) == {"status", "scope", "reason"}
     else:
         assert (result["engine"], result["semantics"]) in (
-            ("finite", "v1.1"), ("induction", "v1.0.1"))
+            ("finite", "v1.1"), ("induction", "v1.1"))
     row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
@@ -107,7 +109,8 @@ def expected(key: Key) -> dict | None:
     found = dict(scope=row["scope"], omitted=omitted, constraints=settings(row["constraints"])[0], pending=pending)
     full = "verified-full-constrained" if found["constraints"] else "verified-full"
     status = "refuted" if failure else full if found["scope"] == "full" else "verified-projected"
-    return dict(found, status=status, failure=failure, states=int(row["states"]))
+    # A symbolic proof counts no states, so there may be only a bound, or none.
+    return dict(found, status=status, failure=failure, states=int(row["states"]) if row["states"].isdigit() else None)
 
 
 def refused(result: dict) -> bool:
@@ -140,6 +143,8 @@ def stock(key: Key, result: dict) -> str:
         assert answer["outcome"]["kind"] == "error" and proc.returncode, (key, answer)
         return "engine refuses"
     want = expected(key)
+    if result["engine"] == "induction" and not (want and want["states"] and want["states"] <= SEARCHABLE):
+        return "symbolic, too large for the ordinary check"
     omitted = result.get("scope", {"omitted": []})["omitted"]
     row.update(outcome="violation" if result["status"] == "refuted" else "safe",
                exclusions=",".join(f"{name}@{pos}" for name, pos in omitted) or "-")

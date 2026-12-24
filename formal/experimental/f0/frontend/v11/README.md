@@ -6,32 +6,34 @@ state constraints, which was in `../constraints`. Here v1.0 means the current re
 asks first. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
 certificate.
 
-The [ledger](v11_coverage.tsv) covers all 294 identities. **199 have a
+The [ledger](v11_coverage.tsv) covers all 294 identities. **201 have a
 kernel-verified outcome, 48 of them Full**, up from 52 and 13 in v1.0. All 52
 v1.0 outcomes are unchanged, and each has a proof that the two versions agree.
 
 | Outcome | v1.0 Full | v1.0 Projected | v1.1 Full | v1.1 Projected |
 | --- | ---: | ---: | ---: | ---: |
-| Safe | 11 | 36 | 36 | 124 |
+| Safe | 11 | 36 | 36 | 126 |
 | Violation | 2 | 3 | 12 | 27 |
-| Total | 13 | 39 | 48 | 151 |
+| Total | 13 | 39 | 48 | 153 |
 
-18 of them are for models with state constraints, and 5 rest on a trace that
+20 of them are for models with constraints, one with a step constraint, and 5 rest on a trace that
 the Rust engine proposed and the kernel replayed.
 
-Of the other 95, 50 only load, 6 exhaust Lean's memory or stack while loading,
-and 39 are refused, two of those because reading them passed the time limit.
+Of the other 93, 59 only load, 6 exhaust Lean's memory or stack while loading,
+and 28 are refused, two of those because reading them passed the time limit.
 None of these has a verdict. `barriers::six` and the two `dijkstra_mutex`
 models only load: they have more states than the search visits.
 
-The time limits are wall time, and this run shared a busy machine. 8 of the 50
+The time limits are wall time, and this run shared a busy machine. 8 of the 59
 that only load ran out of search time before they reached the state limit. Two modules,
 the `Proof` of `voting::three_ballots` and the `States` of
 `disruptor_spmc::spmc`, exceeded the 600 s proof limit. They were compiled again
 with the same command and no time limit, and took 126 s and 218 s of CPU time.
 
-Every root is audited: 199 results, 199 claims, 52 agreements and 50 loads. No
-outcome disagrees with the Rust engine. It matches 158 outright. In 31 more it
+Every root is audited: 201 results, 201 claims, 52 agreements and 59 loads. The
+13 rows that the second linker, step constraints and `Rational` were meant for
+are from a later run than the rest. No
+outcome disagrees with the Rust engine. It matches 160 outright. In 31 more it
 fails a property that the row's scope excludes, and in 6 it counts fewer states
 because it reduces by symmetry. It refuses the last four: `escrow_ghost.spock`
 for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
