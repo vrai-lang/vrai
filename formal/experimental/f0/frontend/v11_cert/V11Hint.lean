@@ -58,7 +58,7 @@ def writeTable (graph model engine : String) : IO UInt32 := do
   for v in sample do
     if let .ok (_, none) := p.look v then clean := clean + 1
   IO.println s!"scope\t{scopeText p.scope}"
-  IO.println s!"constraints\t{String.intercalate "," (c.filters.map fun k => s!"{k.setting.1}@{k.setting.2}")}"
+  IO.println s!"constraints\t{settings c}"
   IO.println s!"table\t{states.length}\t{p.starts.length}\t{((← IO.monoMsNow) - begin_ + 1) * 1000 / sample.length}"
   unless clean == sample.length do throw (.userError "a sampled state is not clean")
   return 0
@@ -67,6 +67,8 @@ where
     match readC (← graphFile graph) model with
     | .ok c => pure c
     | .error _ => throw (.userError "the model does not load")
+  settings (c : Context) : String := String.intercalate "," <|
+    c.constraints.map fun k => s!"{k.source.setting.1}@{k.source.setting.2}"
   scopeText : F0.Canonical.Coverage → String
     | .full => "-"
     | .projected excluded pending =>
@@ -82,16 +84,17 @@ def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := d
   let all := build (← certificate "cert.json").states
   let seats := number 0 1 all
   let index := Std.TreeMap.ofList seats V.cmp
-  let seat (w : V) : IO Nat := match index.get? w with
-    | some n => pure n
-    | none => if !c.filters.isEmpty && outside c w then pure 0
+  -- A step constraint can stop a step to a state of the table, so slot 0 depends on the source.
+  let seat (from_ : Option V) (w : V) : IO Nat := match index.get? w, c.steps.isEmpty || admitted c from_ w with
+    | some n, true => pure n
+    | _, _ => if !c.constraints.isEmpty && outside c from_ w then pure 0
       else throw (.userError "a successor is outside the engine's state set")
   let hint (v : V) : IO (List Nat) := match p.look v with
-    | .ok (ws, none) => ws.mapM seat
+    | .ok (ws, none) => ws.mapM (seat (some v))
     | .ok (_, some _) => throw (.userError "a state fails")
     | _ => throw (.userError "a state has a gap")
   if first == 0 then
-    IO.FS.writeFile "starts.json" (toJson (← p.starts.mapM seat)).compress
+    IO.FS.writeFile "starts.json" (toJson (← p.starts.mapM (seat none))).compress
   for i in List.range' first count do
     let at_ := String.ofList ((List.range depth).reverse.map fun b => if i.testBit b then '1' else '0')
     let sub := fun (s : String) => all.sub (s.toList.map fun c => if c == '0' then 0 else 1)
@@ -108,10 +111,11 @@ of each step, last first, as `places.json`. The failure is the one that Lean fin
 state, not the one that the engine names. -/
 def writeTrace (graph model report : String) : IO UInt32 := do
   let c ← writeTable.load graph model
-  unless c.filters.isEmpty do throw (.userError "a trace under constraints")
   let p := c.base
   let tr ← engineTrace (← graphFile graph) model report
   let some last := tr.head? | throw (.userError "an empty trace")
+  unless c.constraints.isEmpty || c.passes tr do
+    throw (.userError "the constraints stop the search before the end of the trace")
   let .ok (some failure) := p.diagnostic last | throw (.userError "the last state does not fail")
   let places ← (tr.zip tr.tail).mapM fun (w, v) => match p.look v with
     | .ok (ws, none) => match ws.findIdx? (w.same ·) with
@@ -121,6 +125,7 @@ def writeTrace (graph model report : String) : IO UInt32 := do
   IO.FS.writeFile "cert.json" ((Certificate.mk model (some failure) tr).toJson.compress ++ "\n")
   IO.FS.writeFile "places.json" (toJson places).compress
   IO.println s!"scope\t{writeTable.scopeText p.scope}"
+  IO.println s!"constraints\t{writeTable.settings c}"
   IO.println s!"trace\t{tr.length}\t{(failureJson failure).compress}"
   return 0
 

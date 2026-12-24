@@ -1,0 +1,360 @@
+{
+  "modules": {
+    "Admission": [
+      "Frontend"
+    ],
+    "Canonical": [
+      "CanonicalEval",
+      "SemSystemV2"
+    ],
+    "CanonicalEval": [
+      "ExpandedSystem"
+    ],
+    "Compatibility": [
+      "Projection"
+    ],
+    "ExpandedMatch": [
+      "LoadingStart",
+      "SemSystemV2"
+    ],
+    "ExpandedSystem": [
+      "ExpandedMatch"
+    ],
+    "F0Graph": [
+      "Surface.Syntax"
+    ],
+    "F0Input": [
+      "F0Graph",
+      "SemSystem"
+    ],
+    "Frontend": [
+      "SemSystem"
+    ],
+    "Integrated": [
+      "Compatibility",
+      "ModelCompose",
+      "ModuleResolve"
+    ],
+    "LoadingBounds": [
+      "LoadingFrame"
+    ],
+    "LoadingFrame": [
+      "LoadingPlan"
+    ],
+    "LoadingPlan": [
+      "Integrated"
+    ],
+    "LoadingStart": [
+      "LoadingBounds"
+    ],
+    "ModelCompose": [
+      "F0Input"
+    ],
+    "ModuleResolve": [
+      "F0Input",
+      "ModuleWalk"
+    ],
+    "ModuleScope": [
+      "Surface.Syntax"
+    ],
+    "ModuleWalk": [
+      "ModuleScope"
+    ],
+    "Projection": [
+      "Admission"
+    ],
+    "ScopeIdentity": [
+      "Surface.Syntax"
+    ],
+    "SemEval": [
+      "SemFrame"
+    ],
+    "SemEvalMatch": [
+      "SemSystem"
+    ],
+    "SemFrame": [
+      "SemValue"
+    ],
+    "SemObservation": [
+      "ScopeIdentity"
+    ],
+    "SemSystem": [
+      "SemEval"
+    ],
+    "SemSystemV2": [
+      "SemEvalMatch"
+    ],
+    "SemValue": [
+      "SemObservation"
+    ],
+    "SourceStatement": [
+      "Canonical"
+    ],
+    "SourceStatementV11": [
+      "SourceStatement",
+      "V11Constrain"
+    ],
+    "Surface.Syntax": [],
+    "V11Admit": [
+      "Canonical"
+    ],
+    "V11Constrain": [
+      "V11System"
+    ],
+    "V11Core": [
+      "SemFrame",
+      "V11Value"
+    ],
+    "V11Elab": [
+      "V11Core"
+    ],
+    "V11System": [
+      "V11Admit",
+      "V11Elab"
+    ],
+    "V11Value": [
+      "SemValue"
+    ]
+  },
+  "roots": {
+    "SourceStatementV11.Claim": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 5857,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 6180,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "Projection",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim_constraints": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 5868,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim_exclusive": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 5876,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim_plain": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 6148,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.claim_slots": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 6034,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    },
+    "SourceStatementV11.recover_full": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "constants": 5861,
+      "modules": [
+        "Admission",
+        "Canonical",
+        "Frontend",
+        "Integrated",
+        "LoadingPlan",
+        "ModelCompose",
+        "ModuleResolve",
+        "ModuleScope",
+        "ModuleWalk",
+        "ScopeIdentity",
+        "SemEval",
+        "SemFrame",
+        "SemObservation",
+        "SemSystem",
+        "SemValue",
+        "SourceStatement",
+        "SourceStatementV11",
+        "Surface.Syntax",
+        "V11Admit",
+        "V11Constrain",
+        "V11Core",
+        "V11Elab",
+        "V11System",
+        "V11Value"
+      ]
+    }
+  }
+}

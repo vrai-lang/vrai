@@ -1,0 +1,13 @@
+source	entry	adds	model	hint	options	each
+c0ba69ba586042759de574a15d50187cfc7b6aae7cbe17e8c23e0812408828f9	spock/specs/acp_sb.spock	-	three_participants	-	-	8
+c0ba69ba586042759de574a15d50187cfc7b6aae7cbe17e8c23e0812408828f9	spock/specs/acp_sb.spock	-	decision_reached_no_fault	-	-	8
+c0ba69ba586042759de574a15d50187cfc7b6aae7cbe17e8c23e0812408828f9	spock/specs/acp_sb.spock	-	ac5	-	-	8
+eb93796cf016624e377fb2b9475278de1cd9b899af359c277a101717045c7393	spock/examples/stock_ledger.spock	models/stock_ledger.spock	large	hints/stock_ledger.spock::hint	-	8
+15000e2de1e1b5bfa0295edf7b06da8646c846f37de3d39e5fc9bc0ce0a5d0cc	spock/specs/chameneos.spock	-	four	hints/chameneos.spock::hint	span=2	8
+14fbc81be40e83bac812a68459373beccf257b163b7a31048aca5e4fa28ab9d3	spock/specs/simple.spock	models/simple.spock	eight	-	-	8
+5e0a034c764e374a95800fc766e47dadc183b017c3c5afae6d45cee16390e0d1	spock/specs/simple_regular.spock	-	eight	-	-	8
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small	hints/ewd998.spock::hint_small	piece=600	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small_live	hints/ewd998.spock::hint_small	piece=600	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	four	hints/ewd998.spock::hint_four	piece=600	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=600	1
+2ea0ad1b02e3d2f780818493a15c1d2230f08cf3f12353352ad45fe29fff67e9	spock/specs/bakery.spock	-	two_procs	hints/bakery.spock::hint	-	1

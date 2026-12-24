@@ -24,6 +24,7 @@ SAFE = ("spock/specs/tcommit.spock", "three_rms")
 TRACE = ("spock/specs/stale_shrink.spock", "patient_too_short")
 HERE = Path(__file__).resolve().parent
 CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
+STEPPED = HERE.parent / "v11/controls/stepped.spock"
 STARTS = HERE / "controls/starts.spock"
 CAP = HERE / "controls/cap.spock"
 ROWS = ("spock/specs/real_time_hour_clock.spock", "mc")
@@ -357,7 +358,7 @@ def excludes (c : Context) (v : V) : Bool :=
 /-- The same model without its invariants. There, slot 0 would pass. -/
 def lax : Context := { hiddenSuccessor with base := { hiddenSuccessor.base with invariants := [] } }
 /-- The same model with a constraint list that admits everything. -/
-def open' : Context := { cutOff with filters := [] }
+def open' : Context := { cutOff with constraints := [] }
 theorem bound : BoundC graph "cut_off" .full cutOff := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem first : FastC.starts cutOff all (starts% "starts.json") = true := kernel_rfl%
 theorem body : FastC.Covered cutOff all all := covered (s := slots% "cut_off_slots.json") kernel_rfl%
@@ -381,7 +382,7 @@ theorem proof : SafeC graph "cut_off" .full := FastC.safe bound first body
          "FastC.starts hiddenStart all [3, 0]", False),
         ("no start that the constraints admit", "FastC.starts unsatisfiable all [0]", False),
         ("that start is outside, so only the count fails",
-         "lands unsatisfiable all unsatisfiable.base.starts [0]", True),
+         "lands unsatisfiable all none unsatisfiable.base.starts [0]", True),
         ("no constraint at all", 'FastC.starts open\' all (starts% "starts.json")', False),
         ("an excluded state in the table", f"cover cutOff (only 3) (only 3) ({bad})", False),
         ("a deadlock at the edge of the constraint",
@@ -408,6 +409,110 @@ theorem proof : SafeC graph "cut_off" .full := FastC.safe bound first body
          'theorem b : BoundC graph "cut_off" .full masked := ⟨kernel_rfl%, kernel_rfl%⟩\n', "(kernel)"),
         ("safety within constraints offered as plain safety", "import Data\n",
          'theorem s : Safe graph "cut_off" .full := proof\n', "ype mismatch"),
+    ])
+
+
+def stepped(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """A step constraint judges a pair, so each slot is checked from its own source.
+
+    The reader still refuses `step_constraints`. These contexts come from the loader, which puts the
+    predicates of `stepped.spock` in force, and no control here states a claim about the source.
+    """
+    cwd = own("stepped", STEPPED)
+    must(cwd, "Data", f"""import V11Slice
+import V11Span
+{prove.BASE}{HEADER}open F0.V11.FastC F0.V11.Fast
+open Lean Elab Term in
+/-- A model with these step constraints in force. -/
+elab "under% " model:str names:str* : term => do
+  let .ok (plan, _) := prepare (← graphFile "graph.json") model.getString | throwError "plan"
+  let sources : List Filter := names.toList.zipIdx.map fun (n, i) => ⟨.step, i, n.getString⟩
+  let .ok (p, is) := loadWith plan model.getString (sources.map fun f => (f.kind, f.name))
+    | throwError "load"
+  let some ks := attach sources is | throwError "attach"
+  return toExpr (⟨p, ks⟩ : F0.V11.Context)
+def rises : Context := under% "fan" "rises"
+def notFromTwo : Context := under% "fan" "not_from_two"
+def faulting : Context := under% "fan" "faults_from_three"
+def neverFour : Context := under% "fan_bad" "never_four"
+def at' (n : Int) : V := .con 0 [.int n]
+/-- 0 at slot 4, 1 at slot 2, 2 at slot 1, 3 at slot 5 and 4 at slot 3. -/
+def five : Tree := .node (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) (at' 2)
+  (.node (.node .leaf (at' 3) .leaf) (at' 4) .leaf)
+/-- Slots of this shape: those of 0, 1, 2, 3 and 4. -/
+def told (a b c d e : List Nat) : Slots := .node (.node (.node .leaf a .leaf) b .leaf) c
+  (.node (.node .leaf d .leaf) e .leaf)
+/-- What the source says of 4 from this state. -/
+def judged (c : Context) (x : Int) (r : SourceSem.Res Bool) : Bool := c.lets (some (at' x)) (at' 4) == r
+theorem safe_ : notFromTwo.Safe := FastC.closed (all := five) (ns := [4]) kernel_rfl%
+  (covered (s := told [2, 1, 5] [3] [0] [3] [3]) kernel_rfl%)
+""")
+    header = HEADER + "open F0.V11.FastC F0.V11.Fast\n"
+    return [("accepted", "a model safe within a step constraint")] + checks(cwd, "Slots", header, [
+        ("the slots of a constraint that admits every step", "cover rises five five (told [2, 1, 5] [3] [3] [3] [3])", True),
+        ("slot 0 on an admitted pair", "cover rises five five (told [2, 1, 5] [0] [3] [3] [3])", False),
+        ("the constraint stops 2 to 4 alone", "judged notFromTwo 2 (.ok false) && (judged notFromTwo 1 (.ok true) && "
+         "judged notFromTwo 3 (.ok true))", True),
+        ("slot 0 for that step", "step notFromTwo five (at' 2) [0]", True),
+        ("the place of 4 for the step from 2, which is stopped", "step notFromTwo five (at' 2) [3]", False),
+        ("the stopped step judged from another source", "step notFromTwo five (at' 1) [0]", False),
+        ("the place of another state", "step notFromTwo five (at' 1) [1]", False),
+        ("the constraint faults from 3 to 4 alone", "judged faulting 3 .fault && judged faulting 1 (.ok true)", True),
+        ("the place of 4 for a step on which the constraint faults", "step faulting five (at' 3) [3]", False),
+        ("slot 0 for a step on which the constraint faults", "step faulting five (at' 3) [0]", False),
+        ("the place of 4 from a source without the fault", "step faulting five (at' 1) [3]", True),
+        ("slot 0 for a stopped step to a state that breaks an invariant",
+         "judged neverFour 1 (.ok false) && step neverFour five (at' 1) [0]", False),
+        ("a trace that breaks the invariant of the raw model",
+         "ends neverFour.base [at' 4, at' 1, at' 0] (.predicateFalse 0) && "
+         "follows neverFour.base [at' 4, at' 1, at' 0] [0, 0]", True),
+        ("the same trace under the constraint, which stops its last step",
+         "neverFour.passes [at' 4, at' 1, at' 0]", False),
+        ("a trace on which the constraint faults", "faulting.passes [at' 4, at' 3, at' 0]", False),
+        ("a trace around that step", "faulting.passes [at' 4, at' 1, at' 0]", True),
+    ])
+
+
+def replays(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """A counterexample under constraints is one that they let through whole."""
+    cwd = own("replays", CONSTRAINED)
+    engine["report"](SPOCK, CONSTRAINED, "masked_deadlock", cwd)
+    told = hint(cwd, "trace", "graph.json", "masked_deadlock", "report.json")
+    lines = dict(line.split("\t", 1) for line in told.splitlines())
+    name, at = lines["constraints"].split("@")
+    places = json.loads((cwd / "places.json").read_text())
+    n = len(places)
+    must(cwd, "Data", f"""import V11Span
+import V11Cert
+{prove.BASE}{HEADER}
+def graph : Surface.Graph := inputGraph% "graph.json"
+def masked : Context := ⟨program% "graph.json" "masked_deadlock", filters% "graph.json" "masked_deadlock"⟩
+def hidden : Context := ⟨program% "graph.json" "hidden_start", filters% "graph.json" "hidden_start"⟩
+def trace : List V := trace% "cert.json"
+def failure : SourceSem.Failure := failure% "cert.json"
+def nine : List V := [.con 0 [.int 9]]
+theorem bound : BoundC graph "masked_deadlock" .full masked := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem hiddenBound : BoundC graph "hidden_start" .full hidden := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem steps : Span masked.base trace 0 {n} := span (ns := {places}) kernel_rfl%
+theorem broken : ViolationC graph "masked_deadlock" .full trace failure :=
+  replayedC (n := {n}) bound steps kernel_rfl% kernel_rfl% kernel_rfl%
+theorem result : {claim("masked_deadlock", f'("{name}", {at})', ".violation trace failure")} :=
+  claim (coverage := .full) kernel_rfl% broken
+""")
+    imports = "import Data\n"
+    return [("accepted", "a trace that the constraints let through")] + checks(cwd, "Kept", HEADER, [
+        ("a start that breaks an invariant of the raw model", "ends hidden.base nine (.predicateFalse 0)", True),
+        ("that start, which the constraint excludes", "hidden.passes nine", False),
+        ("an empty trace under constraints", "hidden.passes []", False),
+    ]) + rejected(cwd, HEADER, [
+        ("a trace from an excluded start", imports,
+         'theorem r : ViolationC graph "hidden_start" .full nine (.predicateFalse 0) :=\n'
+         "  replayedC (n := 0) hiddenBound Span.none kernel_rfl% kernel_rfl% kernel_rfl%\n", "(kernel)"),
+        ("a constrained trace offered as a plain violation", imports,
+         'theorem r : Violation graph "masked_deadlock" .full trace failure := broken\n', "ype mismatch"),
+        ("a claim of the trace that leaves the constraint out", imports,
+         f'theorem r : {claim("masked_deadlock", "", ".violation trace failure")} :=\n'
+         "  claim (coverage := .full) kernel_rfl% broken\n", "(kernel)"),
     ])
 
 
@@ -494,9 +599,12 @@ def graph : Surface.Graph := inputGraph% "graph.json"
 def bare (c : Context) : Context := {{ c with base := {{ c.base with starts := [.int 7] }} }}
 def stub : Context := bare ⟨program% "{at}, filters% "{at}⟩
 def lax : Context := {{ stub with base := {{ stub.base with invariants := [] }} }}
-def unheld : Context := {{ stub with filters := [] }}
+def unheld : Context := {{ stub with constraints := [] }}
 def moved : Context :=
-  {{ stub with filters := stub.filters.map fun k => ⟨(k.setting.1, k.setting.2 + 1), k.pred⟩ }}
+  {{ stub with constraints := stub.constraints.map fun k =>
+    {{ k with source := {{ k.source with position := k.source.position + 1 }} }} }}
+def renamed : Context :=
+  {{ stub with constraints := stub.constraints.map fun k => {{ k with source := {{ k.source with kind := .step }} }} }}
 def raw : List V := raw% "{at}
 {says("around", "stub")}theorem ran : initial stub.base.prog {place} = .done raw false := kernel_rfl%
 theorem bound : BoundC graph "cut_off" .full (startAt stub raw) := boundC around ran nofun kernel_rfl%
@@ -525,6 +633,7 @@ theorem bound : BoundC graph "spread" .full (startAt stub raw) := boundC around 
         ("a context without its constraints", imports, says("a", "unheld"), "(kernel)"),
         ("a context without its constraints that asks for none", imports, says("a", "unheld", fs="[]"), "(kernel)"),
         ("constraints at another setting", imports, says("a", "moved"), "(kernel)"),
+        ("a state constraint offered as a step constraint", imports, says("a", "renamed"), "(kernel)"),
         ("the context of another model", imports, says("a", "stub", model="masked_deadlock"), "(kernel)"),
         ("another action in place of `init`", imports, says("a", "stub", i=f"({place} + 1)"), "(kernel)"),
         ("a run that gives other states", imports,
@@ -646,7 +755,7 @@ def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
     with ThreadPoolExecutor(6) as pool:
-        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, starts, around, cap, trace, rows, audits)))
+        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, stepped, replays, starts, around, cap, trace, rows, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]
     (OUT / "controls.tsv").write_text("group\tresult\tcontrol\n" + "\n".join(lines) + "\n")
     print(*lines, sep="\n")

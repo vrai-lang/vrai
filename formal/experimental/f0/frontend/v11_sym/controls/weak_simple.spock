@@ -1,0 +1,5 @@
+// For `weak.py`: what `simple` is meant to show, without the invariant that carries it.
+model weak_simple {
+    ..eight;
+    invariants = [State::p_correct];
+}

@@ -1,0 +1,1408 @@
+import SymEval
+
+/-!
+# Soundness of the symbolic evaluator
+
+`sev_ok` and `sev_fault` have one premise: the assignment satisfies the cube. They follow the
+recursion of `interp`, one lemma for each combinator. `eval_mono` says that more fuel changes no
+result except a gap. It moves a guard's truth to the fuel at which an invariant is asked for.
+-/
+
+namespace F0.V11.Sym
+open SourceSem (Res Gap)
+
+variable {c : Cube} {ρ : Nat → V}
+
+theorem bad_bind {α β} {w} {k : α → Res β} : (bad w : Res α).bind k = bad w := rfl
+
+theorem truth_sound {s b} (sat : c.Sat ρ) (h : Sv.truth c s = .ok b) : s.inst ρ = .bool b := by
+  unfold Sv.truth at h
+  split at h
+  · rename_i e; cases h; exact known_sound sat e
+  · cases h
+  · unfold undecided at h; split at h <;> cases h
+
+theorem truth_fault {s} (h : Sv.truth c s = .fault) : False := by
+  unfold Sv.truth at h
+  split at h
+  · cases h
+  · cases h
+  · unfold undecided at h; split at h <;> cases h
+
+theorem insts_append {xs ys} : insts ρ (xs ++ ys) = insts ρ xs ++ insts ρ ys := by
+  simp only [insts_map, List.map_append]
+
+theorem insts_length {xs} : (insts ρ xs).length = xs.length := by simp [insts_map]
+
+theorem insts_nth {xs i} : nth (insts ρ xs) i = (nth xs i).map (Sv.inst ρ) := by
+  rw [insts_map, nth_map]
+
+/-! ## Equality -/
+
+/-- A decided answer to `p`. A question of this kind never faults. -/
+def Tells (p : Prop) : Sx Bool → Prop
+  | .ok b => b = true ↔ p
+  | .fault => False
+  | .need _ => True
+
+theorem undecided_tells {p ss} : Tells p (undecided c ss) := by
+  unfold undecided; split <;> trivial
+
+theorem le_tells {a b} (sat : c.Sat ρ) : Tells (a.eval ρ ≤ b.eval ρ) (c.le a b) := by
+  have h := le_agrees (a := a) (b := b) sat
+  cases e : c.le a b with
+  | ok x => rw [e] at h; rw [← ile_iff, Res.ok.inj h]; exact Iff.rfl
+  | fault => rw [e] at h; cases h
+  | need => trivial
+
+theorem Tells.bind {p q : Prop} {r : Sx Bool} {k : Bool → Sx Bool} (h : Tells p r)
+    (yes : p → Tells q (k true)) (no : ¬ p → Tells q (k false)) : Tells q (r.bind k) := by
+  cases r with
+  | ok b =>
+    cases b with
+    | true => exact yes (h.mp rfl)
+    | false => exact no fun hp => by cases h.mpr hp
+  | fault => exact h.elim
+  | need => trivial
+
+theorem sameForm_tells {a b} (sat : c.Sat ρ) : Tells (a.inst ρ = b.inst ρ) (c.sameForm a b) := by
+  unfold Cube.sameForm
+  split
+  · rename_i x y ha hb
+    rw [form_sound sat ha, form_sound sat hb]
+    refine (le_tells sat).bind (fun l => ?_) (fun l => ?_)
+    · have g := le_tells (a := y) (b := x) sat
+      cases e : c.le y x with
+      | ok r =>
+        rw [e] at g
+        simp only [Tells, V.int.injEq] at g ⊢
+        rw [g]; omega
+      | fault => rw [e] at g; exact g
+      | need => trivial
+    · simp only [Tells, V.int.injEq, Bool.false_eq_true, false_iff]; omega
+  · exact undecided_tells
+
+theorem cellIs_tells {i w} (sat : c.Sat ρ) : Tells (ρ i = w) (c.cellIs i w) := by
+  unfold Cube.cellIs
+  split
+  · rename_i vs e
+    split
+    · trivial
+    · rename_i h
+      simp only [Tells, Bool.false_eq_true, false_iff]
+      intro k
+      exact h (mem_iff.mpr (k ▸ sat.1 i _ e))
+  · exact sameForm_tells (a := .cell i) (b := .val w) sat
+
+theorem zipSame_tells {f : Sv → Sv → Sx Bool} (h : ∀ a b, Tells (a.inst ρ = b.inst ρ) (f a b)) :
+    ∀ {as bs}, Tells (insts ρ as = insts ρ bs) (zipSame f as bs)
+  | [], [] => by simp [zipSame, Tells]
+  | [], _ :: _ => by simp [zipSame, Tells, insts]
+  | _ :: _, [] => by simp [zipSame, Tells, insts]
+  | a :: as, b :: bs => by
+    have one := h a b
+    have rest := zipSame_tells h (as := as) (bs := bs)
+    unfold zipSame
+    simp only [insts, List.cons.injEq]
+    split
+    · rename_i e
+      rw [e] at one
+      have one := one.mp rfl
+      cases k : zipSame f as bs <;> rw [k] at rest <;> simp_all [Tells]
+    · rename_i e
+      rw [e] at one
+      simp only [Tells, Bool.false_eq_true, false_iff] at one ⊢
+      exact fun k => one k.1
+    · trivial
+    · split
+      · rename_i k
+        rw [k] at rest
+        simp only [Tells, Bool.false_eq_true, false_iff] at rest ⊢
+        exact fun k => rest k.2
+      · trivial
+
+theorem same_tells (sat : c.Sat ρ) : ∀ {n a b}, Tells (a.inst ρ = b.inst ρ) (c.same n a b)
+  | 0, _, _ => trivial
+  | n + 1, a, b => by
+    rw [← head_inst (s := a) sat, ← head_inst (s := b) sat]
+    unfold Cube.same
+    generalize a.head c = x, b.head c = y
+    split
+    · exact same_iff
+    · exact cellIs_tells sat
+    · simp only [Sv.inst]
+      rw [eq_comm]; exact cellIs_tells sat
+    · split
+      · rename_i h
+        cases Nat.eq_of_beq_eq_true h
+        simp [Tells]
+      · exact sameForm_tells sat
+    · split
+      · rename_i ha hb
+        rw [fields_sound sat ha, fields_sound sat hb]
+        split
+        · rename_i h
+          cases Nat.eq_of_beq_eq_true h
+          simp only [V.con.injEq, true_and]
+          exact zipSame_tells fun a b => same_tells sat
+        · rename_i h
+          simp only [Tells, V.con.injEq, Bool.false_eq_true, false_iff]
+          exact fun k => h (by simp [k.1])
+      · split
+        · rename_i ha hb
+          rw [elems_sound sat ha, elems_sound sat hb]
+          simp only [V.list.injEq]
+          exact zipSame_tells fun a b => same_tells sat
+        · exact sameForm_tells sat
+
+theorem same_agrees (sat : c.Sat ρ) {n a b} :
+    Agrees id (.ok ((a.inst ρ).same (b.inst ρ))) (c.same n a b) := by
+  have h := same_tells (n := n) (a := a) (b := b) sat
+  cases e : c.same n a b with
+  | ok x => rw [e] at h; exact congrArg Res.ok (bool_ext (by rw [same_iff]; exact h.symm))
+  | fault => rw [e] at h; exact h.elim
+  | need => trivial
+
+/-! ## Operators -/
+
+/-- A result that the canonical side already has as a value. -/
+theorem Agrees.map {α β β'} {f : α → β} {g : Sv → β'} {b : β} {s : Sx α} {k : β → β'} {k' : α → Sv}
+    (h : Agrees f (.ok b) s) (hk : ∀ a, k (f a) = g (k' a)) :
+    Agrees g (.ok (k b)) (s.bind fun a => .ok (k' a)) :=
+  Agrees.bind (r := .ok b) (k := fun b => .ok (k b)) h fun a => congrArg Res.ok (hk a)
+
+theorem gen_agrees {o ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (gen c o ss) := by
+  unfold gen
+  split
+  · rename_i vs e
+    rw [knowns_sound sat e]
+    cases apply o vs <;> first | rfl | trivial
+  · exact undecided_agrees
+
+theorem not_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .not (insts ρ ss)) (sNot c ss) := by
+  unfold sNot
+  split
+  · rename_i a
+    cases e : a.truth c with
+    | ok b => simp only [insts, truth_sound sat e]; rfl
+    | fault => exact (truth_fault e).elim
+    | need => trivial
+  · exact gen_agrees sat
+
+theorem eq_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .eq (insts ρ ss)) (sEq c ss) := by
+  unfold sEq
+  split
+  · exact (same_agrees sat).map (k := V.bool) fun _ => rfl
+  · exact gen_agrees sat
+
+theorem ne_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .ne (insts ρ ss)) (sNe c ss) := by
+  unfold sNe
+  split
+  · exact (same_agrees sat).map (k := fun b => V.bool !b) fun _ => rfl
+  · exact gen_agrees sat
+
+theorem times_sound {a b z} (h : times a b = some z) : z.eval ρ = a.eval ρ * b.eval ρ := by
+  unfold times at h
+  split at h
+  · rename_i e; cases h; rw [scale_eval]; simp [Atom.eval, e, tsum]
+  · rename_i e _
+    cases h
+    rw [scale_eval, Int.mul_comm, show b.eval ρ = b.k by simp [Atom.eval, e, tsum]]
+  · cases h
+
+theorem linear_sound {o a b z s w} (h : linear o a b = some z) :
+    arith o s w (a.eval ρ) (b.eval ρ) = fit s w (z.eval ρ) := by
+  unfold linear at h
+  split at h
+  · cases h; simp only [arith, raw, add_eval]
+  · cases h; simp only [arith, raw, sub_eval]
+  · simp only [arith, raw, times_sound h]
+  · cases h
+
+theorem arith_agrees {o s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.arith o s w) (insts ρ ss)) (sArith c o s w ss) := by
+  unfold sArith
+  split
+  · split
+    · rename_i ha hb
+      split
+      · rename_i h
+        simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_sound h]
+        exact fit_agrees sat
+      · exact gen_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem neg_agrees {s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.neg s w) (insts ρ ss)) (sNeg c s w ss) := by
+  unfold sNeg
+  split
+  · split
+    · rename_i x ha
+      have h := fit_agrees (s := s) (w := w) (a := x.scale (-1)) sat
+      rw [scale_eval, Int.neg_one_mul] at h
+      simpa only [insts, form_sound sat ha, apply, opInt] using h
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem cast_agrees {s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.cast s w) (insts ρ ss)) (sCast c s w ss) := by
+  unfold sCast
+  split
+  · split
+    · rename_i ha
+      simp only [insts, form_sound sat ha, apply, opInt]
+      exact fit_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem rel_agrees {o ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.rel o) (insts ρ ss)) (sRel c o ss) := by
+  unfold sRel
+  split
+  · split
+    · rename_i x y ha hb
+      simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts]
+      refine Agrees.map (f := id) (k := V.bool) ?_ fun _ => rfl
+      cases o
+      · exact lt_agrees sat
+      · exact le_agrees sat
+      · exact lt_agrees sat
+      · exact le_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem fit_value {s w a r} (h : F0.V11.fit s w a = .ok r) : r = .int a := by
+  unfold F0.V11.fit at h
+  split at h <;> cases h
+  rfl
+
+theorem total_agrees (sat : c.Sat ρ) : ∀ {ss acc},
+    Agrees (Sv.inst ρ) (total.go (acc.eval ρ) (insts ρ ss)) (sTotal c acc ss)
+  | [], acc => congrArg Res.ok term_inst.symm
+  | s :: ss, acc => by
+    unfold sTotal
+    split
+    · rename_i x e
+      have one := fit_agrees (s := true) (w := 64) (a := acc.add x) sat
+      have rest := total_agrees sat (ss := ss) (acc := acc.add x)
+      rw [add_eval] at one rest
+      simp only [insts, form_sound sat e, total.go]
+      cases k : c.fit true 64 (acc.add x) with
+      | ok r =>
+        rw [k] at one
+        have one : F0.V11.fit true 64 (acc.eval ρ + x.eval ρ) = _ := one
+        have v := fit_value one
+        rw [one, v]
+        exact rest
+      | fault => rw [k] at one; rw [show F0.V11.fit true 64 _ = _ from one]; exact rfl
+      | need => trivial
+    · exact undecided_agrees
+
+theorem sum_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .sum (insts ρ ss)) (sSum c ss) := by
+  unfold sSum
+  split
+  · split
+    · rename_i e; simp only [insts, elems_sound sat e]; exact rfl
+    · rename_i xs some e
+      simp only [insts, elems_sound sat e, apply, opList]
+      have h := total_agrees (ss := xs) (acc := .const 0) sat
+      rw [const_eval] at h
+      cases xs with
+      | nil => exact absurd rfl some
+      | cons => exact h
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem len_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .len (insts ρ ss)) (sLen c ss) := by
+  unfold sLen
+  split
+  · split
+    · rename_i e
+      simp only [insts, elems_sound sat e, apply, opList, insts_length]; exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem isEmpty_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .isEmpty (insts ρ ss)) (sIsEmpty c ss) := by
+  unfold sIsEmpty
+  split
+  · split
+    · rename_i xs e
+      simp only [insts, elems_sound sat e, apply, opList]
+      cases xs <;> exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem mem_cons {v w : V} {ws} : (mem v (w :: ws) = true) ↔ (v = w ∨ mem v ws = true) := by
+  simp [mem_iff]
+
+theorem anySame_tells {x} {f : Sv → Sx Bool} (h : ∀ s, Tells (x = s.inst ρ) (f s)) :
+    ∀ {ss}, Tells (mem x (insts ρ ss) = true) (anySame f ss)
+  | [] => by simp [anySame, Tells, insts, mem]
+  | s :: ss => by
+    have one := h s
+    have rest := anySame_tells h (ss := ss)
+    unfold anySame
+    simp only [insts, mem_cons]
+    split
+    · rename_i e
+      rw [e] at one
+      simp only [Tells, true_iff]
+      exact .inl (one.mp rfl)
+    · rename_i e
+      rw [e] at one
+      have ne : ¬ x = s.inst ρ := fun k => by cases one.mpr k
+      cases k : anySame f ss <;> rw [k] at rest <;> simp_all [Tells]
+    · trivial
+    · split
+      · rename_i k
+        rw [k] at rest
+        simp only [Tells, true_iff]
+        exact .inr (rest.mp rfl)
+      · trivial
+
+theorem mem_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .mem (insts ρ ss)) (sMem c ss) := by
+  unfold sMem
+  split
+  · rename_i x a
+    split
+    · rename_i xs e
+      simp only [insts, elems_sound sat e, apply, opTwo]
+      refine Agrees.map (f := id) (k := V.bool) ?_ fun _ => rfl
+      have h := anySame_tells (x := x.inst ρ) (ss := xs)
+        fun s => same_tells (n := sameDepth) (a := x) (b := s) sat
+      cases k : anySame (c.same sameDepth x) xs with
+      | ok b => rw [k] at h; exact congrArg Res.ok (bool_ext h.symm)
+      | fault => rw [k] at h; exact h.elim
+      | need => trivial
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem entry_sound {s k v} (sat : c.Sat ρ) (h : entry c s = some (k, v)) :
+    ∃ t, s.inst ρ = .con t [k, v.inst ρ] := by
+  unfold entry at h
+  split at h
+  · rename_i t _ _ e
+    split at h <;> cases h
+    rename_i k
+    refine ⟨t, ?_⟩
+    rw [fields_sound sat e]
+    simp only [insts, known_sound sat k]
+  · cases h
+
+theorem find_agrees {k} (sat : c.Sat ρ) : ∀ {ss},
+    Agrees (Option.map (Sv.inst ρ)) (.ok (find k (insts ρ ss))) (sFind c k ss)
+  | [] => rfl
+  | s :: ss => by
+    unfold sFind
+    split
+    · rename_i e
+      obtain ⟨t, e⟩ := entry_sound sat e
+      simp only [insts, e, find]
+      split
+      · rename_i h; rw [h]; rfl
+      · rename_i h
+        have := find_agrees (k := k) sat (ss := ss)
+        split
+        · rename_i h'; exact absurd h' h
+        · exact this
+    · exact undecided_agrees
+
+theorem get_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .get (insts ρ ss)) (sGet c ss) := by
+  unfold sGet
+  split
+  · split
+    · rename_i ha hk
+      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opListWith]
+      refine Agrees.bind (r := .ok (find _ _)) (k := orFault) (find_agrees sat) fun a => ?_
+      cases a <;> exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem hasKey_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .hasKey (insts ρ ss)) (sHasKey c ss) := by
+  unfold sHasKey
+  split
+  · split
+    · rename_i ha hk
+      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opListWith]
+      refine (find_agrees sat).map (k := fun r => V.bool r.isSome) fun a => ?_
+      cases a <;> rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem putIn_agrees {k v} (sat : c.Sat ρ) : ∀ {ss},
+    Agrees (insts ρ) (.ok (put k (v.inst ρ) (insts ρ ss))) (sPutIn c k v ss)
+  | [] => rfl
+  | s :: ss => by
+    unfold sPutIn
+    split
+    · rename_i e
+      obtain ⟨t, e⟩ := entry_sound sat e
+      simp only [insts, e, put]
+      cases V.cmp k _ with
+      | lt => simp only [Agrees, insts, e]; rfl
+      | eq => exact rfl
+      | gt =>
+        exact Agrees.bind (r := .ok _) (k := fun ys => .ok (_ :: ys)) (putIn_agrees sat (ss := ss))
+          fun a => by simp only [Agrees, insts, e]
+    · exact undecided_agrees
+
+theorem put_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .put (insts ρ ss)) (sPut c ss) := by
+  unfold sPut
+  split
+  · split
+    · rename_i ha hk
+      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opPut]
+      exact (putIn_agrees sat).map (k := V.list) fun _ => rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem keysOf_agrees (sat : c.Sat ρ) : ∀ {ss},
+    Agrees (insts ρ) (.ok (keysOf (insts ρ ss))) (sKeysOf c ss)
+  | [] => rfl
+  | s :: ss => by
+    unfold sKeysOf
+    split
+    · rename_i e
+      obtain ⟨t, e⟩ := entry_sound sat e
+      simp only [insts, e, keysOf, List.filterMap_cons]
+      exact Agrees.bind (r := .ok _) (k := fun ys => .ok (_ :: ys)) (keysOf_agrees sat (ss := ss))
+        fun a => rfl
+    · exact undecided_agrees
+
+theorem keys_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .keys (insts ρ ss)) (sKeys c ss) := by
+  unfold sKeys
+  split
+  · split
+    · rename_i ha
+      simp only [insts, elems_sound sat ha, apply, opList]
+      exact (keysOf_agrees sat).map (k := V.list) fun _ => rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem setNth_sound {v} : ∀ {ss i}, setNth (v.inst ρ) (insts ρ ss) i = (sSetNth v ss i).map (insts ρ)
+  | [], _ => rfl
+  | _ :: _, 0 => rfl
+  | s :: ss, i + 1 => by
+    simp only [insts, setNth, sSetNth, setNth_sound (ss := ss) (i := i)]
+    cases sSetNth v ss i <;> rfl
+
+theorem at_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .at (insts ρ ss)) (sAt c ss) := by
+  unfold sAt
+  split
+  · split
+    · rename_i ha hk
+      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opListWith, opAt, insts_nth]
+      split
+      · exact rfl
+      · split <;> (rename_i e; rw [e]; exact rfl)
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem setAt_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .setAt (insts ρ ss)) (sSetAt c ss) := by
+  unfold sSetAt
+  split
+  · split
+    · rename_i ha hk
+      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opSetAt, setNth_sound]
+      split
+      · exact rfl
+      · split <;> (rename_i e; rw [e]; exact rfl)
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem push_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .push (insts ρ ss)) (sPush c ss) := by
+  unfold sPush
+  split
+  · split
+    · rename_i ha
+      simp only [insts, elems_sound sat ha, apply, opListWith, Agrees, Sv.inst, insts_append]
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem head_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .head (insts ρ ss)) (sHead c ss) := by
+  unfold sHead
+  split
+  · split
+    · rename_i ha; simp only [insts, elems_sound sat ha]; exact rfl
+    · rename_i ha; simp only [insts, elems_sound sat ha]; exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem tail_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .tail (insts ρ ss)) (sTail c ss) := by
+  unfold sTail
+  split
+  · split
+    · rename_i ha; simp only [insts, elems_sound sat ha]; exact rfl
+    · rename_i ha; simp only [insts, elems_sound sat ha]; exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem concat_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .concat (insts ρ ss)) (sConcat c ss) := by
+  unfold sConcat
+  split
+  · split
+    · rename_i ha hb
+      simp only [insts, elems_sound sat ha, elems_sound sat hb, apply, opLists, Agrees, Sv.inst,
+        insts_append]
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem proj_agrees {i ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.proj i) (insts ρ ss)) (sProj c i ss) := by
+  unfold sProj
+  split
+  · split
+    · rename_i ha
+      rename_i xs
+      simp only [insts, fields_sound sat ha, apply, opProj, insts_nth]
+      cases nth xs i <;> first | exact rfl | trivial
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem apply_agrees {o ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (sapply c o ss) := by
+  unfold sapply
+  split
+  · exact not_agrees sat
+  · exact eq_agrees sat
+  · exact ne_agrees sat
+  · exact arith_agrees sat
+  · exact neg_agrees sat
+  · exact cast_agrees sat
+  · exact rel_agrees sat
+  · exact sum_agrees sat
+  · exact len_agrees sat
+  · exact isEmpty_agrees sat
+  · exact mem_agrees sat
+  · exact get_agrees sat
+  · exact hasKey_agrees sat
+  · exact put_agrees sat
+  · exact keys_agrees sat
+  · exact at_agrees sat
+  · exact setAt_agrees sat
+  · exact push_agrees sat
+  · exact head_agrees sat
+  · exact tail_agrees sat
+  · exact concat_agrees sat
+  · exact proj_agrees sat
+  · exact gen_agrees sat
+
+/-! ## Patterns -/
+
+/-- What a match binds. -/
+def envOf (ρ : Nat → V) : Option (List Sv) → Option (List V) := Option.map (insts ρ)
+
+theorem fields_agrees {f : Pat → V → List V → Option (List V)} {g : Pat → Sv → List Sv → Bound}
+    (h : ∀ p s env, Agrees (envOf ρ) (.ok (f p (s.inst ρ) (insts ρ env))) (g p s env)) :
+    ∀ {ps ss env}, Agrees (envOf ρ) (.ok (fields f ps (insts ρ ss) (insts ρ env)))
+      (sFields g ps ss env)
+  | [], [], _ => rfl
+  | [], _ :: _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | p :: ps, s :: ss, env => by
+    have one := h p s env
+    unfold sFields
+    simp only [insts, fields]
+    cases e : g p s env with
+    | ok r =>
+      rw [e] at one
+      rw [Res.ok.inj one]
+      cases r with
+      | none => exact rfl
+      | some => exact fields_agrees h
+    | fault => rw [e] at one; cases one
+    | need => trivial
+
+theorem first_agrees {f : Pat → Option (List V)} {g : Pat → Bound}
+    (h : ∀ p, Agrees (envOf ρ) (.ok (f p)) (g p)) :
+    ∀ {ps}, Agrees (envOf ρ) (.ok (ps.findSome? f)) (sFirst g ps)
+  | [] => rfl
+  | p :: ps => by
+    have one := h p
+    unfold sFirst
+    simp only [List.findSome?_cons]
+    cases e : g p with
+    | ok r =>
+      rw [e] at one
+      rw [Res.ok.inj one]
+      cases r with
+      | none => exact first_agrees h
+      | some => exact rfl
+    | fault => rw [e] at one; cases one
+    | need => trivial
+
+theorem matches_agrees (sat : c.Sat ρ) : ∀ {n p s env},
+    Agrees (envOf ρ) (.ok (matches_ n p (s.inst ρ) (insts ρ env))) (sMatches c n p s env)
+  | 0, _, _, _ => trivial
+  | n + 1, p, s, env => by
+    cases p <;> simp only [matches_, sMatches]
+    · exact rfl
+    · exact rfl
+    · rename_i w
+      have h := same_agrees (n := sameDepth) (a := .val w) (b := s) sat
+      cases e : c.same sameDepth (.val w) s with
+      | ok b =>
+        rw [e] at h
+        have h : w.same (s.inst ρ) = b := Res.ok.inj h
+        rw [h]
+        cases b <;> exact rfl
+      | fault => rw [e] at h; cases h
+      | need => trivial
+    · cases e : s.fields c with
+      | some x =>
+        simp only [fields_sound sat e]
+        split
+        · exact fields_agrees fun p s env => matches_agrees sat
+        · exact rfl
+      | none => exact undecided_agrees
+    · exact first_agrees fun p => matches_agrees sat
+
+/-! ## Stored and ranged values -/
+
+theorem allOk_agrees {α β} {i : α → β} {f : β → Res Bool} {g : α → Sx Bool}
+    (h : ∀ a, Agrees id (f (i a)) (g a)) : ∀ {xs}, Agrees id (allOk f (xs.map i)) (allS g xs)
+  | [] => rfl
+  | x :: xs => by
+    have one := h x
+    unfold allS
+    simp only [List.map_cons, allOk]
+    cases e : g x with
+    | ok b =>
+      rw [e] at one
+      rw [show f (i x) = _ from one]
+      cases b
+      · exact rfl
+      · exact allOk_agrees h
+    | fault => rw [e] at one; rw [show f (i x) = _ from one]; exact rfl
+    | need => trivial
+
+theorem byDomain_agrees {f : V → Res Bool} {s rest} (sat : c.Sat ρ)
+    (h : Agrees id (f (s.inst ρ)) rest) : Agrees id (f (s.inst ρ)) (byDomain c f s rest) := by
+  unfold byDomain
+  split
+  · rename_i e
+    rw [← head_inst sat, e]
+    refine lift_agrees ?_
+    simp only [Sv.inst]
+    cases f _ <;> rfl
+  · rename_i i e
+    split
+    · rename_i vs d
+      split
+      · rename_i all
+        have m := List.all_eq_true.mp all _ (sat.1 i _ d)
+        rw [← head_inst sat, e]
+        simp only [Sv.inst]
+        unfold holds at m
+        split at m
+        · assumption
+        · cases m
+      · trivial
+    · exact h
+  · exact h
+
+theorem zip_insts {ts : List Ty} : ∀ {ss}, ts.zip (insts ρ ss) =
+    (ts.zip ss).map fun (t, s) => (t, s.inst ρ) := by
+  induction ts with
+  | nil => intro ss; rfl
+  | cons t ts ih => intro ss; cases ss <;> simp [insts, ih]
+
+theorem natural_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
+    Agrees id (natural defs n t (s.inst ρ)) (sNatural defs c n t s)
+  | 0, _, _ => trivial
+  | n + 1, t, s => by
+    unfold sNatural
+    refine byDomain_agrees (f := natural defs (n + 1) t) sat ?_
+    split
+    · split
+      · rename_i a e
+        rw [form_sound sat e]
+        have h := le_tells (a := .const 0) (b := a) sat
+        rw [const_eval] at h
+        simp only [natural]
+        cases k : c.le (.const 0) a with
+        | ok b =>
+          rw [k] at h
+          cases b with
+          | true =>
+            have : isNeg (a.eval ρ) = false := by
+              have := h.mp rfl
+              unfold isNeg
+              cases l : ilt (a.eval ρ) 0
+              · rfl
+              · have := ilt_iff.mp l; omega
+            rw [this]; exact rfl
+          | false =>
+            have : isNeg (a.eval ρ) = true := by
+              have : ¬ 0 ≤ a.eval ρ := fun x => by cases h.mpr x
+              exact ilt_iff.mpr (by omega)
+            rw [this]; exact rfl
+        | fault => rw [k] at h; exact h.elim
+        | need => trivial
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [fields_sound sat e, insts_map]
+        exact allOk_agrees fun s => natural_agrees sat
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [fields_sound sat e, insts_map]
+        exact allOk_agrees fun s => natural_agrees sat
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [fields_sound sat e]
+        simp only [natural, zip_insts]
+        exact allOk_agrees fun (t, s) => natural_agrees sat
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [elems_sound sat e, insts_map]
+        exact allOk_agrees fun s => natural_agrees sat
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [elems_sound sat e, insts_map]
+        exact allOk_agrees fun s => natural_agrees sat
+      · exact undecided_agrees
+    · split
+      · rename_i e
+        rw [elems_sound sat e, insts_map]
+        exact allOk_agrees fun s => natural_agrees sat
+      · exact undecided_agrees
+    · rename_i a b d e f g h
+      cases t <;> first
+        | exact rfl
+        | exact (a rfl).elim
+        | exact (b _ rfl).elim
+        | exact (d _ _ rfl).elim
+        | exact (e _ rfl).elim
+        | exact (f _ rfl).elim
+        | exact (g _ rfl).elim
+        | exact (h _ _ rfl).elim
+
+theorem within_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
+    Agrees id (within defs n t (s.inst ρ)) (sWithin defs c n t s)
+  | 0, _, _ => trivial
+  | n + 1, t, s => by
+    unfold sWithin
+    split
+    · simp only [within]; exact rfl
+    · refine byDomain_agrees (f := within defs (n + 1) t) sat ?_
+      split
+      · rename_i a b _
+        split
+        · rename_i x e
+          rw [form_sound sat e]
+          simp only [within]
+          have lo := le_agrees (a := .const a) (b := x) sat
+          have hi := le_agrees (a := x) (b := .const b) sat
+          rw [const_eval] at lo hi
+          cases k : c.le (.const a) x with
+          | ok p =>
+            rw [k] at lo
+            rw [show ile a (x.eval ρ) = p from Res.ok.inj lo]
+            cases p
+            · exact rfl
+            · exact hi
+          | fault => rw [k] at lo; cases lo
+          | need => trivial
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [fields_sound sat e]
+          simp only [within, insts_length]
+          generalize (nth defs _).bind _ = found
+          cases found with
+          | some ts =>
+            dsimp only
+            split
+            · rw [zip_insts]
+              exact allOk_agrees fun (t, s) => within_agrees sat
+            · trivial
+          | none => trivial
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [fields_sound sat e, insts_map]
+          exact allOk_agrees fun s => within_agrees sat
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [fields_sound sat e, insts_map]
+          exact allOk_agrees fun s => within_agrees sat
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [fields_sound sat e]
+          simp only [within, insts_length]
+          split
+          · rw [zip_insts]
+            exact allOk_agrees fun (t, s) => within_agrees sat
+          · trivial
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [elems_sound sat e, insts_map]
+          exact allOk_agrees fun s => within_agrees sat
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [elems_sound sat e, insts_map]
+          exact allOk_agrees fun s => within_agrees sat
+        · exact undecided_agrees
+      · split
+        · rename_i e
+          rw [elems_sound sat e, insts_map]
+          exact allOk_agrees fun s => within_agrees sat
+        · exact undecided_agrees
+      all_goals first
+        | exact undecided_agrees
+        | (split
+           · rename_i e
+             rw [form_sound sat e]
+             exact rfl
+           · exact undecided_agrees)
+
+/-! ## Evaluation -/
+
+theorem evals_cons {f : Core → Res V} {e es} : evals f (e :: es) =
+    (f e).bind fun v => (evals f es).bind fun vs => .ok (v :: vs) := by
+  simp only [evals]
+  cases f e with
+  | ok v => cases evals f es <;> rfl
+  | _ => rfl
+
+theorem evals_agrees {f : Core → Res V} {g : Core → Sr}
+    (h : ∀ e, Agrees (Sv.inst ρ) (f e) (g e)) : ∀ {es}, Agrees (insts ρ) (evals f es) (sEvals g es)
+  | [] => rfl
+  | e :: es => by
+    rw [evals_cons]
+    exact (h e).bind fun s => (evals_agrees h).bind fun ss => rfl
+
+theorem elements_agrees {r s} (sat : c.Sat ρ) (h : Agrees (Sv.inst ρ) r s) :
+    Agrees (insts ρ) (elements r) (sElements c s) := by
+  cases s with
+  | ok a =>
+    rw [show r = _ from h]
+    simp only [sElements, Sx.bind]
+    split
+    · rename_i e; rw [elems_sound sat e]; exact rfl
+    · exact undecided_agrees
+  | fault => rw [show r = _ from h]; exact rfl
+  | need => trivial
+
+/-- A Boolean that a term gives, taken apart. -/
+theorem truth_cases {r : Res V} {s : Sr} (sat : c.Sat ρ) (h : Agrees (Sv.inst ρ) r s) :
+    match s.bind (Sv.truth c) with
+    | .ok b => r = .ok (.bool b)
+    | .fault => r = .fault
+    | .need _ => True := by
+  cases s with
+  | ok a =>
+    rw [show r = _ from h]
+    simp only [Sx.bind]
+    cases e : a.truth c with
+    | ok b => simp only [truth_sound sat e]
+    | fault => exact (truth_fault e).elim
+    | need => trivial
+  | fault => exact h
+  | need => trivial
+
+theorem bind_assoc {α β γ} {r : Sx α} {f : α → Sx β} {g : β → Sx γ} :
+    (r.bind fun a => (f a).bind g) = (r.bind f).bind g := by cases r <;> rfl
+
+theorem quant_agrees {all} {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) :
+    ∀ {ss}, Agrees (Sv.inst ρ) (quant all f (insts ρ ss)) (sQuant c all g ss)
+  | [] => rfl
+  | s :: ss => by
+    have one := truth_cases sat (h s)
+    have rest := quant_agrees (all := all) sat h (ss := ss)
+    unfold sQuant
+    simp only [insts, quant]
+    rw [bind_assoc]
+    cases e : (g s).bind (Sv.truth c) with
+    | ok b =>
+      rw [e] at one
+      simp only [one, Sx.bind]
+      cases all <;> cases b <;> first | exact rest | exact rfl
+    | fault => rw [e] at one; simp only [one]; exact rfl
+    | need => trivial
+
+theorem choose_agrees {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) :
+    ∀ {ss}, Agrees (Sv.inst ρ) (first f (insts ρ ss)) (sChoose c g ss)
+  | [] => rfl
+  | s :: ss => by
+    have one := truth_cases sat (h s)
+    have rest := choose_agrees sat h (ss := ss)
+    unfold sChoose
+    simp only [insts, first]
+    rw [bind_assoc]
+    cases e : (g s).bind (Sv.truth c) with
+    | ok b =>
+      rw [e] at one
+      simp only [one, Sx.bind]
+      cases b <;> first | exact rest | exact rfl
+    | fault => rw [e] at one; simp only [one]; exact rfl
+    | need => trivial
+
+theorem gather_agrees {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) :
+    ∀ {ss}, Agrees (insts ρ) (gather f (insts ρ ss)) (sGather c g ss)
+  | [] => rfl
+  | s :: ss => by
+    have one := h s
+    have rest := gather_agrees sat h (ss := ss)
+    unfold sGather
+    simp only [insts, gather]
+    cases e : g s with
+    | ok a =>
+      rw [e] at one
+      simp only [show f _ = _ from one, sElements, Sx.bind]
+      cases k : a.elems c with
+      | none =>
+        dsimp only
+        generalize hu : undecided c [a] = u
+        cases u with
+        | need => trivial
+        | _ => unfold undecided at hu; split at hu <;> cases hu
+      | some xs =>
+        simp only [elems_sound sat k]
+        cases k' : sGather c g ss with
+        | ok ys =>
+          rw [k'] at rest
+          simp only [show gather f _ = _ from rest, Agrees, insts_append]
+        | fault => rw [k'] at rest; simp only [show gather f _ = _ from rest]; exact rfl
+        | need => trivial
+    | fault => rw [e] at one; simp only [show f _ = _ from one]; exact rfl
+    | need => trivial
+
+/-- What a selected arm runs in. -/
+def armOf {β} (ρ : Nat → V) : Option (List Sv × β) → Option (List V × β) :=
+  Option.map fun (env, b) => (insts ρ env, b)
+
+theorem select_agrees {β} {f : List V → Core → Res V} {g : List Sv → Core → Sr} (sat : c.Sat ρ)
+    (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) {s env} :
+    ∀ {arms : List (Pat × Option Core × β)},
+      Agrees (armOf ρ) (select f (s.inst ρ) (insts ρ env) arms) (sSelect c g s env arms)
+  | [] => rfl
+  | (p, q, b) :: rest => by
+    have one := matches_agrees (n := patDepth) (p := p) (s := s) (env := env) sat
+    have more := select_agrees sat h (s := s) (env := env) (arms := rest)
+    unfold sSelect select
+    cases e : sMatches c patDepth p s env with
+    | ok r =>
+      rw [e] at one
+      rw [Res.ok.inj one]
+      cases r with
+      | none => exact more
+      | some env' =>
+        cases q with
+        | none => exact rfl
+        | some q =>
+          have two := truth_cases sat (h env' q)
+          simp only [Sx.bind, envOf, Option.map_some]
+          change Agrees _ _ ((g env' q).bind _)
+          simp only [← Sx.bind.eq_def]
+          rw [bind_assoc]
+          cases e : (g env' q).bind (Sv.truth c) with
+          | ok b =>
+            rw [e] at two
+            simp only [two, Sx.bind]
+            cases b <;> first | exact more | exact rfl
+          | fault => rw [e] at two; simp only [two]; exact rfl
+          | need => trivial
+    | fault => rw [e] at one; cases one
+    | need => trivial
+
+theorem frame_insts : ∀ {ss env}, frame (insts ρ ss) (insts ρ env) = insts ρ (sFrame ss env)
+  | [], _ => rfl
+  | s :: ss, env => frame_insts (ss := ss) (env := s :: env)
+
+/-! ### Runs -/
+
+def AgreesRun (ρ : Nat → V) (r : Run) : Srun → Prop
+  | .done ss f => r = .done (insts ρ ss) f
+  | .need _ => True
+
+theorem join_agrees {a b x y} (h : AgreesRun ρ a x) (k : AgreesRun ρ b y) :
+    AgreesRun ρ (a.join b) (x.join y) := by
+  cases x <;> cases y <;> try trivial
+  rw [show a = _ from h, show b = _ from k]
+  simp only [Run.join, Srun.join, AgreesRun, insts_append]
+
+theorem runs_agrees {α β} {i : α → β} {f : β → Run} {g : α → Srun}
+    (h : ∀ a, AgreesRun ρ (f (i a)) (g a)) : ∀ {as}, AgreesRun ρ (runs f (as.map i)) (sRuns g as)
+  | [] => rfl
+  | x :: _ => join_agrees (h x) (runs_agrees h)
+
+theorem after_agrees {α β} {i : α → β} {r : Res β} {s : Sx α} {k : β → Run} {k' : α → Srun}
+    (h : Agrees i r s) (hk : ∀ a, AgreesRun ρ (k (i a)) (k' a)) :
+    AgreesRun ρ (Run.after r k) (Srun.after s k') := by
+  cases s with
+  | ok a => rw [show r = _ from h]; exact hk a
+  | fault => rw [show r = _ from h]; exact rfl
+  | need => trivial
+
+theorem ite_agrees {α β} {R : β → α → Prop} {r s} {yes no : Unit → β} {yes' no' : Unit → α}
+    {fault : β} {fault' : α} {gap need} (sat : c.Sat ρ) (h : Agrees (Sv.inst ρ) r s)
+    (hy : R (yes ()) (yes' ())) (hn : R (no ()) (no' ())) (hf : R fault fault')
+    (hg : ∀ b w, R b (need w)) : R (onBool r yes no fault gap) (sIte c s yes' no' fault' need) := by
+  have one := truth_cases sat h
+  unfold sIte
+  cases e : s.bind (Sv.truth c) with
+  | ok b => rw [e] at one; simp only at one; subst one; cases b <;> assumption
+  | fault => rw [e] at one; simp only at one; subst one; exact hf
+  | need => exact hg _ _
+
+/-! ### The evaluator -/
+
+structure Mirror (ρ : Nat → V) (I : Interp) (J : Sinterp) : Prop where
+  ev : ∀ env e, Agrees (Sv.inst ρ) (I.ev (insts ρ env) e) (J.ev env e)
+  rn : ∀ env a, AgreesRun ρ (I.rn (insts ρ env) a) (J.rn env a)
+
+theorem evalStep_agrees {p I J} (sat : c.Sat ρ) (h : Mirror ρ I J) (env : List Sv) (e : Core) :
+    Agrees (Sv.inst ρ) (evalStep p I (insts ρ env) e) (sevStep p c J env e) := by
+  cases e with
+  | lit => exact rfl
+  | var i =>
+    simp only [evalStep, evLocal, sevStep, sLocal, insts_nth]
+    cases nth env i <;> first | exact rfl | trivial
+  | op => exact (evals_agrees (h.ev env)).bind fun _ => apply_agrees sat
+  | con => exact (evals_agrees (h.ev env)).bind fun _ => rfl
+  | list => exact (evals_agrees (h.ev env)).bind fun _ => rfl
+  | ite =>
+    simp only [evalStep, sevStep]
+    refine ite_agrees (R := Agrees (Sv.inst ρ)) sat (h.ev _ _) ?_ ?_ ?_ ?_
+    · exact h.ev _ _
+    · exact h.ev _ _
+    · exact rfl
+    · exact fun _ _ => trivial
+  | let_ => exact (h.ev _ _).bind fun s => h.ev (s :: env) _
+  | call f args =>
+    refine (evals_agrees (h.ev env)).bind fun ss => ?_
+    cases nth p.funcs f with
+    | none => trivial
+    | some b => rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]; exact h.ev _ _
+  | all => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
+      quant_agrees sat fun s => h.ev (s :: env) _
+  | exists_ => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
+      quant_agrees sat fun s => h.ev (s :: env) _
+  | choose => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
+      choose_agrees sat fun s => h.ev (s :: env) _
+  | collect => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
+      (gather_agrees sat fun s => h.ev (s :: env) _).bind fun _ => rfl
+  | match_ =>
+    refine (h.ev _ _).bind fun s => (select_agrees sat h.ev).bind fun r => ?_
+    cases r with
+    | none => trivial
+    | some x => exact h.ev _ _
+  | store => exact (h.ev _ _).bind fun s => (natural_agrees sat).bind fun _ => rfl
+  | enabled a =>
+    have := h.rn env a
+    simp only [evalStep, sevStep]
+    cases e : J.rn env a with
+    | need => trivial
+    | done ss f =>
+      rw [e] at this
+      rw [show I.rn _ a = _ from this]
+      cases f with
+      | true => trivial
+      | false => cases ss <;> exact rfl
+  | unused => trivial
+
+theorem runStep_agrees {p I J} (sat : c.Sat ρ) (h : Mirror ρ I J) (env : List Sv) (a : Act) :
+    AgreesRun ρ (runStep p I (insts ρ env) a) (srnStep p c J env a) := by
+  cases a with
+  | ret => exact after_agrees (h.ev _ _) fun _ => rfl
+  | require =>
+    simp only [runStep, srnStep]
+    refine ite_agrees (R := AgreesRun ρ) sat (h.ev _ _) ?_ ?_ ?_ ?_
+    · exact h.rn _ _
+    · exact rfl
+    · exact rfl
+    · exact fun _ _ => trivial
+  | let_ => exact after_agrees (h.ev _ _) fun s => h.rn (s :: env) _
+  | ite =>
+    simp only [runStep, srnStep]
+    refine ite_agrees (R := AgreesRun ρ) sat (h.ev _ _) ?_ ?_ ?_ ?_
+    · exact h.rn _ _
+    · exact h.rn _ _
+    · exact rfl
+    · exact fun _ _ => trivial
+  | any d a =>
+    refine after_agrees (elements_agrees sat (h.ev _ _)) fun ss => ?_
+    rw [insts_map (xs := ss)]
+    exact runs_agrees (i := Sv.inst ρ) (f := fun v => I.rn (v :: insts ρ env) a)
+      (g := fun s => J.rn (s :: env) a) fun s => h.rn (s :: env) a
+  | arms as =>
+    have := runs_agrees (i := id) (f := I.rn (insts ρ env)) (g := J.rn env) (as := as) fun a => h.rn env a
+    rwa [List.map_id] at this
+  | call f args =>
+    refine after_agrees (evals_agrees (h.ev env)) fun ss => ?_
+    cases nth p.acts f with
+    | none => trivial
+    | some b => rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]; exact h.rn _ _
+  | bind a b =>
+    have := h.rn env a
+    simp only [runStep, srnStep]
+    cases e : J.rn env a with
+    | need => trivial
+    | done ss f =>
+      rw [e] at this
+      rw [show I.rn _ a = _ from this]
+      refine join_agrees rfl ?_
+      rw [insts_map (xs := ss)]
+      exact runs_agrees (i := Sv.inst ρ) (f := fun v => I.rn (v :: insts ρ env) b)
+        (g := fun s => J.rn (s :: env) b) fun s => h.rn (s :: env) b
+  | match_ part =>
+    refine after_agrees (h.ev _ _) fun s => after_agrees (select_agrees sat h.ev) fun r => ?_
+    cases r with
+    | none => cases part <;> first | exact rfl | trivial
+    | some x => exact h.rn _ _
+  | unused => trivial
+
+theorem mirror {p} (sat : c.Sat ρ) : ∀ n, Mirror ρ (interp p n) (sinterp p c n)
+  | 0 => ⟨fun _ _ => trivial, fun _ _ => trivial⟩
+  | n + 1 => ⟨evalStep_agrees sat (mirror sat n), runStep_agrees sat (mirror sat n)⟩
+
+theorem sev_agrees {p n env e} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (eval p n (env.map (Sv.inst ρ)) e) (sev p c n env e) := by
+  rw [← insts_map]; exact (mirror sat n).ev env e
+
+/-- A decided value is the value that `eval` gives, on every assignment of the cube. -/
+theorem sev_ok {p n env e s} (sat : c.Sat ρ) (h : sev p c n env e = .ok s) :
+    eval p n (env.map (Sv.inst ρ)) e = .ok (s.inst ρ) := by
+  have := sev_agrees (p := p) (n := n) (env := env) (e := e) sat
+  rwa [h] at this
+
+/-- A decided fault is a fault. -/
+theorem sev_fault {p n env e} (sat : c.Sat ρ) (h : sev p c n env e = .fault) :
+    eval p n (env.map (Sv.inst ρ)) e = .fault := by
+  have := sev_agrees (p := p) (n := n) (env := env) (e := e) sat
+  rwa [h] at this
+
+/-! ## More fuel -/
+
+/-- `r'` is `r`, unless `r` is a gap. -/
+def More {α} (r r' : Res α) : Prop := (∃ g, r = .gap g) ∨ r = r'
+def MoreRun (r r' : Run) : Prop := (∃ g, r = .gap g) ∨ r = r'
+
+theorem More.rfl' {α} {r : Res α} : More r r := .inr rfl
+theorem MoreRun.rfl' {r : Run} : MoreRun r r := .inr rfl
+
+theorem More.bind {α β} {r r' : Res α} {k k' : α → Res β} (h : More r r')
+    (hk : ∀ a, More (k a) (k' a)) : More (r.bind k) (r'.bind k') := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · cases r with
+    | ok a => exact hk a
+    | _ => exact .inr rfl
+
+theorem evals_more {f f' : Core → Res V} (h : ∀ e, More (f e) (f' e)) :
+    ∀ {es}, More (evals f es) (evals f' es)
+  | [] => .inr rfl
+  | e :: es => by
+    rw [evals_cons, evals_cons]
+    exact (h e).bind fun _ => (evals_more h).bind fun _ => .rfl'
+
+theorem elements_more {r r'} (h : More r r') : More (elements r) (elements r') := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · exact .inr rfl
+
+theorem quant_more {all} {f f' : V → Res V} (h : ∀ v, More (f v) (f' v)) :
+    ∀ {vs}, More (quant all f vs) (quant all f' vs)
+  | [] => .inr rfl
+  | v :: vs => by
+    simp only [quant]
+    rcases h v with ⟨g, e⟩ | e
+    · rw [e]; exact .inl ⟨g, rfl⟩
+    · rw [← e]
+      split
+      · split <;> first | exact quant_more h | exact .rfl'
+      all_goals exact .rfl'
+
+theorem first_more {f f' : V → Res V} (h : ∀ v, More (f v) (f' v)) :
+    ∀ {vs}, More (first f vs) (first f' vs)
+  | [] => .inr rfl
+  | v :: vs => by
+    simp only [first]
+    rcases h v with ⟨g, e⟩ | e
+    · rw [e]; exact .inl ⟨g, rfl⟩
+    · rw [← e]
+      split <;> first | exact .rfl' | exact first_more h
+
+theorem gather_more {f f' : V → Res V} (h : ∀ v, More (f v) (f' v)) :
+    ∀ {vs}, More (gather f vs) (gather f' vs)
+  | [] => .inr rfl
+  | v :: vs => by
+    simp only [gather]
+    rcases h v with ⟨g, e⟩ | e
+    · rw [e]; exact .inl ⟨g, rfl⟩
+    · rw [← e]
+      split
+      · rcases gather_more h (vs := vs) with ⟨g, e⟩ | e
+        · rw [e]; exact .inl ⟨g, rfl⟩
+        · rw [← e]; exact .rfl'
+      all_goals exact .rfl'
+
+theorem select_more {β} {f f' : List V → Core → Res V} (h : ∀ env e, More (f env e) (f' env e))
+    {v env} : ∀ {arms : List (Pat × Option Core × β)}, More (select f v env arms) (select f' v env arms)
+  | [] => .inr rfl
+  | (p, g, b) :: rest => by
+    simp only [select]
+    split
+    · exact select_more h
+    · split
+      · exact .rfl'
+      · rename_i env' _ _ q
+        rcases h env' q with ⟨g, e⟩ | e
+        · rw [e]; exact .inl ⟨g, rfl⟩
+        · rw [← e]
+          split <;> first | exact .rfl' | exact select_more h
+
+theorem onBool_more {r r' : Res V} {yes no yes' no' : Unit → Res V} (h : More r r')
+    (hy : More (yes ()) (yes' ())) (hn : More (no ()) (no' ())) :
+    More (onBool r yes no .fault .gap) (onBool r' yes' no' .fault .gap) := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · unfold onBool
+    split <;> first | assumption | exact .rfl'
+
+theorem onBool_moreRun {r r' : Res V} {yes no yes' no' : Unit → Run} (h : More r r')
+    (hy : MoreRun (yes ()) (yes' ())) (hn : MoreRun (no ()) (no' ())) :
+    MoreRun (onBool r yes no (.done [] true) .gap) (onBool r' yes' no' (.done [] true) .gap) := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · unfold onBool
+    split <;> first | assumption | exact .rfl'
+
+theorem join_more {a a' b b'} (h : MoreRun a a') (k : MoreRun b b') :
+    MoreRun (a.join b) (a'.join b') := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · rcases k with ⟨g, rfl⟩ | rfl
+    · cases a <;> exact .inl ⟨_, rfl⟩
+    · exact .rfl'
+
+theorem runs_more {α} {f f' : α → Run} (h : ∀ a, MoreRun (f a) (f' a)) :
+    ∀ {as}, MoreRun (runs f as) (runs f' as)
+  | [] => .inr rfl
+  | x :: _ => join_more (h x) (runs_more h)
+
+theorem after_more {α} {r r' : Res α} {k k' : α → Run} (h : More r r')
+    (hk : ∀ a, MoreRun (k a) (k' a)) : MoreRun (Run.after r k) (Run.after r' k') := by
+  rcases h with ⟨g, rfl⟩ | rfl
+  · exact .inl ⟨g, rfl⟩
+  · cases r <;> first | exact hk _ | exact .rfl'
+
+theorem interp_more {p} : ∀ {n k}, n ≤ k →
+    (∀ env e, More ((interp p n).ev env e) ((interp p k).ev env e)) ∧
+    ∀ env a, MoreRun ((interp p n).rn env a) ((interp p k).rn env a)
+  | 0, _, _ => ⟨fun _ _ => .inl ⟨_, rfl⟩, fun _ _ => .inl ⟨_, rfl⟩⟩
+  | n + 1, 0, h => absurd h (Nat.not_succ_le_zero n)
+  | n + 1, k + 1, le => by
+    obtain ⟨ev, rn⟩ := interp_more (p := p) (Nat.le_of_succ_le_succ le)
+    constructor
+    · intro env e
+      simp only [interp]
+      cases e with
+      | lit => exact .rfl'
+      | var => exact .rfl'
+      | op => exact (evals_more (ev env)).bind fun _ => .rfl'
+      | con => exact (evals_more (ev env)).bind fun _ => .rfl'
+      | list => exact (evals_more (ev env)).bind fun _ => .rfl'
+      | ite =>
+        simp only [evalStep]
+        refine onBool_more (ev _ _) ?_ ?_
+        · exact ev _ _
+        · exact ev _ _
+      | let_ => exact (ev _ _).bind fun _ => ev _ _
+      | call f args =>
+        refine (evals_more (ev env)).bind fun _ => ?_
+        split <;> first | exact ev _ _ | exact .rfl'
+      | all => exact (elements_more (ev _ _)).bind fun _ => quant_more fun _ => ev _ _
+      | exists_ => exact (elements_more (ev _ _)).bind fun _ => quant_more fun _ => ev _ _
+      | choose => exact (elements_more (ev _ _)).bind fun _ => first_more fun _ => ev _ _
+      | collect => exact (elements_more (ev _ _)).bind fun _ =>
+          (gather_more fun _ => ev _ _).bind fun _ => .rfl'
+      | match_ =>
+        refine (ev _ _).bind fun _ => (select_more ev).bind fun r => ?_
+        cases r <;> first | exact ev _ _ | exact .rfl'
+      | store => exact (ev _ _).bind fun _ => .rfl'
+      | enabled a =>
+        simp only [evalStep]
+        rcases rn env a with ⟨g, e⟩ | e
+        · rw [e]; exact .inl ⟨g, rfl⟩
+        · rw [← e]; exact .rfl'
+      | unused => exact .rfl'
+    · intro env a
+      simp only [interp]
+      cases a with
+      | ret => exact after_more (ev _ _) fun _ => .rfl'
+      | require =>
+        simp only [runStep]
+        refine onBool_moreRun (ev _ _) ?_ ?_
+        · exact rn _ _
+        · exact .rfl'
+      | let_ => exact after_more (ev _ _) fun _ => rn _ _
+      | ite =>
+        simp only [runStep]
+        refine onBool_moreRun (ev _ _) ?_ ?_
+        · exact rn _ _
+        · exact rn _ _
+      | any => exact after_more (elements_more (ev _ _)) fun _ => runs_more fun _ => rn _ _
+      | arms => exact runs_more fun _ => rn _ _
+      | call f args =>
+        refine after_more (evals_more (ev env)) fun _ => ?_
+        split <;> first | exact rn _ _ | exact .rfl'
+      | bind a b =>
+        simp only [runStep]
+        rcases rn env a with ⟨g, e⟩ | e
+        · rw [e]; exact .inl ⟨g, rfl⟩
+        · rw [← e]
+          cases (interp p n).rn env a with
+          | gap => exact .rfl'
+          | done => exact join_more .rfl' (runs_more fun _ => rn _ _)
+      | match_ part =>
+        refine after_more (ev _ _) fun _ => after_more (select_more ev) fun r => ?_
+        cases r <;> first | exact rn _ _ | exact .rfl'
+      | unused => exact .rfl'
+
+/-- More fuel changes no result except a gap. -/
+theorem eval_mono {p n k env e r} (le : n ≤ k) (h : eval p n env e = r)
+    (def_ : ∀ g, r ≠ .gap g) : eval p k env e = r := by
+  rcases (interp_more (p := p) le).1 env e with ⟨g, m⟩ | m
+  · exact absurd (h.symm.trans m) (def_ g)
+  · exact m.symm.trans h
+
+theorem run_mono {p n k env a ws f} (le : n ≤ k) (h : run p n env a = .done ws f) :
+    run p k env a = .done ws f := by
+  rcases (interp_more (p := p) le).2 env a with ⟨g, m⟩ | m
+  · cases h.symm.trans m
+  · exact m.symm.trans h
+
+end F0.V11.Sym

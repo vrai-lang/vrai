@@ -1,0 +1,410 @@
+import SymValue
+
+/-!
+# Linear forms and checked arithmetic
+
+Every bound that the evaluator uses comes from `Cube.entails`: interval bounds from the domains and
+from facts about one cell, or a stored fact with the same terms. `Cube.decide` proves a form at most
+0, proves it at least 1, or asks. `fitS` is the overflow check of `V11Core.fit` at the same place and
+width, so `(INT_MAX + 1) - 1` still faults.
+
+`farkas` refutes facts that have no solution. The weights are natural numbers, so none is negative.
+-/
+
+namespace F0.V11.Sym
+open SourceSem (Res Gap)
+
+theorem ile_iff {a b : Int} : ile a b = true ↔ a ≤ b := by
+  unfold ile
+  have s := icmp_swap a b
+  cases h : icmp a b
+  · have := icmp_lt.mp h; simp; omega
+  · have := icmp_eq.mp h; simp; omega
+  · rw [h] at s
+    have := icmp_lt.mp s.symm
+    simp; omega
+
+theorem ilt_iff {a b : Int} : ilt a b = true ↔ a < b := by
+  unfold ilt
+  cases h : icmp a b
+  · simp [icmp_lt.mp h]
+  · have := icmp_eq.mp h; simp; omega
+  · have : ¬ a < b := fun k => by rw [icmp_lt.mpr k] at h; cases h
+    simp; omega
+
+theorem isZero_iff {a : Int} : isZero a = true ↔ a = 0 := by
+  unfold isZero
+  cases h : icmp a 0
+  · have := icmp_lt.mp h; simp; omega
+  · simp [icmp_eq.mp h]
+  · have : a ≠ 0 := fun k => by rw [icmp_eq.mpr k] at h; cases h
+    simp [this]
+
+/-! ## Forms -/
+
+/-- Add `a · cell i` to terms in ascending order of cells. A term that vanishes is dropped. -/
+def addTerm (a : Int) (i : Nat) : List (Int × Nat) → List (Int × Nat)
+  | [] => if isZero a then [] else [(a, i)]
+  | (b, j) :: ts => match ncmp i j with
+    | .lt => if isZero a then (b, j) :: ts else (a, i) :: (b, j) :: ts
+    | .eq => if isZero (a + b) then ts else (a + b, j) :: ts
+    | .gt => (b, j) :: addTerm a i ts
+
+theorem addTerm_sum {ρ a i} : ∀ {ts}, tsum ρ (addTerm a i ts) = a * num (ρ i) + tsum ρ ts
+  | [] => by
+    unfold addTerm
+    split
+    · rename_i h; simp [isZero_iff.mp h, tsum]
+    · rfl
+  | (b, j) :: ts => by
+    unfold addTerm
+    split
+    · split
+      · rename_i h; simp [isZero_iff.mp h]
+      · rfl
+    · rename_i e
+      cases ncmp_eq.mp e
+      split
+      · rename_i h
+        have h := isZero_iff.mp h
+        have : a * num (ρ i) + b * num (ρ i) = 0 := by rw [← Int.add_mul, h, Int.zero_mul]
+        simp only [tsum]; omega
+      · simp only [tsum, Int.add_mul]; omega
+    · simp only [tsum, addTerm_sum (ts := ts)]; omega
+
+def addTerms : List (Int × Nat) → List (Int × Nat) → List (Int × Nat)
+  | [], us => us
+  | (a, i) :: ts, us => addTerm a i (addTerms ts us)
+
+theorem addTerms_sum {ρ us} : ∀ {ts}, tsum ρ (addTerms ts us) = tsum ρ ts + tsum ρ us
+  | [] => by simp [addTerms, tsum]
+  | (a, i) :: ts => by simp only [addTerms, addTerm_sum, addTerms_sum (ts := ts), tsum]; omega
+
+def scaleTerms (m : Int) : List (Int × Nat) → List (Int × Nat)
+  | [] => []
+  | (a, i) :: ts => (m * a, i) :: scaleTerms m ts
+
+theorem scaleTerms_sum {ρ m} : ∀ {ts}, tsum ρ (scaleTerms m ts) = m * tsum ρ ts
+  | [] => by simp [scaleTerms, tsum]
+  | (a, i) :: ts => by
+    simp only [scaleTerms, tsum, scaleTerms_sum (ts := ts), Int.mul_add, Int.mul_assoc]
+
+def Atom.const (k : Int) : Atom := ⟨k, []⟩
+def Atom.add (a b : Atom) : Atom := ⟨a.k + b.k, addTerms a.ts b.ts⟩
+def Atom.scale (m : Int) (a : Atom) : Atom :=
+  if isZero m then .const 0 else ⟨m * a.k, scaleTerms m a.ts⟩
+def Atom.sub (a b : Atom) : Atom := a.add (b.scale (-1))
+/-- Over the integers, `t ≤ 0` fails exactly when `1 - t ≤ 0`. -/
+def Atom.neg (a : Atom) : Atom := (Atom.const 1).sub a
+
+theorem const_eval {ρ k} : (Atom.const k).eval ρ = k := by simp [Atom.const, Atom.eval, tsum]
+theorem add_eval {ρ a b} : (Atom.add a b).eval ρ = a.eval ρ + b.eval ρ := by
+  simp only [Atom.add, Atom.eval, addTerms_sum]; omega
+theorem scale_eval {ρ m a} : (Atom.scale m a).eval ρ = m * a.eval ρ := by
+  unfold Atom.scale
+  split
+  · rename_i h; simp [isZero_iff.mp h, const_eval]
+  · simp only [Atom.eval, scaleTerms_sum, Int.mul_add]
+theorem sub_eval {ρ a b} : (Atom.sub a b).eval ρ = a.eval ρ - b.eval ρ := by
+  simp only [Atom.sub, add_eval, scale_eval]; omega
+theorem neg_holds {ρ a} : (Atom.neg a).Holds ρ ↔ ¬ a.Holds ρ := by
+  simp only [Atom.neg, Atom.Holds, sub_eval, const_eval]; omega
+
+/-! ## Bounds -/
+
+def imax (a b : Int) : Int := if ile a b then b else a
+def imin (a b : Int) : Int := if ile a b then a else b
+
+theorem imax_le {a b} : a ≤ imax a b ∧ b ≤ imax a b := by
+  unfold imax
+  split
+  · rename_i h; exact ⟨ile_iff.mp h, Int.le_refl _⟩
+  · rename_i h
+    have : ¬ a ≤ b := fun k => h (ile_iff.mpr k)
+    omega
+
+/-- The smaller of two upper bounds that may be missing. -/
+def tighter : Option Int → Option Int → Option Int
+  | some a, some b => some (imin a b)
+  | some a, none => some a
+  | none, b => b
+
+theorem tighter_sound {x : Int} {p q} (hp : ∀ h, p = some h → x ≤ h) (hq : ∀ h, q = some h → x ≤ h) :
+    ∀ h, tighter p q = some h → x ≤ h := by
+  intro h e
+  cases p <;> cases q <;> simp only [tighter, Option.some.injEq, reduceCtorEq] at e
+  · exact hq h (by rw [e])
+  · exact hp h (by rw [e])
+  · subst e; unfold imin; split
+    · exact hp _ rfl
+    · exact hq _ rfl
+
+/-- The greatest `a · z` over a domain of integers. -/
+def overDomain (a : Int) : List V → Option Int
+  | [.int z] => some (a * z)
+  | .int z :: vs => match overDomain a vs with
+    | some h => some (imax (a * z) h)
+    | none => none
+  | _ => none
+
+theorem overDomain_sound {a v} : ∀ {vs h}, overDomain a vs = some h → v ∈ vs → a * num v ≤ h
+  | [], _, h, _ => by cases h
+  | w :: vs, h, e, m => by
+    unfold overDomain at e
+    split at e
+    · rename_i z k
+      cases k; cases e
+      cases List.mem_singleton.mp m
+      exact Int.le_refl _
+    · rename_i z ws _ k
+      cases k
+      split at e <;> cases e
+      rename_i h' e'
+      rcases List.mem_cons.mp m with rfl | m
+      · exact imax_le.1
+      · exact Int.le_trans (overDomain_sound e' m) imax_le.2
+    · cases e
+
+/-- An upper bound of `a · cell i` from the facts `k + cell i ≤ 0` and `k - cell i ≤ 0`. -/
+def overFacts (a : Int) (i : Nat) : List Atom → Option Int
+  | [] => none
+  | ⟨k, [(b, j)]⟩ :: rest =>
+    if Nat.beq i j && (isZero (b - 1) && ile 0 a || isZero (b + 1) && ile a 0) then
+      tighter (some (-(b * a * k))) (overFacts a i rest)
+    else overFacts a i rest
+  | _ :: rest => overFacts a i rest
+
+theorem overFacts_sound {ρ a i} : ∀ {fs}, (∀ f ∈ fs, Atom.Holds ρ f) →
+    ∀ h, overFacts a i fs = some h → a * num (ρ i) ≤ h
+  | [], _, _, h => by cases h
+  | f :: fs, all, h, e => by
+    have rest := overFacts_sound (a := a) (i := i) (fs := fs)
+      fun g m => all g (List.mem_cons_of_mem _ m)
+    unfold overFacts at e
+    split at e
+    · contradiction
+    · rename_i k b j _ x
+      cases x
+      split at e
+      · rename_i c
+        refine tighter_sound (fun h e => ?_) rest h e
+        cases e
+        have fact := all _ List.mem_cons_self
+        simp only [Atom.Holds, Atom.eval, tsum] at fact
+        simp only [Bool.and_eq_true, Bool.or_eq_true, isZero_iff, ile_iff] at c
+        obtain ⟨ij, c⟩ := c
+        cases Nat.eq_of_beq_eq_true ij
+        rcases c with ⟨b1, a0⟩ | ⟨b1, a0⟩
+        · have : b = 1 := by omega
+          subst this
+          have := Int.mul_le_mul_of_nonneg_left (show num (ρ i) ≤ -k by omega) a0
+          rw [Int.mul_neg] at this
+          simpa using this
+        · have : b = -1 := by omega
+          subst this
+          have := Int.mul_le_mul_of_nonneg_left (show -num (ρ i) ≤ -k by omega)
+            (show 0 ≤ -a by omega)
+          rw [Int.neg_mul_neg, Int.neg_mul_neg] at this
+          have e : -(-1 * a * k) = a * k := by simp [Int.neg_mul]
+          rw [e]; exact this
+      · exact rest h e
+    · rename_i x
+      cases x
+      exact rest h e
+
+def Cube.overTerm (c : Cube) (a : Int) (i : Nat) : Option Int :=
+  match nth c.doms i with
+  | some (.fin vs) => tighter (overDomain a vs) (overFacts a i c.facts)
+  | _ => overFacts a i c.facts
+
+theorem overTerm_sound {c : Cube} {ρ a i} (sat : c.Sat ρ) : ∀ h, c.overTerm a i = some h →
+    a * num (ρ i) ≤ h := by
+  intro h e
+  unfold Cube.overTerm at e
+  split at e
+  · rename_i vs d
+    exact tighter_sound (fun h e => overDomain_sound e (sat.1 i _ d)) (overFacts_sound sat.2) h e
+  · exact overFacts_sound sat.2 h e
+
+def Cube.overTerms (c : Cube) : List (Int × Nat) → Option Int
+  | [] => some 0
+  | (a, i) :: ts => match c.overTerm a i with
+    | some h => match c.overTerms ts with
+      | some s => some (h + s)
+      | none => none
+    | none => none
+
+theorem overTerms_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ts h}, c.overTerms ts = some h →
+    tsum ρ ts ≤ h
+  | [], _, h => by cases h; exact Int.le_refl _
+  | (a, i) :: ts, _, h => by
+    unfold Cube.overTerms at h
+    split at h <;> try contradiction
+    rename_i e
+    split at h <;> cases h
+    rename_i e'
+    have := overTerm_sound sat _ e
+    have := overTerms_sound sat e'
+    simp only [tsum]; omega
+
+def sameTerms : List (Int × Nat) → List (Int × Nat) → Bool
+  | [], [] => true
+  | (a, i) :: ts, (b, j) :: us => Nat.beq i j && (isZero (a - b) && sameTerms ts us)
+  | _, _ => false
+
+theorem sameTerms_sound : ∀ {ts us}, sameTerms ts us = true → ts = us
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | (a, i) :: ts, (b, j) :: us, h => by
+    simp only [sameTerms, Bool.and_eq_true, isZero_iff] at h
+    rw [Nat.eq_of_beq_eq_true h.1, show a = b by omega, sameTerms_sound h.2.2]
+
+/-- The cube proves `a`, by an interval bound or from one stored fact with the same terms. -/
+def Cube.entails (c : Cube) (a : Atom) : Bool :=
+  (match c.overTerms a.ts with | some h => ile (a.k + h) 0 | none => false) ||
+    c.facts.any fun f => ile a.k f.k && sameTerms f.ts a.ts
+
+theorem entails_sound {c : Cube} {a ρ} (sat : c.Sat ρ) (h : c.entails a = true) : a.Holds ρ := by
+  simp only [Cube.entails, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, ile_iff] at h
+  rcases h with h | ⟨f, m, k, t⟩
+  · split at h
+    · rename_i s e
+      have := overTerms_sound sat e
+      have := ile_iff.mp h
+      simp only [Atom.Holds, Atom.eval]; omega
+    · cases h
+  · have := sat.2 f m
+    simp only [Atom.Holds, Atom.eval, sameTerms_sound t] at *
+    omega
+
+/-- Is `a` at most 0? -/
+def Cube.decide (c : Cube) (a : Atom) : Sx Bool :=
+  if c.entails a then .ok true else if c.entails a.neg then .ok false else .need (.ask a)
+
+theorem decide_agrees {c : Cube} {a ρ} (sat : c.Sat ρ) :
+    Agrees id (.ok (ile (a.eval ρ) 0)) (c.decide a) := by
+  unfold Cube.decide
+  split
+  · rename_i h
+    exact congrArg Res.ok (ile_iff.mpr (entails_sound sat h))
+  · split
+    · rename_i h
+      refine congrArg Res.ok ?_
+      have := neg_holds.mp (entails_sound sat h)
+      cases k : ile (a.eval ρ) 0
+      · rfl
+      · exact absurd (ile_iff.mp k) this
+    · trivial
+
+/-! ## Refutation -/
+
+/-- The sum of the facts, each times its weight. -/
+def weigh : List Atom → List Nat → Atom
+  | a :: as, w :: ws => (a.scale (Int.ofNat w)).add (weigh as ws)
+  | _, _ => .const 0
+
+theorem weigh_le {ρ} : ∀ {fs ws}, (∀ a ∈ fs, Atom.Holds ρ a) → (weigh fs ws).eval ρ ≤ 0
+  | [], _, _ => by simp [weigh, const_eval]
+  | _ :: _, [], _ => by simp [weigh, const_eval]
+  | a :: as, w :: ws, h => by
+    have rest := weigh_le (ws := ws) fun b m => h b (List.mem_cons_of_mem _ m)
+    have one := Int.mul_le_mul_of_nonneg_left (h a List.mem_cons_self) (Int.natCast_nonneg w)
+    rw [Int.mul_zero] at one
+    simp only [weigh, add_eval, scale_eval, Int.ofNat_eq_natCast]
+    omega
+
+/-- The weighted sum of the facts is at least 1 on every cell in its domain. In the plain case the
+terms cancel and a positive constant is left. -/
+def Cube.refutes (c : Cube) (ws : List Nat) : Bool := c.entails (weigh c.facts ws).neg
+
+theorem farkas {c : Cube} {ws ρ} (h : c.refutes ws = true) : ¬ c.Sat ρ := fun sat =>
+  neg_holds.mp (entails_sound sat h) (weigh_le sat.2)
+
+/-! ## Integers in terms -/
+
+/-- A term as a linear form, if it is an integer. -/
+def Sv.form (c : Cube) (s : Sv) : Option Atom :=
+  match s.head c with
+  | .val (.int z) => some (.const z)
+  | .lin k ts => some ⟨k, ts⟩
+  | .cell i => if c.int i then some ⟨0, [(1, i)]⟩ else none
+  | _ => none
+
+theorem form_sound {c : Cube} {ρ s a} (sat : c.Sat ρ) (h : Sv.form c s = some a) :
+    s.inst ρ = .int (a.eval ρ) := by
+  rw [← head_inst sat]
+  unfold Sv.form at h
+  split at h
+  · rename_i e; cases h; rw [e, const_eval]; rfl
+  · rename_i e; cases h; rw [e]; rfl
+  · rename_i e
+    split at h <;> cases h
+    rename_i k
+    rw [e]
+    simp only [Sv.inst, Atom.eval, tsum]
+    rw [int_cell sat k]
+    simp [num]
+  · cases h
+
+def Atom.term (a : Atom) : Sv :=
+  match a.ts with
+  | [] => .val (.int a.k)
+  | ts => .lin a.k ts
+
+theorem term_inst {ρ} {a : Atom} : a.term.inst ρ = .int (a.eval ρ) := by
+  obtain ⟨k, ts⟩ := a
+  cases ts <;> simp [Atom.term, Sv.inst, Atom.eval, tsum]
+
+/-- `a ≤ b` -/
+def Cube.le (c : Cube) (a b : Atom) : Sx Bool := c.decide (a.sub b)
+/-- `a < b` -/
+def Cube.lt (c : Cube) (a b : Atom) : Sx Bool := c.decide ((a.sub b).add (.const 1))
+
+theorem bool_ext {a b : Bool} (h : a = true ↔ b = true) : a = b := by
+  cases a <;> cases b <;> simp_all
+
+theorem le_agrees {c : Cube} {a b ρ} (sat : c.Sat ρ) :
+    Agrees id (.ok (ile (a.eval ρ) (b.eval ρ))) (c.le a b) := by
+  have h := decide_agrees (a := a.sub b) sat
+  rwa [show ile ((a.sub b).eval ρ) 0 = ile (a.eval ρ) (b.eval ρ) from bool_ext (by
+    rw [ile_iff, ile_iff, sub_eval]; omega)] at h
+
+theorem lt_agrees {c : Cube} {a b ρ} (sat : c.Sat ρ) :
+    Agrees id (.ok (ilt (a.eval ρ) (b.eval ρ))) (c.lt a b) := by
+  have h := decide_agrees (a := (a.sub b).add (.const 1)) sat
+  rwa [show ile (((a.sub b).add (.const 1)).eval ρ) 0 = ilt (a.eval ρ) (b.eval ρ) from bool_ext (by
+    rw [ile_iff, ilt_iff, add_eval, sub_eval, const_eval]; omega)] at h
+
+/-- The overflow check of `fit`. -/
+def Cube.fit (c : Cube) (signed : Bool) (w : Nat) (a : Atom) : Sr :=
+  (c.le (.const (lowest signed w)) a).bind fun
+    | false => .fault
+    | true => (c.le a (.const (highest signed w))).bind fun
+      | false => .fault
+      | true => .ok a.term
+
+theorem fit_agrees {c : Cube} {ρ s w a} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (F0.V11.fit s w (a.eval ρ)) (c.fit s w a) := by
+  have lo := le_agrees (a := .const (lowest s w)) (b := a) sat
+  have hi := le_agrees (a := a) (b := .const (highest s w)) sat
+  rw [const_eval] at lo hi
+  unfold Cube.fit F0.V11.fit
+  cases p : c.le (.const (lowest s w)) a with
+  | fault => rw [p] at lo; cases lo
+  | need => trivial
+  | ok x =>
+    rw [p] at lo
+    have lo : ile (lowest s w) (a.eval ρ) = x := Res.ok.inj lo
+    cases x with
+    | false => simp [Sx.bind, lo, Agrees]
+    | true =>
+      cases q : c.le a (.const (highest s w)) with
+      | fault => rw [q] at hi; cases hi
+      | need => trivial
+      | ok y =>
+        rw [q] at hi
+        have hi : ile (a.eval ρ) (highest s w) = y := Res.ok.inj hi
+        cases y <;> simp [Sx.bind, lo, hi, Agrees, term_inst]
+
+end F0.V11.Sym
