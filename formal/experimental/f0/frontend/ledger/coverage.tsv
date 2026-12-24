@@ -143,7 +143,7 @@ spock/specs/ewd998.spock	small	safe	projected	fairness@5,inductive@8	constraints
 spock/specs/ewd998.spock	small_live	safe	projected	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1520618	-	v11_sym	symbolic	-	verified-projected	-	open	-
 spock/specs/ewd998.spock	four	safe	projected	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	-	v11_sym	symbolic	-	verified-projected	-	open	-
 spock/specs/ewd998.spock	five	safe	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>9006	-	v11_sym	symbolic	-	verified-projected	-	open	-
-spock/specs/ewd998.spock	six	resource	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>20000	-	-	deferred	-	unverified	-	-	Data: kernel memory
+spock/specs/ewd998.spock	six	starts-not-evaluated	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	>20000	-	-	deferred	-	unverified	-	-	v11_load: scope and constraints only, no count of starts
 spock/specs/ewd998_chan.spock	three	loaded	projected	fairness@9,refines@10:spock/specs/ewd998.spock#main:State::as_ewd998	constraints@8	>2002	-	-	deferred	-	unverified	-	-	large 2003
 spock/specs/ewd998_chan.spock	trace	refused	-	-	-	-	-	-	-	-	unverified	-	-	admission: unknown: log
 spock/specs/ewd998_pcal.spock	three	loaded	projected	fairness@9,refines@10:spock/specs/ewd998.spock#safety:State::as_ewd998	constraints@8	>9000	-	-	deferred	-	unverified	-	-	large 9001
@@ -197,7 +197,7 @@ spock/specs/key_value_store.spock	medium	loaded	projected	symmetry@6	-	>9000	-	-
 spock/specs/kvstore.spock	three_keys	safe	full	-	-	2641	-	v11	kept	-	unverified	-	-	-
 spock/specs/lamport_mutex.spock	three_procs	loaded	full	-	constraints@6	>9003	-	-	deferred	-	unverified	-	-	large 9004
 spock/specs/least_circular_substring.spock	small	safe	full	-	-	8554	-	v11	kept	-	unverified	-	-	-
-spock/specs/least_circular_substring.spock	medium	resource	full	-	-	>20000	-	-	deferred	-	unverified	-	-	Data: kernel memory
+spock/specs/least_circular_substring.spock	medium	starts-not-evaluated	full	-	-	>20000	-	-	deferred	-	unverified	-	-	v11_load: scope and constraints only, no count of starts
 spock/specs/lock.spock	two_procs	safe	full	-	-	12	-	v11	-	proved	verified-full	-	-	-
 spock/specs/lock_hs.spock	two_procs	safe	projected	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	-	28	-	v11	-	-	verified-projected	-	holds	-
 spock/specs/lost_update.spock	two_procs	violation	full	-	-	5	false:0	v11	-	proved	refuted	-	-	-
@@ -292,4 +292,4 @@ spock/specs/write_through_cache.spock	two_procs	loaded	projected	refines@8:spock
 spock/specs/write_through_cache.spock	live	loaded	projected	fairness@7,refines@8:spock/specs/internal_memory.spock#live:State::as_internal,refines@8:spock/specs/internal_memory.spock#live_each:State::as_internal	-	>2000	-	-	deferred	-	unverified	-	-	large 2001
 spock/specs/yo_yo.spock	five_nodes	safe	projected	step_properties@5,properties@6,fairness@7	-	60	-	v11	-	-	verified-projected	holds	-	-
 spock/specs/yo_yo_pruning.spock	five_nodes	safe	projected	properties@5,fairness@6	-	102	-	v11	-	-	verified-projected	-	-	-
-spock/specs/yo_yo_pruning.spock	all_graphs	resource	projected	properties@5,fairness@6	-	26731	-	-	deferred	-	unverified	-	-	over the cap of 2000, deferred to symbolic induction
+spock/specs/yo_yo_pruning.spock	all_graphs	starts-not-evaluated	projected	properties@5,fairness@6	-	26731	-	-	deferred	-	unverified	-	-	v11_load: scope and constraints only, no count of starts
