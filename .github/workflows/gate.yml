@@ -70,8 +70,12 @@ jobs:
       diffo-key: ${{ steps.memo.outputs.diffo-key }}
       discipline-hit: ${{ steps.memo.outputs.discipline-hit }}
       discipline-key: ${{ steps.memo.outputs.discipline-key }}
+      lean-hit: ${{ steps.memo.outputs.lean-hit }}
+      lean-key: ${{ steps.memo.outputs.lean-key }}
       parser-roundtrip-hit: ${{ steps.memo.outputs.parser-roundtrip-hit }}
       parser-roundtrip-key: ${{ steps.memo.outputs.parser-roundtrip-key }}
+      review-hit: ${{ steps.memo.outputs.review-hit }}
+      review-key: ${{ steps.memo.outputs.review-key }}
       spock-hit: ${{ steps.memo.outputs.spock-hit }}
       spock-key: ${{ steps.memo.outputs.spock-key }}
       spockir-hit: ${{ steps.memo.outputs.spockir-hit }}
@@ -187,6 +191,15 @@ jobs:
             ':(exclude)formal/experimental/f0' \
             spock \
             ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock_wasm/src' \
+            ':(exclude)spock/crates/spock_oracle/src' \
+            ':(exclude)spock/crates/tear_spock/src' \
+            ':(exclude)spock/editors' \
+            ':(exclude)spock/bench/perf' \
+            ':(exclude)spock/plugins' \
+            spock.toml \
+            .cargo/config.toml \
+            .cargo/config \
             formal/Pipeline \
             formal/Cert \
             formal/SpockIR \
@@ -214,7 +227,6 @@ jobs:
             spock/specs \
             spock/bench/perf \
             research/upstream-parity/exact.spock \
-            .github/actions/spock-bins \
             spock.toml \
             .cargo/config.toml \
             .cargo/config \
@@ -224,7 +236,7 @@ jobs:
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite lean-queue --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
+        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite lean --suite lean-queue --suite parser-roundtrip --suite review --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
       - name: Check suite input filters
         run: python3 ci/filters_check.py
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
@@ -309,6 +321,7 @@ jobs:
               - "ci/range/**"
               - "ci/vacuous/**"
               - "ci/determinism.py"
+              - "ci/rust_test_select.py"
               - ".github/workflows/spock.yml"
               - ".github/actions/spock-bins/**"
               - ".github/actions/forge/**"
@@ -457,7 +470,7 @@ jobs:
 
   lean:
     needs: changes
-    if: needs.changes.outputs.lean == 'true'
+    if: needs.changes.outputs.lean == 'true' && needs.changes.outputs.lean-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/lean.yml
     secrets:
@@ -489,7 +502,7 @@ jobs:
 
   review:
     needs: changes
-    if: needs.changes.outputs.review == 'true'
+    if: needs.changes.outputs.review == 'true' && needs.changes.outputs.review-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/review.yml
     secrets:
@@ -634,7 +647,7 @@ jobs:
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
   remember:
     if: always() && needs.changes.result == 'success'
-    needs: [changes, diffo, discipline, lean-queue, parser-roundtrip, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, lean, lean-queue, parser-roundtrip, review, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -651,6 +664,12 @@ jobs:
           name: memo-discipline-${{ needs.changes.outputs.discipline-key }}
           path: memo.txt
           retention-days: 90
+      - if: needs.lean.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-lean-${{ needs.changes.outputs.lean-key }}
+          path: memo.txt
+          retention-days: 90
       - if: needs.lean-queue.result == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -663,7 +682,13 @@ jobs:
           name: memo-parser-roundtrip-${{ needs.changes.outputs.parser-roundtrip-key }}
           path: memo.txt
           retention-days: 90
-      - if: needs.spock.result == 'success' && needs.spock-rust-tests.result == 'success'
+      - if: needs.review.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-review-${{ needs.changes.outputs.review-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: github.event_name != 'pull_request' && needs.spock.result == 'success' && needs.spock-rust-tests.result == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spock-${{ needs.changes.outputs.spock-key }}
